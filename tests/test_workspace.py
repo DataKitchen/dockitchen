@@ -284,6 +284,7 @@ def _old_values() -> dict:
     return json.loads(r.stdout)
 
 
+@pytest.mark.needs_sales_and_marketing
 @pytest.mark.skipif(not (SAM / "writer" / ".venv" / "bin" / "python").exists(), reason="needs sales-and-marketing")
 def test_settings_match_old_writer_paths(tmp_path, monkeypatch):
     """Task 4's yaml, its paths made absolute into sales-and-marketing, in a temp workspace: every path the package

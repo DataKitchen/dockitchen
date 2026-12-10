@@ -1,0 +1,48 @@
+"""Task 5: the package's tests run with no sales-and-marketing on disk. An audit hook logs every file any test
+process opens; none of them may be under sales-and-marketing."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+SITECUSTOMIZE = r'''
+import os, sys
+_log = os.environ.get("DK_AUDIT_LOG")
+if _log:
+    _fd = os.open(_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+
+    def _hook(event, args, _fd=_fd, _write=os.write, _fspath=os.fspath):
+        if event == "open" and args and not isinstance(args[0], int):
+            try:
+                p = _fspath(args[0])
+                if isinstance(p, bytes):
+                    p = p.decode(errors="replace")
+                _write(_fd, (p + "\n").encode(errors="replace"))
+            except Exception:
+                pass
+
+    sys.addaudithook(_hook)
+'''
+
+
+def test_suite_never_reads_sales_and_marketing(tmp_path, tmp_workspace):
+    ws = tmp_workspace()
+    home = tmp_path / "home"
+    home.mkdir()
+    hook_dir = tmp_path / "hook"
+    hook_dir.mkdir()
+    (hook_dir / "sitecustomize.py").write_text(SITECUSTOMIZE)
+    log = tmp_path / "opened.txt"
+    env = {k: v for k, v in os.environ.items() if k not in ("WRITER_DOCS", "PYTHONPATH")}
+    env.update(HOME=str(home), DOCKITCHEN_WORKSPACE=str(ws), PYTHONPATH=str(hook_dir), DK_AUDIT_LOG=str(log),
+               PYTHONDONTWRITEBYTECODE="1")
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests",
+                        "--ignore", "tests/test_no_workspace_reads.py", "-m", "not needs_sales_and_marketing"],
+                       cwd=REPO, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    opened = log.read_text().splitlines()
+    assert any(p.endswith("conftest.py") for p in opened), "the audit hook logged nothing"
+    bad = sorted({p for p in opened if "sales-and-marketing" in p})
+    assert not bad, "\n".join(bad[:50])

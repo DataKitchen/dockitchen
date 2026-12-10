@@ -1,0 +1,109 @@
+import json
+import os
+import subprocess
+from subprocess import CompletedProcess
+
+import pytest
+
+from dockitchen.backends import BackendError, get_backend
+from dockitchen.backends.claude_cli import ClaudeCLI
+from dockitchen.backends.fake import FakeBackend
+from dockitchen.backends.images import NoImageBackend, get_image_backend
+
+
+def _patch(monkeypatch, result):
+    seen = {}
+
+    def fake_run(cmd, input, capture_output, text, timeout, cwd=None):
+        seen.update(cmd=cmd, input=input, timeout=timeout, cwd=cwd)
+        if isinstance(result, Exception):
+            raise result
+        return result(cmd)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return seen
+
+
+def test_claude_cli_builds_command_and_parses_json(monkeypatch):
+    body = {"result": "hi", "is_error": False,
+            "usage": {"input_tokens": 5, "output_tokens": 2, "cache_creation_input_tokens": 10,
+                      "cache_read_input_tokens": 3},
+            "modelUsage": {"claude-sonnet-5-5": {}}, "duration_ms": 1200}
+    seen = _patch(monkeypatch, lambda cmd: CompletedProcess(cmd, 0, json.dumps(body), ""))
+    c = ClaudeCLI().complete("SYS", "USER", "claude-sonnet-5-5")
+    assert seen["cmd"][:2] == ["claude", "-p"] and "--no-session-persistence" in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--system-prompt") + 1] == "SYS"
+    assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "" and seen["input"] == "USER"
+    assert "--strict-mcp-config" in seen["cmd"] and "--disable-slash-commands" in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--setting-sources") + 1] == ""
+    assert "--bare" not in seen["cmd"]
+    assert seen["cwd"] and seen["cwd"] != os.getcwd()
+    assert seen["timeout"] == 600
+    assert (c.text, c.input_tokens, c.output_tokens) == ("hi", 18, 2)
+    assert c.model == "claude-sonnet-5-5" and c.duration_s == 1.2 and c.command == seen["cmd"]
+
+
+def test_claude_cli_nonzero_raises_with_stderr(monkeypatch):
+    _patch(monkeypatch, lambda cmd: CompletedProcess(cmd, 1, "", "usage limit reached"))
+    with pytest.raises(BackendError, match="usage limit") as e:
+        ClaudeCLI().complete("s", "u", "m")
+    assert e.value.stderr == "usage limit reached"
+
+
+def test_claude_cli_nonzero_stderr_falls_back_to_stdout(monkeypatch):
+    _patch(monkeypatch, lambda cmd: CompletedProcess(cmd, 2, "from stdout", ""))
+    with pytest.raises(BackendError) as e:
+        ClaudeCLI().complete("s", "u", "m")
+    assert e.value.stderr == "from stdout"
+
+
+def test_claude_cli_is_error_raises(monkeypatch):
+    _patch(monkeypatch, lambda cmd: CompletedProcess(
+        cmd, 0, json.dumps({"is_error": True, "result": "boom"}), ""))
+    with pytest.raises(BackendError, match="boom") as e:
+        ClaudeCLI().complete("s", "u", "m")
+    assert e.value.stderr == "boom"
+
+
+def test_claude_cli_missing_binary(monkeypatch):
+    _patch(monkeypatch, FileNotFoundError("claude"))
+    with pytest.raises(BackendError, match="could not run claude"):
+        ClaudeCLI().complete("s", "u", "m")
+
+
+def test_claude_cli_timeout(monkeypatch):
+    _patch(monkeypatch, subprocess.TimeoutExpired("claude", 600))
+    with pytest.raises(BackendError, match="timed out after 600s"):
+        ClaudeCLI().complete("s", "u", "m")
+
+
+def test_fake_backend_list_and_calls():
+    b = FakeBackend(["a", "b"])
+    assert b.complete("s", "u", "m").text == "a"
+    c = b.complete("s2", "u2", "m2")
+    assert (c.text, c.model, c.input_tokens, c.command) == ("b", "m2", 0, ["fake"])
+    assert b.calls == [("s", "u", "m"), ("s2", "u2", "m2")]
+    with pytest.raises(BackendError, match="ran out of responses"):
+        b.complete("s", "u", "m")
+
+
+def test_fake_backend_callable():
+    b = FakeBackend(lambda s, u, m: f"{s}|{u}|{m}")
+    assert b.complete("s", "u", "m").text == "s|u|m"
+
+
+def test_get_backend(monkeypatch, tmp_path):
+    assert isinstance(get_backend(), ClaudeCLI)
+    f = tmp_path / "r.json"
+    f.write_text('["x"]')
+    monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(f))
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    assert get_backend().complete("s", "u", "m").text == "x"
+    with pytest.raises(ValueError):
+        get_backend("nope")
+
+
+def test_no_image_backend():
+    with pytest.raises(NoImageBackend, match="no image backend configured"):
+        get_image_backend("none").generate("a prompt", None, "out.png")
+    with pytest.raises(ValueError):
+        get_image_backend("nope")
