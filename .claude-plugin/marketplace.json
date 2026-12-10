@@ -1,0 +1,18 @@
+{
+  "name": "dockitchen",
+  "description": "DocKitchen: Repeatable content, made by your team with AI.",
+  "owner": {
+    "name": "DataKitchen"
+  },
+  "plugins": [
+    {
+      "name": "dockitchen",
+      "description": "DocKitchen: Repeatable content, made by your team with AI.",
+      "version": "0.0.1",
+      "source": "./",
+      "author": {
+        "name": "DataKitchen"
+      }
+    }
+  ]
+}
