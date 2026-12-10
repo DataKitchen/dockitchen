@@ -1,0 +1,116 @@
+"""Meta-review: have the meta-reviewer persona pick which review points to apply.
+
+    writer/.venv/bin/python writer/meta_review.py <doc> <review-step> [--model M]
+
+Reads the seed, the document the review step saw, and that step's latest reviews.
+Writes writing/<doc>/meta/<step>.md (the full decision) and
+writing/<doc>/meta/<step>.apply.txt (the picked points, for
+`apply-review --body-file`). One model call.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+from dockitchen.backends.claude_cli import ClaudeCLI  # noqa: E402
+from dockitchen.engine import store  # noqa: E402
+from dockitchen.engine.config import docs_root, doc_paths  # noqa: E402
+
+LABELS = {"skeptical-data-engineer": "engineer", "data-leader-buyer": "buyer", "writing-editor": "editor",
+          "commercial-pharma-reviewer": "pharma", "design-reviewer": "design"}
+def _persona(ref: str = "judges/meta-reviewer") -> Path:
+    return docs_root() / "personas" / f"{ref}.md"
+
+
+def settings(doc: str) -> dict:
+    """persona, model, priorities file, max_picks and auto: the template's review.meta from the document's snapshot
+    (writing/<doc>/recipe/template/) over the defaults (judges/meta-reviewer, Opus)."""
+    out = {"persona": "judges/meta-reviewer", "model": "claude-opus-5-5", "priorities": "", "max_picks": None,
+           "auto": True}
+    from dockitchen.engine.templates_lib import read_snapshot
+    snap = read_snapshot(doc)
+    if snap is not None:
+        out.update({k: v for k, v in snap.meta.items() if v is not None})
+        out["priorities_text"] = snap.part(out.get("priorities"))
+    return out
+
+
+def system_prompt(doc: str) -> tuple[str, dict]:
+    """The meta-reviewer's system prompt: the persona, then the template's priorities and its cap on picks."""
+    s = settings(doc)
+    text = _persona(s["persona"]).read_text()
+    if s.get("priorities_text", "").strip():
+        text = text.rstrip() + "\n\n# Priorities for this kind of document (from its template)\n\n" + s["priorities_text"].strip() + "\n"
+    if s.get("max_picks"):
+        text = text.rstrip() + f"\n\nPick at most {int(s['max_picks'])} points.\n"
+    return text, s
+
+
+def latest_run(doc: str, step: str) -> Path:
+    """The step's committed run (build/<step>/latest), never a stopped attempt."""
+    run = store.latest_run(doc, step)
+    if run is None:
+        raise SystemExit(f"no committed run for {step}")
+    return run
+
+
+def parse_picks(block: str) -> list[str]:
+    """One line per picked point. A point is a numbered line plus every line after it (continuation
+    paragraphs, sub-bullets) up to the next numbered line; all of it is kept, joined with spaces."""
+    picks: list[list[str]] = []
+    for ln in block.splitlines():
+        if re.match(r"\s*\d+\.\s", ln) and not ln.startswith((" ", "\t")):
+            picks.append([ln.strip()])
+        elif picks and ln.strip():
+            bullet = re.match(r"\s*[-*]\s+", ln)
+            text = re.sub(r"^[-*]\s+", "", ln.strip())
+            picks[-1].append(("; " if bullet and len(picks[-1]) > 1 else " ") + text)
+    return ["".join(p) for p in picks]
+
+
+def pick(doc: str, step: str, model: str | None = None, backend=None):
+    """Run the meta-reviewer on a review step's latest reviews. Returns (picked lines, decision path).
+    Writes writing/<doc>/meta/<step>.md, <step>.apply.txt and <step>.prompt.md (the prompt, so a meta-review can be
+    replayed and checked). One model call. Persona, model, priorities and max picks come from the template."""
+    doc_dir = doc_paths(doc).root
+    run = latest_run(doc, step)
+    reviews = sorted((run / "reviews").glob("*.md"))
+    if not reviews:
+        raise SystemExit(f"{run} has no reviews")
+    document = (run / "document.md") if (run / "document.md").exists() else (doc_dir / "current.md")
+    parts = ["# Brief (seed)\n", (doc_dir / "recipe/seed.md").read_text(),
+             "\n\n# Document\n", document.read_text(), "\n\n# Reviews\n"]
+    for r in reviews:
+        label = LABELS.get(r.stem, r.stem)
+        parts.append(f"\n## {label} ({r.stem})\n\n{r.read_text().strip()}\n")
+    system, s = system_prompt(doc)
+    model = model or s["model"]
+    user = "".join(parts)
+    meta = doc_dir / "meta"
+    meta.mkdir(exist_ok=True)
+    (meta / f"{step}.prompt.md").write_text(f"---\nmodel: {model}\npersona: {s['persona']}\n---\n# System\n\n{system}\n\n# User\n\n{user}")
+    out = (backend or ClaudeCLI()).complete(system, user, model)
+    (meta / f"{step}.md").write_text(out.text.strip() + "\n")
+    m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", out.text, re.S)
+    picks = parse_picks(m.group(1) if m else "")
+    (meta / f"{step}.apply.txt").write_text("\n".join(picks) + ("\n" if picks else ""))
+    return picks, meta / f"{step}.md"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("doc")
+    ap.add_argument("step")
+    ap.add_argument("--model", default=None, help="default: the template's meta-review model, else Opus")
+    a = ap.parse_args(argv)
+    picks, path = pick(a.doc, a.step, a.model)
+    print(f"{len(picks)} points picked -> {path.with_suffix('').as_posix()}.apply.txt")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

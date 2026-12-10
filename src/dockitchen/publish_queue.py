@@ -1,0 +1,302 @@
+"""Publish through git (Chris, 2026-12-01). Writer records where a document should be published as a request file in
+the repo; the Mac server's `writer-publish` minion pulls git every 20 minutes, publishes each pending request into
+the website repo, pushes it, and writes the result back into the same file.
+
+    # anyone, on their own machine (then commit and push the new file):
+    writer/.venv/bin/python writer/publish_queue.py request <doc> <target> [--set key=value ...]
+    # the server (the minion calls this; --dry-run lists what it would do):
+    writer/.venv/bin/python writer/publish_queue.py process [--dry-run]
+
+Targets are the destinations in writing/destinations/ that run as `server-queue` (dk-blog, pharma-blog, dk-answer,
+pharma-answer today; Phase 1, Chris 2026-12-03). Settings resolve destination file -> the document's template (its
+snapshot) -> the request. A request is pinned: it records the step it publishes and a hash of that step's document,
+and the server refuses it if the document changed since. A request file is
+writing/<doc>/publish_requests/<YYYYmmdd-HHMMSS>-<target>.yaml with status pending -> done | failed.
+The publishers enforce the SEO/GEO and image rules (docs/geo-step.md); a request for a post without Key points
+and an FAQ fails with that reason, and the next request after the GEO step goes through.
+A request may name a version (`--head <name>`, 2026-12-09): it is pinned to that version's step, goes to the
+version's destination unless a target is named, takes the version's slug, and the publish writes `head` into
+published.json, so the delete lock covers only that version and the steps before its branch.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+WRITER = [sys.executable, "-m", "dockitchen"]
+
+
+def docs_root() -> Path:
+    from dockitchen.engine.config import docs_root as dr
+    return Path(dr())
+
+
+def targets() -> dict[str, tuple[str, dict]]:
+    """{destination: (publisher, settings)} for every destination the server queue runs (writing/destinations/).
+    Queued publishes go live (draft: "false" in the files, Chris 2026-12-01); a request can still ask for draft=true."""
+    from dockitchen.engine import templates_lib as tl
+    out = {}
+    for name in tl.list_destinations():
+        d = tl.load_destination(name)
+        if d["runs"] == "server-queue":
+            out[name] = (d["how"], dict(d.get("settings") or {}))
+    return out
+
+
+class _Targets(dict):
+    """TARGETS kept for older callers: read from writing/destinations/ when first used."""
+    def _load(self):
+        if not super().__len__():
+            self.update(targets())
+    def __contains__(self, k): self._load(); return super().__contains__(k)
+    def __getitem__(self, k): self._load(); return super().__getitem__(k)
+    def __iter__(self): self._load(); return super().__iter__()
+    def __len__(self): self._load(); return super().__len__()
+    def keys(self): self._load(); return super().keys()
+    def items(self): self._load(); return super().items()
+
+
+TARGETS = _Targets()
+
+
+# Settings a publish request may not set: they point a publisher at files or overwrite rules (a request is written by
+# Claude from a page's Publish choice; these stay in the destination file, the template, or a hand-run `W publish`).
+# `head` too: a version's publish is asked for with request(head=...), which pins it to that version's step.
+REQUEST_REFUSED = {"site_repo", "related_file", "doc_root", "overwrite", "update", "head"}
+
+
+def _head(doc: str, head: str) -> dict:
+    from dockitchen.engine import branches
+    h = branches.heads(doc).get(head)
+    if not h:
+        raise SystemExit(f"{doc} has no version {head!r}")
+    return h
+
+
+def _infer_head(doc: str, step: str | None) -> tuple[str | None, str | None]:
+    """A request without `head` whose pinned step (default: current) belongs to a version publishes that version
+    (final fix wave, 2026-12-09): returns (that head or None, the pinned step). The version is decided the way a
+    publish step decides it (branches.version_of): the nearest step at or above the pinned one that a branch made or
+    that is on a head's trail. So a request from a step after a version's publish step is still that version's."""
+    from dockitchen.engine import branches
+    from dockitchen.engine.steps import get_current
+    pinned = step or get_current(doc)
+    name = branches.version_of(doc, pinned)
+    if name and name in branches.heads(doc):
+        return name, pinned
+    return None, step
+
+
+def _own_slug(doc: str, head: str, slug) -> None:
+    """A version never publishes under another version's slug, or the document's when its own differs."""
+    from dockitchen.engine import branches
+    owner = branches.slug_owner(doc, head, str(slug or ""))
+    if owner:
+        h = _head(doc, head)
+        raise SystemExit(f"the slug {slug} is {owner}'s; the {h.get('label') or head} version publishes as "
+                         f"{h.get('slug') or doc} (leave slug out, or name one of its own)")
+
+
+def resolve(doc: str, target: str, request_settings: dict | None = None, head: str | None = None,
+            step: str | None = None) -> dict:
+    """{publisher, settings}: destination file -> the document's template snapshot (its `set`) -> the request ->
+    slug and description defaults. For a version (`head`), the slug defaults to the version's slug, the description
+    comes from the request's pinned `step` (else the version's step now), and `head` is set so the publish records
+    it in published.json."""
+    from dockitchen.engine import templates_lib as tl
+    tg = targets()
+    if target not in tg:
+        raise SystemExit(f"target must be one of {', '.join(tg)} (Google Docs need an interactive session)")
+    publisher, base = tg[target]
+    bad = sorted(set(request_settings or {}) & REQUEST_REFUSED)
+    if bad:
+        raise SystemExit(f"a publish request may not set {', '.join(bad)}")
+    snap = tl.read_snapshot(doc)
+    if snap is not None:
+        for d in snap.destinations:
+            if d["name"] == target:
+                base = dict(d["settings"])
+    if head:
+        h = _head(doc, head)
+        _own_slug(doc, head, (request_settings or {}).get("slug"))
+        settings = _defaults(doc, {"slug": h.get("slug") or doc, **(request_settings or {})}, step=step or h["step"])
+        return {"publisher": publisher, "settings": {**base, **settings, "head": head}}
+    return {"publisher": publisher, "settings": {**base, **_defaults(doc, request_settings or {})}}
+
+
+def _doc_hash(doc: str, step: str) -> str:
+    from dockitchen.engine import store
+    d = store.latest_document(doc, step)
+    return store.sha(d.render()) if d is not None else ""
+
+
+def request(doc: str, target: str | None, settings: dict, by: str = "", step: str | None = None,
+            head: str | None = None) -> Path:
+    """Write a pending request, pinned to `step` (default: the document's current step) and its document's hash.
+    With `head` (a named version), it is pinned to that version's step, the target defaults to the version's
+    destination, and the request records `head`. Without `head`, a pinned step on a version's trail names that
+    version as the head."""
+    tg = targets()
+    h = None
+    inferred = False
+    if not head and (docs_root() / doc / "recipe" / "seed.md").exists():
+        head, step = _infer_head(doc, step)
+        inferred = bool(head)
+    if head:
+        if not (docs_root() / doc / "recipe" / "seed.md").exists():
+            raise SystemExit(f"no Writer document {doc!r}")
+        h = _head(doc, head)
+        target = target or h.get("destination")
+        if not target:
+            raise SystemExit(f"version {head!r} has no destination; name a target")
+        on = {str(h["step"]), *(str(x) for x in (h.get("trail") or []))}
+        _own_slug(doc, head, (settings or {}).get("slug"))
+        if step and step not in on and not inferred:     # an inferred head keeps the step it was inferred from
+            raise SystemExit(f"step {step} is not on version {head!r} (its steps: {', '.join(sorted(on))}); "
+                             f"name one of them or leave --step out")
+        step = step or str(h["step"])
+    if target not in tg:
+        raise SystemExit(f"target must be one of {', '.join(tg)} (Google Docs need an interactive session)")
+    bad = sorted(set(settings or {}) & REQUEST_REFUSED)
+    if bad:
+        raise SystemExit(f"a publish request may not set {', '.join(bad)}")
+    d = docs_root() / doc
+    if not (d / "recipe" / "seed.md").exists():
+        raise SystemExit(f"no Writer document {doc!r}")
+    from dockitchen.engine.steps import get_current
+    step = step or get_current(doc)
+    pin = {"step": step, "doc_sha": _doc_hash(doc, step)} if step and step != "seed" else {}
+    out = d / "publish_requests"
+    out.mkdir(exist_ok=True)
+    now = dt.datetime.now().astimezone()
+    f = out / f"{now:%Y%m%d-%H%M%S}-{target}.yaml"
+    f.write_text(yaml.safe_dump({"doc": doc, "target": target, **({"head": head} if head else {}),
+                                 "settings": settings, "requested_by": by,
+                                 "requested_at": now.isoformat(timespec="seconds"), **pin, "status": "pending"},
+                                sort_keys=False))
+    return f
+
+
+def pending() -> list[Path]:
+    return sorted(p for p in docs_root().glob("*/publish_requests/*.yaml")
+                  if (yaml.safe_load(p.read_text()) or {}).get("status") == "pending")
+
+
+def _defaults(doc: str, settings: dict, step: str | None = None) -> dict:
+    """Slug from the doc name and description from the first paragraph (of current.md, or of `step`'s document),
+    unless the request gave them."""
+    s = dict(settings)
+    s.setdefault("slug", doc)
+    if not s.get("description"):
+        if step:
+            from dockitchen.engine import store
+            d = store.latest_document(doc, step)
+            raw = d.render() if d is not None else ""
+        else:
+            cur = docs_root() / doc / "current.md"
+            raw = cur.read_text() if cur.exists() else ""
+        text = re.sub(r"^<!--.*?-->\s*$\n?", "", raw, flags=re.M)   # drop id markers
+        para = next((b for b in re.split(r"\n\s*\n", text)
+                     if b.strip() and not b.lstrip().startswith(("#", "<!--", "!", "*", "|", "-"))), "")
+        para = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", " ".join(para.split()))
+        s["description"] = (para[:152].rsplit(" ", 1)[0] + "…") if len(para) > 155 else para
+    return s
+
+
+def process_one(path: Path, dry_run: bool = False) -> dict:
+    req = yaml.safe_load(path.read_text()) or {}
+    doc, target = req.get("doc"), req.get("target")
+    if target not in targets():
+        return {"file": str(path), "doc": doc, "target": target, "status": "failed", "error": f"unknown target {target!r}"}
+    try:
+        r = resolve(doc, target, req.get("settings") or {}, head=req.get("head"), step=req.get("step"))
+    except SystemExit as e:
+        if not req.get("head"):
+            raise
+        out = {"file": str(path), "doc": doc, "target": target, "status": "failed", "error": str(e)}
+        if not dry_run:     # the version is gone (deleted since the request): fail the request, keep the queue going
+            req.update({"status": "failed", "error": out["error"],
+                        "processed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")})
+            path.write_text(yaml.safe_dump(req, sort_keys=False))
+        return out
+    publisher, settings = r["publisher"], r["settings"]
+    result = {"file": str(path), "doc": doc, "target": target}
+    pinned = req.get("step")
+    if pinned and req.get("doc_sha") and _doc_hash(doc, pinned) != req["doc_sha"]:
+        out = {**result, "status": "failed", "error": f"the document at {pinned} changed since this request was made; "
+                                                       f"request the publish again"}
+        if dry_run:
+            return out
+        req.update({"status": "failed", "error": out["error"],
+                    "processed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")})
+        path.write_text(yaml.safe_dump(req, sort_keys=False))
+        return out
+    if dry_run:
+        return {**result, "status": "would-publish", "publisher": publisher, "settings": settings,
+                **({"step": pinned} if pinned else {})}
+    sets = [x for k, v in settings.items() for x in ("--set", f"{k}={','.join(v) if isinstance(v, list) else v}")]
+    after = ["--after", pinned] if pinned else []
+    add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
+                         cwd=REPO, capture_output=True, text=True)
+    step = re.search(r"/(s\d{3})-publish", add.stdout or "")
+    if add.returncode != 0 or not step:
+        err = (add.stderr or add.stdout).strip()[-400:]
+        out = {**result, "status": "failed", "error": "could not add the publish step: " + err}
+    else:
+        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=REPO, capture_output=True, text=True)
+        if pub.returncode != 0:
+            out = {**result, "status": "failed", "step": step.group(1), "error": (pub.stderr or pub.stdout).strip()[-600:]}
+            # Drop the step that failed (Chris, 2026-12-02): left in place it stays `current`, so the next request's step
+            # hangs off a step that never ran and fails with "parent sNNN has not run".
+            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=REPO, capture_output=True, text=True)
+        else:
+            rec = {}
+            try:
+                rec = yaml.safe_load(pub.stdout.split("\n", 1)[1]) or {}
+            except (yaml.YAMLError, IndexError):
+                pass
+            out = {**result, "status": "done", "step": step.group(1), "path": rec.get("path"),
+                   "copied": (rec.get("images_copied") or []) + [], "webp_note": rec.get("webp_note"),
+                   "overwrote": rec.get("overwrote")}
+    req.update({k: v for k, v in out.items() if k in ("status", "step", "path", "error", "webp_note", "overwrote")})
+    req["processed_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    path.write_text(yaml.safe_dump(req, sort_keys=False))
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("request"); r.add_argument("doc"); r.add_argument("target", nargs="?")
+    r.add_argument("--set", action="append", default=[], help="key=value (slug, description, tags=a,b, date, ...)")
+    r.add_argument("--by", default="")
+    r.add_argument("--step", help="the step to publish (default: the current step); the request is pinned to it")
+    r.add_argument("--head", help="publish this named version: pinned to its step, its destination when no target")
+    p = sub.add_parser("process"); p.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    if a.cmd == "request":
+        settings = {}
+        for kv in a.set:
+            k, _, v = kv.partition("=")
+            settings[k] = v.split(",") if k == "tags" else v
+        if not a.target and not a.head:
+            ap.error("name a target (or --head with a destination)")
+        f = request(a.doc, a.target, settings, a.by, a.step, head=a.head)
+        print(f.relative_to(REPO))
+        return 0
+    results = [process_one(p, a.dry_run) for p in pending()]
+    print(json.dumps(results))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

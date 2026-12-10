@@ -1,0 +1,183 @@
+"""Step files: one Markdown file (YAML front matter + body) per step, plus writer.yaml state."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import yaml
+
+from dockitchen.engine.config import doc_paths
+
+ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
+           "guard", "score", "judge"]
+SCOPES = ["title", "heading", "paragraph", "image", "subsection", "section", "document"]
+KEY_ORDER = ["id", "after", "action", "scope", "target", "persona", "model", "reviewers",
+             "from_review", "run", "reproducible", "position", "publisher", "backend", "base", "against"]
+_ID_RE = re.compile(r"^s(\d+)")
+_HEADING = (re.compile(r"h:\S+|section:[a-z0-9-]+"), "h:<slug>, h:<section>.<slug> or section:<slug> (a role)")
+TARGET_FORMS = {
+    "title": (re.compile(r"t\d*"), "t"),
+    "heading": _HEADING,
+    "section": _HEADING,
+    "subsection": _HEADING,
+    "paragraph": (re.compile(r"p\d+|img:\S+\.(caption|alt)|first-paragraph"),
+                  "p<n>, img:<name>.caption, img:<name>.alt or first-paragraph"),
+    "image": (re.compile(r"img:\S+"), "img:<name>"),
+}
+POSITION_RE = re.compile(r"start|end|after:h:\S+")
+
+
+@dataclass
+class Step:
+    id: str
+    after: str
+    action: str
+    scope: str = "document"
+    target: Optional[str] = None
+    persona: Optional[str] = None
+    model: Optional[str] = None
+    reviewers: list[str] = field(default_factory=list)
+    from_review: Optional[str] = None
+    run: Optional[str] = None
+    reproducible: bool = True
+    position: Optional[str] = None
+    publisher: Optional[str] = None
+    backend: Optional[str] = None
+    base: Optional[str] = None
+    against: Optional[str] = None
+    body: str = ""
+    path: Optional[Path] = None
+    extra: dict = field(default_factory=dict)
+
+
+def _empty(v) -> bool:
+    return v is None or v == "" or v == []
+
+
+def load_step(path: Path) -> Step:
+    text = Path(path).read_text()
+    m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+    if not m:
+        raise ValueError(f"{path}: missing YAML front matter")
+    meta = yaml.safe_load(m.group(1)) or {}
+    kw = {k: meta[k] for k in KEY_ORDER if k in meta}
+    for k in ("id", "after", "target", "from_review", "base", "against"):
+        if k in kw and kw[k] is not None:
+            kw[k] = str(kw[k])
+    extra = {k: v for k, v in meta.items() if k not in KEY_ORDER}
+    return Step(**kw, body=m.group(2), path=Path(path), extra=extra)
+
+
+def save_step(step: Step) -> None:
+    if step.path is None:
+        raise ValueError(f"step {step.id} has no path")
+    meta = {}
+    for k in KEY_ORDER:
+        v = getattr(step, k)
+        if _empty(v) or (k == "reproducible" and v is True):
+            continue
+        meta[k] = v
+    meta.update(step.extra)
+    front = yaml.safe_dump(meta, sort_keys=False, default_flow_style=False).rstrip("\n")
+    step.path.parent.mkdir(parents=True, exist_ok=True)
+    step.path.write_text(f"---\n{front}\n---\n{step.body}")
+    _bump_high_water(_doc_of(step.path), step.id)
+
+
+def _doc_of(path: Path) -> Path:
+    """state_file for the document that owns this step file."""
+    return Path(path).parent.parent.parent / "writer.yaml"
+
+
+def new_step_path(doc: str, id: str, slug: str) -> Path:
+    return doc_paths(doc).steps_dir / f"{id}-{slug}.md"
+
+
+def list_steps(doc: str) -> list[Step]:
+    d = doc_paths(doc).steps_dir
+    if not d.exists():
+        return []
+    return sorted((load_step(p) for p in d.glob("s*.md")), key=lambda s: s.id)
+
+
+def _num(step_id: str) -> int:
+    m = _ID_RE.match(step_id)
+    return int(m.group(1)) if m else 0
+
+
+def _read_state(state_file: Path) -> dict:
+    if not state_file.exists():
+        return {}
+    return yaml.safe_load(state_file.read_text()) or {}
+
+
+def _write_state(state_file: Path, state: dict) -> None:
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(yaml.safe_dump(state, sort_keys=False))
+
+
+def _bump_high_water(state_file: Path, step_id: str) -> None:
+    state = _read_state(state_file)
+    if _num(step_id) > _num(str(state.get("last_step_id", ""))):
+        state["last_step_id"] = step_id
+        _write_state(state_file, state)
+
+
+def next_step_id(doc: str) -> str:
+    state = _read_state(doc_paths(doc).state_file)
+    top = max([_num(str(state.get("last_step_id", "")))] + [_num(s.id) for s in list_steps(doc)])
+    return f"s{top + 1:03d}"
+
+
+def delete_step(doc: str, step_id: str) -> None:
+    for p in doc_paths(doc).steps_dir.glob(f"{step_id}-*.md"):
+        _bump_high_water(doc_paths(doc).state_file, step_id)
+        p.unlink()
+
+
+def validate(step: Step) -> list[str]:
+    errs = []
+    if step.action not in ACTIONS:
+        errs.append(f"action '{step.action}' is not one of {', '.join(ACTIONS)}")
+    if step.scope not in SCOPES:
+        errs.append(f"scope '{step.scope}' is not one of {', '.join(SCOPES)}")
+    if step.scope != "document" and not step.target:
+        errs.append(f"scope '{step.scope}' needs a target")
+    elif step.target and step.scope in TARGET_FORMS:
+        rx, form = TARGET_FORMS[step.scope]
+        if not rx.fullmatch(step.target):
+            errs.append(f"scope '{step.scope}' needs a target of the form {form}, got "
+                        f"'{step.target}' (ids are the <!-- ... --> markers in current.md)")
+    if step.position is not None and not POSITION_RE.fullmatch(step.position):
+        errs.append(f"position '{step.position}' is not start, end or after:h:<section id>")
+    needs = {"review": ("reviewers", "at least one reviewer"),
+             "apply-review": ("from_review", "from_review (the review step to apply)"),
+             "python": ("run", "run (the script to run)"),
+             "publish": ("publisher", "a publisher"),
+             "edit": ("base", "base (the step whose output was hand-edited)"),
+             "guard": ("against", "against (the incumbent step to guard against)"),
+             "judge": ("against", "against (the incumbent step to judge against)")}
+    if step.action in needs:
+        attr, what = needs[step.action]
+        if _empty(getattr(step, attr)):
+            errs.append(f"action '{step.action}' needs {what}")
+    if step.action in ("score", "judge") and not step.extra.get("rubric"):
+        errs.append(f"action '{step.action}' needs a rubric")
+    return errs
+
+
+def get_current(doc: str) -> str:
+    cur = _read_state(doc_paths(doc).state_file).get("current")
+    if cur:
+        return str(cur)
+    steps = list_steps(doc)
+    return steps[-1].id if steps else "seed"
+
+
+def set_current(doc: str, step_id: str) -> None:
+    sf = doc_paths(doc).state_file
+    state = _read_state(sf)
+    state["current"] = step_id
+    _write_state(sf, state)

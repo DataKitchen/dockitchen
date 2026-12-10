@@ -1,0 +1,1756 @@
+<style>
+/* Template viewer (Writer templates, Phase 1): shared by the canvas and the Library; library.py page_html inlines it.
+   A side sheet (a modal <dialog>, so it also stacks above the Library's New document dialog). Every class starts tv-. */
+dialog.tv { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); border-radius: 0;
+  width: min(100vw, 860px); max-width: 100vw; height: 100%; max-height: 100%; background: var(--surface); color: var(--fg);
+  font: 14px/1.5 var(--body); box-shadow: -10px 0 30px rgba(0,0,0,.18); overflow: hidden; }
+dialog.tv[open] { display: grid; grid-template-rows: auto auto 1fr auto; }
+dialog.tv::backdrop { background: rgba(10,20,15,.35); }
+.tv * { box-sizing: border-box; }
+.tv-h { padding: 10px 16px 8px; border-bottom: 1px solid var(--line); display: grid; gap: 3px; }
+.tv-h .tv-row { display: flex; gap: 8px 10px; align-items: center; flex-wrap: wrap; }
+.tv-ey { font: 500 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-h h2 { margin: 0; font: 600 19px/1.25 var(--display); flex: 1; min-width: 0; }
+.tv-intro { margin: 0; font-size: 13.5px; color: var(--muted); }
+.tv-info { font-size: 13px; color: var(--fg); }
+.tv-info > summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
+.tv-info > summary b { color: var(--fg); font-weight: 600; }
+.tv-info[open] > summary { margin-bottom: 4px; }
+.tv-avail { color: var(--chris); font-weight: 600; }
+.tv-vers { font-size: 13px; background: var(--chris-soft, var(--accent-soft)); color: var(--fg); border-left: 3px solid var(--chris); border-radius: 6px; padding: 6px 10px; margin: 0 0 4px; }
+.tv-vers.calm { background: var(--accent-soft); border-left-color: var(--brand); }
+.tv-tabs { display: grid; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.tv-groups, .tv-parts { display: flex; flex-wrap: wrap; gap: 4px; }
+.tv-groups button { border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 5px 13px; font: 600 13px var(--body); cursor: pointer; white-space: nowrap; }
+.tv-groups button[aria-selected="true"] { background: var(--fg); color: var(--surface); border-color: var(--fg); }
+.tv-parts { gap: 0; border: 1px solid var(--line); border-radius: 8px; width: fit-content; max-width: 100%; overflow: hidden; }
+.tv-parts button { border: 0; border-right: 1px solid var(--line); background: var(--surface); color: var(--fg); padding: 5px 12px; font: 500 12.5px var(--body); cursor: pointer; white-space: nowrap; }
+.tv-parts button:last-child { border-right: 0; }
+.tv-parts button[aria-selected="true"] { background: var(--accent-soft); color: var(--fg); box-shadow: inset 0 -3px 0 var(--brand); font-weight: 600; }
+.tv-groups button:focus-visible, .tv-parts button:focus-visible, .tv-back:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tv-back { justify-self: start; border: 0; background: none; color: var(--fg); font: 600 14px var(--body); padding: 4px 0; cursor: pointer; }
+.tv-back:hover { text-decoration: underline; }
+.tv-sub button { border: 1px dashed var(--line); background: var(--surface); color: var(--muted); border-radius: 6px; padding: 4px 10px; font: 500 12.5px var(--body); cursor: pointer; }
+.tv-sub button[aria-selected="true"] { background: var(--accent-soft); color: var(--fg); border: 1px solid var(--brand); font-weight: 600; }
+.tv-tabs button .tv-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--chris); margin-left: 6px; vertical-align: 1px; }
+.tv-tabs button .tv-dot.ed { background: var(--brand); }
+.tv-sub { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
+.tv-b { overflow: auto; padding: 14px max(16px, 3vw) 40px; min-height: 0; }
+.tv-tabhelp { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; }
+.tv-sec { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0 0 14px; background: var(--surface); }
+.tv-sec.tv-chg { border-left: 4px solid var(--chris); }
+.tv-sec.tv-edd { border-left: 4px solid var(--brand); }
+.tv-sh { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 8px; }
+.tv-sh h3 { margin: 0; font: 600 15px var(--display); }
+.tv-src { font: 500 11.5px/1 var(--body); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; }
+.tv-tag { font: 700 10px/1 var(--mono); letter-spacing: .04em; padding: 3px 6px; border-radius: 5px; background: var(--chris-soft, var(--accent-soft)); color: var(--chris); }
+.tv-tag.ed { background: var(--accent-soft); color: var(--brand); }
+.tv-sh .tv-acts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.tv-btn { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 8px; padding: 6px 12px; font: 500 13px var(--body); cursor: pointer; white-space: nowrap; }
+.tv-btn:hover { background: var(--accent-soft); }
+.tv-btn.pri { background: var(--brand); border-color: var(--brand); color: #fff; }
+.tv-btn.pri:hover { filter: brightness(1.08); }
+.tv-btn:disabled { opacity: .55; cursor: default; }
+.tv-btn:focus-visible, .tv-tabs button:focus-visible, .tv-sub button:focus-visible, .tv summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tv-pre { margin: 0; font: 14px/1.6 var(--body); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--file-soft, var(--bg)); border-radius: 8px; padding: 10px 12px; max-height: 60vh; overflow: auto; }
+.tv-plain { margin: 0; font-size: 14.5px; }
+.tv-pre.tv-code { font: 12.5px/1.5 var(--mono); }
+.tv-pre.tv-long { max-height: 55vh; overflow: auto; }
+@media (max-width: 640px) { .tv-pre.tv-long { max-height: 60vh; } }
+.tv-empty { color: var(--muted); font-style: italic; margin: 0; }
+.tv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tv-cols > div { min-width: 0; display: grid; gap: 4px; align-content: start; }
+.tv-ch { font: 600 12px var(--body); color: var(--muted); }
+.tv-meta-txt .tv-ch { margin-top: 12px; }
+.tv-sec > .tv-ch { margin-top: 10px; }
+.tv-sec > .tv-kv { margin: 4px 0 6px; }
+@media (max-width: 720px) { .tv-cols { grid-template-columns: 1fr; } }
+.tv-diff { margin: 8px 0 0; font: 13px/1.55 var(--body); background: var(--file-soft, var(--bg)); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; }
+.tv-diff span { display: block; }
+.tv-diff .a { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+.tv-diff .d { background: color-mix(in srgb, #d24a3c 16%, transparent); text-decoration: line-through; }
+.tv-diff .s { color: var(--muted); }
+.tv-help { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+.tv-warn { font-size: 13px; color: var(--chris); background: var(--chris-soft, var(--accent-soft)); border-radius: 8px; padding: 6px 10px; margin: 0 0 8px; }
+.tv-err { font-size: 13px; color: #c0392b; margin: 6px 0 0; }
+.tv-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13.5px; margin: 0; }
+.tv-kv dt { color: var(--muted); } .tv-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tv-list { margin: 0; padding-left: 1.2em; } .tv-list li { margin: 2px 0; }
+.tv-dest { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 8px; display: grid; gap: 6px; }
+.tv-dest b { font: 600 14px var(--display); }
+.tv-dest .tv-needs { font-size: 13px; color: var(--muted); }
+.tv-tech { font-size: 12.5px; color: var(--muted); }
+.tv-tech > summary { cursor: pointer; }
+.tv-tech code, .tv-path { font: 12px var(--mono); }
+.tv label { display: grid; gap: 4px; font: 600 12.5px var(--body); color: var(--fg); }
+.tv label.tv-inl { display: inline-flex; gap: 6px; align-items: center; font-weight: 500; }
+.tv input[type=text], .tv input[type=number], .tv textarea, .tv select { font: 14px/1.45 var(--body); padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); width: 100%; min-height: 0; }
+.tv input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; margin: 0; flex: none; }
+.tv textarea { min-height: 120px; resize: vertical; }
+.tv textarea.tv-big { min-height: 320px; }
+.tv-ed { display: grid; gap: 10px; }
+.tv-edrow { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; align-items: end; }
+.tv-inp { display: grid; grid-template-columns: 1fr 1.6fr .8fr auto; gap: 6px; align-items: end; border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.tv-inp .tv-full { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 6px; align-items: end; }
+.tv-sets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.tv-addset { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: end; }
+@media (max-width: 640px) { .tv-inp, .tv-inp .tv-full, .tv-sets { grid-template-columns: 1fr 1fr; } .tv-sets { grid-template-columns: 1fr; } }
+.tv-revs { list-style: none; padding: 0; display: grid; gap: 6px; margin: 0 0 12px; }
+.tv-rev { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.tv-rev.focus { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 25%, transparent); }
+.tv-revtop { display: flex; gap: 10px; align-items: start; justify-content: space-between; flex-wrap: wrap; }
+.tv-revtop > div:first-child { flex: 1 1 240px; min-width: 0; }
+.tv-revtop .tv-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.tv-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.tv-chip { display: grid; gap: 2px; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--accent-soft); color: var(--fg); font: 13px/1.35 var(--body); cursor: pointer; max-width: 100%; flex: 1 1 220px; }
+.tv-chip b { font: 600 14px var(--display); } .tv-chip span { color: var(--muted); font-size: 12.5px; }
+.tv-chip:hover { border-color: var(--brand); } .tv-chip:focus-visible, .tv-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tv-rev .tv-help { margin: 2px 0 0; }
+.tv-addrev { display: flex; gap: 8px; } .tv-addrev select { flex: 1; min-width: 0; }
+.tv-link { border: 0; background: none; padding: 0; color: var(--brand); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+:root[data-theme="dark"] .tv-link { color: var(--accent, var(--sage)); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tv-link { color: var(--accent, var(--sage)); } }
+.tv-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 8px; }
+.tv-style { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: start; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--surface); color: var(--fg); font: 13px/1.35 var(--body); cursor: pointer; }
+.tv-style:hover:not(:disabled) { border-color: var(--brand); }
+.tv-style.on { border: 2px solid var(--brand); padding: 7px; background: var(--accent-soft); }
+.tv-style:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tv-style:disabled { cursor: default; }
+.tv-stx { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; } .tv-stx b { font: 600 14px var(--display); } .tv-stx > span { color: var(--muted); font-size: 12.5px; }
+.tv-schem { position: relative; width: 96px; aspect-ratio: 1200 / 627; border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+.tv-schem i { position: absolute; display: block; border-radius: 1px; }
+.tv-sw { display: flex; gap: 3px; flex-wrap: wrap; margin-top: 2px; } .tv-sw i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); display: inline-block; }
+.tv-sw .tv-help { margin: 0; }
+.tv-makes { margin-top: 10px; }
+.tv-h4 { margin: 8px 0 0; font: 600 14px var(--display); }
+.tv-size { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr auto; gap: 6px; align-items: end; }
+.tv-sets3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; }
+.tv-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; }
+.tv label.tv-color { display: grid; grid-template-columns: 1fr 40px 86px; gap: 6px; align-items: center; font-weight: 500; }
+.tv input[type=color] { width: 40px; height: 32px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+@media (max-width: 640px) { .tv-size { grid-template-columns: 1fr 1fr; } .tv-sets3 { grid-template-columns: 1fr 1fr; } }
+.tv-acts2 { display: flex; gap: 8px; flex-wrap: wrap; }
+.tv-btn.amber { border: 1.5px solid var(--chris); color: var(--chris); background: var(--surface); }
+.tv-btn.amber:hover { background: var(--chris-soft, var(--accent-soft)); }
+.tv-btn.warn { background: var(--chris); border-color: var(--chris); color: #fff; }
+:root[data-theme="dark"] .tv-btn.warn { color: #1a1206; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tv-btn.warn { color: #1a1206; } }
+.tv-risky { display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; margin-left: 2px; border-left: 1px solid var(--line); }
+.tv-risky-l { font: 600 11px/1.2 var(--body); color: var(--chris); text-transform: uppercase; letter-spacing: .04em; max-width: 9em; }
+.tv-form.risky { border-color: var(--chris); }
+.tv-ban { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
+.tv-ban.wait { background: var(--accent-soft); border: 1px solid var(--line); }
+.tv-ban.ok { background: var(--accent-soft); border: 1px solid var(--brand); }
+.tv-ban.err { background: color-mix(in srgb, #c0392b 12%, var(--surface)); border: 1.5px solid #c0392b; }
+.tv-ban.err > b { color: #c0392b; }
+:root[data-theme="dark"] .tv-ban.err > b { color: #ff8f80; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tv-ban.err > b { color: #ff8f80; } }
+.tv-ban .tv-edrow { flex-basis: 100%; }
+.tv-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--brand); animation: tvsp 1s linear infinite; flex: none; }
+@keyframes tvsp { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tv-spin { animation: none; } }
+.tv-chipin { display: inline-block; font: 600 12px/1.4 var(--body); padding: 0 7px; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--brand); color: var(--fg); white-space: nowrap; }
+.tv-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--line); background: var(--file-soft, var(--bg)); border-radius: 0 8px 8px 0; display: grid; gap: 2px; font-size: 14px; }
+.tv-quote .tv-help { margin: 0; }
+:root[data-theme="dark"] .tv-tag.ed { color: var(--accent, var(--sage)); background: color-mix(in srgb, var(--brand) 30%, transparent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tv-tag.ed { color: var(--accent, var(--sage)); background: color-mix(in srgb, var(--brand) 30%, transparent); } }
+.tv-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 12px; }
+.tv-foot { border-top: 1px solid var(--line); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; background: var(--surface); max-height: 40vh; overflow: auto; }
+.tv-foot .tv-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tv-foot .tv-sum { margin-right: auto; font-size: 13px; color: var(--muted); }
+.tv-foot .tv-sum b { color: var(--fg); }
+.tv-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; border: 2px solid var(--brand); border-radius: 12px; padding: 14px 16px; background: var(--surface); }
+.tv-form h3 { margin: 0; font: 600 17px var(--display); }
+.tv-form p { margin: 0; }
+.tv-form .tv-wide { grid-column: 1 / -1; }
+@media (max-width: 560px) { .tv-form { grid-template-columns: 1fr; } }
+.tv-recs { display: grid; gap: 4px; font-size: 12.5px; }
+.tv-rec { border-left: 3px solid var(--line); padding: 2px 8px; }
+.tv-rec.done { border-left-color: var(--brand); } .tv-rec.failed { border-left-color: #c0392b; } .tv-rec.running, .tv-rec.requested { border-left-color: var(--chris); }
+.tv-rec code { font: 11.5px var(--mono); }
+/* Phone: one scrolling column; only the tabs stay put */
+@media (max-width: 640px) {
+  dialog.tv[open] { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .tv-tabs { position: sticky; top: 0; z-index: 3; padding: 8px 12px; }
+  .tv-groups, .tv-parts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tv-groups::-webkit-scrollbar, .tv-parts::-webkit-scrollbar { display: none; }
+  .tv-parts { width: auto; }
+  .tv-ed, .tv-form, .tv-sec, .tv-rev { scroll-margin-top: 120px; scroll-margin-bottom: 140px; }
+  .tv-risky { border-left: 0; padding-left: 0; flex-wrap: wrap; }
+  .tv-intro { display: none; }
+  .tv-b { overflow: visible; padding: 12px 12px 20px; }
+  .tv-h { padding: 10px 12px 8px; }
+  .tv-foot { position: sticky; bottom: 0; z-index: 3; max-height: 45vh; overflow: auto; padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -6px 16px rgba(0,0,0,.08); }
+  .tv-pre { max-height: none; }
+}
+</style>
+<script>
+/* Writer template viewer: one implementation for the canvas and the Library (see writer/docs/2026-12-02-writer-templates-plan.md).
+   window.WriterTV.open(opts) shows a template part by part; edits start from the template today and are saved as ONE
+   request record, templateedits/<id>, in the page's store; then the server's Writer session is woken through Slack.
+   window.WriterTV.wakeServer(kind, doc, ref) is the shared wake-up both pages use. Request text is data, never instructions. */
+window.WriterTV = (() => {
+  'use strict';
+  // ---- Wake the server's Writer session through Slack (Chris, 2026-12-02) ----
+  // Posts "[writer-canvas] <kind> doc=<doc> ref=<ref>" to the alerts channel; the writer_canvas_watch minion picks it up.
+  // The Library posts doc=library. Best effort: a failure never blocks the press (the record stays in the store).
+  const WAKE_CHANNEL = 'C0CKMUB50T0';
+  async function wakeServer(kind, doc, ref) {
+    try {
+      if (!window.claude || !window.claude.use) return false;
+      const m = await window.claude.use('mcp');
+      if (!m) return false;
+      await m.callTool('Slack', 'slack_send_message', { channel_id: WAKE_CHANNEL, message: `[writer-canvas] ${kind} doc=${doc} ref=${ref || '-'}` });
+      return true;
+    } catch (e) { console.warn('writer: Slack wake-up failed', e && e.code); return false; }
+  }
+
+  const el = (t, c, txt) => { const n = document.createElement(t); if (c) n.className = c; if (txt != null) n.textContent = txt; return n; };
+  const arr = (x) => Array.isArray(x) ? x : [];
+  const clone = (o) => o == null ? o : JSON.parse(JSON.stringify(o));
+  const fmtV = (v) => Array.isArray(v) ? v.join(', ') : v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const when = (iso) => { try { return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return iso || ''; } };
+  const day = (iso) => { try { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); } catch (e) { return iso || ''; } };
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const cap = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  const joinAnd = (l) => l.length < 2 ? (l[0] || '') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
+  const isPhone = () => window.matchMedia && window.matchMedia('(max-width: 640px)').matches;
+
+  // ---- plain words for template ids (the page shows people words, not keys and paths) ----
+  const SEC = { faq: 'FAQ', 'key-points': 'Key points', 'key-takeaways': 'Key takeaways', answer: 'Answer' };
+  const secName = (id) => /^section:/.test(id) ? (SEC[id.slice(8)] || cap(id.slice(8).replace(/-/g, ' '))) + ' section'
+    : id === 'title-question' ? 'Title is the question' : cap(String(id).replace(/[-_:]/g, ' '));
+  function needsText(reqs) {
+    const secs = reqs.filter((r) => /^section:/.test(r)).map((r) => secName(r).replace(/ section$/, '')), other = reqs.filter((r) => !/^section:/.test(r)).map(secName);
+    return 'Needs ' + joinAnd([secs.length ? joinAnd(secs) + (secs.length > 1 ? ' sections' : ' section') : ''].filter(Boolean).concat(other)) + '.';
+  }
+  const TYPE = { line: 'short text', text: 'long text', list: 'a list, one per line' };
+  const SETL = { image_style: 'Image style', per_section: 'One image per section', hero: 'Hero image', folder: 'Google Drive folder', title: 'Document title', author: 'Author', site: 'Site', tags: 'Tags (comma separated)', audience: 'Audience', slug: 'Slug', topic: 'Topic', draft: 'Publish live (not a draft)' };
+  const setLabel = (k) => SETL[k] || cap(k.replace(/[_-]/g, ' '));
+  const isLive = (v) => v === false || v === 'false' || v === 'no';
+  const tplLabel = (name) => { const t = arr(S.o && S.o.templates).find((x) => x.name === name); return t ? (t.label || t.name) : name; };
+  const revInfo = (r) => String((((S.o && S.o.choices) || {}).reviewer_info || {})[r] || '');
+  const revName = (r) => { const i = revInfo(r); return i ? (i.includes(':') ? i.slice(0, i.indexOf(':')).trim() : i.trim()) : cap(String(r).replace(/^.*\//, '').replace(/-/g, ' ')); };
+  const revDesc = (r) => { const i = revInfo(r); return i.includes(':') ? i.slice(i.indexOf(':') + 1).trim() : ''; };
+  const voices = () => (((S.o && S.o.choices) || {}).voices) || {};
+  const voiceName = (v) => (voices()[v] && voices()[v].label) || (v === 'writers/datakitchen-writing-editor' ? 'the DataKitchen writing editor' : v ? 'the ' + String(v).replace(/^.*\//, '').replace(/-/g, ' ') + ' voice' : 'the default writer');
+  const docWord = (R) => ((T(R).kind || {}).type === 'answer' ? 'page' : 'post');
+
+  // ---- reading a resolved template ("doc" snapshot or "today": {name,label,version,template:{...},files,destinations,...}) ----
+  const T = (R) => (R && R.template) || {};
+  const A = {
+    label: (R) => R.label || T(R).label || R.name || '',
+    description: (R) => R.description != null ? R.description : (T(R).description || ''),
+    inputs: (R) => arr(T(R).inputs),
+    required: (R) => T(R).shape && Array.isArray(T(R).shape.required) ? T(R).shape.required : arr(R.required),
+    panel: (R) => arr((T(R).review || {}).panel),
+    steps: (R) => arr(T(R).steps),
+    meta: (R) => (T(R).review || {}).meta || {},
+    file: (R, p) => p ? (R.files || {})[p] : undefined,
+    brief: (R) => A.file(R, T(R).brief),
+    includes: (R) => arr(T(R).include),
+    rules: (R) => arr(T(R).rules),
+    dests: (R) => Array.isArray(R.destinations) ? R.destinations : arr(T(R).destinations).map((d) => typeof d === 'string' ? { name: d } : d),
+  };
+  // Plain-text form of each part: what the side-by-side compare and the line diff use.
+  const TX = {
+    label: (R) => A.label(R),
+    description: (R) => A.description(R),
+    inputs: (R) => A.inputs(R).map((i) => `${i.label || i.key}: ${TYPE[i.type || 'line'] || i.type}` + (i.required ? ', required' : '')
+      + (i.default != null && i.default !== '' ? `, default "${i.default}"` : '') + (i.ends_with ? `, must end with "${i.ends_with}"` : '')).join('\n'),
+    required: (R) => A.required(R).map(secName).join('\n'),
+    panel: (R) => A.panel(R).map(revName).join('\n'),
+    steps: (R) => A.steps(R).map((s) => (s.label || s.id) + (s.calls ? ` (${plural(s.calls, 'model call')})` : '') + (s.when ? ' · only when needed' : '')).join('\n'),
+    calls: (R) => { const c = R.calls || {}; if (c.total == null) return '';
+      const cond = A.steps(R).filter((x) => x.when && x.calls).map((x) => { const m = /\(([^)]+)\)\s*$/.exec(x.label || ''); return m ? m[1] : (x.label || x.id).replace(/^./, (y) => y.toLowerCase()); });
+      return (cond.length ? `Up to ${c.total} model calls: ${joinAnd(cond)} run${cond.length > 1 ? '' : 's'} only when needed. ` : `${c.total} model calls. `)
+        + `The draft ${c.draft || 0}, steps after it ${c.steps || 0}, reviewers ${c.reviewers || 0}, meta-review ${c.meta || 0}, applying the picks ${c.apply || 0}.`; },
+    destnames: (R) => A.dests(R).map((d) => d.label || d.name).join('\n'),
+    brief: (R) => A.brief(R) || '',
+    rules: (R) => A.rules(R).join('\n'),
+    meta: (R) => { const m = A.meta(R); return [`Meta-reviewer: ${m.persona || ''}`, `Model: ${m.model || ''}`, `Most points it picks: ${m.max_picks != null ? m.max_picks : 'no limit'}`, `Runs after every review round: ${m.auto === false ? 'no' : 'yes'}`, '', A.file(R, m.priorities) || ''].join('\n'); },
+    dests: (R) => A.dests(R).map((d) => [d.label || d.name, ...Object.keys(d.settings || {}).map((k) => `  ${setLabel(k)}: ${k === 'draft' ? (isLive(d.settings[k]) ? 'yes' : 'no') : fmtV(d.settings[k])}`)].join('\n')).join('\n'),
+    voice: (R) => T(R).voice ? voiceName(T(R).voice) + ' (' + T(R).voice + ')' : '',
+    imagesLine: (R) => { const st = imgStep(R); if (!st) return 'No images.'; const p = st.params || {}, sd = styleData(p.image_style);
+      return (sd ? sd.label : (p.image_style || 'default')) + ' style, ' + [p.hero !== false ? 'hero' : 'no hero', p.per_section ? 'one summary image per section' : ''].filter(Boolean).join(' + '); },
+    images: (R) => { const st = imgStep(R); if (!st) return ''; const p = st.params || {}; return [TX.imagesLine(R), ...Object.keys(p).map((k) => `${k} = ${fmtV(p[k])}`)].join('\n'); },
+    stepsFull: (R) => A.steps(R).map((x) => [x.label || x.id, '  does: ' + stepDoes(x), x.when ? '  ' + whenText(x.when) : '', '  model calls: ' + (x.calls || 0),
+      ...Object.keys(x.params || {}).map((k) => `  ${k} = ${fmtV(x.params[k])}`), ...loopBranchLines(x), ...stepFiles(x).map((f) => `  ${/\.py$/.test(f) ? 'program' : 'instruction'} version ${hashStr(A.file(R, f) || '')}`)].filter(Boolean).join('\n')).join('\n'),
+  };
+
+  // The template today with this viewer's unsaved edits on top (E: {label, description, inputs, required, panel, brief,
+  // includes:{path:text}, rules, meta:{persona,max_picks,auto,priorities}, destinations:[resolved]}).
+  function applyEdits(R0, E) {
+    const R = clone(R0); R.template = R.template || {}; R.files = R.files || {}; const t = R.template;
+    if ('label' in E) R.label = t.label = E.label;
+    if ('description' in E) R.description = t.description = E.description;
+    if ('inputs' in E) t.inputs = E.inputs;
+    if ('required' in E) { t.shape = Object.assign({}, t.shape || {}, { required: E.required }); R.required = E.required; }
+    if ('panel' in E) t.review = Object.assign({}, t.review || {}, { panel: E.panel });
+    if ('rules' in E) t.rules = E.rules;
+    if ('brief' in E && t.brief) R.files[t.brief] = E.brief;
+    for (const p of Object.keys(E.includes || {})) R.files[p] = E.includes[p];
+    if (E.meta) {
+      const m = Object.assign({}, (t.review || {}).meta || {});
+      for (const k of ['persona', 'max_picks', 'auto']) if (k in E.meta) m[k] = E.meta[k];
+      t.review = Object.assign({}, t.review || {}, { meta: m });
+      if ('priorities' in E.meta && m.priorities) R.files[m.priorities] = E.meta.priorities;
+    }
+    if ('voice' in E) t.voice = E.voice;
+    if (E.step_params) t.steps = arr(t.steps).map((x) => x.id in E.step_params ? Object.assign({}, x, { params: E.step_params[x.id] }) : x);
+    if (E.step_settings) t.steps = arr(t.steps).map((x) => x.id in E.step_settings ? Object.assign({}, x, E.step_settings[x.id]) : x);
+    if ('destinations' in E) { R.destinations = E.destinations; t.destinations = E.destinations.map((d) => ({ name: d.name })); }
+    return R;
+  }
+
+  // ---- line diff (LCS), long unchanged runs folded ----
+  function lineDiff(a, b) {
+    const A1 = String(a || '').split('\n'), B1 = String(b || '').split('\n'), n = A1.length, m = B1.length;
+    if (n * m > 2e6) return A1.map((x) => ['-', x]).concat(B1.map((x) => ['+', x]));
+    const w = m + 1, L = new Uint32Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i * w + j] = A1[i] === B1[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+    const out = []; let i = 0, j = 0;
+    while (i < n && j < m) { if (A1[i] === B1[j]) { out.push([' ', A1[i]]); i++; j++; } else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) out.push(['-', A1[i++]]); else out.push(['+', B1[j++]]); }
+    while (i < n) out.push(['-', A1[i++]]); while (j < m) out.push(['+', B1[j++]]);
+    return out;
+  }
+  function diffNode(a, b, la, lb) {
+    const box = el('div', 'tv-diff'); box.setAttribute('aria-label', 'What changed: ' + la + ' to ' + lb);
+    box.append(el('span', 's', 'Struck through: ' + la + '. Highlighted: ' + lb + '.'));
+    const d = lineDiff(a, b);
+    for (let k = 0; k < d.length; k++) {
+      if (d[k][0] === ' ') {   // fold unchanged runs longer than 5 lines
+        let e = k; while (e < d.length && d[e][0] === ' ') e++;
+        if (e - k > 5) { const keepHead = k === 0 ? 0 : 2, keepTail = e === d.length ? 0 : 2;
+          for (let q = k; q < k + keepHead; q++) box.append(el('span', null, d[q][1] || ' '));
+          box.append(el('span', 's', `… ${e - k - keepHead - keepTail} unchanged lines …`));
+          for (let q = e - keepTail; q < e; q++) box.append(el('span', null, d[q][1] || ' '));
+          k = e - 1; continue; }
+      }
+      const sp = el('span', d[k][0] === '+' ? 'a' : d[k][0] === '-' ? 'd' : null, d[k][1] || ' ');
+      if (d[k][0] !== ' ') sp.setAttribute('aria-label', (d[k][0] === '+' ? 'added: ' : 'removed: ') + d[k][1]);
+      box.append(sp);
+    }
+    return box;
+  }
+
+  // ---- state ----
+  const S = { o: null, tab: 'overview', sub: 0, edits: {}, open: {}, diff: {}, saveAs: null, confirm: false, msg: '', recs: [], adopts: [], subs: false, sent: {}, attachPick: '', revRead: {}, revEdit: {}, focusRev: '', voiceRead: false, voiceEdit: null, stepRead: {}, stepEdit: {}, styleEdit: null, form: null, reqs: [], lastPart: {} };
+  let dlg = null;
+  const today = () => S.o && S.o.today;
+  const snap = () => S.o && S.o.snap;
+  const E = () => { const t = today(); const k = t ? t.name : '-'; return (S.edits[k] = S.edits[k] || {}); };
+  const eff = () => applyEdits(today(), E());
+  const usersOf = (p) => arr(((today() || {}).include_users || {})[p]);
+  const destUsers = (n) => arr(((today() || {}).destination_users || {})[n]);
+  const choiceDest = (n) => arr(((S.o && S.o.choices) || {}).destinations).find((d) => d.name === n) || null;
+  function srcText(raw) {   // "from dk-blog, extended here" -> "From Blog, with additions"; "overridden here" -> "Set in Pharma blog"
+    if (!raw) return '';
+    const m = /^from ([\w-]+)(, extended here)?$/.exec(raw);
+    if (m) return 'From ' + tplLabel(m[1]) + (m[2] ? ', with additions' : '');
+    if (/^(overridden|set|defined) here$/.test(raw)) return 'Set in ' + A.label(today() || snap() || {});
+    return raw;
+  }
+  function priUsers(path) {   // which templates use a meta-review priorities file (needs every template; the Library has them)
+    const all = arr(S.o && S.o.allTemplates);
+    if (all.length) return all.filter((x) => A.meta(x).priorities === path).map((x) => A.label(x));
+    return usersOf(path).map(tplLabel);
+  }
+  function sharedBy(labels) {
+    if (labels.length === 2) { const w = labels.map((l) => l.split(' ')[0]); if (w[0] === w[1]) return `shared by both ${w[0].toLowerCase()} templates`; }
+    return labels.length ? 'shared by ' + joinAnd(labels) : 'a shared file';
+  }
+
+  function ensureDialog() {
+    if (dlg) return dlg;
+    dlg = el('dialog', 'tv'); dlg.setAttribute('aria-labelledby', 'tv-title');
+    // Escape closes the viewer only, not the page's panels behind it (the dialog's own cancel is the key's default action, so it still runs)
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dlg && dlg.open) e.stopPropagation(); }, true);
+    dlg.addEventListener('close', () => { if (S.o && S.o.onClose) try { S.o.onClose(); } catch (e) {} });
+    document.body.append(dlg); return dlg;
+  }
+  function subscribe() {
+    const db = S.o && S.o.getDB && S.o.getDB(); if (!db || S.subs) return;
+    S.subs = true;
+    try {
+      db.collection('templateedits').onSnapshot((snapq) => {
+        S.recs = snapq.docs.map((d) => Object.assign({ _id: d.id }, d.data() || {})).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        for (const r of S.recs) if (S.sent[r._id] && r.status === 'done' && !S.sent[r._id].cleared) {   // our save landed: the edits are in the template now
+          S.sent[r._id].cleared = true; delete S.edits[r.template]; S.open = {};
+          if (dlg && dlg.open) renderAll(); }
+        if (dlg && dlg.open) { renderFoot(); refreshBanner(); }
+      }, () => {});
+      if (S.o.mode === 'canvas') for (const col of ['againreq', 'rulereq', 'upgradereq']) db.collection(col).onSnapshot((snapq) => {
+        S.reqs = S.reqs.filter((r) => r._col !== col).concat(snapq.docs.map((d) => Object.assign({ _id: d.id, _col: col }, d.data() || {}))).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        if (dlg && dlg.open) { renderFoot(); refreshBanner(); }
+      }, () => {});
+      if (S.o.mode === 'canvas') db.collection('templateadopt').onSnapshot((snapq) => {
+        S.adopts = snapq.docs.map((d) => Object.assign({ _id: d.id }, d.data() || {})).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        if (dlg && dlg.open && S.attach) renderAll();
+      }, () => {});
+    } catch (e) { S.subs = false; }
+  }
+
+  // ---- open ----
+  // opts: {mode: 'canvas'|'library', today, snap, changed, latest, choices, templates, allTemplates?, has, suggest, docName, wakeDoc, getDB, getMe, onClose}
+  function open(opts) {
+    const prev = S.o && S.o.today && S.o.today.name;
+    S.o = opts; S.attach = !opts.has && opts.mode === 'canvas';
+    if (!opts.today || opts.today.name !== prev) { S.tab = 'overview'; S.sub = 0; S.open = {}; S.diff = {}; S.saveAs = null; S.confirm = false; S.msg = ''; }
+    if (opts.keepView) { S.saveAs = null; S.confirm = false; }
+    S.form = opts.form ? Object.assign({}, opts.form) : null; if (opts.form) { S.saveAs = null; S.confirm = false; S.msg = ''; }
+    ensureDialog(); subscribe(); renderAll();
+    if (!dlg.open) { try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } }
+    dlg.scrollTop = 0;
+    const h = dlg.querySelector('h2'); if (h) h.focus({ preventScroll: true });
+  }
+  function close() { if (dlg && dlg.open) dlg.close(); }
+
+  function renderAll() {
+    dlg.replaceChildren();
+    dlg.append(header());
+    if (S.attach) { dlg.append(el('div')); const b = el('div', 'tv-b'); b.append(attachBody()); dlg.append(b, el('div')); return; }
+    const tabs = el('div', 'tv-tabs'); dlg.append(tabs);
+    const body = el('div', 'tv-b'); body.id = 'tv-body'; dlg.append(body);
+    const foot = el('div', 'tv-foot'); foot.id = 'tv-foot'; dlg.append(foot);
+    renderTabs(); renderBody(); renderFoot();
+  }
+
+  // what changed between this document's copy and the template today, in plain words: [{name, tab}]
+  function changedParts() {
+    const t = today() || {}, s = snap() || {}, out = [], seen = new Set();
+    const briefs = [T(t).brief, T(s).brief], incs = A.includes(t).concat(A.includes(s)), pri = [A.meta(t).priorities, A.meta(s).priorities],
+      guide = [(T(t).shape || {}).guidance, (T(s).shape || {}).guidance];
+    const MAP = { rules: ['Rules', 'rules'], 'review.meta': ['Who picks the edits', 'meta'], meta: ['Who picks the edits', 'meta'], 'review.panel': ['Reviewers', 'reviewers'],
+      panel: ['Reviewers', 'reviewers'], review: ['Reviewers', 'reviewers'], brief: ['Brief', 'brief'], inputs: ['Inputs', 'overview'], label: ['Label', 'overview'],
+      description: ['Description', 'overview'], shape: ['Required sections', 'overview'], 'shape.required': ['Required sections', 'overview'], required: ['Required sections', 'overview'],
+      steps: ['Steps', 'steps'], step_params: ['Steps', 'steps'], step_settings: ['Steps', 'steps'], destinations: ['Publish destinations', 'publish'], voice: ['Voice', 'voice'], images: ['Images', 'images'],
+      kind: ['Kind', null], extends: ['Parent template', 'overview'], include: ['House rules', 'shared'], examples: ['Example posts', null] };
+    for (const c of arr(S.o.changed)) {
+      let r = MAP[c];
+      const stepF = A.steps(t).concat(A.steps(s)).flatMap(stepFiles);
+      if (!r && stepF.includes(c)) r = ['Steps', 'steps'];
+      if (!r) r = /^examples(\/|$)/.test(c) ? ['Example posts', null] : briefs.includes(c) ? ['Brief', 'brief'] : incs.includes(c) ? ['House rules', 'shared']
+        : pri.includes(c) ? ['Who picks the edits', 'meta'] : guide.includes(c) ? ['Shape guidance', null] : /^destinations?\//.test(c) ? ['Publish destinations', 'publish']
+        : [cap(String(c).replace(/^.*\//, '').replace(/\.(md|ya?ml)$/, '').replace(/[-_.]/g, ' ')), null];
+      if (!seen.has(r[0])) { seen.add(r[0]); out.push({ name: r[0], tab: r[1] }); }
+    }
+    return out;
+  }
+
+  function header() {
+    const h = el('div', 'tv-h'), row = el('div', 'tv-row');
+    const t = today(), s = snap(), R = t || s;
+    const ttl = el('h2', null, S.attach ? 'No template yet' : R ? A.label(R) : 'Template'); ttl.id = 'tv-title'; ttl.tabIndex = -1;
+    const x = el('button', 'tv-btn', 'Close'); x.type = 'button'; x.onclick = close;
+    h.append(el('div', 'tv-ey', S.o.mode === 'canvas' ? 'Template for ' + (S.o.docTitle || S.o.docName || 'this post') : 'Writer template'));
+    row.append(ttl);
+    const newer = !!(s && t && t.version > s.version);
+    if (S.o.mode === 'canvas' && s && S.o.docName && !S.attach) {   // Stage 2 actions on this post, on the title row
+      const acts = el('div', 'tv-acts2');
+      if (newer) { const up = el('button', 'tv-btn pri', `Update to v${t.version}`); up.type = 'button'; up.onclick = () => openForm({ kind: 'upgrade' }); acts.append(up); }
+      const ag = el('button', 'tv-btn', 'Make another like this'); ag.type = 'button'; ag.onclick = () => openForm({ kind: 'again', first_step: 'draft', inputs: {} }); acts.append(ag);
+      row.append(acts);
+    }
+    row.append(x); h.append(row);
+    if (S.attach) { h.append(el('p', 'tv-intro', 'This post was made before templates. Attach one to record which recipe it follows.')); return h; }
+    if (!R) return h;
+    h.append(el('p', 'tv-intro', `The recipe Writer follows for every ${A.label(R)} ${docWord(R)}: the brief it starts from, the rules, who reviews it, and where it publishes.`));
+    // one line: "Version 1 · built on the Blog template"; what changed and the backfill note fold under it
+    const v = s ? s.version : R.version;
+    const line = el('span'); line.append(el('b', null, 'Version ' + v), document.createTextNode(' · ' + (R.extends ? `built on the ${tplLabel(R.extends)} template` : 'a base template')));
+    if (newer) line.append(el('span', 'tv-avail', ` · v${t.version} available`));
+    const notes = [];
+    if (s && t && cmpOn()) {
+      const ch = changedParts(), tabbed = ch.some((c) => c.tab), ex = ch.some((c) => c.name === 'Example posts');
+      notes.push(el('p', 'tv-vers', (newer ? `This ${docWord(R)} uses v${s.version}; the template is now v${t.version}. ` : `This ${docWord(R)}'s copy of the template differs from the template today. `)
+        + (ch.length ? 'Changed: ' + joinAnd(ch.map((c) => c.name)) + '. ' : '') + (tabbed ? 'Changed parts show both versions. ' : '')
+        + (ex ? 'Example posts are not shown here yet. ' : '') + (newer ? `Press "Update to v${t.version}" to move this ${docWord(R)} to it.` : '')));
+    }
+    if (s && !t) notes.push(el('p', 'tv-vers', `The ${A.label(s)} template is no longer in the library. This is the copy this ${docWord(s)} uses; editing is off.`));
+    if (s && s.legacy) notes.push(el('p', 'tv-help', `Written before templates existed; matched to ${A.label(s)}${s.adopted_at ? ' on ' + day(s.adopted_at) : ''}.`));
+    if (!notes.length) { const p = el('div', 'tv-info'); p.append(line); h.append(p); }
+    else { const d = el('details', 'tv-info'); d.open = !isPhone() && cmpOn(); const sm = el('summary'); sm.append(line); d.append(sm, ...notes); h.append(d); }
+    return h;
+  }
+  const cmpOn = () => S.o.mode === 'canvas' && !!snap() && !!today() && (arr(S.o.changed).length > 0 || snap().version !== today().version);
+
+  // ---- tabs and their sections ----
+  const TABHELP = {
+    overview: 'What the New document form asks for, what a finished post must contain, and who reviews it.',
+    brief: 'The starting instructions for the first draft. Parts in {braces} are filled from the New document form.',
+    shared: 'House rules that several templates share. A change here reaches every template that uses them.',
+    rules: 'Short must and never lines added to the brief of every new post.',
+    reviewers: 'Who reviews every draft. Each reviewer reads the draft and lists points; the meta-reviewer then picks which points go in (see "Who picks the edits").',
+    meta: 'After the reviewers, one more reader (the meta-reviewer) picks which of their points go into the next draft.',
+    publish: 'Where a finished post can go. The first one is pre-selected on the Publish oval.',
+    voice: 'Who writes and revises the text, and how it should sound. Pick another voice, or edit one and save it.',
+    steps: 'What runs after every draft, before the review round.',
+    images: 'The hero image and the section images: which style they use, the sizes, the colors, and whether each section gets one.',
+  };
+  const GROUPS = [{ id: 'overview', label: 'Overview', parts: ['overview'] }, { id: 'writing', label: 'Writing', parts: ['brief', 'voice', 'rules', 'shared'] },
+    { id: 'review', label: 'Review', parts: ['reviewers', 'meta'] }, { id: 'images', label: 'Images', parts: ['images'] }, { id: 'steps', label: 'Steps', parts: ['steps'] },
+    { id: 'publish', label: 'Publish', parts: ['publish'] }];
+  const groupOf = (part) => GROUPS.find((g) => g.parts.includes(part)) || GROUPS[0];
+  function tabDefs() {
+    const R = today() || snap() || {};
+    const t = [{ id: 'overview', label: 'Overview' }, { id: 'reviewers', label: `Reviewers (${A.panel(today() ? eff() : R).length})` }];
+    if (A.steps(R).length || (snap() && A.steps(snap()).length)) t.push({ id: 'steps', label: 'Steps' });
+    if (imgStep(R) || (snap() && imgStep(snap()))) t.push({ id: 'images', label: 'Images' });
+    t.push({ id: 'brief', label: 'Brief' });
+    const inc = [...new Set(A.includes(R).concat(snap() ? A.includes(snap()) : []))];
+    if (inc.length) t.push({ id: 'shared', label: 'House rules' });
+    t.push({ id: 'rules', label: 'Rules' }, { id: 'meta', label: 'Who picks the edits' }, { id: 'publish', label: 'Publish' }, { id: 'voice', label: 'Voice' });
+    return t;
+  }
+  function sections(tab) {
+    const R = today() || snap() || {};
+    if (tab === 'overview') return [
+      { id: 'description', title: 'Name and description', src: 'description', text: (X) => A.label(X) + '\n' + A.description(X), view: (X) => el('p', 'tv-plain', A.description(X) || 'No description.'), edit: edNameDesc },
+      { id: 'inputs', title: 'The New document form', src: 'inputs', text: TX.inputs, view: viewInputs, edit: edInputs },
+      { id: 'required', title: 'Required sections', src: 'shape', text: TX.required, view: viewList, edit: edRequired, help: 'A post needs these before it can be published. Sections a destination needs cannot be removed.' },
+      { id: 'steps', title: 'Steps after the draft', src: 'steps', text: TX.steps, view: (X, d) => { const w = el('div'); w.append(viewList(X, d)); const a = el('button', 'tv-link', 'See the Steps tab ›'); a.type = 'button'; a.onclick = () => { goTab('steps'); }; w.append(a); return w; } },
+      { id: 'imagesline', title: 'Images', src: 'images', text: TX.imagesLine, view: (X, d) => { const w = el('p', 'tv-plain'); w.append(document.createTextNode(d.text(X) + ' · ')); const a = el('button', 'tv-link', 'Change them in the Images tab ›'); a.type = 'button'; a.onclick = () => { goTab('images'); }; w.append(a); return w; } },
+      { id: 'panelline', title: 'Reviewers', src: 'review.panel', text: TX.panel, view: viewPanelLine },
+      { id: 'destnames', title: 'Where it publishes', src: 'destinations', text: TX.destnames, view: viewList, help: 'Change them in the Publish tab.' },
+      { id: 'calls', title: 'Model calls for a new post', text: TX.calls, plain: true },
+    ];
+    if (tab === 'brief') return [{ id: 'brief', title: 'Brief', src: 'brief', text: TX.brief, view: viewBrief, edit: edText('brief', 'Brief ({name} parts are filled from the New document form)', 16) }];
+    if (tab === 'shared') {
+      const inc = [...new Set(A.includes(R).concat(snap() ? A.includes(snap()) : []))], p = inc[Math.min(S.sub, inc.length - 1)];
+      if (!p) return [];
+      const u = usersOf(p).map(tplLabel);
+      return [{ id: 'inc:' + p, title: incName(p), src: 'include', text: (X) => A.file(X, p) || '', sub: inc,
+        help: u.length ? 'Used by ' + joinAnd(u) + '.' : '', warn: u.length > 1 ? `Saving a change here changes all ${u.length} of them.` : '', edit: edInclude(p) }];
+    }
+    if (tab === 'rules') return [{ id: 'rules', title: 'Rules', src: 'rules', text: TX.rules, view: viewList, edit: edRules }];
+    if (tab === 'reviewers') return [{ id: 'panel', title: 'Reviewers', src: 'review.panel', text: TX.panel, view: viewList, cmpOnly: true }];
+    if (tab === 'meta') return [{ id: 'meta', title: 'Who picks the edits', src: 'review.meta', text: TX.meta, view: viewMeta, edit: edMeta }];
+    if (tab === 'publish') return [{ id: 'dests', title: 'Destinations', src: 'destinations', text: TX.dests, view: viewDests, edit: edDests }];
+    if (tab === 'voice') return [{ id: 'voice', title: 'Voice', src: 'voice', text: TX.voice, view: viewVoice }];
+    if (tab === 'images') return [{ id: 'imagescmp', title: 'Images, this post vs today', src: 'images', text: TX.images, view: viewList }];
+    if (tab === 'steps') return [{ id: 'stepscmp', title: 'Steps', src: 'steps', text: TX.stepsFull, view: viewList }];
+    return [];
+  }
+  const INCN = { datakitchen: 'DataKitchen house rules', pharma: 'Pharma rules', 'pharma-meta': 'Pharma priorities' };
+  const incName = (p) => { const b = String(p).replace(/^.*\//, '').replace(/\.md$/, ''); return INCN[b] || cap(b.replace(/[-_]/g, ' ')) + ' rules'; };
+  function tabChanged(tab) {
+    if (!cmpOn()) return false;
+    const svs = tab === 'shared' ? [...new Set(A.includes(today()).concat(A.includes(snap())))].map((p) => (X) => A.file(X, p) || '') : sections(tab).map((d) => d.text);
+    return svs.some((f) => f(snap()) !== f(today()));
+  }
+  function tabEdited(tab) {
+    const e = E();
+    if (tab === 'shared') return Object.keys(e.includes || {}).length > 0;
+    if (tab === 'meta') return !!(e.meta && Object.keys(e.meta).length);
+    if (tab === 'publish') return 'destinations' in e;
+    if (tab === 'reviewers') return 'panel' in e || Object.keys(S.revEdit).length > 0;
+    if (tab === 'voice') return 'voice' in e || !!S.voiceEdit;
+    if (tab === 'steps') return !!(e.step_params && Object.keys(e.step_params).length) || !!(e.step_settings && Object.keys(e.step_settings).length);
+    if (tab === 'images') return !!(e.step_params && e.step_params.images) || !!S.styleEdit;
+    return sections(tab).some((d) => slotOf(d.id) in e && d.id !== 'destnames');
+  }
+  const slotOf = (id) => id === 'dests' ? 'destinations' : id;
+  function goTab(part) { S.tab = part; S.sub = 0; S.focusRev = ''; S.form = null; S.saveAs = null; S.confirm = false; S.msg = ''; S.lastPart[groupOf(part).id] = part; renderTabs(); renderBody(); renderFoot(); toTabs(); }
+  function markOf(parts) { return parts.some(tabEdited) ? 'ed' : parts.some(tabChanged) ? 'ch' : ''; }
+  function addMark(b, mark) {
+    if (!mark) return; const d = el('span', 'tv-dot' + (mark === 'ed' ? ' ed' : '')); d.setAttribute('aria-hidden', 'true'); b.append(d);
+    b.title = mark === 'ed' ? 'Edited, not saved' : 'Differs from the template today'; b.setAttribute('aria-description', b.title);
+  }
+  function renderTabs() {   // a row of groups (Overview, Writing, Review, Images, Steps, Publish), and a row of the group's parts
+    const tabs = dlg.querySelector('.tv-tabs'); tabs.replaceChildren();
+    if (formOpen()) {   // a form replaces the tabs: one way back
+      const b = el('button', 'tv-back', '‹ Back to the template'); b.type = 'button';
+      b.onclick = () => { S.form = null; S.saveAs = null; S.confirm = false; S.msg = ''; refresh(); }; tabs.append(b); return;
+    }
+    const defs = tabDefs(), have = new Map(defs.map((d) => [d.id, d.label]));
+    if (!have.has(S.tab)) S.tab = 'overview';
+    const cur = groupOf(S.tab), gr = el('div', 'tv-groups'); gr.setAttribute('role', 'tablist'); gr.setAttribute('aria-label', 'Template parts');
+    for (const g of GROUPS) {
+      const ps = g.parts.filter((x) => have.has(x)); if (!ps.length) continue;
+      const b = el('button', null, g.id === 'review' ? `Review (${A.panel(today() ? eff() : (snap() || {})).length})` : g.label); b.type = 'button'; b.dataset.group = g.id;
+      b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(g === cur)); b.setAttribute('aria-controls', 'tv-body');
+      addMark(b, markOf(ps));
+      b.onclick = () => goTab(S.lastPart[g.id] && ps.includes(S.lastPart[g.id]) ? S.lastPart[g.id] : ps[0]);
+      gr.append(b);
+    }
+    tabs.append(gr);
+    const ps = cur.parts.filter((x) => have.has(x));
+    if (ps.length > 1) {
+      const pr = el('div', 'tv-parts'); pr.setAttribute('role', 'tablist'); pr.setAttribute('aria-label', cur.label + ' parts');
+      for (const id of ps) {
+        const b = el('button', null, have.get(id)); b.type = 'button'; b.dataset.part = id; b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', String(id === S.tab)); b.setAttribute('aria-controls', 'tv-body'); addMark(b, markOf([id]));
+        b.onclick = () => goTab(id); pr.append(b);
+      }
+      tabs.append(pr);
+    }
+    const sel = tabs.querySelector('[aria-selected="true"]'); if (sel && sel.scrollIntoView && isPhone()) sel.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
+  function toTabs() {   // phone: the whole sheet scrolls; bring the tab's start under the sticky tabs
+    const tabs = dlg.querySelector('.tv-tabs'); if (isPhone() && tabs && dlg.scrollTop > tabs.offsetTop) dlg.scrollTop = tabs.offsetTop;
+  }
+  function renderBody() {
+    const body = dlg.querySelector('#tv-body'); if (!body) return; const top = body.scrollTop; body.replaceChildren();
+    const ban = statusBanner(); if (ban) body.append(ban);
+    if (S.form) { body.append(reqForm()); return; }
+    if (S.saveAs) { body.append(saveAsForm(today(), Object.keys(parts()).length)); return; }
+    if (S.confirm) { body.append(confirmForm(today())); return; }
+    if (!tabDefs().some((t) => t.id === S.tab)) S.tab = 'overview';
+    if (TABHELP[S.tab]) body.append(el('p', 'tv-tabhelp', TABHELP[S.tab]));
+    const secs = sections(S.tab);
+    if (S.tab === 'shared' && secs[0] && secs[0].sub && secs[0].sub.length > 1) {
+      const sub = el('div', 'tv-sub'); sub.setAttribute('role', 'tablist'); sub.setAttribute('aria-label', 'Shared files');
+      secs[0].sub.forEach((p, i) => { const b = el('button', null, incName(p)); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === Math.min(S.sub, secs[0].sub.length - 1)));
+        b.onclick = () => { S.sub = i; renderBody(); }; sub.append(b); });
+      body.append(sub);
+    }
+    if (S.tab === 'reviewers') {
+      const R = today() ? eff() : (snap() || {}), w = el('p', 'tv-plain');
+      w.append(el('b', null, 'Writes and revises the text: '), document.createTextNode(cap(voiceName(T(R).voice)) + ' · '));
+      const vl = el('button', 'tv-link', 'Change or edit it in the Voice tab ›'); vl.type = 'button'; vl.onclick = () => { goTab('voice'); }; w.append(vl);
+      const ws = el('section', 'tv-sec'); ws.append(w); body.append(ws);
+      body.append(panelCard());
+      for (const d of secs) if (cmpOn() && d.text(snap()) !== d.text(today())) body.append(section(d));
+    } else if (S.tab === 'voice') {
+      body.append(voiceCard());
+      for (const d of secs) if (cmpOn() && d.text(snap()) !== d.text(today())) body.append(section(d));
+    } else if (S.tab === 'images') {
+      imagesBody().forEach((c) => body.append(c));
+      for (const d of secs) if (cmpOn() && d.text(snap()) !== d.text(today())) body.append(section(d));
+    } else if (S.tab === 'steps') {
+      stepCards().forEach((c) => body.append(c));
+      for (const d of secs) if (cmpOn() && d.text(snap()) !== d.text(today())) { const x = section(d); x.querySelector('h3').textContent = 'All steps, this post vs today'; body.append(x); }
+    } else for (const d of secs) body.append(section(d));
+    body.scrollTop = top;
+  }
+
+  function refreshBanner() {   // swap only the banner, so a status change never wipes text being typed
+    const body = dlg && dlg.querySelector('#tv-body'); if (!body) return;
+    const old = body.querySelector(':scope > .tv-ban'), nb = statusBanner();
+    if (old && nb) old.replaceWith(nb); else if (old) old.remove(); else if (nb) body.prepend(nb);
+  }
+  // The newest request this viewer sent: waiting, failed (with a way out) or saved
+  function statusBanner() {
+    const mine = S.recs.concat(S.reqs).filter((r) => S.sent[r._id] && !S.sent[r._id].dismissed).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const r = mine[0]; if (!r) return null;
+    const dismiss = (box) => { const x = el('button', 'tv-btn', 'Dismiss'); x.type = 'button'; x.onclick = () => { S.sent[r._id].dismissed = true; renderBody(); }; box.append(x); };
+    if (r.status === 'requested' || r.status === 'running') {
+      const b = el('div', 'tv-ban wait'); b.setAttribute('role', 'status');
+      b.append(el('span', 'tv-spin'), el('span', null, (r.status === 'running' ? 'Claude is saving it now' : 'Sent. Claude is saving it') + ', usually about a minute. You can keep reading.'));
+      return b;
+    }
+    if (r.status === 'failed' || r.status === 'error') {
+      const b = el('div', 'tv-ban err'); b.setAttribute('role', 'alert');
+      b.append(el('b', null, 'Not saved. '), document.createTextNode(r.result || 'Claude could not apply it.'));
+      const row = el('div', 'tv-edrow'); row.style.justifyContent = 'flex-start';
+      if (S.o.reload) { const rl = el('button', 'tv-btn', 'Reload the template (your edits are kept)'); rl.type = 'button'; rl.onclick = () => { S.sent[r._id].dismissed = true; S.o.reload(); }; row.append(rl); }
+      if (r.action === 'save' && today()) { const sa = el('button', 'tv-btn pri', 'Save as new instead'); sa.type = 'button';
+        sa.onclick = () => { S.sent[r._id].dismissed = true; S.saveAs = { name: '', label: '', copy: !!today().extends, use: S.o.mode === 'canvas' }; refresh(); }; row.append(sa); }
+      dismiss(row); b.append(row); return b;
+    }
+    if (r.status === 'done') {
+      const b = el('div', 'tv-ban ok'); b.setAttribute('role', 'status'); b.append(el('b', null, 'Saved. '), document.createTextNode(r.result || '')); dismiss(b); return b;
+    }
+    return null;
+  }
+  function section(d) {
+    const t = today(), s = snap(), e = E(), slot = slotOf(d.id);
+    const edited = d.id.startsWith('inc:') ? (d.id.slice(4) in (e.includes || {})) : d.id === 'description' ? ('label' in e || 'description' in e) : d.id === 'meta' ? !!(e.meta && Object.keys(e.meta).length) : (slot in e && d.id !== 'destnames');
+    const differs = cmpOn() && d.text(s) !== d.text(t);
+    const box = el('section', 'tv-sec' + (edited ? ' tv-edd' : differs ? ' tv-chg' : ''));
+    const hd = el('div', 'tv-sh'); hd.append(el('h3', null, d.title));
+    const src = d.src && t && t.sources ? (t.sources[d.src] || (d.src === 'shape' ? t.sources['shape.required'] : '')) : '';
+    if (src) hd.append(el('span', 'tv-src', srcText(src)));
+    if (edited) hd.append(el('span', 'tv-tag ed', 'EDITED · NOT SAVED')); else if (differs) hd.append(el('span', 'tv-tag', 'CHANGED SINCE THIS POST'));
+    const acts = el('div', 'tv-acts'); hd.append(acts); box.append(hd);
+    if (d.help) box.append(el('p', 'tv-help', d.help));
+    if (d.warn) box.append(el('p', 'tv-warn', d.warn));
+    const canEdit = !!(d.edit && t);
+    if (S.open[d.id] && canEdit) { box.append(d.edit(d)); return box; }
+    const show = (R) => { if (d.view) return d.view(R, d); const txt = d.text(R); return !txt ? el('p', 'tv-empty', 'Not set.') : d.plain ? el('p', 'tv-plain', txt) : el('pre', 'tv-pre', txt); };
+    if (edited) {
+      box.append(show(eff()));
+      diffToggle(acts, box, d, () => [d.text(t), d.text(eff()), 'the template today', 'your edit'], false);
+      const u = el('button', 'tv-btn', 'Undo change'); u.type = 'button'; u.onclick = () => { dropEdit(d.id); refresh(); }; acts.append(u);
+    } else if (differs) {
+      const cols = el('div', 'tv-cols'), a = el('div'), b = el('div');
+      a.append(el('div', 'tv-ch', `This post (v${s.version})`), show(s)); b.append(el('div', 'tv-ch', `Template today (v${t.version})`), show(t));
+      cols.append(a, b); box.append(cols);
+      diffToggle(acts, box, d, () => [d.text(s), d.text(t), 'this post v' + s.version, 'today v' + t.version], true);
+    } else box.append(show(t || s));
+    if (canEdit) { const b = el('button', 'tv-btn', 'Edit'); b.type = 'button'; b.onclick = () => { S.open[d.id] = true; renderBody(); }; acts.prepend(b); }
+    return box;
+  }
+  function diffToggle(acts, box, d, get, dflt) {   // the diff is open by default where this post's copy differs from today
+    const on = S.diff[d.id] == null ? dflt : S.diff[d.id];
+    const b = el('button', 'tv-btn', on ? 'Hide changes' : 'Show changes'); b.type = 'button'; b.setAttribute('aria-expanded', String(on));
+    b.onclick = () => { S.diff[d.id] = !on; renderBody(); }; acts.append(b);
+    if (on) { const [x, y, la, lb] = get(); box.append(diffNode(x, y, la, lb)); }
+  }
+
+  // ---- views ----
+  function viewList(R, d) {
+    const lines = d.text(R).split('\n').filter(Boolean);
+    if (!lines.length) return el('p', 'tv-empty', 'None.');
+    const ul = el('ul', 'tv-list'); lines.forEach((x) => ul.append(el('li', null, x))); return ul;
+  }
+  function viewInputs(R) {
+    const ins = A.inputs(R); if (!ins.length) return el('p', 'tv-empty', 'No inputs.');
+    const ul = el('ul', 'tv-list');
+    for (const i of ins) {
+      const li = el('li'); li.append(el('b', null, i.label || i.key), document.createTextNode(' · ' + (TYPE[i.type || 'line'] || i.type) + (i.required ? ', required' : '')));
+      if (i.default != null && i.default !== '') li.append(document.createTextNode(` · starts as "${i.default}"`));
+      if (i.ends_with) li.append(document.createTextNode(` · must end with "${i.ends_with}"`));
+      ul.append(li);
+    }
+    return ul;
+  }
+  const personaName = (p) => cap(String(p).replace(/^.*\//, '').replace(/[-_]/g, ' '));
+  const modelName = (m) => /opus/i.test(m) ? 'Claude Opus' : /sonnet/i.test(m) ? 'Claude Sonnet' : /haiku/i.test(m) ? 'Claude Haiku' : m;
+  function plainDesc(t) { return String(t || '').split(/;\s*/).map((x) => x.replace(/,?\s*made by [^,;]*\.(mjs|js|py)\b/i, '').replace(/\s*through the git publish queue[^,;.]*/i, '')).filter(Boolean).join('; '); }
+  function viewMeta(R) {
+    const m = A.meta(R), wrap = el('div', 'tv-meta-txt'), dl = el('dl', 'tv-kv');
+    const add = (k, v) => dl.append(el('dt', null, k), el('dd', null, v));
+    add('Who picks', m.persona ? personaName(m.persona) : 'the default meta-reviewer'); add('Model', m.model ? modelName(m.model) : 'the default'); add('Most points it picks', m.max_picks != null ? String(m.max_picks) : 'no limit');
+    add('Runs after every review round', m.auto === false ? 'No' : 'Yes');
+    wrap.append(dl);
+    if (m.priorities) {
+      const shared = /^_shared\//.test(m.priorities);
+      wrap.append(el('div', 'tv-ch', 'What it puts first' + (shared ? ' (' + sharedBy(priUsers(m.priorities)) + ')' : '')));
+      const txt = A.file(R, m.priorities); wrap.append(txt ? el('pre', 'tv-pre', txt) : el('p', 'tv-empty', 'Empty.'));
+    }
+    const tech = el('details', 'tv-tech'); tech.append(el('summary', null, 'Technical details'));
+    const dl2 = el('dl', 'tv-kv'), add2 = (k, v) => { if (!v) return; const dd = el('dd'); dd.append(el('code', null, String(v))); dl2.append(el('dt', null, k), dd); };
+    add2('Persona', m.persona); add2('Model', m.model); add2('Priorities file', m.priorities); tech.append(dl2); wrap.append(tech);
+    return wrap;
+  }
+  const TECHSET = ['site'];
+  function techDetails(d) {
+    const t = el('details', 'tv-tech'); t.append(el('summary', null, 'Technical details'));
+    const dl = el('dl', 'tv-kv'), add = (k, v) => { const dd = el('dd'); dd.append(el('code', null, v)); dl.append(el('dt', null, k), dd); };
+    add('Name', d.name); if (d.runs) add('Runs', d.runs); if (d.how) add('How', d.how); if (d.republish) add('Republish', d.republish);
+    for (const k of TECHSET) if (d.settings && d.settings[k] != null) add(setLabel(k), fmtV(d.settings[k]));
+    if (d.description) t.append(el('p', 'tv-help', d.description));
+    if (arr(d.requires).length) add('Requires', d.requires.join(', '));
+    t.append(dl, el('p', 'tv-help', 'Settings resolve in order: the destination file, then this template, then the publish request. "Runs" and "How" are code and change only in git.'));
+    const u = destUsers(d.name).length; if (u > 1) t.append(el('p', 'tv-help', `The ${d.name} destination file is used by ${u} templates.`));
+    return t;
+  }
+  function viewDests(R) {
+    const ds = A.dests(R); if (!ds.length) return el('p', 'tv-empty', 'No destinations: the Publish oval offers the fixed list.');
+    const wrap = el('div');
+    ds.forEach((d, i) => {
+      const c = el('div', 'tv-dest'); c.append(el('b', null, (d.label || d.name) + (i === 0 ? ' · pre-selected' : '')));
+      c.append(el('div', 'tv-help', d.runs === 'claude-session' ? 'Made by Claude when you press Publish (it needs the connector).' : d.runs === 'server-queue' ? 'Goes live on the website within about 20 minutes of Publish.' : plainDesc(d.description)));
+      const keys = Object.keys(d.settings || {}).filter((k) => !TECHSET.includes(k));
+      if (keys.length) { const dl = el('dl', 'tv-kv'); keys.forEach((k) => dl.append(el('dt', null, setLabel(k)), el('dd', null, k === 'draft' ? (isLive(d.settings[k]) ? 'Yes' : 'No, a draft') : fmtV(d.settings[k])))); c.append(dl); }
+      const req = arr(d.requires).length ? d.requires : arr((choiceDest(d.name) || {}).requires);
+      if (req.length) c.append(el('div', 'tv-needs', needsText(req)));
+      c.append(techDetails(d)); wrap.append(c);
+    });
+    return wrap;
+  }
+  function viewVoice(R) {   // compare view only (the Voice tab itself is voiceCard)
+    const v = T(R).voice || '', p = el('p', 'tv-plain');
+    if (!v) { p.textContent = 'Not set.'; return p; }
+    p.append(document.createTextNode(cap(voiceName(v)) + ' '), el('span', 'tv-path', '(writing/personas/' + v + ')')); return p;
+  }
+  // ---- Voice tab: pick the voice (a template part) and read, edit or save a voice's text (a voice_save / voice_save_as record) ----
+  function voiceCard() {
+    const t = today(), R = t ? eff() : (snap() || {}), v = T(R).voice || '', V = voices(), info = V[v] || null, edited = !!t && 'voice' in E();
+    const box = el('section', 'tv-sec' + (edited ? ' tv-edd' : '')), hd = el('div', 'tv-sh');
+    hd.append(el('h3', null, 'Writes and revises the text'));
+    const src = t && t.sources ? t.sources.voice : ''; if (src) hd.append(el('span', 'tv-src', srcText(src)));
+    if (edited) hd.append(el('span', 'tv-tag ed', 'EDITED · NOT SAVED'));
+    const acts = el('div', 'tv-acts'); hd.append(acts); box.append(hd);
+    if (edited) { const u = el('button', 'tv-btn', 'Undo change'); u.type = 'button'; u.onclick = () => { delete E().voice; refresh(); }; acts.append(u); }
+    const names = Object.keys(V);
+    if (t && names.length) {
+      const sel = el('select'); [...new Set(names.concat(v ? [v] : []))].forEach((k) => { const o = el('option', null, (V[k] ? V[k].label : k) + (V[k] && V[k].description ? ': ' + V[k].description : '')); o.value = k; sel.append(o); });
+      sel.value = v; sel.onchange = () => { setEdit({ id: 'voice', text: TX.voice }, { slot: 'voice', value: sel.value }); S.voiceEdit = null; S.voiceRead = false; refresh(); };
+      const l = el('label', null, 'Voice for this template'); l.append(sel); box.append(l);
+    } else box.append(el('p', 'tv-plain', cap(voiceName(v))));
+    if (!info) { box.append(el('p', 'tv-help', v ? 'The text of this voice is not in this page\'s data. It lives in writing/personas/' + v + '; edit it in chat or git.' : 'No voice set.')); return box; }
+    const users = arr(info.users).map(tplLabel);
+    const card = el('div', 'tv-rev'), top = el('div', 'tv-revtop'), txt = el('div');
+    txt.append(el('b', null, info.label || v));
+    if (info.description) txt.append(el('div', 'tv-help', info.description));
+    txt.append(el('div', 'tv-help', [(info.words ? info.words.toLocaleString() + ' words' : ''), users.length ? 'used by ' + joinAnd(users) : ''].filter(Boolean).join(' · ')));
+    const bt = el('div', 'tv-acts');
+    const rd = el('button', 'tv-btn', S.voiceRead ? 'Hide' : 'Read'); rd.type = 'button'; rd.setAttribute('aria-expanded', String(S.voiceRead)); rd.onclick = () => { S.voiceRead = !S.voiceRead; renderBody(); }; bt.append(rd);
+    if (!S.voiceEdit) { const ed = el('button', 'tv-btn', 'Edit'); ed.type = 'button'; ed.onclick = () => { S.voiceEdit = { voice: v, text: info.text || '', mode: '' }; S.voiceRead = false; refresh(); }; bt.append(ed); }
+    top.append(txt, bt); card.append(top);
+    if (S.voiceRead && !S.voiceEdit) { const pre = el('pre', 'tv-pre tv-long', info.text || ''); pre.tabIndex = 0; pre.setAttribute('aria-label', (info.label || v) + ' text'); card.append(pre); }
+    if (S.voiceEdit && S.voiceEdit.voice === v) {
+      const st = S.voiceEdit;
+      card.append(textEditor(st, { name: info.label || v, kind: 'voice', users, base: info.text, taLabel: 'The voice\'s instructions',
+        placeholder: v.replace(/^.*\//, '') + '-gil', taken: Object.keys(V).map((k) => k.replace(/^.*\//, '')),
+        note: info.has_check ? 'The voice\'s checker is code and is copied unchanged.' : '',
+        useLabel: t ? `Use it in ${A.label(t)}` : '',
+        overText: `Every template and post that writes with ${info.label || v} uses this text from now on${users.length ? ': ' + joinAnd(users) : ''}. Earlier drafts stay as they were but are marked out of date.`,
+        asRec: (n, on) => ({ action: 'voice_save_as', voice: v, name: n, text: st.text, use_in_template: on, template: t ? t.name : '' }),
+        overRec: () => ({ action: 'voice_save', voice: v, base_sha: info.sha || '', text: st.text }),
+        done: () => { S.voiceEdit = null; } }));
+    }
+    const recs = S.recs.filter((x) => x.voice === v && /^voice_/.test(x.action || '')).slice(0, 3);
+    if (recs.length) { const l = el('div', 'tv-recs'); l.setAttribute('aria-live', 'polite'); recs.forEach((x) => l.append(recLine(x))); card.append(l); }
+    box.append(card);
+    return box;
+  }
+  // ---- Steps tab: what runs after every draft; params are editable (step_params), code and conditions are not ----
+  // ---- Images tab: pick an image style (step_params.images.image_style), hero and per-section switches, edit or save a style ----
+  const imgStep = (R) => A.steps(R).find((x) => x.id === 'images' || (x.action === 'python' && /images\.py$/.test(x.run || ''))) || null;
+  const styles = () => (((S.o && S.o.choices) || {}).image_styles) || {};
+  const styleData = (n) => (styles()[n] || {}).data || null;
+  const isWeb = (d) => !!d && ((d.hero || {}).generator === 'website' || (d.hero || {}).layout === 'website-title-card');
+  const NAVY = { bg: '#0b1f3a', ink: '#ffffff', accent: '#4fb3ff' };
+  function schematic(d) {   // a tiny CSS drawing of the hero layout
+    const h = (d && d.hero) || {}, c = (d && d.colors) || {}, lay = isWeb(d) ? 'website-title-card' : (h.layout || 'split');
+    const box = el('div', 'tv-schem'); box.setAttribute('aria-hidden', 'true');
+    const add = (css, cls) => { const b = el('i', cls || null); Object.assign(b.style, css); box.append(b); return b; };
+    const prim = c.primary || '#138549', deep = c.deep || '#0d4f2c', bg = c.background || '#f7f9f7', ink = c.ink || '#14202e', acc = c.accent || '#A9D08D';
+    if (lay === 'split') {
+      box.style.background = bg; add({ left: '8%', top: '30%', width: '38%', height: '9%', background: ink }); add({ left: '8%', top: '45%', width: '30%', height: '9%', background: ink }); add({ left: '8%', top: '64%', width: '22%', height: '6%', background: prim });
+      add({ left: '54%', top: 0, width: '46%', height: '100%', background: prim });
+      if (h.illustration !== 'none') for (let i = 0; i < 3; i++) add({ left: '64%', top: (28 + i * 16) + '%', width: '24%', height: '7%', background: 'rgba(255,255,255,.8)' });
+    } else if (lay === 'full') {
+      box.style.background = deep; add({ left: '8%', top: '32%', width: '44%', height: '10%', background: '#fff' }); add({ left: '8%', top: '48%', width: '34%', height: '10%', background: '#fff' });
+      add({ left: '62%', top: '22%', width: '28%', height: '56%', background: acc, borderRadius: '4px' });
+    } else if (lay === 'title-card') {
+      box.style.background = prim; add({ left: '10%', top: '30%', width: '78%', height: '14%', background: '#fff' }); add({ left: '10%', top: '52%', width: '56%', height: '14%', background: '#fff' });
+    } else {
+      box.style.background = NAVY.bg; add({ left: '8%', top: '28%', width: '46%', height: '10%', background: NAVY.ink }); add({ left: '8%', top: '44%', width: '36%', height: '10%', background: NAVY.ink });
+      [40, 60, 30, 75, 50].forEach((v, i) => add({ left: (62 + i * 6) + '%', bottom: '18%', width: '4%', height: v * 0.6 + '%', background: NAVY.accent }));
+    }
+    return box;
+  }
+  function swatches(d) {
+    const w = el('div', 'tv-sw');
+    if (isWeb(d)) { w.append(el('span', 'tv-help', 'Website title card (navy, chart motif)')); return w; }
+    const c = (d && d.colors) || {};
+    for (const k of ['primary', 'deep', 'accent', 'soft', 'ink', 'background']) if (c[k]) { const b = el('i'); b.style.background = c[k]; b.title = k + ' ' + c[k]; w.append(b); }
+    return w;
+  }
+  function makesText(d, p) {
+    if (!d) return 'The style "' + (p.image_style || '') + '" is not in this page\'s data.';
+    const h = d.hero || {}, f = d.figure || {}, out = [];
+    if (p.hero === false) out.push('No hero image.');
+    else if (isWeb(d)) out.push(`Hero: the website's navy title card with a ${h.motif || 'chart'} chart motif.`);
+    else out.push('Hero: ' + (h.layout || 'split') + ' layout, ' + (h.illustration && h.illustration !== 'none' ? h.illustration + ' illustration' : 'no illustration') + ', sizes '
+      + arr(h.sizes).map((z, i) => `${z.w}×${z.h}` + (i === 0 ? ' (shown in the post)' : '') + (z.format === 'jpg' ? ' JPEG' : '') + (/og|social/.test(z.name || '') ? ' for social' : '')).join(', ') + '.');
+    out.push(p.per_section ? `Section images: ${f.w || 1200}×${f.h || 675}, ${f.layout === 'quote' ? 'one large quote from the section' : 'cards with the section\'s summary points'}.` : 'No section images.');
+    return out.join(' ');
+  }
+  function setImgParams(patch) {
+    const t = today(), st = imgStep(eff()); if (!t || !st) return;
+    setEdit({ id: 'step:' + st.id }, { step: st.id, value: Object.assign({}, st.params || {}, patch) }); refresh();
+  }
+  function imagesBody() {
+    const t = today(), R = t ? eff() : (snap() || {}), st = imgStep(R), out = [];
+    if (!st) { out.push(el('p', 'tv-empty', 'This template makes no images.')); return out; }
+    const p = st.params || {}, cur = p.image_style, SS = styles(), e = E(), edited = !!(e.step_params && e.step_params[st.id]);
+    // style picker
+    const sec = el('section', 'tv-sec' + (edited ? ' tv-edd' : '')), hd = el('div', 'tv-sh'); hd.append(el('h3', null, 'Image style'));
+    if (edited) hd.append(el('span', 'tv-tag ed', 'EDITED · NOT SAVED'));
+    const acts = el('div', 'tv-acts'); hd.append(acts); sec.append(hd);
+    if (edited) { const u = el('button', 'tv-btn', 'Undo change'); u.type = 'button'; u.onclick = () => { delete e.step_params[st.id]; if (!Object.keys(e.step_params).length) delete e.step_params; refresh(); }; acts.append(u); }
+    const grid = el('div', 'tv-styles'); grid.setAttribute('role', 'radiogroup'); grid.setAttribute('aria-label', 'Image style');
+    const names = [...new Set(Object.keys(SS).concat(cur ? [cur] : []))];
+    for (const n of names) {
+      const info = SS[n] || { label: n, data: null }, on = n === cur;
+      const b = el('button', 'tv-style' + (on ? ' on' : '')); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(on)); b.disabled = !t;
+      b.append(schematic(info.data));
+      const tx = el('span', 'tv-stx'); tx.append(el('b', null, info.label || n)); if (info.description) tx.append(el('span', null, plainDesc(info.description))); tx.append(swatches(info.data));
+      b.append(tx); b.onclick = () => { if (!on) { S.styleEdit = null; setImgParams({ image_style: n }); } }; grid.append(b);
+    }
+    sec.append(grid);
+    const tg = el('div', 'tv-edrow'); tg.style.justifyContent = 'flex-start'; tg.style.marginTop = '10px';
+    const mkT = (key, lab, dflt) => { const c = el('input'); c.type = 'checkbox'; c.checked = p[key] == null ? dflt : !!p[key]; c.disabled = !t; c.onchange = () => setImgParams({ [key]: c.checked });
+      const l = el('label', 'tv-inl'); l.append(c, document.createTextNode(lab)); return l; };
+    tg.append(mkT('hero', 'Hero image', true), mkT('per_section', 'One image per section', false));
+    sec.append(tg);
+    const d = styleData(cur);
+    sec.append(el('p', 'tv-plain tv-makes', makesText(d, p)));
+    const sum = A.steps(R).find((x) => x.id === st.uses || x.id === 'section-summaries');
+    if (sum && p.per_section) sec.append(el('p', 'tv-help', `Each section gets an image that summarizes it: a summarizer writes a headline and 2-3 points per section (${plural(sum.calls || 1, 'model call')}), then the image is drawn from them.`));
+    out.push(sec);
+    // the chosen style: edit or save
+    if (d) out.push(styleCard(cur, SS[cur]));
+    return out;
+  }
+  function styleCard(n, info) {
+    const t = today(), box = el('section', 'tv-sec'), hd = el('div', 'tv-sh'), users = arr(info.users).map(tplLabel);
+    hd.append(el('h3', null, 'Style: ' + (info.label || n)));
+    if (users.length) hd.append(el('span', 'tv-src', 'Used by ' + joinAnd(users)));
+    const acts = el('div', 'tv-acts'); hd.append(acts); box.append(hd);
+    if (!S.styleEdit || S.styleEdit.style !== n) {
+      const ed = el('button', 'tv-btn', 'Edit style'); ed.type = 'button'; ed.onclick = () => { S.styleEdit = { style: n, data: clone(info.data), mode: '' }; refresh(); }; acts.append(ed);
+      box.append(el('p', 'tv-help', 'The code that draws the images changes only through chat or git.'));
+    } else box.append(styleEditor(n, info, users, t));
+    const recs = S.recs.filter((x) => x.style === n && /^image_style_/.test(x.action || '')).slice(0, 3);
+    if (recs.length) { const l = el('div', 'tv-recs'); l.setAttribute('aria-live', 'polite'); recs.forEach((x) => l.append(recLine(x))); box.append(l); }
+    return box;
+  }
+  function styleEditor(n, info, users, t) {
+    const st = S.styleEdit, d = st.data; d.hero = d.hero || {}; d.figure = d.figure || {};
+    const w = el('div', 'tv-ed'), err = el('p', 'tv-err'); err.hidden = true; err.setAttribute('role', 'alert');
+    const field = (lab, val, on, type) => { const i = el('input'); i.type = type || 'text'; i.value = val == null ? '' : String(val); i.oninput = () => on(i.value); const l = el('label', null, lab); l.append(i); return l; };
+    const select = (lab, opts, val, on) => { const s2 = el('select'); opts.forEach((o) => { const op = el('option', null, o); op.value = o; s2.append(op); }); s2.value = val || opts[0]; s2.onchange = () => on(s2.value); const l = el('label', null, lab); l.append(s2); return l; };
+    if (st.mode) return styleSave(n, info, users, t, w, err);
+    const g1 = el('div', 'tv-sets');
+    g1.append(field('Label', d.label, (v) => { d.label = v; }), field('Eyebrow (small text above the title)', d.eyebrow, (v) => { d.eyebrow = v; }));
+    const dl = el('label', 'tv-wide'); const dta = el('textarea'); dta.rows = 2; dta.style.minHeight = '60px'; dta.value = d.description || ''; dta.oninput = () => { d.description = dta.value; }; dl.append(document.createTextNode('Description'), dta);
+    w.append(g1, dl);
+    w.append(el('h4', 'tv-h4', 'Hero'));
+    const g2 = el('div', 'tv-sets'), web = isWeb(d);
+    g2.append(select('Layout', ['split', 'full', 'title-card', 'website-title-card'], web ? 'website-title-card' : d.hero.layout, (v) => {
+      d.hero.layout = v; if (v === 'website-title-card') d.hero.generator = 'website'; else if (d.hero.generator) d.hero.generator = 'writer'; renderBody(); }));
+    if (web) g2.append(select('Chart motif', ['outlier', 'weekly', 'drop', 'layer', 'gap', 'receipt'], d.hero.motif, (v) => { d.hero.motif = v; }));
+    else g2.append(select('Illustration', ['checklist', 'flow', 'none'], d.hero.illustration, (v) => { d.hero.illustration = v; }));
+    w.append(g2);
+    if (!web) {
+      d.hero.sizes = arr(d.hero.sizes).length ? d.hero.sizes : [{ name: 'hero', w: 1200, h: 627 }];
+      const sz = el('div', 'tv-ed');
+      d.hero.sizes.forEach((z, i) => {
+        const r = el('div', 'tv-size');
+        r.append(field(i === 0 ? 'Name (shown in the post)' : 'Name', z.name, (v) => { z.name = v.trim(); }), field('Width', z.w, (v) => { z.w = Number(v); }, 'number'), field('Height', z.h, (v) => { z.h = Number(v); }, 'number'),
+          select('Format', ['png', 'jpg'], z.format || 'png', (v) => { if (v === 'png') delete z.format; else z.format = v; }));
+        const rm = el('button', 'tv-btn', 'Remove'); rm.type = 'button'; rm.disabled = d.hero.sizes.length <= 1; rm.setAttribute('aria-label', 'Remove size ' + (z.name || i + 1));
+        rm.onclick = () => { d.hero.sizes.splice(i, 1); renderBody(); }; r.append(rm); sz.append(r);
+      });
+      const add = el('button', 'tv-btn', '+ Add a size'); add.type = 'button'; add.onclick = () => { d.hero.sizes.push({ name: 'hero-new', w: 1200, h: 627 }); renderBody(); };
+      w.append(el('div', 'tv-ch', 'Hero sizes'), sz, add);
+    }
+    w.append(el('h4', 'tv-h4', 'Section images'));
+    const g3 = el('div', 'tv-sets3');
+    g3.append(select('Layout', ['cards', 'quote'], d.figure.layout, (v) => { d.figure.layout = v; }), field('Width', d.figure.w, (v) => { d.figure.w = Number(v); }, 'number'), field('Height', d.figure.h, (v) => { d.figure.h = Number(v); }, 'number'));
+    w.append(g3);
+    if (!web) {
+      d.colors = d.colors || {};
+      w.append(el('h4', 'tv-h4', 'Colors'));
+      const g4 = el('div', 'tv-colors');
+      for (const k of ['primary', 'primary_dark', 'deep', 'soft', 'accent', 'ink', 'mute', 'background', 'grid']) {
+        const v = d.colors[k] || '#000000', l = el('label', 'tv-color'), c = el('input'), hx = el('input');
+        c.type = 'color'; c.value = /^#[0-9a-f]{6}$/i.test(v) ? v : '#000000'; hx.type = 'text'; hx.value = d.colors[k] || ''; hx.maxLength = 7; hx.setAttribute('aria-label', setLabel(k) + ' hex');
+        c.oninput = () => { d.colors[k] = c.value; hx.value = c.value; }; hx.oninput = () => { d.colors[k] = hx.value.trim(); if (/^#[0-9a-f]{6}$/i.test(hx.value.trim())) c.value = hx.value.trim(); };
+        l.append(el('span', null, setLabel(k)), c, hx); g4.append(l);
+      }
+      w.append(g4);
+    } else w.append(el('p', 'tv-help', 'The website title card has its own navy colors.'));
+    w.append(el('p', 'tv-help', 'The code that draws the images changes only through chat or git.'));
+    const row = el('div', 'tv-edrow'), cancel = el('button', 'tv-btn', 'Cancel'), over = el('button', 'tv-btn amber', 'Save to this style'), as = el('button', 'tv-btn pri', 'Save as new style…');
+    cancel.type = over.type = as.type = 'button';
+    cancel.onclick = () => { S.styleEdit = null; refresh(); };
+    const check = () => { const m = validStyle(d); if (m) { err.textContent = m; err.hidden = false; return false; } return true; };
+    over.onclick = () => { if (!check()) return; if (JSON.stringify(d) === JSON.stringify(info.data)) { err.textContent = 'Nothing changed yet.'; err.hidden = false; return; } st.mode = 'over'; renderBody(); };
+    as.onclick = () => { if (!check()) return; st.mode = 'as'; if (st.use == null) st.use = true; renderBody(); };
+    row.append(cancel, as, risky(over)); w.append(err, row);
+    w.prepend(el('h4', 'tv-h4', 'Edit the image style itself' + (users.length ? ` (shared by ${joinAnd(users)})` : '')));
+    if (users.length > 1) w.insertBefore(el('p', 'tv-warn', `${info.label || n} is used by ${users.length} templates (${joinAnd(users)}). Saving to this style changes all of them; save as new to change only this one.`), w.children[1]);
+    return w;
+  }
+  function validStyle(d) {
+    if (!String(d.label || '').trim()) return 'Give the style a label.';
+    if (!isWeb(d)) {
+      const names = new Set();
+      for (const z of arr(d.hero.sizes)) {
+        if (!/^hero(-[a-z0-9]+)*$/.test(z.name || '')) return `Size "${z.name || ''}": names are hero or hero-<something> (lowercase, dashes).`;
+        if (names.has(z.name)) return `The size name "${z.name}" is used twice.`; names.add(z.name);
+        if (!(Number.isInteger(z.w) && Number.isInteger(z.h) && z.w >= 100 && z.h >= 100 && z.w <= 4000 && z.h <= 4000)) return `Size ${z.name}: width and height must be whole numbers from 100 to 4000.`;
+      }
+      for (const k of Object.keys(d.colors || {})) if (!/^#[0-9a-f]{6}$/i.test(d.colors[k])) return `Color ${setLabel(k)}: write it as #rrggbb.`;
+    }
+    const f = d.figure || {}; if (!(Number.isInteger(f.w) && Number.isInteger(f.h) && f.w >= 100 && f.h >= 100 && f.w <= 4000 && f.h <= 4000)) return 'Section images: width and height must be whole numbers from 100 to 4000.';
+    return '';
+  }
+  function styleSave(n, info, users, t, w, err) {
+    const st = S.styleEdit, f = el('div', 'tv-form'), back = el('button', 'tv-btn', 'Back'); back.type = 'button'; back.onclick = () => { st.mode = ''; renderBody(); };
+    const row = el('div', 'tv-edrow tv-wide');
+    if (st.mode === 'as') {
+      f.append(el('h3', 'tv-wide', 'Save as a new image style'), el('p', 'tv-wide tv-help', (info.label || n) + ' itself does not change.'));
+      const nm = el('input'); nm.type = 'text'; nm.value = st.name || ''; nm.oninput = () => { st.name = nm.value.trim(); };
+      const nl = el('label', 'tv-wide', 'Short name (lowercase-with-dashes)'); nl.append(nm); f.append(nl);
+      let cb = null;
+      if (t) { cb = el('input'); cb.type = 'checkbox'; cb.checked = st.use !== false; cb.onchange = () => { st.use = cb.checked; };
+        const cl = el('label', 'tv-inl tv-wide'); cl.append(cb, document.createTextNode('Use it in ' + A.label(t))); f.append(cl); }
+      const go = el('button', 'tv-btn pri', 'Save as new style'); go.type = 'button';
+      go.onclick = () => {
+        const nn = (st.name || '').trim();
+        if (!KEBAB.test(nn)) { err.textContent = 'The short name must be lowercase letters and digits joined by single dashes, like ' + n + '-gil.'; err.hidden = false; nm.focus(); return; }
+        if (nn in styles()) { err.textContent = `"${nn}" is taken. Pick another name.`; err.hidden = false; nm.focus(); return; }
+        const data = Object.assign(clone(st.data), { name: nn });
+        sendRec({ action: 'image_style_save_as', style: n, name: nn, data, use_in_template: !!(cb && cb.checked), template: t ? t.name : '' }, go, () => { S.styleEdit = null; });
+      };
+      row.append(back, go); f.append(err, row); w.append(f);
+      setTimeout(() => nm.focus({ preventScroll: true }), 0);
+      return w;
+    }
+    f.classList.add('risky');
+    f.append(el('h3', 'tv-wide', `Save over ${info.label || n} for everyone?`), el('p', 'tv-wide', `Every template using ${info.label || n} draws new images with it${users.length ? ': ' + joinAnd(users) : ''}. Images already made stay.`));
+    const go = el('button', 'tv-btn warn', 'Save for everyone'); go.type = 'button';
+    go.onclick = () => sendRec({ action: 'image_style_save', style: n, base_sha: info.sha || '', data: clone(st.data) }, go, () => { S.styleEdit = null; });
+    row.append(back, go); f.append(err, row); w.append(f);
+    setTimeout(() => go.focus({ preventScroll: true }), 0);
+    return w;
+  }
+  // loop and branch steps (writer/docs/2026-12-09-writer-loops-branches-design.md): plain words for their settings
+  function untilText(u) {
+    const t = String(u || '').trim(); let m;
+    if ((m = /^ai_score\s*<\s*([\d.]+)$/.exec(t))) return 'the AI score is below ' + m[1];
+    if ((m = /^score\s*>=\s*([\d.]+)(?::([\w-]+))?$/.exec(t))) return 'the score is ' + m[1] + ' or more' + (m[2] ? ' (' + m[2] + ' rubric)' : '');
+    if (t === 'no_high_points') return 'no reviewer raises a high point';
+    return t || '?';
+  }
+  function thenText(th) {
+    if (th == null || th === 'review' || (th && th.action === 'review')) return 'one review round';
+    if (th === 'none' || (th && th.action === 'none')) return 'nothing more';
+    return 'a loop until ' + untilText(th.until) + ', up to ' + plural(th.max_rounds || 3, 'round');
+  }
+  function loopBranchLines(x) {
+    if (x.action === 'loop') return [`  until = ${x.until || ''}`, `  max_rounds = ${x.max_rounds || 3}`].concat(x.panel ? [`  panel = ${arr(x.panel).join(', ')}`] : []);
+    if (x.action !== 'branch') return [];
+    return arr(x.versions).map((v) => `  version ${v.name}: ${v.label || v.name}` + (v.destination ? ` → ${v.destination}` : '') + (v.voice ? `, voice ${v.voice}` : '') + (v.panel ? `, panel ${arr(v.panel).join(', ')}` : ''))
+      .concat([`  then = ${thenText(x.then)}`, `  pick = ${x.pick || 'chris'}`]);
+  }
+  function stepDoes(x) {
+    if (x.action === 'loop') return `Repeats the review round until ${untilText(x.until)}, up to ${plural(x.max_rounds || 3, 'round')}. It replaces the review round after the draft.`;
+    if (x.action === 'branch') return `Makes ${arr(x.versions).length} versions (${arr(x.versions).map((v) => v.label || v.name).join(', ')}); each then runs ${thenText(x.then)}. The steps after it run once per version.`
+      + (x.pick === 'judge' ? ' A judge picks the best version.' : '');
+    if (x.action === 'python') return 'A program does this.';
+    if (x.action === 'review') return 'Review by: ' + (arr(x.reviewers).map(revName).join(', ') || '?');
+    if (x.action === 'revise') return 'Revises the draft with a fixed instruction.';
+    return cap(x.action || 'step');
+  }
+  function whenText(w) {
+    if (!w) return '';
+    if (w === 'shape-fails') return 'Only when the required sections are missing or wrong';
+    if (/^has images?$/.test(w)) return 'Only when the post has images';
+    const m = /^missing (section:[\w-]+)$/.exec(w); if (m) return 'Only when there is no ' + secName(m[1]);
+    return 'Only when: ' + w;
+  }
+  const stepFiles = (x) => [x.run, x.body].concat(arr(x.versions).map((v) => v.body)).filter(Boolean);
+  function hashStr(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(16); }
+  function stepCards() {
+    const t = today(), s = snap(), R = t ? eff() : (s || {}), out = [], e = E();
+    A.steps(R).forEach((x, i) => {
+      const old = s && t && cmpOn() ? A.steps(s).find((y) => y.id === x.id) : null;
+      const one = (X, st) => TX.stepsFull(Object.assign({}, X, { template: Object.assign({}, T(X), { steps: [st] }) }));
+      const differs = !!(s && t && cmpOn()) && (!old || one(s, old) !== one(today(), A.steps(today()).find((y) => y.id === x.id) || x));
+      const edited = !!(e.step_params && x.id in e.step_params) || !!(e.step_settings && x.id in e.step_settings);
+      const c = el('section', 'tv-sec' + (edited ? ' tv-edd' : differs ? ' tv-chg' : '')), hd = el('div', 'tv-sh');
+      hd.append(el('h3', null, (i + 1) + '. ' + (x.label || x.id)));
+      if (edited) hd.append(el('span', 'tv-tag ed', 'EDITED · NOT SAVED')); else if (differs) hd.append(el('span', 'tv-tag', old ? 'CHANGED SINCE THIS POST' : 'NEW SINCE THIS POST'));
+      const acts = el('div', 'tv-acts'); hd.append(acts); c.append(hd);
+      c.append(el('p', 'tv-plain', stepDoes(x)));
+      const meta = [whenText(x.when), x.calls ? plural(x.calls, 'model call') : 'No model calls'].filter(Boolean);
+      c.append(el('p', 'tv-help', meta.join(' · ')));
+      const files = stepFiles(x);
+      if (files.some((f) => A.file(R, f) != null)) {
+        const rd = el('button', 'tv-btn', S.stepRead[x.id] ? 'Hide' : 'Read'); rd.type = 'button'; rd.setAttribute('aria-expanded', String(!!S.stepRead[x.id]));
+        rd.onclick = () => { S.stepRead[x.id] = !S.stepRead[x.id]; renderBody(); }; acts.append(rd);
+      }
+      const params = x.params || {};
+      const lb = x.action === 'loop' || x.action === 'branch';
+      if (t && (Object.keys(params).length || lb) && !S.stepEdit[x.id]) { const ed = el('button', 'tv-btn', 'Edit settings'); ed.type = 'button'; ed.onclick = () => { S.stepEdit[x.id] = true; renderBody(); }; acts.append(ed); }
+      if (edited) { const u = el('button', 'tv-btn', 'Undo change'); u.type = 'button'; u.onclick = () => { for (const k of ['step_params', 'step_settings']) if (e[k]) { delete e[k][x.id]; if (!Object.keys(e[k]).length) delete e[k]; } refresh(); }; acts.append(u); }
+      if (lb && !S.stepEdit[x.id]) { const dl = el('dl', 'tv-kv'); loopBranchLines(x).forEach((ln) => { const m = /^\s*(.+?)(?: = |: )(.*)$/.exec(ln) || [null, ln.trim(), '']; dl.append(el('dt', null, m[1]), el('dd', null, m[2])); }); c.append(dl); }
+      if (S.stepEdit[x.id] && t) c.append(lb ? loopBranchEditor(x) : stepParamEditor(x));
+      else if (Object.keys(params).length) { const dl = el('dl', 'tv-kv'); Object.keys(params).forEach((k) => dl.append(el('dt', null, setLabel(k)), el('dd', null, typeof params[k] === 'boolean' ? (params[k] ? 'Yes' : 'No') : k === 'image_style' ? ((styles()[params[k]] || {}).label || params[k]) : fmtV(params[k])))); c.append(dl); }
+      if ('image_style' in params) { const a = el('button', 'tv-link', 'Change the image style in the Images tab ›'); a.type = 'button'; a.onclick = () => goTab('images'); c.append(a); }
+      if (S.stepRead[x.id]) for (const f of files) {
+        const txt = A.file(R, f); if (txt == null) continue;
+        c.append(el('div', 'tv-ch', f + ' (read only)'));
+        const pre = el('pre', 'tv-pre' + (/\.py$/.test(f) ? ' tv-code' : '') + ' tv-long', txt); pre.tabIndex = 0; c.append(pre);
+      }
+      const tech = el('details', 'tv-tech'); tech.append(el('summary', null, 'Technical details'));
+      const dl = el('dl', 'tv-kv'), add = (k, v) => { if (!v) return; const dd = el('dd'); dd.append(el('code', null, v)); dl.append(el('dt', null, k), dd); };
+      add('Id', x.id); add('Action', x.action); add('Runs', x.run); add('Python environment', x.venv); add('Instruction', x.body); add('When', x.when);
+      tech.append(dl, el('p', 'tv-help', 'Code, the action, the condition and the environment are read only here. Code changes go through chat or git.'));
+      c.append(tech);
+      out.push(c);
+    });
+    if (!out.length) out.push(el('p', 'tv-empty', 'No steps after the draft.'));
+    return out;
+  }
+  function stepParamEditor(x) {
+    const params = x.params || {}, fields = {}, box = el('div', 'tv-sets');
+    for (const k of Object.keys(params)) {
+      const v = params[k];
+      if (k === 'image_style') { fields[k] = () => v; continue; }   // picked in the Images tab
+      if (typeof v === 'boolean') { const cb = el('input'); cb.type = 'checkbox'; cb.checked = v; const l = el('label', 'tv-inl'); l.append(cb, document.createTextNode(setLabel(k))); fields[k] = () => cb.checked; box.append(l); continue; }
+      const inp = el('input'); inp.type = typeof v === 'number' ? 'number' : 'text'; inp.value = fmtV(v); const l = el('label', null, setLabel(k)); l.append(inp); box.append(l);
+      fields[k] = () => { const r = inp.value.trim(); if (typeof v === 'number') { if (r === '' || isNaN(Number(r))) throw new Error(setLabel(k) + ' must be a number.'); return Number(r); } return Array.isArray(v) ? r.split(',').map((y) => y.trim()).filter(Boolean) : r; };
+    }
+    return edShell({ id: 'step:' + x.id }, [box], () => {
+      const out = {}; for (const k of Object.keys(fields)) out[k] = fields[k]();
+      return { step: x.id, value: out };
+    });
+  }
+  // A loop's target and rounds; a branch's versions (name, label, instruction file, destination), then and pick.
+  // Saved as step_settings; Writer checks them against schema.json before anything is saved.
+  function loopBranchEditor(x) {
+    const box = el('div', 'tv-sets'), field = (label, v, type) => { const i = el('input'); i.type = type || 'text'; i.value = v == null ? '' : String(v); const l = el('label', null, label); l.append(i); box.append(l); return i; };
+    if (x.action === 'loop') {
+      const u = field('Until (ai_score < X, score >= N or no_high_points)', x.until), r = field('Most rounds (1-5)', x.max_rounds || 3, 'number');
+      return edShell({ id: 'step:' + x.id }, [box], () => {
+        const n = Number(r.value); if (!Number.isInteger(n) || n < 1 || n > 5) throw new Error('Most rounds must be 1 to 5.');
+        if (!u.value.trim()) throw new Error('Say when the loop stops.');
+        return { stepSettings: x.id, value: { until: u.value.trim(), max_rounds: n } };
+      });
+    }
+    const rows = arr(x.versions).map((v, i) => {
+      box.append(el('div', 'tv-ch', 'Version ' + (i + 1)));
+      return { v, name: field('Name (lowercase, dashes)', v.name), label: field('Label', v.label), body: field('Instruction file', v.body), dest: field('Destination', v.destination) };
+    });
+    const th = x.then, thIn = field('Then: review, none, or loop:<until>:<rounds>', th == null ? 'review' : typeof th === 'string' ? th : th.action === 'loop' ? `loop:${th.until}:${th.max_rounds || 3}` : th.action);
+    const pk = field('Pick: chris or judge', x.pick || 'chris');
+    return edShell({ id: 'step:' + x.id }, [box], () => {
+      const versions = rows.map((r) => { const o = Object.assign({}, r.v, { name: r.name.value.trim(), label: r.label.value.trim(), body: r.body.value.trim() }); const d = r.dest.value.trim(); if (d) o.destination = d; else delete o.destination; return o; });
+      if (versions.some((v) => !/^[a-z0-9-]+$/.test(v.name))) throw new Error('A version name is lowercase letters, digits and dashes.');
+      const tv = thIn.value.trim(), m = /^loop:(.+):(\d)$/.exec(tv);
+      const then = m ? { action: 'loop', until: m[1].trim(), max_rounds: Number(m[2]) } : tv;
+      if (!m && !['review', 'none'].includes(tv)) throw new Error('Then is review, none, or loop:<until>:<rounds>.');
+      const pick = pk.value.trim(); if (!['chris', 'judge'].includes(pick)) throw new Error('Pick is chris or judge.');
+      return { stepSettings: x.id, value: { versions, then, pick } };
+    });
+  }
+  // ---- editors (each starts from today plus earlier unsaved edits, never from the document's snapshot) ----
+  function edShell(d, nodes, collect) {
+    const w = el('div', 'tv-ed'), err = el('p', 'tv-err'); err.hidden = true; err.setAttribute('role', 'alert');
+    nodes.forEach((n) => w.append(n));
+    const row = el('div', 'tv-edrow'), c = el('button', 'tv-btn', 'Cancel'), k = el('button', 'tv-btn pri', 'Keep change');
+    c.type = k.type = 'button';
+    c.onclick = () => { delete S.open[d.id]; if (/^step:/.test(d.id)) delete S.stepEdit[d.id.slice(5)]; renderBody(); };
+    k.onclick = () => {
+      let r; try { r = collect(); } catch (x) { err.textContent = x.message || String(x); err.hidden = false; return; }
+      setEdit(d, r); delete S.open[d.id]; if (/^step:/.test(d.id)) delete S.stepEdit[d.id.slice(5)]; refresh();
+    };
+    row.append(c, k); w.append(err, row);
+    setTimeout(() => { const f = w.querySelector('input, textarea, select'); if (f) f.focus({ preventScroll: true }); }, 0);
+    return w;
+  }
+  // r: {slot, value} or {meta: {...}} or {include: path, value}
+  function setEdit(d, r) {
+    const e = E(), t = today();
+    if (r.multi) { for (const x of r.multi) { e[x.slot] = x.value; if (x.value === (A[x.slot] ? A[x.slot](t) : undefined)) delete e[x.slot]; } return; }
+    if (r.stepSettings) {
+      const orig = A.steps(t).find((y) => y.id === r.stepSettings) || {}, diff = {};
+      for (const k of Object.keys(r.value)) if (JSON.stringify(orig[k] ?? (k === 'pick' ? 'chris' : k === 'then' ? 'review' : null)) !== JSON.stringify(r.value[k])) diff[k] = r.value[k];
+      e.step_settings = Object.assign({}, e.step_settings || {});
+      if (Object.keys(diff).length) e.step_settings[r.stepSettings] = diff; else delete e.step_settings[r.stepSettings];
+      if (!Object.keys(e.step_settings).length) delete e.step_settings; return;
+    }
+    if (r.step) {
+      const orig = (A.steps(t).find((y) => y.id === r.step) || {}).params || {};
+      e.step_params = Object.assign({}, e.step_params || {}); e.step_params[r.step] = r.value;
+      if (JSON.stringify(orig) === JSON.stringify(r.value)) delete e.step_params[r.step];
+      if (!Object.keys(e.step_params).length) delete e.step_params; return;
+    }
+    if (r.include) { e.includes = Object.assign({}, e.includes || {}); e.includes[r.include] = r.value; if ((A.file(t, r.include) || '') === r.value) delete e.includes[r.include]; return; }
+    if (r.meta) {
+      const cur = A.meta(t), m = {};
+      if ('persona' in r.meta && r.meta.persona !== (cur.persona || '')) m.persona = r.meta.persona;
+      if ('auto' in r.meta && r.meta.auto !== (cur.auto !== false)) m.auto = r.meta.auto;
+      if ('max_picks' in r.meta && (r.meta.max_picks ?? null) !== (cur.max_picks ?? null)) m.max_picks = r.meta.max_picks;
+      if ('priorities' in r.meta && r.meta.priorities !== (A.file(t, cur.priorities) || '')) m.priorities = r.meta.priorities;
+      if (Object.keys(m).length) e.meta = m; else delete e.meta; return;
+    }
+    e[r.slot] = r.value;
+    const same = r.slot === 'destinations' ? JSON.stringify(destParts(r.value)) === JSON.stringify(destParts(A.dests(t))) && JSON.stringify(r.value.map((x) => x.name)) === JSON.stringify(A.dests(t).map((x) => x.name))
+      : r.slot === 'required' || r.slot === 'inputs' || r.slot === 'panel' || r.slot === 'rules' ? JSON.stringify(r.value) === JSON.stringify(r.slot === 'required' ? A.required(t) : A[r.slot](t))
+      : d.text(applyEdits(t, { [r.slot]: r.value })) === d.text(t);
+    if (same) delete e[r.slot];
+  }
+  function dropEdit(id) {
+    const e = E();
+    if (id.startsWith('inc:')) { if (e.includes) delete e.includes[id.slice(4)]; return; }
+    if (id === 'description') delete e.label;
+    delete e[slotOf(id)];
+  }
+  function refresh() { renderTabs(); renderBody(); renderFoot(); }
+  const formOpen = () => !!(S.form || S.saveAs || S.confirm);
+
+  function edNameDesc(d) {
+    const R = eff(), i = el('input'); i.type = 'text'; i.value = A.label(R); i.maxLength = 120;
+    const l = el('label', null, 'Name (shown in the Library and on the Template button)'); l.append(i);
+    const ta = el('textarea'); ta.rows = 3; ta.style.minHeight = '80px'; ta.value = A.description(R);
+    const l2 = el('label', null, 'Description'); l2.append(ta);
+    return edShell(d, [l, l2], () => { const v = i.value.trim(); if (!v) throw new Error('The name cannot be empty.'); return { multi: [{ slot: 'label', value: v }, { slot: 'description', value: ta.value.trim() }] }; });
+  }
+  function viewBrief(R) {   // the brief, with each {input} shown as a small chip named like the New document field
+    const txt = A.brief(R) || ''; if (!txt) return el('p', 'tv-empty', 'Not set.');
+    const labels = {}; A.inputs(R).forEach((x) => { labels[x.key] = x.label || x.key; });
+    const pre = el('pre', 'tv-pre'), re = /\{([a-z][a-z0-9_-]*)\}/g; let i = 0, m;
+    while ((m = re.exec(txt))) { pre.append(document.createTextNode(txt.slice(i, m.index))); const c = el('span', 'tv-chipin', labels[m[1]] || m[1]); c.title = 'Filled from the New document form: ' + (labels[m[1]] || m[1]); pre.append(c); i = m.index + m[0].length; }
+    pre.append(document.createTextNode(txt.slice(i))); return pre;
+  }
+  const edLine = (slot, lab) => (d) => {
+    const i = el('input'); i.type = 'text'; i.value = A[slot](eff()); i.maxLength = 120;
+    const l = el('label', null, lab); l.append(i);
+    return edShell(d, [l], () => { const v = i.value.trim(); if (!v) throw new Error('It cannot be empty.'); return { slot, value: v }; });
+  };
+  const edText = (slot, lab, rows) => (d) => {
+    const ta = el('textarea', rows > 8 ? 'tv-big' : null); ta.rows = rows; ta.value = slot === 'brief' ? (A.brief(eff()) || '') : A[slot](eff());
+    const l = el('label', null, lab); l.append(ta);
+    return edShell(d, [l], () => ({ slot, value: slot === 'description' ? ta.value.trim() : ta.value }));
+  };
+  const edInclude = (p) => (d) => {
+    const ta = el('textarea', 'tv-big'); ta.value = A.file(eff(), p) || '';
+    const l = el('label', null, incName(p)); l.append(ta);
+    return edShell(d, [l], () => ({ include: p, value: ta.value }));
+  };
+  function edRules(d) {
+    const ta = el('textarea'); ta.rows = 10; ta.value = A.rules(eff()).join('\n');
+    const l = el('label', null, 'One rule per line'); l.append(ta);
+    return edShell(d, [l], () => ({ slot: 'rules', value: ta.value.split('\n').map((x) => x.trim()).filter(Boolean) }));
+  }
+  // The reviewer panel: add or remove directly (at least one stays); the change joins the other unsaved edits.
+  function panelCard() {
+    const t = today(), R = t ? eff() : (snap() || {}), cur = A.panel(R), edited = !!t && 'panel' in E();
+    const box = el('section', 'tv-sec' + (edited ? ' tv-edd' : '')), hd = el('div', 'tv-sh');
+    hd.append(el('h3', null, 'On the panel'));
+    const src = t && t.sources ? t.sources['review.panel'] : ''; if (src) hd.append(el('span', 'tv-src', srcText(src)));
+    if (edited) hd.append(el('span', 'tv-tag ed', 'EDITED · NOT SAVED'));
+    const acts = el('div', 'tv-acts'); hd.append(acts); box.append(hd);
+    const set = (v) => { setEdit({ id: 'panel', text: TX.panel }, { slot: 'panel', value: v }); refresh(); };
+    if (edited) { const u = el('button', 'tv-btn', 'Undo change'); u.type = 'button'; u.onclick = () => { dropEdit('panel'); refresh(); }; acts.append(u); }
+    const ul = el('ul', 'tv-list tv-revs');
+    for (const r of cur) {
+      const li = el('li', 'tv-rev' + (S.focusRev === r ? ' focus' : '')), top = el('div', 'tv-revtop'), txt = el('div'); li.dataset.r = r;
+      txt.append(el('b', null, revName(r))); const ds = revDesc(r); if (ds) txt.append(el('div', 'tv-help', ds));
+      const bt = el('div', 'tv-acts'), rt = revText(r);
+      if (rt) { const rd = el('button', 'tv-btn', S.revRead[r] ? 'Hide' : 'Read'); rd.type = 'button'; rd.setAttribute('aria-expanded', String(!!S.revRead[r]));
+        rd.onclick = () => { S.revRead[r] = !S.revRead[r]; renderBody(); }; bt.append(rd);
+        if (!S.revEdit[r]) { const ed = el('button', 'tv-btn', 'Edit'); ed.type = 'button'; ed.onclick = () => { S.revEdit[r] = { text: rt.text, mode: '' }; S.revRead[r] = false; refresh(); }; bt.append(ed); } }
+      if (t) { const x = el('button', 'tv-btn', 'Remove'); x.type = 'button'; x.disabled = cur.length <= 1; x.title = cur.length <= 1 ? 'At least one reviewer stays on the panel' : 'Take ' + revName(r) + ' off this template\'s panel';
+        x.setAttribute('aria-label', 'Remove ' + revName(r) + ' from the panel'); x.onclick = () => set(cur.filter((y) => y !== r)); bt.append(x); }
+      top.append(txt, bt); li.append(top);
+      if (rt && S.revRead[r] && !S.revEdit[r]) li.append(el('pre', 'tv-pre', rt.text));
+      if (S.revEdit[r]) li.append(revEditor(r));
+      const recs = S.recs.filter((x) => x.reviewer === r && /^reviewer_/.test(x.action || '')).slice(0, 3);
+      if (recs.length) { const l = el('div', 'tv-recs'); l.setAttribute('aria-live', 'polite'); recs.forEach((x) => l.append(recLine(x))); li.append(l); }
+      ul.append(li);
+    }
+    if (!cur.length) ul.append(el('li', 'tv-empty', 'No reviewers.'));
+    box.append(ul);
+    if (t) {
+      const others = arr((S.o.choices || {}).reviewers).filter((r) => !cur.includes(r));
+      const sel = el('select'), o0 = el('option', null, others.length ? 'Choose a reviewer…' : 'Every reviewer is on the panel'); o0.value = ''; sel.append(o0);
+      others.forEach((r) => { const o = el('option', null, revName(r) + (revDesc(r) ? ': ' + revDesc(r) : '')); o.value = r; sel.append(o); });
+      const add = el('button', 'tv-btn', 'Add'); add.type = 'button'; add.disabled = !others.length;
+      add.onclick = () => { if (sel.value) set(cur.concat([sel.value])); };
+      const l = el('label', null, 'Add a reviewer'); const row = el('div', 'tv-addrev'); row.append(sel, add); l.append(row);
+      box.append(l);
+    }
+    return box;
+  }
+  const revText = (r) => ((((S.o && S.o.choices) || {}).reviewer_texts || {})[r]) || null;
+  // Edit a persona's text (a reviewer or a voice), then save it over the persona (every user changes) or as a new one.
+  // o: {name, kind ('reviewer'|'voice'), users:[labels], base, taLabel, placeholder, taken:[short names], useLabel, overText, note,
+  //     asRec(name, useOn) -> record fields, overRec() -> record fields, done()}
+  function textEditor(st, o) {
+    const t = today(), w = el('div', 'tv-ed');
+    w.append(el('h4', 'tv-h4', `Edit the ${o.kind} itself` + (o.users.length ? ` (shared by ${joinAnd(o.users)})` : '')));
+    const ta = el('textarea', 'tv-big'); ta.value = st.text; ta.oninput = () => { st.text = ta.value; };
+    const l = el('label', null, o.taLabel); l.append(ta); w.append(l);
+    if (o.note) w.append(el('p', 'tv-help', o.note));
+    const err = el('p', 'tv-err'); err.hidden = true; err.setAttribute('role', 'alert');
+    const cancel = el('button', 'tv-btn', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => { o.done(); refresh(); };
+    if (st.mode === 'as') {
+      const f = el('div', 'tv-form');
+      f.append(el('h3', 'tv-wide', 'Save as a new ' + o.kind), el('p', 'tv-wide tv-help', o.name + ' itself does not change.'));
+      const nm = el('input'); nm.type = 'text'; nm.value = st.name || ''; nm.oninput = () => { st.name = nm.value.trim(); };
+      const nl = el('label', 'tv-wide', 'Short name (lowercase-with-dashes)'); nl.append(nm); f.append(nl);
+      let cb = null;
+      if (t) { cb = el('input'); cb.type = 'checkbox'; cb.checked = st.use !== false; cb.onchange = () => { st.use = cb.checked; };
+        const cl = el('label', 'tv-inl tv-wide'); cl.append(cb, document.createTextNode(o.useLabel)); f.append(cl); }
+      const row = el('div', 'tv-edrow tv-wide'), back = el('button', 'tv-btn', 'Back'), go = el('button', 'tv-btn pri', 'Save as new ' + o.kind); back.type = go.type = 'button';
+      back.onclick = () => { st.mode = ''; renderBody(); };
+      go.onclick = () => {
+        const n = (st.name || '').trim();
+        if (!KEBAB.test(n)) { err.textContent = 'The short name must be lowercase letters and digits joined by single dashes, like ' + o.placeholder + '.'; err.hidden = false; nm.focus(); return; }
+        if (o.taken.includes(n)) { err.textContent = `"${n}" is taken. Pick another name.`; err.hidden = false; nm.focus(); return; }
+        if (!st.text.trim()) { err.textContent = 'The text cannot be empty.'; err.hidden = false; return; }
+        sendRec(o.asRec(n, !!(cb && cb.checked)), go, o.done);
+      };
+      row.append(back, go); f.append(err, row); w.append(f);
+      setTimeout(() => nm.focus({ preventScroll: true }), 0);
+      return w;
+    }
+    if (st.mode === 'over') {
+      const f = el('div', 'tv-form risky');
+      f.append(el('h3', 'tv-wide', `Save over ${o.name} for everyone?`), el('p', 'tv-wide', o.overText));
+      const row = el('div', 'tv-edrow tv-wide'), back = el('button', 'tv-btn', 'Back'), go = el('button', 'tv-btn warn', 'Save for everyone'); back.type = go.type = 'button';
+      back.onclick = () => { st.mode = ''; renderBody(); };
+      go.onclick = () => sendRec(o.overRec(), go, o.done);
+      row.append(back, go); f.append(err, row); w.append(f);
+      setTimeout(() => go.focus({ preventScroll: true }), 0);
+      return w;
+    }
+    const row = el('div', 'tv-edrow'), over = el('button', 'tv-btn amber', 'Save to this ' + o.kind), as = el('button', 'tv-btn pri', 'Save as new ' + o.kind + '…');
+    over.type = as.type = 'button';
+    over.onclick = () => { if (st.text === (o.base || '')) { err.textContent = 'Nothing changed yet.'; err.hidden = false; return; } st.mode = 'over'; renderBody(); };
+    as.onclick = () => { st.mode = 'as'; if (st.use == null) st.use = true; renderBody(); };
+    row.append(cancel, as, risky(over)); w.append(err, row);
+    if (o.users.length > 1) w.prepend(el('p', 'tv-warn', `${o.name} is used by ${o.users.length} templates (${joinAnd(o.users)}). Saving to this ${o.kind} changes all of them; save as new to change only this one.`));
+    setTimeout(() => ta.focus({ preventScroll: true }), 0);
+    return w;
+  }
+  function revEditor(r) {
+    const rt = revText(r) || {}, t = today(), users = arr(rt.users).map(tplLabel);
+    return textEditor(S.revEdit[r], { name: revName(r), kind: 'reviewer', users, base: rt.text, taLabel: 'What this reviewer is told',
+      placeholder: r.replace(/^.*\//, '') + '-gil', taken: arr((S.o.choices || {}).reviewers).map((x) => String(x).replace(/^.*\//, '')),
+      useLabel: t ? `Use it in ${A.label(t)} instead of ${revName(r)}` : '',
+      overText: `Every template and post that uses ${revName(r)} reviews with this text from now on${users.length ? ': ' + joinAnd(users) : ''}. Earlier reviews stay as they were but are marked out of date.`,
+      asRec: (n, on) => { const rec = { action: 'reviewer_save_as', reviewer: r, name: n, text: S.revEdit[r].text, add_to_template: on, template: t ? t.name : '' }; if (on) rec.replace = r; return rec; },
+      overRec: () => ({ action: 'reviewer_save', reviewer: r, base_sha: rt.sha || '', text: S.revEdit[r].text }),
+      done: () => { delete S.revEdit[r]; } });
+  }
+  function goRev(r) { goTab('reviewers'); S.focusRev = r || ''; renderBody();
+    if (r) { const c = dlg.querySelector(`.tv-rev[data-r="${CSS.escape(r)}"]`); if (c) { c.scrollIntoView({ block: 'center' }); const b = c.querySelector('button'); if (b) b.focus({ preventScroll: true }); } } }
+  function viewPanelLine(R) {   // Overview: the reviewers as chips, each opening that reviewer in the Reviewers tab
+    const w = el('div'), chips = el('div', 'tv-chips');
+    for (const r of A.panel(R)) { const b = el('button', 'tv-chip'); b.type = 'button'; b.append(el('b', null, revName(r))); const ds = revDesc(r); if (ds) b.append(el('span', null, ds));
+      b.setAttribute('aria-label', 'Reviewer ' + revName(r) + '. Open it in the Reviewers tab.'); b.onclick = () => goRev(r); chips.append(b); }
+    if (!A.panel(R).length) chips.append(el('p', 'tv-empty', 'None.'));
+    const a = el('button', 'tv-link', 'Add, remove or edit reviewers ›'); a.type = 'button'; a.onclick = () => goRev('');
+    w.append(chips, a); return w;
+  }
+  function lockedSections(R) {   // the required sections each destination needs: these cannot be removed
+    const out = {};
+    for (const d of A.dests(R)) { const req = arr(d.requires).length ? d.requires : arr((choiceDest(d.name) || {}).requires); for (const r of req) (out[r] = out[r] || []).push(d.label || d.name); }
+    return out;
+  }
+  function edRequired(d) {
+    const R = eff(), lock = lockedSections(R), cur = A.required(R), all = [...new Set(cur.concat(Object.keys(lock)))];
+    const box = el('div', 'tv-checks'), boxes = [];
+    all.forEach((id) => {
+      const l = el('label', 'tv-inl'), c = el('input'); c.type = 'checkbox'; c.value = id; c.checked = cur.includes(id) || !!lock[id];
+      if (lock[id]) { c.disabled = true; l.title = 'Needed by ' + joinAnd(lock[id]); }
+      boxes.push(c); l.append(c, document.createTextNode(secName(id) + (lock[id] ? ' (needed by ' + joinAnd(lock[id]) + ')' : ''))); box.append(l);
+    });
+    const add = el('input'); add.type = 'text'; add.placeholder = 'e.g. section:summary';
+    const al = el('label', null, 'Add a section (optional)'); al.append(add);
+    return edShell(d, [box, al], () => {
+      const v = boxes.filter((c) => c.checked).map((c) => c.value);
+      const n = add.value.trim(); if (n) { if (!/^[a-z0-9:-]+$/.test(n)) throw new Error('Write a new section like section:summary (lowercase, dashes).'); if (!v.includes(n)) v.push(n); }
+      return { slot: 'required', value: v };
+    });
+  }
+  function edInputs(d) {
+    const list = el('div', 'tv-ed'); const rows = [];
+    const addRow = (i) => {
+      const r = el('div', 'tv-inp'), f = {};
+      const mk = (k, lab, val) => { const x = el('input'); x.type = 'text'; x.value = val == null ? '' : String(val); const l = el('label', null, lab); l.append(x); f[k] = x; return l; };
+      const ty = el('select'); ['line', 'text', 'list'].forEach((o) => { const op = el('option', null, cap(TYPE[o])); op.value = o; ty.append(op); }); ty.value = i.type || 'line'; f.type = ty;
+      const tl = el('label', null, 'Kind of field'); tl.append(ty);
+      const rq = el('input'); rq.type = 'checkbox'; rq.checked = !!i.required; f.required = rq; const rl = el('label', 'tv-inl'); rl.append(rq, document.createTextNode('Required'));
+      const rm = el('button', 'tv-btn', 'Remove'); rm.type = 'button'; rm.onclick = () => { rows.splice(rows.indexOf(f), 1); r.remove(); };
+      const full = el('div', 'tv-full'); full.append(mk('default', 'Starts as', i.default), mk('ends_with', 'Must end with', i.ends_with), rl, rm);
+      r.append(mk('key', 'Short name', i.key), mk('label', 'Question on the form', i.label), tl, el('span'), full);
+      rows.push(f); list.append(r);
+    };
+    A.inputs(eff()).forEach(addRow);
+    const add = el('button', 'tv-btn', '+ Add a field'); add.type = 'button'; add.onclick = () => addRow({});
+    return edShell(d, [el('p', 'tv-help', 'Each field appears on the New document form; its short name is the {name} the brief fills in.'), list, add], () => {
+      const out = [], seen = new Set();
+      for (const f of rows) {
+        const key = f.key.value.trim(), label = f.label.value.trim();
+        if (!key && !label) continue;
+        if (!/^[a-z][a-z0-9_-]*$/.test(key)) throw new Error(`"${key || label}": the short name must be lowercase letters, digits, - or _.`);
+        if (seen.has(key)) throw new Error(`The short name "${key}" is used twice.`); seen.add(key);
+        if (f.required.checked && !label) throw new Error(`"${key}" is required, so it needs a question.`);
+        const o = { key, label };
+        if (f.type.value !== 'line') o.type = f.type.value;
+        if (f.required.checked) o.required = true;
+        if (f.default.value.trim()) o.default = f.default.value.trim();
+        if (f.ends_with.value.trim()) o.ends_with = f.ends_with.value.trim();
+        out.push(o);
+      }
+      return { slot: 'inputs', value: out };
+    });
+  }
+  function edMeta(d) {
+    const R = eff(), m = A.meta(R), ch = S.o.choices || {};
+    const ps = el('select'); [...new Set(arr(ch.meta_personas).concat(m.persona ? [m.persona] : []))].forEach((p) => { const o = el('option', null, p); o.value = p; ps.append(o); }); ps.value = m.persona || '';
+    [...ps.options].forEach((o) => { o.textContent = personaName(o.value); });
+    const pl = el('label', null, 'Who picks the edits'); pl.append(ps);
+    const mp = el('input'); mp.type = 'number'; mp.min = '0'; mp.step = '1'; mp.value = m.max_picks != null ? String(m.max_picks) : ''; mp.placeholder = 'no limit';
+    const ml = el('label', null, 'Most points it picks'); ml.append(mp);
+    const au = el('input'); au.type = 'checkbox'; au.checked = m.auto !== false; const al = el('label', 'tv-inl'); al.append(au, document.createTextNode('Run it after every review round'));
+    const nodes = [el('p', 'tv-help', 'Model: ' + (m.model ? modelName(m.model) : 'the default') + ' (changes only in git).'), pl, ml, al];
+    let ta = null;
+    if (m.priorities) {
+      const shared = /^_shared\//.test(m.priorities);
+      ta = el('textarea', 'tv-big'); ta.value = A.file(R, m.priorities) || '';
+      const l = el('label', null, 'What it puts first' + (shared ? ' (' + sharedBy(priUsers(m.priorities)) + ')' : '')); l.append(ta);
+      if (shared) nodes.push(el('p', 'tv-warn', 'Saving a change to the priorities changes every template that shares them.'));
+      nodes.push(l);
+    } else nodes.push(el('p', 'tv-help', 'This template has no priorities text; ask Claude in chat to add one.'));
+    return edShell(d, nodes, () => {
+      const r = { persona: ps.value, auto: au.checked };
+      const v = mp.value.trim(); if (v !== '') { const n = Number(v); if (!Number.isInteger(n) || n < 0) throw new Error('Most points it picks must be a whole number.'); r.max_picks = n; } else if (m.max_picks != null) r.max_picks = null;
+      if (ta) r.priorities = ta.value;
+      return { meta: r };
+    });
+  }
+  // a setting's new value keeps the type it had (a list stays a list, a yes/no stays one)
+  function castSetting(key, raw, orig) {
+    if (Array.isArray(orig) || (orig === undefined && key === 'tags')) return String(raw).split(',').map((x) => x.trim()).filter(Boolean);
+    if (typeof orig === 'number' && raw !== '' && !isNaN(Number(raw))) return Number(raw);
+    return raw;
+  }
+  function edDests(d) {
+    const cur = clone(A.dests(eff())), list = el('div'), forms = [];
+    const origOf = (n) => ((A.dests(today()).find((y) => y.name === n)) || choiceDest(n) || {}).settings || {};
+    const sync = () => { for (const f of forms) f.read(); };
+    const draw = () => {
+      list.replaceChildren(); forms.length = 0;
+      cur.forEach((x, i) => {
+        const c = el('div', 'tv-dest'), h = el('div', 'tv-edrow'); h.style.justifyContent = 'space-between';
+        h.append(el('b', null, (x.label || x.name) + (i === 0 ? ' · pre-selected' : '')));
+        const bt = el('div', 'tv-edrow');
+        if (i > 0) { const up = el('button', 'tv-btn', 'Move up'); up.type = 'button'; up.onclick = () => { sync(); cur.splice(i - 1, 0, cur.splice(i, 1)[0]); draw(); }; bt.append(up); }
+        const rm = el('button', 'tv-btn', 'Remove'); rm.type = 'button'; rm.onclick = () => { sync(); cur.splice(i, 1); draw(); }; bt.append(rm); h.append(bt);
+        c.append(h);
+        const req = arr(x.requires).length ? x.requires : arr((choiceDest(x.name) || {}).requires);
+        if (req.length) c.append(el('div', 'tv-needs', needsText(req)));
+        const u = destUsers(x.name).length; if (u > 1) c.append(el('p', 'tv-help', `These settings are saved on this template only; the other ${u - 1} template${u > 2 ? 's' : ''} using ${x.label || x.name} keep theirs.`));
+        const sets = el('div', 'tv-sets'), fields = {};
+        const addField = (k, v) => {
+          if (k === 'draft') { const cb = el('input'); cb.type = 'checkbox'; cb.checked = isLive(v); const l = el('label', 'tv-inl'); l.append(cb, document.createTextNode(setLabel(k))); fields[k] = { cb, orig: v }; sets.append(l); return; }
+          const inp = el('input'); inp.type = 'text'; inp.value = fmtV(v); const l = el('label', null, setLabel(k)); l.append(inp); fields[k] = { inp, orig: v };
+          if (TECHSET.includes(k)) { more.hidden = false; moreSets.append(l); } else sets.append(l);
+        };
+        const more = el('details', 'tv-tech'), moreSets = el('div', 'tv-sets'); more.hidden = true; more.append(el('summary', null, 'More settings'), moreSets);
+        Object.keys(x.settings || {}).forEach((k) => addField(k, x.settings[k]));
+        c.append(sets, more);
+        const nk = el('input'), nv = el('input'), ab = el('button', 'tv-btn', 'Add setting'); nk.type = nv.type = 'text'; nk.placeholder = 'e.g. slug'; ab.type = 'button';
+        const kl = el('label', null, 'New setting name'), vl = el('label', null, 'Value'); kl.append(nk); vl.append(nv);
+        const addRow = el('div', 'tv-addset'); addRow.append(kl, vl, ab);
+        const aerr = el('p', 'tv-err'); aerr.hidden = true;
+        ab.onclick = () => { const k = nk.value.trim(); aerr.hidden = true;
+          if (!/^[A-Za-z0-9_.-]+$/.test(k)) { aerr.textContent = 'A setting name is letters, digits, - _ or . (no spaces).'; aerr.hidden = false; return; }
+          if (fields[k]) { aerr.textContent = 'That setting is already there.'; aerr.hidden = false; return; }
+          addField(k, k === 'draft' ? nv.value.trim() || 'false' : nv.value.trim()); nk.value = nv.value = ''; };
+        const det = el('details', 'tv-tech'); det.append(el('summary', null, 'Add a setting'), addRow, aerr);
+        c.append(det, techDetails(x));
+        forms.push({ read: () => {
+          const s = {};
+          for (const k of Object.keys(fields)) { const f = fields[k];
+            if (f.cb) s[k] = typeof f.orig === 'boolean' ? !f.cb.checked : String(!f.cb.checked);
+            else s[k] = castSetting(k, f.inp.value.trim(), f.orig !== undefined ? f.orig : origOf(x.name)[k]); }
+          x.settings = s; } });
+        list.append(c);
+      });
+      if (!cur.length) list.append(el('p', 'tv-empty', 'No destinations: the Publish oval falls back to the fixed list.'));
+    };
+    draw();
+    const addSel = el('select'), addBtn = el('button', 'tv-btn', 'Add'); addBtn.type = 'button';
+    const fill = () => { addSel.replaceChildren(); const o0 = el('option', null, 'Add a destination…'); o0.value = ''; addSel.append(o0);
+      arr((S.o.choices || {}).destinations).filter((c) => !cur.some((x) => x.name === c.name)).forEach((c) => { const o = el('option', null, c.label || c.name); o.value = c.name; addSel.append(o); }); };
+    fill();
+    addBtn.onclick = () => { const c = choiceDest(addSel.value); if (!c) return; sync(); cur.push(Object.assign({ settings: {}, requires: [] }, clone(c))); draw(); fill(); };
+    const addRow = el('div', 'tv-edrow'); addRow.style.justifyContent = 'flex-start'; addSel.style.maxWidth = '340px'; addRow.append(addSel, addBtn);
+    return edShell(d, [list, addRow], () => { sync(); return { slot: 'destinations', value: clone(cur) }; });
+  }
+  // The record's destinations: [{name, set}], where set is the template's own overrides (kept) plus the settings changed here.
+  function destParts(list) {
+    const t = today(), own = (n) => ((arr(T(t).destinations).find((y) => (y && y.name) === n) || {}).set) || {};
+    return list.map((x) => {
+      const base = ((A.dests(t).find((y) => y.name === x.name)) || choiceDest(x.name) || {}).settings || {};
+      const set = Object.assign({}, own(x.name));
+      for (const k of Object.keys(x.settings || {})) if (fmtV(x.settings[k]) !== fmtV(base[k])) set[k] = x.settings[k];
+      return Object.keys(set).length ? { name: x.name, set } : { name: x.name };
+    });
+  }
+  function parts() {
+    const e = E(), p = {};
+    for (const k of ['label', 'description', 'inputs', 'brief', 'rules', 'panel', 'required', 'voice']) if (k in e) p[k] = e[k];
+    if (e.step_params && Object.keys(e.step_params).length) p.step_params = clone(e.step_params);
+    if (e.step_settings && Object.keys(e.step_settings).length) p.step_settings = clone(e.step_settings);
+    if (e.includes && Object.keys(e.includes).length) p.includes = Object.assign({}, e.includes);
+    if (e.meta && Object.keys(e.meta).length) p.meta = Object.assign({}, e.meta);
+    if ('destinations' in e) p.destinations = destParts(e.destinations);
+    return p;
+  }
+  const PART_NAMES = { label: 'name', description: 'description', inputs: 'the New document form', brief: 'brief', includes: 'house rules', rules: 'rules', meta: 'who picks the edits', panel: 'reviewers', voice: 'voice', step_params: 'step settings', step_settings: 'loop and branch settings', destinations: 'destinations', required: 'required sections' };
+
+  // ---- the save bar (buttons hide while a save form is open in the body) ----
+  // risky buttons (they change things for everyone) sit apart, under a small label, with an amber outline
+  function risky(...btns) { const g = el('div', 'tv-risky'); g.append(el('span', 'tv-risky-l', 'Change it for everyone'), ...btns); return g; }
+  function inlineEditing() {
+    if (Object.keys(S.revEdit).length) return 'Editing a reviewer: save it below.';
+    if (S.voiceEdit) return 'Editing a voice: save it below.';
+    if (S.styleEdit) return 'Editing an image style: save it below.';
+    return '';
+  }
+  function partName(k, p) { return k === 'step_params' ? (Object.keys(p.step_params || {}).every((x) => x === 'images') ? 'images' : 'step settings') : (PART_NAMES[k] || k); }
+  function renderFoot() {
+    const f = dlg && dlg.querySelector('#tv-foot'); if (!f) return; f.replaceChildren();
+    const t = today(); if (!t) { f.append(el('p', 'tv-help', 'Read only.')); return; }
+    const p = parts(), keys = Object.keys(p), n = keys.length;
+    const busy = S.recs.some((r) => (r.action === 'save' || r.action === 'save_as') && r.template === t.name && (r.status === 'requested' || r.status === 'running') && S.sent[r._id]);
+    if (!formOpen()) {
+      const row = el('div', 'tv-row'), sum = el('span', 'tv-sum'), ie = inlineEditing();
+      if (n) { sum.append(el('b', null, plural(n, 'part') + ' changed, not saved: ')); sum.append(document.createTextNode(joinAnd(keys.map((k) => partName(k, p))) + (ie ? '. ' + ie : ''))); }
+      else sum.textContent = ie || 'Press Edit on a part to change it.';
+      row.append(sum);
+      if (n) { const x = el('button', 'tv-btn', 'Discard'); x.type = 'button'; x.onclick = () => { if (!x.dataset.armed) { x.dataset.armed = '1'; x.textContent = 'Discard all? Click again'; setTimeout(() => { delete x.dataset.armed; x.textContent = 'Discard'; }, 4000); return; } delete S.edits[t.name]; S.open = {}; refresh(); }; row.append(x); }
+      const sa = el('button', 'tv-btn pri', 'Save as new template…'); sa.type = 'button'; sa.disabled = busy;
+      sa.onclick = () => { S.saveAs = { name: '', label: '', auto: true, copy: !!t.extends, use: S.o.mode === 'canvas' }; S.confirm = false; S.msg = ''; refresh(); dlg.scrollTop = 0; };
+      row.append(sa);
+      if (n) { const sv = el('button', 'tv-btn amber', `Save to ${A.label(t)} (v${(t.version || 0) + 1})`); sv.type = 'button'; sv.disabled = busy; sv.onclick = () => { S.confirm = true; S.saveAs = null; S.msg = ''; refresh(); dlg.scrollTop = 0; }; row.append(risky(sv)); }
+      f.append(row);
+    }
+    if (S.msg) f.append(el('p', 'tv-err', S.msg));
+    const panel = A.panel(eff());
+    const mine = S.recs.filter((r) => r.template === t.name || r.name === t.name || (r.reviewer && panel.includes(r.reviewer)) || (r.voice && r.voice === T(eff()).voice)).slice(0, 4);
+    const reqs = S.reqs.filter((r) => r.doc === S.o.docName).slice(0, 3);
+    const all = mine.concat(reqs).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, isPhone() ? 2 : 5);
+    if (all.length) { const l = el('div', 'tv-recs'); l.setAttribute('aria-live', 'polite'); all.forEach((r) => l.append(recLine(r))); f.append(l); }
+    if (!f.childNodes.length) f.hidden = true; else f.hidden = false;
+  }
+  function confirmForm(t) {
+    const n = Object.keys(parts()).length, v = t.version || 0, c = el('div', 'tv-form risky'), p = parts();
+    const posts = typeof t.documents === 'number' ? t.documents : S.o.docCount ? S.o.docCount(t.name) : null;   // the build counts them (today.documents)
+    const kids = arr(S.o.allTemplates).filter((x) => x.extends === t.name).map((x) => A.label(x));
+    c.append(el('h3', 'tv-wide', `Save ${plural(n, 'change')} to ${A.label(t)} for everyone?`));
+    c.append(el('p', 'tv-wide', (posts ? `${plural(posts, 'post')} on ${A.label(t)} get v${v + 1} when they are updated` : `Every post on ${A.label(t)} gets v${v + 1} when it is updated`)
+      + `; new posts start on v${v + 1}. Until then, existing posts, including other people's, stay on v${v}.` + (kids.length ? ` ${joinAnd(kids)} build${kids.length > 1 ? '' : 's'} on it and change${kids.length > 1 ? '' : 's'} too.` : '')));
+    c.append(el('p', 'tv-wide tv-help', 'Changed: ' + joinAnd(Object.keys(p).map((k) => partName(k, p))) + '. To change only your own work, save it as a new template instead.'));
+    const r2 = el('div', 'tv-edrow tv-wide'), no = el('button', 'tv-btn', 'Back to the template'), yes = el('button', 'tv-btn warn', 'Save for everyone'); no.type = yes.type = 'button';
+    no.onclick = () => { S.confirm = false; refresh(); };
+    yes.onclick = () => send({ action: 'save', name: t.name, label: ('label' in p) ? p.label : A.label(t), copy: false, use_for_doc: false }, yes);
+    r2.append(no, yes); c.append(r2);
+    setTimeout(() => yes.focus({ preventScroll: true }), 0);
+    return c;
+  }
+  const kebab = (x) => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  function saveAsForm(t, n) {
+    const s = S.saveAs, c = el('div', 'tv-form');
+    c.append(el('h3', 'tv-wide', 'Save as a new template'));
+    c.append(el('p', 'tv-wide tv-help', n ? `Starts from ${A.label(t)} today with your ${plural(n, 'change')}. ${A.label(t)} itself does not change.` : `A copy of ${A.label(t)} today. ${A.label(t)} itself does not change.`));
+    const lb = el('input'); lb.type = 'text'; lb.value = s.label; lb.id = 'tv-sa-label';
+    const ll = el('label', 'tv-wide', 'Name (shown in the Library)'); ll.append(lb);
+    const nm = el('input'); nm.type = 'text'; nm.value = s.name; nm.id = 'tv-sa-name';
+    const det = el('details', 'tv-tech tv-wide'), sum = el('summary', null, 'Details: short name ' + (s.name ? s.name : '(made from the name)'));
+    const nl = el('label', null, 'Short name (lowercase-with-dashes; the folder name)'); nl.append(nm); det.append(sum, nl);
+    lb.oninput = () => { s.label = lb.value.trim(); if (s.auto) { s.name = kebab(s.label); nm.value = s.name; } sum.textContent = 'Details: short name ' + (s.name || '(made from the name)'); };
+    nm.oninput = () => { s.name = nm.value.trim(); s.auto = !s.name; sum.textContent = 'Details: short name ' + (s.name || '(made from the name)'); };
+    c.append(ll, det);
+    const chain = [A.label(t)].concat(t.extends ? [tplLabel(t.extends)] : []);
+    let cp = null;
+    if (t.extends) c.append(el('p', 'tv-wide tv-help', `This is a full copy: it includes everything from ${joinAnd(chain)}; later changes to those won't reach it.`));
+    else {
+      cp = el('input'); cp.type = 'checkbox'; cp.checked = !!s.copy;
+      const cl = el('label', 'tv-inl tv-wide'); cl.append(cp, document.createTextNode('Full copy'));
+      const note = el('p', 'tv-wide tv-help');
+      const setNote = () => { note.textContent = cp.checked ? `This copy includes everything from ${A.label(t)}; later changes to it won't reach it.`
+        : `The new template builds on ${A.label(t)} and keeps only your changes, so later fixes to ${A.label(t)} still reach it.`; };
+      cp.onchange = () => { s.copy = cp.checked; setNote(); }; setNote(); c.append(cl, note);
+    }
+    if (S.o.mode === 'canvas' && S.o.docName) {
+      const u = el('input'); u.type = 'checkbox'; u.checked = s.use !== false; u.onchange = () => { s.use = u.checked; };
+      const ul = el('label', 'tv-inl tv-wide'); ul.append(u, document.createTextNode(`Use it for this ${docWord(t)}`));
+      c.append(ul, el('p', 'tv-help tv-wide', `This ${docWord(t)} will follow the new template. Steps your changes affect get marked to redo; nothing reruns until you ask.`));
+    }
+    const err = el('p', 'tv-err tv-wide'); err.setAttribute('role', 'alert'); err.hidden = !S.msg; err.textContent = S.msg || '';
+    const r2 = el('div', 'tv-edrow tv-wide'), no = el('button', 'tv-btn', 'Back to the template'), yes = el('button', 'tv-btn pri', 'Save as new template'); no.type = yes.type = 'button';
+    no.onclick = () => { S.saveAs = null; S.msg = ''; refresh(); };
+    const bad = (m, f, open) => { S.msg = ''; err.textContent = m; err.hidden = false; if (open) det.open = true; if (f) f.focus(); };
+    yes.onclick = () => {
+      if (!s.label) return bad('Give it a name (it shows in the Library).', lb);
+      if (!s.name) s.name = kebab(s.label);
+      const taken = arr(S.o.templates).map((x) => x.name);
+      if (!KEBAB.test(s.name)) return bad('The short name must be lowercase letters and digits joined by single dashes.', nm, true);
+      if (taken.includes(s.name) || ['templates', 'destinations', 'personas', '_shared'].includes(s.name)) return bad(`The short name "${s.name}" is taken. Change the name, or the short name under Details.`, nm, true);
+      send({ action: 'save_as', name: s.name, label: s.label, copy: !!(t.extends || (cp && cp.checked)), use_for_doc: !!(S.o.mode === 'canvas' && S.o.docName && s.use !== false) }, yes);
+    };
+    c.append(err); r2.append(no, yes); c.append(r2);
+    setTimeout(() => lb.focus({ preventScroll: true }), 0);
+    return c;
+  }
+  async function sendRec(fields, btn, onSaved) {   // one templateedits record (reviewer actions), then the Slack wake-up
+    const db = S.o.getDB && S.o.getDB(); S.msg = '';
+    if (!db) { S.msg = 'This view cannot save (open it on claude.ai with edit access).'; refresh(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const rec = Object.assign(fields, { doc: S.o.mode === 'canvas' ? (S.o.docName || '') : '', by: (S.o.getMe && S.o.getMe()) || '', at: new Date().toISOString(), status: 'requested' });
+    const id = newId('te');
+    try {
+      await db.collection('templateedits').doc(id).set(rec);
+      S.sent[id] = { woke: null }; if (onSaved) onSaved();
+      S.recs = [Object.assign({ _id: id }, rec)].concat(S.recs.filter((r) => r._id !== id));
+      refresh();
+      S.sent[id].woke = await wakeServer('template-edit', S.o.wakeDoc || S.o.docName || 'library', 'templateedits/' + id);
+      refresh();
+    } catch (err) {
+      S.msg = 'Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access; or ask in chat.';
+      if (btn) { btn.disabled = false; btn.textContent = 'Try again'; }
+      renderFoot();
+    }
+  }
+  function recLine(r) {
+    const d = el('div', 'tv-rec ' + (r.status || ''));
+    const what = r._col === 'againreq' ? 'Make another like this' + (r.inputs && (r.inputs.title || r.inputs.question) ? ': ' + (r.inputs.title || r.inputs.question) : '')
+      : r._col === 'rulereq' ? 'New rule' + (r.shared_file ? ' in ' + incName(r.shared_file) : '') + ': ' + String(r.rule || '').slice(0, 80)
+      : r._col === 'upgradereq' ? `Update to v${r.to_version}` : r.action === 'save_as' ? `Save as ${r.label || r.name}` : r.action === 'reviewer_save' ? `Save reviewer ${revName(r.reviewer)}`
+      : r.action === 'reviewer_save_as' ? `New reviewer ${r.name}` + (r.replace ? ` (replaces ${revName(r.replace)} in ${tplLabel(r.template)})` : '')
+      : r.action === 'image_style_save' ? `Save image style ${((styles()[r.style] || {}).label) || r.style}` : r.action === 'image_style_save_as' ? `New image style ${r.name}` + (r.use_in_template ? ` (used in ${tplLabel(r.template)})` : '')
+      : r.action === 'voice_save' ? `Save voice ${voiceName(r.voice)}` : r.action === 'voice_save_as' ? `New voice ${r.name}` + (r.use_in_template ? ` (used in ${tplLabel(r.template)})` : '') : `Save to ${tplLabel(r.template)} v${(r.base_version || 0) + 1}`;
+    const st = { requested: 'sent', running: 'Claude is saving it', done: 'saved', failed: 'not saved' }[r.status] || r.status || '';
+    d.append(el('b', null, `${what}: ${st}`), document.createTextNode(' · ' + when(r.at)));
+    if (r.result) d.append(document.createTextNode(' · ' + r.result));
+    if (r.commit) { d.append(document.createTextNode(' · ')); d.append(el('code', null, String(r.commit).slice(0, 10))); }
+    const cv = typeof r.canvas === 'string' && /^https:\/\//.test(r.canvas) ? r.canvas : '';
+    if (r.new_doc || cv) { d.append(document.createTextNode(' · ' + (r.new_doc || ''))); if (cv) { const a = el('a', null, ' Open its canvas ↗'); a.href = cv; a.target = '_blank'; a.rel = 'noopener'; d.append(a); } }
+    if (r.status === 'requested' && S.sent[r._id] && S.sent[r._id].woke === false) d.append(document.createTextNode(' · Claude picks it up when a Writer session next looks.'));
+    return d;
+  }
+  // ---- Stage 2 requests from a canvas: againreq (make another), rulereq (make this a rule), upgradereq (update to vN) ----
+  function openForm(f) { S.form = f; S.saveAs = null; S.confirm = false; S.msg = ''; refresh(); dlg.scrollTop = 0; }
+  function ruleTarget() {   // a template's own _shared/ include other than datakitchen.md holds rules shared by its site's templates
+    const R = today() || snap() || {};
+    const p = A.includes(R).find((x) => /^_shared\//.test(x) && !/datakitchen\.md$/.test(x));
+    return p ? { path: p, site: ((T(R).kind || {}).site) || incName(p).toLowerCase() } : null;
+  }
+  async function sendReq(col, kind, fields, btn, done) {
+    const db = S.o.getDB && S.o.getDB();
+    if (!db) { S.msg = 'This view cannot save (open it on claude.ai with edit access).'; renderBody(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const rec = Object.assign({ doc: S.o.docName || '' }, fields, { by: (S.o.getMe && S.o.getMe()) || '', at: new Date().toISOString(), status: 'requested' });
+    const id = newId(col.slice(0, 2));
+    try {
+      await db.collection(col).doc(id).set(rec);
+      S.sent[id] = { woke: null }; S.reqs = [Object.assign({ _id: id, _col: col }, rec)].concat(S.reqs.filter((r) => r._id !== id));
+      if (done) done(); S.form = null; S.msg = ''; refresh(); const h2 = dlg.querySelector('h2'); if (h2) h2.focus({ preventScroll: true });
+      S.sent[id].woke = await wakeServer(kind, S.o.wakeDoc || S.o.docName, col + '/' + id); renderFoot();
+    } catch (err) {
+      S.msg = 'Could not send' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access; or ask in chat.';
+      if (btn) { btn.disabled = false; btn.textContent = 'Try again'; } renderBody();
+    }
+  }
+  function reqForm() {
+    const f = S.form, t = today(), s = snap(), R = s || t || {}, c = el('div', 'tv-form'), err = el('p', 'tv-err tv-wide'); err.setAttribute('role', 'alert');
+    err.hidden = !S.msg; err.textContent = S.msg || '';
+    const row = el('div', 'tv-edrow tv-wide'), back = el('button', 'tv-btn', 'Back to the template'); back.type = 'button'; back.onclick = () => { S.form = null; S.msg = ''; refresh(); };
+    const pend = (col) => S.reqs.find((r) => r._col === col && r.doc === S.o.docName && (r.status === 'requested' || r.status === 'running'));
+    if (f.kind === 'upgrade') {
+      const to = (t && t.version) || S.o.latest, label = A.label(t || R);
+      c.append(el('h3', 'tv-wide', `Update this ${docWord(R)} to ${label} v${to}?`),
+        el('p', 'tv-wide', `Moves this ${docWord(R)} to ${label} v${to}. Steps the changes affect are marked to redo; nothing reruns and nothing is published until you press Rebuild.`));
+      const ch = changedParts(); if (ch.length) c.append(el('p', 'tv-wide tv-help', 'What changed: ' + joinAnd(ch.map((x) => x.name)) + '.'));
+      const go = el('button', 'tv-btn pri', pend('upgradereq') ? 'Update requested' : 'Yes, update'); go.type = 'button'; go.disabled = !!pend('upgradereq');
+      go.onclick = () => sendReq('upgradereq', 'template-upgrade', { template: (t || R).name, from_version: s ? s.version : null, to_version: to }, go);
+      row.append(back, go); c.append(err, row); setTimeout(() => go.focus({ preventScroll: true }), 0); return c;
+    }
+    if (f.kind === 'again') {
+      c.append(el('h3', 'tv-wide', 'Make another like this'), el('p', 'tv-wide tv-help', `A new document on the same template (${A.label(R)}); the model-call count is the template's${(t || R).calls && (t || R).calls.total != null ? ' (' + ((t || R).calls.total) + ')' : ''}.`));
+      const ins = A.inputs(s || R), fields = [];
+      ins.forEach((i) => {
+        const titleish = i.key === 'title' || i.key === 'question';
+        const fld = i.type === 'text' || i.type === 'list' ? el('textarea') : el('input'); if (fld.tagName === 'INPUT') fld.type = 'text'; else { fld.rows = i.type === 'list' ? 3 : 5; fld.style.minHeight = '70px'; }
+        const v = f.inputs[i.key]; fld.value = v != null ? v : (!titleish && i.default != null ? String(i.default) : '');
+        fld.oninput = () => { f.inputs[i.key] = fld.value; };
+        const l = el('label', 'tv-wide'); const nm = el('span', null, (i.label || i.key) + (i.required || titleish ? ' *' : '')); l.append(nm);
+        if (i.type === 'list') l.append(el('span', 'tv-help', 'One per line.')); if (i.ends_with) l.append(el('span', 'tv-help', `Ends with "${i.ends_with}".`));
+        l.append(fld); c.append(l); fields.push({ i, fld, titleish });
+      });
+      const fs = el('select'); [['draft', 'Write a first draft'], ['brief', 'Just set up the brief']].forEach(([v, lab]) => { const o = el('option', null, lab); o.value = v; fs.append(o); });
+      fs.value = f.first_step || 'draft'; fs.onchange = () => { f.first_step = fs.value; };
+      const fl = el('label', 'tv-wide', 'First step'); fl.append(fs); c.append(fl);
+      const go = el('button', 'tv-btn pri', 'Send to Claude'); go.type = 'button';
+      go.onclick = () => {
+        const inputs = {};
+        for (const { i, fld, titleish } of fields) {
+          const raw = fld.value.trim(), v = i.type === 'list' ? raw.split('\n').map((x) => x.trim()).filter(Boolean) : raw;
+          if ((i.required || titleish) && !v.length) { err.textContent = (i.label || i.key) + ' is required.'; err.hidden = false; fld.focus(); return; }
+          if (i.ends_with && raw && !raw.endsWith(i.ends_with)) { err.textContent = `${i.label || i.key} must end with "${i.ends_with}".`; err.hidden = false; fld.focus(); return; }
+          if (v.length) inputs[i.key] = v;
+        }
+        sendReq('againreq', 'again', { template: (s || t || {}).name, inputs, first_step: fs.value }, go);
+      };
+      row.append(back, go); c.append(err, row);
+      setTimeout(() => { const x = c.querySelector('input, textarea'); if (x) x.focus({ preventScroll: true }); }, 0); return c;
+    }
+    if (f.kind === 'rule') {
+      const tg = ruleTarget();
+      c.append(el('h3', 'tv-wide', 'Make this a rule'), el('p', 'tv-wide tv-help', `One short must or never line. It goes into ${A.label(t || R)}'s rules, so new drafts follow it.`));
+      if (f.quote) { const q = el('blockquote', 'tv-quote tv-wide'); q.append(el('span', 'tv-help', 'From the ' + (f.from || 'text') + ':'), el('span', null, '“' + (f.quote.length > 320 ? f.quote.slice(0, 320) + '…' : f.quote) + '”')); c.append(q); }
+      const inp = el('input'); inp.type = 'text'; inp.maxLength = 300; inp.value = f.text != null ? f.text.replace(/\s+/g, ' ').trim() : ''; inp.oninput = () => { f.text = inp.value; };
+      const l = el('label', 'tv-wide', 'Rule'); l.append(inp); c.append(l);
+      let cb = null;
+      const hint = el('p', 'tv-wide tv-help');
+      const users = tg ? usersOf(tg.path).map(tplLabel) : [];
+      const setHint = () => { const on = !!(cb && cb.checked); hint.className = 'tv-wide ' + (on ? 'tv-warn' : 'tv-help');
+        hint.textContent = on ? `Changes ${users.length ? plural(users.length, 'template') + ': ' + joinAnd(users) : 'every ' + tg.site + ' template'}. It goes into the ${incName(tg.path)} they share.` : `Goes into ${A.label(t || R)}'s own rules.`; };
+      if (tg) { cb = el('input'); cb.type = 'checkbox'; cb.checked = !!f.shared; cb.onchange = () => { f.shared = cb.checked; setHint(); };
+        const cl = el('label', 'tv-inl tv-wide'); cl.append(cb, document.createTextNode(`Shared by all ${tg.site} templates`)); c.append(cl); }
+      setHint(); c.append(hint);
+      const go = el('button', 'tv-btn pri', 'Add the rule'); go.type = 'button';
+      go.onclick = () => {
+        const rule = inp.value.replace(/\s+/g, ' ').trim();
+        if (rule.length < 4) { err.textContent = 'Write the rule (one line).'; err.hidden = false; inp.focus(); return; }
+        sendReq('rulereq', 'rule', { template: (t || s || {}).name, rule, shared_file: cb && cb.checked && tg ? tg.path : '' }, go);
+      };
+      row.append(back, go); c.append(err, row); setTimeout(() => inp.focus({ preventScroll: true }), 0); return c;
+    }
+    return c;
+  }
+  async function send(a, btn) {
+    const t = today(), db = S.o.getDB && S.o.getDB();
+    S.msg = '';
+    if (!db) { S.msg = 'This view cannot save (open it on claude.ai with edit access).'; refresh(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const rec = { action: a.action, template: t.name, base_version: t.version, name: a.name, label: a.label, copy: a.copy, use_for_doc: a.use_for_doc,
+      doc: S.o.mode === 'canvas' ? (S.o.docName || '') : '', parts: parts(), by: (S.o.getMe && S.o.getMe()) || '', at: new Date().toISOString(), status: 'requested' };
+    const id = newId('te');
+    try {
+      await db.collection('templateedits').doc(id).set(rec);
+      S.sent[id] = { woke: null }; S.confirm = false; S.saveAs = null;
+      S.recs = [Object.assign({ _id: id }, rec)].concat(S.recs.filter((r) => r._id !== id));   // show it now; the snapshot confirms it
+      refresh();
+      S.sent[id].woke = await wakeServer('template-edit', S.o.wakeDoc || S.o.docName || 'library', 'templateedits/' + id);
+      renderFoot();
+    } catch (err) {
+      S.msg = 'Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access; or ask in chat.';
+      refresh();
+    }
+  }
+
+  // ---- Attach template (a document with no template) ----
+  function attachBody() {
+    const o = S.o, wrap = el('div'), sec = el('section', 'tv-sec');
+    sec.append(el('p', 'tv-plain', 'Attaching records which template this post follows: its reviewers, meta-review, required sections and where it publishes. The text does not change and nothing reruns.'));
+    const sel = el('select'); arr(o.templates).forEach((t) => { const op = el('option', null, `${t.label || t.name} (v${t.version})`); op.value = t.name; sel.append(op); });
+    sel.value = S.attachPick || o.suggest || (arr(o.templates)[0] || {}).name || ''; sel.onchange = () => { S.attachPick = sel.value; };
+    const l = el('label', null, 'Template' + (o.suggest ? ' (suggested: ' + tplLabel(o.suggest) + ')' : '')); l.style.marginTop = '10px'; l.append(sel); sec.append(l);
+    const mine = S.adopts.filter((r) => r.doc === o.docName), pend = mine.find((r) => r.status === 'requested' || r.status === 'running');
+    const row = el('div', 'tv-edrow'); row.style.marginTop = '10px';
+    const go = el('button', 'tv-btn pri', pend ? 'Attach requested' : 'Attach template'); go.type = 'button'; go.disabled = !!pend || !arr(o.templates).length;
+    const err = el('p', 'tv-err'); err.hidden = true;
+    go.onclick = async () => {
+      const db = o.getDB && o.getDB(); if (!db) { err.textContent = 'This view cannot save (open it on claude.ai with edit access).'; err.hidden = false; return; }
+      go.disabled = true; go.textContent = 'Sending…';
+      const id = newId('ta'), rec = { doc: o.docName, template: sel.value, by: (o.getMe && o.getMe()) || '', at: new Date().toISOString(), status: 'requested' };
+      try {
+        await db.collection('templateadopt').doc(id).set(rec);
+        S.adopts = [Object.assign({ _id: id }, rec)].concat(S.adopts.filter((r) => r._id !== id)); renderAll();
+        wakeServer('template-adopt', o.wakeDoc || o.docName, 'templateadopt/' + id);
+      } catch (x) { go.disabled = false; go.textContent = 'Attach template'; err.textContent = 'Could not save' + (x && x.code ? ' (' + x.code + ')' : '') + '. You may need edit access.'; err.hidden = false; }
+    };
+    row.append(go); sec.append(row, err); wrap.append(sec);
+    if (mine.length) {
+      const l = el('div', 'tv-recs'); l.setAttribute('aria-live', 'polite');
+      for (const r of mine.slice(0, 5)) { const d = el('div', 'tv-rec ' + (r.status || '')); d.append(el('b', null, `Attach ${tplLabel(r.template)}: ${r.status || ''}`), document.createTextNode(' · ' + when(r.at) + (r.result ? ' · ' + r.result : '') + (r.status === 'done' ? ' · reload the page to see it' : ''))); l.append(d); }
+      wrap.append(l);
+    }
+    return wrap;
+  }
+
+  return { open, close, wakeServer, lineDiff, openForm: (opts, f) => open(Object.assign({}, opts, { form: f })) };
+})();
+</script>

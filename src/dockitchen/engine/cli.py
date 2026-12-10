@@ -1,0 +1,1823 @@
+"""Writer's command line. Claude Code runs these through Bash: nothing is interactive.
+
+Exit codes: 0 success, 1 a stop (Chris has to decide something), 2 bad input.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import difflib
+import re
+import shutil
+import sys
+import traceback
+from pathlib import Path
+from typing import Optional
+
+import yaml
+
+from dockitchen.engine.config import doc_paths
+from dockitchen.engine.graph import SEED, Graph, GraphError, render_mermaid
+from dockitchen.engine.personas import load_persona
+from dockitchen.engine.runner import (DEFAULT_MODEL, DEFAULT_WRITER, JUDGE_MODEL, WRITING, Stop, _is_image_making,
+                           _persona_refs, edit_base, run_step, step_inputs)
+from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps, new_step_path, next_step_id,
+                          save_step, set_current, validate)
+from dockitchen.engine import replay as rp
+from dockitchen.engine import rounds
+from dockitchen.engine import store
+from dockitchen.engine.improve import plan_improve, run_improve, words_changed
+from dockitchen.engine.locks import seed_locks
+
+OK, STOPPED, BAD = 0, 1, 2
+SETTINGS_LISTS = {"tags"}
+
+
+class BadInput(Exception):
+    pass
+
+
+class _LazyBackend:
+    """Builds the model backend on the first model call, so edit and python steps need none."""
+
+    def __init__(self):
+        self._real = None
+
+    def _get(self):
+        if self._real is None:
+            from dockitchen.backends import get_backend
+            try:
+                self._real = get_backend(None)
+            except (ValueError, OSError) as e:  # bad WRITER_BACKEND / fake responses file
+                raise BadInput(f"model backend: {e}")
+        return self._real
+
+    def ensure(self) -> "_LazyBackend":
+        """Build the backend now, before any run folder is made."""
+        self._get()
+        return self
+
+    @property
+    def name(self) -> str:
+        """The real backend's name (claude_cli, fake), recorded in call.md."""
+        real = self._get()
+        return getattr(real, "name", type(real).__name__)
+
+    def complete(self, system, user, model, read_dirs=None):
+        if read_dirs:
+            return self._get().complete(system, user, model, read_dirs=read_dirs)
+        return self._get().complete(system, user, model)
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
+# -- helpers --------------------------------------------------------------------
+
+def _state(doc: str) -> dict:
+    sf = doc_paths(doc).state_file
+    return (yaml.safe_load(sf.read_text()) or {}) if sf.exists() else {}
+
+
+def _require_doc(doc: str) -> None:
+    if not doc_paths(doc).state_file.exists():
+        raise BadInput(f"no document {doc!r} under {doc_paths(doc).root.parent} (run `new {doc}`)")
+
+
+def _graph(doc: str) -> Graph:
+    try:
+        return Graph.from_steps(list_steps(doc))
+    except GraphError as e:
+        raise BadInput(f"graph error: {e}")
+
+
+def _step(doc: str, step_id: str) -> Step:
+    for s in list_steps(doc):
+        if s.id == step_id:
+            return s
+    raise BadInput(f"no step {step_id} in {doc}")
+
+
+def _stale(doc: str, g: Graph) -> set[str]:
+    runnable = [i for i in g.order() if g.steps[i].action != "publish"]
+    stale = store.stale_steps(doc, g, {i: step_inputs(doc, i) for i in runnable})
+    return {i for i in stale if g.steps[i].action != "publish"}
+
+
+def _unreproducible(g: Graph) -> set[str]:
+    return {i for i, s in g.steps.items() if not s.reproducible}
+
+
+def _write_graph(doc: str) -> Path:
+    p = doc_paths(doc)
+    g = _graph(doc)
+    p.graph_md.write_text(render_mermaid(g, get_current(doc), _stale(doc, g), _unreproducible(g)))
+    return p.graph_md
+
+
+def _shown_step(doc: str, cur: str) -> str:
+    """The current step, or its nearest ancestor that has a run (seed when none has)."""
+    by_id = {s.id: s for s in list_steps(doc)}
+    seen: set[str] = set()
+    sid = cur
+    while sid != SEED and sid in by_id and sid not in seen:
+        run = store.latest_run(doc, sid)
+        if run is not None and (run / "document.md").exists():
+            return sid
+        seen.add(sid)
+        sid = by_id[sid].after
+    return SEED
+
+
+def _write_current(doc: str) -> Path:
+    """Write the current step's document to current.md, unless Chris edited current.md by hand
+    since Writer last wrote it (then warn and leave it alone)."""
+    p = doc_paths(doc)
+    state = _state(doc)
+    last = state.get("current_md_sha")
+    if p.current_md.exists() and last and store.sha(p.current_md.read_text()) != last:
+        print("warning: current.md was edited by hand; not overwritten "
+              "(turn the change into an edit step)", file=sys.stderr)
+        return p.current_md
+    shown = _shown_step(doc, get_current(doc))
+    run = store.latest_run(doc, shown) if shown != SEED else None
+    text = (run / "document.md").read_text() if run is not None else ""
+    p.current_md.write_text(text)
+    _write_page(doc, text, shown)
+    state = _state(doc)
+    state["current_md_sha"] = store.sha(text)
+    p.state_file.write_text(yaml.safe_dump(state, sort_keys=False))
+    return p.current_md
+
+
+def _write_page(doc: str, text: str, step: str) -> None:
+    """current.html beside current.md: the document and its images as a web page, plus
+    current.files.json mapping each image's page path to its file (for publishing)."""
+    if not text.strip():
+        return
+    from dockitchen.engine.page import page_files, render_page
+    p = doc_paths(doc)
+    try:
+        (p.root / "current.html").write_text(render_page(text, doc, step))
+        (p.root / "current.files.json").write_text(json.dumps(page_files(text, p.root), indent=1))
+    except Exception as e:  # a page problem must never block a writing step
+        print(f"warning: current.html not updated: {e}", file=sys.stderr)
+
+
+def _refresh(doc: str) -> None:
+    """Regenerate graph.md and current.md. A broken graph is reported, not fatal."""
+    try:
+        _write_graph(doc)
+    except BadInput as e:
+        print(f"warning: graph.md not updated: {e}")
+    _write_current(doc)
+    _write_canvas(doc)
+
+
+def _write_canvas(doc: str) -> None:
+    """writing/<doc>/flow/: the zoomable flow canvas (prompts, drafts, reviews, picks), rebuilt after every
+    command (Chris, 2026-12-01). Publish flow/index.html with flow/data.json; see writer/docs/flow-canvas.md.
+    A canvas problem must never block a writing step."""
+    try:
+        from dockitchen import flow_canvas
+        flow_canvas.build_canvas(doc)
+    except Exception as e:
+        print(f"warning: flow canvas not updated: {e}", file=sys.stderr)
+    try:    # the Writer Library page lists every document; rebuild its list too (writer/docs/library.md)
+        from dockitchen import library
+        from dockitchen.engine.config import docs_root
+        if Path(docs_root()).resolve() == library.DOCS.resolve():   # not for tests or a WRITER_DOCS sandbox
+            library.build()
+    except Exception as e:
+        print(f"warning: writer library not updated: {e}", file=sys.stderr)
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "step"
+
+
+def _body(args) -> str:
+    if args.body is not None and args.body_file is not None:
+        raise BadInput("give --body or --body-file, not both")
+    if args.body_file is not None:
+        f = Path(args.body_file)
+        if not f.is_file():
+            raise BadInput(f"no body file {f}")
+        text = f.read_text()
+    else:
+        text = args.body or ""
+    return text if not text or text.endswith("\n") else text + "\n"
+
+
+def _settings(pairs: list[str]) -> dict:
+    out = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise BadInput(f"--set needs key=value, got {pair!r}")
+        k, v = pair.split("=", 1)
+        k = k.strip()
+        out[k] = [t.strip() for t in v.split(",") if t.strip()] if k in SETTINGS_LISTS else v
+    return out
+
+
+def _parse_ref(ref: str) -> tuple[str, Optional[str]]:
+    step_id, _, run = ref.partition("@")
+    if run and not run.isdigit():
+        raise BadInput(f"bad run number in {ref!r}")
+    return step_id, (f"{int(run):03d}" if run else None)
+
+
+def _run_dir(doc: str, ref: str) -> Path:
+    step_id, run = _parse_ref(ref)
+    if run is None:
+        d = store.latest_run(doc, step_id)
+        if d is None:
+            raise BadInput(f"{step_id} has no run")
+        return d
+    d = doc_paths(doc).build / step_id / "runs" / run
+    if not d.is_dir():
+        raise BadInput(f"no run {ref} ({d})")
+    return d
+
+
+def _document_text(doc: str, ref: str) -> tuple[str, str]:
+    if _parse_ref(ref)[0] == SEED:
+        return "", "seed"
+    d = _run_dir(doc, ref)
+    f = d / "document.md"
+    if not f.exists():
+        raise BadInput(f"{ref} has no document.md ({d})")
+    return f.read_text(), f"{d.parent.parent.name}@{d.name}/document.md"
+
+
+def _print_stop(stop: Stop) -> None:
+    tag = "NOTICE" if stop.reason == "review-changed" else "STOP"
+    print(f"{tag} {stop.step_id} {stop.reason}: {stop.detail}")
+
+
+def _calls(n: int) -> str:
+    return f"{n} model call" + ("" if n == 1 else "s")
+
+
+_STEP_REF = re.compile(r"s\d+")
+_STEP_KEYS = {"step", "kept", "incumbent", "start", "runner_up"}
+
+
+def _record_steps(node) -> set[str]:
+    """Every step id a loop record lists (its start, its rounds' steps, the shortlist)."""
+    out: set[str] = set()
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in _STEP_KEYS and isinstance(v, str) and _STEP_REF.fullmatch(v):
+                out.add(v)
+            else:
+                out |= _record_steps(v)
+    elif isinstance(node, list):
+        for v in node:
+            out |= _record_steps(v)
+    return out
+
+
+def _print_loop_notices(doc: str, stale: set[str]) -> None:
+    d = doc_paths(doc).recipe / "loops"
+    for f in sorted(d.glob("l*.yaml")) if d.is_dir() else []:
+        try:
+            ids = _record_steps(yaml.safe_load(f.read_text()) or {})
+        except yaml.YAMLError:
+            continue
+        if ids & stale:
+            print(f"NOTICE loop {f.stem} record is stale")
+
+
+# -- commands -------------------------------------------------------------------
+
+def cmd_new(args) -> int:
+    from dockitchen.engine import templates_lib as tl
+    p = doc_paths(args.doc)
+    if args.doc in tl.RESERVED or args.doc.startswith(("_", ".")):
+        raise BadInput(f"{args.doc!r} is a reserved name under writing/ (personas, templates, destinations)")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.doc):
+        raise BadInput(f"document name {args.doc!r}: use lowercase letters, digits and dashes")
+    if p.root.exists():
+        raise BadInput(f"{p.root} already exists")
+    tmpl, seed_text, inputs = None, "", {}
+    if args.template:
+        try:
+            tmpl = tl.load(args.template)
+            given = dict(yaml.safe_load(Path(args.inputs_file).read_text()) or {}) if args.inputs_file else {}
+            for pair in args.input or []:
+                if "=" not in pair:
+                    raise BadInput(f"--input needs key=value, got {pair!r}")
+                k, v = pair.split("=", 1)
+                given[k.strip()] = v
+            inputs = tl.check_inputs(tmpl, given)
+            seed_text = tl.assemble_seed(tmpl, inputs)
+        except tl.TemplateError as e:
+            raise BadInput(str(e))
+    elif args.input or args.inputs_file:
+        raise BadInput("--input needs --template")
+    elif templates_required():
+        raise BadInput("pick a template first (Chris, 2026-12-04): W new <doc> --template <name> --input key=value ...; "
+                       "templates: " + ", ".join(tl.list_templates()) + " (W template show <name> for its inputs)")
+    p.steps_dir.mkdir(parents=True)
+    p.code_dir.mkdir(parents=True)
+    p.seed.write_text(seed_text)
+    if tmpl is not None:
+        (p.recipe / "inputs.yaml").write_text(yaml.safe_dump(inputs, sort_keys=False, allow_unicode=True))
+        tl.write_snapshot(args.doc, tmpl, legacy=False, adopted_after=SEED, mode="new")
+    p.state_file.write_text(yaml.safe_dump({"default_model": DEFAULT_MODEL, "judge_model": JUDGE_MODEL,
+                                            "current": SEED},
+                                           sort_keys=False))
+    _refresh(args.doc)
+    print(f"created {p.root}")
+    print(f"seed: {p.seed}")
+    if tmpl is not None:
+        c = tl.call_count(tmpl)
+        print(f"template: {tmpl['name']} v{tmpl['version']} ({tmpl['label']}); snapshot: {p.recipe / 'template'}")
+        print(f"a first draft costs {c['total']} model calls: draft 1, steps after it {c['steps']}, "
+              f"reviewers {c['reviewers']}, meta-review {c['meta']}, apply {c['apply']}")
+    return OK
+
+
+def templates_required() -> bool:
+    """Every document starts from a template (Chris, 2026-12-04). Only the engine's own test suite turns this off
+    (WRITER_REQUIRE_TEMPLATE=0 in writer/tests/conftest.py); chat and the pages never do."""
+    return os.environ.get("WRITER_REQUIRE_TEMPLATE", "1") != "0"
+
+
+def require_template(doc: str) -> None:
+    if templates_required() and _snapshot(doc) is None:
+        raise BadInput(f"{doc} has no template: attach one first with `W template adopt {doc} <template>` "
+                       f"(W template backfill --plan suggests one)")
+
+
+def cmd_add(args) -> int:
+    doc = args.doc
+    require_template(doc)
+    after = args.after or get_current(doc)
+    ids = {s.id for s in list_steps(doc)}
+    if after != SEED and after not in ids:
+        raise BadInput(f"--after {after}: no such step")
+    step_id = next_step_id(doc)
+    slug = _slug(args.slug or "-".join(x for x in (args.action, args.target) if x))
+    st = Step(id=step_id, after=after, action=args.action, scope=args.scope, target=args.target,
+              model=args.model or ("" if args.action in ("score", "judge") else
+                                   str(_state(doc).get("default_model") or DEFAULT_MODEL)),
+              reviewers=[r.strip() for r in (args.reviewers or "").split(",") if r.strip()],
+              from_review=args.from_review, run=args.run, position=args.position,
+              publisher=args.publisher, body=_body(args), extra=_settings(args.set),
+              reproducible=not args.unreproducible,
+              path=new_step_path(doc, step_id, slug))
+    if args.persona:
+        st.persona = args.persona
+    elif st.action in WRITING and not _is_image_making(st):
+        st.persona = writer_for(doc)
+    if st.action in ("edit", "python", "publish") and not args.model:
+        st.model = None  # no model call
+    if st.action == "edit" and st.target:
+        parent = store.latest_document(doc, after)
+        if parent is None:
+            raise BadInput(f"edit: parent {after} has not run, so there is no base to pin")
+        try:
+            st.base = edit_base(parent, st.scope, st.target)
+        except (KeyError, ValueError) as e:
+            raise BadInput(f"edit: target {st.target} not usable in {after}'s document: {e}")
+    errs = validate(st)
+    if errs:
+        for e in errs:
+            print(f"error: {e}")
+        return BAD
+    for ref in _persona_refs(st):
+        try:
+            load_persona(ref)
+        except FileNotFoundError as e:
+            raise BadInput(f"persona {ref}: {e}")
+    save_step(st)
+    set_current(doc, step_id)
+    _refresh(doc)
+    print(st.path)
+    return OK
+
+
+def cmd_run(args) -> int:
+    require_template(args.doc)
+    st = _step(args.doc, args.step)
+    if st.action == "publish":
+        raise BadInput(f"{st.id} is a publish step: use `publish {args.doc} {st.id}`")
+    backend = _LazyBackend()
+    steps_on = not getattr(args, "no_steps", False) and os.environ.get("WRITER_TEMPLATE_STEPS", "1") != "0"
+    no_review = getattr(args, "no_review", False)
+    tb = _template_branch_at(args.doc, str(st.extra["branch"])) if st.extra.get("branch") and steps_on else None
+    if tb is not None and not _template_branch_unfinished(args.doc, tb, no_review):
+        tb = None
+    if tb is not None and store.latest_run(args.doc, st.id) is None:
+        # A step of a template branch that stopped, not run yet (the step the STOP named): finishing the branch runs
+        # it, then the rest of its version's review round or loop, the versions not made yet and the template's steps
+        # after the branch in every version. It need not be current: the branch made current its first version.
+        snap, spec, rest, start, made = tb
+        print(f"{st.id} is a step of the branch from {start.id} that stopped (template step {spec['id']}): "
+              f"finishing the branch and continuing the steps after the draft")
+        return _template_branch(args.doc, snap, spec, rest, start, made, backend, resume=True, no_review=no_review)[0]
+    if rp.model_calls(st) > 0:
+        backend.ensure()
+    try:
+        res = run_step(args.doc, st.id, backend, fresh=args.fresh)
+    except (RuntimeError, KeyError) as e:
+        raise BadInput(str(e).strip("'\""))
+    _refresh(args.doc)
+    print(f"run dir: {res.run_dir}")
+    print(_calls(res.calls))
+    if res.stop is not None:
+        _print_stop(res.stop)
+        return STOPPED
+    notes = res.run_dir / "notes.md"
+    if notes.exists() and notes.read_text().strip():
+        print(f"notes: {notes}")
+    print(f"ran {st.id}: {res.run_dir / 'document.md'}")
+    if st.action == "draft" and st.scope == "document":
+        if get_current(args.doc) != st.id or any(s.after == st.id for s in list_steps(args.doc)):
+            print(f"steps after the draft skipped: {st.id} is not the current step or already has a step after it")
+            return OK
+        last = st
+        review = _auto_review_on(args)
+        if steps_on:
+            code, last = _template_steps_after(args.doc, st, backend, review=review,
+                                               no_meta=getattr(args, "no_meta", False),
+                                               no_review=getattr(args, "no_review", False))
+            if code != OK:
+                return code
+        if review and not (steps_on and _template_owns_review(args.doc, st)):
+            return _review_after_draft(args.doc, last, backend, no_meta=getattr(args, "no_meta", False))
+    if st.extra.get("branch") and (tb is not None or st.extra.get("template_step")):
+        # A step of a template branch that had run before, run again on its own: an ordinary rerun, nothing resumes.
+        if tb is not None:
+            print(f"the branch from {tb[3].id} is not finished: `{_branch_resume_cmd(args.doc, tb[3].id)}` finishes it")
+        return OK
+    if st.extra.get("template_step"):
+        # A template step that STOPPED and was then fixed and rerun: carry on with the template's remaining steps and
+        # the review round, as if the chain had never stopped. A step run on purpose on its own (no earlier stopped
+        # run, e.g. a new hero after a title change) does not resume anything. A template step never gets its own
+        # meta-review. (A step of a branch that stopped is handled above.)
+        if get_current(args.doc) != st.id or any(s.after == st.id for s in list_steps(args.doc)):
+            return OK
+        runs = doc_paths(args.doc).build / st.id / "runs"
+        stopped_before = any(not (r / "inputs.yaml").exists() for r in runs.iterdir() if r.is_dir() and r != res.run_dir) \
+            if runs.is_dir() else False
+        if not stopped_before or not steps_on:
+            return OK
+        print(f"{st.id} is the template step {st.extra['template_step']}: continuing the steps after the draft")
+        review = _auto_review_on(args)
+        code, last = _template_steps_after(args.doc, None, backend, resume=st, review=review,
+                                           no_meta=getattr(args, "no_meta", False),
+                                           no_review=getattr(args, "no_review", False))
+        if code != OK:
+            return code
+        if review and not _template_owns_review(args.doc, _chain_made(args.doc, st)[1]):
+            return _review_after_draft(args.doc, last, backend, no_meta=getattr(args, "no_meta", False))
+        return OK
+    if (st.action == "review" and st.scope == "document" and not getattr(args, "no_meta", False)
+            and auto_meta(args.doc)):   # full review rounds only; a section review is a spot check
+        if get_current(args.doc) != st.id or any(s.after == st.id for s in list_steps(args.doc)):
+            print(f"meta-review skipped: {st.id} is not the current step or already has a step after it "
+                  f"(run `meta_review.py {args.doc} {st.id}` by hand if you want one)")
+            return OK
+        return _meta_and_apply(args.doc, st, backend)
+    return OK
+
+
+def _auto_review_on(args) -> bool:
+    return (not getattr(args, "no_review", False) and _state(args.doc).get("auto_review", True)
+            and os.environ.get("WRITER_AUTO_REVIEW", "1") != "0")
+
+
+def is_pharma(doc: str) -> bool:
+    """A pharma post gets the commercial pharma reviewer: from the template snapshot, else the seed
+    (audience: pharma, or written for pharma.datakitchen.io)."""
+    return kind_info(doc)["is_pharma"]
+
+
+def kind_info(doc: str) -> dict:
+    """The document's template, label and publish target (doc_kind.for_doc: snapshot first, seed regex second)."""
+    from dockitchen import doc_kind
+    return doc_kind.for_doc(doc)
+
+
+def _snapshot(doc: str):
+    from dockitchen.engine.templates_lib import read_snapshot
+    return read_snapshot(doc)
+
+
+def review_panel(doc: str) -> list[str]:
+    """The template's reviewer panel (from the document's snapshot); without a template, every prose reviewer and
+    commercial-pharma-reviewer only on a pharma post (Chris, 2026-12-01)."""
+    snap = _snapshot(doc)
+    if snap is not None and snap.panel:
+        return snap.panel
+    from dockitchen.engine.improve import default_reviewers
+    pharma = is_pharma(doc)
+    return [r for r in default_reviewers() if r != "commercial-pharma-reviewer" or pharma]
+
+
+def writer_for(doc: str) -> str:
+    """The writer persona for new writing steps: the template's voice, else DEFAULT_WRITER (legacy documents keep it)."""
+    snap = _snapshot(doc)
+    return (snap.voice if snap is not None and snap.voice and not snap.legacy else "") or DEFAULT_WRITER
+
+
+def meta_settings(doc: str) -> dict:
+    """The meta-review settings: the template's review.meta from the snapshot over the defaults."""
+    out = {"persona": "judges/meta-reviewer", "model": "claude-opus-5-5", "priorities": "", "max_picks": None,
+           "auto": True}
+    snap = _snapshot(doc)
+    if snap is not None:
+        out.update({k: v for k, v in snap.meta.items() if v is not None})
+    return out
+
+
+def auto_meta(doc: str) -> bool:
+    """A document's `auto_meta` in writer.yaml wins over the template's review.meta.auto."""
+    st = _state(doc)
+    if "auto_meta" in st:
+        return bool(st["auto_meta"])
+    return bool(meta_settings(doc).get("auto", True))
+
+
+def _chain_made(doc: str, st: Step) -> tuple[dict, Optional[Step]]:
+    """Walking back from a template step: {template step id: step id} of the chain, and the draft it follows."""
+    by_id = {s.id: s for s in list_steps(doc)}
+    made, cur = {}, st
+    while cur is not None and cur.extra.get("template_step"):
+        made[cur.extra["template_step"]] = cur.id
+        cur = by_id.get(cur.after)
+    return made, cur
+
+
+def _template_owns_review(doc: str, draft: Optional[Step]) -> bool:
+    """A template with a `loop` step skips the automatic review round (the loop is the review); one with a `branch`
+    and no loop runs that round itself, once, before the branch. Either way cmd_run does not add it after the steps."""
+    from dockitchen.engine.templates_lib import LOOP_BRANCH, read_snapshot
+    snap = read_snapshot(doc)
+    if snap is None or draft is None or not snap.applies_to(draft.id):
+        return False
+    return any(sp.get("action") in LOOP_BRANCH for sp in snap.template.get("steps") or [])
+
+
+def _template_steps_after(doc: str, draft: Optional[Step], backend=None, resume: Optional[Step] = None,
+                          review: bool = False, no_meta: bool = False, no_review: bool = False) -> tuple[int, Step]:
+    """The template's steps after a document draft (Stage 2): its plugins (images), the design review, the GEO step
+    when the shape check fails, a `loop` (review rounds until a target) and a `branch` (named versions; the steps
+    after it run once per version). Each becomes an ordinary step in the graph, so it is replayed like any other. Only
+    on a document whose template applies to the draft (made from the template, or upgraded); a backfilled document
+    keeps today's process. `review`: the automatic review round is on; a template with a branch and no loop runs it
+    before the branch. `no_review` (`run --no-review`): no loop runs and a branch's versions run with then none.
+    Returns (exit code, the last step that ran)."""
+    from dockitchen.engine.templates_lib import read_snapshot
+    snap = read_snapshot(doc)
+    specs = list(snap.template.get("steps") or []) if snap is not None else []
+    made: dict[str, str] = {}
+    version = None
+    tb = _template_branch_at(doc, str(resume.extra["branch"])) \
+        if resume is not None and resume.extra.get("branch") else None
+    if tb is not None:     # a step of a branch that stopped: finish it
+        _, branch_spec, rest, start, made = tb
+        return _template_branch(doc, snap, branch_spec, rest, start, made, backend or _LazyBackend(), resume=True,
+                                no_review=no_review)
+    if resume is not None:     # pick up after a template step that stopped and was rerun by hand
+        made, draft = _chain_made(doc, resume)
+        ids = [sp["id"] for sp in specs]
+        if draft is None or resume.extra["template_step"] not in ids:
+            return OK, resume
+        if resume.extra.get("version"):     # inside a branch version: carry on in that version
+            version = _spec_version(doc, snap, resume.extra["version"])
+        specs = specs[ids.index(resume.extra["template_step"]) + 1:]
+        last = resume
+    else:
+        last = draft
+    if snap is None or draft is None or not snap.applies_to(draft.id) or not specs:
+        return OK, last
+    backend = backend or _LazyBackend()
+    review_first = review and not any(sp.get("action") == "loop" for sp in snap.template.get("steps") or [])
+    return _run_template_specs(doc, snap, specs, last, made, backend, version, review_first, no_meta, no_review)
+
+
+def _spec_version(doc: str, snap, name: str) -> dict:
+    """A branch version of the template, as its steps ran on the first run: its voice, and its panel resolved the
+    way plan_branch resolves it (its own, else the document's; a pharma destination adds the pharma reviewer)."""
+    from dockitchen.engine.templates_lib import version_panels
+    for sp in snap.template.get("steps") or []:
+        if sp.get("action") != "branch":
+            continue
+        vs = sp.get("versions") or []
+        for v, panel in zip(vs, version_panels(sp, review_panel(doc))):
+            if v.get("name") == name:
+                return {"name": name, "voice": v.get("voice"), "panel": panel}
+    return {"name": name, "voice": None, "panel": None}
+
+
+def _run_template_specs(doc: str, snap, specs: list, last: Step, made: dict, backend, version: Optional[dict],
+                        review_first: bool, no_meta: bool, no_review: bool = False) -> tuple[int, Step]:
+    """Run the specs in order from `last`. `version` ({name, voice, panel}) is the branch version these steps run in;
+    `made` maps the template step ids that ran (in this version, or before the branch) to their steps. `no_review`
+    (`run --no-review`): a loop step is skipped and a branch's versions run with then none."""
+    for i, spec in enumerate(specs):
+        action = spec["action"]
+        if action == "loop" and no_review:
+            where = f" [{version['name']}]" if version else ""
+            print(f"template step {spec['id']}{where}: loop skipped (--no-review)")
+            continue
+        if action == "branch":
+            if version is not None:
+                print(f"error: template step {spec['id']}: a branch inside a branch version (one branch per template)")
+                return BAD, last
+            if review_first:    # a branch without a loop: the review round runs once, on the draft, before it
+                code = _review_after_draft(doc, last, backend, no_meta=no_meta)
+                if code != OK:
+                    return code, last
+                last = _step(doc, get_current(doc) or last.id)
+            return _template_branch(doc, snap, spec, specs[i + 1:], last, made, backend, no_review=no_review)
+        if action == "loop":
+            code, nxt = _template_loop(doc, spec, last, backend, version)
+        else:
+            code, nxt = _template_step(doc, snap, spec, last, made, backend, version)
+        if code != OK:
+            return code, nxt
+        made[spec["id"]] = nxt.id
+        last = nxt
+    if version is not None:
+        from dockitchen.engine import branches
+        branches.pin_head(doc, version["name"], last.id)
+    return OK, last
+
+
+def _version_extra(spec: dict, version: Optional[dict]) -> dict:
+    return {"template_step": spec["id"], **({"version": version["name"]} if version else {})}
+
+
+def _template_loop(doc: str, spec: dict, last: Step, backend, version: Optional[dict]) -> tuple[int, Step]:
+    """A `loop` template step: review rounds from `last` until its target (engine.loops). In a branch version the
+    loop's panel defaults to the version's and its apply steps are written in the version's voice."""
+    from dockitchen.engine import loops
+    panel = spec.get("panel") or (version or {}).get("panel")
+    try:
+        plan = loops.plan_loop(doc, last.id, str(spec.get("until") or ""), int(spec.get("max_rounds") or 3), panel)
+    except ValueError as e:
+        print(f"error: template step {spec['id']}: {e}")
+        return BAD, last
+    where = f" in version {version['name']}" if version else ""
+    print(f"template step {spec['id']}: loop from {last.id}{where} ({spec.get('label', 'loop')}), until "
+          f"{plan.until}, up to {plan.max_rounds} rounds, at most {_calls(plan.ceiling)}")
+    out = loops.run_loop(doc, plan, backend, _version_extra(spec, version),
+                         persona=(version or {}).get("voice") or None)
+    _refresh(doc)
+    print(f"template step {spec['id']}: loop {out.loop_id}, stopped: {out.stopped}, {_calls(out.calls)}; "
+          f"ended on {out.best} (report: {doc_paths(doc).root / 'loops' / (out.loop_id + '.md')})")
+    if out.error:
+        print(f"STOP loop {out.loop_id} error: {out.error}; the steps after it wait")
+        mine = [s.id for s in list_steps(doc) if s.extra.get("loop") == out.loop_id]
+        return STOPPED, _step(doc, mine[-1] if mine else out.best)
+    if version is not None:     # the loop may end on an earlier, better step: the version's head goes there
+        from dockitchen.engine import branches
+        branches.pin_head(doc, version["name"], out.best)
+    return OK, _step(doc, out.best)
+
+
+def _template_branch(doc: str, snap, spec: dict, rest: list, last: Step, made: dict, backend,
+                     resume: bool = False, no_review: bool = False) -> tuple[int, Step]:
+    """A `branch` template step: its versions from `last` (engine.branches), then the template steps after it once per
+    version, each from that version's last step; `uses:` resolves within the version, else before the branch. Each
+    version's head ends on its last step; `current` ends on the picked version, else the first. `resume`: finish a
+    branch that stopped (rerunning its stuck step, `run <doc> <step>`, comes here). `no_review` (`run --no-review`):
+    the versions run with then none and a loop step after the branch is skipped."""
+    from dockitchen.engine import branches
+    try:
+        plan = _template_branch_plan(doc, snap, spec, last, resume, no_review)
+    except ValueError as e:
+        print(f"error: template step {spec['id']}: {e}")
+        return BAD, last
+    if resume and not branches.unfinished(doc, plan):     # never run the steps after the branch a second time
+        print(f"template step {spec['id']}: the branch from {last.id} is finished: nothing to finish")
+        return OK, last
+    if no_review and branches._then(spec.get("then")) is not None:
+        print(f"template step {spec['id']}: --no-review: the versions run without their "
+              f"{branches._then(spec.get('then'))['action']} (then none)")
+    print(f"template step {spec['id']}: {'finishing the ' if resume else ''}branch from {last.id} "
+          f"({spec.get('label', 'branch')}): {', '.join(v.name for v in plan.versions)}, at most {_calls(plan.ceiling)}")
+    res = branches.run_branch(doc, plan, backend, extra={"template_step": spec["id"]}, resume=resume)
+    _refresh(doc)
+    for name, sid in res["versions"].items():
+        print(f"version {name}: {sid}")
+    if res["error"]:
+        print(f"STOP branch from {last.id} error: {res['error']}; the steps after it did not run")
+        _print_branch_recovery(doc, last.id, plan, res, _branch_resume_cmd(doc, last.id), template=True,
+                               no_review=no_review)
+        return STOPPED, last
+    final: dict[str, str] = {}
+    failed: list[tuple[str, int, Step]] = []
+    for v in plan.versions:     # every version runs its steps, also when an earlier version's steps stopped
+        vlast = _step(doc, res["versions"][v.name])
+        if rest:
+            vmade = {**made, spec["id"]: vlast.id}
+            code, vlast = _run_template_specs(doc, snap, rest, vlast, vmade, backend,
+                                              {"name": v.name, "voice": v.voice, "panel": v.panel}, False, False,
+                                              no_review=no_review)
+            if code != OK:
+                failed.append((v.name, code, vlast))
+        final[v.name] = vlast.id
+    end = final[res["picked"] or plan.versions[0].name]
+    set_current(doc, end)
+    _refresh(doc)
+    for name, code, st in failed:
+        if code != BAD and st.extra.get("version") == name and st.extra.get("template_step"):
+            print(f"version {name}: its steps stopped at {st.id} (template step {st.extra['template_step']}); "
+                  f"run it with `run {doc} {st.id}`")
+        else:
+            print(f"version {name}: its steps did not finish (a template step is invalid, see the error above)")
+    return max([OK] + [code for _, code, _ in failed]), _step(doc, end)
+
+
+def _template_branch_at(doc: str, start_id: str) -> Optional[tuple]:
+    """The template branch made from step `start_id`: (the snapshot, the branch's spec, the template steps after it,
+    the start step, the template steps made before it), or None when no template branch started there. Found from the
+    branch's version steps, so any step of the branch (a judge step has no `template_step`) leads to it."""
+    from dockitchen.engine.templates_lib import read_snapshot
+    snap = read_snapshot(doc)
+    steps = {s.id: s for s in list_steps(doc)}
+    if snap is None or start_id not in steps:
+        return None
+    tid = next((s.extra["template_step"] for s in steps.values() if s.after == start_id
+                and str(s.extra.get("branch")) == start_id and s.extra.get("template_step")), None)
+    specs = list(snap.template.get("steps") or [])
+    at = next((i for i, sp in enumerate(specs) if sp["id"] == tid and sp.get("action") == "branch"), None)
+    if at is None:
+        return None
+    made, draft = _chain_made(doc, steps[start_id])
+    if draft is None or not snap.applies_to(draft.id):
+        return None
+    return snap, specs[at], specs[at + 1:], steps[start_id], made
+
+
+def _template_branch_plan(doc: str, snap, spec: dict, start: Step, resume: bool, no_review: bool):
+    from dockitchen.engine import branches
+    vs = [branches.Version(name=v["name"], label=v.get("label") or v["name"], body=snap.part(v.get("body")),
+                           voice=v.get("voice"), panel=v.get("panel"), destination=v.get("destination"))
+          for v in spec.get("versions") or []]
+    then = "none" if no_review else spec.get("then")
+    return branches.plan_branch(doc, start.id, vs, then=then, pick=spec.get("pick"), resume=resume)
+
+
+def _template_branch_unfinished(doc: str, tb: tuple, no_review: bool = False) -> bool:
+    """Whether the template branch `tb` (from _template_branch_at) stopped before its end (branches.unfinished)."""
+    from dockitchen.engine import branches
+    snap, spec, _, start, _ = tb
+    try:
+        return branches.unfinished(doc, _template_branch_plan(doc, snap, spec, start, True, no_review))
+    except ValueError:
+        return False
+
+
+def _branch_resume_cmd(doc: str, start_id: str) -> str:
+    return f"branch {doc} {start_id} --resume --yes"
+
+
+def _print_branch_recovery(doc: str, start_id: str, plan, res: dict, resume_cmd: str, template: bool,
+                           no_review: bool = False) -> None:
+    """After a branch stopped: the versions made, the command that finishes the branch, and the prunes that clear it
+    instead. A template branch with a step that did not run is finished by running that step (`run <doc> <step>`);
+    otherwise `resume_cmd` (`branch ... --resume --yes`) finishes it. At the ceiling nothing does."""
+    from dockitchen.engine import branches
+    made = res["versions"]
+    left = [v.name for v in plan.versions if v.name not in made]
+    print("versions made: " + (", ".join(f"{n} ({sid})" for n, sid in made.items()) or "none")
+          + (f"; not made: {', '.join(left)}" if left else ""))
+    mine = [s for s in list_steps(doc) if str(s.extra.get("branch")) == start_id]
+    unrun = [s.id for s in mine if store.latest_run(doc, s.id) is None]
+    m = re.search(r"\b(s\d{3,}) stopped \(", res["error"] or "")
+    stuck = m.group(1) if m and m.group(1) in unrun else (unrun[-1] if unrun else None)
+    does = ("it runs what did not run (the ones that ran stay): the rest of a version's review round or loop and the "
+            "versions not made yet" + (", then the steps after the branch in every version" if template else ""))
+    if res["error"] == "ceiling":
+        print(f"the branch stopped at its ceiling of {_calls(plan.ceiling)}: no command finishes it")
+    elif stuck and template:
+        print(f"to finish the branch: fix what stopped {stuck}, then `run {doc} {stuck}"
+              f"{' --no-review' if no_review else ''}`; {does}")
+    elif stuck:
+        print(f"to finish the branch: fix what stopped {stuck}, then `{resume_cmd}`; {does}")
+    else:
+        print(f"to finish the branch: `{resume_cmd}`; {does}")
+    hs = branches.heads(doc)
+    firsts = [str((hs[n].get("trail") or [hs[n]["step"]])[0]) for n in made if n in hs]
+    firsts += [s.id for s in mine if s.after == start_id and s.extra.get("version") not in hs]
+    if firsts:
+        print("to clear the branch instead: " + ", then ".join(f"`prune {doc} {sid} --yes`" for sid in firsts))
+
+
+def _template_step(doc: str, snap, spec: dict, last: Step, made: dict, backend,
+                   version: Optional[dict] = None) -> tuple[int, Step]:
+    """One python, review or revise template step after `last`."""
+    step_id = next_step_id(doc)
+    action = spec["action"]
+    run = spec.get("run")
+    if run and not run.startswith("actions/"):
+        run = "template:" + run
+    extra = _version_extra(spec, version)
+    if action == "review" and not spec.get("meta"):
+        extra["no_meta"] = True      # only the review round gets the meta-review
+    for k in ("when", "venv", "params", "free_form"):
+        if spec.get(k) is not None:
+            extra[k] = spec[k]
+    if spec.get("uses"):        # read an earlier template step's output (images read the section summaries)
+        if spec["uses"] not in made:
+            print(f"error: template step {spec['id']} uses {spec['uses']}, which has not run before it")
+            return BAD, last
+        extra["uses"] = made[spec["uses"]]
+    style = (spec.get("params") or {}).get("image_style")
+    if style:     # the style's settings go into the step file, so the step hashes them and replays with them
+        from dockitchen.engine.templates_lib import image_style_path, load_image_style
+        extra["params"] = {**extra["params"],
+                           "style_spec": load_image_style(style, snap.part(image_style_path(style)))}
+    body = snap.part(spec.get("body")) if spec.get("body") else (spec.get("label", "") + "\n")
+    st = Step(id=step_id, after=last.id, action=action, scope=spec.get("scope") or "document",
+              target=spec.get("target"), model=None if action == "python" else
+              str(_state(doc).get("default_model") or DEFAULT_MODEL),
+              reviewers=list(spec.get("reviewers") or []), from_review=None, run=run, position=None,
+              publisher=None, body=body, extra=extra, reproducible=True,
+              path=new_step_path(doc, step_id, _slug(spec["id"])))
+    if action in WRITING:
+        st.persona = (version or {}).get("voice") or writer_for(doc)
+    errs = validate(st)
+    if errs:
+        for e in errs:
+            print(f"error: template step {spec['id']}: {e}")
+        return BAD, last
+    save_step(st)
+    set_current(doc, step_id)
+    where = f" [{version['name']}]" if version else ""
+    print(f"template step {spec['id']}{where}: {step_id} ({spec.get('label', action)})")
+    try:
+        res = run_step(doc, step_id, backend)
+    except Exception as e:     # the draft is saved; say what failed and stop the chain
+        _refresh(doc)
+        print(f"STOP {step_id} error: template step {spec['id']} did not run ({type(e).__name__}: {e}); "
+              f"run it with `run {doc} {step_id}` or drop it with `drop {doc} {step_id}`")
+        return STOPPED, st
+    _refresh(doc)
+    if res.stop is not None:
+        _print_stop(res.stop)
+        print(f"the review round waits: fix {step_id} and `run {doc} {step_id}`, or `drop {doc} {step_id}`")
+        return STOPPED, st
+    skipped = (res.run_dir / "notes.md").exists() and (res.run_dir / "notes.md").read_text().startswith("skipped")
+    print(f"ran {step_id}: " + ("skipped, its condition was not met" if skipped else f"{_calls(res.calls)}"))
+    return OK, st
+
+
+def _review_after_draft(doc: str, draft: Step, backend=None, no_meta: bool = False) -> int:
+    """Every document draft is followed by a full review round and, through it, the meta-review and its apply-review
+    (Chris, 2026-12-01): draft 1 call + one per reviewer + meta 1 + apply 1. Skip with `run --no-review`, or set
+    `auto_review: false` in writer.yaml."""
+    revs = review_panel(doc)
+    if not revs:
+        print("auto review skipped: no reviewer personas found")
+        return OK
+    from dockitchen.engine.personas import engine_of
+    n_model = sum(1 for r in revs if not engine_of(r))
+    print(f"review after draft: {next_step_id(doc)}, {n_model} model calls ({', '.join(revs)})")
+    backend = backend or _LazyBackend()
+    try:
+        st, res = rounds.review_step(doc, draft.id, revs, backend, "Review the first draft (runs after every document draft).",
+                                     {"auto_after": draft.id})
+    except rounds.StepInvalid as e:
+        for m in e.errors:
+            print(f"error: {m}")
+        return BAD
+    except Exception as e:     # the draft worked; a failed review must not fail the command or move `current`
+        step_id = getattr(e, "step_id", None) or next_step_id(doc)
+        print(f"warning: review after draft did not run ({type(e).__name__}: {e}); the draft is saved. "
+              f"Run it with `run {doc} {step_id}`, or drop it with `prune {doc} {step_id}`.", file=sys.stderr)
+        _refresh(doc)
+        return OK
+    _refresh(doc)
+    print(f"ran {st.id} (review): {res.run_dir}")
+    if res.stop is not None:
+        _print_stop(res.stop)
+        return STOPPED
+    if no_meta or not auto_meta(doc):
+        return OK
+    return _meta_and_apply(doc, st, backend)
+
+
+def _meta_and_apply(doc: str, review: Step, backend=None) -> int:
+    """After every review round (Chris, 2026-12-01): the meta-reviewer picks the points (1 call, Opus), they become
+    an apply-review step after the review, and that step runs (1 call), so each round ends in a new version of the
+    post. Skip with `run --no-meta`, or set `auto_meta: false` in writer.yaml. The picks are frozen in the step body,
+    so a replay applies the same points."""
+    print(f"meta-review of {review.id}: 1 model call ({meta_settings(doc)['model']})")
+    backend = backend or _LazyBackend()
+    picked = []
+
+    def report(picks, decision):
+        picked.append(1)
+        print(f"meta-reviewer picked {len(picks)} points: {decision}")
+        if not picks:
+            print("nothing to apply; no new version")
+
+    try:
+        out = rounds.meta_apply(doc, review, backend, {"meta_review": review.id}, on_picks=report)
+    except rounds.StepInvalid as e:
+        _refresh(doc)
+        for m in e.errors:
+            print(f"error: {m}")
+        return BAD
+    except BadInput:
+        raise
+    except BaseException as e:
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        _refresh(doc)
+        if picked and isinstance(e, (RuntimeError, KeyError)):
+            raise BadInput(f"{getattr(e, 'step_id', '?')} (apply the meta-reviewer's picks): " + str(e).strip("'\""))
+        if picked:
+            raise
+        print(f"warning: meta-review did not run ({type(e).__name__}: {e}); the reviews are saved", file=sys.stderr)
+        return OK
+    _refresh(doc)
+    if out is None:
+        return OK
+    st, res = out
+    print(f"ran {st.id} (apply-review, the meta-reviewer's picks): {res.run_dir / 'document.md'}")
+    if res.stop is not None:
+        _print_stop(res.stop)
+        return STOPPED
+    return OK
+
+
+def cmd_replay(args) -> int:
+    g = _graph(args.doc)
+    planner = rp.plan_stale if args.stale_only else rp.plan_replay
+    try:
+        plan = planner(args.doc, args.step)
+    except KeyError as e:
+        raise BadInput(str(e).strip("'\""))
+    _print_loop_notices(args.doc, _stale(args.doc, g))
+    if not args.yes:
+        print(f"replay {args.step}{' (stale only)' if args.stale_only else ''} would run:")
+        for sid in plan.steps:
+            s = g.steps[sid]
+            what = " ".join(x for x in (s.action, s.scope, s.target) if x)
+            print(f"{sid}  {what}  ({_calls(rp.model_calls(s))})")
+        print(_calls(plan.model_calls))
+        print("nothing run; rerun with --yes to run it")
+        return OK
+    if not plan.steps:
+        print("nothing to replay")
+        _refresh(args.doc)
+        return OK
+    backend = _LazyBackend()
+    if plan.model_calls > 0:
+        backend.ensure()
+    try:
+        stops = rp.execute_replay(args.doc, plan, backend)
+    except (RuntimeError, KeyError) as e:
+        raise BadInput(f"replay {args.step}: {str(e).strip(chr(39) + chr(34))}")
+    finally:
+        _refresh(args.doc)
+    blocking = [s for s in stops if s.reason != "review-changed"]
+    print(f"replayed {args.step}: {len(plan.steps)} steps planned, {len(blocking)} stopped")
+    for s in stops:
+        _print_stop(s)
+    if blocking:
+        print("steps below a stop were skipped; record a decision and run "
+              f"`replay {args.doc} {args.step} --stale-only --yes`")
+        return STOPPED
+    return OK
+
+
+def cmd_status(args) -> int:
+    doc = args.doc
+    steps = list_steps(doc)
+    code = OK
+    try:
+        g = Graph.from_steps(steps)
+    except GraphError as e:
+        g = None
+        code = BAD
+        print(f"graph error: {e}")
+    cur = get_current(doc)
+    if g is not None:
+        stale, unrep = _stale(doc, g), _unreproducible(g)
+        for sid in g.order():
+            s = g.steps[sid]
+            flags = []
+            if sid == cur:
+                flags.append("[current]")
+            if sid in stale:
+                flags.append("[stale]")
+            if sid in unrep:
+                flags.append("[unreproducible]")
+            if store.latest_run(doc, sid) is None:
+                flags.append("[no run]")
+            where = f"{s.scope}:{s.target}" if s.target else s.scope
+            print(f"{sid}  after {s.after}  {s.action}  {where}  {' '.join(flags)}".rstrip())
+    if g is not None:
+        _print_loop_notices(doc, stale)
+    print(f"current: {cur}")
+    d = store.latest_document(doc, cur)
+    open_ph = [e.id for e in (d.elements if d else []) if e.kind == "image" and e.image
+               and e.image.placeholder]
+    print(f"open placeholders: {', '.join(open_ph) if open_ph else '(none)'}")
+    bad = [p for s in steps for p in store.tampered(doc, s.id)]
+    if bad:
+        print("tampered build files (do not edit build/ by hand):")
+        for p in bad:
+            print(f"  {p}")
+    errs = [f"{s.path.name if s.path else s.id}: {e}" for s in steps for e in validate(s)]
+    if errs:
+        print("validation errors:")
+        for e in errs:
+            print(f"  {e}")
+    return code
+
+
+def cmd_diff(args) -> int:
+    if args.b is None:
+        step_id, _ = _parse_ref(args.a)
+        if step_id == SEED:
+            raise BadInput("seed has no diff")
+        f = _run_dir(args.doc, args.a) / "diff.md"
+        if not f.exists():
+            raise BadInput(f"{args.a} has no diff.md")
+        sys.stdout.write(f.read_text())
+        return OK
+    (ta, na), (tb, nb) = _document_text(args.doc, args.a), _document_text(args.doc, args.b)
+    sys.stdout.write("".join(difflib.unified_diff(ta.splitlines(keepends=True),
+                                                  tb.splitlines(keepends=True),
+                                                  fromfile=na, tofile=nb)))
+    return OK
+
+
+def cmd_checkout(args) -> int:
+    from dockitchen.engine.branches import heads, pick_head
+    picked = None
+    if args.step in heads(args.doc):      # a version name: this is a pick (the others of its branch: not picked)
+        picked = args.step
+        args.step = pick_head(args.doc, picked)
+    elif args.step != SEED:
+        _step(args.doc, args.step)
+    set_current(args.doc, args.step)
+    _refresh(args.doc)
+    if args.step != SEED and store.latest_run(args.doc, args.step) is None:
+        print(f"warning: {args.step} has not run; current.md shows "
+              f"{_shown_step(args.doc, args.step)}, its nearest ancestor that has")
+    print(f"current: {args.step}")
+    if picked:
+        hs = heads(args.doc)
+        n = sum(1 for h in hs.values() if h.get("picked") is False)
+        print(f"picked: {hs[picked].get('label') or picked} "
+              f"(the other version{' is' if n == 1 else 's are'} marked not picked)")
+    print(doc_paths(args.doc).current_md)
+    return OK
+
+
+def cmd_graph(args) -> int:
+    print(_write_graph(args.doc))
+    return OK
+
+
+def cmd_delete(args) -> int:
+    """Delete a whole document: its folder, its flow canvas link, and its Library card (Chris, 2026-12-02).
+    Without --yes, print the plan only."""
+    p = doc_paths(args.doc)
+    if not p.root.exists():
+        raise BadInput(f"{p.root} does not exist")
+    try:
+        recs = json.loads((p.root / "published.json").read_text()) if (p.root / "published.json").exists() else {}
+    except ValueError:
+        recs = {"unreadable": True}
+    web = sorted(k for k in recs if not str(k).startswith("gdoc"))     # a Google Doc copy does not count (2026-12-04)
+    if web and not getattr(args, "published", False):
+        raise BadInput(f"{args.doc} has been published to a website ({', '.join(web)}); delete it only on purpose, "
+                       f"from chat or git, with --published (a Library delete request never may)")
+    canvases_f = Path(__file__).resolve().parent.parent / "flow_canvases.json"
+    canvases = json.loads(canvases_f.read_text())
+    canvas = canvases.get(args.doc)
+    if not args.yes:
+        print(f"would delete {p.root} (whole folder, every step and build)")
+        print(f"would drop its flow canvas link: {canvas or '(none)'}")
+        print("would hide its card on the Writer Library and rebuild the Library")
+        print("run again with --yes to delete")
+        return OK
+    shutil.rmtree(p.root)
+    if canvas:
+        canvases.pop(args.doc)
+        canvases_f.write_text(json.dumps(canvases, indent=1) + "\n")
+    try:
+        from dockitchen import library
+        library.record_deleted(args.doc, canvas)
+        library.build()
+    except Exception as e:
+        print(f"warning: writer library not updated: {e}", file=sys.stderr)
+    print(f"deleted {p.root}")
+    if canvas:
+        print(f"next: delete the flow canvas artifact {canvas} (Artifact delete)")
+    print("next: republish the Writer Library (writer/docs/library.md), then run writer/.venv/bin/python writer/library.py --published")
+    return OK
+
+
+WEB_PUBLISHERS = {"blog_draft", "answer_draft"}     # publishers that put a page on a website
+
+
+def prune_plan(doc: str, step: str) -> dict:
+    """What deleting from `step` would do, for the canvas preview: {steps, becomes, blocked}."""
+    g = _graph(doc)
+    if step == SEED or step not in g.steps:
+        return {"steps": [], "becomes": "", "blocked": "the brief cannot be deleted"}
+    ids = [step] + g.descendants(step)
+    return {"steps": ids, "becomes": _becomes(doc, g, step, ids), "blocked": _web_publish_block(doc, g, step)}
+
+
+def _becomes(doc: str, g, step: str, ids: list) -> str:
+    """The step that is current after deleting `ids` (from `step`): current itself when it stays; else the deleted
+    step's parent; but when a whole named version goes (the current one) and others remain, the first remaining
+    version's head (approved in the mockup, 2026-12-09: the next remaining version becomes current)."""
+    cur = get_current(doc)
+    if cur not in ids:
+        return cur
+    new = g.parent(step)
+    from dockitchen.engine import branches
+    gone, left, dropped = set(ids), [], False
+    for h in branches.heads(doc).values():         # what repair_heads will leave, in head order
+        keep = []
+        for sid in [str(x) for x in (h.get("trail") or [h["step"]])]:
+            if sid in gone:
+                break
+            keep.append(sid)
+        if str(h["step"]) not in gone:
+            left.append(str(h["step"]))
+        elif keep:
+            left.append(keep[-1])
+        else:
+            dropped = True
+    return left[0] if dropped and left and new not in left else new
+
+
+def _published_json(doc: str) -> dict:
+    try:
+        return json.loads((doc_paths(doc).root / "published.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _published_steps(doc: str) -> set:
+    """The steps published.json names (any entry, a Google Doc one too)."""
+    return {str(v["step"]) for v in _published_json(doc).values() if isinstance(v, dict) and v.get("step")}
+
+
+def _web_publish_block(doc: str, g, step: str) -> str:
+    """No delete in what a website shows (Chris, 2026-12-04; per version since 2026-12-09, option B). A Google Doc
+    publish never counts. The whole document is locked, as before, by a web entry in published.json without `head`
+    (every publish before versions) or by a website publish step outside every named version. Otherwise a published
+    version locks its publish step and every step before it, the shared steps before its branch included: deleting
+    from `step` is refused when `step` or a step after it is one of those. A published version is a web entry with
+    `head` (its locked step is the entry's `step`; when that step is gone, the head's step now; with neither, the
+    whole document) or a website publish step inside a version."""
+    recs = _published_json(doc)
+    web = {str(k): v for k, v in recs.items() if not str(k).startswith("gdoc")}
+    pub_steps = sorted(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in WEB_PUBLISHERS)
+    old = [k for k, v in web.items() if not (isinstance(v, dict) and v.get("head"))]
+    loose = [i for i in pub_steps if _version_of(doc, g, i) is None]
+    if old or loose:
+        return f"this document is published to the website ({', '.join(loose or sorted(old))}); " \
+               f"a published document cannot be deleted from"
+    from dockitchen.engine import branches
+    hs = branches.heads(doc)
+    locks: list[tuple[str, str]] = []          # (locked step, version name)
+    for v in web.values():
+        sid = str(v.get("step") or "")
+        if sid not in g.steps:      # no step recorded, or it is gone (a drop): the version's head is the lock now
+            sid = str((hs.get(v["head"]) or {}).get("step") or "")
+        if sid not in g.steps:      # nothing says which steps the version is: lock everything, as before
+            return f"this document is published to the website ({v['head']}); " \
+                   f"a published document cannot be deleted from"
+        locks.append((sid, str(v["head"])))
+    locks += [(i, _version_of(doc, g, i)) for i in pub_steps]
+    gone = {step, *g.descendants(step)}
+    for sid, name in locks:
+        if gone & _ancestors_or_self(g, sid):
+            label = (hs.get(name) or {}).get("label") or name
+            if _version_of(doc, g, step) == name:       # a step inside the published version
+                return f"the {label} version is published to the website; it cannot be deleted"
+            return f"the {label} version is published to the website; it and the steps before its branch cannot " \
+                   f"be deleted"
+    return ""
+
+
+def _ancestors_or_self(g, sid: str) -> set:
+    return set(_ancestors_in_order(g, sid))
+
+
+def _version_of(doc: str, g, sid: str) -> Optional[str]:
+    """The named version a step belongs to (branches.version_of): the nearest step at or above it that a branch made
+    (extra.version) or that is on a head's trail."""
+    from dockitchen.engine import branches
+    return branches.version_of(doc, sid, g.steps)
+
+
+def _ancestors_in_order(g, sid: str) -> list[str]:
+    out = []
+    while sid in g.steps and sid not in out:
+        out.append(sid)
+        sid = g.parent(sid)
+    return out
+
+
+def cmd_prune(args) -> int:
+    doc = args.doc
+    if args.step == SEED:
+        raise BadInput("cannot prune the seed")
+    g = _graph(doc)
+    if args.step not in g.steps:
+        raise BadInput(f"no step {args.step} in {doc}")
+    ids = [args.step] + g.descendants(args.step)
+    if getattr(args, "expect", None):     # a page's request names what it showed; refuse if the flow changed since
+        want = [x.strip() for x in args.expect.split(",") if x.strip()]
+        if sorted(want) != sorted(ids):
+            raise BadInput(f"the flow changed since the page showed it: deleting from {args.step} now removes "
+                           f"{', '.join(ids)}, not {', '.join(want)}; reload the canvas and try again")
+    block = _web_publish_block(doc, g, args.step)
+    if block:
+        raise BadInput(f"cannot delete from {args.step}: {block}")
+    files = [g.steps[i].path for i in ids]
+    builds = [doc_paths(doc).build / i for i in ids if (doc_paths(doc).build / i).exists()]
+    becomes = _becomes(doc, g, args.step, ids)
+    if not args.yes:
+        print(f"prune {args.step} would delete {len(ids)} steps:")
+        for f in files:
+            print(f"  {f}")
+        for b in builds:
+            print(f"  {b}/")
+        print(f"current after: {becomes}")
+        print("nothing deleted; rerun with --yes to delete")
+        return OK
+    for i in ids:
+        delete_step(doc, i)
+    for b in builds:
+        shutil.rmtree(b)
+    if get_current(doc) in ids:
+        set_current(doc, becomes)
+    from dockitchen.engine import branches, loops
+    branches.repair_heads(doc)
+    loops.mark_cut(doc, args.step, ids)
+    _refresh(doc)
+    print(f"deleted {len(ids)} steps ({', '.join(ids)}) and {len(builds)} build folders")
+    print(f"current: {get_current(doc)}")
+    return OK
+
+
+def cmd_publish(args) -> int:
+    from dockitchen.publishers import get_publisher
+    doc = args.doc
+    st = _step(doc, args.step)
+    if st.action != "publish":
+        raise BadInput(f"{st.id} is a {st.action} step, not a publish step")
+    parent = store.latest_document(doc, st.after)
+    if parent is None:
+        raise BadInput(f"parent {st.after} has not run")
+    try:
+        settings = dict(st.extra)
+        _version_settings(doc, st.id, settings)
+        # Image paths in a document are relative to its folder; a publisher that
+        # copies images needs to know where that is.
+        settings.setdefault("doc_root", str(doc_paths(doc).root))
+        result = get_publisher(st.publisher)(parent, settings)
+    except (FileExistsError, ValueError) as e:
+        raise BadInput(f"publish {st.id}: {e}")
+    run = store.new_run(doc, st.id)
+    (run / "document.md").write_text(parent.render())
+    meta = yaml.safe_dump({"publisher": result.target, "record": result.record},
+                          sort_keys=False).rstrip("\n")
+    (run / "call.md").write_text(f"---\n{meta}\n---\n# {st.id} run {run.name}: publish "
+                                 f"{st.publisher}\n")
+    store.commit_run(doc, st.id, run, step_inputs(doc, st.id))
+    if result.record.get("path"):     # remember what this document wrote, so a republish may overwrite only that
+        from dockitchen import gdoc_export
+        site = settings.get("site") or settings.get("audience") or ""
+        head = {"head": str(settings["head"])} if settings.get("head") else {}     # a version's publish (2026-12-09)
+        key = f"{st.publisher}:{site}".rstrip(":") + (f"@{head['head']}" if head else "")
+        gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head)
+    _refresh(doc)
+    print(f"published {st.id} with {result.target}; run dir: {run}")
+    sys.stdout.write(yaml.safe_dump(result.record, sort_keys=False))
+    return OK
+
+
+def _version_settings(doc: str, step_id: str, settings: dict) -> None:
+    """A publish step inside a named version publishes that version, also without `--set head=`: its head and slug
+    (the version's slug unless the step names one) go into the settings, so published.json records `head` and the
+    delete lock covers only that version and the steps before its branch. The version is the step's
+    (branches.version_of, the rule a publish request uses too). A version never publishes under another version's
+    slug, or under the document's when its own differs: that is refused (ValueError)."""
+    from dockitchen.engine import branches
+    hs = branches.heads(doc)
+    name = str(settings["head"]) if settings.get("head") else _version_of(doc, _graph(doc), step_id)
+    h = hs.get(name) if name else None
+    if not h:
+        return
+    settings["head"] = name
+    settings.setdefault("slug", h.get("slug") or doc)
+    owner = branches.slug_owner(doc, name, str(settings["slug"]))
+    if owner:
+        raise ValueError(f"the slug {settings['slug']} is {owner}'s; the {h.get('label') or name} version publishes "
+                         f"as {h.get('slug') or doc} (leave slug out, or name one of its own)")
+
+
+def _round_line(r: dict) -> str:
+    bits = [f"round {r['round']}: incumbent {r['incumbent']}"]
+    score = (r.get("score") or {}).get("total")
+    if score is not None:
+        bits.append(f"score {score}")
+    if "actionable" in r:
+        bits.append(f"{r['actionable']} points")
+    if r.get("winner"):
+        bits.append(f"kept {r['kept']} (candidate {r['winner']}, "
+                    f"{r['words_changed']:.1%} words changed)")
+    elif r.get("error"):
+        bits.append("error")
+    elif r.get("converged"):
+        bits.append("converged")
+    else:
+        bits.append("no winner")
+    if r.get("ceiling"):
+        bits.append("ceiling reached")
+    bits.append(_calls(r.get("calls", 0)))
+    return ", ".join(bits)
+
+
+def cmd_improve(args) -> int:
+    doc = args.doc
+    reviewers = [x.strip() for x in args.reviewers.split(",") if x.strip()] if args.reviewers else None
+    try:
+        plan = plan_improve(doc, args.step, args.rounds, args.candidates, args.rubric, reviewers)
+    except ValueError as e:
+        raise BadInput(str(e))
+    if args.ceiling is not None:
+        if args.ceiling < 1:
+            raise BadInput("--ceiling must be at least 1")
+        plan.ceiling = args.ceiling
+    if not args.yes:
+        c = plan.candidates
+        print(f"improve {doc} from {args.step} would run:")
+        print(f"rounds: {plan.rounds}")
+        print(f"candidates: {c}")
+        print(f"reviewers: {', '.join(plan.reviewers)}")
+        print(f"rubric: {plan.rubric}")
+        print(f"writing model: {plan.writer_model}")
+        print(f"judge model: {plan.judge_model}")
+        print(f"each round: 1 score, {len(plan.reviewers)} review, {c} apply-review, "
+              f"{c} guard (no model), {c} judge (2 calls each), up to {c} score")
+        for w in plan.warnings:
+            print(f"WARNING: {w}")
+        print(f"ceiling: {plan.ceiling} model calls")
+        print("This loop applies reviewer feedback without you picking points; "
+              "you pick the final version.")
+        print("nothing run; rerun with --yes to run it")
+        return OK
+    backend = _LazyBackend().ensure()
+    sf = doc_paths(doc).state_file
+    state = _state(doc)
+    if not state.get("current"):  # the loop's new steps must not appear to move current
+        state["current"] = get_current(doc)
+        sf.write_text(yaml.safe_dump(state, sort_keys=False))
+    try:
+        res = run_improve(doc, args.step, backend, args.rounds, args.candidates, args.rubric,
+                          reviewers, args.min_change, ceiling=args.ceiling)
+    except KeyboardInterrupt as e:  # the engine has already written the record and report
+        _refresh(doc)
+        lid = getattr(e, "loop_id", None)
+        print("stopped: interrupted")
+        if lid:
+            print(f"report: {doc_paths(doc).root / 'loops' / (lid + '.md')}")
+        return STOPPED
+    except Exception as e:  # the engine has already written the record and report
+        _refresh(doc)
+        raise BadInput(f"improve: {type(e).__name__}: {e} (the loop record and report were written)")
+    _refresh(doc)
+    for r in res.rounds:
+        print(_round_line(r))
+    print(f"stopped: {res.stopped} ({_calls(res.calls)})")
+    if res.error:
+        print(f"error: {res.error}")
+    print("shortlist:")
+    for label, sid in (("incumbent", res.incumbent), ("runner-up", res.runner_up)):
+        if sid is None:
+            continue
+        if sid == args.step:
+            print(f"  {label}: {sid}, unchanged from {args.step}")
+            continue
+        pct = words_changed(doc, args.step, sid)
+        print(f"  {label}: {sid}, {pct:.1%} words changed vs {args.step}")
+        print(f"    W diff {doc} {args.step} {sid}")
+    print(f"report: {doc_paths(doc).root / 'loops' / (res.loop_id + '.md')}")
+    # The loop's winner as a page, beside its report (current.html still shows current).
+    win = store.latest_run(doc, res.incumbent) if res.incumbent else None
+    if win is not None and (win / "document.md").exists():
+        from dockitchen.engine.page import render_page
+        page = doc_paths(doc).root / "loops" / (res.loop_id + ".html")
+        page.write_text(render_page((win / "document.md").read_text(), doc, res.incumbent))
+        print(f"page: {page}")
+    return STOPPED if res.stopped in ("error", "interrupted") else OK
+
+
+def _loop_round_line(r: dict, kind: str) -> str:
+    apply = r.get("apply") or "no apply"
+    v = r.get("value")
+    measure = f"{kind} {v:g}" if v is not None else f"{kind} not measured"
+    return f"round {r['round']}: {r.get('review') or 'no review'} -> {apply}, {measure}"
+
+
+def cmd_loop(args) -> int:
+    from dockitchen.engine.loops import plan_loop, run_loop
+    doc = args.doc
+    panel = [x.strip() for x in args.panel.split(",") if x.strip()] if args.panel else None
+    try:
+        plan = plan_loop(doc, args.step, args.until, args.max_rounds, panel)
+    except ValueError as e:
+        raise BadInput(str(e))
+    if not args.yes:
+        print(f"loop {doc} from {args.step} would run:")
+        print(f"start: {plan.start}")
+        print(f"target: {plan.until}")
+        print(f"max rounds: {plan.max_rounds}")
+        print(f"panel: {', '.join(plan.panel)}")
+        print(f"ceiling: {plan.ceiling} model calls")
+        if plan.sapling_calls:
+            print(f"Sapling calls: {plan.sapling_calls}")
+        for w in plan.warnings:
+            print(f"WARNING: {w}")
+        print("nothing run; rerun with --yes")
+        return OK
+    backend = _LazyBackend().ensure()
+    try:
+        res = run_loop(doc, plan, backend)
+    except KeyboardInterrupt:  # the engine has already written the record and report
+        _refresh(doc)
+        print("stopped: interrupted")
+        return STOPPED
+    _refresh(doc)
+    for r in res.rounds:
+        print(_loop_round_line(r, plan.target.kind))
+    print(f"stopped: {res.stopped} ({_calls(res.calls)})")
+    if res.error:
+        print(f"error: {res.error}")
+    print(f"best: {res.best}")
+    print(f"report: {doc_paths(doc).root / 'loops' / (res.loop_id + '.md')}")
+    return STOPPED if res.stopped == "error" else OK
+
+
+def _parse_then(text):
+    """--then: review, none, loop:<until> or loop:<until>:<rounds> (rounds only when the last part is an integer)."""
+    if text is None or text in ("review", "none"):
+        return text
+    if text.startswith("loop:") and text[5:].strip():
+        until = text[5:].strip()
+        head, sep, tail = until.rpartition(":")
+        if sep and tail.strip().isdigit() and head.strip():
+            return {"action": "loop", "until": head.strip(), "max_rounds": int(tail)}
+        return {"action": "loop", "until": until}
+    raise BadInput(f"--then must be review, none, loop:<until> or loop:<until>:<rounds>, got {text!r}")
+
+
+def _branch_versions(version_args, sets):
+    from dockitchen.engine.branches import Version
+    versions = []
+    for raw in version_args or []:
+        name, sep, body = raw.partition(":")
+        name, body = name.strip(), body.strip()
+        if not sep or not name or not body:
+            raise BadInput(f'--version must be "name: instruction", got {raw!r}')
+        versions.append(Version(name=name, label=name.capitalize(), body=body))
+    by_name = {v.name: v for v in versions}
+    for raw in sets or []:
+        key, sep, value = raw.partition("=")
+        name, dot, field = key.partition(".")
+        if not sep or not dot:
+            raise BadInput(f"--version-set must be name.key=value, got {raw!r}")
+        v = by_name.get(name.strip())
+        if v is None:
+            raise BadInput(f"--version-set names {name.strip()!r}, which is not a --version")
+        value = value.strip()
+        field = field.strip()
+        if field == "panel":
+            v.panel = [x.strip() for x in value.split(",") if x.strip()]
+        elif field in ("label", "voice", "destination"):
+            setattr(v, field, value)
+        else:
+            raise BadInput(f"--version-set key {field!r} must be label, voice, panel or destination")
+    return versions
+
+
+def _branch_cmd(args) -> str:
+    """The `branch` command as it was given, with --resume --yes: what finishes it after a stop."""
+    import shlex
+    parts = ["branch", args.doc, args.step]
+    for v in args.version or []:
+        parts += ["--version", v]
+    for x in args.version_set or []:
+        parts += ["--version-set", x]
+    for flag, val in (("--then", args.then), ("--pick", args.pick)):
+        if val:
+            parts += [flag, val]
+    return shlex.join(parts + ["--resume", "--yes"])
+
+
+def _cmd_branch_resume_template(args) -> int:
+    """`branch <doc> <step> --resume` with no --version: finish the template's branch from `step` that stopped (its
+    versions, then and pick come from the document's template snapshot)."""
+    doc = args.doc
+    tb = _template_branch_at(doc, args.step)
+    if tb is None:
+        raise BadInput(f"no template branch from {args.step} in {doc} to finish; for a branch made with `branch`, "
+                       f"give the same --version (and --then, --pick) again with --resume")
+    snap, spec, rest, start, made = tb
+    if not args.yes:
+        try:
+            plan = _template_branch_plan(doc, snap, spec, start, True, False)
+        except ValueError as e:
+            raise BadInput(str(e))
+        from dockitchen.engine import branches
+        if not branches.unfinished(doc, plan):
+            print(f"the branch from {start.id} is finished: nothing to finish")
+            return OK
+        print(f"branch {doc} from {start.id} (template step {spec['id']}) would be finished: what did not run, then "
+              f"the steps after the branch in every version")
+        print(f"ceiling: {plan.ceiling} model calls for the whole branch, what already ran counted")
+        print("nothing run; rerun with --yes")
+        return OK
+    try:
+        return _template_branch(doc, snap, spec, rest, start, made, _LazyBackend(), resume=True)[0]
+    except KeyboardInterrupt:
+        _refresh(doc)
+        print("stopped: interrupted")
+        return STOPPED
+
+
+def cmd_branch(args) -> int:
+    from dockitchen.engine.branches import plan_branch, run_branch, unfinished
+    doc = args.doc
+    if args.resume and not args.version:
+        return _cmd_branch_resume_template(args)
+    versions = _branch_versions(args.version, args.version_set)
+    then = _parse_then(args.then)
+    try:
+        plan = plan_branch(doc, args.step, versions, then, args.pick, resume=args.resume)
+    except ValueError as e:
+        raise BadInput(str(e))
+    if args.resume and not unfinished(doc, plan):
+        print(f"the branch from {args.step} is finished: nothing to finish")
+        return OK
+    if not args.yes:
+        print(f"branch {doc} from {args.step} would {'be finished (what did not run)' if args.resume else 'run'}:")
+        for v in plan.versions:
+            print(f"version {v.name}: {v.label}; destination: {v.destination or 'none'}; "
+                  f"voice: {v.voice or 'doc writer'}; panel: {', '.join(v.panel)}")
+        th = plan.then
+        print("then: " + ("none" if th is None else th["action"] if th["action"] == "review"
+                          else f"loop until {th['until']} (max {th['max_rounds']} rounds)"))
+        print(f"pick: {plan.pick or 'none'}")
+        print(f"ceiling: {plan.ceiling} model calls")
+        print("nothing run; rerun with --yes")
+        return OK
+    backend = _LazyBackend().ensure()
+    try:
+        res = run_branch(doc, plan, backend, resume=args.resume)
+    except KeyboardInterrupt:
+        _refresh(doc)
+        print("stopped: interrupted")
+        return STOPPED
+    _refresh(doc)
+    for name, last in res["versions"].items():
+        print(f"version {name}: {last}")
+    if res["picked"]:
+        print(f"picked: {res['picked']}")
+    if res["error"]:
+        print(f"error: {res['error']}")
+        _print_branch_recovery(doc, args.step, plan, res, _branch_cmd(args), template=False)
+    print(f"current: {get_current(doc)}")
+    return STOPPED if res["error"] else OK
+
+
+def _round50(n: float) -> int:
+    return int(round(n / 50.0)) * 50
+
+
+def cmd_locks(args) -> int:
+    doc = args.doc
+    step_id = args.from_step or get_current(doc)
+    if step_id == SEED:
+        raise BadInput("locks seed: the seed has no document; give --from STEP")
+    if step_id not in {s.id for s in list_steps(doc)}:
+        raise BadInput(f"no step {step_id} in {doc}")
+    d = store.latest_document(doc, step_id)
+    if d is None:
+        raise BadInput(f"step {step_id} has no document yet; run it first")
+    out = doc_paths(doc).recipe / "locks.yaml"
+    if out.exists() and not args.force:
+        raise BadInput(f"{out} exists; prune it by hand, or rerun with --force to overwrite")
+    lk = seed_locks(d)
+    n = len(d.render(markers=False).split())
+    lo = _round50(n * 0.8)
+    data = {"thesis": lk.thesis, "must_keep": lk.must_keep, "no_new_numbers": True,
+            "words": [lo, max(_round50(n * 1.2), lo + 50)]}
+    text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+    out.write_text(text)
+    print(f"wrote {out} from {step_id}; prune it, then run improve")
+    sys.stdout.write(text)
+    return OK
+
+
+def _decision(fn, *a) -> int:
+    try:
+        fn(*a)
+    except KeyError as e:
+        raise BadInput(str(e).strip("'\""))
+    except RuntimeError as e:
+        raise BadInput(str(e))
+    return OK
+
+
+def cmd_retarget(args) -> int:
+    _decision(rp.retarget, args.doc, args.step, args.target)
+    _refresh(args.doc)
+    print(f"{args.step} now targets {args.target}")
+    return OK
+
+
+def cmd_keep_edit(args) -> int:
+    _decision(rp.keep_edit, args.doc, args.step)
+    _refresh(args.doc)
+    print(f"{args.step} re-pinned to its new base {_step(args.doc, args.step).base}")
+    return OK
+
+
+def cmd_drop(args) -> int:
+    g = _graph(args.doc)
+    st = g.steps.get(args.step)
+    # A drop changes the text of every step after it, so the delete lock applies. Except a publish step that failed
+    # (it never ran and no published.json entry names it; publish_queue drops it): it holds no text and passes its
+    # parent's document through, so dropping it changes nothing.
+    failed = (st is not None and st.action == "publish" and store.latest_run(args.doc, args.step) is None
+              and args.step not in _published_steps(args.doc))
+    if st is not None and not failed:
+        block = _web_publish_block(args.doc, g, args.step)
+        if block:
+            raise BadInput(f"cannot drop {args.step}: {block}")
+    _decision(rp.drop_step, args.doc, args.step)
+    _refresh(args.doc)
+    print(f"dropped {args.step} (its build/ runs are kept); current: {get_current(args.doc)}")
+    return OK
+
+
+def cmd_edit_to_revise(args) -> int:
+    body = _body(args)
+    if not body.strip():
+        raise BadInput("edit-to-revise needs the comments: --body or --body-file")
+    _decision(rp.edit_to_revise, args.doc, args.step, body)
+    st = _step(args.doc, args.step)
+    if not st.persona:
+        st.persona = writer_for(args.doc)
+        save_step(st)
+    _refresh(args.doc)
+    print(f"{args.step} is now a revise step: {st.path}")
+    return OK
+
+
+# -- parser ---------------------------------------------------------------------
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="writer.py", description="Writer: replayable documents")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def cmd(name, fn, help, step=True):
+        p = sub.add_parser(name, help=help)
+        p.add_argument("doc")
+        if step:
+            p.add_argument("step")
+        p.set_defaults(fn=fn)
+        return p
+
+    def body_args(p):
+        p.add_argument("--body")
+        p.add_argument("--body-file")
+
+    p = cmd("new", cmd_new, "create a document", step=False)
+    p.add_argument("--template", help="template name under writing/templates/")
+    p.add_argument("--input", action="append", metavar="KEY=VALUE", help="a template input (repeatable)")
+    p.add_argument("--inputs-file", help="YAML file of template inputs")
+
+    p = cmd("add", cmd_add, "write a new step file", step=False)
+    p.add_argument("action")
+    p.add_argument("--scope", default="document")
+    p.add_argument("--target")
+    p.add_argument("--after")
+    p.add_argument("--persona")
+    p.add_argument("--model")
+    p.add_argument("--reviewers", help="comma-separated reviewer names")
+    p.add_argument("--from-review")
+    p.add_argument("--run")
+    p.add_argument("--position")
+    p.add_argument("--publisher")
+    p.add_argument("--slug")
+    p.add_argument("--unreproducible", action="store_true", help="reproducible: false")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="publisher setting (slug, description, tags=a,b, date, site_repo)")
+    body_args(p)
+
+    p = cmd("run", cmd_run, "run one step")
+    p.add_argument("--fresh", action="store_true")
+    p.add_argument("--no-meta", action="store_true", help="after a review, do not run the meta-reviewer and apply its picks")
+    p.add_argument("--no-review", action="store_true", help="after a document draft, do not run the review round (and its meta-review)")
+    p.add_argument("--no-steps", action="store_true", help="after a document draft, do not run the template's steps (images, design review, GEO)")
+
+    p = cmd("replay", cmd_replay, "rerun a step and everything below it")
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--stale-only", action="store_true")
+
+    cmd("status", cmd_status, "steps, marks, placeholders, problems", step=False)
+
+    p = cmd("diff", cmd_diff, "a step's diff, or two steps' documents", step=False)
+    p.add_argument("a")
+    p.add_argument("b", nargs="?")
+
+    cmd("checkout", cmd_checkout, "make a step current")
+    cmd("graph", cmd_graph, "regenerate graph.md", step=False)
+
+    p = cmd("delete", cmd_delete, "delete a whole document, its canvas link and its Library card", step=False)
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--published", action="store_true", help="allow deleting a document that has been published")
+
+    p = cmd("prune", cmd_prune, "delete a step, its descendants and their build/ folders")
+    p.add_argument("--yes", action="store_true")
+    p.add_argument("--expect", help="comma-separated step ids the caller expects to delete; refuse if they differ")
+
+    cmd("publish", cmd_publish, "run a publish step")
+
+    p = cmd("retarget", cmd_retarget, "re-point a step at another target")
+    p.add_argument("target")
+    cmd("keep-edit", cmd_keep_edit, "keep a hand edit on its new base")
+    cmd("drop", cmd_drop, "remove a step; its children move up")
+    p = cmd("edit-to-revise", cmd_edit_to_revise, "turn a hand edit into a revise step")
+    body_args(p)
+
+    p = cmd("improve", cmd_improve, "review, rewrite, judge and repeat from a step")
+    p.add_argument("--rounds", type=int, default=3)
+    p.add_argument("--candidates", type=int, default=2)
+    p.add_argument("--rubric", default="blog-post")
+    p.add_argument("--reviewers", help="comma-separated reviewer names (default: all)")
+    p.add_argument("--min-change", type=float, default=0.02)
+    p.add_argument("--ceiling", type=int, help="model-call ceiling (default: the plan's)")
+    p.add_argument("--yes", action="store_true")
+
+    p = cmd("loop", cmd_loop, "review rounds from a step until a target")
+    p.add_argument("--until", required=True, help="ai_score<X, score>=N[:rubric] or no_high_points")
+    p.add_argument("--max-rounds", type=int, default=3)
+    p.add_argument("--panel", help="comma-separated reviewer names (default: the doc's panel)")
+    p.add_argument("--yes", action="store_true")
+
+    p = cmd("branch", cmd_branch, "make named versions from a step")
+    p.add_argument("--version", action="append", metavar='"name: instruction"')
+    p.add_argument("--version-set", action="append", metavar="name.key=value",
+                   help="key: label, voice, panel (comma list) or destination")
+    p.add_argument("--then", help="review (default), none, loop:<until>[:<rounds>]")
+    p.add_argument("--pick", choices=["chris", "judge"])
+    p.add_argument("--resume", action="store_true",
+                   help="finish a branch from this step that stopped: the same --version/--then/--pick again, or "
+                        "none of them for a template's branch")
+    p.add_argument("--yes", action="store_true")
+
+    p = sub.add_parser("locks", help="locks.yaml: the facts improve must keep")
+    p.add_argument("action", choices=["seed"])
+    p.add_argument("doc")
+    p.add_argument("--from", dest="from_step", metavar="STEP")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(fn=cmd_locks)
+
+    from dockitchen.engine import template_cli
+    template_cli.add_parsers(sub)
+    return ap
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as e:
+        return BAD if e.code not in (0, None) else OK
+    try:
+        if args.cmd != "new" and getattr(args, "doc", None) and not getattr(args, "no_doc_check", False):
+            _require_doc(args.doc)
+        return args.fn(args)
+    except BadInput as e:
+        print(f"error: {e}")
+        return BAD
+    except Exception as e:  # never exit 1 on a crash: 1 means a stop to decide on
+        traceback.print_exc()
+        print(f"error: {type(e).__name__}: {e}")
+        return BAD

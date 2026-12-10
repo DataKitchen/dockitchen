@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""Build a zoomable flow canvas of one Writer document (Chris, 2026-12-01).
+
+Shows, from the saved runs, what went into every model call and what came out: the brief and the persona, the
+prompt, the draft, each reviewer's prompt and review, your picks, and the next step. Earlier runs stay as tabs.
+Steps made from an earlier brief (the seed changed since their run) and steps added but not run yet appear as dashed boxes.
+
+    writer/.venv/bin/python writer/flow_canvas.py <doc>
+    -> writing/<doc>/flow/index.html and writing/<doc>/flow/data.json (publish index.html with data.json in `files`)
+
+writer.py calls build_canvas() after every command that writes current.md, so the files stay current.
+Reads only: writing/<doc>/recipe/, writing/<doc>/build/, writing/personas/. Writes only writing/<doc>/flow/.
+"""
+import difflib
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+from dockitchen.engine import store  # noqa: E402
+from dockitchen.engine.config import doc_paths, docs_root  # noqa: E402
+COL, GAP = 380, 150           # card width and gap between columns (world px)
+LANE_GAP = 220                # space between two version lanes (world px): room for the lane title and Pick
+MARK = re.compile(r"^\s*<!--.*-->\s*$")
+
+
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()[:12]
+
+
+def front(text: str):
+    m = re.match(r"---\n(.*?)\n---\n?(.*)", text, re.S)
+    return (yaml.safe_load(m.group(1)) or {}, m.group(2).strip()) if m else ({}, text.strip())
+
+
+def runs_of(step_dir: Path):
+    return sorted(p for p in step_dir.glob("runs/*") if p.is_dir())
+
+
+def read(p: Path) -> str:
+    return p.read_text() if p and p.exists() else ""
+
+
+def split_prompt(text: str):
+    s = re.search(r"^# System prompt\n(.*?)(?=^# User prompt\n)", text, re.S | re.M)
+    u = re.search(r"^# User prompt\n(.*)", text, re.S | re.M)
+    return (s.group(1).strip() if s else ""), (u.group(1).strip() if u else text.strip())
+
+
+def split_reviewers(text: str):
+    parts = re.split(r"^# Reviewer: ([\w-]+)\n", text, flags=re.M)
+    return {parts[i]: split_prompt(parts[i + 1]) for i in range(1, len(parts) - 1, 2)}
+
+
+def call_table(text: str) -> str:
+    """call.md as a readable key/value list, without the command line (it repeats the prompt) or temp paths."""
+    _, body = front(text)
+    rows = []
+    for l in body.splitlines():
+        l = l.strip()
+        if not l or l.startswith("command:") or l.startswith("#"): continue
+        l = re.sub(r"/(var|private)/folders/\S+|/tmp/\S+", "(temp file)", l)
+        rows.append(f"- {l}")
+    return "\n".join(rows)
+
+
+def model_name(m: str) -> str:
+    return {"claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-opus-5-5": "Claude Opus 5.5",
+            "claude-haiku-5-5": "Claude Haiku 5.5", "claude-fable-5-2": "Claude Fable 5.2"}.get(m, m)
+
+
+def strip_markers(text: str) -> str:
+    return "\n".join(l for l in text.splitlines() if not MARK.match(l))
+
+
+def change_diff(old: str, new: str, old_label: str, new_label: str) -> str:
+    """A readable diff of two versions of the post: changed lines only, markers dropped, no file header."""
+    a, b = strip_markers(old).splitlines(), strip_markers(new).splitlines()
+    out = [f"Changes from {old_label} to {new_label}. Green lines were added, struck lines removed.", ""]
+    for l in difflib.unified_diff(a, b, lineterm="", n=1):
+        if l.startswith(("---", "+++")): continue
+        if l.startswith("@@"): out.append("…"); continue
+        if l.startswith(("+", "-")) and l[1:].strip(): out.append(l)
+        elif l.startswith(" ") and l.strip(): out.append(" " + l[1:])
+    return "\n".join(out) if len(out) > 2 else f"No changes from {old_label} to {new_label}."
+
+
+ACT = {"draft": "Draft", "review": "Review", "revise": "Revise", "rewrite": "Rewrite", "apply-review": "Apply review points",
+       "edit": "Hand edit", "python": "Python step", "publish": "Publish"}
+
+
+def step_no(sid: str) -> str:
+    """s003 -> 'Step 3' (plain English on the canvas; the ids stay in the data)."""
+    m = re.match(r"s0*(\d+)$", sid)
+    return f"Step {m.group(1)}" if m else sid
+
+
+def attempt(run_name: str) -> str:
+    """run 002 -> 'attempt 2'."""
+    return f"attempt {int(run_name)}" if run_name.isdigit() else f"run {run_name}"
+
+
+def words(text: str) -> int:
+    return len(re.findall(r"[A-Za-z0-9']+", strip_markers(text)))
+
+
+def _engine_of(name: str) -> str:
+    from dockitchen.engine.personas import engine_of
+    return engine_of(name)
+
+
+def review_summary(text: str) -> str:
+    pts = re.findall(r"^\s*\d+\.\s", text, re.M)
+    hi = len(re.findall(r"^\s*\d+\.\s*\[high\]", text, re.M | re.I))
+    return f"{len(pts)} points" + (f" · {hi} high" if hi else "")
+
+
+def first_note(text: str) -> str:
+    """The first real line of a writer's notes, as plain text (for the story timeline)."""
+    for line in text.splitlines():
+        t = re.sub(r"^[#>*\-\d.\s]+", "", line).strip()
+        t = re.sub(r"\*\*|`", "", t)
+        if len(t) > 25 and not re.match(r"(notes|change report|what changed|applied|links added)\b", t, re.I):
+            return t[:170] + ("…" if len(t) > 170 else "")
+    return ""
+
+
+def story(steps, nodes, frames):
+    """One plain-English row per step for the story timeline: what happened, the result, the word-count change."""
+    by_id = {n["id"]: n for n in nodes}
+    frame_of = {}
+    for i, f in enumerate(frames):
+        m = re.match(r"Step (\d+)\b", f["title"])
+        if m: frame_of[int(m.group(1))] = i
+    rows, last_words = [], None
+    for st in steps:
+        sid, act = st["id"], st.get("action")
+        no = int(re.sub(r"\D", "", sid) or 0)
+        label = f"Step {no} · {ACT.get(act, act)}"
+        out = by_id.get(f"{sid}-out")
+        if f"{sid}-pick" in by_id or any(k.startswith(f"{sid}-") and k.endswith("-out") and by_id[k]["kind"] == "review" for k in by_id):
+            revs = [n for n in nodes if n["id"].startswith(f"{sid}-") and n["kind"] == "review"]
+            if not revs:
+                continue
+            total = sum(int(re.match(r"(\d+)", n.get("summary") or "0").group(1) or 0) for n in revs)
+            high = sum(int((re.search(r"(\d+) high", n.get("summary") or "") or [0, 0])[1]) for n in revs)
+            meta = by_id.get(f"{sid}-pick")
+            line = f"{len(revs)} reviewers, {total} points ({high} high)."
+            if meta and meta.get("points"):
+                changes = len({p["apply"] for p in meta["points"] if p["picked"]})
+                line += f" The meta-reviewer made {changes} changes covering {sum(p['picked'] for p in meta['points'])} points and skipped {sum(not p['picked'] for p in meta['points'])}."
+            rows.append({"step": sid, "label": label, "text": line, "delta": None, "frame": frame_of.get(no), "kind": "review"})
+            continue
+        if out is None:
+            continue
+        w = int(re.sub(r"\D", "", (out.get("summary") or "0").split("words")[0]) or 0)
+        delta = None if last_words is None else w - last_words
+        last_words = w
+        notes = next((t["text"] for t in out["tabs"] if t["label"] == "Writer's notes"), "")
+        call = by_id.get(f"{sid}-call")
+        if act == "python":
+            text = (call or {}).get("title", "Code step").replace(" runs", "") + " ran: " + (st.get("body") or "")[:140]
+        else:
+            text = first_note(notes) or (st.get("body") or "")[:150]
+            if (st.get("meta_review") or (st.get("extra") or {}).get("meta_review")):
+                text = "Applied the meta-reviewer's picks. " + text
+        if act == "draft":
+            text = f"Wrote {w:,} words from the brief. " + (first_note(notes) if notes else "")
+        rows.append({"step": sid, "label": label, "text": text.strip(), "delta": delta, "words": w,
+                     "frame": frame_of.get(no), "kind": "doc", "latest": bool(out.get("latest"))})
+    return rows
+
+
+def _all_steps(doc: Path) -> dict:
+    steps = {}
+    for f in sorted((doc / "recipe" / "steps").glob("*.md")):
+        meta, body = front(f.read_text())
+        meta["body"] = body
+        meta["file"] = f
+        steps[meta["id"]] = meta
+    return steps
+
+
+def _chain(steps: dict, last) -> list:
+    """The step ids from the first step down to `last`, following `after`."""
+    path, s = [], last
+    while s and s in steps and s not in path:
+        path.append(s)
+        s = steps[s].get("after")
+    return list(reversed(path))
+
+
+def steps_in_order(doc: Path):
+    """Today's path: the steps from the first one down to current. A document with heads also draws its lanes
+    (lane_plan); one without heads uses only this path."""
+    steps = _all_steps(doc)
+    cfg = yaml.safe_load(read(doc / "writer.yaml")) or {}
+    path, s = [], cfg.get("current")
+    while s and s in steps:
+        path.append(s)
+        s = steps[s].get("after")
+    return [steps[s] for s in reversed(path)], cfg
+
+
+def lane_plan(all_steps: dict, cfg: dict) -> list:
+    """One lane per head (named version), in writer.yaml order: {name, head, chain, trunk}. `chain` is the head's steps
+    from the first step down; `trunk` the steps every chain shares (before the branch). [] without heads."""
+    hs = cfg.get("heads") or {}
+    lanes = [{"name": str(k), "head": dict(h or {}), "chain": _chain(all_steps, str((h or {}).get("step") or ""))}
+             for k, h in hs.items()]
+    lanes = [ln for ln in lanes if ln["chain"]]
+    for ln in lanes:    # a review run on the version's last draft (no apply yet: it waits for picks) belongs to the lane
+        rv = [k for k, st in all_steps.items() if st.get("after") == ln["chain"][-1] and st.get("action") == "review"]
+        if rv:
+            ln["chain"].append(max(rv))
+    if len(lanes) < 2:      # one version left (the other deleted): today's path, its Publish names the head
+        return []
+    trunk = []
+    for ids in zip(*[ln["chain"] for ln in lanes]):
+        if len(set(ids)) != 1:
+            break
+        trunk.append(ids[0])
+    for ln in lanes:
+        ln["trunk"] = trunk
+    return lanes
+
+
+def _lane_published(doc: Path, name: str):
+    """The newest website or Google Doc publish of version `name` (published.json entries with its head)."""
+    try:
+        recs = json.loads((doc / "published.json").read_text())
+    except (OSError, ValueError):
+        return None
+    mine = [(str(k).split("@", 1)[0], v) for k, v in recs.items() if isinstance(v, dict) and v.get("head") == name]
+    if not mine:
+        return None
+    k, v = max(mine, key=lambda kv: str(kv[1].get("at", "")))
+    return {"target": k, "at": v.get("at", "")}
+
+
+def loop_groups(docname: str, drawn: set, lane_of: dict) -> list:
+    """The loops (recipe/loops/<id>.yaml, kind loop) whose steps are on the canvas: their numbers and steps."""
+    from dockitchen.engine.loops import _LABEL, parse_until
+    from dockitchen.engine.steps import list_steps
+    d = doc_paths(docname).recipe / "loops"
+    if not d.is_dir():
+        return []
+    files = sorted(d.glob("*.yaml"))
+    recs = [r for r in (yaml.safe_load(f.read_text()) or {} for f in files) if r.get("kind") == "loop"]
+    if not recs:
+        return []
+    by_loop = {}
+    for st in list_steps(docname):
+        if st.extra.get("loop"):
+            by_loop.setdefault(str(st.extra["loop"]), []).append(st.id)
+    out = []
+    for r in recs:
+        ids = sorted(by_loop.get(str(r.get("id")), []))
+        on = [i for i in ids if i in drawn]
+        if not on:
+            continue
+        try:
+            kind = parse_until(str(r.get("until") or "")).kind
+        except ValueError:
+            kind = None
+        out.append({"id": r["id"], "start": r.get("start"), "until": r.get("until"), "kind": kind,
+                    "label": _LABEL.get(kind, ""), "before": r.get("before"), "after": r.get("after"),
+                    "rounds": len(r.get("rounds") or []), "stopped": r.get("stopped"), "best": r.get("best"),
+                    "steps": ids, "lane": next((lane_of[i] for i in on if lane_of.get(i)), None),
+                    "cut_at": r.get("cut_at"),
+                    # the opened loop's rounds view: each round's steps, its measure and how much it changed
+                    "detail": [{"round": x.get("round"), "review": x.get("review"), "apply": x.get("apply"),
+                                "value": x.get("value"), "words": x.get("words_changed"),
+                                "measure": x.get("measure")}
+                               for x in (r.get("rounds") or [])],
+                    "check": r.get("check")})
+    return out
+
+
+def build(docname: str):
+    doc = doc_paths(docname).root
+    steps, cfg = steps_in_order(doc)
+    nodes, edges, frames = [], [], []
+    seed_now = doc / "recipe" / "seed.md"
+    def rel(p):
+        if not p: return None
+        p = Path(p).resolve()
+        for base in (docs_root(), REPO):
+            if base in p.parents: return str(p.relative_to(base))
+        return str(p)
+
+    def node(**k):
+        k.setdefault("w", COL)
+        nodes.append(k)
+        return k["id"]
+
+    def edge(a, b, label="", dashed=False):
+        edges.append({"from": a, "to": b, "label": label, "dashed": dashed})
+
+    x = lambda c: c * (COL + GAP)
+    col, prev_out, prev_doc_text, writer_persona, stale_from, pick, unrun_from = 0, None, None, None, None, None, None
+
+    after_step = {}      # step id -> (col, prev_out, prev_doc_text, pick) after it: where a lane starts
+
+    def one(st) -> bool:
+        """Draw one step's boxes; False when the step has not run (the walk stops there)."""
+        nonlocal col, prev_out, prev_doc_text, writer_persona, stale_from, pick, unrun_from
+        sdir = doc / "build" / st["id"]
+        run = store.latest_run(docname, st["id"])        # the committed run, never a stopped attempt
+        if run is None:
+            unrun_from = st
+            return False
+        earlier_runs = [r for r in runs_of(sdir) if r != run and ((r / "document.md").exists() or (r / "reviews").is_dir())]
+        runs = earlier_runs + [run]
+        inputs = yaml.safe_load(read(run / "inputs.yaml")) or {}
+        if stale_from is None and st.get("after") == "seed" and inputs.get("seed") and inputs["seed"] != sha(seed_now):
+            stale_from = st
+        stale = stale_from is not None
+        act, model = st.get("action"), model_name(st.get("model") or cfg.get("default_model", ""))
+        runtag = {"run": run.name, "runs": len(runs), "stale": stale}
+        label = f"{step_no(st['id'])} · {ACT.get(act, act)}" + (" · made with the earlier brief" if stale else "")
+        step_file = st["file"]
+
+        if act == "review":
+            revs = split_reviewers(read(run / "prompt.md"))
+            names = list(revs) or [p.stem for p in sorted((run / "reviews").glob("*.md"))]
+            h = len(names) * 300 - 60
+            from dockitchen.engine import sapling as _sap
+            from dockitchen.engine.personas import engine_of
+            ai = _sap.score_of(run) if "sapling" in names else None
+            n_model = sum(1 for nm in names if not engine_of(nm))
+            sid = node(id=f"{st['id']}-step", kind="file", x=x(col), y=h / 2 - 110, h=220, title=f"{step_no(st['id'])}: Review",
+                       sub=f"recipe/steps/{step_file.name}", summary=f"{len(names)} reviewers" + (f" · AI score {ai:.2f}" if ai is not None else ""), **runtag,
+                       tabs=[{"label": "Instruction", "text": (st["body"] or "Review the whole post.") + "\n\nReviewers:\n" +
+                              "\n".join(f"- {r}" for r in names), "edit": rel(step_file)}])
+            if prev_out: edge(prev_out, sid, "post with id markers")
+            for i, name in enumerate(names):
+                sysp, userp = revs.get(name, ("", ""))
+                y = i * 300
+                persona_file = docs_root() / "personas" / "reviewers" / f"{name}.md"
+                eng = engine_of(name)
+                cid = node(id=f"{st['id']}-{name}-call", kind="model", x=x(col + 1), y=y, h=230, **runtag,
+                           title=name.replace("-", " ").capitalize(),
+                           sub=(f"No model call · {eng} AI detector" if eng else f"Review call · {model}"),
+                           summary=("The post's paragraphs, sent to Sapling" if eng else "Reviewer persona + the whole post"),
+                           tabs=[{"label": "Reviewer persona", "text": sysp, "edit": rel(persona_file) if persona_file.exists() else None},
+                                 {"label": "Prompt sent", "text": userp, "edit": None}])
+                review_txt = read(run / "reviews" / f"{name}.md")
+                tabs = [{"label": "Review points", "text": review_txt, "edit": "pick"}]
+                for r in reversed(runs[:-1]):
+                    t = read(r / "reviews" / f"{name}.md")
+                    if t.strip(): tabs.append({"label": f"Earlier {attempt(r.name)}", "text": t, "edit": None})
+                oid = node(id=f"{st['id']}-{name}-out", kind="review", x=x(col + 2), y=y, h=230, **runtag,
+                           title=f"Review: {name.replace('-', ' ')}", sub=f"reviews/{name}.md",
+                           summary=(review_summary(review_txt)          # starts with the point count (the story reads it)
+                                    + (f" · AI score {ai:.2f}" if name == "sapling" and ai is not None else "")), tabs=tabs)
+                edge(sid, cid)
+                edge(cid, oid)
+            frames.append({"title": f"{label}  ·  {n_model} model calls" + (f"  ·  AI score {ai:.2f}" if ai is not None else ""), "x": x(col) - 40, "y": -70,
+                           "w": 3 * COL + 2 * GAP + 80, "h": h + 110, "dashed": stale})
+            pick = node(id=f"{st['id']}-pick", kind="chris", x=x(col + 3), y=h / 2 - 110, h=220, **runtag,
+                        title="You pick the points", sub="Nothing changes until you choose", summary="Use Apply on any review point",
+                        tabs=[{"label": "How it works", "edit": None, "text":
+                               "Open a review box and press Apply next to each point you want. Add a comment if you want it done a certain way.\n\n"
+                               "Then press Rebuild with changes. Claude puts the text of every picked point into one apply-review step, runs it, and the next draft appears to the right."}])
+            meta_md = doc / "meta" / f"{st['id']}.md"
+            if meta_md.exists():   # the meta-reviewer picked the points (runs after every review round)
+                decision = read(meta_md)
+                picked = [l for l in read(doc / "meta" / f"{st['id']}.apply.txt").splitlines() if l.strip()]
+                short = {"skeptical-data-engineer": "engineer", "data-leader-buyer": "buyer", "writing-editor": "editor",
+                         "commercial-pharma-reviewer": "pharma", "design-reviewer": "design"}
+                refs = re.findall(r"([a-z]+) (\d+)", " ".join(re.findall(r"^\s*\d+\.\s*\[([^\]]+)\]", "\n".join(picked), re.M)))
+                for name in names:   # tell each review box which of its points the meta-reviewer picked
+                    box = next(nn for nn in nodes if nn["id"] == f"{st['id']}-{name}-out")
+                    box["tabs"][0]["picked"] = sorted({int(nb) for lab, nb in refs if lab == short.get(name, name)})
+                    box["reviewer_key"] = short.get(name, name)     # review points share the meta box's switches
+                # Every point of the round as a switch list (Chris, 2026-12-01): picked ones start on, the rest off with
+                # the meta-reviewer's reason. Chris's flips are saved on the page and applied by Rebuild.
+                reasons = {}
+                if "## Rejected" in decision:
+                    for line in decision.split("## Rejected", 1)[1].splitlines():
+                        m = re.match(r"\s*[-*]\s*(.+?):\s*(.+)", line)
+                        if m:
+                            for lab, nb in re.findall(r"([a-z]+) (\d+)", m.group(1)):
+                                reasons[(lab, int(nb))] = m.group(2).strip()
+                apply_text = {}
+                for line in picked:
+                    m = re.match(r"\s*\d+\.\s*\[([^\]]+)\]\s*(.*)", line)
+                    if m:
+                        for lab, nb in re.findall(r"([a-z]+) (\d+)", m.group(1)):
+                            apply_text[(lab, int(nb))] = m.group(2).strip()
+                points = []
+                for name in names:
+                    lab = short.get(name, name)
+                    txt = read(run / "reviews" / f"{name}.md")
+                    for m in re.finditer(r"^\s*(\d+)\.\s*(.*?)(?=^\s*\d+\.\s|\Z)", txt, re.M | re.S):
+                        num, body = int(m.group(1)), " ".join(m.group(2).split())
+                        sev = re.match(r"\[(high|medium|low)\]\s*", body, re.I)
+                        points.append({"key": f"{lab}:{num}", "reviewer": lab, "num": num,
+                                       "sev": sev.group(1).lower() if sev else "", "text": body[sev.end():] if sev else body,
+                                       "picked": (lab, num) in apply_text, "apply": apply_text.get((lab, num), ""),
+                                       "reason": reasons.get((lab, num), "")})
+                n = nodes[-1]
+                n["points"] = points
+                n["apply_step"] = next((x["id"] for x in walked if x.get("action") == "apply-review" and x.get("after") == st["id"]
+                                        and (x.get("extra") or {}).get("meta_review") == st["id"] or
+                                        (x.get("action") == "apply-review" and x.get("after") == st["id"] and x.get("meta_review") == st["id"])), None)
+                n.update(kind="model", title="Meta-reviewer picks the points", sub="Claude Opus 5.5 · 1 model call",
+                         summary=f"{sum(p['picked'] for p in points)} of {len(points)} points picked, in {len(picked)} changes",
+                         tabs=[{"label": "Your picks", "text": "", "edit": None, "switches": True},
+                               {"label": "Decision", "text": decision, "edit": None},
+                               {"label": "Picked points", "text": "\n".join(picked) or "None picked.", "edit": None},
+                               {"label": "How it works", "edit": None, "text":
+                                "After every review round the meta-reviewer (writing/personas/judges/meta-reviewer.md) reads the brief, the post and every reviewer's points, and picks the ones to apply: facts and missing steps first, nothing that needs a fact the post does not have. Its picks become the next apply-review step, which makes a new version of the post.\n\nSwitch any point on or off in Your picks (or on the review box itself), then press Rebuild."}])
+            for name in names:
+                edge(f"{st['id']}-{name}-out", pick)
+            col += 4
+            return True
+
+        # writing steps: draft, revise, rewrite, apply-review, edit
+        sysp, userp = split_prompt(read(run / "prompt.md"))
+        persona_rel = st.get("persona") or "writers/datakitchen-writing-editor"
+        persona_dir = docs_root() / "personas" / persona_rel
+        persona_file = persona_dir if persona_dir.is_file() else next(iter(sorted(persona_dir.glob("*.md"))), None) if persona_dir.is_dir() else None
+        base_y = 300
+        if prev_out is None:
+            seed_tabs = [{"label": "Seed", "text": read(seed_now) if not stale else userp, "edit": rel(seed_now)}]
+            if not stale: seed_tabs.append({"label": "Prompt sent", "text": userp, "edit": None})
+            bid = node(id=f"{st['id']}-brief", kind="file", x=x(col), y=0, h=230, title="Brief (seed)", **runtag,
+                       sub="recipe/seed.md" + (" · earlier version" if stale else ""), summary=f"{words(seed_tabs[0]['text']):,} words", tabs=seed_tabs)
+            writer_persona = node(id=f"{st['id']}-persona", kind="file", x=x(col), y=300, h=230, **runtag,
+                                  title=persona_rel.split("/")[-1].replace("-", " ").capitalize().replace("Datakitchen", "DataKitchen"), sub="Writer persona = system prompt",
+                                  summary=f"{words(sysp):,} words of house rules",
+                                  tabs=[{"label": "System prompt", "text": sysp, "edit": rel(persona_file) if persona_file else None}])
+            sid = node(id=f"{st['id']}-step", kind="file", x=x(col), y=600, h=200, title=f"{step_no(st['id'])}: {ACT.get(act, act)}", **runtag,
+                       sub=f"recipe/steps/{step_file.name}", summary="Instruction for this step",
+                       tabs=[{"label": "Instruction", "text": st["body"], "edit": rel(step_file)}])
+            frames.append({"title": "Inputs" + (" (earlier brief)" if stale else ""), "x": x(col) - 40, "y": -70, "w": COL + 80, "h": 940, "dashed": stale})
+            col += 1
+            ins = [(bid, "user prompt"), (writer_persona, "system prompt"), (sid, "")]
+        elif act == "edit":
+            # a hand edit has no separate instruction box (Chris, 2026-12-01): its text is shown on the "Hand edit applied" box
+            ins = [(prev_out, "current post")]
+        else:
+            sid = node(id=f"{st['id']}-step", kind="file", x=x(col), y=0, h=220, title=f"{step_no(st['id'])}: {ACT.get(act, act)}", **runtag,
+                       sub=f"recipe/steps/{step_file.name}", summary="Instruction for this step",
+                       tabs=[{"label": "Instruction", "text": st["body"], "edit": rel(step_file)},
+                             {"label": "Prompt sent", "text": userp, "edit": None}])
+            ins = [(prev_out, "current post"), (sid, "instruction")]
+            if pick and act == "apply-review": ins.insert(0, (pick, "picked points"))
+            if writer_persona and st.get("action") not in ("python", "edit"): ins.append((writer_persona, "system prompt"))
+            col += 1
+        no_model = act in ("python", "edit")
+        if no_model:
+            code_rel = str(st.get("run") or "")
+            code_file = (doc / "recipe" / code_rel) if code_rel.startswith("code/") else (REPO / "writer" / code_rel) if code_rel else None
+            cid = node(id=f"{st['id']}-call", kind="file", x=x(col), y=base_y, h=220, **runtag,
+                       title=(Path(code_rel).name + " runs") if no_model and code_rel else "Hand edit applied",
+                       sub=f"{label} · no model call", summary="Code, not a model" if act == "python" else "Your edit, as typed",
+                       tabs=[{"label": "Code" if act == "python" else "Your edit", "text": "```\n" + read(code_file) + "\n```" if code_file else st["body"], "edit": rel(code_file) if code_file and code_file.exists() else None},
+                             {"label": "Log", "text": call_table(read(run / 'call.md')), "edit": None}])
+        else:
+            cid = node(id=f"{st['id']}-call", kind="model", x=x(col), y=base_y, h=220, title=f"{model} writes", **runtag,
+                       sub=f"{label} · one model call", summary="System = persona, user = brief + instruction",
+                       tabs=[{"label": "Call", "text": call_table(read(run / 'call.md')), "edit": None},
+                             {"label": "Prompt sent", "text": userp, "edit": None}, {"label": "System prompt", "text": sysp, "edit": None}])
+        for a, l in ins:
+            if a: edge(a, cid, l)
+        post = read(run / "document.md")
+        tabs = [{"label": "Post", "text": post, "edit": "revise"}, {"label": "Writer's notes", "text": read(run / "notes.md"), "edit": None}]
+        if len(runs) > 1:
+            tabs.append({"label": f"Changes since {attempt(runs[-2].name)}", "text": change_diff(read(runs[-2] / "document.md"), post, attempt(runs[-2].name), attempt(run.name)), "edit": None, "diff": True})
+        elif prev_doc_text is not None:
+            tabs.append({"label": "Changes in this step", "text": change_diff(prev_doc_text, post, "the draft before", step_no(st["id"]).lower()), "edit": None, "diff": True})
+        for r in reversed(runs[:-1]):
+            t = read(r / "document.md")
+            if t.strip(): tabs.append({"label": f"Earlier {attempt(r.name)}", "text": t, "edit": None})
+        oid = node(id=f"{st['id']}-out", kind="doc", x=x(col + 1), y=base_y - 30, h=280, title=f"Draft after {step_no(st['id']).lower()}", **runtag,
+                   sub=f"{attempt(run.name)} · document.md", summary=f"{words(post):,} words · {len(re.findall(r'^## ', post, re.M))} sections", tabs=tabs)
+        edge(cid, oid, "output, split")
+        frames.append({"title": f"{label}  ·  " + ("no model call" if act in ("python", "edit") else "1 model call"), "x": x(col) - 40, "y": base_y - 90, "w": 2 * COL + GAP + 80, "h": 420, "dashed": stale})
+        prev_out, prev_doc_text, pick = oid, post, None
+        col += 2
+        return True
+
+    def walk(seq) -> bool:
+        for st in seq:
+            if not one(st):
+                return False
+            after_step[st["id"]] = (col, prev_out, prev_doc_text, pick)
+        return True
+
+    all_steps = _all_steps(doc)
+    lanes = lane_plan(all_steps, cfg)
+    walked = steps
+    if not lanes:
+        walk(steps)
+    else:      # named versions (heads): the steps before the branch, then one lane per version, stacked
+        trunk = [all_steps[i] for i in lanes[0]["trunk"]]
+        seen = set(lanes[0]["trunk"])
+        walked = list(trunk)
+        for ln in lanes:
+            walked += [all_steps[i] for i in ln["chain"] if i not in seen]
+            seen |= set(ln["chain"])
+        walk(trunk)
+        start_state = (col, prev_out, prev_doc_text, pick)
+        cursor, lane_picks = None, []
+        for ln in lanes:
+            seq = [all_steps[i] for i in ln["chain"] if i not in after_step]
+            shared = [i for i in ln["chain"] if i in after_step]
+            col, prev_out, prev_doc_text, pick = after_step[shared[-1]] if shared else start_state
+            n0, f0 = len(nodes), len(frames)
+            walk(seq)
+            ln["steps"] = [st["id"] for st in seq if st["id"] in after_step]
+            if pick:            # this version's review waits for Chris's picks
+                lane_picks.append((ln["name"], col, pick))
+            new_n, new_f = nodes[n0:], frames[f0:]
+            if not (new_n or new_f):
+                continue
+            top = min([nn["y"] for nn in new_n] + [ff["y"] for ff in new_f])
+            dy = 0 if cursor is None else cursor - top
+            for nn in new_n:
+                nn["y"] += dy
+                nn["lane"] = ln["name"]
+            for ff in new_f:
+                ff["y"] += dy
+                ff["lane"] = ln["name"]
+            cursor = max([nn["y"] + nn["h"] for nn in new_n] + [ff["y"] + ff["h"] for ff in new_f]) + LANE_GAP
+        pick, unrun_from = None, None      # a lane's not-run steps are not drawn; its waiting picks are (below)
+        by_id = {nn["id"]: nn for nn in nodes}
+        for name, c, pk in lane_picks:
+            nid = node(id=f"next-apply-{name}", kind="model", x=x(c), y=by_id[pk]["y"], h=200, pending=True,
+                       title="Next draft (not run)", sub="apply-review · 1 model call", summary="Built from the points you Apply",
+                       tabs=[{"label": "What happens", "edit": None, "text": "When you press Rebuild with changes, the review points you applied (and any comments) become one apply-review step for this version. Claude Sonnet 5.5 rewrites it with them, and a new post box appears here."}])
+            nodes[-1]["lane"] = name
+            edge(pk, nid, "your picks", dashed=True)
+            if writer_persona: edge(writer_persona, nid, "system prompt", dashed=True)
+
+    # The open end: picks waiting, or the edited seed and the stale steps
+    status, pending_calls = "Up to date", 0
+    if lanes and lane_picks:
+        status = "Waiting for your picks"
+    if pick:
+        nid = node(id="next-apply", kind="model", x=x(col), y=nodes[-1]["y"] if False else 300, h=200, pending=True,
+                   title="Next draft (not run)", sub="apply-review · 1 model call", summary="Built from the points you Apply",
+                   tabs=[{"label": "What happens", "edit": None, "text": "When you press Rebuild with changes, the review points you applied (and any comments) become one apply-review step. Claude Sonnet 5.5 rewrites the post with them, and a new post box appears here."}])
+        edge(pick, nid, "your picks", dashed=True)
+        if writer_persona: edge(writer_persona, nid, "system prompt", dashed=True)
+        status = "Waiting for your picks"
+    if stale_from is not None or unrun_from is not None:
+        idx = steps.index(stale_from or unrun_from)
+        y0 = 1350 if stale_from is not None else 280
+        if stale_from is not None:
+            sid = node(id="pending-seed", kind="file", x=x(0), y=y0, h=260, title="Brief (seed), edited", pending=True,
+                       sub="recipe/seed.md · not run yet", summary=f"{words(read(seed_now)):,} words",
+                       tabs=[{"label": "Seed", "text": read(seed_now), "edit": rel(seed_now)}])
+            prev, c = sid, 1
+        else:
+            prev, c = prev_out, col
+        for st in steps[idx:]:
+            n_calls = (sum(1 for r in st.get("reviewers") or [] if not _engine_of(r)) if st.get("action") == "review"
+                       else 1)      # Sapling (an engine reviewer) is no model call
+            pending_calls += n_calls
+            pid = node(id=f"pending-{st['id']}", kind="model", x=x(c), y=y0 + 20, h=220, pending=True,
+                       title=f"{step_no(st['id'])}: {ACT.get(st.get('action'), st.get('action'))} (not run)", sub=f"{n_calls} model call{'s' if n_calls != 1 else ''} on replay",
+                       summary="Runs again from the edited brief",
+                       tabs=[{"label": "Step", "text": (st["body"] or "(no instruction)") + ("\n\nReviewers:\n" + "\n".join(f"- {r}" for r in st.get("reviewers") or []) if st.get("reviewers") else ""), "edit": rel(st["file"])}])
+            if prev: edge(prev, pid, "", dashed=True)
+            if writer_persona and st.get("action") != "review": edge(writer_persona, pid, "system prompt", dashed=True)
+            prev, c = pid, c + 1
+        status = (f"Brief edited: replay = {pending_calls} model calls" if stale_from is not None
+                  else f"Not run yet: {pending_calls} model call{'s' if pending_calls != 1 else ''}")
+        fx = -40 if stale_from is not None else x(c - len(steps[idx:])) - 40
+        frames.append({"title": f"Not run yet  ·  {status}", "x": fx, "y": y0 - 70, "w": len(steps[idx:]) * (COL + GAP) - GAP + 80 + (COL + GAP if stale_from is not None else 0), "h": 370, "dashed": True})
+
+    if status == "Up to date":     # steps the engine counts stale (a template or plugin change), not only a brief edit
+        try:
+            from dockitchen.engine.replay import plan_stale
+            plan = plan_stale(docname, "seed")
+            if plan.steps:
+                status = (f"{len(plan.steps)} step{'s' if len(plan.steps) != 1 else ''} out of date: "
+                          f"replay = {plan.model_calls} model call{'s' if plan.model_calls != 1 else ''}")
+                pending_calls = pending_calls or plan.model_calls
+        except Exception:  # noqa: BLE001  (a canvas still builds when the graph cannot be read)
+            pass
+
+    timeline = story(walked, nodes, frames)
+    docs_nodes = [n for n in nodes if n["kind"] == "doc" and not n.get("pending")]
+    if lanes and docs_nodes:     # the latest draft is current's (its nearest step with a draft), not the last drawn
+        ids = {n["id"]: n for n in docs_nodes}
+        mine = next((ids[f"{s}-out"] for s in reversed(_chain(all_steps, cfg.get("current"))) if f"{s}-out" in ids),
+                    docs_nodes[-1])
+        mine["latest"] = True
+    elif docs_nodes: docs_nodes[-1]["latest"] = True
+    lane_rows = []
+    if lanes and docs_nodes:     # one Publish oval per version, in line at the right of the lanes
+        from dockitchen import doc_kind
+        kinfo = doc_kind.for_doc(docname)
+        cur = cfg.get("current")
+        lane_nodes = [n for n in nodes if n.get("lane")]
+        px = max(n["x"] + n.get("w", COL) for n in lane_nodes) + GAP if lane_nodes else 0
+        for ln in lanes:
+            h, name = ln["head"], ln["name"]
+            published = _lane_published(doc, name)
+            last = next((n for n in reversed(nodes) if n.get("lane") == name and n["kind"] == "doc" and not n.get("pending")), None)
+            pub_id = None
+            if last is not None:
+                pub_id = f"publish-{name}"
+                dest = h.get("destination")
+                dests = sorted(kinfo["destinations"], key=lambda d: d.get("name") != dest) if dest else kinfo["destinations"]
+                nodes.append({"id": pub_id, "kind": "publish", "x": px, "y": last["y"] + last.get("h", 230) / 2 - 55, "w": 240, "h": 110,
+                              "title": "Published" if published else "Publish", "summary": "", "suggest": dest or kinfo["publish_target"],
+                              "destinations": dests, "head": name, "lane": name,
+                              "tabs": [{"label": "Publish", "text": "", "edit": None, "publish": True}]})
+                edges.append({"from": last["id"], "to": pub_id, "label": "", "dashed": True})
+                frames.append({"title": "Publish", "x": px - 40, "y": last["y"] + last.get("h", 230) / 2 - 105, "w": 320, "h": 210,
+                               "dashed": False, "lane": name})
+            lane_rows.append({"name": name, "label": h.get("label") or name, "destination": h.get("destination"),
+                              "slug": h.get("slug"), "step": str(h.get("step")), "steps": ln.get("steps", []),
+                              "publish": pub_id, "current": cur in ln.get("steps", []), "published": published,
+                              "picked": h.get("picked"),          # True, False ("not picked") or None (no pick made)
+                              "from": ln["trunk"][-1] if ln.get("trunk") else None})
+    # Publish (Chris, 2026-12-01): the last box is always an oval with the publish targets; a choice is sent to Claude.
+    if not lanes and docs_nodes and nodes:
+        last = docs_nodes[-1]
+        px = max(n["x"] + n.get("w", COL) for n in nodes) + GAP
+        from dockitchen import doc_kind
+        kinfo = doc_kind.for_doc(docname)     # the template's destinations (snapshot), else the seed's guess
+        suggest = kinfo["publish_target"]
+        pub = {"id": "publish", "kind": "publish", "x": px, "y": last["y"] + last.get("h", 230) / 2 - 55, "w": 240, "h": 110,
+               "title": "Publish", "summary": "", "suggest": suggest, "destinations": kinfo["destinations"],
+               "tabs": [{"label": "Publish", "text": "", "edit": None, "publish": True}]}
+        one_head = [(k, h or {}) for k, h in (cfg.get("heads") or {}).items() if _chain(all_steps, str((h or {}).get("step") or ""))]
+        if len(one_head) == 1:      # one version left: this Publish publishes it (the request names its head)
+            name, h = one_head[0]
+            dest, published = h.get("destination"), _lane_published(doc, str(name))
+            pub.update(title="Published" if published else "Publish", suggest=dest or suggest,
+                       destinations=sorted(kinfo["destinations"], key=lambda d: d.get("name") != dest) if dest else kinfo["destinations"],
+                       head=str(name), head_label=h.get("label") or str(name), head_step=str(h.get("step")),
+                       head_destination=dest, head_published=published)
+        nodes.append(pub)
+        edges.append({"from": last["id"], "to": "publish", "label": "", "dashed": True})
+        frames.append({"title": "Publish", "x": px - 40, "y": last["y"] + last.get("h", 230) / 2 - 105, "w": 320, "h": 210, "dashed": False})
+    for n in nodes:     # plain step label for the reader header ("Step 7 · Review")
+        m = re.match(r"s0*(\d+)-", n["id"])
+        if m: n["step_label"] = f"Step {m.group(1)}"
+    # header title: the latest draft's title; the brief's first line only before any draft exists
+    title = (read(seed_now).splitlines() or [docname])[0].lstrip("# ").strip()
+    if docs_nodes:
+        h1 = re.search(r"^# (.+)$", (docs_nodes[-1]["tabs"][0].get("text") or ""), re.M)
+        if h1: title = h1.group(1).strip()
+    try:     # who reviews this document (the "Review this draft" button shows them and the call count): the template's panel
+        from dockitchen.engine.cli import review_panel
+        reviewers = review_panel(docname)
+    except Exception:
+        reviewers = []
+    try:     # "Delete from here" (2026-12-04): what deleting from each step removes, and what becomes current
+        from dockitchen.engine.cli import prune_plan
+        from dockitchen.engine.steps import list_steps as _ls
+        prune = {st.id: prune_plan(docname, st.id) for st in _ls(docname)}
+    except Exception:
+        prune = {}
+    out = {"doc": docname, "title": title, "reviewers": reviewers, "template": template_data(docname), "prune": prune,
+           "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
+           "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline}
+    if lane_rows:       # only with heads: a document without them builds exactly as before
+        out["lanes"] = lane_rows
+        out["after"] = {i: st.get("after") for i, st in all_steps.items()}      # each step's parent: lane-aware previews
+    if cfg.get("heads"):    # every version name, also when one is left and no lanes are drawn (the Branch dialog)
+        out["heads"] = [str(k) for k in cfg["heads"]]
+    lane_of = {s: ln["name"] for ln in lane_rows for s in ln["steps"]}
+    drawn = {m.group(1) for n in nodes for m in [re.match(r"(s\d{3})-", n["id"])] if m}
+    groups = loop_groups(docname, drawn, lane_of)
+    if groups:
+        out["loops"] = groups
+    return out
+
+
+def template_data(docname: str) -> dict:
+    """The template badge and viewer (Phase 1): what this document uses (its snapshot) and the template today, with
+    the parts that differ, so the viewer needs no request. Plus the choices a page may edit from."""
+    from dockitchen.engine import templates_lib as tl
+    out = {"has": False, "doc": None, "today": None, "changed": [], "latest_version": None,
+           "templates": [], "choices": {}}
+    try:
+        out["templates"] = [{"name": n, "label": tl.load(n)["label"], "version": tl.load(n)["version"]}
+                            for n in tl.list_templates()]
+        out["choices"] = {"reviewers": tl.reviewer_choices(), "reviewer_info": tl.reviewer_info(),
+                          "reviewer_texts": tl.reviewer_texts(),
+                          "voices": tl.voice_choices(),
+                          "image_styles": tl.image_style_choices(),
+                          "meta_personas": tl.meta_persona_choices(),
+                          "destinations": [{k: d.get(k) for k in ("name", "label", "runs", "how", "settings", "requires")}
+                                           for d in (tl.load_destination(n) for n in tl.list_destinations())]}
+        snap = tl.read_snapshot(docname)
+        if snap is None:
+            from dockitchen.engine.template_cli import propose
+            out["suggest"] = propose(docname)[0]
+            return out
+        out["has"] = True
+        out["doc"] = tl.snapshot_viewer_data(snap)
+        try:
+            out["today"] = tl.viewer_data(snap.name)
+            vs = tl.snapshot_vs_today(snap)
+            out["changed"], out["latest_version"] = vs.get("changed", []), vs.get("latest_version")
+        except tl.TemplateError as e:
+            out["today_error"] = str(e)
+    except Exception as e:  # noqa: BLE001  (a template problem must never break the canvas)
+        out["error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
+WORDS = {"dq": "DQ", "sp": "SP", "ai": "AI", "nbrx": "NBRx", "testgen": "TestGen", "cli": "CLI", "dbt": "dbt",
+         "obs": "Observability", "datadog": "Datadog", "sqlserver": "SQL Server", "vs": "vs"}
+TITLES = {"pharma-dq-foundation-before-ai": "Pharma Post Flow Canvas"}   # already published under this name; keep it
+
+
+def page_title(docname: str) -> str:
+    """A short name for the canvas page, from the post's folder name (they are written as short names)."""
+    if docname in TITLES: return TITLES[docname]
+    return " ".join(WORDS.get(w, w.capitalize()) for w in docname.split("-")) + " Canvas"
+
+
+def build_canvas(docname: str) -> Path:
+    """Write writing/<doc>/flow/index.html and data.json. Called by writer.py after every run."""
+    data = build(docname)
+    out = doc_paths(docname).root / "flow"
+    out.mkdir(exist_ok=True)
+    (out / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+    from dockitchen.library import page_html
+    (out / "index.html").write_text(page_html(HERE / "flow_canvas.html").replace(
+        "<title>Pharma Post Flow Canvas</title>", f"<title>{page_title(docname)}</title>", 1))
+    # images the drafts show: publish them beside the page under the same relative paths
+    root = doc_paths(docname).root
+    rel = lambda f: f.relative_to(REPO).as_posix()   # repo-relative: same files.json on every machine
+    files = {"data.json": rel(out / "data.json")}
+    for m in set(re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", json.dumps(data))):
+        f = (root / m).resolve()
+        if root in f.parents and f.exists() and not re.match(r"[a-z]+:", m): files[m] = rel(f)
+    (out / "files.json").write_text(json.dumps(files, indent=1))
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1:
+        sys.exit("usage: flow_canvas.py <doc>")
+    out = build_canvas(argv[0])
+    d = json.loads((out / "data.json").read_text())
+    print(f"{len(d['nodes'])} boxes, {len(d['edges'])} lines, {d['status']} -> {out}/index.html (+ data.json)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

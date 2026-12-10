@@ -1,0 +1,254 @@
+"""Document model: a Markdown document as a list of id-addressed elements.
+
+Markers are HTML comments on the line above an element:
+  <!-- t -->  <!-- h:intro -->  <!-- p:p3 -->  <!-- img:hero [placeholder] -->
+Paragraph ids drop the "p:" prefix (marker p:p3 is element id p3).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Literal, Optional
+
+MARKER_RE = re.compile(r"^<!--\s*(t|h:\S+|p:\S+|img:\S+)(\s+placeholder)?\s*-->$")
+IMG_RE = re.compile(r"^!\[(.*)\]\((.*)\)$")
+CAPTION_RE = re.compile(r"^\*Caption:\s?(.*)\*$")
+HEAD_RE = re.compile(r"^(#{1,3}) (.*)$")
+
+
+@dataclass
+class ImageRef:
+    path: str
+    alt: str = ""
+    caption: str = ""
+    placeholder: bool = False
+
+
+@dataclass
+class Element:
+    id: str  # "" means unmarked (not yet assigned)
+    kind: Literal["title", "heading", "paragraph", "image"]
+    level: Optional[int]
+    text: str
+    image: Optional[ImageRef] = None
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
+
+
+def _marker_for(e: Element) -> str:
+    if not e.id:
+        return ""
+    if e.kind == "paragraph":
+        body = "p:" + e.id
+    else:
+        body = e.id
+    if e.kind == "image" and e.image and e.image.placeholder:
+        body += " placeholder"
+    return f"<!-- {body} -->"
+
+
+def _block_for(lines: list[str], marker: Optional[re.Match]) -> Element:
+    eid = ""
+    placeholder = False
+    if marker:
+        m = marker.group(1)
+        eid = m[2:] if m.startswith("p:") else m
+        placeholder = bool(marker.group(2))
+    first = lines[0] if lines else ""
+    h = HEAD_RE.match(first) if len(lines) == 1 else None
+    if h:
+        n = len(h.group(1))
+        return Element(eid, "title" if n == 1 else "heading", n, h.group(2))
+    im = IMG_RE.match(first)
+    if im and len(lines) <= 2:
+        cap = ""
+        if len(lines) == 2:
+            c = CAPTION_RE.match(lines[1])
+            if c:
+                cap = c.group(1)
+            else:
+                im = None
+        if im:
+            return Element(eid, "image", None, "",
+                           ImageRef(im.group(2), im.group(1), cap, placeholder))
+    return Element(eid, "paragraph", None, "\n".join(lines))
+
+
+@dataclass
+class Document:
+    elements: list[Element] = field(default_factory=list)
+
+    @classmethod
+    def parse(cls, text: str) -> "Document":
+        blocks: list[list[str]] = []
+        cur: list[str] = []
+        for line in text.split("\n"):
+            if line.strip() == "":
+                if cur:
+                    blocks.append(cur)
+                    cur = []
+            else:
+                cur.append(line)
+        if cur:
+            blocks.append(cur)
+        elements: list[Element] = []
+        pending: Optional[re.Match] = None
+        i = 0
+        while i < len(blocks):
+            lines = blocks[i]
+            i += 1
+            m = MARKER_RE.match(lines[0].strip())
+            if m:
+                lines = lines[1:]
+                if not lines:  # marker alone: attaches to the next block
+                    pending = m
+                    continue
+            else:
+                m, pending = pending, None
+            pending = None
+            if len(lines) > 1 and HEAD_RE.match(lines[0]):
+                # A heading glued to the text below it (no blank line): the heading
+                # is its own element and the rest is the next (unmarked) block.
+                blocks.insert(i, lines[1:])
+                lines = lines[:1]
+            elements.append(_block_for(lines, m))
+        return cls(elements)
+
+    def render(self, markers: bool = True) -> str:
+        blocks = []
+        for e in self.elements:
+            if e.kind in ("title", "heading"):
+                body = "#" * (e.level or 1) + " " + e.text
+            elif e.kind == "image":
+                im = e.image
+                body = f"![{im.alt}]({im.path})"
+                if im.caption:
+                    body += f"\n*Caption: {im.caption}*"
+            else:
+                body = e.text
+            mk = _marker_for(e) if markers else ""
+            blocks.append(mk + "\n" + body if mk else body)
+        return "\n\n".join(blocks) + "\n" if blocks else ""
+
+    # -- lookup ---------------------------------------------------------
+    def ids(self) -> list[str]:
+        return [e.id for e in self.elements]
+
+    def _index(self, id: str) -> int:
+        for i, e in enumerate(self.elements):
+            if e.id and e.id == id:
+                return i
+        raise KeyError(id)
+
+    @staticmethod
+    def _sub(id: str):
+        m = re.fullmatch(r"(img:.+)\.(caption|alt)", id)
+        return (m.group(1), m.group(2)) if m else None
+
+    def get(self, id: str) -> Element:
+        sub = self._sub(id)
+        if sub and sub[0] in self.ids():
+            img = self.elements[self._index(sub[0])].image
+            return Element(id, "paragraph", None, getattr(img, sub[1]), None)
+        return self.elements[self._index(id)]
+
+    def replace(self, id: str, new) -> None:
+        sub = self._sub(id)
+        if sub and sub[0] in self.ids():
+            img = self.elements[self._index(sub[0])].image
+            if isinstance(new, list):
+                new = new[0]
+            setattr(img, sub[1], new.text)
+            return
+        i = self._index(id)
+        new_list = list(new) if isinstance(new, list) else [new]
+        self.elements[i:i + 1] = new_list
+
+    # -- scopes ---------------------------------------------------------
+    def scope_ids(self, scope: str, target: Optional[str]) -> list[str]:
+        if scope == "document":
+            return self.ids()
+        if scope in ("title", "heading", "paragraph", "image"):
+            self._index(target)
+            return [target]
+        if scope not in ("section", "subsection"):
+            raise ValueError(f"unknown scope: {scope}")
+        i = self._index(target)
+        head = self.elements[i]
+        want = 2 if scope == "section" else 3
+        if head.kind != "heading" or head.level != want:
+            raise ValueError(f"{target} is not a level-{want} heading")
+        j = i + 1
+        while j < len(self.elements):
+            e = self.elements[j]
+            if e.kind == "title":
+                break
+            if e.kind == "heading" and (scope == "subsection" or e.level == 2):
+                break
+            j += 1
+        return [e.id for e in self.elements[i:j]]
+
+    def insert_section(self, section_id: str, elements: list[Element], position: str) -> None:
+        """Insert `elements` (a new section; `section_id` names it and is given
+        to a leading unmarked heading) at start | end | after:<section id>."""
+        if elements and not elements[0].id and elements[0].kind == "heading":
+            elements[0].id = section_id
+        if position == "start":
+            idx = 1 if self.elements and self.elements[0].kind == "title" else 0
+        elif position == "end":
+            idx = len(self.elements)
+        elif position.startswith("after:"):
+            target = position[len("after:"):]
+            try:
+                i = self._index(target)
+            except KeyError:
+                raise ValueError(f"unknown position target: {target}")
+            h = self.elements[i]
+            if h.kind != "heading":
+                raise ValueError(f"position target is not a section: {target}")
+            scope = "section" if h.level == 2 else "subsection"
+            idx = i + len(self.scope_ids(scope, target))
+        else:
+            raise ValueError(f"unknown position: {position}")
+        self.elements[idx:idx] = elements
+
+    # -- ids ------------------------------------------------------------
+    def assign_ids(self, used: set[str]) -> dict[str, str]:
+        taken = set(used) | {e.id for e in self.elements if e.id}
+        nums = [int(m.group(1)) for x in taken if (m := re.fullmatch(r"p(\d+)", x))]
+        pn = max(nums, default=0)
+        imgn = max([int(m.group(1)) for x in taken if (m := re.fullmatch(r"img:(\d+)", x))],
+                   default=0)
+        new: dict[str, str] = {}
+        section = ""
+        for e in self.elements:
+            if e.id:
+                if e.kind == "heading" and e.level == 2:
+                    section = e.id[2:] if e.id.startswith("h:") else e.id
+                continue
+            if e.kind == "paragraph":
+                pn += 1
+                e.id = f"p{pn}"
+            elif e.kind == "title":
+                e.id = "t"
+                k = 1
+                while e.id in taken:
+                    k += 1
+                    e.id = f"t{k}"
+            elif e.kind == "heading":
+                slug = _slug(e.text)
+                base = f"h:{slug}" if e.level == 2 else f"h:{section}.{slug}" if section else f"h:{slug}"
+                e.id, k = base, 1
+                while e.id in taken:
+                    k += 1
+                    e.id = f"{base}-{k}"
+                if e.level == 2:
+                    section = e.id[2:]
+            else:
+                imgn += 1
+                e.id = f"img:{imgn}"
+            taken.add(e.id)
+            new[e.id] = e.kind
+        return new

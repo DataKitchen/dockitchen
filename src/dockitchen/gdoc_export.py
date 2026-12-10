@@ -1,0 +1,68 @@
+"""Export a Writer document's latest draft as a .docx (images embedded) for the "Google Doc" publish target.
+
+    writer/.venv/bin/python writer/gdoc_export.py <doc>      # -> writing/<doc>/out/<doc>.docx, prints its path + sha256
+
+Claude then uploads it with the Google Drive connector (create_file, contentMimeType
+application/vnd.openxmlformats-officedocument.wordprocessingml.document, base64Content as a file reference), which
+converts it to a Google Doc. Every publish is recorded in writing/<doc>/published.json (see record()).
+Needs pandoc on PATH (brew install pandoc).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+from dockitchen.engine.config import doc_paths  # noqa: E402
+
+
+def clean_markdown(md: str) -> str:
+    """Drop Writer's <!-- id --> markers and turn '*Caption: x*' lines into plain italic captions."""
+    md = re.sub(r"^<!--.*?-->\s*$\n?", "", md, flags=re.M)
+    md = re.sub(r"^\*Caption:\s*(.*)\*$", r"*\1*", md, flags=re.M)
+    return re.sub(r"\n{3,}", "\n\n", md).strip() + "\n"
+
+
+def export(doc: str) -> Path:
+    if not shutil.which("pandoc"):
+        raise SystemExit("pandoc not found: brew install pandoc")
+    root = doc_paths(doc).root
+    cur = root / "current.md"
+    if not cur.exists():
+        raise SystemExit(f"{cur} not found: run a Writer step first")
+    out = root / "out" / f"{doc}.docx"
+    out.parent.mkdir(exist_ok=True)
+    src = out.with_suffix(".md")
+    src.write_text(clean_markdown(cur.read_text()))
+    subprocess.run(["pandoc", str(src), "-f", "markdown", "-t", "docx", "-o", str(out), f"--resource-path={root}"],
+                   check=True, cwd=root)
+    return out
+
+
+def record(doc: str, target: str, **fields) -> dict:
+    """Remember where this document was published (one entry per target; a republish replaces it)."""
+    f = doc_paths(doc).root / "published.json"
+    data = json.loads(f.read_text()) if f.exists() else {}
+    data[target] = {**fields, "at": dt.datetime.now().astimezone().isoformat(timespec="minutes")}
+    f.write_text(json.dumps(data, indent=1) + "\n")
+    return data
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1:
+        raise SystemExit(__doc__)
+    p = export(argv[0])
+    print(p)
+    print("sha256:" + hashlib.sha256(p.read_bytes()).hexdigest())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

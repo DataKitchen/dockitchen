@@ -1,0 +1,210 @@
+"""Prompt building, output parsing and output validation for model-calling steps."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from dockitchen.engine.document import Document, Element
+from dockitchen.engine.steps import Step
+from dockitchen.engine.store import sha
+
+TEMPLATE_DIR = Path(__file__).parent / "templates"
+TEMPLATE_ACTIONS = ("draft", "revise", "rewrite", "review", "apply-review")
+_PLACEHOLDER_RE = re.compile(r"\{\{([A-Z_]+)\}\}")
+_SUB_RE = re.compile(r"img:.+\.(caption|alt)")
+
+
+class OutputError(Exception):
+    """The model output is unusable; the message says what is missing."""
+
+
+@dataclass
+class Prompt:
+    system: str
+    user: str
+    template_hash: str
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    # One pass, so placeholder-like text inside inserted values is never re-expanded.
+    return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), ""), template)
+
+
+def _block(label: str, body: str) -> str:
+    return f"{label}\n\n{body.rstrip()}\n\n" if body.strip() else ""
+
+
+def _instruction(body: str) -> str:
+    return body.strip() + "\n" if body.strip() else ""
+
+
+def _target_text(step: Step, parent: Document) -> str:
+    if step.target and _SUB_RE.fullmatch(step.target):  # img:x.caption / img:x.alt
+        return parent.get(step.target).text + "\n"
+    ids = parent.scope_ids(step.scope, step.target)
+    return Document(elements=[parent.get(i) for i in ids]).render(markers=True)
+
+
+def _draft_shape(step: Step) -> str:
+    if step.scope == "document":
+        return ("Write the whole document. Start with one title line (# Title), then "
+                "titled sections, each opening with a ## heading.")
+    if step.scope == "section":
+        where = f" It goes at position {step.position}." if step.position else ""
+        return (f"Write only one new section, with id {step.target}.{where} Start with its "
+                "## heading. Do not repeat the title or other sections.")
+    return f"Write only the text for the {step.scope} with id {step.target}."
+
+
+def build_prompt(step: Step, parent: Document, persona_text: str,
+                 previous_output: Optional[Document], seed_text: str,
+                 review_texts: Optional[dict[str, str]], shape: Optional[str] = None,
+                 examples: Optional[str] = None) -> Prompt:
+    if step.action not in TEMPLATE_ACTIONS:
+        raise ValueError(f"action {step.action!r} has no prompt template")
+    template = (TEMPLATE_DIR / f"{step.action}.md").read_text()
+    values = {
+        "TARGET": step.target or ("the whole document, including the title"
+                                  if step.scope == "document" else ""),
+        "INSTRUCTION": _instruction(step.body),
+        "DOCUMENT": parent.render(markers=True),
+    }
+    if step.action == "draft":
+        # A document made from a template (and created after adoption) gets the template's required shape.
+        values["SHAPE"] = shape if (shape and step.scope == "document") else _draft_shape(step)
+        values["SEED"] = _block("Seed material:", seed_text)
+        values["DOCUMENT"] = _block("The document so far, with id markers:",
+                                    parent.render(markers=True))
+        values["PREVIOUS"] = _block(
+            "The previous draft of this text, with id markers:",
+            previous_output.render(markers=True) if previous_output else "")
+        values["INSTRUCTION"] = _block("Instructions from the author:", step.body)
+    else:
+        values["TARGET_TEXT"] = _target_text(step, parent)
+        if step.action == "apply-review":
+            values["REVIEWS"] = "\n\n".join(
+                f"Review by {name}:\n{text.strip()}" for name, text in (review_texts or {}).items())
+        if step.action in ("rewrite", "review"):
+            values["INSTRUCTION"] = _block("Instructions from the author:", step.body)
+    user = _fill(template, values)
+    if step.action == "review" and step.extra.get("free_form"):
+        # A template step that writes text for something else (image summaries), not review points: its persona
+        # gives the format. Only steps whose file says free_form get this, so every other review hashes as before.
+        cut = user.find("Give at most 7 numbered points.")
+        if cut >= 0:
+            user = user[:cut] + ("Answer in the format your instructions give. Put the whole answer between <text> "
+                                 "and </text>. Put anything else after </text>.\n")
+    if examples:     # a template's examples (Stage 2), appended so the prompt templates and their hashes stay as they are
+        user = user.rstrip("\n") + "\n\n" + examples
+    return Prompt(system=persona_text, user=user, template_hash=sha(template))
+
+
+def build_score_prompt(rubric_text: str, scorer_text: str, shown: Document) -> Prompt:
+    template = (TEMPLATE_DIR / "score.md").read_text()
+    values = {"RUBRIC": rubric_text, "DOCUMENT": shown.render(markers=False)}
+    return Prompt(system=scorer_text, user=_fill(template, values), template_hash=sha(template))
+
+
+def build_judge_prompt(rubric_text: str, judge_text: str, a: Document, b: Document) -> Prompt:
+    template = (TEMPLATE_DIR / "judge.md").read_text()
+    values = {"RUBRIC": rubric_text, "A": a.render(markers=False), "B": b.render(markers=False)}
+    return Prompt(system=judge_text, user=_fill(template, values), template_hash=sha(template))
+
+
+def parse_output(step: Step, raw: str) -> tuple[str, str]:
+    start = raw.find("<text>")
+    if start < 0:
+        raise OutputError("model output has no <text> tag")
+    end = raw.find("</text>", start + len("<text>"))
+    if end < 0:
+        raise OutputError("model output has no closing </text> tag")
+    text = raw[start + len("<text>"):end].strip()
+    before = raw[:start].strip()
+    after = raw[end + len("</text>"):].strip()
+    return text, "\n\n".join(p for p in (before, after) if p)
+
+
+def _single_line(text: str, what: str) -> str:
+    doc = Document.parse(text)
+    lines = [ln for ln in text.split("\n") if ln.strip()]
+    if len(doc.elements) != 1 or len(lines) > 2 or (len(lines) == 2 and not lines[0].lstrip().startswith("<!--")):
+        raise OutputError(f"a {what} must be a single line")
+    e = doc.elements[0]
+    if e.kind in ("title", "heading"):
+        return e.text
+    if e.kind != "paragraph" or "\n" in e.text:
+        raise OutputError(f"a {what} must be a single line")
+    return e.text.strip()
+
+
+def _paragraphs(text: str, target: Optional[str]) -> list[Element]:
+    first = next((ln for ln in text.split("\n") if ln.strip()), "")
+    if first.lstrip().startswith("#"):
+        raise OutputError("paragraph text must not start with '#' (it would parse as a heading)")
+    els = Document.parse(text).elements
+    if not els or any(e.kind != "paragraph" for e in els):
+        raise OutputError("expected one or more paragraphs, got a heading or image")
+    for e in els:
+        e.id = ""
+    if target:
+        els[0].id = target
+    return els
+
+
+def validate_output(step: Step, text: str, parent: Document):
+    """Check the model's text for the step's scope.
+
+    Returns a Document (draft, document scope) or a list of Elements. Review
+    steps are not validated: the text comes back unchanged.
+    """
+    if step.action == "review":
+        return text
+    scope, target = step.scope, step.target
+    if not text.strip():
+        raise OutputError("the <text> block is empty")
+    if scope == "document":
+        doc = Document.parse(text)
+        if not any(e.kind == "title" for e in doc.elements):
+            raise OutputError("the document has no title line (# Title)")
+        if step.action in ("revise", "rewrite", "apply-review"):
+            allowed = set(parent.ids())
+            for e in doc.elements:
+                if e.id and e.id not in allowed:
+                    mk = "p:" + e.id if e.kind == "paragraph" else e.id
+                    raise OutputError(f"output has marker {mk}, which is not in the document")
+        return doc
+    if step.action == "draft" and scope == "section":
+        els = Document.parse(text).elements
+        if not els or els[0].kind != "heading" or els[0].level != 2:
+            raise OutputError("the section draft must start with a ## heading")
+        if target:
+            els[0].id = target
+        return els
+    if target and _SUB_RE.fullmatch(target):
+        return [Element(target, "paragraph", None, _single_line(text, "caption or alt text"))]
+    if scope == "title":
+        return [Element(target or "t", "title", 1, _single_line(text, "title"))]
+    if scope == "heading":
+        level = 2
+        if target and target in parent.ids():
+            level = parent.get(target).level or 2
+        return [Element(target or "", "heading", level, _single_line(text, "heading"))]
+    if scope == "paragraph":
+        return _paragraphs(text, target)
+    if scope in ("section", "subsection"):
+        want = 2 if scope == "section" else 3
+        els = Document.parse(text).elements
+        if not els or els[0].kind != "heading" or els[0].level != want:
+            raise OutputError(f"the {scope} must start with a level-{want} heading")
+        if step.action in ("revise", "rewrite", "apply-review"):
+            allowed = set(parent.scope_ids(scope, target))
+            for e in els:
+                if e.id and e.id not in allowed:
+                    mk = "p:" + e.id if e.kind == "paragraph" else e.id
+                    raise OutputError(f"output has marker {mk}, which is not in the target {scope}")
+        if target:
+            els[0].id = target
+        return els
+    raise OutputError(f"no text output is accepted for scope {scope!r}")

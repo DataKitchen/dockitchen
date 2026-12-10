@@ -1,0 +1,159 @@
+"""Task 2: Writer's code lives under dockitchen.* and imports cleanly."""
+import hashlib
+import importlib
+import pkgutil
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import dockitchen
+from dockitchen.cli import TAGLINE
+
+PKG = Path(dockitchen.__file__).resolve().parent
+SRC = PKG.parent
+
+# sha256 of the assets as copied from sales-and-marketing@f3d05cc (writer/<name>).
+ASSET_SHA256 = {
+    "flow_canvas.html": "c8ce73f7faa6cc03347291f59858c33cbe9e64055fdb7c90f03eb80d968795fe",
+    "instructions.html": "a516ef0fc890b7da6c7801c4f5b596d1a3fd5f9cbe6f91c2336bf1197c808fa3",
+    "library.html": "ec281fa3b0a6bc2cf32100d3ff9de21417411cba2e8b48316db2e2935bfbcc27",
+    "template_viewer.html": "d6db86518b55dc1d41184ae8a03d7b605f4c4ee7b705679d108e2ca8542e6f12",
+    "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
+    "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
+    "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",
+    "engine/templates/review.md": "6cadb0af9c662371496dbf729d48c60088ae64b2f4c6c9fb4215d2597352ea71",
+    "engine/templates/revise.md": "b2824071795d09b898a4f907508844015d6db973992ebc0ae327911f87ca5d9e",
+    "engine/templates/rewrite.md": "664e090f1db032ea626629147e96e1e0c2527cf8fd56b20a9272bd6ba2b15444",
+    "engine/templates/score.md": "86de4ccd2eec618228450e0f728ea6aff9896eed36f9893e041065d85cd25dab",
+}
+
+BARE = re.compile(
+    r"^\s*(from|import)\s+(engine|backends|publishers|doc_kind|meta_review|flow_canvas|library|publish_queue|gdoc_export)\b")
+
+ENGINE_COMMANDS = "new add run replay status template canvases".split()
+FORWARDING = "canvas library publish-queue meta-review gdoc-export".split()
+
+
+def _sources():
+    return sorted(PKG.rglob("*.py"))
+
+
+def test_every_module_imports():
+    names = [m.name for m in pkgutil.walk_packages(dockitchen.__path__, "dockitchen.")]
+    for name in names:
+        if name == "dockitchen.__main__":
+            continue   # running it is test_package.test_python_m; importing it would call sys.exit
+        importlib.import_module(name)
+    for name in ("dockitchen.engine.cli", "dockitchen.backends.claude_cli", "dockitchen.publishers.blog_draft",
+                 "dockitchen.flow_canvas", "dockitchen.library", "dockitchen.publish_queue", "dockitchen.meta_review",
+                 "dockitchen.gdoc_export", "dockitchen.doc_kind", "dockitchen.hooks.library_hook"):
+        importlib.import_module(name)
+
+
+def test_no_bare_imports():
+    hits = []
+    for f in _sources():
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            if BARE.match(line):
+                hits.append((f.relative_to(PKG).as_posix(), n))
+    assert hits == [("engine/plugin_host.py", 19), ("engine/plugin_host.py", 20)]
+
+
+def test_no_sys_path_hacks():
+    hits = sorted({f.relative_to(PKG).as_posix() for f in _sources() if "sys.path.insert" in f.read_text()})
+    assert hits == ["engine/plugin_host.py"]
+
+
+def test_plugin_host_byte_identical():
+    """plugin_deps_hash hashes engine/plugin_host.py into every image step's recorded inputs, so any change to this
+    file marks every image step stale. It must stay byte-identical to sales-and-marketing's copy."""
+    digest = hashlib.sha256((PKG / "engine" / "plugin_host.py").read_bytes()).hexdigest()
+    assert digest == "39c1c86582d9faad4480fe283137e470f610cf59d223d1982b6c2b6609e1acc5"
+
+
+def test_assets_identical_to_source():
+    assert sorted(p.name for p in (PKG / "engine" / "templates").glob("*.md")) == sorted(
+        k.split("/")[-1] for k in ASSET_SHA256 if k.startswith("engine/templates/"))
+    for rel, want in ASSET_SHA256.items():
+        assert hashlib.sha256((PKG / rel).read_bytes()).hexdigest() == want, rel
+
+
+def test_step_api_alias():
+    code = (
+        "import sys\n"
+        "assert 'engine' not in sys.modules\n"
+        "import dockitchen.engine.document\n"
+        "from dockitchen.engine.pyexec import install_step_api_alias\n"
+        "install_step_api_alias()\n"
+        "import engine.document\n"
+        "assert engine.document.Document is dockitchen.engine.document.Document\n"
+        "assert engine.document.Element is dockitchen.engine.document.Element\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd="/")
+    assert r.returncode == 0, r.stderr
+
+
+def test_load_py_step_installs_alias(tmp_path):
+    step = tmp_path / "step.py"
+    step.write_text("from engine.document import Document\n\n\ndef run(doc, target, note, ctx):\n"
+                    "    return Document\n")
+    code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from dockitchen.engine.pyexec import load_py_step\n"
+        "import dockitchen.engine.document as d\n"
+        f"fn = load_py_step(Path({str(step)!r}))\n"
+        "assert fn(None, None, '', None) is d.Document\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd="/")
+    assert r.returncode == 0, r.stderr
+
+
+def test_plugin_host_runs_without_dockitchen(tmp_path):
+    """The plugin host runs in another venv (no dockitchen installed): it imports `engine` from src/dockitchen."""
+    import json
+    step = tmp_path / "step.py"
+    step.write_text("from engine.document import Document\n\n\ndef run(doc, target, note, ctx):\n"
+                    "    assert isinstance(doc, Document)\n    ctx.log('ok')\n    return doc\n")
+    job = tmp_path / "job.json"
+    res = tmp_path / "res.json"
+    job.write_text(json.dumps({"plugin": str(step), "doc_text": "# Title\n\nHello.\n", "run_dir": str(tmp_path)}))
+    r = subprocess.run([sys.executable, "-S", "-I", str(PKG / "engine" / "plugin_host.py"), str(job), str(res)],
+                       capture_output=True, text=True, cwd="/")
+    out = json.loads(res.read_text())
+    assert r.returncode == 0 and "error" not in out, (r.stderr, out)
+    assert out["logs"] == ["ok"]
+
+
+def test_cli_help_lists_commands():
+    out = subprocess.run([sys.executable, "-m", "dockitchen", "--help"], capture_output=True, text=True,
+                         check=True).stdout
+    lines = [ln for ln in out.splitlines() if ln.strip() and not ln.startswith("usage:") and not ln.startswith(" ")]
+    assert lines[0] == TAGLINE
+    for name in ENGINE_COMMANDS + FORWARDING:
+        assert re.search(rf"^\s+{re.escape(name)}\b", out, re.M), name
+
+
+def test_forwarding_calls_module_main(monkeypatch):
+    from dockitchen import cli
+    seen = {}
+    for sub, mod in (("canvas", "flow_canvas"), ("library", "library"), ("publish-queue", "publish_queue"),
+                     ("meta-review", "meta_review"), ("gdoc-export", "gdoc_export")):
+        m = importlib.import_module(f"dockitchen.{mod}")
+
+        def fake(argv=None, _s=sub):
+            seen[_s] = argv
+            return 0
+        monkeypatch.setattr(m, "main", fake)
+        assert cli.main([sub, "a", "--b"]) == 0
+        assert seen[sub] == ["a", "--b"]
+
+
+def test_engine_commands_delegate(monkeypatch):
+    from dockitchen import cli
+    from dockitchen.engine import cli as engine_cli
+    got = []
+    monkeypatch.setattr(engine_cli, "main", lambda argv=None: got.append(argv) or 7)
+    assert cli.main(["status", "x"]) == 7
+    assert got == [["status", "x"]]

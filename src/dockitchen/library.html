@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Writer Library</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #eef1ef; --surface: #ffffff; --fg: #17211c; --muted: #5b6962; --line: #d3dcd6; --line-strong: #9fb0a6;
+  --brand: #137742; --brand-deep: #0d4f2c; --brand-ink: #0f2a1b; --sage: #A9D08D; --accent-soft: #e4f2e9; --chris: #a2600a;
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 6px 18px rgba(0,0,0,.06);
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0e1411; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #2b3832; --line-strong: #3d4d45;
+  --accent-soft: #173023; --chris: #e8b45a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0e1411; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #2b3832; --line-strong: #3d4d45;
+  --accent-soft: #173023; --chris: #e8b45a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--body); }
+.bar { background: linear-gradient(90deg, var(--brand-deep), var(--brand)); color: #fff; border-bottom: 3px solid var(--sage); }
+.bar .in { max-width: 1240px; margin: 0 auto; padding: 22px 16px 20px; display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: end; }
+.eyebrow { font: 600 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--sage); }
+h1 { margin: 6px 0 4px; font: 700 30px/1.1 var(--display); }
+.lede { margin: 0; color: #d7ebcb; max-width: 62ch; }
+.bar .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+/* the three header buttons are one set: same height, padding, type and shape (Chris, 2026-12-04) */
+.bar .actions > .themebtn, .bar .actions .howto > summary, .bar .actions > .btn { box-sizing: border-box; height: 36px;
+  padding: 0 16px; font: 600 13px/1 var(--body); display: inline-flex; align-items: center; border-radius: 999px; }
+@media (max-width: 560px) { .bar .actions > .themebtn, .bar .actions .howto > summary, .bar .actions > .btn { height: 34px; padding: 0 12px; } }
+.btn { font: 600 14px/1 var(--body); border-radius: 999px; padding: 11px 18px; border: 1px solid transparent; cursor: pointer; }
+.btn.primary { background: var(--sage); color: var(--brand-ink); }
+.btn.primary:hover { background: #bfe0a6; }
+.btn.ghost { background: transparent; color: var(--fg); border-color: var(--line-strong); }
+.btn:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
+main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 60px; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+.chipbtn { font: 600 13px/1 var(--body); border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); border-radius: 999px; padding: 8px 13px; cursor: pointer; }
+.chipbtn[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.search { flex: 1 1 220px; max-width: 340px; margin-left: auto; font: 14px var(--body); padding: 9px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); }
+.tsep { width: 1px; height: 22px; background: var(--line-strong); margin: 0 4px; }
+.count { color: var(--muted); font-size: 13px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); display: grid; grid-template-rows: auto 1fr; color: inherit; text-decoration: none; transition: transform .15s, box-shadow .15s; }
+a.card:hover { transform: translateY(-2px); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 35%, transparent), var(--shadow); }
+a.card:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.thumb { aspect-ratio: 1200 / 627; background: var(--accent-soft); display: block; width: 100%; object-fit: cover; border-bottom: 1px solid var(--line); }
+.tile { aspect-ratio: 1200 / 627; background: linear-gradient(135deg, var(--brand-deep), var(--brand)); color: #fff; display: grid; align-content: end; padding: 14px; border-bottom: 1px solid var(--line); position: relative; overflow: hidden; }
+.tile::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px); background-size: 22px 22px; }
+.tile span { position: relative; font: 600 16px/1.2 var(--display); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tile em { position: relative; font: 600 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--sage); font-style: normal; margin-bottom: 8px; }
+.body { padding: 12px 14px 14px; display: grid; gap: 8px; align-content: start; }
+.body h2 { margin: 0; font: 600 16px/1.3 var(--display); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font: 500 12px/1 var(--mono); color: var(--muted); }
+.k { font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--brand); }
+:root[data-theme="dark"] .k { color: var(--sage); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .k { color: var(--sage); } }
+.k.pharma { background: color-mix(in srgb, var(--chris) 16%, transparent); color: var(--chris); }
+.pubd { color: var(--brand); font-weight: 600; }
+:root[data-theme="dark"] .pubd { color: var(--sage); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pubd { color: var(--sage); } }
+.notpub { color: var(--muted); }
+.pend { color: var(--chris); }
+/* Versions (named heads) and the last loop's before → after (loops and branches, 2026-12-09) */
+.vers .vk { font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 999px; border: 1px solid var(--brand); color: var(--brand); background: var(--surface); }
+.vers .lp { color: var(--fg); font-weight: 600; }
+:root[data-theme="dark"] .vers .vk { color: var(--sage); border-color: var(--sage); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vers .vk { color: var(--sage); border-color: var(--sage); } }
+.themebtn { font: 600 13px/1 var(--body); padding: 9px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.4); background: rgba(255,255,255,.12); color: #fff; cursor: pointer; }
+.themebtn:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
+.open { margin-left: auto; color: var(--brand); font: 600 13px var(--body); }
+:root[data-theme="dark"] .open { color: var(--sage); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .open { color: var(--sage); } }
+.nocanvas { margin-left: auto; font: 500 12px var(--body); color: var(--muted); }
+.card.req { border-style: dashed; border-width: 2px; border-color: var(--chris); }
+.card.req .tile { background: repeating-linear-gradient(45deg, var(--brand-deep) 0 14px, var(--brand) 14px 28px); }
+.note { font-size: 13px; color: var(--muted); }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--brand); display: inline-block; animation: sp 1s linear infinite; vertical-align: -1px; margin-right: 6px; }
+@keyframes sp { to { transform: rotate(360deg); } }
+.empty { padding: 40px; text-align: center; color: var(--muted); }
+.howto .libline { display: none; }   /* the Library's own link, in the shared Instructions */
+.foot { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+dialog { border: none; border-radius: 16px; padding: 0; width: min(620px, calc(100vw - 32px)); background: var(--surface); color: var(--fg); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+dialog::backdrop { background: rgba(10,20,15,.55); }
+.dlg-h { background: linear-gradient(90deg, var(--brand-deep), var(--brand)); color: #fff; padding: 18px 22px; }
+.dlg-h h2 { margin: 4px 0 0; font: 700 22px/1.2 var(--display); }
+form { padding: 18px 22px 30px; display: grid; gap: 14px; }
+label { display: grid; gap: 6px; font: 600 13px var(--body); }
+label small { font-weight: 400; color: var(--muted); }
+input[type=text], textarea, select { font: 15px/1.45 var(--body); padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); width: 100%; }
+textarea { min-height: 150px; resize: vertical; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 560px) { .row2 { grid-template-columns: 1fr; } h1 { font-size: 25px; } }
+.fact { font-size: 13px; color: var(--muted); background: var(--bg); border-radius: 10px; padding: 10px 12px; }
+.formbtns { display: flex; gap: 8px; justify-content: flex-end; }
+.err { color: #c0392b; font-size: 13px; }
+/* Delete for never-published documents: a quiet row attached under the card */
+.cardwrap { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+.cardwrap > .card { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.delrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; padding: 7px 14px; background: var(--surface); border: 1px solid var(--line); border-top: 0;
+  border-radius: 0 0 14px 14px; font-size: 13px; color: var(--muted); }
+.delrow .note { font-size: 12.5px; }
+.dellink { border: 0; background: none; color: var(--muted); font: 600 13px var(--body); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; padding: 6px 2px; min-height: 32px; }
+.dellink:hover { color: #c0392b; }
+.dellink:focus-visible, .delbtns .btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.delrow.ask { display: grid; border-color: #c0392b; border-width: 0 1.5px 1.5px; background: color-mix(in srgb, #c0392b 7%, var(--surface)); }
+.delq { margin: 0; color: var(--fg); font-size: 13.5px; line-height: 1.45; }
+.delbtns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.delbtns .btn { padding: 9px 14px; font-size: 13px; }
+.btn.danger { background: #c0392b; color: #fff; border-color: #c0392b; }
+.btn.danger:hover { background: #a93226; }
+.btn.danger:disabled { opacity: .6; cursor: default; }
+.delrow.bad { border-color: #c0392b; }
+.delerr { color: #c0392b; font-weight: 600; }
+:root[data-theme="dark"] .delerr, :root[data-theme="dark"] .dellink:hover { color: #ff8f80; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .delerr, :root:not([data-theme="light"]) .dellink:hover { color: #ff8f80; } }
+.cardwrap.busy { opacity: .7; }
+.cardwrap.gone > .card { opacity: .35; filter: grayscale(1); transition: opacity .4s; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .cardwrap.gone > .card { transition: none; } }
+.tplpick { display: grid; gap: 6px; font: 600 13px var(--body); align-content: start; }
+.tplpick small { font-weight: 400; color: var(--muted); }
+.tplrow { display: flex; gap: 8px; align-items: center; min-height: 40px; }
+.tplrow select { flex: 1; min-width: 0; }
+.tplcards { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 6px; }
+.tplcards legend { font: 600 13px var(--body); padding: 0; margin-bottom: 6px; }
+.tplgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 8px; }
+.tplcard { display: grid; grid-template-columns: 18px 1fr; gap: 4px 10px; align-items: start; border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 12px; background: var(--surface); cursor: pointer; font: 400 13px/1.4 var(--body); }
+.tplcard:has(input:checked) { border: 2px solid var(--brand); padding: 9px 11px; background: var(--accent-soft); }
+.tplcard:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tplcard input { margin: 3px 0 0; accent-color: var(--brand); width: 16px; height: 16px; }
+.tplcard .tc { display: grid; gap: 3px; min-width: 0; }
+.tplcard b { font: 600 15px var(--display); }
+.tplcard .tcd { color: var(--fg); }
+.tplcard .tcm { color: var(--muted); font-size: 12.5px; }
+.tplcard .viewlink { justify-self: start; padding: 2px 0; font-size: 12.5px; }
+.row2 { align-items: start; }
+.viewlink { font: 600 13px var(--body); color: var(--brand); background: none; border: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; padding: 6px 2px; }
+:root[data-theme="dark"] .viewlink { color: var(--sage); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .viewlink { color: var(--sage); } }
+.viewlink:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
+.finputs { display: grid; gap: 14px; }
+.finputs .req { color: var(--chris); font-weight: 700; }
+.finputs textarea.short { min-height: 70px; }
+@media (prefers-reduced-motion: reduce) { .card, .spin { transition: none; animation: none; } }
+</style>
+</head>
+<body>
+<header class="bar"><div class="in">
+  <div>
+    <div class="eyebrow">DataKitchen · Writer</div>
+    <h1>Writer Library</h1>
+    <p class="lede">Every post and answer built with Writer, newest first. Open one to see its flow canvas: the brief, every prompt, draft and review. Start a new one here.</p>
+  </div>
+  <div class="actions"><button class="themebtn" id="theme" type="button">Theme: auto</button><!--INSTRUCTIONS--><button class="btn primary" id="newbtn" type="button">+ New document</button></div>
+</div></header>
+<main>
+  <div class="tools" role="toolbar" aria-label="Filter">
+    <button class="chipbtn" data-k="" aria-pressed="true" type="button">All</button>
+    <span id="kchips" style="display:contents"></span>
+    <span class="tsep" aria-hidden="true"></span>
+    <button class="chipbtn" id="unpub" aria-pressed="false" type="button" title="Only documents not yet published anywhere">Unpublished</button>
+    <span class="count" id="count" aria-live="polite"></span>
+    <input class="search" id="q" type="search" placeholder="Search titles" aria-label="Search titles">
+  </div>
+  <div class="grid" id="grid"></div>
+  <p class="foot" id="foot"></p>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgt">
+  <div class="dlg-h"><div class="eyebrow">New Writer document</div><h2 id="dlgt">What should we write?</h2></div>
+  <form id="form" method="dialog" novalidate>
+    <fieldset class="tplcards" id="f-tpl"><legend>Template</legend><div class="tplgrid" id="f-tplgrid" role="radiogroup" aria-label="Template"></div></fieldset>
+    <div class="tplpick"><label for="f-step">First step</label>
+      <div class="tplrow"><select id="f-step"><option value="draft">Write a first draft</option><option value="brief">Just set up the brief</option></select></div></div>
+    <div id="f-inputs" class="finputs"></div>
+    <p class="fact" id="fact">Claude creates the document, writes the brief from your notes, runs the first draft, has every reviewer review it, and applies the meta-reviewer's picks (6 model calls; 7 for a pharma post, which also gets the pharma reviewer). Then it publishes the flow canvas. It shows up at the top of this page with a link when it is ready.</p>
+    <p class="err" id="ferr" hidden></p>
+    <div class="formbtns"><button class="btn ghost" type="button" id="cancel">Cancel</button><button class="btn primary" type="submit" id="send">Send to Claude</button></div>
+  </form>
+</dialog>
+
+<!--TEMPLATE_VIEWER-->
+<script>
+(function () {
+  const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; };
+  const safe = (u) => (typeof u === 'string' && u.startsWith('https://')) ? u : null;
+  let DOCS = [], DELETED = [], REQS = [], TEMPLATES = [], CHOICES = {}, filt = '', unpub = false, q = '', DB = null, CM = null, ME = '';
+  const labelOf = (name) => { const t = TEMPLATES.find((x) => x.name === name); return t ? (t.label || t.name) : ''; };
+  const fmt = (iso) => { try { return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return iso; } };
+
+  function card(r) {
+    const url = safe(r.canvas), c = el(url ? 'a' : 'div', 'card');
+    if (url) { c.href = url; c.target = '_blank'; c.rel = 'noopener'; c.setAttribute('aria-label', r.title + ', open flow canvas'); }
+    if (r.thumb) { const im = el('img', 'thumb'); im.src = r.thumb; im.alt = ''; im.loading = 'lazy'; c.append(im); }
+    else { const t = el('div', 'tile'); t.append(el('em', null, r.kind), el('span', null, r.title)); c.append(t); }
+    const b = el('div', 'body'); b.append(el('h2', null, r.title));
+    const m = el('div', 'meta');
+    m.append(el('span', 'k' + (/^Pharma/.test(r.kind) ? ' pharma' : ''), r.kind), el('span', null, 'Updated ' + fmt(r.updated)));
+    const st = el('div', 'meta');
+    if (r.published && r.published.at) st.append(el('span', 'pubd', 'Published: ' + r.published.label + ', ' + fmt(r.published.at)));
+    if (r.status && !/^up to date$/i.test(r.status)) st.append(el('span', 'pend', r.status));
+    if (st.childNodes.length) b.append(st);
+    if ((r.heads && r.heads.length) || r.loop) {    // named versions and the last loop
+      const vs = el('div', 'meta vers');
+      if (r.heads && r.heads.length) { vs.append(el('span', null, 'Versions:')); r.heads.forEach((h) => vs.append(el('span', 'vk', h))); }
+      if (r.loop) vs.append(el('span', 'lp', 'Loop: ' + r.loop));
+      b.append(vs);
+    }
+    const m2 = el('div', 'meta'); m2.append(el('span', null, r.words.toLocaleString() + ' words · ' + r.steps + ' steps'));
+    m2.append(url ? el('span', 'open', 'Open canvas ↗') : el('span', 'nocanvas', 'No canvas yet'));
+    b.append(m, m2); c.append(b); return c;
+  }
+  // ---- Delete a document that was never published (Chris, 2026-12-04): an inline confirm, then deletereq/<id> + the Slack wake-up ----
+  let DELS = [], FOCUS = '';
+  const CONFIRM = new Set(), HIDDEN = new Set();
+  const delSel = (doc, what) => `.delrow[data-doc="${CSS.escape(doc)}"] [data-a="${what}"]`;
+  function withDelete(d, c) {
+    const w = el('div', 'cardwrap'), row = el('div', 'delrow'); row.dataset.doc = d.doc;
+    const rec = DELS.find((x) => x.doc === d.doc && !HIDDEN.has(x.id));
+    w.append(c, row);
+    if (rec && (rec.status === 'requested' || rec.status === 'running')) {
+      w.classList.add('busy'); row.setAttribute('role', 'status'); row.append(el('span', 'spin'), el('span', null, 'Deleting…'));
+    } else if (rec && rec.status === 'done') {
+      w.classList.add('gone'); row.setAttribute('role', 'status'); row.append(el('b', null, 'Deleted.'), el('span', 'note', ' The list drops it at the next rebuild.'));
+    } else if (rec && (rec.status === 'failed' || rec.status === 'error')) {
+      row.setAttribute('role', 'alert'); row.classList.add('bad');
+      row.append(el('span', 'delerr', 'Not deleted: ' + (rec.result || 'ask in chat.')));
+      const x = el('button', 'dellink', 'Dismiss'); x.type = 'button'; x.dataset.a = 'dismiss'; x.onclick = () => { HIDDEN.add(rec.id); FOCUS = delSel(d.doc, 'delete'); render(); }; row.append(x);
+    } else if (CONFIRM.has(d.doc)) {
+      row.classList.add('ask'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Delete ' + d.title);
+      row.append(el('p', 'delq', `Delete ${d.title}? This removes the document, all its drafts and its canvas. It was never published to a website. Undo is possible from git by asking Claude.`));
+      const btns = el('div', 'delbtns'), yes = el('button', 'btn danger', 'Delete document'), no = el('button', 'btn ghost', 'Cancel');
+      yes.type = no.type = 'button'; yes.dataset.a = 'confirm'; no.dataset.a = 'cancel';
+      no.onclick = () => { CONFIRM.delete(d.doc); FOCUS = delSel(d.doc, 'delete'); render(); };
+      yes.onclick = async () => {
+        if (!DB) { row.querySelector('.delq').textContent = 'This view cannot delete (open it on claude.ai with edit access).'; return; }
+        yes.disabled = no.disabled = true; yes.textContent = 'Sending…';
+        const id = 'd' + Date.now().toString(36), rec2 = { doc: d.doc, title: d.title, by: ME || '', at: new Date().toISOString(), status: 'requested' };
+        try {
+          await DB.collection('deletereq').doc(id).set(rec2);
+          CONFIRM.delete(d.doc); DELS = [Object.assign({ id }, rec2)].concat(DELS.filter((x) => x.id !== id)); render();
+          if (window.WriterTV) window.WriterTV.wakeServer('delete', 'library', `deletereq/${id}`);
+        } catch (err) { yes.disabled = no.disabled = false; yes.textContent = 'Delete document'; row.querySelector('.delq').textContent = 'Could not send the delete' + (err && err.code ? ' (' + err.code + ')' : '') + '. Ask in chat instead.'; }
+      };
+      btns.append(no, yes); row.append(btns);
+      row.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); no.click(); } });
+    } else {
+      row.append(el('span', 'note', d.published ? 'Only in a Google Doc' : 'Never published'));
+      const b = el('button', 'dellink', 'Delete'); b.type = 'button'; b.dataset.a = 'delete'; b.setAttribute('aria-label', 'Delete ' + d.title);
+      b.onclick = () => { CONFIRM.add(d.doc); FOCUS = delSel(d.doc, 'cancel'); render(); }; row.append(b);
+    }
+    return w;
+  }
+  function reqCard(r) {
+    const done = r.status === 'done' && safe(r.canvas), c = el(done ? 'a' : 'div', 'card req');
+    if (done) { c.href = safe(r.canvas); c.target = '_blank'; c.rel = 'noopener'; }
+    const t = el('div', 'tile'); t.append(el('em', null, (labelOf(r.template) || r.kind || r.template || 'Blog') + ' · new'), el('span', null, r.title || 'New document')); c.append(t);
+    const b = el('div', 'body'), n = el('p', 'note');
+    if (r.status === 'failed') n.textContent = 'Could not start: ' + (r.note || 'ask in chat.');
+    else if (done) n.textContent = 'Ready. ' + (r.note || '') ;
+    else if (r.status === 'queued') n.textContent = r.note || 'Saved. Claude picks it up at the next Writer session.';
+    else { n.append(el('span', 'spin')); n.append(document.createTextNode(r.note || 'Sent to Claude. Waiting for it to pick this up…')); }
+    b.append(el('h2', null, r.title || 'New document'), n);
+    if (done) { const m = el('div', 'meta'); m.append(el('span', 'open', 'Open canvas ↗')); b.append(m); }
+    c.append(b); return c;
+  }
+  function render() {
+    const g = document.getElementById('grid'); g.replaceChildren();
+    const known = new Set(DOCS.map((d) => d.doc));
+    const gone = new Set(DELETED);
+    const reqs = REQS.filter((r) => !gone.has(r.doc) && !(r.status === 'done' && known.has(r.doc)) && !(r.status === 'done' && Date.now() - Date.parse(r.at || 0) > 3 * 864e5));
+    reqs.forEach((r) => g.append(reqCard(r)));
+    const match = (k) => !filt || k === filt;   // chips are the documents' kinds (their template labels)
+    const list = DOCS.filter((d) => match(d.kind) && (!unpub || !(d.published && d.published.at)) && (!q || d.title.toLowerCase().includes(q)));
+    document.getElementById('unpub').textContent = 'Unpublished (' + DOCS.filter((d) => match(d.kind) && !(d.published && d.published.at)).length + ')';
+    // Delete only documents never published to a website; a Google Doc copy does not count (Chris, 2026-12-04)
+    list.forEach((d) => g.append((d.web_published ?? !!d.published) ? card(d) : withDelete(d, card(d))));
+    if (FOCUS) { const f = g.querySelector(FOCUS); FOCUS = ''; if (f) f.focus(); }
+    if (!list.length && !reqs.length) g.append(el('div', 'empty', DOCS.length ? 'Nothing matches.' : 'No documents yet. Start one with “New document”.'));
+    document.getElementById('count').textContent = list.length + ' of ' + DOCS.length;
+  }
+  function chips() {   // one chip per kind in the list, in the templates' order, then any others
+    const kinds = [...new Set(DOCS.map((d) => d.kind).filter(Boolean))], order = TEMPLATES.map((t) => t.label);
+    kinds.sort((a, b) => ((order.indexOf(a) + 1) || 99) - ((order.indexOf(b) + 1) || 99) || a.localeCompare(b));
+    if (filt && !kinds.includes(filt)) filt = '';
+    const box = document.getElementById('kchips'); box.replaceChildren();
+    for (const k of kinds) { const b = el('button', 'chipbtn', k); b.type = 'button'; b.dataset.k = k; box.append(b); }
+    document.querySelectorAll('.chipbtn[data-k]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.k === filt)); b.onclick = () => {
+      filt = b.dataset.k; document.querySelectorAll('.chipbtn[data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); render(); }; });
+  }
+  // Unpublished: combines with the kind chips and search (Chris, 2026-12-02)
+  document.getElementById('unpub').onclick = (e) => { unpub = !unpub; e.currentTarget.setAttribute('aria-pressed', String(unpub)); render(); };
+  document.getElementById('q').oninput = (e) => { q = e.target.value.trim().toLowerCase(); render(); };
+
+  // theme: auto / light / dark, remembered per browser (same key idea as the canvas)
+  const TKEY = 'dk-writer-library-theme', THEMES = ['auto', 'light', 'dark'];
+  function setTheme(v) {
+    if (v === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', v);
+    const b = document.getElementById('theme'); b.textContent = 'Theme: ' + v; b.setAttribute('aria-label', 'Color theme: ' + v + '. Click to change.');
+    try { localStorage.setItem(TKEY, v); } catch (e) {}
+  }
+  let th = 'auto'; try { th = localStorage.getItem(TKEY) || 'auto'; } catch (e) {}
+  setTheme(THEMES.includes(th) ? th : 'auto');
+  document.getElementById('theme').onclick = () => { const c = document.getElementById('theme').textContent.replace('Theme: ', ''); setTheme(THEMES[(THEMES.indexOf(c) + 1) % 3]); };
+
+  fetch('data.json').then((r) => r.json()).then((d) => {
+    DOCS = d.docs || []; DELETED = d.deleted || []; TEMPLATES = d.templates || []; CHOICES = d.choices || {}; chips(); fillPicker(); document.getElementById('foot').textContent = 'List rebuilt ' + fmt(d.built) + '. It refreshes after every Writer run.'; render();
+  }).catch(() => { document.getElementById('grid').replaceChildren(el('div', 'empty', 'Could not load the list.')); });
+
+  // ---- New document: pick a template, fill its inputs (Writer templates, Phase 1) ----
+  const dlg = document.getElementById('dlg'), ferr = document.getElementById('ferr');
+  const pick = {   // the template radio cards, read and set like the select they replace
+    get value() { const c = document.querySelector('#f-tpl input:checked'); return c ? c.value : ''; },
+    set value(v) { const c = [...document.querySelectorAll('#f-tpl input')].find((x) => x.value === v); if (c) c.checked = true; },
+    focus() { const c = document.querySelector('#f-tpl input:checked') || document.querySelector('#f-tpl input'); if (c) c.focus(); } };
+  const revLabel = (r) => { const i = String(((CHOICES || {}).reviewer_info || {})[r] || ''); return i ? (i.includes(':') ? i.slice(0, i.indexOf(':')).trim() : i) : r.replace(/^.*\//, '').replace(/-/g, ' '); };
+  function openViewer(t) {
+    if (!t || !window.WriterTV) return;
+    window.WriterTV.open({ mode: 'library', has: true, today: t, snap: null, changed: [], latest: t.version, choices: CHOICES, templates: TEMPLATES, allTemplates: TEMPLATES,
+      docName: '', wakeDoc: 'library', getDB: () => DB, getMe: () => ME,
+      reload: () => fetch('data.json?v=' + Date.now()).then((r) => r.json()).then((d) => { TEMPLATES = d.templates || TEMPLATES; CHOICES = d.choices || CHOICES; openViewer(TEMPLATES.find((x) => x.name === t.name)); }) });
+  }
+  const LAST = 'dk-writer-library-template';
+  const tpl = () => TEMPLATES.find((t) => t.name === pick.value) || null;
+  function fillPicker() {
+    const keep = pick.value, grid = document.getElementById('f-tplgrid'); grid.replaceChildren();
+    for (const t of TEMPLATES) {
+      const card = el('label', 'tplcard'); card.dataset.name = t.name;
+      const r = el('input'); r.type = 'radio'; r.name = 'f-tpl'; r.value = t.name;
+      const tc = el('span', 'tc'); tc.append(el('b', null, t.label || t.name));
+      if (t.description) tc.append(el('span', 'tcd', t.description));
+      const revs = ((((t.template || {}).review) || {}).panel || []).map(revLabel), dests = (t.destinations || []).map((d) => d.label || d.name);
+      if (revs.length) tc.append(el('span', 'tcm', 'Reviewed by ' + revs.join(', ')));
+      if (dests.length) tc.append(el('span', 'tcm', 'Publishes to ' + dests.join(' or ')));
+      const see = el('button', 'viewlink seeall', 'See everything'); see.type = 'button'; see.setAttribute('aria-label', 'See everything in the ' + (t.label || t.name) + ' template');
+      see.onclick = (e) => { e.preventDefault(); openViewer(t); }; tc.append(see);
+      card.append(r, tc); grid.append(card);
+    }
+    let last = ''; try { last = localStorage.getItem(LAST) || ''; } catch (e) {}
+    pick.value = TEMPLATES.some((t) => t.name === keep) ? keep : TEMPLATES.some((t) => t.name === last) ? last : (TEMPLATES.find((t) => t.name === 'dk-blog') || TEMPLATES[0] || {}).name || '';
+    renderInputs();
+  }
+  const VALS = {};   // typed values survive switching templates (by input key)
+  function renderInputs() {
+    const box = document.getElementById('f-inputs'), t = tpl(); box.replaceChildren();
+    const ins = t ? ((t.template || {}).inputs || []) : [];
+    ins.forEach((i, k) => {
+      const id = 'fi-' + k, l = el('label'); l.htmlFor = id;
+      const name = el('span', null, i.label || i.key); l.append(name);
+      if (i.required) { const r = el('span', 'req', ' *'); r.setAttribute('aria-hidden', 'true'); name.append(r); }
+      const hint = i.type === 'list' ? 'One per line.' : i.ends_with ? `Ends with "${i.ends_with}".` : '';
+      if (hint || !i.required) l.append(el('small', null, [hint, i.required ? '' : '(optional)'].filter(Boolean).join(' ')));
+      const f = i.type === 'text' || i.type === 'list' ? el('textarea', i.type === 'list' ? 'short' : null) : el('input');
+      if (f.tagName === 'INPUT') f.type = 'text';
+      f.id = id; f.dataset.key = i.key; f.dataset.type = i.type || 'line'; f.maxLength = i.type === 'text' ? 8000 : i.type === 'list' ? 3000 : 300;
+      if (i.required) { f.required = true; f.setAttribute('aria-required', 'true'); }
+      const prev = VALS[i.key]; f.value = prev != null ? prev : i.default != null ? (Array.isArray(i.default) ? i.default.join('\n') : String(i.default)) : '';
+      f.oninput = () => { VALS[i.key] = f.value; };
+      l.append(f); box.append(l);
+    });
+    fact();
+  }
+  const fact = () => {
+    const t = tpl(), c = (t && t.calls) || {}, brief = document.getElementById('f-step').value === 'brief';
+    const revs = (((t || {}).template || {}).review || {}).panel || [];
+    const cond = (((t || {}).template || {}).steps || []).filter((x) => x.when && x.calls).length;
+    document.getElementById('fact').textContent = brief
+      ? 'Claude creates the document and writes the brief from the template and your inputs. No model calls yet; it shows up at the top of this page with a link to its canvas.'
+      : `Claude creates the document from the ${t ? (t.label || t.name) : ''} template, runs the first draft${c.steps ? ' and the steps after it' : ''}, has ${revs.length ? 'its ' + revs.length + ' reviewers' : 'every reviewer'} review it${c.meta ? ', and applies the meta-reviewer\'s picks' : ''}: ${cond ? 'up to ' : ''}${c.total != null ? c.total : 'about 6'} model call${c.total === 1 ? '' : 's'}${cond ? ' (some steps run only when needed)' : ''}. Then it publishes the flow canvas and it shows up at the top of this page.`;
+  };
+  document.getElementById('f-tpl').addEventListener('change', () => { try { localStorage.setItem(LAST, pick.value); } catch (e) {} renderInputs(); });
+  document.getElementById('f-step').onchange = fact;
+  document.getElementById('newbtn').onclick = () => { ferr.hidden = true; renderInputs(); dlg.showModal(); const f = document.querySelector('#f-inputs input, #f-inputs textarea'); (f || pick).focus(); };
+  document.getElementById('cancel').onclick = () => dlg.close();
+  document.getElementById('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const t = tpl(); ferr.hidden = true;
+    const fail = (m, f) => { ferr.textContent = m; ferr.hidden = false; if (f) f.focus(); };
+    if (!t) return fail('No template is loaded. Rebuild the Library (writer/library.py).');
+    const inputs = {};
+    for (const f of document.querySelectorAll('#f-inputs [data-key]')) {
+      const i = ((t.template || {}).inputs || []).find((x) => x.key === f.dataset.key) || {}, raw = f.value.trim();
+      const v = f.dataset.type === 'list' ? raw.split('\n').map((x) => x.trim()).filter(Boolean) : raw;
+      if (i.required && !v.length) return fail(`${i.label || i.key} is required.`, f);
+      if (i.ends_with && raw && !raw.endsWith(i.ends_with)) return fail(`${i.label || i.key} must end with "${i.ends_with}".`, f);
+      if (v.length) inputs[f.dataset.key] = v;
+    }
+    const title = String(inputs.title || inputs.question || Object.values(inputs).find((x) => typeof x === 'string') || t.label || 'New document').slice(0, 200);
+    if (!DB) return fail('This view cannot save a request (sign in on claude.ai first).');
+    const send = document.getElementById('send'); send.disabled = true; send.textContent = 'Sending…';
+    const id = 'r' + Date.now().toString(36);
+    const req = { template: t.name, inputs, title, first_step: document.getElementById('f-step').value, status: 'requested', by: ME || '', at: new Date().toISOString() };
+    try {
+      await DB.collection('requests').doc(id).set(req);
+      const keepT = pick.value; dlg.close(); document.getElementById('form').reset(); pick.value = keepT; for (const k of Object.keys(VALS)) delete VALS[k]; renderInputs();
+      // Wake the server's Writer session through Slack (doc=library); without the Slack connector the request waits in the store.
+      const woke = await (window.WriterTV ? window.WriterTV.wakeServer('new-doc', 'library', `requests/${id}`) : Promise.resolve(false));
+      if (!woke) DB.collection('requests').doc(id).set(Object.assign({}, req, { status: 'queued', note: 'Saved. Claude picks it up when a Writer session next looks.' })).catch(() => {});
+    } catch (err) {
+      fail('Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. Send your brief to Chris instead.');
+    } finally { send.disabled = false; send.textContent = 'Send to Claude'; }
+  });
+
+  if (window.claude && window.claude.use) {
+    window.claude.use('comments').then((c) => { CM = c; }).catch(() => {});
+    window.claude.use('user').then(async (u) => { try { ME = u ? await u.id() : ''; } catch (e) {} }).catch(() => {});
+    window.claude.use('db').then((db) => {
+      if (!db) return; DB = db;
+      db.collection('deletereq').onSnapshot((snap) => {
+        DELS = snap.docs.map((d) => Object.assign({ id: d.id }, d.data() || {})).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        render();
+      }, () => {});
+      db.collection('requests').onSnapshot((snap) => {
+        REQS = snap.docs.map((d) => Object.assign({ id: d.id }, d.data() || {})).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        render();
+      }, () => {});
+    }).catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
