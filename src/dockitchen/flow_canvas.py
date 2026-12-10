@@ -20,10 +20,18 @@ from pathlib import Path
 
 import yaml
 
-REPO = Path(__file__).resolve().parents[1]
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent     # the package: flow_canvas.html
 from dockitchen.engine import store  # noqa: E402
 from dockitchen.engine.config import doc_paths, docs_root  # noqa: E402
+from dockitchen.engine.pyexec import actions_root  # noqa: E402
+from dockitchen.workspace import settings as workspace_settings  # noqa: E402
+
+
+def __getattr__(name):
+    if name == "REPO":      # the workspace root, read when asked (importing this module needs no workspace)
+        return workspace_settings().root
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 COL, GAP = 380, 150           # card width and gap between columns (world px)
 LANE_GAP = 220                # space between two version lanes (world px): room for the lane title and Pick
 MARK = re.compile(r"^\s*<!--.*-->\s*$")
@@ -290,8 +298,8 @@ def build(docname: str):
     def rel(p):
         if not p: return None
         p = Path(p).resolve()
-        for base in (docs_root(), REPO):
-            if base in p.parents: return str(p.relative_to(base))
+        for base in (docs_root, lambda: workspace_settings().root):    # the workspace is read only when needed
+            if base() in p.parents: return str(p.relative_to(base()))
         return str(p)
 
     def node(**k):
@@ -458,7 +466,7 @@ def build(docname: str):
         no_model = act in ("python", "edit")
         if no_model:
             code_rel = str(st.get("run") or "")
-            code_file = (doc / "recipe" / code_rel) if code_rel.startswith("code/") else (REPO / "writer" / code_rel) if code_rel else None
+            code_file = (doc / "recipe" / code_rel) if code_rel.startswith("code/") else (actions_root() / code_rel) if code_rel else None
             cid = node(id=f"{st['id']}-call", kind="file", x=x(col), y=base_y, h=220, **runtag,
                        title=(Path(code_rel).name + " runs") if no_model and code_rel else "Hand edit applied",
                        sub=f"{label} · no model call", summary="Code, not a model" if act == "python" else "Your edit, as typed",
@@ -737,7 +745,8 @@ def build_canvas(docname: str) -> Path:
         "<title>Pharma Post Flow Canvas</title>", f"<title>{page_title(docname)}</title>", 1))
     # images the drafts show: publish them beside the page under the same relative paths
     root = doc_paths(docname).root
-    rel = lambda f: f.relative_to(REPO).as_posix()   # repo-relative: same files.json on every machine
+    ws_root = workspace_settings().root
+    rel = lambda f: f.relative_to(ws_root).as_posix()   # workspace-relative: same files.json on every machine
     files = {"data.json": rel(out / "data.json")}
     for m in set(re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", json.dumps(data))):
         f = (root / m).resolve()

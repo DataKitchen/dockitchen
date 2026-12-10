@@ -29,6 +29,8 @@ from dockitchen.engine import rounds
 from dockitchen.engine import store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
+from dockitchen.workspace import WorkspaceError
+from dockitchen.workspace import settings as workspace_settings
 
 OK, STOPPED, BAD = 0, 1, 2
 SETTINGS_LISTS = {"tags"}
@@ -1097,7 +1099,7 @@ def cmd_delete(args) -> int:
     if web and not getattr(args, "published", False):
         raise BadInput(f"{args.doc} has been published to a website ({', '.join(web)}); delete it only on purpose, "
                        f"from chat or git, with --published (a Library delete request never may)")
-    canvases_f = Path(__file__).resolve().parent.parent / "flow_canvases.json"
+    canvases_f = workspace_settings().state / "flow_canvases.json"
     canvases = json.loads(canvases_f.read_text())
     canvas = canvases.get(args.doc)
     if not args.yes:
@@ -1816,6 +1818,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         return args.fn(args)
     except BadInput as e:
         print(f"error: {e}")
+        return BAD
+    except WorkspaceError as e:     # outside any workspace: one line on stderr, no traceback
+        print(e, file=sys.stderr)
         return BAD
     except Exception as e:  # never exit 1 on a crash: 1 means a stop to decide on
         traceback.print_exc()

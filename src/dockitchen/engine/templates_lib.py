@@ -21,6 +21,7 @@ from typing import Optional
 import yaml
 
 from dockitchen.engine.config import doc_paths, docs_root
+from dockitchen.engine.pyexec import actions_root
 from dockitchen.engine.store import sha
 
 HASH_SCHEMA = 1
@@ -34,18 +35,20 @@ class TemplateError(Exception):
     """A template or destination is missing or invalid; the message says what to fix."""
 
 
-_REPO_WRITING = Path(__file__).resolve().parents[2] / "writing"
+def _workspace_docs() -> Path:
+    from dockitchen.workspace import settings
+    return settings().docs
 
 
 def templates_root() -> Path:
-    """writing/templates/ under the documents root; a sandbox ($WRITER_DOCS) without its own uses the repo's."""
+    """templates/ under the documents root; a sandbox ($WRITER_DOCS) without its own uses the workspace's."""
     d = docs_root() / "templates"
-    return d if d.is_dir() else _REPO_WRITING / "templates"
+    return d if d.is_dir() else _workspace_docs() / "templates"
 
 
 def destinations_root() -> Path:
     d = docs_root() / "destinations"
-    return d if d.is_dir() else _REPO_WRITING / "destinations"
+    return d if d.is_dir() else _workspace_docs() / "destinations"
 
 
 def schema() -> dict:
@@ -489,7 +492,7 @@ def validate(t: dict) -> list[str]:
         if a == "python" and not st.get("run"):
             errs.append(f"step {st.get('id')}: a python step needs run:")
         if a == "python" and st.get("run", "").startswith("actions/") and \
-                not (Path(__file__).resolve().parents[1] / st["run"]).is_file():
+                not (actions_root() / st["run"]).is_file():
             errs.append(f"step {st.get('id')}: {st['run']} not found under writer/")
         style = (st.get("params") or {}).get("image_style")
         if style:

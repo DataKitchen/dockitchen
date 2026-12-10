@@ -363,8 +363,9 @@ def _check_doc(rec: dict) -> list[str]:
     store = rec.get("store") or ""
     if store.startswith("https://"):
         try:
-            canvases = json.loads((Path(__file__).resolve().parent.parent / "flow_canvases.json").read_text())
-        except (OSError, ValueError):
+            from dockitchen.workspace import WorkspaceError, settings
+            canvases = json.loads((settings().state / "flow_canvases.json").read_text())
+        except (OSError, ValueError, WorkspaceError):
             canvases = {}
         owner = next((d for d, u in canvases.items() if (u.get("url") if isinstance(u, dict) else u) == store), None)
         if owner is not None and owner != doc:

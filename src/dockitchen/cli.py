@@ -28,11 +28,24 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_parser(choice.dest, help=choice.help)
     for name, (_, help) in FORWARDING.items():
         sub.add_parser(name, help=help)
+    sub.add_parser("workspace", help="show the workspace and its paths ([--json])")
     return ap
 
 
 def main(argv: list[str] | None = None) -> int:
+    from dockitchen.workspace import WorkspaceError
+    try:
+        return _main(argv)
+    except WorkspaceError as e:     # outside any workspace: one line, no traceback
+        print(e, file=sys.stderr)
+        return 2
+
+
+def _main(argv: list[str] | None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "workspace":
+        from dockitchen import workspace
+        return workspace.main(argv[1:])
     if argv and argv[0] in FORWARDING:
         module = importlib.import_module(f"dockitchen.{FORWARDING[argv[0]][0]}")
         return module.main(argv[1:]) or 0

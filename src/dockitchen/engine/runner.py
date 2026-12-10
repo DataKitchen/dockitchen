@@ -19,7 +19,7 @@ import yaml
 
 from dockitchen.backends import BackendError, Completion
 from dockitchen.backends.images import NoImageBackend, get_image_backend
-from dockitchen.engine.config import doc_paths
+from dockitchen.engine.config import doc_paths, docs_root
 from dockitchen.engine.document import Document, Element
 from dockitchen.engine.guard import run_guard
 from dockitchen.engine.locks import load_locks
@@ -196,15 +196,19 @@ def step_inputs(doc: str, step_id: str) -> dict[str, str]:
 
 
 def plugin_deps_hash(step: Step) -> str:
-    """What a template plugin's output depends on besides its own code (hashed through `code`): the image toolkit
-    (writer/images/dk_brand.py and the logo), the plugin host, and for the website hero generator the website repo's
-    generate-blog-hero.mjs, so changing any of them marks the image step stale."""
-    files = [REPO / "writer" / "images" / "dk_brand.py", REPO / "writer" / "images" / "logo.png",
-             Path(__file__).with_name("plugin_host.py")]
+    """What a template plugin's output depends on besides its own code (hashed through `code`): the workspace's
+    plugin_deps (the image toolkit and the logo), the plugin host, and for the website hero generator the site repo's
+    generate-blog-hero.mjs, so changing any of them marks the image step stale. Only file names go into the hashed
+    string, so the hash does not depend on where the workspace is."""
+    from dockitchen.workspace import settings
+    ws = settings()
+    files = [(f.name, f) for f in (*ws.plugin_deps, Path(__file__).with_name("plugin_host.py"))]
     spec = (step.extra.get("params") or {}).get("style_spec") or {}
     if (spec.get("hero") or {}).get("generator") == "website":
-        files.append(REPO.parent / "datakitchen-website" / "sites" / "main" / "scripts" / "generate-blog-hero.mjs")
-    return sha("".join(f"{f.name}:{sha(f.read_bytes()) if f.is_file() else 'missing'};" for f in files))
+        hero = "generate-blog-hero.mjs"
+        files.append((hero, ws.site_repo / "sites" / "main" / "scripts" / hero if ws.site_repo else None))
+    return sha("".join(f"{n}:{sha(f.read_bytes()) if f is not None and f.is_file() else 'missing'};"
+                       for n, f in files))
 
 
 
@@ -814,20 +818,18 @@ def _python(r: _Run, fresh: bool) -> Document:
     return d
 
 
-REPO = Path(__file__).resolve().parents[2]
-# Named interpreters a template plugin may ask for with `venv:` (never a path from a template or a page).
-VENVS = {"context-observability": REPO / "context-observability" / ".venv" / "bin" / "python",
-         "writer": REPO / "writer" / ".venv" / "bin" / "python"}
-
-
 def _python_in_venv(r: _Run, path: Path, ctx: Ctx) -> Document:
+    """Run a template plugin in a named interpreter: the workspace's `venvs` (never a path from a template or a
+    page), with the workspace's plugin_pythonpath on PYTHONPATH."""
     import json
     import subprocess
+    from dockitchen.workspace import settings
+    ws = settings()
     st = r.step
     name = str(st.extra.get("venv"))
-    py = VENVS.get(name)
+    py = ws.venvs.get(name)
     if py is None or not py.exists():
-        raise _Stopped("python-error", f"{st.run}: venv {name!r} not found (known: {', '.join(VENVS)}; "
+        raise _Stopped("python-error", f"{st.run}: venv {name!r} not found (known: {', '.join(ws.venvs)}; "
                                        f"looked for {py})")
     job, res = r.run_dir / "plugin-job.json", r.run_dir / "plugin-result.json"
     job.write_text(json.dumps({"plugin": str(path), "doc_text": r.parent.render(), "target": st.target,
@@ -835,8 +837,11 @@ def _python_in_venv(r: _Run, path: Path, ctx: Ctx) -> Document:
                                "doc_root": str(ctx.doc_root)}))
     import os
     import signal
+    env = {**os.environ, "WRITER_DOCS": str(docs_root()),
+           "PYTHONPATH": os.pathsep.join(str(p) for p in ws.plugin_pythonpath)}
     proc = subprocess.Popen([str(py), str(Path(__file__).with_name("plugin_host.py")), str(job), str(res)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                            env=env)
     try:
         stdout, stderr = proc.communicate(timeout=600)
     except subprocess.TimeoutExpired:

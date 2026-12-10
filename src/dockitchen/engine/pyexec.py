@@ -8,7 +8,14 @@ from typing import Callable
 from .config import doc_paths
 from .document import Document
 
-ENGINE_ROOT = Path(__file__).resolve().parents[1]  # writer/
+
+def actions_root() -> Path:
+    """Where `run: actions/x.py` resolves: the workspace's `actions` folder, else the package's own folder. The import
+    stays in here: the plugin host imports this module bare (as engine.pyexec), without the dockitchen package."""
+    from dockitchen.workspace import settings
+    a = settings().actions
+    return a if a is not None else Path(__file__).resolve().parents[1]
+
 
 PyStep = Callable[[Document, "str | None", str, "Ctx"], Document]
 
@@ -44,7 +51,7 @@ class Ctx:
 
 
 def resolve_run_path(doc: str, run: str) -> Path:
-    """`code/x.py` is under the document's recipe/; `actions/x.py` is under writer/; `template:<t>/plugins/x.py` is
+    """`code/x.py` is under the document's recipe/; `actions/x.py` is under actions_root(); `template:<t>/plugins/x.py` is
     the copy in the document's template snapshot (recipe/template/files/), so a replay runs the code it ran with."""
     if run.startswith("template:"):
         rel = Path(run.split(":", 1)[1])
@@ -53,7 +60,7 @@ def resolve_run_path(doc: str, run: str) -> Path:
         return doc_paths(doc).recipe / "template" / "files" / rel
     rel = Path(run)
     if rel.parts and rel.parts[0] == "actions":
-        return ENGINE_ROOT / rel
+        return actions_root() / rel
     return doc_paths(doc).recipe / rel
 
 

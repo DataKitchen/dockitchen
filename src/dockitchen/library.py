@@ -13,19 +13,54 @@ import re
 import subprocess
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
-DOCS = REPO / "writing"
-OUT = HERE / "library"
+HERE = Path(__file__).resolve().parent     # the package: library.html, flow_canvas.py, engine/
 SKIP = {"personas", "templates", "destinations"}     # not documents (writer.py new refuses these names too)
 
 import sys
 from dockitchen.flow_canvas import words as canvas_words  # noqa: E402
+from dockitchen.workspace import settings as workspace_settings  # noqa: E402
+
+
+# Workspace paths, read when used (importing this module needs no workspace).
+def _root() -> Path:
+    return workspace_settings().root
+
+
+def _docs() -> Path:
+    return workspace_settings().docs
+
+
+def _state() -> Path:
+    return workspace_settings().state       # flow_canvases.json, library.json
+
+
+def _out() -> Path:
+    return workspace_settings().state / "library"
+
+
+_OUT_FILES = {"PENDING": "PENDING",          # local: the built page differs from the last one published (gitignored)
+              "PUBLISHED": "published.sha",  # local: signature of the last published build (gitignored)
+              "DELETED": "deleted.json"}     # committed: documents removed since they were listed (cards hidden)
+
+
+def __getattr__(name):
+    """REPO, DOCS, OUT, PENDING, PUBLISHED, DELETED as before, now from the workspace."""
+    if name in _OUT_FILES:
+        return _out() / _OUT_FILES[name]
+    paths = {"REPO": _root, "DOCS": _docs, "OUT": _out}
+    if name in paths:
+        return paths[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _docs_rel() -> str:
+    """The documents folder relative to the workspace root, as git names it (`writing`)."""
+    return _docs().relative_to(_root()).as_posix()
 
 
 def _git(*args) -> str:
     try:
-        return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True).stdout
+        return subprocess.run(["git", "-C", str(_root()), *args], capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return ""
 
@@ -39,17 +74,19 @@ def _all_times() -> dict:
     if _TIMES is None:
         _TIMES = {}
         when = None
-        for line in _git("log", "--format=@%ct", "--name-only", "--", DOCS.name).splitlines():
+        prefix = _docs_rel()
+        split = lambda f: [prefix, *f[len(prefix) + 1:].split("/")] if f.startswith(prefix + "/") else [f]  # noqa: E731
+        for line in _git("log", "--format=@%ct", "--name-only", "--", prefix).splitlines():
             if line.startswith("@"):
                 when = float(line[1:])
             elif line and when is not None:
-                parts = line.split("/")
+                parts = split(line)
                 if len(parts) > 2 and (parts[2] == "build" and "runs" in parts or parts[2:] == ["recipe", "seed.md"]):
                     _TIMES.setdefault(parts[1], (set(), set()))[0].add(when)
-        for line in _git("status", "--porcelain", "--untracked-files=all", "--", DOCS.name).splitlines():
-            parts = line[3:].split("/")
+        for line in _git("status", "--porcelain", "--untracked-files=all", "--", prefix).splitlines():
+            parts = split(line[3:])
             if len(parts) > 5 and parts[2] == "build" and parts[4] == "runs":
-                _TIMES.setdefault(parts[1], (set(), set()))[1].add(REPO.joinpath(*parts[:6]))
+                _TIMES.setdefault(parts[1], (set(), set()))[1].add(_root().joinpath(*parts[:6]))
     return _TIMES
 
 
@@ -85,7 +122,7 @@ def hero(d: Path, md: str):
 def thumb(src: Path, doc: str):
     """A 480px-wide JPEG so the page stays small (sips ships with macOS). Rebuilt when the hero file or its mtime
     changes; on any failure (no sips, odd image) the card falls back to a title tile."""
-    dst = OUT / "thumbs" / f"{doc}.jpg"
+    dst = _out() / "thumbs" / f"{doc}.jpg"
     stamp = dst.with_suffix(".src")
     sig = f"{src}:{src.stat().st_mtime_ns}"
     try:
@@ -227,9 +264,16 @@ def page_html(template_file: Path) -> str:
     return html
 
 
-PENDING = OUT / "PENDING"          # local: the built page differs from the last one published (gitignored)
-PUBLISHED = OUT / "published.sha"  # local: signature of the last published build (gitignored)
-DELETED = OUT / "deleted.json"     # committed: documents removed since they were listed, so the page hides their cards
+def _pending() -> Path:
+    return _out() / _OUT_FILES["PENDING"]
+
+
+def _published() -> Path:
+    return _out() / _OUT_FILES["PUBLISHED"]
+
+
+def _deleted() -> Path:
+    return _out() / _OUT_FILES["DELETED"]
 
 
 def _read_json(f: Path, default):
@@ -244,10 +288,10 @@ def signature() -> str:
     import hashlib
     h = hashlib.sha256()
     for name in ("index.html", "data.json"):
-        f = OUT / name
+        f = _out() / name
         h.update(f.read_bytes() if f.exists() else b"")
-    for rel in sorted(_read_json(OUT / "files.json", {})):
-        f = OUT / rel
+    for rel in sorted(_read_json(_out() / "files.json", {})):
+        f = _out() / rel
         if rel.startswith("thumbs/") and f.exists():
             h.update(rel.encode() + f.read_bytes())
     return h.hexdigest()[:16]
@@ -255,47 +299,47 @@ def signature() -> str:
 
 def _mark_pending() -> bool:
     sig = signature()
-    if PUBLISHED.exists() and PUBLISHED.read_text().strip() == sig:
-        PENDING.unlink(missing_ok=True)
+    if _published().exists() and _published().read_text().strip() == sig:
+        _pending().unlink(missing_ok=True)
         return False
-    PENDING.write_text(sig + "\n")
+    _pending().write_text(sig + "\n")
     return True
 
 
 def mark_published() -> None:
     """Record that the current build is what the Library artifact shows (run right after publishing it)."""
-    PUBLISHED.write_text(signature() + "\n")
-    PENDING.unlink(missing_ok=True)
+    _published().write_text(signature() + "\n")
+    _pending().unlink(missing_ok=True)
 
 
 def record_deleted(doc: str, canvas) -> None:
-    rows = [r for r in _read_json(DELETED, []) if r.get("doc") != doc]
+    rows = [r for r in _read_json(_deleted(), []) if r.get("doc") != doc]
     rows.append({"doc": doc, "canvas": canvas, "at": dt.datetime.now().astimezone().isoformat(timespec="minutes")})
-    DELETED.write_text(json.dumps(rows, indent=1) + "\n")
+    _deleted().write_text(json.dumps(rows, indent=1) + "\n")
 
 
 def stale() -> bool:
     """Cheap check: has a document appeared, vanished, or changed since data.json was written?"""
-    data_f = OUT / "data.json"
+    data_f = _out() / "data.json"
     if not data_f.exists():
         return True
     listed = {r["doc"] for r in _read_json(data_f, {}).get("docs", [])}
-    present = {d.name for d in DOCS.iterdir() if d.is_dir() and d.name not in SKIP and (d / "recipe" / "seed.md").exists()}
+    present = {d.name for d in _docs().iterdir() if d.is_dir() and d.name not in SKIP and (d / "recipe" / "seed.md").exists()}
     if listed != present:
         return True
     built = data_f.stat().st_mtime
     for name in present:
-        for f in (DOCS / name / "current.md", DOCS / name / "recipe" / "seed.md", DOCS / name / "published.json"):
+        for f in (_docs() / name / "current.md", _docs() / name / "recipe" / "seed.md", _docs() / name / "published.json"):
             if f.exists() and f.stat().st_mtime > built:
                 return True
-    for d in (DOCS / "templates", DOCS / "destinations"):     # a template or destination changed
+    for d in (_docs() / "templates", _docs() / "destinations"):     # a template or destination changed
         if d.is_dir() and any(f.stat().st_mtime > built for f in d.rglob("*") if f.is_file()):
             return True
     for name in present:
-        snap = DOCS / name / "recipe" / "template" / "source.yaml"
+        snap = _docs() / name / "recipe" / "template" / "source.yaml"
         if snap.exists() and snap.stat().st_mtime > built:
             return True
-    return (HERE / "flow_canvases.json").stat().st_mtime > built
+    return (_state() / "flow_canvases.json").stat().st_mtime > built
 
 
 def _template_of(doc: str):
@@ -305,10 +349,10 @@ def _template_of(doc: str):
 
 
 def build():
-    canvases = json.loads((HERE / "flow_canvases.json").read_text())
-    before = {r["doc"]: r.get("canvas") for r in _read_json(OUT / "data.json", {}).get("docs", [])}
+    canvases = json.loads((_state() / "flow_canvases.json").read_text())
+    before = {r["doc"]: r.get("canvas") for r in _read_json(_out() / "data.json", {}).get("docs", [])}
     rows = []
-    for d in sorted(p for p in DOCS.iterdir() if p.is_dir() and p.name not in SKIP):
+    for d in sorted(p for p in _docs().iterdir() if p.is_dir() and p.name not in SKIP):
         seed_p = d / "recipe" / "seed.md"
         if not seed_p.exists():
             continue
@@ -335,20 +379,20 @@ def build():
             **versions_of(d),
         })
     rows.sort(key=lambda r: r["updated"], reverse=True)
-    OUT.mkdir(exist_ok=True)
+    _out().mkdir(exist_ok=True)
     present = {r["doc"] for r in rows}
     for doc, canvas in before.items():      # a document folder removed by hand still counts as deleted
-        if doc not in present and doc not in {r.get("doc") for r in _read_json(DELETED, [])}:
+        if doc not in present and doc not in {r.get("doc") for r in _read_json(_deleted(), [])}:
             record_deleted(doc, canvas)
-    deleted = sorted({r["doc"] for r in _read_json(DELETED, [])} - present)
+    deleted = sorted({r["doc"] for r in _read_json(_deleted(), [])} - present)
     data = {"built": rows[0]["updated"] if rows else "", "docs": rows, "deleted": deleted, **templates_data()}
-    (OUT / "data.json").write_text(json.dumps(data, indent=1))
-    (OUT / "index.html").write_text(page_html(HERE / "library.html"))
+    (_out() / "data.json").write_text(json.dumps(data, indent=1))
+    (_out() / "index.html").write_text(page_html(HERE / "library.html"))
     # repo-relative, so every machine writes the same files.json (Chris, 2026-12-02); prefix the repo root to publish
-    rel = lambda f: (OUT / f).relative_to(REPO).as_posix()
+    rel = lambda f: (_out() / f).relative_to(_root()).as_posix()
     files = {"data.json": rel("data.json")}
     files.update({r["thumb"]: rel(r["thumb"]) for r in rows if r["thumb"]})
-    (OUT / "files.json").write_text(json.dumps(files, indent=1))
+    (_out() / "files.json").write_text(json.dumps(files, indent=1))
     _mark_pending()
     return data
 
@@ -357,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Build the Writer Library page")
     ap.add_argument("--published", action="store_true", help="record the current build as published (after the Artifact publish)")
-    ap.add_argument("--check", action="store_true", help="rebuild only if documents changed; print PENDING if it needs publishing")
+    ap.add_argument("--check", action="store_true", help="rebuild only if documents changed; print _pending() if it needs publishing")
     a = ap.parse_args(argv)
     if a.published:
         mark_published()
@@ -365,10 +409,10 @@ def main(argv: list[str] | None = None) -> int:
     elif a.check:
         if stale():
             build()
-        print("PENDING" if PENDING.exists() else "up to date")
+        print("PENDING" if _pending().exists() else "up to date")
     else:
         d = build()
-        print(f"{len(d['docs'])} documents -> {OUT / 'index.html'}" + ("  (needs publishing)" if PENDING.exists() else ""))
+        print(f"{len(d['docs'])} documents -> {_out() / 'index.html'}" + ("  (needs publishing)" if _pending().exists() else ""))
     return 0
 
 

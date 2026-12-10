@@ -18,7 +18,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
 from dockitchen.engine.config import doc_paths  # noqa: E402
 
 

@@ -97,12 +97,11 @@ def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False)
             + "\n".join(out) + "</main></body></html>\n")
 
 
-REPO = Path(__file__).resolve().parents[2]
-
-
 def _repo_rel(p: Path) -> str:
+    """p relative to the workspace root (absolute when it lies outside)."""
+    from dockitchen.workspace import settings
     try:
-        return p.relative_to(REPO).as_posix()
+        return p.relative_to(settings().root).as_posix()
     except ValueError:
         return str(p)
 

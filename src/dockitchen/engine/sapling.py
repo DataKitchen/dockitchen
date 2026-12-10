@@ -28,7 +28,6 @@ from .store import sha
 
 ENDPOINT = "https://api.sapling.ai/api/v1/aidetect"
 DEFAULTS = {"threshold": 0.75, "high": 0.9, "max_points": 8, "min_chars": 300}
-REPO = Path(__file__).resolve().parents[2]
 _KEEP = ("score", "ai_fraction", "verdict", "low_confidence", "low_confidence_reasons", "version", "language")
 
 
@@ -47,11 +46,17 @@ def params_from(text: str) -> dict:
     return out
 
 
+def _env_file() -> Path:
+    """The workspace's .env (SAPLING_API_KEY=...)."""
+    from dockitchen.workspace import settings
+    return settings().root / ".env"
+
+
 def api_key() -> Optional[str]:
     k = os.environ.get("SAPLING_API_KEY")
     if k:
         return k.strip()
-    env = REPO / ".env"
+    env = _env_file()
     if env.is_file():
         for line in env.read_text().splitlines():
             if line.startswith("SAPLING_API_KEY="):

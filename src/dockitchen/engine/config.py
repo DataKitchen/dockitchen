@@ -4,11 +4,13 @@ from pathlib import Path
 
 
 def docs_root() -> Path:
-    """Folder holding all documents: $WRITER_DOCS, else <repo>/writing."""
+    """Folder holding all documents: $WRITER_DOCS, else the workspace's `docs`. The import stays in here: the plugin
+    host imports this module bare (as engine.config), without the dockitchen package."""
     env = os.environ.get("WRITER_DOCS")
     if env:
         return Path(env)
-    return Path(__file__).resolve().parents[2] / "writing"
+    from dockitchen.workspace import settings
+    return settings().docs
 
 
 @dataclass(frozen=True)

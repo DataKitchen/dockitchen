@@ -30,9 +30,13 @@ from pathlib import Path
 
 import yaml
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
 WRITER = [sys.executable, "-m", "dockitchen"]
+
+
+def _root() -> Path:
+    """The workspace root: the publish commands run there, and request paths print relative to it."""
+    from dockitchen.workspace import settings
+    return settings().root
 
 
 def docs_root() -> Path:
@@ -246,18 +250,18 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     sets = [x for k, v in settings.items() for x in ("--set", f"{k}={','.join(v) if isinstance(v, list) else v}")]
     after = ["--after", pinned] if pinned else []
     add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
-                         cwd=REPO, capture_output=True, text=True)
+                         cwd=_root(), capture_output=True, text=True)
     step = re.search(r"/(s\d{3})-publish", add.stdout or "")
     if add.returncode != 0 or not step:
         err = (add.stderr or add.stdout).strip()[-400:]
         out = {**result, "status": "failed", "error": "could not add the publish step: " + err}
     else:
-        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=REPO, capture_output=True, text=True)
+        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=_root(), capture_output=True, text=True)
         if pub.returncode != 0:
             out = {**result, "status": "failed", "step": step.group(1), "error": (pub.stderr or pub.stdout).strip()[-600:]}
             # Drop the step that failed (Chris, 2026-12-02): left in place it stays `current`, so the next request's step
             # hangs off a step that never ran and fails with "parent sNNN has not run".
-            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=REPO, capture_output=True, text=True)
+            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=_root(), capture_output=True, text=True)
         else:
             rec = {}
             try:
@@ -291,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         if not a.target and not a.head:
             ap.error("name a target (or --head with a destination)")
         f = request(a.doc, a.target, settings, a.by, a.step, head=a.head)
-        print(f.relative_to(REPO))
+        print(f.relative_to(_root()))
         return 0
     results = [process_one(p, a.dry_run) for p in pending()]
     print(json.dumps(results))

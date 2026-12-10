@@ -38,7 +38,12 @@ def _q(s: str) -> str:
 
 
 def _default_repo() -> Path:
-    return Path(__file__).resolve().parent.parent.parent.parent / "datakitchen-website"
+    """The workspace's site_repo (the website repo this publisher writes into)."""
+    from dockitchen.workspace import settings
+    repo = settings().site_repo
+    if repo is None:
+        raise ValueError("set site_repo in dockitchen.workspace.yaml or pass --set site_repo=<path>")
+    return repo
 
 
 def _plain(text: str) -> str:

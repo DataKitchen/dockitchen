@@ -14,8 +14,6 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-
 from dockitchen.backends.claude_cli import ClaudeCLI  # noqa: E402
 from dockitchen.engine import store  # noqa: E402
 from dockitchen.engine.config import docs_root, doc_paths  # noqa: E402
