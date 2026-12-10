@@ -1,0 +1,20 @@
+[project]
+name = "dockitchen"
+version = "0.0.1"
+description = "DocKitchen: Repeatable content, made by your team with AI."
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dependencies = ["pyyaml"]
+
+[project.scripts]
+dockitchen = "dockitchen.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dockitchen"]
