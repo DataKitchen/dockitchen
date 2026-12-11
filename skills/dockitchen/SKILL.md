@@ -145,6 +145,7 @@ Steps default to `--after` the current step. Use `status <doc>` to see ids and t
 | "I fixed p2 by hand: <text>" | `dockitchen add <doc> edit --scope paragraph --target p2 --body "<the edited text>"` |
 | "Go back to s001 and try..." | `dockitchen add <doc> revise ... --after s001`. The graph branches there and current moves to the new step. |
 | "Switch to s004" | `dockitchen checkout <doc> s004` |
+| "Show me the graph", "view the doc" | `dockitchen view <doc>` (a text tree of steps, versions, loops and publishes; read-only); `--open` for the full flow canvas page in the browser |
 | "Improve it", "loop it", "make it better" | see Improve it below |
 | "Loop this until the AI score is under 0.3" (a loop with a target) | see Loops, versions and picks below |
 | "Make a shorter cut", "try a short and a warm version" | see Loops, versions and picks below |

@@ -1,0 +1,330 @@
+"""`dockitchen view <doc>`: look at a document's step graph without changing anything (Chris, 2026-12-10).
+
+    dockitchen view <doc>             a text tree of the steps, like `git log --graph`
+    dockitchen view <doc> --ascii     the same in plain ASCII
+    dockitchen view <doc> --mermaid   the Mermaid text `dockitchen graph` writes to graph.md, on stdout
+    dockitchen view <doc> --open      the flow canvas page, built in a temp folder and opened in the browser
+
+Read-only: it reads the same data `graph`, `status` and the canvas read (the step graph, writer.yaml's heads, the loop
+records, published.json, each step's runs) and writes nothing in the workspace. `--open` writes only into a new
+temp folder outside it, and publishes nothing.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import webbrowser
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+UNICODE = {"fork": "├─ ", "last": "└─ ", "pipe": "│  ", "only": "└ ", "join": " → ", "current": "●",
+           "picked": "✓", "stopped": "✗", "never": "○", "times": "×", "arrow": " → "}
+ASCII = {"fork": "|- ", "last": "`- ", "pipe": "|  ", "only": "` ", "join": " -> ", "current": "*",
+         "picked": "+", "stopped": "x", "never": "o", "times": "x", "arrow": " -> "}
+COLOURS = {"current": "1;36", "head": "32", "published": "35", "stopped": "31", "never": "33", "calls": "2",
+           "loop": "36"}
+_CALL = re.compile(r"^call \d+: ", re.M)
+
+
+@dataclass
+class Token:
+    """One display node: a step, or a whole loop folded into one."""
+    text: str
+    notes: list[tuple[str, str]] = field(default_factory=list)     # (colour key, text) after the token
+    calls: int = 0
+    loop: bool = False
+    draft: bool = False
+
+
+class Styler:
+    def __init__(self, glyphs: dict, colour: bool):
+        self.g, self.colour = glyphs, colour
+
+    def __call__(self, key: str, text: str) -> str:
+        return f"\x1b[{COLOURS[key]}m{text}\x1b[0m" if self.colour and key in COLOURS else text
+
+
+# ---- reading (the engine's own readers) ------------------------------------------------------------------------
+
+def _calls_in(run: Optional[Path]) -> Optional[int]:
+    """Model calls a run's call.md records (its `call N:` lines), None when the run has no call.md."""
+    f = run / "call.md" if run is not None else None
+    if f is None or not f.is_file():
+        return None
+    return len(_CALL.findall(f.read_text()))
+
+
+def _run_state(doc: str, sid: str) -> tuple[Optional[str], Optional[int]]:
+    """(flag, calls): flag is None for a step whose latest run counts, "never" for a step that never ran,
+    "stopped: <reason>" for one whose newest attempt stopped. Calls come from the run that counts, else that attempt."""
+    from dockitchen.engine import store
+    from dockitchen.engine.config import doc_paths
+    from dockitchen.flow_canvas import runs_of
+    latest = store.latest_run(doc, sid)
+    runs = runs_of(doc_paths(doc).build / sid)
+    newest = runs[-1] if runs else None
+    reason = None
+    if newest is not None and newest != latest and (newest / "call.md").is_file():
+        m = re.search(r"^STOPPED: (\S+)", (newest / "call.md").read_text(), re.M)
+        reason = m.group(1) if m else None
+    if latest is None:
+        if reason:
+            return f"stopped: {reason}", _calls_in(newest)
+        return "never", None
+    if reason:
+        return f"last run stopped: {reason}", _calls_in(latest)
+    return None, _calls_in(latest)
+
+
+def _template(doc: str) -> str:
+    from dockitchen.engine import templates_lib as tl
+    try:
+        snap = tl.read_snapshot(doc)
+    except Exception:  # noqa: BLE001  (a broken snapshot must not stop a read-only view)
+        return "template unreadable"
+    return snap.name if snap is not None and snap.name else "no template"
+
+
+def _published(doc: str, g) -> tuple[dict, list]:
+    """published.json keys `<target>@<head>`: {head name: [targets]}, and [(target, step)] for entries without a head."""
+    from dockitchen.engine.cli import _published_json
+    by_head: dict[str, list[str]] = {}
+    loose = []
+    for k, v in _published_json(doc).items():
+        target, _, head = str(k).partition("@")
+        head = head or (str(v.get("head") or "") if isinstance(v, dict) else "")
+        if head:
+            by_head.setdefault(head, []).append(target)
+        else:
+            loose.append((target, str(v.get("step") or "") if isinstance(v, dict) else ""))
+    return {h: sorted(set(t)) for h, t in by_head.items()}, loose
+
+
+# ---- the display tree ------------------------------------------------------------------------------------------
+
+def _tree(doc: str, st: Styler, width: int) -> list[str]:
+    from dockitchen.engine import branches
+    from dockitchen.engine.cli import _graph
+    from dockitchen.engine.graph import SEED
+    from dockitchen.engine.steps import get_current
+    from dockitchen.flow_canvas import loop_groups
+    g = _graph(doc)
+    order = g.order()
+    current = get_current(doc)
+    hs = branches.heads(doc)
+    pub_heads, pub_loose = _published(doc, g)
+
+    # a loop's steps fold into one node, "loop:<id>"
+    loop_of = {sid: f"loop:{g.steps[sid].extra['loop']}" for sid in order if g.steps[sid].extra.get("loop")}
+    groups = {f"loop:{r['id']}": r for r in loop_groups(doc, set(order), {})}
+    members: dict[str, list[str]] = {}
+    for sid in order:
+        members.setdefault(loop_of.get(sid, sid), []).append(sid)
+    disp = lambda sid: loop_of.get(sid, sid)  # noqa: E731
+
+    def kids(node: str) -> list[str]:
+        out = []
+        for m in ([SEED] if node == SEED else members[node]):
+            for c in g.children(m):
+                if disp(c) != node and disp(c) not in out:
+                    out.append(disp(c))
+        return out
+
+    notes: dict[str, list[tuple[str, str]]] = {}
+    calls: dict[str, int] = {}
+    for sid in order:
+        flag, n = _run_state(doc, sid)
+        calls[sid] = n or 0
+        if flag == "never":
+            notes.setdefault(sid, []).append(("never", f"{st.g['never']} never ran"))
+        elif flag:
+            notes.setdefault(sid, []).append(("stopped", f"{st.g['stopped']} {flag}"))
+    if current in g.steps or current == SEED:
+        notes.setdefault(current, []).append(("current", f"{st.g['current']} current"))
+    for name, h in hs.items():
+        sid = str(h.get("step") or "")
+        if sid not in g.steps:
+            continue
+        mark = {True: f" {st.g['picked']} picked", False: ", not picked"}.get(h.get("picked"), "")
+        notes.setdefault(sid, []).append(("head", f"[{name}{mark}]"))
+        if pub_heads.get(name):
+            notes[sid].append(("published", f"published: {', '.join(pub_heads[name])}"))
+    header_pub = []
+    for target, sid in pub_loose:
+        if sid in g.steps:
+            notes.setdefault(sid, []).append(("published", f"published: {target}"))
+        else:
+            header_pub.append(target)
+
+    def token(node: str) -> Token:
+        if node in g.steps:
+            s = g.steps[node]
+            kind = s.action + (f" {s.target}" if s.target else "")
+            return Token(f"{node} {kind}", notes.get(node, []), calls.get(node, 0), draft=s.action == "draft")
+        ids = members[node]
+        rec = groups.get(node) or {}
+        lid = node.split(":", 1)[1]
+        n = rec.get("rounds") or len({g.steps[i].extra.get("round") for i in ids} - {0, None})
+        parts = [f"loop {lid} {st.g['times']}{n}"]
+        values = [rec.get("before")] + [r.get("value") for r in rec.get("detail") or []]
+        if rec and any(v is not None for v in values):
+            fmt = lambda v: "none" if v is None else f"{v:g}"  # noqa: E731
+            parts.append(f"{rec.get('label') or 'value'} " + st.g["arrow"].join(fmt(v) for v in values))
+        if rec.get("stopped"):
+            parts.append(f"stopped: {rec['stopped']}")
+        if rec.get("best"):
+            parts.append(f"best {rec['best']}")
+        if rec.get("cut_at"):
+            parts.append(f"cut at {rec['cut_at']}")
+        total = sum(calls.get(i, 0) for i in ids)
+        rec_calls = _loop_calls(doc, lid)
+        inner = [(k, f"{i}: {t}") for i in ids for k, t in notes.get(i, [])]
+        return Token(", ".join(parts), inner, rec_calls if rec_calls is not None else total, loop=True)
+
+    lines: list[str] = []
+
+    def emit(prefix: str, toks: list[Token]) -> None:
+        body = st.g["join"].join(
+            (st("loop", t.text) if t.loop else t.text) + (st("calls", f" ({t.calls})") if t.calls else "")
+            for t in toks)
+        tail = "  ".join(st(k, x) for t in toks for k, x in t.notes)
+        lines.append(prefix + body + (f"  {tail}" if tail else ""))
+
+    def run(node: str, first: str, cont: str) -> None:
+        chain = [node]
+        while len(kids(chain[-1])) == 1:
+            chain.append(kids(chain[-1])[0])
+        forks = kids(chain[-1])
+        toks = [token(x) for x in chain]
+        line: list[Token] = []
+        prefix = first
+        plain = lambda ts: sum(len(t.text) + 4 for t in ts)  # noqa: E731
+        for i, t in enumerate(toks):
+            fork_point = i == len(toks) - 1 and len(forks) > 1
+            if line and (t.loop or fork_point or len(prefix) + plain(line + [t]) > width):
+                emit(prefix, line)
+                line, prefix = [], cont
+            line.append(t)
+            if t.notes or t.loop or t.draft:
+                emit(prefix, line)
+                line, prefix = [], cont
+        if line:
+            emit(prefix, line)
+        for i, k in enumerate(forks):
+            last = i == len(forks) - 1
+            run(k, cont + st.g["last" if last else "fork"], cont + ("   " if last else st.g["pipe"]))
+
+    seed_notes = "  ".join(st(k, x) for k, x in notes.get(SEED, []))
+    lines.append("seed" + (f"  {seed_notes}" if seed_notes else ""))
+    top = kids(SEED)
+    for i, k in enumerate(top):
+        if len(top) == 1:
+            run(k, st.g["only"], "  ")
+        else:
+            last = i == len(top) - 1
+            run(k, st.g["last" if last else "fork"], "   " if last else st.g["pipe"])
+    if header_pub:
+        lines.insert(0, f"published (whole document): {', '.join(sorted(set(header_pub)))}")
+    if any(c for c in calls.values()):
+        lines.append(st("calls", "(n) = model calls the step's run records"))
+    return lines
+
+
+def _loop_calls(doc: str, lid: str) -> Optional[int]:
+    """The calls a loop record counts (its meta-reviewer calls included), None without a record."""
+    import yaml
+    from dockitchen.engine.config import doc_paths
+    f = doc_paths(doc).recipe / "loops" / f"{lid}.yaml"
+    try:
+        rec = yaml.safe_load(f.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    return rec.get("calls") if isinstance(rec.get("calls"), int) else None
+
+
+# ---- the three outputs -----------------------------------------------------------------------------------------
+
+def text_tree(doc: str, ascii_only: bool = False, colour: bool = False, width: int = 100) -> str:
+    st = Styler(ASCII if ascii_only else UNICODE, colour)
+    return "\n".join([f"{doc}  ({_template(doc)})", *_tree(doc, st, width)]) + "\n"
+
+
+def mermaid(doc: str) -> str:
+    """What `dockitchen graph` writes to graph.md, without writing it."""
+    from dockitchen.engine.cli import _graph, _stale, _unreproducible
+    from dockitchen.engine.graph import render_mermaid
+    from dockitchen.engine.steps import get_current
+    g = _graph(doc)
+    return render_mermaid(g, get_current(doc), _stale(doc, g), _unreproducible(g))
+
+
+_SHIM = """
+<script>/* dockitchen view --open: data.json inlined, so the page works from a file:// URL */
+window.__DK_VIEW_DATA__ = %s;
+(function () { const f = window.fetch;
+  window.fetch = function (u, o) {
+    if (String(u).split('?')[0] === 'data.json') return Promise.resolve(new Response(JSON.stringify(window.__DK_VIEW_DATA__), {headers: {'Content-Type': 'application/json'}}));
+    return f ? f.apply(this, arguments) : Promise.reject(new Error('no fetch'));
+  }; })();
+</script>"""
+
+
+def build_page(doc: str) -> Path:
+    """The flow canvas page (flow_canvas.build, the same page the canvases use) in a new temp folder: index.html,
+    data.json and the images the drafts show, under the same relative paths. Nothing is written in the workspace."""
+    from dockitchen import flow_canvas as fc
+    from dockitchen.engine.config import doc_paths
+    from dockitchen.library import page_html
+    data = fc.build(doc)
+    out = Path(tempfile.mkdtemp(prefix=f"dockitchen-view-{doc}-"))
+    blob = json.dumps(data, ensure_ascii=False)
+    (out / "data.json").write_text(blob)
+    title = "<title>Pharma Post Flow Canvas</title>"
+    inline = blob.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    (out / "index.html").write_text(page_html(fc.HERE / "flow_canvas.html").replace(
+        title, f"<title>{fc.page_title(doc)}</title>" + _SHIM % inline, 1))
+    root = doc_paths(doc).root.resolve()
+    for m in set(re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", blob)):
+        f = (root / m).resolve()
+        if root in f.parents and f.is_file() and not re.match(r"[a-z]+:", m):
+            dest = (out / m).resolve()
+            if out.resolve() in dest.parents:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(f, dest)
+    return out / "index.html"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="dockitchen view",
+                                 description="Show a document's step graph (read-only): a text tree, the Mermaid "
+                                             "text, or the flow canvas page opened from a temp folder.")
+    ap.add_argument("doc")
+    how = ap.add_mutually_exclusive_group()
+    how.add_argument("--open", action="store_true",
+                     help="build the flow canvas page in a temp folder and open it in the browser")
+    how.add_argument("--mermaid", action="store_true", help="print the Mermaid text graph.md holds (writes nothing)")
+    ap.add_argument("--ascii", action="store_true", help="plain ASCII lines and marks")
+    a = ap.parse_args(argv)
+    from dockitchen.engine.cli import BadInput, _require_doc
+    try:
+        _require_doc(a.doc)
+        if a.mermaid:
+            sys.stdout.write(mermaid(a.doc))
+        elif a.open:
+            page = build_page(a.doc)
+            webbrowser.open(page.as_uri())
+            print(page)
+        else:
+            tty = sys.stdout.isatty()
+            width = shutil.get_terminal_size((100, 24)).columns if tty else 100
+            sys.stdout.write(text_tree(a.doc, a.ascii, tty and not os.environ.get("NO_COLOR"), max(width, 60)))
+    except BadInput as e:
+        print(f"error: {e}")
+        return 2
+    return 0

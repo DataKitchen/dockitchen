@@ -14,6 +14,7 @@ FORWARDING = {
     "publish-queue": ("publish_queue", "request or process publishes"),
     "meta-review": ("meta_review", "pick the review points to apply"),
     "gdoc-export": ("gdoc_export", "export a document as .docx for Google Docs"),
+    "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
 }
 
 
