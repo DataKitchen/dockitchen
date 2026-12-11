@@ -26,11 +26,13 @@ SRC = PKG.parent
 # In Task 8 the "Pick this version" dialog and request say the pick becomes the shared version (main) (page text only).
 # In Task 13 flow_canvas.html and template_viewer.html post the wake-up as "[dockitchen] …" instead of
 # "[writer-canvas] …" (the dockitchen_watch minion reads both), and their comments name that minion.
+# In Task 14 the canvas's request texts name the workspace's canvas procedure (D.procedures.canvas from data.json)
+# instead of writer/docs/flow-canvas.md, and the three pages' comments and hints name no workspace folder (page text only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "a48854235defed65a5ebc3212cbf6214503b09dff0cc7f24b78dccf9969e5b28",
+    "flow_canvas.html": "0700b9decaeae34605a0d6fef480ff015842996eb83819074260988547043c7b",
     "instructions.html": "1eb972cad6a88a0beb193ac2bf5362800e69cecae3bf182c2c18c1aebbbab10f",
-    "library.html": "f236da875cdb7d3a1a4e606b27548bdff3c6b78e37792efc75da7e036298b573",
-    "template_viewer.html": "c1b2a359ce2cd62b80b1a35523944c3ddaece446fbe1ef1803e8399f093d3819",
+    "library.html": "8f4eaf969def453f937a5f66ec975ef7c6c598730c568f67fed1717868765521",
+    "template_viewer.html": "39b16e14ff184d4f78bb6338641a16eb4a24941f33b247565570c3a568b7eca7",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

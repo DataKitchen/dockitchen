@@ -380,7 +380,7 @@ textarea { min-height: 150px; resize: vertical; }
     e.preventDefault();
     const t = tpl(); ferr.hidden = true;
     const fail = (m, f) => { ferr.textContent = m; ferr.hidden = false; if (f) f.focus(); };
-    if (!t) return fail('No template is loaded. Rebuild the Library (writer/library.py).');
+    if (!t) return fail('No template is loaded. Rebuild the Library (dockitchen library).');
     const inputs = {};
     for (const f of document.querySelectorAll('#f-inputs [data-key]')) {
       const i = ((t.template || {}).inputs || []).find((x) => x.key === f.dataset.key) || {}, raw = f.value.trim();

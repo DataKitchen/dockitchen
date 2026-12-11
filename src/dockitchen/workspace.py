@@ -19,7 +19,7 @@ relative to the folder that holds it:
     defaults / audiences / legacy_kinds: {...}             # maps the engine reads
     publish_labels / reviewer_labels / title_words: {...}  # string-to-string maps the pages read
     site_repo_url: <url>          # the website repo's clone URL
-    procedures: {name: path}      # the page procedures' files
+    procedures: {name: path}      # procedure files the pages and messages name: canvas, library, geo
     git: {sync: manual|auto}      # default manual
 
 docs/reference/workspace-file.md documents every key.
@@ -121,6 +121,12 @@ class Settings:
                 "publish_labels": self.publish_labels, "reviewer_labels": self.reviewer_labels,
                 "title_words": self.title_words, "site_repo_url": self.site_repo_url,
                 "procedures": {k: s(v) for k, v in self.procedures.items()}, "git": self.git, "extra": self.extra}
+
+    def procedure_paths(self) -> dict[str, str]:
+        """The procedure files as pages and messages name them: relative to the workspace root (where the session
+        that reads them runs) when they are inside it."""
+        return {k: p.relative_to(self.root).as_posix() if p.is_relative_to(self.root) else str(p)
+                for k, p in self.procedures.items()}
 
 
 KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
@@ -238,6 +244,13 @@ def current() -> Settings | None:
         return settings()
     except WorkspaceError:
         return None
+
+
+def procedure(name: str) -> str | None:
+    """One procedure file (`procedures.<name>`) as messages name it, relative to the workspace root; None when the
+    workspace has none (the message then names no file)."""
+    s = current()
+    return s.procedure_paths().get(name) if s is not None else None
 
 
 def meta_defaults() -> dict:

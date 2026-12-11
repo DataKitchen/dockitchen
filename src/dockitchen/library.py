@@ -1,11 +1,11 @@
 """Writer library page (Chris, 2026-12-01): every Writer document, newest first, with a small hero image, a link to
 its flow canvas, and a "New document" form that sends the request to Claude.
 
-    dockitchen library      # writes writer/library/index.html + data.json + thumbs/
+    dockitchen library      # writes <state>/library/index.html + data.json + thumbs/
 
-Publish writer/library/index.html with files from writer/library/files.json (paths relative to the repo root) and capabilities
-{"db": {}, "user": {}, "comments": {}}. Its link is in writer/flow_canvases.json under "_library".
-How to handle a "New document" request: writer/docs/library.md.
+Publish <state>/library/index.html with files from <state>/library/files.json (paths relative to the workspace root)
+and capabilities {"db": {}, "user": {}, "comments": {}}. Its link is in <state>/library.json.
+How to handle a "New document" request: the workspace's `procedures.library` file.
 """
 import datetime as dt
 import json
@@ -429,7 +429,8 @@ def build():
         if doc not in present and doc not in {r.get("doc") for r in _read_json(_deleted(), [])}:
             record_deleted(doc, canvas)
     deleted = sorted({r["doc"] for r in _read_json(_deleted(), [])} - present)
-    data = {"built": rows[0]["updated"] if rows else "", "docs": rows, "deleted": deleted, **templates_data()}
+    data = {"built": rows[0]["updated"] if rows else "", "docs": rows, "deleted": deleted, **templates_data(),
+            "procedures": workspace_settings().procedure_paths()}
     (_out() / "data.json").write_text(json.dumps(data, indent=1))
     (_out() / "index.html").write_text(page_html(HERE / "library.html"))
     # repo-relative, so every machine writes the same files.json (Chris, 2026-12-02); prefix the repo root to publish

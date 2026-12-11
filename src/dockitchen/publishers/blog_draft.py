@@ -204,7 +204,7 @@ def blog_draft(doc: Document, settings: dict) -> PublishResult:
             problems.append("every FAQ heading must be a question ending in '?': " + "; ".join(bad[:3]))
         if problems:
             raise ValueError("blog_draft needs the SEO/GEO block: " + " and ".join(problems)
-                             + ". Run the GEO step (writer/docs/geo-step.md) first, or pass geo=false for a short post.")
+                             + ". Run the GEO step first, or pass geo=false for a short post.")
     doc = Document(rest + ([Element("rule:faq", "paragraph", None, "---")] + faq_elems if faq_elems else []))
     # Images (Chris, 2026-12-01): copy each rendered file to /images/blog/YYYY/MM/<slug>/ and point the post at it.
     doc_root = Path(settings.get("doc_root") or ".")

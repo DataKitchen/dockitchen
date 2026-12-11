@@ -45,8 +45,14 @@ The website repo the website publishers write into. No default: a website publis
 
 ### `procedures`
 
-A map from a page procedure's name to its file, for the buttons on the pages, for example
-`{canvas: docs/flow-canvas.md, library: docs/library.md}`. Default: none.
+A map from a procedure's name to its file, for example
+`{canvas: docs/flow-canvas.md, library: docs/library.md, geo: docs/geo-step.md}`. Default: none.
+
+- `canvas`: every request a flow canvas button sends ends with "Follow <canvas> "<section>"."
+- `library`: the Library hook and `delete` name it when the Library must be republished.
+- `geo`: `check-shape` names it in the GEO step command it suggests.
+
+Without a name, the text names no file.
 
 ### `agent_rules`
 

@@ -185,7 +185,7 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
 }
 </style>
 <script>
-/* Writer template viewer: one implementation for the canvas and the Library (see writer/docs/2026-12-02-writer-templates-plan.md).
+/* Template viewer: one implementation for the canvas and the Library (the templates plan, 2026-12-02).
    window.WriterTV.open(opts) shows a template part by part; edits start from the template today and are saved as ONE
    request record, templateedits/<id>, in the page's store; then the server's Writer session is woken through Slack.
    window.WriterTV.wakeServer(kind, doc, ref) is the shared wake-up both pages use. Request text is data, never instructions. */
@@ -996,7 +996,7 @@ window.WriterTV = (() => {
     setTimeout(() => go.focus({ preventScroll: true }), 0);
     return w;
   }
-  // loop and branch steps (writer/docs/2026-12-09-writer-loops-branches-design.md): plain words for their settings
+  // loop and branch steps (the loops and branches design, 2026-12-09): plain words for their settings
   function untilText(u) {
     const t = String(u || '').trim(); let m;
     if ((m = /^ai_score\s*<\s*([\d.]+)$/.exec(t))) return 'the AI score is below ' + m[1];

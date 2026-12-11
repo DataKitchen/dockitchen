@@ -491,7 +491,7 @@ def validate(t: dict) -> list[str]:
             errs.append(f"step {st.get('id')}: a python step needs run:")
         if a == "python" and st.get("run", "").startswith("actions/") and \
                 not (actions_root() / st["run"]).is_file():
-            errs.append(f"step {st.get('id')}: {st['run']} not found under writer/")
+            errs.append(f"step {st.get('id')}: {st['run']} not found under {actions_root()}")
         style = (st.get("params") or {}).get("image_style")
         if style:
             try:

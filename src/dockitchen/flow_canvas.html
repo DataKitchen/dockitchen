@@ -432,7 +432,7 @@ li.blk.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--
 @media (max-width: 640px) { .minimap { display: none !important; } .zfoot { gap: 8px; } .zfoot #z100, .zfoot .zoomv { display: none; } .bar .eyebrow { display: none; } .zfoot { flex-wrap: wrap; row-gap: 4px; } .themebtn { display: none; } }
 @media (max-width: 640px) { .legend { display: none; } .minimap { width: 140px; height: 92px; } .zoomctl .zslider { display: none; } .zfoot .hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .insp, .card { transition: none; } }
-/* ---- Loops and branches (2026-12-09; mockup writer/docs/mockups/loops-branches.html, approved by Chris) ---- */
+/* ---- Loops and branches (2026-12-09; from the loops-branches mockup, approved by Chris) ---- */
 /* Folded loop: one box with its numbers; click opens the rounds */
 .card.k-loop { display: flex; flex-direction: column; justify-content: safe center; gap: 6px; padding: 12px 16px; text-align: left;
   border: 2px dashed var(--review); background: var(--review-soft); color: var(--fg); font: inherit; overflow: hidden; }
@@ -977,7 +977,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const ld = document.getElementById('loading'); if (ld) { ld.remove(); fit(); } else apply();
   }
 
-  // ---- Delete from here (Chris, 2026-12-04; writer/docs/flow-canvas.md "Delete from here") ----
+  // ---- Delete from here (Chris, 2026-12-04; the canvas procedure, "Delete from here") ----
   // D.prune[step] = {steps: [what goes, step first], becomes: the step that becomes current, blocked: reason or ""}.
   // A press writes prunereq/<id> and wakes the server; the steps lock on the page until the record is done or failed.
   // step ids: sNNN (before 0.0.6) or s<yymmddHHMMSS>-<user>; the twin of engine/ids.py STEP_RE (a test compares them)
@@ -1147,7 +1147,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       try {
         await DB.collection('prunereq').doc(id).set(rec);
         lockPrune(id, rec, pl.becomes); done(false);
-        reachClaude('prune', `prunereq/${id}`, `Delete from here on ${D.doc}: ${sid} and everything after it, ${plural(n, 'step')} (prunereq/${id}). Follow writer/docs/flow-canvas.md "Delete from here".`, from);
+        reachClaude('prune', `prunereq/${id}`, `Delete from here on ${D.doc}: ${sid} and everything after it, ${plural(n, 'step')} (prunereq/${id}).${follow('Delete from here')}`, from);
       } catch (e) { yes.disabled = no.disabled = false; yes.textContent = `Delete ${plural(n, 'step')}`; banner('err', 'Could not send the delete' + (e && e.code ? ' (' + e.code + ')' : '') + '. Ask in chat instead.'); }
     };
     box.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(true); } };
@@ -1243,7 +1243,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 
   // ---- Loop from here…, Branch from here…, Pick this version (2026-12-09; the approved mockup) ----
   // Each confirm writes one record (loopreq/, branchreq/, pickreq/) and wakes the server like every other request; the
-  // server's Writer session runs `writer.py loop|branch|checkout` with --yes (writer/docs/flow-canvas.md).
+  // server's session runs `dockitchen loop|branch|pick` with --yes (the canvas procedure, D.procedures.canvas).
   // Costs use engine/loops.py loop_ceiling and engine/branches.py plan_branch's formula (tests/browser checks they agree).
   const JUDGE_CALLS = 2, MAX_ROUNDS = 5;
   const choices = () => ((D && D.template) || {}).choices || {};
@@ -1286,6 +1286,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const dim = (t) => el('span', 'dim', t);
   const radio = (name, val, checked, ...kids) => { const l = el('label', 'opt'), i = el('input'); i.type = 'radio'; i.name = name; i.value = val; i.checked = checked; l.append(i, ...kids); return l; };
   const select = (opts, val, label) => { const s = el('select', 'inp'); s.setAttribute('aria-label', label); for (const [v, t] of opts) { const o = el('option', null, t); o.value = v; o.selected = v === val; s.append(o); } return s; };
+  // Every request text ends by naming its section of the workspace's canvas procedure (`procedures.canvas`, in data.json).
+  const follow = (sec) => { const p = ((D && D.procedures) || {}).canvas; return p ? ` Follow ${p} "${sec}".` : ` Follow the canvas procedure, "${sec}".`; };
   async function sendRun(coll, kind, rec, text, anchor, okText) {   // the record first, then the wake-up; a failed wake-up marks it failed
     if (!DB) { banner('err', 'This view cannot send requests (open it on claude.ai with edit access). Ask in chat instead.'); return false; }
     if (inflight()) { banner('err', waitText()); return false; }
@@ -1346,7 +1348,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     go.onclick = async () => {
       if (!cur) return; const c = cur; go.disabled = true; go.textContent = 'Sending…';
       const rec = stamp({ doc: D.doc, step: sid, until: c.until, max_rounds: c.R, panel: c.chosen, ceiling: c.calls });
-      if (await sendRun('loopreq', 'loop', rec, `Loop from here on ${D.doc}: from ${sid} until ${c.until}, at most ${c.R} rounds, up to ${c.calls} model calls ({ref}). Follow writer/docs/flow-canvas.md "Loop from here".`,
+      if (await sendRun('loopreq', 'loop', rec, `Loop from here on ${D.doc}: from ${sid} until ${c.until}, at most ${c.R} rounds, up to ${c.calls} model calls ({ref}).${follow('Loop from here')}`,
         from, `Sent to Claude: a loop from ${sid}, up to ${c.calls} model calls. This canvas refreshes when it is done.`)) close();
       else { go.disabled = false; go.textContent = 'Run the loop'; }
     };
@@ -1445,7 +1447,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     go.onclick = async () => {
       if (!cur) return; const c = cur; go.disabled = true; go.textContent = 'Sending…';
       const rec = stamp({ doc: D.doc, step: sid, versions: c.vers, then: c.then, pick: c.pick, ceiling: c.total });
-      if (await sendRun('branchreq', 'branch', rec, `Branch from here on ${D.doc}: ${c.vers.length} versions from ${sid} (${c.vers.map((v) => v.name).join(', ')}), up to ${c.total} model calls ({ref}). Follow writer/docs/flow-canvas.md "Branch from here".`,
+      if (await sendRun('branchreq', 'branch', rec, `Branch from here on ${D.doc}: ${c.vers.length} versions from ${sid} (${c.vers.map((v) => v.name).join(', ')}), up to ${c.total} model calls ({ref}).${follow('Branch from here')}`,
         from, `Sent to Claude: ${c.vers.length} versions from ${sid}, up to ${c.total} model calls. This canvas refreshes when it is done.`)) close();
       else { go.disabled = false; go.textContent = 'Run the branch'; }
     };
@@ -1462,7 +1464,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const go = dlgBtn(`Pick ${ln.label}`, 'pri', async () => {
       go.disabled = true; go.textContent = 'Sending…';
       const rec = stamp({ doc: D.doc, head: ln.name, step: ln.step });
-      if (await sendRun('pickreq', 'pick', rec, `Pick this version on ${D.doc}: ${ln.label} (head ${ln.name}, ${ln.step}) becomes the shared version (main) ({ref}). Follow writer/docs/flow-canvas.md "Pick this version".`,
+      if (await sendRun('pickreq', 'pick', rec, `Pick this version on ${D.doc}: ${ln.label} (head ${ln.name}, ${ln.step}) becomes the shared version (main) ({ref}).${follow('Pick this version')}`,
         from, `Sent to Claude: ${ln.label} becomes the shared version (main). This canvas refreshes when it is done.`)) close();
       else { go.disabled = false; go.textContent = `Pick ${ln.label}`; }
     });
@@ -1783,7 +1785,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         try {
           if (inflight()) throw new Error(waitText());
           ref = await DB.collection('publish').add(req);
-          const via = await reachClaude('publish', `publish/${ref.id}`, `Publish ${D.doc} as: ${label}` + (ln ? `, the ${ln.label} version (head ${ln.name})` : '') + ` (publish/${ref.id}). Follow writer/docs/flow-canvas.md "Publish".`, document.querySelector(`.card[data-id="${CSS.escape(n.id)}"]`));
+          const via = await reachClaude('publish', `publish/${ref.id}`, `Publish ${D.doc} as: ${label}` + (ln ? `, the ${ln.label} version (head ${ln.name})` : '') + ` (publish/${ref.id}).${follow('Publish')}`, document.querySelector(`.card[data-id="${CSS.escape(n.id)}"]`));
           if (!via) throw new Error('no way to reach Claude');
           cf.replaceChildren(el('p', null, 'Sent to Claude. The result appears in the history below.'));
           PUB.note = ''; ta.value = '';
@@ -1820,7 +1822,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // The latest draft's paragraphs, headings and title are contenteditable. Each changed block is one doc in the page's
   // "edits" collection: {doc, node, step, run, pid, scope, base, text, by, at, status}; base and text are Markdown.
   // Unfocused, an edited block shows a word diff against the draft (green = added, red strikethrough = removed).
-  // On Rebuild each edit becomes a Writer `edit` step (no model call); see writer/docs/flow-canvas.md.
+  // On Rebuild each edit becomes an `edit` step (no model call); see the canvas procedure.
   let EDITS = [], pendingShow = false;
   const EDITOLD = {};
   const openEdits = () => EDITS.filter((e) => e.status !== 'done' && !lockedId(String(e.node || '')));
@@ -2145,7 +2147,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         try {
           if (inflight()) throw new Error(waitText());
           ref = await DB.collection('reviewreq').add(req);
-          const via = await reachClaude('review', `reviewreq/${ref.id}`, `Review ${D.doc}: run every reviewer and the meta-review on the draft after ${step} (reviewreq/${ref.id}). Follow writer/docs/flow-canvas.md "Review this draft".`, rb);
+          const via = await reachClaude('review', `reviewreq/${ref.id}`, `Review ${D.doc}: run every reviewer and the meta-review on the draft after ${step} (reviewreq/${ref.id}).${follow('Review this draft')}`, rb);
           if (!via) throw new Error('no way to reach Claude');
           cf.replaceChildren(el('span', null, 'Sent to Claude. The reviews and the new version appear on the canvas when they are done.'));
         } catch (e) {
@@ -2518,6 +2520,6 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (PRUNES.length) onPrune(PRUNES);
     trackFlights();
   })
-    .catch(() => { document.getElementById('loading').textContent = 'The flow data did not load. Rebuild with writer/flow_canvas.py.'; });
+    .catch(() => { document.getElementById('loading').textContent = 'The flow data did not load. Rebuild with dockitchen canvas.'; });
 })();
 </script>

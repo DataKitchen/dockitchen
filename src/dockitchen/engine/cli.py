@@ -172,14 +172,14 @@ def _refresh(doc: str) -> None:
 
 def _write_canvas(doc: str) -> None:
     """writing/<doc>/flow/: the zoomable flow canvas (prompts, drafts, reviews, picks), rebuilt after every
-    command (Chris, 2026-12-01). Publish flow/index.html with flow/data.json; see writer/docs/flow-canvas.md.
+    command (Chris, 2026-12-01). Publish flow/index.html with flow/data.json; see the workspace's canvas procedure (procedures.canvas).
     A canvas problem must never block a writing step."""
     try:
         from dockitchen import flow_canvas
         flow_canvas.build_canvas(doc)
     except Exception as e:
         print(f"warning: flow canvas not updated: {e}", file=sys.stderr)
-    try:    # the DocKitchen Library page lists every document; rebuild its list too (writer/docs/library.md)
+    try:    # the DocKitchen Library page lists every document; rebuild its list too (procedures.library)
         from dockitchen import library
         from dockitchen.engine.config import docs_root
         if Path(docs_root()).resolve() == library.DOCS.resolve():   # not for tests or a WRITER_DOCS sandbox
@@ -1116,7 +1116,9 @@ def cmd_delete(args) -> int:
     print(f"deleted {p.root}")
     if canvas:
         print(f"next: delete the flow canvas artifact {canvas} (Artifact delete)")
-    print("next: republish the DocKitchen Library (writer/docs/library.md), then run dockitchen library --published")
+    from dockitchen.workspace import procedure
+    lib = procedure("library")
+    print(f"next: republish the DocKitchen Library{f' ({lib})' if lib else ''}, then run dockitchen library --published")
     return OK
 
 

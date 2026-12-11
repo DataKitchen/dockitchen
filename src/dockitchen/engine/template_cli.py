@@ -1134,7 +1134,7 @@ def cmd_apply_edit(args) -> int:
 
 def rebuild_canvases(template: str | None = None, docs: list[str] | None = None) -> list[str]:
     """Rebuild writing/<doc>/flow/ for each document on the template (or the given docs), one at a time, then the
-    Library. Republishing them is Claude's job (Artifact publish, writer/docs/flow-canvas.md)."""
+    Library. Republishing them is Claude's job (Artifact publish, the workspace's canvas procedure)."""
     from dockitchen import flow_canvas
     names = docs if docs is not None else (docs_on(template) if template else _docs())
     for doc in names:
@@ -1220,8 +1220,10 @@ def cmd_check_shape(args) -> int:
         return OK
     for p in probs:
         print(f"SHAPE {p}")
-    print(f"next: the GEO step (writer/docs/geo-step.md): dockitchen add {doc} revise --scope document "
-          f"--body-file writer/docs/geo-step.md")
+    from dockitchen.workspace import procedure
+    geo = procedure("geo")
+    print(f"next: the GEO step ({geo}): dockitchen add {doc} revise --scope document --body-file {geo}" if geo else
+          f"next: the GEO step: dockitchen add {doc} revise --scope document --body-file <the GEO step's instruction>")
     return STOPPED
 
 

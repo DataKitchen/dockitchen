@@ -693,7 +693,7 @@ def build(docname: str):
         prune = {}
     out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "template": template_data(docname), "prune": prune,
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
-           "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline}
+           "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures()}
     if lane_rows:       # only with heads: a document without them builds exactly as before
         out["lanes"] = lane_rows
         out["after"] = {i: st.get("after") for i, st in all_steps.items()}      # each step's parent: lane-aware previews
@@ -750,6 +750,13 @@ def _audience_reviewers(destination: str) -> list[str]:
 
 
 TITLE_TAG = "<title>Flow Canvas · DocKitchen</title>"     # in flow_canvas.html; build_canvas and view replace it
+
+
+def _procedures() -> dict[str, str]:
+    """The workspace's procedure files (`procedures:`), which the page's request texts name; none outside one."""
+    from dockitchen.workspace import current
+    s = current()
+    return s.procedure_paths() if s is not None else {}
 
 
 def _title_words() -> dict[str, str]:

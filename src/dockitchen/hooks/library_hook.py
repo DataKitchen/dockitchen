@@ -45,7 +45,9 @@ def main() -> int:
            f"out of date. Republish it now: Artifact publish with url={url}, file_path={rel}/index.html and "
            f"files = the map in {rel}/files.json, its paths relative to the workspace root (prefix the workspace root "
            "for an absolute path; omit capabilities so they carry forward). Then run "
-           "`dockitchen library --published`. See writer/docs/library.md.")
+           "`dockitchen library --published`.")
+    if s.procedures.get("library"):
+        msg += f" See {s.procedure_paths()['library']}."
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))
     return 0
 
