@@ -98,8 +98,14 @@ Default: none (the message ends after the installed version).
 
 ### `defaults`
 
-Workspace defaults for the engine, as a map, for example the writer voice (`voice: writers/<name>`) and the
-meta-review settings (`meta_review: {persona: ..., model: ...}`). Default: `{}`.
+Workspace defaults for the engine, as a map. Default: `{}`.
+
+- `voice: writers/<name>`: the writer persona a writing step uses when neither the step nor the document's template
+  names one. Unset, such a step stops with `set defaults.voice in dockitchen.workspace.yaml (or give the template a
+  voice)`.
+- `meta_review: {persona, model, priorities, max_picks, auto}`: the meta-review settings before a template's
+  `review.meta`. Unset keys keep the engine's defaults (`judges/meta-reviewer`, the engine's judge model, no
+  priorities, no cap, on).
 
 ### `audiences`
 
@@ -133,7 +139,8 @@ The `flags` regexes are case-insensitive. Default: `{}` (every legacy document i
 
 ### `publish_labels`
 
-A map from a publisher, or `publisher:destination`, to the label the pages show. Default: `{}` (the key itself).
+A map from a publisher, or `publisher:destination`, to the label the pages show. Default: `{}` (a
+destination's own label, else the key itself).
 
 ### `reviewer_labels`
 
@@ -142,7 +149,7 @@ A map from a reviewer to the short label the pages show. Default: `{}` (the revi
 ### `title_words`
 
 A map from a word in a document's name to how a page title spells it, for example `{ai: AI, dbt: dbt}`. Other words
-are capitalized. Default: `{}`.
+are capitalized. Canvas pages are titled `<words> · DocKitchen`. Default: `{}`.
 
 ### `site_repo_url`
 

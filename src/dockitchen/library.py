@@ -158,9 +158,26 @@ def canvas_status(d: Path) -> str:
         return ""
 
 
-TARGETS = {"blog_draft": "DataKitchen.io blog", "blog_draft:main": "DataKitchen.io blog", "blog_draft:pharma": "Pharma blog",
-           "answer_draft": "DataKitchen.io answer", "answer_draft:data-teams": "DataKitchen.io answer",
-           "answer_draft:pharma": "Pharma answer", "gdoc": "Google Doc"}
+def publish_label(key: str) -> str:
+    """How the pages name a publish target (`blog_draft:main`, `gdoc`, a destination name): the workspace's
+    publish_labels, else the destination's label, else the key itself."""
+    from dockitchen.workspace import current
+    s = current()
+    if s is not None and key in s.publish_labels:
+        return s.publish_labels[key]
+    try:      # a destination name (Phase 1 records), e.g. "pharma-blog"
+        from dockitchen.engine.templates_lib import load_destination
+        return load_destination(key)["label"]
+    except Exception:  # noqa: BLE001
+        return key
+
+
+def reviewer_label(name: str) -> str:
+    """A reviewer's short label (`engineer 3` in the meta-reviewer's picks): the workspace's reviewer_labels, else
+    the reviewer's own name."""
+    from dockitchen.workspace import current
+    s = current()
+    return s.reviewer_labels.get(name, name) if s is not None else name
 
 
 def last_publish(d: Path):
@@ -174,14 +191,7 @@ def last_publish(d: Path):
         return None
     k, v = max(recs.items(), key=lambda kv: kv[1].get("at", ""))
     k = str(k).split("@", 1)[0]     # a version's publish is keyed <target>@<head> (2026-12-09)
-    label = TARGETS.get(k)
-    if label is None:      # a destination name (Phase 1 records), e.g. "pharma-blog"
-        try:
-            from dockitchen.engine.templates_lib import load_destination
-            label = load_destination(k)["label"]
-        except Exception:  # noqa: BLE001
-            label = k
-    return {"label": label, "at": v.get("at", "")}
+    return {"label": publish_label(k), "at": v.get("at", "")}
 
 
 def web_published(d: Path) -> bool:

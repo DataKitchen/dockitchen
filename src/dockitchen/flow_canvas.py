@@ -381,8 +381,8 @@ def build(docname: str):
             if meta_md.exists():   # the meta-reviewer picked the points (runs after every review round)
                 decision = read(meta_md)
                 picked = [l for l in read(doc / "meta" / f"{st['id']}.apply.txt").splitlines() if l.strip()]
-                short = {"skeptical-data-engineer": "engineer", "data-leader-buyer": "buyer", "writing-editor": "editor",
-                         "commercial-pharma-reviewer": "pharma", "design-reviewer": "design"}
+                from dockitchen.library import reviewer_label
+                short = {name: reviewer_label(name) for name in names}
                 refs = re.findall(r"([a-z]+) (\d+)", " ".join(re.findall(r"^\s*\d+\.\s*\[([^\]]+)\]", "\n".join(picked), re.M)))
                 for name in names:   # tell each review box which of its points the meta-reviewer picked
                     box = next(nn for nn in nodes if nn["id"] == f"{st['id']}-{name}-out")
@@ -433,9 +433,9 @@ def build(docname: str):
 
         # writing steps: draft, revise, rewrite, apply-review, edit
         sysp, userp = split_prompt(read(run / "prompt.md"))
-        persona_rel = st.get("persona") or "writers/datakitchen-writing-editor"
+        persona_rel = step_persona(st)
         persona_dir = content_dir("personas") / persona_rel
-        persona_file = persona_dir if persona_dir.is_file() else next(iter(sorted(persona_dir.glob("*.md"))), None) if persona_dir.is_dir() else None
+        persona_file = None if not persona_rel else persona_dir if persona_dir.is_file() else next(iter(sorted(persona_dir.glob("*.md"))), None) if persona_dir.is_dir() else None
         base_y = 300
         if prev_out is None:
             seed_tabs = [{"label": "Seed", "text": read(seed_now) if not stale else userp, "edit": rel(seed_now)}]
@@ -443,7 +443,7 @@ def build(docname: str):
             bid = node(id=f"{st['id']}-brief", kind="file", x=x(col), y=0, h=230, title="Brief (seed)", **runtag,
                        sub="recipe/seed.md" + (" · earlier version" if stale else ""), summary=f"{words(seed_tabs[0]['text']):,} words", tabs=seed_tabs)
             writer_persona = node(id=f"{st['id']}-persona", kind="file", x=x(col), y=300, h=230, **runtag,
-                                  title=persona_rel.split("/")[-1].replace("-", " ").capitalize().replace("Datakitchen", "DataKitchen"), sub="Writer persona = system prompt",
+                                  title=persona_title(persona_rel), sub="Writer persona = system prompt",
                                   summary=f"{words(sysp):,} words of house rules",
                                   tabs=[{"label": "System prompt", "text": sysp, "edit": rel(persona_file) if persona_file else None}])
             sid = node(id=f"{st['id']}-step", kind="file", x=x(col), y=600, h=200, title=f"{step_no(st['id'])}: {ACT.get(act, act)}", **runtag,
@@ -724,15 +724,41 @@ def template_data(docname: str) -> dict:
     return out
 
 
-WORDS = {"dq": "DQ", "sp": "SP", "ai": "AI", "nbrx": "NBRx", "testgen": "TestGen", "cli": "CLI", "dbt": "dbt",
-         "obs": "Observability", "datadog": "Datadog", "sqlserver": "SQL Server", "vs": "vs"}
-TITLES = {"pharma-dq-foundation-before-ai": "Pharma Post Flow Canvas"}   # already published under this name; keep it
+TITLE_TAG = "<title>Flow Canvas · DocKitchen</title>"     # in flow_canvas.html; build_canvas and view replace it
+
+
+def _title_words() -> dict[str, str]:
+    from dockitchen.workspace import current
+    s = current()
+    return s.title_words if s is not None else {}
 
 
 def page_title(docname: str) -> str:
-    """A short name for the canvas page, from the post's folder name (they are written as short names)."""
-    if docname in TITLES: return TITLES[docname]
-    return " ".join(WORDS.get(w, w.capitalize()) for w in docname.split("-")) + " Canvas"
+    """A short name for the canvas page, from the post's folder name (they are written as short names); the
+    workspace's title_words spell words like `sqlserver` (SQL Server)."""
+    words = _title_words()
+    return " ".join(words.get(w, w.capitalize()) for w in docname.split("-")) + " · DocKitchen"
+
+
+def step_persona(st: dict) -> str:
+    """The writer persona of a writing step: its own, else the workspace's defaults.voice, else none (the canvas
+    must still build)."""
+    if st.get("persona"):
+        return st["persona"]
+    from dockitchen.engine.runner import default_writer
+    from dockitchen.workspace import WorkspaceError
+    try:
+        return default_writer()
+    except WorkspaceError:
+        return ""
+
+
+def persona_title(ref: str) -> str:
+    """A persona's box title, in sentence case: `writers/acme-house-voice` -> `ACME house voice` with title_words
+    {acme: ACME}, else `Acme house voice`."""
+    words = _title_words()
+    parts = [w for w in ref.split("/")[-1].split("-") if w]
+    return " ".join(words.get(w, w.capitalize() if i == 0 else w) for i, w in enumerate(parts))
 
 
 def build_canvas(docname: str) -> Path:
@@ -743,7 +769,7 @@ def build_canvas(docname: str) -> Path:
     (out / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     from dockitchen.library import page_html
     (out / "index.html").write_text(page_html(HERE / "flow_canvas.html").replace(
-        "<title>Pharma Post Flow Canvas</title>", f"<title>{page_title(docname)}</title>", 1))
+        TITLE_TAG, f"<title>{page_title(docname)}</title>", 1))
     # images the drafts show: publish them beside the page under the same relative paths
     root = doc_paths(docname).root
     ws_root = workspace_settings().root

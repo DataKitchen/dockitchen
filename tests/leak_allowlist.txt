@@ -1,0 +1,7 @@
+# DataKitchen values still in the package, one per line: <path>[:<lines>] | <reason> | <removed in>
+# Paths are relative to src/dockitchen/; <lines> is a number or a range. Read by tests/test_leaks.py, which fails
+# on a stale entry (file gone, or lines past its end).
+publishers/blog_draft.py | the DataKitchen website blog publisher | Step 2.2 (website publishers move to the workspace)
+publishers/answer_draft.py | the DataKitchen website /answers/ publisher | Step 2.2 (website publishers move to the workspace)
+engine/template_cli.py:214-242 | backfill code (_published_kind, propose) naming the dk-/pharma- templates; 215-243 before Task 2 | leak gate (after Step 2.2)
+engine/cli.py:496-497 | docstring of is_pharma naming the pharma site | leak gate (after Step 2.2)

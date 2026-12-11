@@ -207,6 +207,27 @@ def settings(root: Path | None = None) -> Settings:
     return _load(workspace_root() if root is None else Path(root).resolve())
 
 
+def current() -> Settings | None:
+    """The workspace's settings, or None outside any workspace (callers then use their neutral defaults)."""
+    try:
+        return settings()
+    except WorkspaceError:
+        return None
+
+
+def meta_defaults() -> dict:
+    """The meta-review settings before a template's review.meta: the engine's defaults overlaid with the
+    workspace's `defaults.meta_review`."""
+    from dockitchen.engine.runner import JUDGE_MODEL
+    out = {"persona": "judges/meta-reviewer", "model": JUDGE_MODEL, "priorities": "", "max_picks": None, "auto": True}
+    s = current()
+    meta = (s.defaults.get("meta_review") if s is not None else None) or {}
+    if not isinstance(meta, dict):
+        raise WorkspaceError(f"{FILE}: defaults.meta_review must be a mapping, got {meta!r}")
+    out.update(meta)
+    return out
+
+
 _SPEC = re.compile(r"\A\s*(?:dockitchen\s*)?(>=|==)\s*(\d+)\.(\d+)\.(\d+)\s*\Z")
 
 

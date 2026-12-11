@@ -20,8 +20,8 @@ import yaml
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.graph import SEED, Graph, GraphError, render_mermaid
 from dockitchen.engine.personas import load_persona
-from dockitchen.engine.runner import (DEFAULT_MODEL, DEFAULT_WRITER, JUDGE_MODEL, WRITING, Stop, _is_image_making,
-                           _persona_refs, edit_base, run_step, step_inputs)
+from dockitchen.engine.runner import (DEFAULT_MODEL, JUDGE_MODEL, WRITING, Stop, _is_image_making,
+                           _persona_refs, default_writer, edit_base, run_step, step_inputs)
 from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps, new_step_path, next_step_id,
                           save_step, set_current, validate)
 from dockitchen.engine import replay as rp
@@ -522,15 +522,16 @@ def review_panel(doc: str) -> list[str]:
 
 
 def writer_for(doc: str) -> str:
-    """The writer persona for new writing steps: the template's voice, else DEFAULT_WRITER (legacy documents keep it)."""
+    """The writer persona for new writing steps: the template's voice, else the workspace's defaults.voice (legacy
+    documents keep it)."""
     snap = _snapshot(doc)
-    return (snap.voice if snap is not None and snap.voice and not snap.legacy else "") or DEFAULT_WRITER
+    return (snap.voice if snap is not None and snap.voice and not snap.legacy else "") or default_writer()
 
 
 def meta_settings(doc: str) -> dict:
-    """The meta-review settings: the template's review.meta from the snapshot over the defaults."""
-    out = {"persona": "judges/meta-reviewer", "model": "claude-opus-5-5", "priorities": "", "max_picks": None,
-           "auto": True}
+    """The meta-review settings: the template's review.meta from the snapshot over workspace.meta_defaults()."""
+    from dockitchen.workspace import meta_defaults
+    out = meta_defaults()
     snap = _snapshot(doc)
     if snap is not None:
         out.update({k: v for k, v in snap.meta.items() if v is not None})

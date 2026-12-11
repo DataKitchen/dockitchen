@@ -19,17 +19,22 @@ from dockitchen.engine import store  # noqa: E402
 from dockitchen.engine.config import doc_paths  # noqa: E402
 from dockitchen.engine.content import content_dir  # noqa: E402
 
-LABELS = {"skeptical-data-engineer": "engineer", "data-leader-buyer": "buyer", "writing-editor": "editor",
-          "commercial-pharma-reviewer": "pharma", "design-reviewer": "design"}
+
+def review_heading(reviewer: str) -> str:
+    """The heading of one reviewer's points in the prompt: its short label (workspace reviewer_labels), then its name."""
+    from dockitchen.library import reviewer_label
+    return f"## {reviewer_label(reviewer)} ({reviewer})"
+
+
 def _persona(ref: str = "judges/meta-reviewer") -> Path:
     return content_dir("personas") / f"{ref}.md"
 
 
 def settings(doc: str) -> dict:
     """persona, model, priorities file, max_picks and auto: the template's review.meta from the document's snapshot
-    (writing/<doc>/recipe/template/) over the defaults (judges/meta-reviewer, Opus)."""
-    out = {"persona": "judges/meta-reviewer", "model": "claude-opus-5-5", "priorities": "", "max_picks": None,
-           "auto": True}
+    (writing/<doc>/recipe/template/) over workspace.meta_defaults()."""
+    from dockitchen.workspace import meta_defaults
+    out = meta_defaults()
     from dockitchen.engine.templates_lib import read_snapshot
     snap = read_snapshot(doc)
     if snap is not None:
@@ -84,8 +89,7 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     parts = ["# Brief (seed)\n", (doc_dir / "recipe/seed.md").read_text(),
              "\n\n# Document\n", document.read_text(), "\n\n# Reviews\n"]
     for r in reviews:
-        label = LABELS.get(r.stem, r.stem)
-        parts.append(f"\n## {label} ({r.stem})\n\n{r.read_text().strip()}\n")
+        parts.append(f"\n{review_heading(r.stem)}\n\n{r.read_text().strip()}\n")
     system, s = system_prompt(doc)
     model = model or s["model"]
     user = "".join(parts)

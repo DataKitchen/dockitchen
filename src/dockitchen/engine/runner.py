@@ -32,7 +32,6 @@ from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
 from dockitchen.engine.steps import Step, list_steps
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
 
-DEFAULT_WRITER = "writers/datakitchen-writing-editor"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 JUDGE_MODEL = "claude-opus-5-5"
 WRITING = ("draft", "revise", "rewrite", "apply-review")
@@ -109,6 +108,16 @@ def _is_image_making(step: Step) -> bool:
             and not (step.target and _SUB_RE.fullmatch(step.target)))
 
 
+def default_writer() -> str:
+    """The writer persona a writing step without its own uses: the workspace's `defaults.voice`."""
+    from dockitchen.workspace import WorkspaceError, current
+    s = current()
+    voice = (s.defaults.get("voice") if s is not None else None) or ""
+    if not voice:
+        raise WorkspaceError("set defaults.voice in dockitchen.workspace.yaml (or give the template a voice)")
+    return str(voice)
+
+
 def _persona_refs(step: Step) -> list[str]:
     if step.action == "review":
         return [r if "/" in r else f"reviewers/{r}" for r in step.reviewers]
@@ -119,7 +128,7 @@ def _persona_refs(step: Step) -> list[str]:
     if step.action == "judge":
         return [_rubric_ref(step), "judges/judge"]
     if step.action in WRITING or step.action == "guard":
-        return [step.persona or DEFAULT_WRITER]
+        return [step.persona or default_writer()]
     return []
 
 

@@ -354,7 +354,7 @@ def build_page(doc: str) -> Path:
     out.mkdir(parents=True)
     blob = json.dumps(data, ensure_ascii=False)
     (out / "data.json").write_text(blob)
-    title = "<title>Pharma Post Flow Canvas</title>"
+    title = fc.TITLE_TAG
     inline = blob.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     (out / "index.html").write_text(page_html(fc.HERE / "flow_canvas.html").replace(
         title, f"<title>{fc.page_title(doc)}</title>" + _SHIM % inline, 1))

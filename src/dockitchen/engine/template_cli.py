@@ -140,8 +140,7 @@ def cmd_show(args) -> int:
     print(", ".join((t.get("review") or {}).get("panel") or []))
     head("Meta-review", "review.meta")
     m = (t.get("review") or {}).get("meta") or {}
-    print(f"persona {m.get('persona', 'judges/meta-reviewer')}, model {m.get('model', 'claude-opus-5-5')}, "
-          f"max picks {m.get('max_picks', 'none')}, {'on' if m.get('auto', True) else 'off'}")
+    print(meta_line(m))
     if m.get("priorities"):
         print(f"priorities ({m['priorities']}):")
         print(v["files"].get(m["priorities"], "").rstrip())
@@ -242,6 +241,16 @@ def propose(doc: str) -> tuple[str, str]:
     else:
         kind, why = "blog", "no answer shape"
     return f"{'pharma' if pharma else 'dk'}-{kind}", why + (", seed says pharma" if pharma else "")
+
+
+def meta_line(meta: dict) -> str:
+    """One line for `template show`: the template's review.meta over workspace.meta_defaults()."""
+    from dockitchen.workspace import meta_defaults
+    m = meta_defaults()
+    m.update({k: v for k, v in meta.items() if v is not None})
+    picks = "none" if m.get("max_picks") is None else m["max_picks"]
+    return (f"persona {m['persona']}, model {m['model']}, max picks {picks}, "
+            f"{'on' if m.get('auto', True) else 'off'}")
 
 
 def _changes(doc: str, name: str) -> str:

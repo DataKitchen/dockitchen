@@ -19,9 +19,10 @@ SRC = PKG.parent
 # 0.0.3 for the rename to "DocKitchen Library" (page text only). instructions.html named v0.0.4 in its install line
 # in 0.0.4 (page text only). In 0.0.5 it became generic DocKitchen text (the workspace adds its own tab through
 # `instructions:`) and its install line takes the version from dockitchen.__version__ at build time, so the pin no
-# longer changes with each release (page text only).
+# longer changes with each release (page text only). In 0.0.6 (Step 2.1, Task 2) flow_canvas.html's <title> became
+# the neutral placeholder flow_canvas.TITLE_TAG (page text only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "c8ce73f7faa6cc03347291f59858c33cbe9e64055fdb7c90f03eb80d968795fe",
+    "flow_canvas.html": "2ea57eef2af44ed214c0d6c303d08e65d6ee5f07445c6294ed45c39ff6c1c403",
     "instructions.html": "1eb972cad6a88a0beb193ac2bf5362800e69cecae3bf182c2c18c1aebbbab10f",
     "library.html": "f236da875cdb7d3a1a4e606b27548bdff3c6b78e37792efc75da7e036298b573",
     "template_viewer.html": "d6db86518b55dc1d41184ae8a03d7b605f4c4ee7b705679d108e2ca8542e6f12",

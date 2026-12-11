@@ -19,7 +19,7 @@ D = "demo"
 
 @pytest.fixture
 def ws(tmp_workspace):
-    return tmp_workspace(docs="docs")
+    return tmp_workspace(docs="docs", defaults={"voice": "writers/house"})
 
 
 def new_doc(name=D, template=None):
@@ -225,7 +225,7 @@ def test_open_writes_only_to_a_temp_dir(ws, capsys, monkeypatch, tmp_path):
     data = json.loads((page.parent / "data.json").read_text())
     assert data["doc"] == D
     html = page.read_text()
-    assert "<title>Demo Canvas</title>" in html and "__DK_VIEW_DATA__" in html
+    assert "<title>Demo · DocKitchen</title>" in html and "__DK_VIEW_DATA__" in html
     assert str(page) in out
     assert page.parent == tmp / "dockitchen-view" / D
     (page.parent / "stale.txt").write_text("old")

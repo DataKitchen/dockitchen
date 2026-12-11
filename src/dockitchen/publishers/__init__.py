@@ -11,15 +11,16 @@ class PublishResult:
     record: dict = field(default_factory=dict)
 
 
-SITE_REPO_URL = "git@gitlab.com:dkinternal/datakitchen-website.git"
-
-
 def require_site_repo(repo) -> None:
-    """Website publishes write into the DataKitchen website repo, cloned next to sales-and-marketing (Chris, 2026-12-01)."""
+    """Website publishes write into the website repo (workspace `site_repo`); the message names its clone URL
+    (workspace `site_repo_url`) when the workspace gives one."""
     from pathlib import Path
+    from dockitchen.workspace import current
     if not (Path(repo) / "sites" / "main").is_dir():
-        raise ValueError(f"the DataKitchen website repo is not at {repo}. Clone it next to sales-and-marketing: "
-                         f"git clone {SITE_REPO_URL} (or pass --set site_repo=<path>)")
+        s = current()
+        url = s.site_repo_url if s is not None else None
+        clone = f"Clone it: git clone {url} " if url else ""
+        raise ValueError(f"the website repo is not at {repo}. {clone}(or pass --set site_repo=<path>)")
 
 
 def published_by_this_doc(doc_root, path) -> bool:
