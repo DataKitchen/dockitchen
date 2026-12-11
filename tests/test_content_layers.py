@@ -126,17 +126,53 @@ def test_workspace_shadows_pack(tmp_workspace, make_pack):
                                                "destinations/site.yaml"]      # what `org status` lists
 
 
-def test_sandbox_wins_over_layers(tmp_workspace, make_pack, monkeypatch, tmp_path):
+def test_sandbox_wins_over_layers(tmp_workspace, make_pack, monkeypatch):
+    """The plugin host's $WRITER_DOCS is the workspace's documents root: its folder first, then the layers."""
     repo, head = make_pack({"personas/reviewers/skeptic.md": "PACK\n", "personas/reviewers/only-pack.md": "P\n"})
-    _workspace(tmp_workspace, repo, head, {"personas/reviewers/skeptic.md": "MINE\n"})
-    sandbox = tmp_path / "sandbox"
-    (sandbox / "personas" / "reviewers").mkdir(parents=True)
-    (sandbox / "personas" / "reviewers" / "skeptic.md").write_text("SANDBOX\n")
-    monkeypatch.setenv("WRITER_DOCS", str(sandbox))
+    root = _workspace(tmp_workspace, repo, head, {"docs/personas/reviewers/skeptic.md": "SANDBOX\n"},
+                      personas="people")
+    monkeypatch.setenv("WRITER_DOCS", str(root / "docs"))
     from dockitchen.engine.personas import load_persona
     assert load_persona("reviewers/skeptic").text == "SANDBOX\n"
     assert load_persona("reviewers/only-pack").text == "P\n"
-    assert content.content_dirs("personas")[0] == sandbox / "personas"
+    assert content.content_dirs("personas") == (root / "docs" / "personas", root / "people",
+                                                 workspace.settings().org_root / "personas")
+
+
+def test_foreign_sandbox_is_exclusive(tmp_workspace, make_pack, monkeypatch, tmp_path):
+    """A test sandbox elsewhere sees only its own folders, as before layers: no workspace file, no pack file."""
+    from dockitchen.engine.personas import load_persona
+    repo, head = make_pack({"personas/reviewers/pack.md": "P\n", "destinations/pd.yaml": "name: pd\n",
+                            "templates/_shared/x.md": "P\n"})
+    _workspace(tmp_workspace, repo, head, {"personas/reviewers/mine.md": "M\n", "destinations/wd.yaml": "name: wd\n"})
+    sandbox = tmp_path / "sandbox"
+    for kind in ("personas/reviewers", "destinations", "templates"):
+        (sandbox / kind).mkdir(parents=True)
+    (sandbox / "personas" / "reviewers" / "own.md").write_text("S\n")
+    monkeypatch.setenv("WRITER_DOCS", str(sandbox))
+    for kind in ("personas", "destinations", "templates"):
+        assert content.content_dirs(kind) == (sandbox / kind,)
+    assert tl.reviewer_choices() == ["own"]
+    assert tl.list_destinations() == []
+    with pytest.raises(FileNotFoundError):
+        load_persona("reviewers/pack")
+    with pytest.raises(FileNotFoundError):
+        load_persona("reviewers/mine")
+    with pytest.raises(tl.TemplateError):
+        tl.read_part("_shared/x.md")
+    assert content.find("personas", "reviewers/pack.md") == sandbox / "personas" / "reviewers" / "pack.md"
+
+
+def test_plugin_host_sandbox_sees_pack(tmp_workspace, make_pack, monkeypatch):
+    """runner.py runs a template plugin with WRITER_DOCS=docs_root(): pack personas must still load there."""
+    from dockitchen.engine.personas import load_persona
+    repo, head = make_pack({"personas/reviewers/skeptic.md": "You doubt.\n"})
+    root = _workspace(tmp_workspace, repo, head, docs="docs")
+    (root / "docs").mkdir()
+    monkeypatch.setenv("WRITER_DOCS", str(root / "docs"))
+    p = load_persona("reviewers/skeptic")
+    assert p.text == "You doubt.\n" and p.hash == sha("You doubt.\n")
+    assert tl.reviewer_choices() == ["skeptic"]
 
 
 def test_listing_union(tmp_workspace, make_pack):

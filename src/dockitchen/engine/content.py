@@ -1,9 +1,9 @@
 """The workspace's content folders: templates, personas and destinations, in layers.
 
-    content_dirs(kind) the folders holding `kind`, first wins: $WRITER_DOCS/<kind> when $WRITER_DOCS is set (a test
-                       sandbox, or the documents root a template plugin runs with; it wins over every layer), then the
-                       workspace's own folder (its `<kind>:` key, else <workspace root>/<kind>), then the org pack's
-                       <pack root>/<kind> (Settings.layers).
+    content_dirs(kind) the folders holding `kind`, first wins: the workspace's own folder (its `<kind>:` key, else
+                       <workspace root>/<kind>), then the org pack's <pack root>/<kind> (Settings.layers). A test
+                       sandbox ($WRITER_DOCS) is exclusive; $WRITER_DOCS naming the workspace's own documents root
+                       (the template-plugin host) goes first and keeps the layers after it.
     content_dir(kind)  the first of them: where a new file goes.
     find(kind, rel)    the first layer holding `rel`, else content_dir(kind) / rel, so a missing file still hashes as
                        missing and its error names the workspace's folder.
@@ -65,14 +65,26 @@ def _settings_or_none(sandboxed: bool):
 
 
 def content_dirs(kind: Kind) -> tuple[Path, ...]:
-    """The folders holding `kind`, first wins: the sandbox ($WRITER_DOCS), the workspace's own, the org pack's."""
+    """The folders holding `kind`, first wins.
+
+    No $WRITER_DOCS: the workspace's own folder, then the org pack's (Settings.layers).
+    $WRITER_DOCS naming the workspace's own documents root (the template-plugin host, runner.py): the sandbox's
+    folder, then the workspace's, then the pack's, without repeats.
+    Any other $WRITER_DOCS (a test sandbox) is exclusive, as before layers: only $WRITER_DOCS/<kind>. A sandbox with no
+    templates/ or destinations/ folder of its own reads the workspace's layers for that kind (templates_root did)."""
     _check(kind)
     env = os.environ.get("WRITER_DOCS")
-    out = [Path(env) / kind] if env else []
-    s = _settings_or_none(bool(env))
-    if s is not None:
-        out += [d for d in s.layers(kind) if d not in out]
-    return tuple(out)
+    if not env:
+        return _settings_or_none(False).layers(kind)
+    sandbox = Path(env) / kind
+    s = _settings_or_none(True)
+    if s is None:
+        return (sandbox,)
+    if Path(env).resolve() == Path(s.docs).resolve():
+        return (sandbox, *[d for d in s.layers(kind) if d.resolve() != sandbox.resolve()])
+    if kind != "personas" and not sandbox.is_dir():
+        return s.layers(kind)
+    return (sandbox,)
 
 
 def find(kind: Kind, rel: str | Path) -> Path:
