@@ -140,6 +140,38 @@ def test_a_pruned_checkout_falls_back_to_main(cli, two, monkeypatch):
     assert get_current(D) == s2                            # chris's own checkout is untouched
 
 
+def test_off_main_prune_of_main_moves_main_to_the_cut_parent(cli, two, monkeypatch):
+    """Fix round 1: chris (off main, on a side step) prunes the branch holding main. main moves to the cut step's
+    parent, not to chris's checkout; chris stays where he is."""
+    s1, s2 = two
+    assert cli("checkout", D, s1, user="chris")[0] == 0
+    s3 = add_and_run(cli, "revise", 3, user="chris", after=s1)      # chris's side step; main stays s2
+    s4 = add_and_run(cli, "revise", 4, user="gil")                  # gil on main: main moves to s4
+    assert heads.read(D)["main"] == s4
+    code, out = cli("prune", D, s4, "--yes", user="chris")
+    assert code == 0, out
+    assert heads.read(D)["main"] == s2                     # the parent of the cut step, not chris's s3
+    as_user(monkeypatch, "chris")
+    assert get_current(D) == s3
+    as_user(monkeypatch, "gil")
+    assert get_current(D) == s2
+
+
+def test_off_main_prune_of_own_branch_moves_only_the_user(cli, two, monkeypatch):
+    s1, s2 = two
+    assert cli("checkout", D, s1, user="chris")[0] == 0
+    s3 = add_and_run(cli, "revise", 3, user="chris", after=s1)
+    s4 = add_and_run(cli, "revise", 4, user="chris", after=s3)
+    assert get_current(D) == s4 and heads.read(D)["main"] == s2
+    code, out = cli("prune", D, s3, "--yes", user="chris")
+    assert code == 0, out
+    assert heads.read(D)["main"] == s2                     # main untouched
+    as_user(monkeypatch, "chris")
+    assert get_current(D) == s1 and heads.user_state(D)["current"] == s1     # only chris fell back, to the parent
+    as_user(monkeypatch, "gil")
+    assert get_current(D) == s2
+
+
 def test_pick_moves_main(cli, two, monkeypatch):
     s1, s2 = two
     s3 = add_and_run(cli, "revise", 3, after=s1)

@@ -1140,11 +1140,12 @@ def prune_plan(doc: str, step: str) -> dict:
     return {"steps": ids, "becomes": _becomes(doc, g, step, ids), "blocked": _web_publish_block(doc, g, step)}
 
 
-def _becomes(doc: str, g, step: str, ids: list) -> str:
-    """The step that is current after deleting `ids` (from `step`): current itself when it stays; else the deleted
-    step's parent; but when a whole named version goes (the current one) and others remain, the first remaining
-    version's head (approved in the mockup, 2026-12-09: the next remaining version becomes current)."""
-    cur = get_current(doc)
+def _becomes(doc: str, g, step: str, ids: list, cur: Optional[str] = None) -> str:
+    """Where `cur` (default: this person's current step) is after deleting `ids` (from `step`): `cur` itself when it
+    stays; else the deleted step's parent; but when a whole named version goes (the current one) and others remain,
+    the first remaining version's head (approved in the mockup, 2026-12-09: the next remaining version becomes
+    current). `cmd_prune` asks it twice: once for the shared `main`, once for the person's own checkout."""
+    cur = get_current(doc) if cur is None else cur
     if cur not in ids:
         return cur
     new = g.parent(step)
@@ -1254,6 +1255,9 @@ def cmd_prune(args) -> int:
     files = [g.steps[i].path for i in ids]
     builds = [doc_paths(doc).build / i for i in ids if (doc_paths(doc).build / i).exists()]
     becomes = _becomes(doc, g, args.step, ids)
+    main_was, mine_was = heads.main(doc), heads.user_current(doc)
+    main_becomes = _becomes(doc, g, args.step, ids, main_was)                 # main: the cut step's parent rule
+    mine_becomes = _becomes(doc, g, args.step, ids, mine_was) if mine_was else None
     if not args.yes:
         print(f"prune {args.step} would delete {len(ids)} steps:")
         for f in files:
@@ -1267,10 +1271,10 @@ def cmd_prune(args) -> int:
         delete_step(doc, i)
     for b in builds:
         shutil.rmtree(b)
-    if heads.main(doc) in ids:       # the shared version was cut: it moves up, for everyone
-        heads.set_main(doc, becomes)
-    if get_current(doc) in ids:
-        set_current(doc, becomes)
+    if main_was in ids:             # the shared version was cut: it moves up, for everyone, whatever this person has
+        heads.set_main(doc, main_becomes)       # checked out
+    if mine_was in ids:             # this person's own checkout was cut: only their state falls back
+        heads.set_user_current(doc, mine_becomes)
     from dockitchen.engine import branches, loops
     branches.repair_heads(doc)
     loops.mark_cut(doc, args.step, ids)
