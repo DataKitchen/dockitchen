@@ -80,6 +80,7 @@ then `dockitchen canvases rebuild --template <name>`).
 | "new blog post about X" / "new answer: what is ...?" | `dockitchen new <doc> --template <t> --input ...` (above), then the draft |
 | "what templates are there" / "show me the blog template" | `dockitchen template list` / `dockitchen template show <t>` |
 | "make a copy of the blog template for Sam that ..." | write a record and run `dockitchen template apply-edit --record <file.json>` with `action: save_as` (below); show the diff and the commit |
+| "change the blog template" / "edit the blog template: add a step, change the brief" | write a record and run `dockitchen template apply-edit --record <file.json>` with `action: save` (below); show the diff and the commit, then republish the canvases and the Library |
 | "the blog meta-review should always keep the compliance points" | edit the shared meta-review file in `_shared/` (a `save` record with `meta.priorities`, or by hand and commit); show the diff |
 | "make that a rule for blog posts" | `dockitchen template rule add <t> "<rule>"` (ask whether it belongs in a `_shared/` file instead) |
 | "this post should be on the template" | `dockitchen template adopt <doc> <template>` (baseline: nothing goes stale); `--switch` to change templates |

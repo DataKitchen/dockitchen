@@ -1,4 +1,5 @@
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,12 +18,25 @@ STATE = "state.yaml"
 OLD_STATE = "writer.yaml"       # the state file's name before 0.0.6; `dockitchen migrate` renames it
 
 
+_WARNED: set[str] = set()
+
+
+def _warn_both(root: Path) -> None:
+    """Once per folder and process: `writer.yaml` sits beside `state.yaml`, and only `state.yaml` is read."""
+    if str(root) not in _WARNED:
+        _WARNED.add(str(root))
+        print(f"warning: {root.name} has both writer.yaml and state.yaml; state.yaml is used and writer.yaml is "
+              f"ignored, so check state.yaml has everything and delete writer.yaml.", file=sys.stderr)
+
+
 def state_file_for(root: Path) -> Path:
     """A document folder's state file: `state.yaml` when it exists, else `writer.yaml` when that exists (a document
     not migrated yet), else `state.yaml`."""
     root = Path(root)
     new = root / STATE
     if new.exists():
+        if (root / OLD_STATE).exists():
+            _warn_both(root)
         return new
     old = root / OLD_STATE
     return old if old.exists() else new

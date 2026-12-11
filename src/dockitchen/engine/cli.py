@@ -1698,11 +1698,11 @@ def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="dockitchen", description="DocKitchen: replayable documents")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def cmd(name, fn, help, step=True):
+    def cmd(name, fn, help, step=True, step_help=None):
         p = sub.add_parser(name, help=help)
         p.add_argument("doc")
         if step:
-            p.add_argument("step")
+            p.add_argument("step", help=step_help)
         p.set_defaults(fn=fn)
         return p
 
@@ -1760,7 +1760,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true")
     p.add_argument("--expect", help="comma-separated step ids the caller expects to delete; refuse if they differ")
 
-    cmd("publish", cmd_publish, "run a publish step")
+    cmd("publish", cmd_publish, "run a publish step",
+        step_help="the publish step to run (an id from `dockitchen status`); other steps are refused")
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")
     p.add_argument("target")

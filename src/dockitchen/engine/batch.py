@@ -51,7 +51,7 @@ def rows(t: dict, source: Path) -> list[dict]:
         return [{"doc": slug(f.stem), "inputs": {SOURCES: f.read_text()}} for f in files]
     if not source.is_file():
         _bad(f"no file or folder {source}")
-    with source.open(newline="") as fh:
+    with source.open(newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         data = [dict(r) for r in reader]
     key = _first_required(t)

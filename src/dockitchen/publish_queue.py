@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -158,6 +159,7 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     destination, and the request records `head`. Without `head`, a pinned step on a version's trail names that
     version as the head."""
     tg = targets()
+    by = by or os.environ.get("DOCKITCHEN_REQUESTED_BY", "").strip()    # the server's watcher sets it from the Slack sender
     h = None
     inferred = False
     if not head and (docs_root() / doc / "recipe" / "seed.md").exists():
@@ -184,6 +186,10 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     d = docs_root() / doc
     if not (d / "recipe" / "seed.md").exists():
         raise SystemExit(f"no Writer document {doc!r}")
+    if step and step != "seed":
+        from dockitchen.engine.steps import list_steps
+        if step not in {s.id for s in list_steps(doc)}:
+            raise SystemExit(f"no step {step} in {doc}; name one of its steps or leave --step out")
     step = step or _main_step(doc)
     pin = {"step": step, "doc_sha": _doc_hash(doc, step)} if step and step != "seed" else {}
     out = d / "publish_requests"
