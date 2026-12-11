@@ -60,6 +60,31 @@ repo with your git identity. When `--requested-by` or `$DOCKITCHEN_REQUESTED_BY`
 `Requested-by: <v>` line (the flag wins). `--push` pushes the commit, but only when it is the one commit ahead of the
 upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`.
 
+## Org pack and checks
+
+### `dockitchen org status`
+
+`dockitchen org status [--json]` shows the workspace's `org:` pin, the folder the pack is read from, the user
+config's local override and, when that clone is at another commit, the warning `using local pack at <path> (<sha>),
+workspace pins <rev>`. It lists the pack's template, persona and destination files the workspace shadows with its
+own. Exit 1 when the pack can't be checked out.
+
+### `dockitchen org fetch`
+
+Checks the pinned commit out into the cache (`~/.cache/dockitchen/orgs/<name>/<rev>/`), so later commands run
+offline.
+
+### `dockitchen org update`
+
+`dockitchen org update [--rev <sha>]` pins another commit: `--rev`, else the pack repo's `main`. It checks the commit
+out first (a rev the repo lacks changes nothing), rewrites `rev:` in `dockitchen.workspace.yaml` and commits that
+file under the workspace's [git sync](#git-sync) rules.
+
+### `dockitchen doctor`
+
+One line per check: the installed version, the workspace, its `requires`, and `org <name> @ <short rev> ok` or why the
+pack does not load. Exit 1 when a check fails.
+
 ## Documents
 
 ### `dockitchen migrate`

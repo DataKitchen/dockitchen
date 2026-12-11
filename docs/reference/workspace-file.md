@@ -163,6 +163,46 @@ are capitalized. Canvas pages are titled `<words> · DocKitchen`. Default: `{}`.
 
 The clone URL of the website repo in `site_repo`, for messages that tell someone how to get it. Default: none.
 
+### `include_labels`
+
+A map from an include (a section or block a template can add) to the label the pages show. Default: `{}`.
+
+### `kind_accent`
+
+The CSS color the pages use as the accent for a document kind. Default: none (the pages' own).
+
+## Publishers
+
+### `publishers`
+
+A map from a publisher name to the Python file that implements it, relative to the file that names it (the workspace
+root, or the org pack's root). Default: `{}`.
+
+## Org pack
+
+### `org`
+
+`{name, repo, rev}`: an organization pack, a git repo pinned by commit, that the organization's workspaces share.
+`name` is letters, digits, `-`, `_` and `.`; `repo` a git URL or a path (relative to the workspace root); `rev` a
+commit sha. Default: none.
+
+The pack's root holds `dockitchen.org.yaml` and the content folders `templates/`, `personas/` and `destinations/`.
+The pack file may set `name` and these keys: `actions`, `plugin_deps`, `plugin_pythonpath`, `agent_rules`,
+`instructions`, `procedures`, `defaults`, `audiences`, `legacy_kinds`, `publish_labels`, `reviewer_labels`,
+`title_words`, `include_labels`, `site_repo_url`, `publishers` and `kind_accent`. Its paths are relative to the pack
+root. `venvs` and `site_repo` name paths on one machine, so a pack that sets them is refused. Other keys are kept,
+unused.
+
+The workspace file wins over the pack: a scalar or path the workspace sets replaces the pack's, a map is merged entry
+by entry (the workspace's entry wins), and a list the workspace sets replaces the pack's. A template, persona or
+destination file found in both the workspace's folder and the pack's comes from the workspace.
+
+DocKitchen checks the pinned commit out into `~/.cache/dockitchen/orgs/<name>/<rev>/` (`$XDG_CACHE_HOME`, or
+`$DOCKITCHEN_CACHE` in place of `~/.cache/dockitchen`) and reuses it after that. The user config's `orgs` can point
+the pack at a local clone instead. When the pinned commit can't be checked out (offline with no cache, a rev the repo
+no longer has), every command stops and names `dockitchen org fetch`; nothing runs on the product's defaults. See
+[`dockitchen org`](commands.md#dockitchen-org-status).
+
 ## Git
 
 ### `git`

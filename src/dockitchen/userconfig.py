@@ -3,6 +3,8 @@
     current: docs-team
     workspaces:
       docs-team: {path: /Users/me/docs-repo, remote: <origin url>, branch: main}
+    orgs:
+      acme: {path: /Users/me/acme-pack}     # use this local clone of the `acme` org pack instead of the pinned commit
 
 It names workspaces and records which one `dockitchen` uses when the current folder is in none. It holds no
 secrets and never changes a workspace's files. docs/reference/user-config.md describes it.
@@ -25,7 +27,8 @@ def path() -> Path:
 
 
 def load() -> dict:
-    """{"current": name or None, "workspaces": {name: {"path", "remote", "branch"}}}; empty when there is no file."""
+    """{"current": name or None, "workspaces": {name: {"path", "remote", "branch"}}, "orgs": {name: {"path"}}};
+    empty when there is no file."""
     import yaml
     f = path()
     try:
@@ -34,11 +37,18 @@ def load() -> dict:
         raise WorkspaceError(f"{f}: {e}") from None
     if data is None:
         data = {}
-    if not isinstance(data, dict) or not isinstance(data.get("workspaces") or {}, dict):
-        raise WorkspaceError(f"{f}: expected `current:` and a `workspaces:` mapping")
-    workspaces = {str(k): dict(v) if isinstance(v, dict) else {"path": v}
-                  for k, v in (data.get("workspaces") or {}).items()}
-    return {"current": data.get("current"), "workspaces": workspaces}
+    if not isinstance(data, dict) or not isinstance(data.get("workspaces") or {}, dict) \
+            or not isinstance(data.get("orgs") or {}, dict):
+        raise WorkspaceError(f"{f}: expected `current:` and `workspaces:` and `orgs:` mappings")
+    entries = lambda key: {str(k): dict(v) if isinstance(v, dict) else {"path": v}  # noqa: E731
+                           for k, v in (data.get(key) or {}).items()}
+    return {"current": data.get("current"), "workspaces": entries("workspaces"), "orgs": entries("orgs")}
+
+
+def org_override(name: str) -> Path | None:
+    """The local clone `orgs.<name>.path` points the org pack `name` at, or None."""
+    value = (load()["orgs"].get(name) or {}).get("path")
+    return Path(str(value)).expanduser() if value else None
 
 
 def save(cfg: dict) -> None:
@@ -49,8 +59,10 @@ def save(cfg: dict) -> None:
     fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".config-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as out:
-            yaml.safe_dump({"current": cfg.get("current"), "workspaces": cfg.get("workspaces") or {}}, out,
-                           sort_keys=False)
+            data = {"current": cfg.get("current"), "workspaces": cfg.get("workspaces") or {}}
+            if cfg.get("orgs"):
+                data["orgs"] = cfg["orgs"]
+            yaml.safe_dump(data, out, sort_keys=False)
         os.replace(tmp, f)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

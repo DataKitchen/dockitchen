@@ -23,6 +23,8 @@ SETUP = {
     "clone": ("clone_cmd", "clone a workspace repo and name it"),
     "connect": ("connect", "connect git: name, clone or make a workspace, then check fetch and push"),
     "commit": ("commit_cmd", "commit paths in the workspace's repo (Requested-by, --push)"),
+    "org": ("org_cmd", "the workspace's org pack: status | fetch | update [--rev <sha>]"),
+    "doctor": ("doctor_cmd", "check the install and the workspace: version, requires, org pack"),
 }
 
 
@@ -51,7 +53,7 @@ HOOKS = {
 }
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
-NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook"}
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor"}
 
 
 def _check_requires(argv: list[str]) -> None:

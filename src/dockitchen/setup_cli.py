@@ -1,4 +1,5 @@
-"""`dockitchen workspace list|add|use|remove`: the user's named workspaces (see userconfig.py)."""
+"""`dockitchen workspace list|add|use|remove`: the user's named workspaces (see userconfig.py); setting a workspace up;
+`dockitchen org` and `dockitchen doctor`."""
 from __future__ import annotations
 
 import argparse
@@ -287,3 +288,102 @@ def clone_cmd(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     clone(a.url, a.folder, a.name)
     return 0
+
+
+def org_cmd(argv: list[str]) -> int:
+    """`dockitchen org status [--json] | fetch | update [--rev <sha>]`: the workspace's org pack (orgpack.py)."""
+    from dockitchen import gitsync, orgpack, workspace
+    ap = argparse.ArgumentParser(prog="dockitchen org", description="The workspace's org pack: a git repo pinned "
+                                 "by commit")
+    sub = ap.add_subparsers(dest="action", metavar="<action>", required=True)
+    st = sub.add_parser("status", help="the pin, the pack's folder, a local override, shadowed files")
+    st.add_argument("--json", action="store_true")
+    sub.add_parser("fetch", help="check the pinned commit out into the cache")
+    up = sub.add_parser("update", help="pin another commit (default: the pack repo's main) and commit the change")
+    up.add_argument("--rev", metavar="SHA", help="the commit to pin")
+    a = ap.parse_args(argv)
+    root = workspace.workspace_root()
+    spec = orgpack.workspace_spec(root)
+    if spec is None:
+        raise WorkspaceError(f"{root / FILE} has no org: key; add org: {{name, repo, rev}} to use an org pack")
+    if a.action == "status":
+        try:
+            s = workspace.settings(root)
+        except WorkspaceError:
+            s = None
+        out = orgpack.status(spec, s)
+        if a.json:
+            print(json.dumps(out, indent=1))
+        else:
+            print(f"org {spec.name} @ {spec.rev}  ({spec.repo})")
+            print(f"root: {out['root'] or '-'}")
+            print(f"override: {out['override'] or 'none'}")
+            for k in ("warning", "error"):
+                if out[k]:
+                    print(out[k])
+            print(f"shadowed: {len(out['shadowed'])}")
+            for f in out["shadowed"]:
+                print(f"  {f}")
+        return 1 if out["error"] else 0
+    if a.action == "fetch":
+        d = orgpack.fetch(spec)
+        print(f"org {spec.name} @ {spec.rev[:7]} in {d}")
+        return 0
+    new = a.rev or orgpack.remote_main(spec)
+    if not orgpack.REV.match(new):
+        raise orgpack.OrgError(f"--rev must be a commit sha (7 to 40 hex digits), got {new!r}")
+    orgpack.fetch(orgpack.OrgSpec(spec.name, spec.repo, new))       # an unknown rev stops here; the file is unchanged
+    if new == spec.rev:
+        print(f"org {spec.name} already pins {new[:7]}")
+        return 0
+    f = root / FILE
+    top = _git(root, "rev-parse", "--show-toplevel")
+    try:
+        if top:
+            gitsync.before_change(Path(top))
+        f.write_text(orgpack.rewrite_rev(f.read_text(), spec.rev, new))
+        workspace._load.cache_clear()
+        print(f"org {spec.name}: {spec.rev[:7]} -> {new[:7]}")
+        if not top:
+            print(f"{root} is not in a git repo; not committed")
+            return 0
+        sha = gitsync.commit(Path(top), [f], f"dockitchen org update: {spec.name} @ {new[:7]}")
+    except gitsync.SyncError as e:
+        raise WorkspaceError(str(e)) from None
+    print(f"committed {sha[:7]}")
+    gitsync.after_commit(Path(top), sha)
+    return 0
+
+
+def doctor_cmd(argv: list[str]) -> int:
+    """`dockitchen doctor`: one line per check (version, workspace, requires, org pack); exit 1 when one fails."""
+    from dockitchen import __version__, orgpack, workspace
+    argparse.ArgumentParser(prog="dockitchen doctor", description="Check this install and the workspace").parse_args(argv)
+    root = workspace.workspace_root()
+    print(f"dockitchen {__version__}")
+    print(f"workspace {root}")
+    ok = True
+    spec = orgpack.workspace_spec(root)
+    try:
+        s = workspace.settings(root)
+    except orgpack.OrgError:
+        s = None                                    # the org line below says why
+    except WorkspaceError as e:
+        print(e)
+        return 1
+    if s is not None:
+        rs = workspace.requires_status(s, __version__)
+        print(f"requires {rs['spec']} ok" if rs["ok"] and rs["spec"] else "requires none" if rs["ok"] else rs["message"])
+        ok = ok and rs["ok"]
+    if spec is None:
+        print("org none")
+    else:
+        out = orgpack.status(spec)
+        if out["error"]:
+            print(out["error"])
+            ok = False
+        else:
+            print(f"org {spec.name} @ {spec.rev[:7]} ok")
+            if out["warning"]:
+                print(out["warning"])
+    return 0 if ok else 1

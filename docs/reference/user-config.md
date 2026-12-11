@@ -8,6 +8,8 @@ workspace, and it holds no secrets.
 current: docs-team
 workspaces:
   docs-team: {path: /Users/me/docs-repo, remote: git@example.com:team/docs.git, branch: main}
+orgs:
+  acme: {path: /Users/me/acme-pack}
 ```
 
 `dockitchen workspace add`, `use` and `remove` write it; you rarely edit it by hand. DocKitchen writes it atomically.
@@ -36,3 +38,9 @@ The name used when steps 1 to 3 find nothing. `null` or missing: none.
 
 A map from a name to `path` (the workspace folder, absolute), `remote` (its git origin URL) and `branch`. `remote` and
 `branch` are informational. Names are letters, digits, `-`, `_` and `.`.
+
+### `orgs`
+
+A map from an org pack's name to `path`: a local clone used in place of the commit a workspace's `org:` pins, for
+working on the pack itself. The clone is used as it is; `dockitchen org status` and `dockitchen doctor` warn `using
+local pack at <path> (<sha>), workspace pins <rev>` when its commit is not the pin.

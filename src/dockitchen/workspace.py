@@ -21,8 +21,17 @@ relative to the folder that holds it:
     site_repo_url: <url>          # the website repo's clone URL
     procedures: {name: path}      # procedure files the pages and messages name: canvas, library, geo
     git: {sync: manual|auto}      # default manual
+    publishers: {name: path}      # publisher modules by name
+    include_labels: {...}         # string-to-string map the pages read
+    kind_accent: <css color>      # the accent color the pages use for a document kind
+    org: {name, repo, rev}        # an organization pack: a git repo pinned by commit (orgpack.py)
 
 docs/reference/workspace-file.md documents every key.
+
+With `org:`, the pack's `dockitchen.org.yaml` sits under this file: the pack fills what the workspace leaves out.
+Scalars and paths: the workspace wins. Maps: merged per entry, the workspace's entry wins. Lists: the workspace's list
+replaces the pack's. A path resolves against the folder of the file that names it (the workspace root or the pack
+root). A pack that can't be checked out stops every command (orgpack.OrgError); there is no fallback.
 
 The workspace is, in order: `--workspace` (it sets $DOCKITCHEN_WORKSPACE), $DOCKITCHEN_WORKSPACE (a name or a path),
 the nearest folder at or above the current directory holding the file, the `current` workspace in the user's config
@@ -35,6 +44,10 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from dockitchen.orgpack import OrgSpec
 
 FILE = "dockitchen.workspace.yaml"
 ENV = "DOCKITCHEN_WORKSPACE"
@@ -108,6 +121,11 @@ class Settings:
     procedures: dict[str, Path] = field(default_factory=dict)
     git: dict = field(default_factory=lambda: {"sync": "manual"})
     extra: dict = field(default_factory=dict)     # keys this version does not read
+    publishers: dict[str, Path] = field(default_factory=dict)
+    include_labels: dict[str, str] = field(default_factory=dict)
+    kind_accent: str | None = None
+    org: OrgSpec | None = None
+    org_root: Path | None = None                  # the pack's folder: the cache checkout or the local override
 
     def as_json(self) -> dict:
         s = lambda p: None if p is None else str(p)  # noqa: E731
@@ -120,7 +138,19 @@ class Settings:
                 "defaults": self.defaults, "audiences": self.audiences, "legacy_kinds": self.legacy_kinds,
                 "publish_labels": self.publish_labels, "reviewer_labels": self.reviewer_labels,
                 "title_words": self.title_words, "site_repo_url": self.site_repo_url,
-                "procedures": {k: s(v) for k, v in self.procedures.items()}, "git": self.git, "extra": self.extra}
+                "procedures": {k: s(v) for k, v in self.procedures.items()}, "git": self.git, "extra": self.extra,
+                "org": None if self.org is None else {"name": self.org.name, "repo": self.org.repo,
+                                                      "rev": self.org.rev},
+                "org_root": s(self.org_root), "publishers": {k: s(v) for k, v in self.publishers.items()},
+                "include_labels": self.include_labels, "kind_accent": self.kind_accent}
+
+    def layers(self, kind: str) -> tuple[Path, ...]:
+        """The folders holding `kind` (templates, personas, destinations), first wins: the workspace's own, then the
+        pack's `<org_root>/<kind>` when there is a pack."""
+        if kind not in CONTENT_KINDS:
+            raise ValueError(f"unknown content folder {kind!r}; one of {', '.join(CONTENT_KINDS)}")
+        own = getattr(self, kind) or self.root / kind
+        return (own,) if self.org_root is None else (own, self.org_root / kind)
 
     def procedure_paths(self) -> dict[str, str]:
         """The procedure files as pages and messages name them: relative to the workspace root (where the session
@@ -131,49 +161,56 @@ class Settings:
 
 KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
-        "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git")
+        "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
+        "publishers", "include_labels", "kind_accent", "org")
 GIT_SYNC = ("manual", "auto")
+CONTENT_KINDS = ("templates", "personas", "destinations")
 
 
-def _path(root: Path, value, key: str) -> Path:
+def _path(root: Path, value, key: str, src: str = FILE) -> Path:
     """root / value, normalized. The root is already resolved; the value is joined lexically (`..` collapses) and its
     last parts are not resolved, so a venv's bin/python stays the venv's (resolving it gives the base interpreter) and
     a path is the same one the code computed from its own resolved location before the workspace file."""
     if not isinstance(value, str) or not value.strip():
-        raise WorkspaceError(f"{FILE}: {key} must be a path, got {value!r}")
+        raise WorkspaceError(f"{src}: {key} must be a path, got {value!r}")
     return Path(os.path.normpath(root / Path(value).expanduser()))
 
 
-def _paths(root: Path, value, key: str) -> tuple[Path, ...]:
+def _paths(root: Path, value, key: str, src: str = FILE) -> tuple[Path, ...]:
     if value is None:
         return ()
     if not isinstance(value, list):
-        raise WorkspaceError(f"{FILE}: {key} must be a list of paths, got {value!r}")
-    return tuple(_path(root, v, key) for v in value)
+        raise WorkspaceError(f"{src}: {key} must be a list of paths, got {value!r}")
+    return tuple(_path(root, v, key, src) for v in value)
 
 
-def _mapping(data: dict, key: str) -> dict:
+def _mapping(data: dict, key: str, src: str = FILE) -> dict:
     value = data.get(key)
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise WorkspaceError(f"{FILE}: {key} must be a mapping, got {value!r}")
+        raise WorkspaceError(f"{src}: {key} must be a mapping, got {value!r}")
     return value
 
 
-def _str_map(data: dict, key: str) -> dict[str, str]:
-    value = _mapping(data, key)
+def _str_map(data: dict, key: str, src: str = FILE) -> dict[str, str]:
+    value = _mapping(data, key, src)
     bad = [k for k, v in value.items() if v is None or isinstance(v, (dict, list))]
     if bad:
-        raise WorkspaceError(f"{FILE}: {key} must map a word to a text, got {bad[0]!r}: {value[bad[0]]!r}")
+        raise WorkspaceError(f"{src}: {key} must map a word to a text, got {bad[0]!r}: {value[bad[0]]!r}")
     return {str(k): str(v) for k, v in value.items()}
 
 
-def _opt_str(data: dict, key: str) -> str | None:
+def _opt_str(data: dict, key: str, src: str = FILE) -> str | None:
     value = data.get(key)
     if value is not None and not isinstance(value, str):
-        raise WorkspaceError(f"{FILE}: {key} must be a text, got {value!r}")
+        raise WorkspaceError(f"{src}: {key} must be a text, got {value!r}")
     return value
+
+
+def _path_map(root: Path, data: dict, key: str, src: str = FILE) -> dict[str, Path]:
+    """A map from a name to a path, each resolved against `root` (the folder of the file that declares it)."""
+    return {str(k): _path(root, v, f"{key}.{k}", src) for k, v in _mapping(data, key, src).items()}
 
 
 def _git(data: dict) -> dict:
@@ -184,37 +221,49 @@ def _git(data: dict) -> dict:
 
 
 def _from_mapping(root: Path, data: dict) -> Settings:
+    pack, org = None, None
+    if data.get("org") is not None:
+        from dockitchen import orgpack
+        org = orgpack.spec_from(data["org"], root)
+        pack = orgpack.load(org)
+    has = lambda k: pack is None or data.get(k) is not None    # noqa: E731  the workspace sets k (or there is no pack)
+    one = lambda k, mine: mine if has(k) else getattr(pack, k)  # noqa: E731  scalars, paths, lists: the workspace wins
+    each = lambda k, mine: mine if pack is None else {**getattr(pack, k), **mine}  # noqa: E731  maps: per entry
     opt = lambda k: None if data.get(k) is None else _path(root, data[k], k)  # noqa: E731
     venvs = data.get("venvs") or {}
     if not isinstance(venvs, dict):
         raise WorkspaceError(f"{FILE}: venvs must map a name to a python path, got {venvs!r}")
-    procedures = _mapping(data, "procedures")
     return Settings(
         root=root,
         docs=_path(root, data.get("docs") or "docs", "docs"),
         state=_path(root, data.get("state") or ".dockitchen", "state"),
-        actions=opt("actions"),
+        actions=one("actions", opt("actions")),
         site_repo=opt("site_repo"),
-        plugin_deps=_paths(root, data.get("plugin_deps"), "plugin_deps"),
-        plugin_pythonpath=_paths(root, data.get("plugin_pythonpath"), "plugin_pythonpath"),
+        plugin_deps=one("plugin_deps", _paths(root, data.get("plugin_deps"), "plugin_deps")),
+        plugin_pythonpath=one("plugin_pythonpath", _paths(root, data.get("plugin_pythonpath"), "plugin_pythonpath")),
         venvs={str(k): _path(root, v, f"venvs.{k}") for k, v in venvs.items()},
-        agent_rules=opt("agent_rules"),
-        instructions=opt("instructions"),
+        agent_rules=one("agent_rules", opt("agent_rules")),
+        instructions=one("instructions", opt("instructions")),
         templates=opt("templates"),
         personas=opt("personas"),
         destinations=opt("destinations"),
         requires=_opt_str(data, "requires"),
         upgrade_hint=_opt_str(data, "upgrade_hint"),
-        defaults=_mapping(data, "defaults"),
-        audiences=_mapping(data, "audiences"),
-        legacy_kinds=_mapping(data, "legacy_kinds"),
-        publish_labels=_str_map(data, "publish_labels"),
-        reviewer_labels=_str_map(data, "reviewer_labels"),
-        title_words=_str_map(data, "title_words"),
-        site_repo_url=_opt_str(data, "site_repo_url"),
-        procedures={str(k): _path(root, v, f"procedures.{k}") for k, v in procedures.items()},
+        defaults=each("defaults", _mapping(data, "defaults")),
+        audiences=each("audiences", _mapping(data, "audiences")),
+        legacy_kinds=each("legacy_kinds", _mapping(data, "legacy_kinds")),
+        publish_labels=each("publish_labels", _str_map(data, "publish_labels")),
+        reviewer_labels=each("reviewer_labels", _str_map(data, "reviewer_labels")),
+        title_words=each("title_words", _str_map(data, "title_words")),
+        site_repo_url=one("site_repo_url", _opt_str(data, "site_repo_url")),
+        procedures=each("procedures", _path_map(root, data, "procedures")),
         git=_git(data),
         extra={k: v for k, v in data.items() if k not in KEYS},
+        publishers=each("publishers", _path_map(root, data, "publishers")),
+        include_labels=each("include_labels", _str_map(data, "include_labels")),
+        kind_accent=one("kind_accent", _opt_str(data, "kind_accent")),
+        org=org,
+        org_root=None if pack is None else pack.root,
     )
 
 

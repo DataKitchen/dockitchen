@@ -1,0 +1,10 @@
+# A tiny organization pack for tests/test_orgpack.py. The fixture copies this folder into a git repo in tmp.
+name: acme
+actions: .
+agent_rules: docs/rules.md
+procedures: {canvas: docs/flow.md}
+plugin_deps: [actions/brand.py]
+title_words: {a: A, b: B}
+publishers: {site_draft: publishers/site_draft.py}
+include_labels: {faq: FAQ}
+kind_accent: "#123456"
