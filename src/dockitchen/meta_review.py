@@ -85,9 +85,10 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     reviews = sorted((run / "reviews").glob("*.md"))
     if not reviews:
         raise SystemExit(f"{run} has no reviews")
-    document = (run / "document.md") if (run / "document.md").exists() else (doc_dir / "current.md")
+    from dockitchen.engine import heads
+    document = (run / "document.md").read_text() if (run / "document.md").exists() else heads.main_text(doc)
     parts = ["# Brief (seed)\n", (doc_dir / "recipe/seed.md").read_text(),
-             "\n\n# Document\n", document.read_text(), "\n\n# Reviews\n"]
+             "\n\n# Document\n", document, "\n\n# Reviews\n"]
     for r in reviews:
         parts.append(f"\n{review_heading(r.stem)}\n\n{r.read_text().strip()}\n")
     system, s = system_prompt(doc)

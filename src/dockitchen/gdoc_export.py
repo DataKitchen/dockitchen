@@ -1,4 +1,4 @@
-"""Export a Writer document's latest draft as a .docx (images embedded) for the "Google Doc" publish target.
+"""Export a Writer document's shared version (`main`) as a .docx (images embedded) for the "Google Doc" publish target.
 
     writer/.venv/bin/python writer/gdoc_export.py <doc>      # -> writing/<doc>/out/<doc>.docx, prints its path + sha256
 
@@ -31,14 +31,14 @@ def clean_markdown(md: str) -> str:
 def export(doc: str) -> Path:
     if not shutil.which("pandoc"):
         raise SystemExit("pandoc not found: brew install pandoc")
+    from dockitchen.engine import heads
     root = doc_paths(doc).root
-    cur = root / "current.md"
-    if not cur.exists():
-        raise SystemExit(f"{cur} not found: run a Writer step first")
+    if heads.main_source(doc) is None:
+        raise SystemExit(f"{doc} has no draft on main yet: run a Writer step first")
     out = root / "out" / f"{doc}.docx"
     out.parent.mkdir(exist_ok=True)
     src = out.with_suffix(".md")
-    src.write_text(clean_markdown(cur.read_text()))
+    src.write_text(clean_markdown(heads.main_text(doc)))      # the shared version, never a person's current.md
     subprocess.run(["pandoc", str(src), "-f", "markdown", "-t", "docx", "-o", str(out), f"--resource-path={root}"],
                    check=True, cwd=root)
     return out

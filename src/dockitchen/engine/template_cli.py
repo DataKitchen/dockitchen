@@ -28,7 +28,7 @@ from pathlib import Path
 import yaml
 
 from dockitchen import gitsync
-from dockitchen.engine import lockfile
+from dockitchen.engine import heads, lockfile
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root, is_doc
 from dockitchen.engine.content import content_dir
@@ -226,7 +226,7 @@ def propose(doc: str) -> tuple[str, str]:
     from dockitchen import audiences, doc_kind
     p = doc_paths(doc)
     seed = p.seed.read_text() if p.seed.exists() else ""
-    cur = p.current_md.read_text() if p.current_md.exists() else ""
+    cur = heads.main_text(doc)       # the shared version: every machine proposes the same template
     pharma = "pharma" in audiences.for_seed(seed)
     t, why = _published_kind(doc)
     if t:      # the type from the publish record; pharma when the record or the seed says so (nbrx: pharma canonical)

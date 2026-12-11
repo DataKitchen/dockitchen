@@ -71,11 +71,15 @@ upstream; otherwise it prints `not pushed: <n> other commits are waiting; push t
 2. writes `recipe/lock.yaml` when it is missing;
 3. moves `current` (as `main`) and `heads` from the state file to `heads.yaml`, moves `current_md_sha` to your own
    `.state/<user>.yaml` (never committed), and drops `last_step_id` (see
-   [main and your current version](document-files.md#headsyaml-and-stateuseryaml-main-and-your-current-version)).
+   [main and your current version](document-files.md#headsyaml-and-stateuseryaml-main-and-your-current-version));
+4. takes `current.md`, `current.html`, `current.files.json` and `graph.md` out of git (`git rm --cached`: they stay on
+   disk). Add `<docs>/*/current.*`, `<docs>/*/graph.md` and `<docs>/*/.state/` to the workspace's `.gitignore` first
+   (`dockitchen init` writes them for a new workspace), or the next `git add -A` tracks them again.
 
 It prints `<doc>: <steps>` for each document it changes, then `<n> documents changed`, and makes one commit with your
 git identity: `Migrate to DocKitchen 0.0.6 document format` (`--message` replaces it, for example to add a trailer;
-`--no-commit` leaves the commit to you). It never pushes, whatever `git.sync` says; with `git.sync: auto` it pulls
+`--no-commit` leaves the commit to you, with step 4's removals staged). When step 4 removed files, the commit takes the
+whole index, so other staged changes refuse it (exit 2; commit or unstage them, then run `migrate` again). It never pushes, whatever `git.sync` says; with `git.sync: auto` it pulls
 first, as every change does.
 
 - `--dry-run` prints what would change (`<n> documents would change`) and writes nothing.

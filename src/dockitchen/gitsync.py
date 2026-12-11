@@ -60,18 +60,32 @@ def before_change(root: Path | str) -> None:
         raise SyncError(f"pull failed: {_err(p)}; resolve it in {root} (git status), then retry")
 
 
-def commit(root: Path | str, paths: list, message: str, requested_by: str | None = None) -> str:
-    """Commit exactly `paths` (added first, so new files count) and return the new commit's full sha."""
+def commit(root: Path | str, paths: list, message: str, requested_by: str | None = None,
+           removed: list | tuple = ()) -> str:
+    """Commit exactly `paths` (added first, so new files count) and return the new commit's full sha.
+    `removed`: paths already taken out of the index (`git rm --cached`) that stay on disk. A path commit would add
+    them back, so with any, the commit takes the whole index, and other staged changes refuse it (SyncError)."""
     who = requested_by if requested_by is not None else os.environ.get(ENV_REQUESTED_BY)
     if who and who.strip():
         message = message.rstrip("\n") + f"\n\nRequested-by: {who.strip()}"
     rels = [str(p) for p in paths]
-    if not rels:
+    gone = [str(p) for p in removed]
+    if not rels and not gone:
         raise SyncError("nothing to commit: no paths given")
-    a = _run(root, "add", "-A", "--", *rels)
-    if a.returncode != 0:
-        raise SyncError(f"git add failed: {_err(a)}")
-    c = _run(root, "commit", "-m", message, "--", *rels)
+    if rels:
+        a = _run(root, "add", "-A", "--", *rels)
+        if a.returncode != 0:
+            raise SyncError(f"git add failed: {_err(a)}")
+    if gone:
+        prefix = _run(root, "rev-parse", "--show-prefix").stdout.strip()
+        mine = {prefix + r.rstrip("/") for r in rels + gone}
+        staged = _run(root, "diff", "--cached", "--name-only").stdout.split("\n")
+        other = sorted(f for f in staged if f and f not in mine and not any(f.startswith(m + "/") for m in mine))
+        if other:
+            raise SyncError(f"other changes are staged ({', '.join(other[:5])}); commit or unstage them, then retry")
+        c = _run(root, "commit", "-m", message)
+    else:
+        c = _run(root, "commit", "-m", message, "--", *rels)
     if c.returncode != 0:
         raise SyncError(f"git commit failed: {_err(c)}")
     return _run(root, "rev-parse", "HEAD").stdout.strip()

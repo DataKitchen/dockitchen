@@ -2,6 +2,8 @@
 
 - `<doc>/heads.yaml` is shared (it goes into git): `main`, the step the canvas, the Library card, the word count and
   publishing show, and `heads`, the named versions of a branch (engine/branches.py).
+- `main_text` is what every machine shows (`main`'s document); `current.md` is only one person's working copy
+  (engine/current.py).
 - `<doc>/.state/<user>.yaml` is one person's (never shared): `current`, the step this person has checked out, and
   `current_md_sha`, what DocKitchen last wrote to this person's `current.md` (the hand-edit check).
 
@@ -101,6 +103,45 @@ def main(doc: Doc) -> str:
 def main_document(doc: Doc):
     from dockitchen.engine import store
     return store.latest_document(str(doc), main(doc))
+
+
+def _run_document(root: Path, step: str) -> Optional[Path]:
+    """The latest run's document.md of `step` (build/<step>/latest), or None when the step has no such run."""
+    f = root / "build" / step / "latest"
+    if not f.is_file():
+        return None
+    d = root / "build" / step / "runs" / f.read_text().strip() / "document.md"
+    return d if d.is_file() else None
+
+
+def shown_step(doc: Doc, step: str) -> str:
+    """`step`, or its nearest ancestor that has a run (seed when none has): the step whose document a page shows."""
+    from dockitchen.engine.steps import load_step
+    root = _root(doc)
+    d = root / "recipe" / "steps"
+    by_id = {s.id: s for s in (load_step(f) for f in d.glob("s*.md"))} if d.is_dir() else {}
+    seen: set[str] = set()
+    sid = step
+    while sid != SEED and sid in by_id and sid not in seen:
+        if _run_document(root, sid) is not None:
+            return sid
+        seen.add(sid)
+        sid = by_id[sid].after
+    return SEED
+
+
+def main_source(doc: Doc) -> Optional[Path]:
+    """The file `main_text` reads (None at the seed)."""
+    sid = shown_step(doc, main(doc))
+    return None if sid == SEED else _run_document(_root(doc), sid)
+
+
+def main_text(doc: Doc) -> str:
+    """The shared version's text: the raw document.md of the latest run of `main`'s shown step, the same text a person
+    on main has in current.md ("" at the seed). The Library card, its word count, the publish description, the
+    template proposal and the Google Doc export read this, never current.md, so every machine shows the same."""
+    f = main_source(doc)
+    return f.read_text() if f is not None else ""
 
 
 def set_main(doc: Doc, step: str) -> None:

@@ -11,9 +11,13 @@ run, would change) anything; it never changes what is already in the new format,
   none, so `main` is pinned) and its `heads:` move there too; `current_md_sha` moves to the migrating person's
   `.state/<user>.yaml` (never committed: it is theirs); `last_step_id` is dropped; every other key stays. A
   `heads.yaml` a 0.0.6 command already wrote wins: the state file only loses the old keys.
+- `untrack_generated`: `git rm --cached` on `current.md`, `current.html`, `current.files.json` and `graph.md` (each
+  person's working copy, engine/current.py). The files stay on disk; the workspace's `.gitignore` should name them
+  (`<docs>/*/current.*`, `<docs>/*/graph.md`, `<docs>/*/.state/`), or the next `git add -A` tracks them again.
 
 The changes go into one commit through `gitsync.commit` (with `--message`, for example to add a trailer; none with
-`--no-commit`, so the caller commits). `migrate` never pushes.
+`--no-commit`, so the caller commits; the removals stay staged then). With removals to commit, other staged changes
+refuse the commit (exit 2): the commit takes the whole index. `migrate` never pushes.
 """
 from __future__ import annotations
 
@@ -31,17 +35,19 @@ class Refused(Exception):
     """This document cannot be migrated as it is; the message says why and what to do."""
 
 
-# What one run is doing: whether it is a dry run, and every path it wrote or removed (for the commit).
+# What one run is doing: whether it is a dry run, every path it wrote or removed (for the commit), and every path it
+# took out of the index only (`git rm --cached`: still on disk, committed as a removal).
 _dry = False
 _touched: list[Path] = []
+_removed: list[Path] = []
 
 
 def _root(doc: str) -> Path:
     return docs_root() / doc
 
 
-def _touch(p: Path) -> None:
-    _touched.append(p)
+def _touch(p: Path, index_only: bool = False) -> None:
+    (_removed if index_only else _touched).append(p)
 
 
 def check(doc: str) -> None:
@@ -106,7 +112,29 @@ def split_heads_and_user_state(doc: str) -> bool:
     return True
 
 
-STEPS: list[Callable[[str], bool]] = [to_state_yaml, add_lock, split_heads_and_user_state]
+def untrack_generated(doc: str) -> bool:
+    """Take the person's working copy (engine/current.py) out of git; the files stay on disk. A file the last commit
+    still holds counts even when it already left the index (a run whose commit was refused), so a rerun commits it."""
+    from dockitchen.engine.current import GENERATED
+    root = _root(doc)
+    if not root.is_dir():
+        return False
+    names = [n for n in GENERATED if _git(root, "ls-tree", "--name-only", "HEAD", "--", n).stdout.strip()
+             or _git(root, "ls-files", "--error-unmatch", "--", n).returncode == 0]
+    if not names:
+        return False
+    if _dry:
+        return True
+    indexed = [n for n in names if _git(root, "ls-files", "--error-unmatch", "--", n).returncode == 0]
+    r = _git(root, "rm", "--cached", "-q", "--", *indexed) if indexed else None
+    if r is not None and r.returncode != 0:
+        raise Refused(f"git rm --cached failed: {r.stderr.strip()[-300:]}")
+    for n in names:
+        _touch(root / n, index_only=True)
+    return True
+
+
+STEPS: list[Callable[[str], bool]] = [to_state_yaml, add_lock, split_heads_and_user_state, untrack_generated]
 
 
 def documents(root: Path) -> list[str]:
@@ -132,7 +160,7 @@ def _git(root: Path, *args: str):
 def _commit_paths(root: Path) -> list[str]:
     """The touched paths git can commit: present ones, and removed ones git tracks. Relative to `root`."""
     out = []
-    for p in dict.fromkeys(_touched):
+    for p in dict.fromkeys(p for p in _touched if p not in _removed):
         rel = p.relative_to(root).as_posix()
         if p.exists() or _git(root, "ls-files", "--", rel).stdout.strip():
             out.append(rel)
@@ -140,7 +168,7 @@ def _commit_paths(root: Path) -> list[str]:
 
 
 def cmd_migrate(args) -> int:
-    global _dry, _touched
+    global _dry, _touched, _removed
     from dockitchen import gitsync
     from dockitchen.engine.cli import BadInput
     root = docs_root()
@@ -155,7 +183,7 @@ def cmd_migrate(args) -> int:
             gitsync.before_change(root)
         except gitsync.SyncError as e:
             raise BadInput(str(e))
-    _dry, _touched = args.dry_run, []
+    _dry, _touched, _removed = args.dry_run, [], []
     changed, refused = [], []
     try:
         for doc in names:
@@ -169,17 +197,18 @@ def cmd_migrate(args) -> int:
                 changed.append(doc)
                 print(f"{doc}: {', '.join(did)}")
         touched = _commit_paths(root) if in_git and not args.dry_run else []
+        removed = [p.relative_to(root).as_posix() for p in dict.fromkeys(_removed)]
     finally:
         _dry = False
     if args.dry_run:
         print(f"{len(changed)} documents would change; nothing written (dry run)")
     else:
         print(f"{len(changed)} documents changed")
-        if touched and args.no_commit:
+        if (touched or removed) and args.no_commit:
             print("not committed (--no-commit)")
-        elif touched:
+        elif touched or removed:
             try:
-                sha = gitsync.commit(root, touched, args.message or MESSAGE)
+                sha = gitsync.commit(root, touched, args.message or MESSAGE, removed=removed)
             except gitsync.SyncError as e:
                 raise BadInput(str(e))
             print(f"committed {sha[:7]}; not pushed (migrate never pushes)")
@@ -192,7 +221,8 @@ def cmd_migrate(args) -> int:
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("migrate", help="bring documents to the 0.0.6 format (state.yaml, recipe/lock.yaml, heads.yaml); one commit")
+    p = sub.add_parser("migrate", help="bring documents to the 0.0.6 format (state.yaml, recipe/lock.yaml, heads.yaml, "
+                       "current.* and graph.md out of git); one commit")
     p.add_argument("docs", nargs="*", metavar="doc", help="only these documents (default: every document)")
     p.add_argument("--dry-run", action="store_true", help="say what would change; write nothing")
     p.add_argument("--no-commit", action="store_true", help="change the files but leave the commit to you")

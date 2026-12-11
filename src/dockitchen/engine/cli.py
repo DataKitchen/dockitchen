@@ -27,13 +27,14 @@ from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps,
 from dockitchen.engine import replay as rp
 from dockitchen.engine import rounds
 from dockitchen.engine import ids as _ids
-from dockitchen.engine import heads, lockfile, migrate, store
+from dockitchen.engine import current, heads, lockfile, migrate, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
 
 OK, STOPPED, BAD = 0, 1, 2
+NO_ENSURE = {"delete"}      # commands that must not rebuild a missing current.md first (engine/current.py)
 SETTINGS_LISTS = {"tags"}
 
 
@@ -121,16 +122,7 @@ def _write_graph(doc: str) -> Path:
 
 def _shown_step(doc: str, cur: str) -> str:
     """The current step, or its nearest ancestor that has a run (seed when none has)."""
-    by_id = {s.id: s for s in list_steps(doc)}
-    seen: set[str] = set()
-    sid = cur
-    while sid != SEED and sid in by_id and sid not in seen:
-        run = store.latest_run(doc, sid)
-        if run is not None and (run / "document.md").exists():
-            return sid
-        seen.add(sid)
-        sid = by_id[sid].after
-    return SEED
+    return heads.shown_step(doc, cur)
 
 
 def _write_current(doc: str) -> Path:
@@ -1822,6 +1814,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.cmd != "new" and getattr(args, "doc", None) and not getattr(args, "no_doc_check", False):
             _require_doc(args.doc)
+            if args.cmd not in NO_ENSURE:
+                current.ensure(args.doc)      # a fresh clone has no working copy: write it before the command reads it
         return args.fn(args)
     except BadInput as e:
         print(f"error: {e}")

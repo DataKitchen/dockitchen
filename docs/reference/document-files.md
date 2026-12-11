@@ -13,6 +13,13 @@ A document is a folder in the workspace's `docs` folder. From DocKitchen 0.0.6 i
 | `state.yaml` | the document's settings: `default_model`, `judge_model`, `auto_review`, `auto_meta` | `new`, or by hand |
 | `heads.yaml` | the shared version `main` and the named versions (`heads`); below | every command that adds or runs a step, `checkout <version>`, `branch`, `prune`, `drop` |
 | `.state/<user>.yaml` | one person's own pointer: the step they checked out (`current`) and the hash of their `current.md`; never shared | `checkout`, and every command that writes `current.md` |
+| `current.md`, `current.html`, `current.files.json`, `graph.md` | your working copy: your current version's document, as a page, its images, and the step graph; never committed (below) | every command on the document; any command rebuilds a missing one |
+
+**Your working copy is not in git.** `current.md`, `current.html`, `current.files.json` and `graph.md` show *your*
+current version, so they differ from person to person. A fresh clone has none: the next command on the document writes
+them (a `current.md` you edited by hand is never overwritten). What every machine shows (the canvas, the Library card
+and its word count, the publish description, the template a document looks like, the Google Doc export) reads `main`'s
+document from `build/`, never a `current.md`.
 
 ## Ids
 

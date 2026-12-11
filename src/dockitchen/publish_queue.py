@@ -198,8 +198,8 @@ def pending() -> list[Path]:
 
 
 def _defaults(doc: str, settings: dict, step: str | None = None) -> dict:
-    """Slug from the doc name and description from the first paragraph (of current.md, or of `step`'s document),
-    unless the request gave them."""
+    """Slug from the doc name and description from the first paragraph (of `main`'s document, the same on every
+    machine, or of `step`'s document), unless the request gave them."""
     s = dict(settings)
     s.setdefault("slug", doc)
     if not s.get("description"):
@@ -208,8 +208,8 @@ def _defaults(doc: str, settings: dict, step: str | None = None) -> dict:
             d = store.latest_document(doc, step)
             raw = d.render() if d is not None else ""
         else:
-            cur = docs_root() / doc / "current.md"
-            raw = cur.read_text() if cur.exists() else ""
+            from dockitchen.engine import heads
+            raw = heads.main_text(docs_root() / doc)       # never a person's current.md (Review Focus 5)
         text = re.sub(r"^<!--.*?-->\s*$\n?", "", raw, flags=re.M)   # drop id markers
         para = next((b for b in re.split(r"\n\s*\n", text)
                      if b.strip() and not b.lstrip().startswith(("#", "<!--", "!", "*", "|", "-"))), "")

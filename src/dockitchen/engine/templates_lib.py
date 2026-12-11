@@ -277,15 +277,17 @@ EXAMPLE_WORDS = 2500     # decision 2: up to 2,500 words of examples in total, w
 
 
 def example_texts(t: dict) -> dict[str, str]:
-    """{"examples/<doc>.md": text} for the template's examples: each published document's current.md without id
-    markers, cut at a paragraph so all of them together stay within EXAMPLE_WORDS."""
-    names = [n for n in t.get("examples") or [] if (docs_root() / n / "current.md").is_file()]
+    """{"examples/<doc>.md": text} for the template's examples: each published document's shared version
+    (`heads.main_text`, never a person's current.md) without id markers, cut at a paragraph so all of them together
+    stay within EXAMPLE_WORDS."""
+    from dockitchen.engine import heads
+    names = [n for n in t.get("examples") or [] if (docs_root() / n / "recipe" / "seed.md").is_file()]
     if not names:
         return {}
     share = EXAMPLE_WORDS // len(names)
     out = {}
     for n in names:
-        text = re.sub(r"^<!--.*?-->\s*$\n?", "", (docs_root() / n / "current.md").read_text(), flags=re.M)
+        text = re.sub(r"^<!--.*?-->\s*$\n?", "", heads.main_text(docs_root() / n), flags=re.M)
         text = re.sub(r"!\[[^\]]*\]\([^)]*\)\n?", "", text)          # images are not examples of prose
         paras, words, kept = re.split(r"\n\s*\n", text.strip()), 0, []
         for para in paras:

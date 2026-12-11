@@ -18,6 +18,8 @@ SKIP = {"personas", "templates", "destinations"}     # not documents (writer.py 
 
 import sys
 from dockitchen.engine.content import content_dir  # noqa: E402
+from dockitchen.engine import heads  # noqa: E402
+from dockitchen.engine.config import state_file_for  # noqa: E402
 from dockitchen.flow_canvas import words as canvas_words  # noqa: E402
 from dockitchen.workspace import settings as workspace_settings  # noqa: E402
 
@@ -371,8 +373,9 @@ def stale() -> bool:
         return True
     built = data_f.stat().st_mtime
     for name in present:
-        for f in (_docs() / name / "current.md", _docs() / name / "recipe" / "seed.md", _docs() / name / "published.json"):
-            if f.exists() and f.stat().st_mtime > built:
+        d = _docs() / name
+        for f in (heads.path(d), state_file_for(d), heads.main_source(d), d / "recipe" / "seed.md", d / "published.json"):
+            if f is not None and f.exists() and f.stat().st_mtime > built:      # main moved, or main's text changed
                 return True
     for d in (content_dir("templates"), content_dir("destinations")):     # a template or destination changed
         if d.is_dir() and any(f.stat().st_mtime > built for f in d.rglob("*") if f.is_file()):
@@ -398,8 +401,7 @@ def build():
         seed_p = d / "recipe" / "seed.md"
         if not seed_p.exists():
             continue
-        cur = d / "current.md"
-        md = cur.read_text() if cur.exists() else ""
+        md = heads.main_text(d)      # the shared version, never this machine's current.md (Review Focus 5)
         seed = seed_p.read_text()
         t = re.search(r"^# (.+)$", md, re.M) or re.search(r"^# (.+)$", seed, re.M)
         steps = len(list((d / "recipe" / "steps").glob("s*.md")))
