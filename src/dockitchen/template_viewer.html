@@ -192,7 +192,7 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
 window.WriterTV = (() => {
   'use strict';
   // ---- Wake the server's Writer session through Slack (Chris, 2026-12-02) ----
-  // Posts "[writer-canvas] <kind> doc=<doc> ref=<ref>" to the alerts channel; the writer_canvas_watch minion picks it up.
+  // Posts "[dockitchen] <kind> doc=<doc> ref=<ref>" to the alerts channel; the dockitchen_watch minion picks it up.
   // The Library posts doc=library. Best effort: a failure never blocks the press (the record stays in the store).
   const WAKE_CHANNEL = 'C0CKMUB50T0';
   async function wakeServer(kind, doc, ref) {
@@ -200,7 +200,7 @@ window.WriterTV = (() => {
       if (!window.claude || !window.claude.use) return false;
       const m = await window.claude.use('mcp');
       if (!m) return false;
-      await m.callTool('Slack', 'slack_send_message', { channel_id: WAKE_CHANNEL, message: `[writer-canvas] ${kind} doc=${doc} ref=${ref || '-'}` });
+      await m.callTool('Slack', 'slack_send_message', { channel_id: WAKE_CHANNEL, message: `[dockitchen] ${kind} doc=${doc} ref=${ref || '-'}` });
       return true;
     } catch (e) { console.warn('writer: Slack wake-up failed', e && e.code); return false; }
   }

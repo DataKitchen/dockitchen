@@ -24,11 +24,13 @@ SRC = PKG.parent
 # In Task 7 the page's step-id parsing moved to the engine/ids.py twin (STEP_RE, D.labels) and the cost estimates
 # read each destination's audience_reviewers from the data instead of a pharma rule.
 # In Task 8 the "Pick this version" dialog and request say the pick becomes the shared version (main) (page text only).
+# In Task 13 flow_canvas.html and template_viewer.html post the wake-up as "[dockitchen] …" instead of
+# "[writer-canvas] …" (the dockitchen_watch minion reads both), and their comments name that minion.
 ASSET_SHA256 = {
-    "flow_canvas.html": "7dd57c89e1bf92b02657e41b7c6afd044c69c9a3d8b08f5ecad7903b30810ba4",
+    "flow_canvas.html": "a48854235defed65a5ebc3212cbf6214503b09dff0cc7f24b78dccf9969e5b28",
     "instructions.html": "1eb972cad6a88a0beb193ac2bf5362800e69cecae3bf182c2c18c1aebbbab10f",
     "library.html": "f236da875cdb7d3a1a4e606b27548bdff3c6b78e37792efc75da7e036298b573",
-    "template_viewer.html": "d6db86518b55dc1d41184ae8a03d7b605f4c4ee7b705679d108e2ca8542e6f12",
+    "template_viewer.html": "c1b2a359ce2cd62b80b1a35523944c3ddaece446fbe1ef1803e8399f093d3819",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

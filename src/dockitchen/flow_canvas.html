@@ -2237,7 +2237,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 
   // ---- Wake the server's Writer session through Slack (Chris, 2026-12-02) ----
   // sendToClaude only wakes a cloud session; Writer runs in a terminal session on the Mac server, which it cannot
-  // reach. So every button press is also posted to the alerts channel, where the writer_canvas_watch minion reads it
+  // reach. So every button press is also posted to the alerts channel, where the dockitchen_watch minion reads it
   // (a minute at most) and hands it to the server's Writer session. Best effort: a failure here never blocks the press.
   const WAKE_CHANNEL = 'C0CKMUB50T0';
   async function wakeServer(kind, ref) {
@@ -2245,7 +2245,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     try {
       const m = await window.claude.use('mcp');
       if (!m) return false;
-      await m.callTool('Slack', 'slack_send_message', { channel_id: WAKE_CHANNEL, message: `[writer-canvas] ${kind} doc=${D.doc} ref=${ref || '-'}` });
+      await m.callTool('Slack', 'slack_send_message', { channel_id: WAKE_CHANNEL, message: `[dockitchen] ${kind} doc=${D.doc} ref=${ref || '-'}` });
       return true;
     } catch (e) { console.warn('writer: Slack wake-up failed', e && e.code); return false; }
   }

@@ -1,5 +1,5 @@
 """Publish through git (Chris, 2026-12-01). Writer records where a document should be published as a request file in
-the repo; the Mac server's `writer-publish` minion pulls git every 20 minutes, publishes each pending request into
+the repo; the Mac server's `dockitchen-publish` minion pulls git every 20 minutes, publishes each pending request into
 the website repo, pushes it, and writes the result back into the same file.
 
     # anyone, on their own machine (then commit and push the new file):
@@ -223,6 +223,19 @@ def _defaults(doc: str, settings: dict, step: str | None = None) -> dict:
     return s
 
 
+def request_env(req: dict) -> dict:
+    """The environment a request's publish runs in: who asked (the record's `requested_by`) becomes
+    $DOCKITCHEN_REQUESTED_BY, so the publish step's `by:` names them (one process run handles many requests, so the
+    caller cannot set it). A record without one keeps the caller's value."""
+    import os
+    from dockitchen.gitsync import ENV_REQUESTED_BY
+    env = dict(os.environ)
+    who = str(req.get("requested_by") or "").strip()
+    if who:
+        env[ENV_REQUESTED_BY] = who
+    return env
+
+
 def process_one(path: Path, dry_run: bool = False) -> dict:
     req = yaml.safe_load(path.read_text()) or {}
     doc, target = req.get("doc"), req.get("target")
@@ -256,19 +269,21 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
                 **({"step": pinned} if pinned else {})}
     sets = [x for k, v in settings.items() for x in ("--set", f"{k}={','.join(v) if isinstance(v, list) else v}")]
     after = ["--after", pinned] if pinned else []
+    env = request_env(req)
     add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
-                         cwd=_root(), capture_output=True, text=True)
+                         cwd=_root(), capture_output=True, text=True, env=env)
     step = re.search(rf"/({STEP_RE})-publish", add.stdout or "")       # sNNN or s<stamp>-<user> (engine/ids.py)
     if add.returncode != 0 or not step:
         err = (add.stderr or add.stdout).strip()[-400:]
         out = {**result, "status": "failed", "error": "could not add the publish step: " + err}
     else:
-        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=_root(), capture_output=True, text=True)
+        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=_root(), capture_output=True, text=True,
+                             env=env)
         if pub.returncode != 0:
             out = {**result, "status": "failed", "step": step.group(1), "error": (pub.stderr or pub.stdout).strip()[-600:]}
             # Drop the step that failed (Chris, 2026-12-02): left in place it stays `current`, so the next request's step
             # hangs off a step that never ran and fails with "parent sNNN has not run".
-            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=_root(), capture_output=True, text=True)
+            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=_root(), capture_output=True, text=True, env=env)
         else:
             rec = {}
             try:

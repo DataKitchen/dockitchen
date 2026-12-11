@@ -293,3 +293,31 @@ def test_no_old_id_regex():
             if OLD_ID.search(line) or (".isdigit()" in line and "run" in line.lower()):
                 bad.append(f"{f.relative_to(PKG)}:{n}: {line.strip()[:100]}")
     assert not bad, "\n".join(bad)
+
+
+def test_publish_process_passes_each_requests_requested_by(doc, tmp_path, monkeypatch):
+    """Step 2.1 Task 13: one `process` run handles several requests, so the server minion cannot set who asked; each
+    request's `add` and `publish` run with $DOCKITCHEN_REQUESTED_BY = that record's `requested_by`."""
+    from dockitchen import publish_queue as pq
+    write_step(doc, "s001", action="draft")
+    reqs = doc_paths(doc).root / "publish_requests"
+    reqs.mkdir()
+    for n, who in (("1", "Gil Benghiat"), ("2", "Chris Bergh"), ("3", "")):
+        (reqs / f"2026121{n}-000000-blog.yaml").write_text(yaml.safe_dump(
+            {"doc": doc, "target": "blog", "settings": {}, "status": "pending", "requested_by": who}))
+    monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
+    monkeypatch.setattr(pq, "resolve", lambda *a, **k: {"publisher": "fake-publisher", "settings": {"slug": doc}})
+    monkeypatch.setattr(pq, "_root", lambda: tmp_path)
+    monkeypatch.setenv("DOCKITCHEN_REQUESTED_BY", "the caller")
+    seen = []
+
+    def fake_run(argv, **kw):
+        seen.append((argv[3], kw["env"].get("DOCKITCHEN_REQUESTED_BY")))
+        out = "added steps/s261211000000-gil-publish.md\n" if argv[3] == "add" else "published\npath: x.md\n"
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(pq.subprocess, "run", fake_run)
+    for f in sorted(reqs.glob("*.yaml")):
+        assert pq.process_one(f)["status"] == "done"
+    assert seen == [("add", "Gil Benghiat"), ("publish", "Gil Benghiat"), ("add", "Chris Bergh"),
+                    ("publish", "Chris Bergh"), ("add", "the caller"), ("publish", "the caller")]
