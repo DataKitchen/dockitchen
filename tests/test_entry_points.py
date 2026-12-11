@@ -180,10 +180,10 @@ def test_engine_help_says_dockitchen(tmp_path):
     assert r.returncode == 2 and r.stderr.startswith("usage: dockitchen status")
 
 
-def test_version_006(tmp_path):
+def test_version_007(tmp_path):
     r = _run(["--version"], tmp_path)
-    assert r.returncode == 0 and r.stdout.strip() == "dockitchen 0.0.6"
+    assert r.returncode == 0 and r.stdout.strip() == "dockitchen 0.0.7"
     # tomllib is 3.11+ and the package supports 3.10: read the [project] version line directly.
-    assert re.search(r'^version = "([^"]+)"', (REPO / "pyproject.toml").read_text(), re.M).group(1) == "0.0.6"
-    assert json.loads((REPO / ".claude-plugin" / "plugin.json").read_text())["version"] == "0.0.6"
-    assert json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]["version"] == "0.0.6"
+    assert re.search(r'^version = "([^"]+)"', (REPO / "pyproject.toml").read_text(), re.M).group(1) == "0.0.7"
+    assert json.loads((REPO / ".claude-plugin" / "plugin.json").read_text())["version"] == "0.0.7"
+    assert json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]["version"] == "0.0.7"

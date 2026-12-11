@@ -749,7 +749,7 @@ def _audience_reviewers(destination: str) -> list[str]:
     return audiences.add_reviewers([], audiences.for_destination(destination))
 
 
-TITLE_TAG = "<title>Flow Canvas · DocKitchen</title>"     # in flow_canvas.html; build_canvas and view replace it
+TITLE_TAG = "<title>Canvas · DocKitchen</title>"     # in flow_canvas.html; build_canvas and view replace it
 
 
 def _procedures() -> dict[str, str]:

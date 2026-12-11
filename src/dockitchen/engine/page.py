@@ -93,7 +93,7 @@ def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False)
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{html.escape(re.sub(r'[*`]', '', title))}</title><style>{CSS}</style></head><body><main>"
-            f'<p class="meta">Writer draft · {html.escape(doc_name)} · step {html.escape(step)}</p>'
+            f'<p class="meta">DocKitchen draft · {html.escape(doc_name)} · step {html.escape(step)}</p>'
             + "\n".join(out) + "</main></body></html>\n")
 
 

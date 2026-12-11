@@ -29,11 +29,13 @@ SRC = PKG.parent
 # "[writer-canvas] …" (the dockitchen_watch minion reads both), and their comments name that minion.
 # In Task 14 the canvas's request texts name the workspace's canvas procedure (D.procedures.canvas from data.json)
 # instead of writer/docs/flow-canvas.md, and the three pages' comments and hints name no workspace folder (page text only).
+# In 0.0.7 the three pages say DocKitchen instead of Writer ("DocKitchen canvas · <doc>", "New DocKitchen document",
+# "DocKitchen template"), and the canvas is "the canvas", not "the flow canvas" (page text only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "0700b9decaeae34605a0d6fef480ff015842996eb83819074260988547043c7b",
+    "flow_canvas.html": "2200a4338ce90514e2b9b6d3619c39110ee8f28e590487c12c7c3277fb8c87dd",
     "instructions.html": "ea9d215e85891bf467196d6036bf3f393b013c8ef463b3be6b54d5ee9a37bf73",
-    "library.html": "8f4eaf969def453f937a5f66ec975ef7c6c598730c568f67fed1717868765521",
-    "template_viewer.html": "39b16e14ff184d4f78bb6338641a16eb4a24941f33b247565570c3a568b7eca7",
+    "library.html": "cccf1abd33c8f7f949b28d613c349ead28d56df750269a886201e442c574c484",
+    "template_viewer.html": "5680717a2ce01e43f8bd2994428cc74620adc5a406bd52c34293bd5a3b3d2187",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

@@ -1,4 +1,4 @@
-<title>Flow Canvas · DocKitchen</title>
+<title>Canvas · DocKitchen</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
@@ -515,7 +515,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 
 <div class="app">
   <div class="bar">
-    <div class="t"><span class="eyebrow">Writer flow · <span id="docname">document</span></span><h1 id="title">Loading the flow…</h1></div>
+    <div class="t"><span class="eyebrow">DocKitchen canvas · <span id="docname">document</span></span><h1 id="title">Loading the canvas…</h1></div>
     <div class="legend">
       <span><i style="border-color:var(--file);background:var(--file-soft)"></i>Input file</span>
       <span><i style="border-color:var(--model);background:var(--model-soft)"></i>Model call</span>
@@ -539,11 +539,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       <div class="cfbox"><h2 id="cft">Rebuild with these changes?</h2>
         <ul id="cflist"></ul>
         <p id="cfcost"></p>
-        <p>Claude makes the changes, reruns the steps after them, and this canvas refreshes when it is done. Model calls use the plan of whoever runs Writer.</p>
+        <p>Claude makes the changes, reruns the steps after them, and this canvas refreshes when it is done. Model calls use the plan of whoever runs DocKitchen.</p>
         <div class="row"><button type="button" class="btn" id="cfcancel">Cancel</button><button type="button" class="btn pri" id="cfgo">Rebuild now</button></div></div>
     </div>
     <div class="confirm" id="welcome" hidden role="dialog" aria-modal="true" aria-labelledby="wt">
-      <div class="cfbox"><span class="eyebrow" style="color:var(--brand)">DataKitchen · Writer</span><h2 id="wt">The flow canvas</h2>
+      <div class="cfbox"><span class="eyebrow" style="color:var(--brand)">DocKitchen</span><h2 id="wt">The canvas</h2>
         <p style="color:var(--fg)">This page shows how this post was made: what went into every model call and what came out. Read it left to right.</p>
         <ul>
           <li><b>Grey boxes</b> are inputs: the brief, the writer persona, each step's instruction.</li>
@@ -2390,7 +2390,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const edTxt = eds.length ? ` Your ${eds.length} hand edit${eds.length > 1 ? 's go' : ' goes'} in first, with no model call.` : '';
     document.getElementById('cfcost').textContent = isFinite(from)
       ? `About ${newCalls + later} model call${newCalls + later === 1 ? '' : 's'}: ${newCalls} for your comments and picks` + (later ? `, ${later} to rerun the steps after step ${from}.` : '.') + edTxt
-      : eds.length ? `No model calls: your ${eds.length} hand edit${eds.length > 1 ? 's become' : ' becomes'} a Writer edit step.` : '';
+      : eds.length ? `No model calls: your ${eds.length} hand edit${eds.length > 1 ? 's become' : ' becomes'} an edit step.` : '';
     document.getElementById('confirm').hidden = false; document.getElementById('cfgo').focus();
   });
   document.getElementById('cfcancel').onclick = () => { document.getElementById('confirm').hidden = true; };
@@ -2407,7 +2407,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       const metas = D.nodes.filter((x) => x.points && !lockedNode(x) && Object.keys((METAPICKS[mkey(x)] || {}).flips || {}).length).map((x) => mkey(x));
       const esteps = [...new Set(openEdits().map((e) => e.node.split('@')[0]))];
       const what = [esteps.length ? `hand edits in edits/ on ${esteps.join(', ')}` : '', steps.length ? `open comments on ${steps.join(', ')}` : '', metas.length ? `switch changes in metapicks/${metas.join(', metapicks/')}` : ''].filter(Boolean).join('; ');
-      woke = !!(await reachClaude('rebuild', 'status/rebuild', `Rebuild with changes: ${n} change${n > 1 ? 's' : ''} on ${D.doc} (${what}). Turn them into Writer steps, rerun, and republish this canvas.`, rb));
+      woke = !!(await reachClaude('rebuild', 'status/rebuild', `Rebuild with changes: ${n} change${n > 1 ? 's' : ''} on ${D.doc} (${what}). Turn them into DocKitchen steps, rerun, and republish this canvas.`, rb));
       if (!woke) throw new Error('no way to reach Claude');
     } catch (e) {
       if (woke) { refreshButton(); return; }      // the server was woken; it handles the rebuild

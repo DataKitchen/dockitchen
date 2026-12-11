@@ -445,7 +445,7 @@ window.WriterTV = (() => {
     const t = today(), s = snap(), R = t || s;
     const ttl = el('h2', null, S.attach ? 'No template yet' : R ? A.label(R) : 'Template'); ttl.id = 'tv-title'; ttl.tabIndex = -1;
     const x = el('button', 'tv-btn', 'Close'); x.type = 'button'; x.onclick = close;
-    h.append(el('div', 'tv-ey', S.o.mode === 'canvas' ? 'Template for ' + (S.o.docTitle || S.o.docName || 'this post') : 'Writer template'));
+    h.append(el('div', 'tv-ey', S.o.mode === 'canvas' ? 'Template for ' + (S.o.docTitle || S.o.docName || 'this post') : 'DocKitchen template'));
     row.append(ttl);
     const newer = !!(s && t && t.version > s.version);
     if (S.o.mode === 'canvas' && s && S.o.docName && !S.attach) {   // Stage 2 actions on this post, on the title row
@@ -457,7 +457,7 @@ window.WriterTV = (() => {
     row.append(x); h.append(row);
     if (S.attach) { h.append(el('p', 'tv-intro', 'This post was made before templates. Attach one to record which recipe it follows.')); return h; }
     if (!R) return h;
-    h.append(el('p', 'tv-intro', `The recipe Writer follows for every ${A.label(R)} ${docWord(R)}: the brief it starts from, the rules, who reviews it, and where it publishes.`));
+    h.append(el('p', 'tv-intro', `The recipe DocKitchen follows for every ${A.label(R)} ${docWord(R)}: the brief it starts from, the rules, who reviews it, and where it publishes.`));
     // one line: "Version 1 · built on the Blog template"; what changed and the backfill note fold under it
     const v = s ? s.version : R.version;
     const line = el('span'); line.append(el('b', null, 'Version ' + v), document.createTextNode(' · ' + (R.extends ? `built on the ${tplLabel(R.extends)} template` : 'a base template')));
@@ -1607,7 +1607,7 @@ window.WriterTV = (() => {
     if (r.commit) { d.append(document.createTextNode(' · ')); d.append(el('code', null, String(r.commit).slice(0, 10))); }
     const cv = typeof r.canvas === 'string' && /^https:\/\//.test(r.canvas) ? r.canvas : '';
     if (r.new_doc || cv) { d.append(document.createTextNode(' · ' + (r.new_doc || ''))); if (cv) { const a = el('a', null, ' Open its canvas ↗'); a.href = cv; a.target = '_blank'; a.rel = 'noopener'; d.append(a); } }
-    if (r.status === 'requested' && S.sent[r._id] && S.sent[r._id].woke === false) d.append(document.createTextNode(' · Claude picks it up when a Writer session next looks.'));
+    if (r.status === 'requested' && S.sent[r._id] && S.sent[r._id].woke === false) d.append(document.createTextNode(' · Claude picks it up when a DocKitchen session next looks.'));
     return d;
   }
   // ---- Stage 2 requests from a canvas: againreq (make another), rulereq (make this a rule), upgradereq (update to vN) ----

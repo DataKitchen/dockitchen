@@ -371,7 +371,7 @@ def _check_doc(rec: dict) -> list[str]:
         return []
     if not isinstance(doc, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", doc) or doc in tl.RESERVED or \
             not doc_paths(doc).state_file.is_file():
-        return [f"doc {doc!r} is not a Writer document"]
+        return [f"doc {doc!r} is not a DocKitchen document"]
     store = rec.get("store") or ""
     if store.startswith("https://"):
         try:
@@ -1147,7 +1147,7 @@ def rebuild_canvases(template: str | None = None, docs: list[str] | None = None)
         if Path(docs_root()).resolve() == library.DOCS.resolve():
             library.build()
     except Exception as e:  # noqa: BLE001
-        print(f"warning: writer library not updated: {e}", file=sys.stderr)
+        print(f"warning: Library not updated: {e}", file=sys.stderr)
     return names
 
 

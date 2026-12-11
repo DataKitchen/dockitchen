@@ -151,9 +151,9 @@ textarea { min-height: 150px; resize: vertical; }
 <body>
 <header class="bar"><div class="in">
   <div>
-    <div class="eyebrow">DataKitchen · Writer</div>
+    <div class="eyebrow">DocKitchen</div>
     <h1>DocKitchen Library</h1>
-    <p class="lede">Every post and answer built with Writer, newest first. Open one to see its flow canvas: the brief, every prompt, draft and review. Start a new one here.</p>
+    <p class="lede">Every post and answer built with DocKitchen, newest first. Open one to see its canvas: the brief, every prompt, draft and review. Start a new one here.</p>
   </div>
   <div class="actions"><button class="themebtn" id="theme" type="button">Theme: auto</button><!--INSTRUCTIONS--><button class="btn primary" id="newbtn" type="button">+ New document</button></div>
 </div></header>
@@ -171,13 +171,13 @@ textarea { min-height: 150px; resize: vertical; }
 </main>
 
 <dialog id="dlg" aria-labelledby="dlgt">
-  <div class="dlg-h"><div class="eyebrow">New Writer document</div><h2 id="dlgt">What should we write?</h2></div>
+  <div class="dlg-h"><div class="eyebrow">New DocKitchen document</div><h2 id="dlgt">What should we write?</h2></div>
   <form id="form" method="dialog" novalidate>
     <fieldset class="tplcards" id="f-tpl"><legend>Template</legend><div class="tplgrid" id="f-tplgrid" role="radiogroup" aria-label="Template"></div></fieldset>
     <div class="tplpick"><label for="f-step">First step</label>
       <div class="tplrow"><select id="f-step"><option value="draft">Write a first draft</option><option value="brief">Just set up the brief</option></select></div></div>
     <div id="f-inputs" class="finputs"></div>
-    <p class="fact" id="fact">Claude creates the document, writes the brief from your notes, runs the first draft, has every reviewer review it, and applies the meta-reviewer's picks (6 model calls; 7 for a pharma post, which also gets the pharma reviewer). Then it publishes the flow canvas. It shows up at the top of this page with a link when it is ready.</p>
+    <p class="fact" id="fact">Claude creates the document, writes the brief from your notes, runs the first draft, has every reviewer review it, and applies the meta-reviewer's picks (6 model calls; 7 for a pharma post, which also gets the pharma reviewer). Then it publishes the canvas. It shows up at the top of this page with a link when it is ready.</p>
     <p class="err" id="ferr" hidden></p>
     <div class="formbtns"><button class="btn ghost" type="button" id="cancel">Cancel</button><button class="btn primary" type="submit" id="send">Send to Claude</button></div>
   </form>
@@ -194,7 +194,7 @@ textarea { min-height: 150px; resize: vertical; }
 
   function card(r) {
     const url = safe(r.canvas), c = el(url ? 'a' : 'div', 'card');
-    if (url) { c.href = url; c.target = '_blank'; c.rel = 'noopener'; c.setAttribute('aria-label', r.title + ', open flow canvas'); }
+    if (url) { c.href = url; c.target = '_blank'; c.rel = 'noopener'; c.setAttribute('aria-label', r.title + ', open canvas'); }
     if (r.thumb) { const im = el('img', 'thumb'); im.src = r.thumb; im.alt = ''; im.loading = 'lazy'; c.append(im); }
     else { const t = el('div', 'tile'); t.append(el('em', null, r.kind), el('span', null, r.title)); c.append(t); }
     const b = el('div', 'body'); b.append(el('h2', null, r.title));
@@ -262,7 +262,7 @@ textarea { min-height: 150px; resize: vertical; }
     const b = el('div', 'body'), n = el('p', 'note');
     if (r.status === 'failed') n.textContent = 'Could not start: ' + (r.note || 'ask in chat.');
     else if (done) n.textContent = 'Ready. ' + (r.note || '') ;
-    else if (r.status === 'queued') n.textContent = r.note || 'Saved. Claude picks it up at the next Writer session.';
+    else if (r.status === 'queued') n.textContent = r.note || 'Saved. Claude picks it up at the next DocKitchen session.';
     else { n.append(el('span', 'spin')); n.append(document.createTextNode(r.note || 'Sent to Claude. Waiting for it to pick this up…')); }
     b.append(el('h2', null, r.title || 'New document'), n);
     if (done) { const m = el('div', 'meta'); m.append(el('span', 'open', 'Open canvas ↗')); b.append(m); }
@@ -370,7 +370,7 @@ textarea { min-height: 150px; resize: vertical; }
     const cond = (((t || {}).template || {}).steps || []).filter((x) => x.when && x.calls).length;
     document.getElementById('fact').textContent = brief
       ? 'Claude creates the document and writes the brief from the template and your inputs. No model calls yet; it shows up at the top of this page with a link to its canvas.'
-      : `Claude creates the document from the ${t ? (t.label || t.name) : ''} template, runs the first draft${c.steps ? ' and the steps after it' : ''}, has ${revs.length ? 'its ' + revs.length + ' reviewers' : 'every reviewer'} review it${c.meta ? ', and applies the meta-reviewer\'s picks' : ''}: ${cond ? 'up to ' : ''}${c.total != null ? c.total : 'about 6'} model call${c.total === 1 ? '' : 's'}${cond ? ' (some steps run only when needed)' : ''}. Then it publishes the flow canvas and it shows up at the top of this page.`;
+      : `Claude creates the document from the ${t ? (t.label || t.name) : ''} template, runs the first draft${c.steps ? ' and the steps after it' : ''}, has ${revs.length ? 'its ' + revs.length + ' reviewers' : 'every reviewer'} review it${c.meta ? ', and applies the meta-reviewer\'s picks' : ''}: ${cond ? 'up to ' : ''}${c.total != null ? c.total : 'about 6'} model call${c.total === 1 ? '' : 's'}${cond ? ' (some steps run only when needed)' : ''}. Then it publishes the canvas and it shows up at the top of this page.`;
   };
   document.getElementById('f-tpl').addEventListener('change', () => { try { localStorage.setItem(LAST, pick.value); } catch (e) {} renderInputs(); });
   document.getElementById('f-step').onchange = fact;
@@ -399,7 +399,7 @@ textarea { min-height: 150px; resize: vertical; }
       const keepT = pick.value; dlg.close(); document.getElementById('form').reset(); pick.value = keepT; for (const k of Object.keys(VALS)) delete VALS[k]; renderInputs();
       // Wake the server's Writer session through Slack (doc=library); without the Slack connector the request waits in the store.
       const woke = await (window.WriterTV ? window.WriterTV.wakeServer('new-doc', 'library', `requests/${id}`) : Promise.resolve(false));
-      if (!woke) DB.collection('requests').doc(id).set(Object.assign({}, req, { status: 'queued', note: 'Saved. Claude picks it up when a Writer session next looks.' })).catch(() => {});
+      if (!woke) DB.collection('requests').doc(id).set(Object.assign({}, req, { status: 'queued', note: 'Saved. Claude picks it up when a DocKitchen session next looks.' })).catch(() => {});
     } catch (err) {
       fail('Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. Send your brief to Chris instead.');
     } finally { send.disabled = false; send.textContent = 'Send to Claude'; }
