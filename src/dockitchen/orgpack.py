@@ -2,7 +2,8 @@
 
     org: {name: acme, repo: git@example.com:acme/dockitchen-acme.git, rev: <commit sha>}
 
-A pack is a git repo pinned by commit. Its root holds `dockitchen.org.yaml` (the keys an organization shares: actions,
+A pack is a git repo pinned by commit (or, with `org: {name, path}`, a folder inside the workspace: no cache, no
+fetch, no pin; the workspace's own commit pins it). Its root holds `dockitchen.org.yaml` (the keys an organization shares: actions,
 agent rules, procedures, defaults, labels, publishers...) and the content folders `templates/`, `personas/` and
 `destinations/`, which sit under the workspace's own (Settings.layers).
 
@@ -58,9 +59,12 @@ class PackFileError(WorkspaceError):
 
 @dataclass(frozen=True)
 class OrgSpec:
+    """A pack by git repo and rev, or (`path`) a folder inside the workspace; `rel` is that folder as written."""
     name: str
-    repo: str
-    rev: str
+    repo: str | None = None
+    rev: str | None = None
+    path: Path | None = None          # in-workspace pack: the resolved folder
+    rel: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,10 +100,15 @@ def _is_url(repo: str) -> bool:
 def spec_from(value, root: Path) -> OrgSpec:
     """The workspace file's `org:` value as an OrgSpec. A local repo path resolves against the workspace root."""
     if not isinstance(value, dict):
-        raise OrgError(f"{FILE}: org must be a mapping {{name, repo, rev}}, got {value!r}")
+        raise OrgError(f"{FILE}: org must be a mapping {{name, repo, rev}} or {{name, path}}, got {value!r}")
     name, repo, rev = (value.get(k) for k in ("name", "repo", "rev"))
     if not isinstance(name, str) or not NAME.match(name):
         raise OrgError(f"{FILE}: org.name must be letters, digits, '-', '_' or '.', got {name!r}")
+    if value.get("path") is not None:
+        if repo is not None or rev is not None:
+            raise OrgError(f"{FILE}: org.path (a pack inside the workspace) can't be combined with org.repo or "
+                           "org.rev; keep path, or keep repo and rev")
+        return _path_spec(name, value["path"], Path(root))
     if not isinstance(repo, str) or not repo.strip():
         raise OrgError(f"{FILE}: org.repo must be a git URL or path, got {repo!r}")
     if not isinstance(rev, str) or not REV.match(rev):
@@ -108,6 +117,16 @@ def spec_from(value, root: Path) -> OrgSpec:
     if not _is_url(repo) and not Path(repo).expanduser().is_absolute():
         repo = os.path.normpath(Path(root) / repo)
     return OrgSpec(name, repo, rev)
+
+
+def _path_spec(name: str, path, root: Path) -> OrgSpec:
+    bad = OrgError(f"{FILE}: org.path must be a folder inside the workspace, given relative to it, got {path!r}")
+    if not isinstance(path, str) or not path.strip() or Path(path).expanduser().is_absolute() or path.startswith("~"):
+        raise bad
+    resolved = (root / path).resolve()
+    if not resolved.is_relative_to(root.resolve()) or resolved == root.resolve():
+        raise bad
+    return OrgSpec(name, path=resolved, rel=Path(os.path.normpath(path)).as_posix())
 
 
 def workspace_spec(root: Path) -> OrgSpec | None:
@@ -227,7 +246,8 @@ def fetch(spec: OrgSpec) -> Path:
 
 
 def checkout(spec: OrgSpec) -> Path:
-    """The pack root: the user config's local clone, else the cached checkout of the pin (made when missing)."""
+    """The pack root: the user config's local clone, else the in-workspace folder (`path`), else the cached checkout
+    of the pin (made when missing)."""
     from dockitchen import userconfig
     local = userconfig.org_override(spec.name)
     if local is not None:
@@ -235,6 +255,11 @@ def checkout(spec: OrgSpec) -> Path:
             raise OrgError(f"org {spec.name}: the user config ({userconfig.path()}) points it at {local}, which has "
                            f"no {PACK_FILE}; fix or remove orgs.{spec.name}.path in the user config")
         return local.resolve()
+    if spec.path is not None:
+        if not (spec.path / PACK_FILE).is_file():
+            raise OrgError(f"org {spec.name}: the pack folder {spec.rel} has no {PACK_FILE}; add that file there or "
+                           f"fix org.path in {FILE}")
+        return spec.path
     return fetch(spec)
 
 
@@ -307,7 +332,7 @@ def status(spec: OrgSpec, settings=None) -> dict:
     override is at another commit than the pin. `error`: the OrgError text when the pack does not load. `shadowed`:
     the pack's content files the workspace has its own copy of (given the workspace's settings)."""
     from dockitchen import userconfig
-    out = {"name": spec.name, "repo": spec.repo, "rev": spec.rev, "root": None, "override": None, "head": None,
+    out = {"name": spec.name, "repo": spec.repo, "rev": spec.rev, "path": spec.rel, "root": None, "override": None, "head": None,
            "warning": None, "error": None, "shadowed": []}
     local = userconfig.org_override(spec.name)
     if local is not None:
@@ -318,7 +343,9 @@ def status(spec: OrgSpec, settings=None) -> dict:
         out["error"] = str(e)
         return out
     out["root"] = str(root)
-    if local is not None:
+    if spec.path is not None:
+        pass                                           # the workspace's own commit pins it: no head, no drift
+    elif local is not None:
         head = _git("rev-parse", "HEAD", cwd=root).stdout.strip() or None
         out["head"] = head
         if not head or not head.startswith(spec.rev):

@@ -406,3 +406,60 @@ def test_cache_base_resolved(monkeypatch, tmp_path):
     assert orgpack.cache_base() == (tmp_path / "real").resolve() / "dockitchen"
     monkeypatch.delenv("XDG_CACHE_HOME")
     assert orgpack.cache_base() == (Path.home() / ".cache" / "dockitchen").resolve()
+
+
+# --- Task 10b: a pack inside the workspace (`org: {name, path}`) -----------------------------------------------------
+def _path_pack(tmp_workspace, path="org/acme", **keys):
+    root = tmp_workspace(org={"name": "acme", "path": path}, **keys)
+    (root / path).mkdir(parents=True)
+    (root / path / orgpack.PACK_FILE).write_text("name: acme\n")
+    return root
+
+
+def test_path_pack_loads_without_git(tmp_workspace, tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    monkeypatch.setenv(orgpack.CACHE_ENV, str(cache))
+
+    def boom(*a, **k):
+        raise AssertionError("git was called")
+    monkeypatch.setattr(orgpack, "_git", boom)
+    root = _path_pack(tmp_workspace)
+    s = workspace.settings()
+    assert s.org_root == (root / "org" / "acme").resolve() and s.org.path is not None
+    assert not cache.exists()
+    assert s.layers("templates")[1] == s.org_root / "templates"
+
+
+@pytest.mark.parametrize("bad", ["../x", "org/../../x", "/tmp/elsewhere"])
+def test_path_pack_must_stay_inside_workspace(tmp_workspace, bad):
+    tmp_workspace(org={"name": "acme", "path": bad})
+    with pytest.raises(orgpack.OrgError, match="inside the workspace") as e:
+        workspace.settings()
+    assert "\n" not in str(e.value)
+
+
+def test_path_pack_needs_pack_file(tmp_workspace):
+    root = tmp_workspace(org={"name": "acme", "path": "org/acme"})
+    (root / "org" / "acme").mkdir(parents=True)
+    with pytest.raises(orgpack.OrgError, match=orgpack.PACK_FILE):
+        workspace.settings()
+
+
+@pytest.mark.parametrize("extra", [{"repo": "git@example.com:acme/p.git"}, {"rev": "abc1234"}])
+def test_path_and_repo_are_exclusive(tmp_workspace, extra):
+    tmp_workspace(org={"name": "acme", "path": "org/acme", **extra})
+    with pytest.raises(orgpack.OrgError, match="path.*repo|repo.*path"):
+        workspace.settings()
+
+
+def test_org_fetch_path_pack_says_nothing_to_fetch(tmp_workspace, capsys):
+    _path_pack(tmp_workspace)
+    for action in ("fetch", "update"):
+        assert cli.main(["org", action]) == 0
+        assert "nothing to fetch: the acme pack is part of this workspace" in capsys.readouterr().out
+    assert cli.main(["org", "status"]) == 0
+    assert "pack in workspace at org/acme" in capsys.readouterr().out
+    assert cli.main(["org", "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["path"] == "org/acme"
+    assert cli.main(["doctor"]) == 0
+    assert "org acme in workspace ok" in capsys.readouterr().out

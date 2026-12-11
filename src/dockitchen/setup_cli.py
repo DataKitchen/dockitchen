@@ -306,6 +306,9 @@ def org_cmd(argv: list[str]) -> int:
     spec = orgpack.workspace_spec(root)
     if spec is None:
         raise WorkspaceError(f"{root / FILE} has no org: key; add org: {{name, repo, rev}} to use an org pack")
+    if spec.path is not None and a.action in ("fetch", "update"):
+        print(f"nothing to fetch: the {spec.name} pack is part of this workspace")
+        return 0
     if a.action == "status":
         try:
             s = workspace.settings(root)
@@ -315,7 +318,8 @@ def org_cmd(argv: list[str]) -> int:
         if a.json:
             print(json.dumps(out, indent=1))
         else:
-            print(f"org {spec.name} @ {spec.rev}  ({spec.repo})")
+            print(f"org {spec.name} @ {spec.rev}  ({spec.repo})" if spec.path is None
+                  else f"org {spec.name}: pack in workspace at {spec.rel}")
             print(f"root: {out['root'] or '-'}")
             print(f"override: {out['override'] or 'none'}")
             for k in ("warning", "error"):
@@ -383,7 +387,8 @@ def doctor_cmd(argv: list[str]) -> int:
             print(out["error"])
             ok = False
         else:
-            print(f"org {spec.name} @ {spec.rev[:7]} ok")
+            print(f"org {spec.name} in workspace ok" if spec.path is not None
+                  else f"org {spec.name} @ {spec.rev[:7]} ok")
             if out["warning"]:
                 print(out["warning"])
     return 0 if ok else 1

@@ -253,3 +253,24 @@ def test_pack_file_error_one_line_cli(tmp_workspace, make_pack, capsys, monkeypa
     monkeypatch.setattr(cli, "_main", boom)
     assert cli.main(["anything"]) == 2
     assert capsys.readouterr().err.strip().startswith("x belongs to the acme pack")
+
+
+def test_path_pack_file_is_writable(tmp_workspace):
+    from dockitchen.engine import template_cli as tc
+    rel = "templates/_shared/image-styles/plain.yaml"
+    root = tmp_workspace(org={"name": "acme", "path": "org/acme"}).resolve()
+    pack = root / "org" / "acme"
+    (pack / rel).parent.mkdir(parents=True)
+    (pack / orgpack.PACK_FILE).write_text("name: acme\n")
+    (pack / rel).write_text(yaml.safe_dump(STYLE))
+    (root / "templates").mkdir()
+    (root / "templates" / "schema.json").write_text(SCHEMA)
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+        _git(root, *args)
+    f = workspace.settings().org_root / rel
+    assert content.writable(f) == f and content.owner(f) == "workspace"
+    out = tc.apply_image_style_edit(_style_rec(), git=True, rebuild=False)
+    assert yaml.safe_load(f.read_text())["label"] == "Plainer"
+    assert "note" not in out and out["commit"]
+    assert f"org/acme/{rel}" in _git(root, "show", "--name-only", "--format=", "HEAD")
+    assert "org/acme" not in _git(root, "status", "--porcelain")

@@ -207,6 +207,11 @@ root, or the org pack's root). Default: `{}`.
 `name` is letters, digits, `-`, `_` and `.`; `repo` a git URL or a path (relative to the workspace root); `rev` a
 commit sha. Default: none.
 
+`{name, path}` is the other form: the pack is a folder inside the workspace (`path: org/acme`, relative to the
+workspace root; absolute paths and paths that leave the workspace are refused). It needs no `repo` or `rev`
+(giving either with `path` is an error), and nothing is cached or fetched: the workspace's own commit pins it, and
+DocKitchen writes its files like any workspace file. The folder must hold `dockitchen.org.yaml`.
+
 The pack's root holds `dockitchen.org.yaml` and the content folders `templates/`, `personas/` and `destinations/`.
 The pack file may set `name` and these keys: `actions`, `plugin_deps`, `plugin_pythonpath`, `agent_rules`,
 `instructions`, `procedures`, `defaults`, `audiences`, `legacy_kinds`, `publish_labels`, `reviewer_labels`,

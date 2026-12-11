@@ -114,6 +114,9 @@ def _pack_rel(path: Path):
     s = _settings_or_none(True)
     if s is None or s.org_root is None:
         return s, None
+    from dockitchen import orgpack
+    if s.org.path is not None and not orgpack.is_override(s):
+        return s, None                                 # a pack inside the workspace is ordinary workspace content
     path, root = Path(path), Path(s.org_root)
     for p in (path, path.resolve()):
         if p.is_relative_to(root):
@@ -122,7 +125,8 @@ def _pack_rel(path: Path):
 
 
 def owner(path: str | Path) -> Literal["workspace", "pack"]:
-    """"pack" when `path` is under the org pack's root (the cache checkout or the local override), else "workspace"."""
+    """"pack" when `path` is under the org pack's root (the cache checkout or the local override), else "workspace"
+    (a pack folder inside the workspace counts as workspace: it is committed with it)."""
     return "workspace" if _pack_rel(Path(path))[1] is None else "pack"
 
 
