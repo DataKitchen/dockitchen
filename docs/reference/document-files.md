@@ -86,7 +86,8 @@ current_md_sha: 3f1c0a9b2e7d
     gone counts as none: that person is back on main.
   - `improve` pins `main` before its loop, so its steps never move it.
 - `heads` are the named versions a branch makes (`step`, `label`, `destination`, `slug`, `trail`, and `picked` after a
-  pick); see `branch`.
+  pick); see `branch`. A branch's `pick` is `judge` (a model picks), `human` (you pick) or none. An older value is
+  still read as `human`.
 - `.state/` is each person's: it is never committed.
 - **Before migrating** a document keeps `current` and `heads` in its state file. DocKitchen reads them from there
   while there is no `heads.yaml`; the first change writes `heads.yaml` and takes them out of the state file.

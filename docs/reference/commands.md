@@ -64,6 +64,10 @@ upstream; otherwise it prints `not pushed: <n> other commits are waiting; push t
 
 ### `dockitchen org status`
 
+The `org` commands work on the workspace's [`org:`](workspace-file.md#org) pack. Without an `org:` key they stop
+and say so. For a pack inside the workspace (`path:`), `fetch` and `update` print `nothing to fetch` and change
+nothing. See [share settings across your organization](../how-to/share-settings-across-your-organization.md).
+
 `dockitchen org status [--json]` shows the workspace's `org:` pin, the folder the pack is read from, the user
 config's local override and, when that clone is at another commit, the warning `using local pack at <path> (<sha>),
 workspace pins <rev>`. It lists the pack's template, persona and destination files the workspace shadows with its
@@ -71,18 +75,19 @@ own. Exit 1 when the pack can't be checked out.
 
 ### `dockitchen org fetch`
 
-Checks the pinned commit out into the cache (`~/.cache/dockitchen/orgs/<name>/<rev>/`), so later commands run
+For a pack in a git repo, checks the pinned commit out into the cache (`~/.cache/dockitchen/orgs/<name>/<rev>/`), so later commands run
 offline.
 
 ### `dockitchen org update`
 
 `dockitchen org update [--rev <sha>]` pins another commit: `--rev`, else the pack repo's `main`. It checks the commit
 out first (a rev the repo lacks changes nothing), rewrites `rev:` in `dockitchen.workspace.yaml` and commits that
-file under the workspace's [git sync](#git-sync) rules.
+file under the workspace's [git sync](#git-sync) rules. It prints `org <name>: <old> -> <new>`, or `already pins`
+when there is nothing to change.
 
 ### `dockitchen doctor`
 
-One line per check: the installed version, the workspace, its `requires`, and `org <name> @ <short rev> ok` or why the
+One line per check: the installed version, the workspace, its `requires`, and `org <name> @ <short rev> ok` (`org <name> in workspace ok` for a pack in the workspace) or why the
 pack does not load. Exit 1 when a check fails.
 
 ## Documents
@@ -186,7 +191,7 @@ score). It writes nothing and makes no model calls.
 
 ### `dockitchen hook library`
 
-The Claude Code hook that keeps the Library page current. Run it from the project's `.claude/settings.json` as a
+The Claude Code hook that keeps the DocKitchen Writing Library page current. Run it from the project's `.claude/settings.json` as a
 PostToolUse hook on Bash. It reads the hook event on stdin and rebuilds the Library when a document was created,
 edited or deleted. When the built page differs from the last one published, it prints a hook answer that tells the
 session to republish it and then run `dockitchen library --published`, once per session per change. It always exits

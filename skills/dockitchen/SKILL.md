@@ -151,6 +151,7 @@ Steps default to `--after` the current step. Use `status <doc>` to see ids and t
 | "I fixed p2 by hand: <text>" | `dockitchen add <doc> edit --scope paragraph --target p2 --body "<the edited text>"` |
 | "Go back to s001 and try..." | `dockitchen add <doc> revise ... --after s001`. The graph branches there and current moves to the new step. |
 | "Switch to s004" | `dockitchen checkout <doc> s004` |
+| "Change a shared rule" (a voice, reviewer, label or default every workspace uses) | Edit the org pack. A pack folder in the workspace: edit and commit it. A pack from a repo: edit and push the pack repo, then `dockitchen org update` in the workspace |
 | "Show me the graph", "view the doc" | `dockitchen view <doc>` (a text tree of steps, versions, loops and publishes; read-only); `--open` for the full flow canvas page in the browser |
 | "Improve it", "loop it", "make it better" | see Improve it below |
 | "Loop this until the AI score is under 0.3" (a loop with a target) | see Loops, versions and picks below |
@@ -227,7 +228,7 @@ Both commands print a plan without `--yes` and run nothing; the plan ends with `
 
       dockitchen branch <doc> <step> --version "short: <instruction>" --version "warm: <instruction>" \
           --version-set warm.label=Warm --version-set warm.destination=<destination> [--version-set warm.voice=<voice>] \
-          [--then review|none|loop:<until>:<rounds>] [--pick judge]
+          [--then review|none|loop:<until>:<rounds>] [--pick judge|human]
 
   A version name is a short handle: lowercase letters, digits and dashes, at most 24 characters (the engine refuses
   longer ones); pick 1 to 3 words of at most 20 characters (`six-seinfeld-quotes`, not the whole label) and put the

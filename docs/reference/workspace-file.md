@@ -207,30 +207,41 @@ root, or the org pack's root). Default: `{}`.
 
 ### `org`
 
-`{name, repo, rev}`: an organization pack, a git repo pinned by commit, that the organization's workspaces share.
-`name` is letters, digits, `-`, `_` and `.`; `repo` a git URL or a path (relative to the workspace root); `rev` a
-commit sha. Default: none.
+An organization pack that the organization's workspaces share. Default: none. It has two forms. `name` is letters,
+digits, `-`, `_` and `.` in both.
 
-`{name, path}` is the other form: the pack is a folder inside the workspace (`path: org/acme`, relative to the
-workspace root; absolute paths and paths that leave the workspace are refused). It needs no `repo` or `rev`
-(giving either with `path` is an error), and nothing is cached or fetched: the workspace's own commit pins it, and
+A pack in its own git repo, pinned by commit:
+
+```yaml
+org:
+  name: acme
+  repo: git@example.com:acme/dockitchen-acme.git
+  rev: "3f2a9c1"
+```
+
+`repo` is a git URL or a path (relative to the workspace root). `rev` is a commit sha. Write it in quotes: a sha of
+only digits would parse as a number. DocKitchen checks the commit out into `~/.cache/dockitchen/orgs/<name>/<rev>/`
+(`$XDG_CACHE_HOME`, or `$DOCKITCHEN_CACHE` in place of `~/.cache/dockitchen`) and reuses it. The user config's
+`orgs` can point the pack at a local clone instead.
+
+A pack in a folder inside the workspace:
+
+```yaml
+org:
+  name: acme
+  path: org/acme
+```
+
+`path` is relative to the workspace root; an absolute path or one that leaves the workspace is refused. Giving
+`repo` or `rev` with `path` is an error. Nothing is cached or fetched: the workspace's own commit pins the pack, and
 DocKitchen writes its files like any workspace file. The folder must hold `dockitchen.org.yaml`.
 
 The pack's root holds `dockitchen.org.yaml` and the content folders `templates/`, `personas/` and `destinations/`.
-The pack file may set `name` and these keys: `actions`, `plugin_deps`, `plugin_pythonpath`, `agent_rules`,
-`instructions`, `procedures`, `defaults`, `audiences`, `legacy_kinds`, `publish_labels`, `reviewer_labels`,
-`title_words`, `include_labels`, `site_repo_url`, `publishers`, `kind_accent`, `site_hero_script` and `library_title`. Its paths are relative to the pack
-root. `venvs` and `site_repo` name paths on one machine, so a pack that sets them is refused. Other keys are kept,
-unused.
+The keys a pack file may set, and the rules for combining it with this file, are in
+[the pack file](org-pack-file.md). In short, this file wins over the pack.
 
-The workspace file wins over the pack: a scalar or path the workspace sets replaces the pack's, a map is merged entry
-by entry (the workspace's entry wins), and a list the workspace sets replaces the pack's. A template, persona or
-destination file found in both the workspace's folder and the pack's comes from the workspace.
-
-DocKitchen checks the pinned commit out into `~/.cache/dockitchen/orgs/<name>/<rev>/` (`$XDG_CACHE_HOME`, or
-`$DOCKITCHEN_CACHE` in place of `~/.cache/dockitchen`) and reuses it after that. The user config's `orgs` can point
-the pack at a local clone instead. When the pinned commit can't be checked out (offline with no cache, a rev the repo
-no longer has), every command stops and names `dockitchen org fetch`; nothing runs on the product's defaults. See
+When the pinned commit can't be checked out (offline with no cache, a rev the repo no longer has), every command
+stops and names `dockitchen org fetch`; nothing runs on the product's defaults. See
 [`dockitchen org`](commands.md#dockitchen-org-status).
 
 ## Git
