@@ -493,12 +493,6 @@ def _auto_review_on(args) -> bool:
             and os.environ.get("WRITER_AUTO_REVIEW", "1") != "0")
 
 
-def is_pharma(doc: str) -> bool:
-    """A pharma post gets the commercial pharma reviewer: from the template snapshot, else the seed
-    (audience: pharma, or written for pharma.datakitchen.io)."""
-    return kind_info(doc)["is_pharma"]
-
-
 def kind_info(doc: str) -> dict:
     """The document's template, label and publish target (doc_kind.for_doc: snapshot first, seed regex second)."""
     from dockitchen import doc_kind
@@ -511,14 +505,14 @@ def _snapshot(doc: str):
 
 
 def review_panel(doc: str) -> list[str]:
-    """The template's reviewer panel (from the document's snapshot); without a template, every prose reviewer and
-    commercial-pharma-reviewer only on a pharma post (Chris, 2026-12-01)."""
+    """The template's reviewer panel (from the document's snapshot); without a template, every prose reviewer, less
+    the reviewers of workspace audiences the document is not written for (Chris, 2026-12-01)."""
     snap = _snapshot(doc)
     if snap is not None and snap.panel:
         return snap.panel
+    from dockitchen import audiences
     from dockitchen.engine.improve import default_reviewers
-    pharma = is_pharma(doc)
-    return [r for r in default_reviewers() if r != "commercial-pharma-reviewer" or pharma]
+    return audiences.filter_panel(default_reviewers(), kind_info(doc)["audiences"])
 
 
 def writer_for(doc: str) -> str:
@@ -606,7 +600,7 @@ def _template_steps_after(doc: str, draft: Optional[Step], backend=None, resume:
 
 def _spec_version(doc: str, snap, name: str) -> dict:
     """A branch version of the template, as its steps ran on the first run: its voice, and its panel resolved the
-    way plan_branch resolves it (its own, else the document's; a pharma destination adds the pharma reviewer)."""
+    way plan_branch resolves it (its own, else the document's; an audience's destination adds its reviewers)."""
     from dockitchen.engine.templates_lib import version_panels
     for sp in snap.template.get("steps") or []:
         if sp.get("action") != "branch":

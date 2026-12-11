@@ -671,18 +671,17 @@ def loop_cost(until: str, max_rounds: int, panel: list) -> int:
 
 
 def version_panels(st: dict, panel: list) -> list[list]:
-    """Each branch version's reviewers: its own, else `panel`; a pharma destination adds the pharma reviewer."""
-    from dockitchen.engine import branches
+    """Each branch version's reviewers: its own, else `panel`; a destination for an audience adds that audience's
+    reviewers (dockitchen.audiences)."""
+    from dockitchen import audiences
     out = []
     for v in st.get("versions") or []:
         vp = list(v.get("panel") or panel or [])
         try:
-            pharma = bool(v.get("destination")) and branches.is_pharma_destination(v["destination"])
+            auds = audiences.for_destination(v["destination"]) if v.get("destination") else []
         except TemplateError:
-            pharma = False
-        if pharma and branches.PHARMA_REVIEWER not in vp:
-            vp.append(branches.PHARMA_REVIEWER)
-        out.append(vp)
+            auds = []
+        out.append(audiences.add_reviewers(vp, auds))
     return out
 
 
@@ -822,8 +821,10 @@ class Snapshot:
         return self.template.get("kind") or {}
 
     @property
-    def is_pharma(self) -> bool:
-        return self.kind.get("site") == "pharma"
+    def audiences(self) -> list[str]:
+        """The workspace audiences this template's `kind` marks (dockitchen.audiences.for_kind)."""
+        from dockitchen import audiences
+        return audiences.for_kind(self.kind)
 
     @property
     def panel(self) -> list[str]:
@@ -925,7 +926,7 @@ def reviewer_choices() -> list[str]:
 
 
 def reviewer_info() -> dict[str, str]:
-    """{reviewer: one line saying who it is}, from the persona file's first heading ("# Reviewer: commercial pharma
+    """{reviewer: one line saying who it is}, from the persona file's first heading ("# Reviewer: a skeptical
     insider") or its first sentence."""
     out = {}
     d = content_dir("personas") / "reviewers"

@@ -13,9 +13,8 @@ SRC = Path(dockitchen.__file__).resolve().parent
 ALLOWLIST = Path(__file__).resolve().parent / "leak_allowlist.txt"
 VENDOR = re.compile(r"datakitchen|dkinternal|Pharma Post|writers/datakitchen|claude-opus-5-5")
 
-# Task 3 removal list (Ruling P2): literals Task 3 moves into the workspace (legacy_kinds, audiences). Task 3 deletes
-# this list. engine/branches.py's pharma names hold no literal the pattern matches, so only doc_kind.py is here.
-T3_SKIP = {"doc_kind.py"}
+# The pharma audience is the workspace's (audiences, legacy_kinds): no constant or identifier in the package names it.
+PHARMA = re.compile(r"pharma", re.I)
 
 # Not vendor values: the engine's judge model is a model id, and the canvas shows model ids by display name.
 MODEL_IDS = {("engine/runner.py", "JUDGE_MODEL"), ("flow_canvas.py", "model_name")}
@@ -56,8 +55,6 @@ def hits(src: Path, entries) -> list[str]:
     out = []
     for f in sorted(src.rglob("*.py")):
         rel = f.relative_to(src).as_posix()
-        if rel in T3_SKIP:
-            continue
         tree = ast.parse(f.read_text())
         exempt = _exempt_nodes(rel, tree)
         for n in ast.walk(tree):
@@ -69,6 +66,56 @@ def hits(src: Path, entries) -> list[str]:
                 continue
             out.append(f"{rel}:{n.lineno}: {n.value[:80]!r}")
     return out
+
+
+def _names(n: ast.AST) -> list[str]:
+    """The identifiers a node binds or reads: names, attributes, function and class names, arguments, keywords."""
+    if isinstance(n, ast.Name):
+        return [n.id]
+    if isinstance(n, ast.Attribute):
+        return [n.attr]
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [n.name]
+    if isinstance(n, ast.arg):
+        return [n.arg]
+    if isinstance(n, ast.keyword) and n.arg:
+        return [n.arg]
+    if isinstance(n, ast.alias):
+        return [n.name, n.asname or ""]
+    return []
+
+
+def pharma_hits(src: Path, entries) -> list[str]:
+    """String constants and identifiers naming the pharma audience, less the allowlisted lines."""
+    out = []
+    for f in sorted(src.rglob("*.py")):
+        rel = f.relative_to(src).as_posix()
+        for n in ast.walk(ast.parse(f.read_text())):
+            words = [n.value] if isinstance(n, ast.Constant) and isinstance(n.value, str) else _names(n)
+            for w in words:
+                if not PHARMA.search(w):
+                    continue
+                lo_n, hi_n = n.lineno, getattr(n, "end_lineno", None) or n.lineno
+                if any(p == rel and (lo is None or (lo_n <= hi and hi_n >= lo)) for p, lo, hi in entries):
+                    continue
+                out.append(f"{rel}:{lo_n}: {w[:80]!r}")
+    return out
+
+
+def test_no_pharma_in_package():
+    found = pharma_hits(SRC, allowlist())
+    assert not found, "the pharma audience named in the package (it belongs in the workspace's audiences):\n" + \
+        "\n".join(found)
+
+
+def test_pharma_scan_catches_planted_names(tmp_path):
+    """Not vacuous: constants and identifiers are found in any case, comments are not, the allowlist skips lines."""
+    (tmp_path / "a.py").write_text('# pharma in a comment\nPHARMA_X = 1\ndef is_pharma(site_pharma):\n'
+                                   '    return f(pharma=1).pharma_y\nY = "Pharma blog"\n')
+    found = pharma_hits(tmp_path, [])
+    assert sorted(found) == sorted(["a.py:2: 'PHARMA_X'", "a.py:3: 'is_pharma'", "a.py:3: 'site_pharma'",
+                                    "a.py:4: 'pharma'", "a.py:4: 'pharma_y'", "a.py:5: 'Pharma blog'"])
+    assert pharma_hits(tmp_path, allowlist("a.py:2-4 | test | never\n")) == ["a.py:5: 'Pharma blog'"]
 
 
 def test_no_vendor_literals():

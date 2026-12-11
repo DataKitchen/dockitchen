@@ -80,7 +80,7 @@ def plan_improve(doc: str, from_step: str, rounds: int = 3, candidates: int = 2,
         raise ValueError(f"candidates must be 1 to {len(LETTERS)}")
     if reviewers:
         revs = list(reviewers)
-    else:   # same panel as the review after a draft: commercial-pharma-reviewer only on a pharma post
+    else:   # same panel as the review after a draft: audience reviewers only for their audience
         from dockitchen.engine.cli import review_panel
         revs = review_panel(doc)
     if not revs:

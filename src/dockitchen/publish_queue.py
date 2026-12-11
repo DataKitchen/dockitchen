@@ -7,8 +7,8 @@ the website repo, pushes it, and writes the result back into the same file.
     # the server (the minion calls this; --dry-run lists what it would do):
     writer/.venv/bin/python writer/publish_queue.py process [--dry-run]
 
-Targets are the destinations in writing/destinations/ that run as `server-queue` (dk-blog, pharma-blog, dk-answer,
-pharma-answer today; Phase 1, Chris 2026-12-03). Settings resolve destination file -> the document's template (its
+Targets are the destinations in writing/destinations/ that run as `server-queue` (the website's blog and answer
+destinations; Phase 1, Chris 2026-12-03). Settings resolve destination file -> the document's template (its
 snapshot) -> the request. A request is pinned: it records the step it publishes and a hash of that step's document,
 and the server refuses it if the document changed since. A request file is
 writing/<doc>/publish_requests/<YYYYmmdd-HHMMSS>-<target>.yaml with status pending -> done | failed.

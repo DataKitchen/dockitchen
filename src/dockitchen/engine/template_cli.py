@@ -221,11 +221,11 @@ def _published_kind(doc: str) -> tuple[str, str]:
 
 
 def propose(doc: str) -> tuple[str, str]:
-    from dockitchen import doc_kind
+    from dockitchen import audiences, doc_kind
     p = doc_paths(doc)
     seed = p.seed.read_text() if p.seed.exists() else ""
     cur = p.current_md.read_text() if p.current_md.exists() else ""
-    pharma = doc_kind.is_pharma(seed)
+    pharma = "pharma" in audiences.for_seed(seed)
     t, why = _published_kind(doc)
     if t:      # the type from the publish record; pharma when the record or the seed says so (nbrx: pharma canonical)
         if pharma and not t.startswith("pharma-"):
@@ -1196,7 +1196,7 @@ def shape_for_doc(doc: str) -> tuple[list[str], list[str]]:
     if snap is None:
         from dockitchen import doc_kind
         k = doc_kind.for_doc(doc)      # no template yet: the starter template its seed looks like
-        t = tl.load(("pharma-" if k["is_pharma"] else "dk-") + ("answer" if k["is_answer"] else "blog"))
+        t = tl.load(("pharma-" if "pharma" in k["audiences"] else "dk-") + ("answer" if k["is_answer"] else "blog"))
         return tl.required_shape(t), list((t.get("shape") or {}).get("checks") or [])
     return tl.required_shape(snap.template, snap.destinations), list((snap.template.get("shape") or {}).get("checks") or [])
 

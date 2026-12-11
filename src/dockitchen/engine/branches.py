@@ -6,8 +6,8 @@ Each version is a `revise` step with `after: <start>` and the version's instruct
 - `{action: loop, until, max_rounds}`: a loop (engine.loops) from the version step with the version's panel;
 - `{action: none}` (or `then: none`): nothing more.
 
-A version's panel is its own, else the document's; a version whose destination is a pharma site gets
-commercial-pharma-reviewer. Every step a branch makes carries `extra: {branch: <start>, version: <name>}`.
+A version's panel is its own, else the document's; a version whose destination is for a workspace audience gets
+that audience's reviewers (dockitchen.audiences). Every step a branch makes carries `extra: {branch: <start>, version: <name>}`.
 
 Heads live in writer.yaml under `heads: {<name>: {step, label, destination, slug, trail[, picked]}}`. `picked` is
 there only after a pick (`pick_head`: true on the picked version, false on the others of its branch). `trail` is the head's
@@ -46,7 +46,6 @@ NAME_RE = re.compile(r"^[a-z0-9-]+$")
 MAX_NAME = 24       # a version name is a short handle (its slug is <doc>-<name>); the label can be long (2026-12-10)
 STEP_LIKE = re.compile(r"^(s\d{3,}|seed)$")      # a version name must not read as a step id (checkout takes both)
 PICKS = (None, "chris", "judge")
-PHARMA_REVIEWER = "commercial-pharma-reviewer"
 JUDGE_RUBRIC = "blog-post"
 JUDGE_CALLS = 2
 REVIEW_BODY = "Review this version (branch from {start}, version {name})."
@@ -309,23 +308,15 @@ def _then(then) -> Optional[dict]:
     raise ValueError(f"then action {action!r} is not none, review or loop")
 
 
-def is_pharma_destination(name: str) -> bool:
-    """A destination for a pharma site: its settings say `site: pharma` (pharma-blog) or `audience: pharma`
-    (pharma-answer); a name starting `pharma-` counts too."""
-    from dockitchen.engine.templates_lib import load_destination
-    settings = load_destination(name).get("settings") or {}
-    return (settings.get("site") == "pharma" or settings.get("audience") == "pharma"
-            or name.startswith("pharma-"))
-
-
 def _panel(doc: str, v: Version) -> list[str]:
     if v.panel:
         panel = list(v.panel)
     else:
         from dockitchen.engine.cli import review_panel     # late: cli imports engine modules
         panel = list(review_panel(doc))
-    if v.destination and is_pharma_destination(v.destination) and PHARMA_REVIEWER not in panel:
-        panel.append(PHARMA_REVIEWER)
+    if v.destination:
+        from dockitchen import audiences
+        panel = audiences.add_reviewers(panel, audiences.for_destination(v.destination))
     return panel
 
 
