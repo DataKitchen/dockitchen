@@ -205,6 +205,15 @@ def _is_text(f: Path) -> bool:
     return b"\0" not in f.read_bytes()
 
 
+# The one place the product spells the owner's first name: the old value of the loop keyword (now `human`), read forever
+# from old recipes so recorded history replays unchanged. (file, the exact text allowed on a line)
+LEGACY_ALIAS = {("src/dockitchen/engine/branches.py", 'LEGACY_PICKS = {"chris": "human"}')}
+
+
+def _allowed_alias(rel: str, line: str) -> bool:
+    return any(rel == f and line.strip().startswith(text) for f, text in LEGACY_ALIAS)
+
+
 def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
     out = []
     for folder in folders:
@@ -217,7 +226,7 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
                 out += _json_hits(rel, f.read_text())
                 continue
             for no, line in enumerate(f.read_text().splitlines(), 1):
-                if ORG_WORDS.search(OWN_HOME.sub("", line)):
+                if ORG_WORDS.search(OWN_HOME.sub("", line)) and not _allowed_alias(rel, line):
                     out.append(f"{rel}:{no}: {line.strip()[:100]}")
     return out
 
@@ -232,6 +241,14 @@ def test_no_person_names_in_product():
     old recipes by code that spells it in a way this scan allows: see engine/branches.py LEGACY_PICKS)."""
     found = [h for h in shipped_hits(ROOT) if PERSON_WORDS.search(h.split(": ", 1)[1])]
     assert not found, "a person's name in what the product ships:\n" + "\n".join(found)
+
+
+def test_the_legacy_alias_allowlist_is_one_exact_entry():
+    """One allowlisted line: the constant in branches.py, and the file really holds it (a stale entry fails)."""
+    ((f, text),) = LEGACY_ALIAS
+    assert any(ln.strip().startswith(text) for ln in (ROOT / f).read_text().splitlines())
+    assert _allowed_alias(f, text) and not _allowed_alias("src/dockitchen/engine/cli.py", text)
+    assert not _allowed_alias(f, 'x = "chris"')
 
 
 def test_templates_are_scanned():

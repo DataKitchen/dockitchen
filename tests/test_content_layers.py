@@ -274,3 +274,77 @@ def test_path_pack_file_is_writable(tmp_workspace):
     assert "note" not in out and out["commit"]
     assert f"org/acme/{rel}" in _git(root, "show", "--name-only", "--format=", "HEAD")
     assert "org/acme" not in _git(root, "status", "--porcelain")
+
+
+# ---- Step 2.2a fix round (R21): a path pack is the workspace's own folder; new shared files land in it ------------------
+
+@pytest.fixture
+def path_pack(tmp_workspace):
+    """A workspace with an in-workspace pack and NO personas/, destinations/ or templates/ folder of its own."""
+    root = tmp_workspace(org={"name": "acme", "path": "org/acme"}).resolve()
+    pack = root / "org" / "acme"
+    files = {orgpack.PACK_FILE: "name: acme\n", "templates/schema.json": SCHEMA,
+             "templates/_shared/image-styles/plain.yaml": yaml.safe_dump(STYLE),
+             "personas/reviewers/a.md": "Review a.\n", "personas/writers/v/SKILL.md": "---\nname: v\n---\nVoice.\n",
+             "destinations/d.yaml": "name: d\n"}
+    for rel, text in files.items():
+        (pack / rel).parent.mkdir(parents=True, exist_ok=True)
+        (pack / rel).write_text(text)
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+        _git(root, *args)
+    assert not (root / "personas").exists() and not (root / "templates").exists()
+    return root, pack
+
+
+def _committed(root: Path) -> str:
+    return _git(root, "show", "--name-only", "--format=", "HEAD")
+
+
+def test_path_pack_is_the_first_layer_without_own_folders(path_pack):
+    root, pack = path_pack
+    s = workspace.settings()
+    for kind in ("personas", "destinations", "templates"):
+        assert s.layers(kind)[0] == pack / kind
+    assert tl.destinations_root() == pack / "destinations" and tl.templates_root() == pack / "templates"
+
+
+def test_reviewer_save_as_lands_in_the_path_pack(path_pack):
+    from dockitchen.engine import template_cli as tc
+    root, pack = path_pack
+    out = tc.apply_reviewer_edit({"action": "reviewer_save_as", "reviewer": "a", "name": "bb", "text": "Review b.\n",
+                                  "by": "test"}, git=True, rebuild=False)
+    assert (pack / "personas/reviewers/bb.md").read_text() == "Review b.\n" and not (root / "personas").exists()
+    assert "note" not in out and "org/acme/personas/reviewers/bb.md" in _committed(root)
+
+
+def test_voice_save_as_lands_in_the_path_pack(path_pack):
+    from dockitchen.engine import template_cli as tc
+    root, pack = path_pack
+    out = tc.apply_voice_edit({"action": "voice_save_as", "voice": "writers/v", "name": "ww",
+                               "text": "---\nname: v\n---\nNew voice.\n", "by": "test"}, git=True, rebuild=False)
+    assert (pack / "personas/writers/ww/SKILL.md").is_file() and not (root / "personas").exists()
+    assert "note" not in out and "org/acme/personas/writers/ww/SKILL.md" in _committed(root)
+
+
+def test_image_style_save_as_lands_in_the_path_pack(path_pack):
+    from dockitchen.engine import template_cli as tc
+    root, pack = path_pack
+    out = tc.apply_image_style_edit({"action": "image_style_save_as", "style": "plain", "name": "fancy",
+                                     "data": {**STYLE, "label": "Fancy"}, "by": "test"}, git=True, rebuild=False)
+    f = pack / "templates/_shared/image-styles/fancy.yaml"
+    assert f.is_file() and not (root / "templates").exists()
+    assert "note" not in out and "org/acme/templates/_shared/image-styles/fancy.yaml" in _committed(root)
+
+
+def test_workspace_with_its_own_folder_keeps_it_first(tmp_workspace):
+    root = tmp_workspace(org={"name": "acme", "path": "org/acme"}).resolve()
+    (root / "org" / "acme").mkdir(parents=True)
+    (root / "org" / "acme" / orgpack.PACK_FILE).write_text("name: acme\n")
+    (root / "personas").mkdir()
+    assert workspace.settings().layers("personas")[0] == root / "personas"
+
+
+def test_repo_pack_keeps_the_workspace_layer_first(tmp_workspace, make_pack):
+    repo, head = make_pack({})
+    root = _workspace(tmp_workspace, repo, head)
+    assert workspace.settings().layers("personas")[0] == root / "personas"

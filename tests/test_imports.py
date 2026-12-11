@@ -36,12 +36,13 @@ SRC = PKG.parent
 # In Step 2.2a (2026-12-11, Chris) library.html is titled "DocKitchen Writing Library" (<title> and <h1>; page text only).
 # In Step 2.2a Task 11b (2026-12-11) the pages name no person: the loop keyword is `human` (node kind and radio value),
 # the CSS variable --chris became --amber, provenance comments lost the name, and the Library's request-failed text says
-# "the workspace owner" (page text and class names only; the template viewer still reads an old `pick` alias).
+# "the workspace owner" (page text and class names only). The template viewer shows any `pick` other than `judge` as
+# `human` and leaves an untouched pick as it is in the file.
 ASSET_SHA256 = {
     "flow_canvas.html": "72c5d0f87c0039329069b67351a7134a00965ad35d7a50a1bb0b7d28dcb5a0cf",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
-    "template_viewer.html": "7e3669cb1b6827a747da45842ec5b63b050ec3712cdf84a95f7d1ed5d58446b7",
+    "template_viewer.html": "a81284a97a2824fdcdcb309b3cc4b5a30ea37dba110745628032adf669a7135f",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

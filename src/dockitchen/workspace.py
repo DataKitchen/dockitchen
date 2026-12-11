@@ -155,7 +155,21 @@ class Settings:
         if kind not in CONTENT_KINDS:
             raise ValueError(f"unknown content folder {kind!r}; one of {', '.join(CONTENT_KINDS)}")
         own = getattr(self, kind) or self.root / kind
-        return (own,) if self.org_root is None else (own, self.org_root / kind)
+        if self.org_root is None:
+            return (own,)
+        if getattr(self, kind) is None and not own.is_dir() and self._pack_in_workspace():
+            # a pack folder inside the workspace is the workspace's own content: with no folder of its own for this
+            # kind, new files go to the pack (org/<name>/<kind>), not to a stray folder beside it
+            return (self.org_root / kind, own)
+        return (own, self.org_root / kind)
+
+    def _pack_in_workspace(self) -> bool:
+        """True for a `path:` pack that is the workspace's own folder (not the user config's local clone, and not a
+        repo/rev pack's cache, which stay read-only and keep their own layering)."""
+        if self.org is None or self.org.path is None:
+            return False
+        from dockitchen import orgpack
+        return not orgpack.is_override(self)
 
     def procedure_paths(self) -> dict[str, str]:
         """The procedure files as pages and messages name them: relative to the workspace root (where the session

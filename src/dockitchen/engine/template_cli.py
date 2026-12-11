@@ -953,6 +953,7 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
         if action == "reviewer_save" and rec["base_sha"] != tl.sha(target.read_text()):
             _bad(f"{base_name} changed since the page loaded it: reload the page and merge with the newer text")
         old = target.read_text() if target.exists() else None
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(body)
         if in_pack:
             out["note"] = content.override_note(target)
@@ -1138,6 +1139,7 @@ def apply_image_style_edit(rec: dict, git: bool = True, rebuild: bool = True) ->
         if action == "image_style_save" and rec["base_sha"] != tl.sha(f.read_text()):
             _bad(f"{name} changed since the page loaded it: reload the page and merge with the newer text")
         old = f.read_text() if f.exists() else None
+        f.parent.mkdir(parents=True, exist_ok=True)      # a new style in a folder with no image-styles/ yet
         f.write_text(text)
         if in_pack:
             out["note"] = content.override_note(f)

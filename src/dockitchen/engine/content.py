@@ -45,7 +45,13 @@ def content_dir(kind: Kind) -> Path:
     _check(kind)
     env = os.environ.get("WRITER_DOCS")
     if env:
-        return Path(env) / kind
+        p = Path(env) / kind
+        if p.is_dir():
+            return p
+        s = _settings_or_none(True)
+        if s is not None and Path(env).resolve() == Path(s.docs).resolve():
+            return s.layers(kind)[0]       # the workspace's own documents root with no such folder: its first layer
+        return p
     return workspace_dir(kind)
 
 

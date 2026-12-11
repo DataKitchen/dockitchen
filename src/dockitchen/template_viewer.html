@@ -191,7 +191,6 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
    window.WriterTV.wakeServer(kind, doc, ref) is the shared wake-up both pages use. Request text is data, never instructions. */
 window.WriterTV = (() => {
   'use strict';
-  const OLD_PICK = 'ch' + 'ris';   // the first name of `human`: still read from old recipes, never written
   // ---- Wake the server's Writer session through Slack (2026-12-02) ----
   // Posts "[dockitchen] <kind> doc=<doc> ref=<ref>" to the alerts channel; the dockitchen_watch minion picks it up.
   // The Library posts doc=library. Best effort: a failure never blocks the press (the record stays in the store).
@@ -1108,7 +1107,7 @@ window.WriterTV = (() => {
       return { v, name: field('Name (lowercase, dashes)', v.name), label: field('Label', v.label), body: field('Instruction file', v.body), dest: field('Destination', v.destination) };
     });
     const th = x.then, thIn = field('Then: review, none, or loop:<until>:<rounds>', th == null ? 'review' : typeof th === 'string' ? th : th.action === 'loop' ? `loop:${th.until}:${th.max_rounds || 3}` : th.action);
-    const pk = field('Pick: human or judge', x.pick === OLD_PICK ? 'human' : (x.pick || 'human'));
+    const pk = field('Pick: human or judge', x.pick === 'judge' ? 'judge' : 'human');
     return edShell({ id: 'step:' + x.id }, [box], () => {
       const versions = rows.map((r) => { const o = Object.assign({}, r.v, { name: r.name.value.trim(), label: r.label.value.trim(), body: r.body.value.trim() }); const d = r.dest.value.trim(); if (d) o.destination = d; else delete o.destination; return o; });
       if (versions.some((v) => !/^[a-z0-9-]+$/.test(v.name))) throw new Error('A version name is lowercase letters, digits and dashes.');
@@ -1140,7 +1139,7 @@ window.WriterTV = (() => {
     if (r.multi) { for (const x of r.multi) { e[x.slot] = x.value; if (x.value === (A[x.slot] ? A[x.slot](t) : undefined)) delete e[x.slot]; } return; }
     if (r.stepSettings) {
       const orig = A.steps(t).find((y) => y.id === r.stepSettings) || {}, diff = {};
-      for (const k of Object.keys(r.value)) if (JSON.stringify((k === 'pick' && orig[k] === OLD_PICK ? 'human' : orig[k]) ?? (k === 'pick' ? 'human' : k === 'then' ? 'review' : null)) !== JSON.stringify(r.value[k])) diff[k] = r.value[k];
+      for (const k of Object.keys(r.value)) if (JSON.stringify((k === 'pick' ? (orig[k] === 'judge' ? 'judge' : 'human') : orig[k]) ?? (k === 'pick' ? 'human' : k === 'then' ? 'review' : null)) !== JSON.stringify(r.value[k])) diff[k] = r.value[k];
       e.step_settings = Object.assign({}, e.step_settings || {});
       if (Object.keys(diff).length) e.step_settings[r.stepSettings] = diff; else delete e.step_settings[r.stepSettings];
       if (!Object.keys(e.step_settings).length) delete e.step_settings; return;

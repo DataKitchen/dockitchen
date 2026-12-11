@@ -713,5 +713,13 @@ def test_template_pick_check_accepts_human_and_the_old_alias(monkeypatch):
     from dockitchen.engine import template_cli as tc
     monkeypatch.setattr(tc.tl, "reviewer_choices", lambda: [])
     assert tc._check_step_settings({"s": {"pick": "human"}}) == []
-    assert tc._check_step_settings({"s": {"pick": "ch" + "ris"}}) == []
+    assert tc._check_step_settings({"s": {"pick": "chris"}}) == []
     assert tc._check_step_settings({"s": {"pick": "x"}}) == ["step s: pick must be human or judge"]
+
+
+def test_branch_cli_pick_accepts_the_old_name_but_never_shows_it(capsys):
+    from dockitchen.engine import cli
+    assert cli._pick_arg("chris") == "human" and cli._parser().parse_args(["branch", "d", "s001", "--pick", "chris"]).pick == "human" and cli._pick_arg("human") == "human" and cli._pick_arg("judge") == "judge"
+    with pytest.raises(SystemExit):
+        cli._parser().parse_args(["branch", "d", "s001", "--pick", "nobody"])
+    assert "chris" not in capsys.readouterr().err

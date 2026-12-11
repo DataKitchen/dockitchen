@@ -1523,6 +1523,12 @@ def _branch_versions(version_args, sets):
     return versions
 
 
+def _pick_arg(value: str) -> str:
+    """`--pick` value: the old name of `human` is accepted and mapped (engine.branches.LEGACY_PICKS), never shown."""
+    from dockitchen.engine import branches
+    return branches.LEGACY_PICKS.get(value, value)
+
+
 def _branch_cmd(args) -> str:
     """The `branch` command as it was given, with --resume --yes: what finishes it after a stop."""
     import shlex
@@ -1796,8 +1802,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--version-set", action="append", metavar="name.key=value",
                    help="key: label, voice, panel (comma list) or destination")
     p.add_argument("--then", help="review (default), none, loop:<until>[:<rounds>]")
-    p.add_argument("--pick", choices=["human", "judge", "ch" + "ris"],      # the old name of human: still accepted
-                   help="human: you pick the version; judge: a model does")
+    p.add_argument("--pick", type=_pick_arg, choices=["human", "judge"], help="human: you pick the version; judge: a model does")
     p.add_argument("--resume", action="store_true",
                    help="finish a branch from this step that stopped: the same --version/--then/--pick again, or "
                         "none of them for a template's branch")

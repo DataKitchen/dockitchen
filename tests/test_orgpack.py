@@ -427,7 +427,8 @@ def test_path_pack_loads_without_git(tmp_workspace, tmp_path, monkeypatch):
     s = workspace.settings()
     assert s.org_root == (root / "org" / "acme").resolve() and s.org.path is not None
     assert not cache.exists()
-    assert s.layers("templates")[1] == s.org_root / "templates"
+    # a path pack with no workspace templates/ folder is the first layer (new files go there), the workspace's second
+    assert s.layers("templates") == (s.org_root / "templates", root / "templates")
 
 
 @pytest.mark.parametrize("bad", ["../x", "org/../../x", "/tmp/elsewhere"])
