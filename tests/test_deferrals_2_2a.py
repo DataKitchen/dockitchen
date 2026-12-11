@@ -1,24 +1,22 @@
 """Step 2.2a, Task 2: the six deferrals from Step 2.1 (dockitchen 0.0.8)."""
 from __future__ import annotations
 
-import io
 from pathlib import Path
 
 import pytest
 import yaml
 
 from dockitchen import publish_queue as pq
-from dockitchen.engine import templates_lib as tl
-from dockitchen.engine.cli import _parser, main
+from dockitchen.engine.cli import _parser
 from dockitchen.engine.config import doc_paths
 
 from test_batch import run as batch_run
-from test_current import D, TEXTS, call, two, ws                       # noqa: F401  (fixtures)
+from test_current import D, two, ws       # noqa: F401  (two and ws are fixtures)
 
 SKILL = Path(__file__).resolve().parents[1] / "skills" / "dockitchen" / "SKILL.md"
 
 
-def test_request_reads_requested_by_env(two, monkeypatch):
+def test_request_reads_requested_by_env(two, monkeypatch):  # noqa: F811
     run, s1, s2 = two
     monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
     monkeypatch.setenv("DOCKITCHEN_REQUESTED_BY", "Dana from Slack")
@@ -28,7 +26,7 @@ def test_request_reads_requested_by_env(two, monkeypatch):
     assert yaml.safe_load(req2.read_text())["requested_by"] == "Chris"
 
 
-def test_warns_writer_yaml_beside_state_yaml(two, capsys):
+def test_warns_writer_yaml_beside_state_yaml(two, capsys):  # noqa: F811
     run, s1, s2 = two
     root = doc_paths(D).root
     (root / "writer.yaml").write_text("current: seed\n")
@@ -39,7 +37,7 @@ def test_warns_writer_yaml_beside_state_yaml(two, capsys):
     assert "ignored" in out
 
 
-def test_unknown_step_prints_id(two, monkeypatch):
+def test_unknown_step_prints_id(two, monkeypatch):  # noqa: F811
     run, s1, s2 = two
     monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
     with pytest.raises(SystemExit) as e:
@@ -49,7 +47,8 @@ def test_unknown_step_prints_id(two, monkeypatch):
     assert code != 0 and "s999" in out
 
 
-def test_publish_step_has_description(capsys):
+def test_publish_step_has_description(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "200")                 # argparse wraps help at the terminal width
     with pytest.raises(SystemExit):
         _parser().parse_args(["publish", "--help"])
     out = capsys.readouterr().out

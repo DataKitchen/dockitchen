@@ -18,7 +18,7 @@ STATE = "state.yaml"
 OLD_STATE = "writer.yaml"       # the state file's name before 0.0.6; `dockitchen migrate` renames it
 
 
-_WARNED: set[str] = set()
+_WARNED: set[str] = set()      # warns once per folder per process, on purpose (not on every read)
 
 
 def _warn_both(root: Path) -> None:
