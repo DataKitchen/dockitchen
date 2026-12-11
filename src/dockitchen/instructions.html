@@ -1,4 +1,4 @@
-<!-- Instructions dropdown, shared by the Writer Library and every flow canvas (Chris, 2026-12-01).
+<!-- Instructions dropdown, shared by the DocKitchen Library and every flow canvas (Chris, 2026-12-01).
      library.py and flow_canvas.py put it where the page has the INSTRUCTIONS placeholder comment. -->
 <style>
 .howto { position: relative; display: inline-block; }
@@ -62,7 +62,7 @@
       <p>Writer builds a blog post or answer page as a chain of recorded steps, from a <b>template</b>: Blog, Pharma blog, Answer or Pharma answer, or a copy someone saved. The template carries the house rules, the required sections, the voice, the reviewers, the image style and where it publishes.</p>
       <p>After the first draft, the template's steps run on their own: section summaries and images (a hero, and for blogs one image per section), a design review of the images, and the GEO step only when Key points, FAQ or Answer are missing. Then every reviewer reviews it, the meta-review picks the points worth applying, and a new version is written: up to 8 model calls (9 or 10 for pharma posts and blogs).</p>
       <p>Every prompt, draft and review is kept, so any step can be changed and the steps after it rerun. Everything lives in one git repo, so the pages and Claude Code always see the same documents and templates.</p>
-      <p class="libline">The <a href="https://claude.ai/artifact/6qRUGyf4gLkgDDG3DBK7RS" target="_blank" rel="noopener">Writer Library</a> lists every document, newest first.</p>
+      <p class="libline">The <a href="https://claude.ai/artifact/6qRUGyf4gLkgDDG3DBK7RS" target="_blank" rel="noopener">DocKitchen Library</a> lists every document, newest first.</p>
     </section>
 
     <section class="hw-sec hw-pages" id="hw-pages" role="tabpanel" aria-labelledby="hw-t-pages" hidden>
@@ -80,7 +80,7 @@
     </section>
 
     <section class="hw-sec hw-code" id="hw-code" role="tabpanel" aria-labelledby="hw-t-code" hidden>
-      <p class="hw-lead">Everything the pages do, you can say to Claude Code started in the repo (see <b>Set up</b>). The <code>writer</code> skill turns it into Writer commands on your machine. Pull before you start; commit and push when you finish.</p>
+      <p class="hw-lead">Everything the pages do, you can say to Claude Code started in the repo (see <b>Set up</b>). The DocKitchen plugin's skill (<code>/dockitchen:dockitchen</code>) turns it into <code>dockitchen</code> commands on your machine. Pull before you start; commit and push when you finish.</p>
       <dl class="hw-list">
         <dt>Start a document</dt><dd>“new pharma blog post about NBRx data checks, here are my notes …”</dd>
         <dt>Change the text</dt><dd>“p2 is too slow, make it plainer” · “I fixed p3 by hand: …”</dd>
@@ -97,10 +97,14 @@
       <pre>git clone git@gitlab.com:dkinternal/sales-and-marketing/sales-and-marketing.git
 git clone git@gitlab.com:dkinternal/datakitchen-website.git
 cd sales-and-marketing</pre>
-      <p>Set up Writer once, then start <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> in the repo folder; the <code>writer</code> skill loads by itself:</p>
-      <pre>python3 -m venv writer/.venv
-writer/.venv/bin/pip install -r writer/requirements.txt
-claude</pre>
+      <p>Set up DocKitchen once. The dockitchen repo is private, so let git use your GitHub login first. Then make a Python venv and install your workspace's requirements into it (they pin the <code>dockitchen</code> package), and install the <code>dockitchen</code> command:</p>
+      <pre>gh auth setup-git
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt     # your workspace's requirements file
+uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.3</pre>
+      <p>Start <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> in the repo folder and install the DocKitchen plugin, which brings the skill:</p>
+      <pre>/plugin marketplace add DataKitchen/dockitchen
+/plugin install dockitchen@dockitchen</pre>
       <p class="muted">Never push the website repo yourself: a push deploys the live site. Model calls run on your own Claude plan. Images need Playwright (<code>pip install playwright</code>, then <code>playwright install chromium</code>); Google Docs need <code>pandoc</code> and the Google Drive connector. Canvases you publish start private: share them from the Share menu.</p>
     </section>
   </div>

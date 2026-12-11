@@ -11,18 +11,24 @@ it. Every command is `dockitchen <command> ...`, run from inside the workspace (
 
 ## Before anything
 
-Run `dockitchen workspace --json` once at the start of a session.
+Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.0.3.
 
 - If the shell says `dockitchen` is not found, tell the user to install it with
-  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.2` (or `uv tool install --editable <path>` for a
-  local checkout), and stop.
+  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.3` (or `uv tool install --editable <path>` for a
+  local checkout), and stop. The repo is private: if git asks for credentials, run `gh auth setup-git` first.
+- If its `version` is not this skill's version, tell the user both versions and how to bring them in line:
+  `uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>` for the command, and
+  `claude plugin marketplace update dockitchen` then `claude plugin update dockitchen@dockitchen` (and a restart) for
+  this skill. The workspace may pin its own copy as well (its rules say where). Ask whether to go on before doing
+  anything else.
 - If it says there is no `dockitchen.workspace.yaml`, tell the user to `cd` into a workspace or set
   `DOCKITCHEN_WORKSPACE`, and stop.
 - Its `docs` is the documents folder (`<docs>` below): each document in `<docs>/<doc>/`, plus `templates/`,
   `personas/` and `destinations/`. Its `state` (`<state>` below) holds the canvas and Library links and the Library
   page. `site_repo` is the website repo the website publishers write into.
 - If `agent_rules` is set, read that file and follow it; its rules win over this skill. Below, "the workspace's
-  rules" means that file. Where it says nothing, ask the user.
+  rules" means that file. Where it says nothing, ask the user. If `agent_rules` is set but the file does not exist,
+  tell the user the path, and ask before doing anything that commits, pushes or publishes.
 
 ## Rules that always apply
 

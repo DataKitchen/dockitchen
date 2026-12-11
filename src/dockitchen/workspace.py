@@ -131,7 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="dockitchen workspace", description="Show the workspace and its paths")
     ap.add_argument("--json", action="store_true", help="print the settings as JSON")
     a = ap.parse_args(argv)
-    data = settings().as_json()
+    from dockitchen import __version__
+    data = {"version": __version__, **settings().as_json()}     # the skill compares it with its own version
     if a.json:
         print(json.dumps(data, indent=1))
         return 0

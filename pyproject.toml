@@ -1,6 +1,6 @@
 [project]
 name = "dockitchen"
-version = "0.0.2"
+version = "0.0.3"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -19,5 +19,3 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/dockitchen"]
 
-[tool.pytest.ini_options]
-markers = ["needs_sales_and_marketing: reads the sales-and-marketing checkout; skipped where it is absent"]

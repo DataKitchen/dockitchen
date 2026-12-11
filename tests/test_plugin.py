@@ -57,7 +57,28 @@ def test_skill_has_no_old_prefix():
 
 
 def test_skill_says_how_to_install():
-    assert "uv tool install" in SKILL.read_text()
+    text = SKILL.read_text()
+    assert f"uv tool install git+https://github.com/DataKitchen/dockitchen@v{dockitchen.__version__}" in text
+    assert "gh auth setup-git" in text          # the repo is private: git needs credentials
+
+
+def test_skill_checks_its_version_against_the_cli():
+    """`dockitchen workspace --json` carries the CLI's version; the skill names its own and says how to upgrade."""
+    text = SKILL.read_text()
+    assert f"This skill is version {dockitchen.__version__}" in text
+    before = text.split("## Before anything", 1)[1].split("\n## ", 1)[0]
+    assert "`version`" in before and "uv tool install --force" in before
+    assert "claude plugin update dockitchen@dockitchen" in before
+
+
+def test_skill_says_what_to_do_when_agent_rules_is_missing():
+    before = SKILL.read_text().split("## Before anything", 1)[1].split("\n## ", 1)[0]
+    assert "does not exist" in before and "ask" in before
+
+
+def test_open_reads_either_link_shape():
+    text = (ROOT / "commands" / "open.md").read_text()
+    assert "`url`" in text and "string" in text
 
 
 def _code(text: str) -> list[str]:

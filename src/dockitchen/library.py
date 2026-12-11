@@ -399,9 +399,9 @@ def build():
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
-    ap = argparse.ArgumentParser(description="Build the Writer Library page")
+    ap = argparse.ArgumentParser(description="Build the DocKitchen Library page")
     ap.add_argument("--published", action="store_true", help="record the current build as published (after the Artifact publish)")
-    ap.add_argument("--check", action="store_true", help="rebuild only if documents changed; print _pending() if it needs publishing")
+    ap.add_argument("--check", action="store_true", help="rebuild only if documents changed; print PENDING if it needs publishing")
     a = ap.parse_args(argv)
     if a.published:
         mark_published()

@@ -39,7 +39,7 @@ def test_suite_never_reads_sales_and_marketing(tmp_path, tmp_workspace):
     env.update(HOME=str(home), DOCKITCHEN_WORKSPACE=str(ws), PYTHONPATH=str(hook_dir), DK_AUDIT_LOG=str(log),
                PYTHONDONTWRITEBYTECODE="1")
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests",
-                        "--ignore", "tests/test_no_workspace_reads.py", "-m", "not needs_sales_and_marketing"],
+                        "--ignore", "tests/test_no_workspace_reads.py"],
                        cwd=REPO, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     opened = log.read_text().splitlines()

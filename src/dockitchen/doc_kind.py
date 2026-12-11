@@ -1,5 +1,5 @@
 """What kind of document a Writer seed describes (Chris, 2026-12-01). One place for the rule, used by the review
-panel (pharma reviewer), the canvas Publish oval (suggested target) and the Writer Library (card label)."""
+panel (pharma reviewer), the canvas Publish oval (suggested target) and the DocKitchen Library (card label)."""
 from __future__ import annotations
 
 import re

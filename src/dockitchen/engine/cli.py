@@ -186,7 +186,7 @@ def _write_canvas(doc: str) -> None:
         flow_canvas.build_canvas(doc)
     except Exception as e:
         print(f"warning: flow canvas not updated: {e}", file=sys.stderr)
-    try:    # the Writer Library page lists every document; rebuild its list too (writer/docs/library.md)
+    try:    # the DocKitchen Library page lists every document; rebuild its list too (writer/docs/library.md)
         from dockitchen import library
         from dockitchen.engine.config import docs_root
         if Path(docs_root()).resolve() == library.DOCS.resolve():   # not for tests or a WRITER_DOCS sandbox
@@ -1105,7 +1105,7 @@ def cmd_delete(args) -> int:
     if not args.yes:
         print(f"would delete {p.root} (whole folder, every step and build)")
         print(f"would drop its flow canvas link: {canvas or '(none)'}")
-        print("would hide its card on the Writer Library and rebuild the Library")
+        print("would hide its card on the DocKitchen Library and rebuild the Library")
         print("run again with --yes to delete")
         return OK
     shutil.rmtree(p.root)
@@ -1121,7 +1121,7 @@ def cmd_delete(args) -> int:
     print(f"deleted {p.root}")
     if canvas:
         print(f"next: delete the flow canvas artifact {canvas} (Artifact delete)")
-    print("next: republish the Writer Library (writer/docs/library.md), then run writer/.venv/bin/python writer/library.py --published")
+    print("next: republish the DocKitchen Library (writer/docs/library.md), then run writer/.venv/bin/python writer/library.py --published")
     return OK
 
 

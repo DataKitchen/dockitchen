@@ -1,4 +1,4 @@
-"""Claude Code PostToolUse hook (Chris, 2026-12-02): keep the Writer Library artifact current.
+"""Claude Code PostToolUse hook (Chris, 2026-12-02): keep the DocKitchen Library artifact current.
 
 After every Bash call in this repo it rebuilds writer/library/ if a Writer document was created, edited or deleted
 (cheap check), and, when the built page differs from the last published one, tells the Claude session to republish
@@ -37,7 +37,7 @@ def main() -> int:
     seen_f.write_text(json.dumps(dict(list(seen.items())[-50:])))
     from dockitchen.workspace import settings
     url = json.loads((settings().state / "library.json").read_text())["url"]
-    msg = ("The Writer Library changed (a Writer document was created, edited or deleted) and the published page is "
+    msg = ("The DocKitchen Library changed (a Writer document was created, edited or deleted) and the published page is "
            f"out of date. Republish it now: Artifact publish with url={url}, file_path=writer/library/index.html and "
            "files = the map in writer/library/files.json, its paths relative to the repo root (prefix the repo root for "
            "an absolute path; omit capabilities so they carry forward). Then run "
