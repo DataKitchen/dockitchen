@@ -20,7 +20,8 @@ SRC = PKG.parent
 # in 0.0.4 (page text only). In 0.0.5 it became generic DocKitchen text (the workspace adds its own tab through
 # `instructions:`) and its install line takes the version from dockitchen.__version__ at build time, so the pin no
 # longer changes with each release (page text only). In 0.0.6 (Step 2.1, Task 2) flow_canvas.html's <title> became
-# the neutral placeholder flow_canvas.TITLE_TAG (page text only).
+# the neutral placeholder flow_canvas.TITLE_TAG (page text only). In Task 15 instructions.html's Set up tab says the
+# workspace's `requires:` names the pinned version (page text only).
 # In Task 7 the page's step-id parsing moved to the engine/ids.py twin (STEP_RE, D.labels) and the cost estimates
 # read each destination's audience_reviewers from the data instead of a pharma rule.
 # In Task 8 the "Pick this version" dialog and request say the pick becomes the shared version (main) (page text only).
@@ -30,7 +31,7 @@ SRC = PKG.parent
 # instead of writer/docs/flow-canvas.md, and the three pages' comments and hints name no workspace folder (page text only).
 ASSET_SHA256 = {
     "flow_canvas.html": "0700b9decaeae34605a0d6fef480ff015842996eb83819074260988547043c7b",
-    "instructions.html": "1eb972cad6a88a0beb193ac2bf5362800e69cecae3bf182c2c18c1aebbbab10f",
+    "instructions.html": "ea9d215e85891bf467196d6036bf3f393b013c8ef463b3be6b54d5ee9a37bf73",
     "library.html": "8f4eaf969def453f937a5f66ec975ef7c6c598730c568f67fed1717868765521",
     "template_viewer.html": "39b16e14ff184d4f78bb6338641a16eb4a24941f33b247565570c3a568b7eca7",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",

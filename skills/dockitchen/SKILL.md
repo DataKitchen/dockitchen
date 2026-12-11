@@ -232,7 +232,7 @@ Both commands print a plan without `--yes` and run nothing; the plan ends with `
   longer ones); pick 1 to 3 words of at most 20 characters (`six-seinfeld-quotes`, not the whole label) and put the
   long wording in `.label`. Its web slug is `<doc>-<name>` (the first version keeps the doc's slug).
 - **Pick** ("pick the warm version"): `dockitchen checkout <doc> warm`. It makes that version current and records the
-  pick (`picked:` under `heads:` in `<docs>/<doc>/state.yaml`, `writer.yaml` before `dockitchen migrate`); the other versions of its branch show "not picked"
+  pick (`picked:` under `heads:` in `<docs>/<doc>/heads.yaml`; in a document that `dockitchen migrate` has not reached yet, in its state file); the other versions of its branch show "not picked"
   on the canvas. `dockitchen checkout <doc> <step id>` only moves current. No model calls; nothing is deleted.
 - **Publish one version** ("publish the warm version"): `dockitchen publish-queue request <doc> --head warm
   [<target>] --set ...` (the version's destination when no target), commit and push the request as in Publish.
