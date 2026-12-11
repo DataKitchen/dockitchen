@@ -312,3 +312,96 @@ def test_doctor_line(tmp_workspace, pack, capsys):
     tmp_workspace(org=_org(repo, "0" * 40))
     assert cli.main(["doctor"]) == 1
     assert "dockitchen org fetch" in capsys.readouterr().out
+
+
+# --- fix round 1 -----------------------------------------------------------------------------------------------------
+
+def test_race_keeps_finished_checkout(tmp_workspace, pack, monkeypatch):
+    """Process B saw no marker; process A then renamed its finished checkout into place. B must use it, not delete
+    it."""
+    repo, sha = pack()
+    spec = orgpack.OrgSpec("acme", str(repo), sha)
+    d = orgpack.fetch(spec)                                         # A's finished checkout
+    calls = []
+    real = orgpack._finished
+
+    def stale_first(p):                                             # B's first look happened before A's rename
+        calls.append(p)
+        return False if len(calls) == 1 else real(p)
+    monkeypatch.setattr(orgpack, "_finished", stale_first)
+
+    def no_git(*a, **k):
+        raise AssertionError("must reuse the finished checkout")
+    monkeypatch.setattr(orgpack, "_git", no_git)
+    assert orgpack.fetch(spec) == d
+    assert (d / orgpack.MARKER).is_file() and (d / orgpack.PACK_FILE).is_file()
+
+
+def test_race_finished_after_move_is_put_back(pack, monkeypatch):
+    """The marker lands between B's last check and B's move aside: B puts the checkout back."""
+    repo, sha = pack()
+    spec = orgpack.OrgSpec("acme", str(repo), sha)
+    d = orgpack.fetch(spec)
+    real = orgpack._finished
+    seen = {"n": 0}
+
+    def late(p):
+        seen["n"] += 1
+        return False if seen["n"] <= 2 else real(p)                 # fetch's check and _discard's re-check miss it
+    monkeypatch.setattr(orgpack, "_finished", late)
+    monkeypatch.setattr(orgpack, "_git", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no git")))
+    assert orgpack.fetch(spec) == d and real(d)
+    assert not [p for p in d.parent.iterdir() if p.name.startswith(".trash-")]
+
+
+def test_git_env_isolated(monkeypatch):
+    for k in orgpack.GIT_REPO_VARS:
+        monkeypatch.setenv(k, "/elsewhere")
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(orgpack.subprocess, "run", fake_run)
+    orgpack._git("status")
+    env = seen["env"]
+    assert not [k for k in orgpack.GIT_REPO_VARS if k in env]
+    assert env["GIT_SSH_COMMAND"] == "ssh -o BatchMode=yes" and env["GIT_TERMINAL_PROMPT"] == "0"
+    assert seen["timeout"] <= 120
+    monkeypatch.setenv("GIT_SSH_COMMAND", "ssh -i key")
+    orgpack._git("status")
+    assert seen["env"]["GIT_SSH_COMMAND"] == "ssh -i key"          # the user's own setting is kept
+
+
+@pytest.mark.parametrize("override", [{"agent_rules": "/etc/passwd"}, {"actions": "../.."},
+                                      {"plugin_deps": ["../x.py"]}, {"publishers": {"p": "../../p.py"}}])
+def test_pack_path_outside_refused(tmp_workspace, pack, override):
+    repo, sha = pack(**override)
+    tmp_workspace(org=_org(repo, sha))
+    key = next(iter(override))
+    with pytest.raises(orgpack.OrgError, match=f"{key}.*outside the pack"):
+        workspace.settings()
+
+
+def test_error_messages_name_the_fix(tmp_workspace, pack, tmp_path):
+    repo, sha = pack(name="other")
+    tmp_workspace(org=_org(repo, sha))
+    with pytest.raises(orgpack.OrgError, match="fix `name:` in the pack or `org.name`"):
+        workspace.settings()
+    workspace._load.cache_clear()
+    _override("acme", tmp_path / "nowhere")
+    repo2, sha2 = pack()
+    tmp_workspace(org=_org(repo2, sha2))
+    with pytest.raises(orgpack.OrgError, match=r"fix or remove orgs\.acme\.path in the user config"):
+        workspace.settings()
+
+
+def test_cache_base_resolved(monkeypatch, tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real", target_is_directory=True)
+    monkeypatch.delenv("DOCKITCHEN_CACHE")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(link))
+    assert orgpack.cache_base() == (tmp_path / "real").resolve() / "dockitchen"
+    monkeypatch.delenv("XDG_CACHE_HOME")
+    assert orgpack.cache_base() == (Path.home() / ".cache" / "dockitchen").resolve()

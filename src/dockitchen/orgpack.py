@@ -122,17 +122,58 @@ def cache_base() -> Path:
     if env:
         return Path(env).expanduser().resolve()
     xdg = os.environ.get("XDG_CACHE_HOME")
-    return (Path(xdg).expanduser() if xdg else Path.home() / ".cache") / "dockitchen"
+    return ((Path(xdg).expanduser() if xdg else Path.home() / ".cache") / "dockitchen").resolve()
 
 
 def cache_dir(spec: OrgSpec) -> Path:
     return cache_base() / "orgs" / spec.name / spec.rev
 
 
+# Variables a git hook (or any caller inside a repo) sets that would point our git at another repo.
+GIT_REPO_VARS = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_PREFIX")
+GIT_TIMEOUT = 120
+
+
+def _git_env() -> dict[str, str]:
+    """The environment for git: no repo-redirecting variables, and never a prompt (credentials, SSH host key or
+    passphrase), so a server job fails fast instead of hanging."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_REPO_VARS}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    return env
+
+
 def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
-    """git, never prompting for credentials. Tests replace this to prove a cached pack runs no git."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=env, timeout=600)
+    """git in `cwd` (see _git_env). Tests replace this to prove a cached pack runs no git."""
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=_git_env(),
+                          timeout=GIT_TIMEOUT)
+
+
+def _finished(d: Path) -> bool:
+    """A checkout counts only once its marker is written (the last step of fetch)."""
+    return (d / MARKER).is_file()
+
+
+def _discard(d: Path) -> bool:
+    """Remove an unfinished checkout. Another process may finish one into `d` at any moment, so check again just
+    before, and move it aside atomically before deleting; a finished one moved aside by that race is put back.
+    True when `d` turned out to be finished (use it)."""
+    if _finished(d):
+        return True
+    trash = d.parent / f".trash-{d.name}-{os.getpid()}-{os.urandom(4).hex()}"
+    try:
+        d.rename(trash)
+    except FileNotFoundError:
+        return _finished(d)
+    if _finished(trash):                               # finished between the check and the move: put it back
+        try:
+            trash.rename(d)
+            return True
+        except OSError:
+            pass
+    shutil.rmtree(trash, ignore_errors=True)
+    return _finished(d)
 
 
 def _tail(p: subprocess.CompletedProcess) -> str:
@@ -149,11 +190,11 @@ def _fetch_error(spec: OrgSpec, why: str) -> OrgError:
 def fetch(spec: OrgSpec) -> Path:
     """The cached checkout of the pin, made now when it is missing or unfinished."""
     d = cache_dir(spec)
-    if (d / MARKER).is_file():
+    if _finished(d):
         return d
     d.parent.mkdir(parents=True, exist_ok=True)
-    if d.exists():                                     # an interrupted checkout: start over
-        shutil.rmtree(d)
+    if d.exists() and _discard(d):                     # an interrupted checkout: start over, unless another
+        return d                                       # process just finished it
     tmp = Path(tempfile.mkdtemp(dir=d.parent, prefix=f".{spec.rev}-"))
     try:
         p = _git("clone", "--quiet", "--no-checkout", spec.repo, str(tmp))
@@ -169,7 +210,7 @@ def fetch(spec: OrgSpec) -> Path:
         try:
             tmp.rename(d)
         except OSError:                                # another process finished first
-            if not (d / MARKER).is_file():
+            if not _finished(d):
                 raise
     except subprocess.TimeoutExpired:
         raise _fetch_error(spec, "git timed out") from None
@@ -186,7 +227,7 @@ def checkout(spec: OrgSpec) -> Path:
     if local is not None:
         if not (local / PACK_FILE).is_file():
             raise OrgError(f"org {spec.name}: the user config ({userconfig.path()}) points it at {local}, which has "
-                           f"no {PACK_FILE}")
+                           f"no {PACK_FILE}; fix or remove orgs.{spec.name}.path in the user config")
         return local.resolve()
     return fetch(spec)
 
@@ -207,10 +248,11 @@ def read(name: str, root: Path) -> PackSettings:
         raise OrgError(f"{f}: {', '.join(machine)} name paths on one machine; set them in the workspace file, "
                        "not the org pack")
     if data.get("name") is not None and data["name"] != name:
-        raise OrgError(f"{f}: this pack is named {data['name']!r}, but the workspace's org.name is {name!r}")
+        raise OrgError(f"{f}: this pack is named {data['name']!r}, but the workspace's org.name is {name!r}; fix "
+                       f"`name:` in the pack or `org.name` in {FILE}")
     src = str(f)
     try:
-        return PackSettings(
+        pack = PackSettings(
             name=name, root=root,
             **{k: None if data.get(k) is None else _path(root, data[k], k, src) for k in PATH_KEYS},
             **{k: _paths(root, data.get(k), k, src) for k in LIST_KEYS},
@@ -223,6 +265,19 @@ def read(name: str, root: Path) -> PackSettings:
         raise
     except WorkspaceError as e:
         raise OrgError(str(e)) from None
+    _check_inside(pack, f)
+    return pack
+
+
+def _check_inside(pack: PackSettings, f: Path) -> None:
+    """Every path the pack file names stays inside the pack root (no absolute path, no `..` out of it)."""
+    found = [(k, getattr(pack, k)) for k in PATH_KEYS]
+    found += [(k, p) for k in LIST_KEYS for p in getattr(pack, k)]
+    found += [(f"{k}.{n}", p) for k in PATH_MAP_KEYS for n, p in getattr(pack, k).items()]
+    for key, p in found:
+        if p is not None and not p.is_relative_to(pack.root):
+            raise OrgError(f"{f}: {key} points outside the pack ({p}); use a path relative to the pack root, "
+                           "inside it")
 
 
 def load(spec: OrgSpec) -> PackSettings:
