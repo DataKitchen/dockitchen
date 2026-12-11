@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent     # the package: library.html, flow_can
 SKIP = {"personas", "templates", "destinations"}     # not documents (writer.py new refuses these names too)
 
 import sys
+from dockitchen.engine.content import content_dir  # noqa: E402
 from dockitchen.flow_canvas import words as canvas_words  # noqa: E402
 from dockitchen.workspace import settings as workspace_settings  # noqa: E402
 
@@ -363,7 +364,7 @@ def stale() -> bool:
         for f in (_docs() / name / "current.md", _docs() / name / "recipe" / "seed.md", _docs() / name / "published.json"):
             if f.exists() and f.stat().st_mtime > built:
                 return True
-    for d in (_docs() / "templates", _docs() / "destinations"):     # a template or destination changed
+    for d in (content_dir("templates"), content_dir("destinations")):     # a template or destination changed
         if d.is_dir() and any(f.stat().st_mtime > built for f in d.rglob("*") if f.is_file()):
             return True
     for name in present:

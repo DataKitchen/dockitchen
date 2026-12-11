@@ -15,7 +15,8 @@ from typing import Optional
 
 import yaml
 
-from dockitchen.engine.config import doc_paths, docs_root
+from dockitchen.engine.config import doc_paths
+from dockitchen.engine.content import content_dir
 from dockitchen.engine.locks import load_locks
 from dockitchen.engine.replay import model_calls
 from dockitchen.engine.reviews import Point, actionable, no_changes, parse_points
@@ -59,7 +60,7 @@ class LoopResult:
 def default_reviewers() -> list[str]:
     """Prose reviewers only. An image reviewer (`sees-images: true`) runs only when named,
     since the loop rewrites text and cannot act on design points."""
-    d = docs_root() / "personas" / "reviewers"
+    d = content_dir("personas") / "reviewers"
     if not d.is_dir():
         return []
     return sorted(p.stem for p in d.glob("*.md")

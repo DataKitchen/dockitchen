@@ -11,10 +11,10 @@ it. Every command is `dockitchen <command> ...`, run from inside the workspace (
 
 ## Before anything
 
-Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.0.5.
+Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.0.6.
 
 - If the shell says `dockitchen` is not found, tell the user to install it with
-  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.5` (or `uv tool install --editable <path>` for a
+  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.6` (or `uv tool install --editable <path>` for a
   local checkout), and stop. The repo is private: if git asks for credentials, run `gh auth setup-git` first.
 - If its `version` is not this skill's version, tell the user both versions and how to bring them in line:
   `uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>` for the command, and

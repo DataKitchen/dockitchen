@@ -33,17 +33,35 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
+# Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook"}
+
+
+def _check_requires(argv: list[str]) -> None:
+    """Refuse (WorkspaceError, one line) when the workspace needs a newer dockitchen. Outside any workspace there is
+    nothing to check; the command itself says what is missing."""
+    if not argv or argv[0].startswith("-") or argv[0] in NO_REQUIRES_CHECK:     # --version, --help, the exempt
+        return
+    from dockitchen import workspace
+    try:
+        s = workspace.settings()
+    except workspace.WorkspaceError:
+        return
+    workspace.check_requires(s, __version__)
+
+
 def main(argv: list[str] | None = None) -> int:
     from dockitchen.workspace import WorkspaceError
     try:
         return _main(argv)
-    except WorkspaceError as e:     # outside any workspace: one line, no traceback
+    except WorkspaceError as e:     # outside any workspace, or it needs a newer dockitchen: one line, no traceback
         print(e, file=sys.stderr)
         return 2
 
 
 def _main(argv: list[str] | None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
+    _check_requires(argv)
     if argv and argv[0] == "workspace":
         from dockitchen import workspace
         return workspace.main(argv[1:])

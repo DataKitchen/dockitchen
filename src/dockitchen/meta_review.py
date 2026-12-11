@@ -16,12 +16,13 @@ from pathlib import Path
 
 from dockitchen.backends.claude_cli import ClaudeCLI  # noqa: E402
 from dockitchen.engine import store  # noqa: E402
-from dockitchen.engine.config import docs_root, doc_paths  # noqa: E402
+from dockitchen.engine.config import doc_paths  # noqa: E402
+from dockitchen.engine.content import content_dir  # noqa: E402
 
 LABELS = {"skeptical-data-engineer": "engineer", "data-leader-buyer": "buyer", "writing-editor": "editor",
           "commercial-pharma-reviewer": "pharma", "design-reviewer": "design"}
 def _persona(ref: str = "judges/meta-reviewer") -> Path:
-    return docs_root() / "personas" / f"{ref}.md"
+    return content_dir("personas") / f"{ref}.md"
 
 
 def settings(doc: str) -> dict:

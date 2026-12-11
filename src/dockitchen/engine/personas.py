@@ -3,7 +3,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import docs_root
+from .content import content_dir
 from .store import sha
 
 _KINDS = {"writers": "writer", "reviewers": "reviewer", "illustrators": "illustrator",
@@ -25,7 +25,7 @@ class Persona:
 
 
 def load_persona(ref: str) -> Persona:
-    root = docs_root() / "personas"
+    root = content_dir("personas")
     group = ref.split("/", 1)[0]
     if group not in _KINDS or "/" not in ref:
         raise FileNotFoundError(f"unknown persona ref {ref!r} under {root}")

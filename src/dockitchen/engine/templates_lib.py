@@ -21,6 +21,7 @@ from typing import Optional
 import yaml
 
 from dockitchen.engine.config import doc_paths, docs_root
+from dockitchen.engine.content import content_dir, workspace_dir
 from dockitchen.engine.pyexec import actions_root
 from dockitchen.engine.store import sha
 
@@ -35,20 +36,15 @@ class TemplateError(Exception):
     """A template or destination is missing or invalid; the message says what to fix."""
 
 
-def _workspace_docs() -> Path:
-    from dockitchen.workspace import settings
-    return settings().docs
-
-
 def templates_root() -> Path:
-    """templates/ under the documents root; a sandbox ($WRITER_DOCS) without its own uses the workspace's."""
-    d = docs_root() / "templates"
-    return d if d.is_dir() else _workspace_docs() / "templates"
+    """The templates folder (engine.content); a sandbox ($WRITER_DOCS) without its own uses the workspace's."""
+    d = content_dir("templates")
+    return d if d.is_dir() else workspace_dir("templates")
 
 
 def destinations_root() -> Path:
-    d = docs_root() / "destinations"
-    return d if d.is_dir() else _workspace_docs() / "destinations"
+    d = content_dir("destinations")
+    return d if d.is_dir() else workspace_dir("destinations")
 
 
 def schema() -> dict:
@@ -502,7 +498,7 @@ def validate(t: dict) -> list[str]:
                 errs.append(f"step {st.get('id')}: {e}")
         if a == "review":
             for r in st.get("reviewers") or []:
-                if not (docs_root() / "personas" / (r if "/" in r else f"reviewers/{r}")).with_suffix(".md").is_file():
+                if not (content_dir("personas") / (r if "/" in r else f"reviewers/{r}")).with_suffix(".md").is_file():
                     errs.append(f"step {st.get('id')}: reviewer {r!r} not found")
             if not st.get("reviewers"):
                 errs.append(f"step {st.get('id')}: a review step needs reviewers")
@@ -512,7 +508,7 @@ def validate(t: dict) -> list[str]:
             errs += [f"step {st.get('id')}: {e}" for e in _loop_branch_problems(st)]
     if sum(1 for st in t.get("steps") or [] if st.get("action") == "branch") > 1:
         errs.append("one branch step per template (the steps after it already run once per version)")
-    personas = docs_root() / "personas"
+    personas = content_dir("personas")
     for r in (t.get("review") or {}).get("panel") or []:
         if not (personas / "reviewers" / f"{r}.md").is_file():
             errs.append(f"reviewer {r!r} not found under writing/personas/reviewers/")
@@ -538,7 +534,7 @@ def validate(t: dict) -> list[str]:
 
 
 def _reviewer_missing(r: str) -> bool:
-    return not (docs_root() / "personas" / (r if "/" in r else f"reviewers/{r}")).with_suffix(".md").is_file()
+    return not (content_dir("personas") / (r if "/" in r else f"reviewers/{r}")).with_suffix(".md").is_file()
 
 
 def _loop_branch_problems(st: dict) -> list[str]:
@@ -558,7 +554,7 @@ def _loop_branch_problems(st: dict) -> list[str]:
         errs.append(f"a branch makes {branches.MIN_VERSIONS} to {branches.MAX_VERSIONS} versions, it has {len(vs)}")
     names = [v.get("name") for v in vs]
     errs += [f"two versions are named {n!r}" for n in sorted({n for n in names if names.count(n) > 1})]
-    personas = docs_root() / "personas"
+    personas = content_dir("personas")
     for v in vs:
         if not v.get("body"):
             errs.append(f"version {v.get('name')!r} needs body: (an instruction file)")
@@ -924,7 +920,7 @@ def snapshot_viewer_data(snap: Snapshot) -> dict:
 
 
 def reviewer_choices() -> list[str]:
-    d = docs_root() / "personas" / "reviewers"
+    d = content_dir("personas") / "reviewers"
     return sorted(p.stem for p in d.glob("*.md")) if d.is_dir() else []
 
 
@@ -932,7 +928,7 @@ def reviewer_info() -> dict[str, str]:
     """{reviewer: one line saying who it is}, from the persona file's first heading ("# Reviewer: commercial pharma
     insider") or its first sentence."""
     out = {}
-    d = docs_root() / "personas" / "reviewers"
+    d = content_dir("personas") / "reviewers"
     for p in sorted(d.glob("*.md")) if d.is_dir() else []:
         lines = [ln.strip() for ln in p.read_text().splitlines() if ln.strip() and not ln.lower().startswith("sees-images")]
         head = next((ln.lstrip("# ").strip() for ln in lines if ln.startswith("#")), "")
@@ -947,7 +943,7 @@ def reviewer_info() -> dict[str, str]:
 def reviewer_texts() -> dict[str, dict]:
     """{reviewer: {text, sha, users}} for the pages: the persona text a page may edit, its hash (the edit's base) and
     the templates whose panel names it."""
-    d = docs_root() / "personas" / "reviewers"
+    d = content_dir("personas") / "reviewers"
     users: dict[str, list[str]] = {}
     for t in list_templates():
         try:
@@ -963,7 +959,7 @@ def voice_choices() -> dict[str, dict]:
     """{"writers/<name>": {label, description, words, sha, text, users}}: every writer persona (a skill folder under
     writing/personas/writers/), for the voice dropdown and the voice editor. `text` is SKILL.md, the part a page may
     edit; references/ and check.py are copied by a save as new, never edited from a page."""
-    d = docs_root() / "personas" / "writers"
+    d = content_dir("personas") / "writers"
     users: dict[str, list[str]] = {}
     for t in list_templates():
         try:
@@ -988,7 +984,7 @@ def voice_choices() -> dict[str, dict]:
 
 
 def meta_persona_choices() -> list[str]:
-    d = docs_root() / "personas" / "judges"
+    d = content_dir("personas") / "judges"
     return sorted(f"judges/{p.stem}" for p in d.glob("*.md")) if d.is_dir() else []
 
 

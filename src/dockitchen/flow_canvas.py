@@ -23,6 +23,7 @@ import yaml
 HERE = Path(__file__).resolve().parent     # the package: flow_canvas.html
 from dockitchen.engine import store  # noqa: E402
 from dockitchen.engine.config import doc_paths, docs_root  # noqa: E402
+from dockitchen.engine.content import content_dir  # noqa: E402
 from dockitchen.engine.pyexec import actions_root  # noqa: E402
 from dockitchen.workspace import settings as workspace_settings  # noqa: E402
 
@@ -350,7 +351,7 @@ def build(docname: str):
             for i, name in enumerate(names):
                 sysp, userp = revs.get(name, ("", ""))
                 y = i * 300
-                persona_file = docs_root() / "personas" / "reviewers" / f"{name}.md"
+                persona_file = content_dir("personas") / "reviewers" / f"{name}.md"
                 eng = engine_of(name)
                 cid = node(id=f"{st['id']}-{name}-call", kind="model", x=x(col + 1), y=y, h=230, **runtag,
                            title=name.replace("-", " ").capitalize(),
@@ -433,7 +434,7 @@ def build(docname: str):
         # writing steps: draft, revise, rewrite, apply-review, edit
         sysp, userp = split_prompt(read(run / "prompt.md"))
         persona_rel = st.get("persona") or "writers/datakitchen-writing-editor"
-        persona_dir = docs_root() / "personas" / persona_rel
+        persona_dir = content_dir("personas") / persona_rel
         persona_file = persona_dir if persona_dir.is_file() else next(iter(sorted(persona_dir.glob("*.md"))), None) if persona_dir.is_dir() else None
         base_y = 300
         if prev_out is None:

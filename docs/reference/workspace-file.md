@@ -1,0 +1,156 @@
+# The workspace file: `dockitchen.workspace.yaml`
+
+A workspace is a folder holding `dockitchen.workspace.yaml`. DocKitchen finds it at `$DOCKITCHEN_WORKSPACE`, else in
+the current folder or the nearest folder above it. Every path in the file is relative to the folder that holds it. An
+empty file is a valid workspace: each key below has a neutral default, or the feature it drives is off.
+
+`dockitchen workspace` prints the settings the current command sees; `dockitchen workspace --json` prints them as
+JSON, with the package `version` and a `requires` check (see [`requires`](#requires)).
+
+Keys this version does not read are kept, unused, so a newer workspace file still loads.
+
+## Folders
+
+### `docs`
+
+The documents, one folder per document. Default: `docs`.
+
+### `state`
+
+Built files: `flow_canvases.json`, `library.json` and `library/`. Default: `.dockitchen`.
+
+### `templates`
+
+The templates folder. Default: `templates` at the workspace root.
+
+### `personas`
+
+The personas folder (`writers/`, `reviewers/`, `judges/`, ...). Default: `personas` at the workspace root.
+
+### `destinations`
+
+The publish destinations folder. Default: `destinations` at the workspace root.
+
+When `$WRITER_DOCS` is set (a test sandbox), `$WRITER_DOCS/templates`, `$WRITER_DOCS/personas` and
+`$WRITER_DOCS/destinations` win over these three keys. Production never sets it.
+
+### `actions`
+
+`run: actions/x.py` steps resolve under `<actions>/actions/`. Default: the package's own `actions/`.
+
+### `site_repo`
+
+The website repo the website publishers write into. No default: a website publish without it, and without
+`--set site_repo=<path>`, stops and says so.
+
+### `procedures`
+
+A map from a page procedure's name to its file, for the buttons on the pages, for example
+`{canvas: docs/flow-canvas.md, library: docs/library.md}`. Default: none.
+
+### `agent_rules`
+
+A file of workspace rules for the agent. Default: none.
+
+### `instructions`
+
+An HTML fragment the Instructions panel shows as an extra tab. Default: none.
+
+## Template plugins
+
+### `plugin_deps`
+
+A list of files hashed into a template plugin's `deps` input, so a change to one of them reruns the plugin. Default:
+none.
+
+### `plugin_pythonpath`
+
+A list of folders put on `PYTHONPATH` for template plugins that run in another venv. Default: none.
+
+### `venvs`
+
+A map from a name to a Python interpreter, for a template plugin's `venv:`. Default: none.
+
+## Version
+
+### `requires`
+
+The dockitchen version this workspace needs, as `dockitchen>=X.Y.Z` or `dockitchen==X.Y.Z` (the `dockitchen` prefix
+may be left out). No other form is accepted; `~=`, ranges and two-part versions are refused. Default: none (any
+version).
+
+When the installed package does not satisfy it, every command except `workspace`, `--version`, `--help`, `init`,
+`clone`, `connect` and `hook` prints one line and exits 2:
+
+```
+this workspace requires dockitchen>=0.0.7; installed 0.0.6. Upgrade: <upgrade_hint>
+```
+
+`dockitchen workspace --json` still runs and reports `"requires": {"spec": ..., "ok": false, "message": ...}`.
+Versions before 0.0.6 do not read this key.
+
+### `upgrade_hint`
+
+The text after `Upgrade:` in the message above, for example `see dockitchen/README.md "Upgrading dockitchen"`.
+Default: none (the message ends after the installed version).
+
+## Defaults and labels
+
+### `defaults`
+
+Workspace defaults for the engine, as a map, for example the writer voice (`voice: writers/<name>`) and the
+meta-review settings (`meta_review: {persona: ..., model: ...}`). Default: `{}`.
+
+### `audiences`
+
+Named audiences a document can be written for, as a map from the audience name to its rules:
+
+```yaml
+audiences:
+  <name>:
+    seed: '<regex>'          # a seed matching it is written for this audience
+    match: {site: <name>}    # template or destination fields that mark it
+    name_prefix: <prefix>-   # a destination named with this prefix is for it
+    reviewers: [<reviewer>]  # reviewers who join the panel only for it
+```
+
+The `seed` regexes are case-insensitive. Default: `{}` (no audiences).
+
+### `legacy_kinds`
+
+How documents made before templates are labeled: `flags` maps a flag name to a seed regex, and `rows` is a list of
+`{when: [<flags or audiences>], label: ..., target: ...}`; the first row whose `when` all match wins.
+
+```yaml
+legacy_kinds:
+  flags: {<flag>: '<regex>'}
+  rows:
+    - {when: [<flag>], label: <label>, target: <publish target>}
+    - {when: [], label: Document, target: ""}
+```
+
+The `flags` regexes are case-insensitive. Default: `{}` (every legacy document is a `Document`).
+
+### `publish_labels`
+
+A map from a publisher, or `publisher:destination`, to the label the pages show. Default: `{}` (the key itself).
+
+### `reviewer_labels`
+
+A map from a reviewer to the short label the pages show. Default: `{}` (the reviewer's name).
+
+### `title_words`
+
+A map from a word in a document's name to how a page title spells it, for example `{ai: AI, dbt: dbt}`. Other words
+are capitalized. Default: `{}`.
+
+### `site_repo_url`
+
+The clone URL of the website repo in `site_repo`, for messages that tell someone how to get it. Default: none.
+
+## Git
+
+### `git`
+
+How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pushing to you;
+`{sync: auto}` also pushes the one commit it just made.

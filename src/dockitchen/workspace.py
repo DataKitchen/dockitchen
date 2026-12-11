@@ -12,6 +12,17 @@ relative to the folder that holds it:
     venvs: {name: path/to/python} # interpreters a template plugin may name with `venv:`
     agent_rules: rules.md         # workspace rules for the agent
     instructions: panel.html      # an HTML fragment the Instructions panel shows as an extra tab (no default)
+    templates: <dir>              # the content folders (default: <root>/templates, personas, destinations)
+    personas: <dir>
+    destinations: <dir>
+    requires: dockitchen>=X.Y.Z   # the version this workspace needs (>= or == only); upgrade_hint: what to do
+    defaults / audiences / legacy_kinds: {...}             # maps the engine reads
+    publish_labels / reviewer_labels / title_words: {...}  # string-to-string maps the pages read
+    site_repo_url: <url>          # the website repo's clone URL
+    procedures: {name: path}      # the page procedures' files
+    git: {sync: manual|auto}      # default manual
+
+docs/reference/workspace-file.md documents every key.
 
 The workspace is $DOCKITCHEN_WORKSPACE, else the nearest folder at or above the current directory holding the file.
 """
@@ -19,6 +30,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -56,7 +68,21 @@ class Settings:
     venvs: dict[str, Path]
     agent_rules: Path | None
     instructions: Path | None = None
-    extra: dict = field(default_factory=dict)     # keys this version does not read (Step 2.1 adds them)
+    templates: Path | None = None                 # None: <root>/templates (engine.content.content_dir)
+    personas: Path | None = None
+    destinations: Path | None = None
+    requires: str | None = None                   # "dockitchen>=X.Y.Z" or "dockitchen==X.Y.Z" (requires_status)
+    upgrade_hint: str | None = None
+    defaults: dict = field(default_factory=dict)
+    audiences: dict = field(default_factory=dict)
+    legacy_kinds: dict = field(default_factory=dict)
+    publish_labels: dict[str, str] = field(default_factory=dict)
+    reviewer_labels: dict[str, str] = field(default_factory=dict)
+    title_words: dict[str, str] = field(default_factory=dict)
+    site_repo_url: str | None = None
+    procedures: dict[str, Path] = field(default_factory=dict)
+    git: dict = field(default_factory=lambda: {"sync": "manual"})
+    extra: dict = field(default_factory=dict)     # keys this version does not read
 
     def as_json(self) -> dict:
         s = lambda p: None if p is None else str(p)  # noqa: E731
@@ -64,11 +90,18 @@ class Settings:
                 "site_repo": s(self.site_repo), "plugin_deps": [s(p) for p in self.plugin_deps],
                 "plugin_pythonpath": [s(p) for p in self.plugin_pythonpath],
                 "venvs": {k: s(v) for k, v in self.venvs.items()}, "agent_rules": s(self.agent_rules),
-                "instructions": s(self.instructions), "extra": self.extra}
+                "instructions": s(self.instructions), "templates": s(self.templates), "personas": s(self.personas),
+                "destinations": s(self.destinations), "requires": self.requires, "upgrade_hint": self.upgrade_hint,
+                "defaults": self.defaults, "audiences": self.audiences, "legacy_kinds": self.legacy_kinds,
+                "publish_labels": self.publish_labels, "reviewer_labels": self.reviewer_labels,
+                "title_words": self.title_words, "site_repo_url": self.site_repo_url,
+                "procedures": {k: s(v) for k, v in self.procedures.items()}, "git": self.git, "extra": self.extra}
 
 
 KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
-        "instructions")
+        "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
+        "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git")
+GIT_SYNC = ("manual", "auto")
 
 
 def _path(root: Path, value, key: str) -> Path:
@@ -88,11 +121,43 @@ def _paths(root: Path, value, key: str) -> tuple[Path, ...]:
     return tuple(_path(root, v, key) for v in value)
 
 
+def _mapping(data: dict, key: str) -> dict:
+    value = data.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise WorkspaceError(f"{FILE}: {key} must be a mapping, got {value!r}")
+    return value
+
+
+def _str_map(data: dict, key: str) -> dict[str, str]:
+    value = _mapping(data, key)
+    bad = [k for k, v in value.items() if v is None or isinstance(v, (dict, list))]
+    if bad:
+        raise WorkspaceError(f"{FILE}: {key} must map a word to a text, got {bad[0]!r}: {value[bad[0]]!r}")
+    return {str(k): str(v) for k, v in value.items()}
+
+
+def _opt_str(data: dict, key: str) -> str | None:
+    value = data.get(key)
+    if value is not None and not isinstance(value, str):
+        raise WorkspaceError(f"{FILE}: {key} must be a text, got {value!r}")
+    return value
+
+
+def _git(data: dict) -> dict:
+    git = {"sync": "manual", **_mapping(data, "git")}
+    if git["sync"] not in GIT_SYNC:
+        raise WorkspaceError(f"{FILE}: git.sync must be manual or auto, got {git['sync']!r}")
+    return git
+
+
 def _from_mapping(root: Path, data: dict) -> Settings:
     opt = lambda k: None if data.get(k) is None else _path(root, data[k], k)  # noqa: E731
     venvs = data.get("venvs") or {}
     if not isinstance(venvs, dict):
         raise WorkspaceError(f"{FILE}: venvs must map a name to a python path, got {venvs!r}")
+    procedures = _mapping(data, "procedures")
     return Settings(
         root=root,
         docs=_path(root, data.get("docs") or "docs", "docs"),
@@ -104,6 +169,20 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         venvs={str(k): _path(root, v, f"venvs.{k}") for k, v in venvs.items()},
         agent_rules=opt("agent_rules"),
         instructions=opt("instructions"),
+        templates=opt("templates"),
+        personas=opt("personas"),
+        destinations=opt("destinations"),
+        requires=_opt_str(data, "requires"),
+        upgrade_hint=_opt_str(data, "upgrade_hint"),
+        defaults=_mapping(data, "defaults"),
+        audiences=_mapping(data, "audiences"),
+        legacy_kinds=_mapping(data, "legacy_kinds"),
+        publish_labels=_str_map(data, "publish_labels"),
+        reviewer_labels=_str_map(data, "reviewer_labels"),
+        title_words=_str_map(data, "title_words"),
+        site_repo_url=_opt_str(data, "site_repo_url"),
+        procedures={str(k): _path(root, v, f"procedures.{k}") for k, v in procedures.items()},
+        git=_git(data),
         extra={k: v for k, v in data.items() if k not in KEYS},
     )
 
@@ -128,6 +207,38 @@ def settings(root: Path | None = None) -> Settings:
     return _load(workspace_root() if root is None else Path(root).resolve())
 
 
+_SPEC = re.compile(r"\A\s*(?:dockitchen\s*)?(>=|==)\s*(\d+)\.(\d+)\.(\d+)\s*\Z")
+
+
+def requires_status(s: Settings, installed: str) -> dict:
+    """{"spec", "ok", "message"}: does the installed dockitchen satisfy the workspace's `requires`? Only
+    `>=X.Y.Z` and `==X.Y.Z` (optionally after `dockitchen`) are accepted; any other form is not ok."""
+    spec = s.requires
+    if spec is None:
+        return {"spec": None, "ok": True, "message": ""}
+    m = _SPEC.match(spec)
+    if not m:
+        return {"spec": spec, "ok": False,
+                "message": f"{FILE}: requires must be dockitchen>=X.Y.Z or dockitchen==X.Y.Z, got {spec!r}"}
+    op, want = m.group(1), tuple(int(x) for x in m.groups()[1:])
+    h = re.match(r"(\d+)\.(\d+)\.(\d+)", installed)
+    have = tuple(int(x) for x in h.groups()) if h else None
+    ok = have is not None and (have >= want if op == ">=" else have == want)
+    if ok:
+        return {"spec": spec, "ok": True, "message": ""}
+    msg = f"this workspace requires dockitchen{op}{'.'.join(map(str, want))}; installed {installed}."
+    if s.upgrade_hint:
+        msg += f" Upgrade: {s.upgrade_hint}"
+    return {"spec": spec, "ok": False, "message": msg}
+
+
+def check_requires(s: Settings, installed: str) -> None:
+    """Raise WorkspaceError(message) when the installed version does not satisfy `requires`."""
+    st = requires_status(s, installed)
+    if not st["ok"]:
+        raise WorkspaceError(st["message"])
+
+
 def main(argv: list[str] | None = None) -> int:
     """`dockitchen workspace [--json]`: the workspace this command finds, and every path it resolves."""
     import argparse
@@ -136,7 +247,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true", help="print the settings as JSON")
     a = ap.parse_args(argv)
     from dockitchen import __version__
-    data = {"version": __version__, **settings().as_json()}     # the skill compares it with its own version
+    s = settings()
+    data = {"version": __version__, **s.as_json(),           # the skill compares the version with its own
+            "requires": requires_status(s, __version__)}     # reported even when it is not met
     if a.json:
         print(json.dumps(data, indent=1))
         return 0

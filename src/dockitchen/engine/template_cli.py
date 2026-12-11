@@ -29,6 +29,7 @@ import yaml
 
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root
+from dockitchen.engine.content import content_dir
 from dockitchen.engine.graph import SEED
 from dockitchen.engine.steps import list_steps
 
@@ -746,7 +747,7 @@ def apply_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
     if errs:
         _bad("refused: " + "; ".join(errs))
     root = tl.templates_root()
-    if root.resolve().parent != docs_root().resolve():
+    if root.resolve() != content_dir("templates").resolve():     # a sandbox reading the workspace's templates
         _bad(f"refused: the templates in use ({root}) are not under this documents root ({docs_root()}); "
              f"a sandbox without its own writing/templates/ reads the repo's but may not change them")
     with templates_lock():
@@ -843,7 +844,7 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
         _bad("refused: the record must be a mapping")
     errs = _check_doc(rec)
     action, base_name, text = rec.get("action"), rec.get("reviewer"), rec.get("text")
-    d = docs_root() / "personas" / "reviewers"
+    d = content_dir("personas") / "reviewers"
     if base_name not in tl.reviewer_choices():
         errs.append(f"reviewer must be one of {', '.join(tl.reviewer_choices())}")
     if not isinstance(text, str) or not text.strip() or len(text) > REVIEWER_MAX:
@@ -959,7 +960,7 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
         errs.append(f"voice must be one of {', '.join(voices)}")
     if not isinstance(text, str) or not text.strip() or len(text) > VOICE_MAX:
         errs.append("text must be the voice's SKILL.md")
-    root = docs_root() / "personas" / "writers"
+    root = content_dir("personas") / "writers"
     name = str(rec.get("name") or "")
     if action == "voice_save_as":
         if not tl._NAME.match(name):
