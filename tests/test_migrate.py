@@ -264,11 +264,14 @@ def test_state_file_for(tmp_path):
     assert config.state_file_for(tmp_path) == tmp_path / "state.yaml"          # both: state.yaml wins
 
 
-def test_saving_a_step_bumps_the_high_water_in_the_right_file(docs):
+def test_saving_a_step_writes_no_state_file(docs):
+    """Step 2.1: `last_step_id` is no longer written (time ids never repeat), so saving a step leaves the state file
+    alone: an unmigrated document keeps its writer.yaml byte for byte."""
     from dockitchen.engine.steps import Step, new_step_path, save_step
+    before = (docs / "alpha" / "writer.yaml").read_text()
     save_step(Step(id="s007", after="s002", action="revise", body="x", path=new_step_path("alpha", "s007", "x")))
-    assert not (docs / "alpha" / "writer.yaml").exists()
-    assert yaml.safe_load((docs / "alpha" / "state.yaml").read_text())["last_step_id"] == "s007"
+    assert (docs / "alpha" / "writer.yaml").read_text() == before
+    assert not (docs / "alpha" / "state.yaml").exists()
 
 
 def test_write_keeps_writer_yaml_when_both_exist(docs):

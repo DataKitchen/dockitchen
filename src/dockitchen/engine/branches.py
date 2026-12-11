@@ -37,6 +37,7 @@ from typing import Optional
 from dockitchen.engine import rounds
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.runner import RunResult, read_verdict
+from dockitchen.engine.ids import STEP_RE
 from dockitchen.engine.steps import (Step, _read_state, _write_state, get_current, list_steps, new_step_path, next_step_id,
                           save_step, set_current, validate)
 from dockitchen.engine.store import latest_document, latest_run
@@ -44,7 +45,7 @@ from dockitchen.engine.store import latest_document, latest_run
 MIN_VERSIONS, MAX_VERSIONS = 2, 4
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 MAX_NAME = 24       # a version name is a short handle (its slug is <doc>-<name>); the label can be long (2026-12-10)
-STEP_LIKE = re.compile(r"^(s\d{3,}|seed)$")      # a version name must not read as a step id (checkout takes both)
+STEP_LIKE = re.compile(rf"^({STEP_RE}|seed)$")      # a version name must not read as a step id (checkout takes both)
 PICKS = (None, "chris", "judge")
 JUDGE_RUBRIC = "blog-post"
 JUDGE_CALLS = 2

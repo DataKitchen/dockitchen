@@ -1,6 +1,7 @@
 """The step graph: seed is the root; each step names its parent with `after`."""
 from __future__ import annotations
 
+from dockitchen.engine.ids import order_key
 from dockitchen.engine.steps import Step
 
 SEED = "seed"
@@ -27,14 +28,14 @@ class Graph:
         kids: dict[str, list[str]] = {SEED: []}
         for s in steps:
             kids.setdefault(s.id, [])
-        for s in sorted(steps, key=lambda s: s.id):
+        for s in sorted(steps, key=lambda s: order_key(s.id)):     # children in creation order (engine/ids.py)
             if s.after != SEED and s.after not in by_id:
                 name = s.path.name if s.path else s.id
                 raise GraphError(f"{name}: after: {s.after} names no step")
             kids[s.after].append(s.id)
         g = cls(by_id, kids)
         reached = set(g.descendants(SEED))
-        loose = sorted(set(by_id) - reached)
+        loose = sorted(set(by_id) - reached, key=order_key)
         if loose:
             raise GraphError(f"cycle: steps {', '.join(loose)} never reach the seed")
         return g

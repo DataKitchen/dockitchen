@@ -1,3 +1,5 @@
+import re
+
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps, load_step,
                           new_step_path, next_step_id, save_step, set_current, validate)
@@ -47,14 +49,15 @@ def test_new_step_path(tmp_doc):
         doc_paths(tmp_doc).steps_dir / "s003-review-intro.md"
 
 
-def test_next_id_empty(tmp_doc):
-    assert next_step_id(tmp_doc) == "s001"
+def test_next_id_empty(tmp_doc, monkeypatch):
+    monkeypatch.setenv("DOCKITCHEN_USER", "Gil")
+    assert re.fullmatch(r"s\d{12}-gil", next_step_id(tmp_doc))     # Step 2.1: s<yymmddHHMMSS>-<user>
 
 
 def test_next_id_never_reuses_after_prune(tmp_doc):
     make_steps(tmp_doc, ["s001", "s002", "s003"])
     delete_step(tmp_doc, "s003")
-    assert next_step_id(tmp_doc) == "s004"
+    assert next_step_id(tmp_doc) not in {"s001", "s002", "s003"}
     assert [s.id for s in list_steps(tmp_doc)] == ["s001", "s002"]
 
 
@@ -63,7 +66,8 @@ def test_state_file_keys_preserved(tmp_doc):
     make_steps(tmp_doc, ["s001"])
     set_current(tmp_doc, "s001")
     text = doc_paths(tmp_doc).state_file.read_text()
-    assert "default_model: m" in text and "last_step_id" in text and "current: s001" in text
+    assert "default_model: m" in text and "current: s001" in text
+    assert "last_step_id" not in text            # Step 2.1: no longer written
 
 
 def test_get_current_defaults(tmp_doc):

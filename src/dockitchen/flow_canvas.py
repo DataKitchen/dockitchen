@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).resolve().parent     # the package: flow_canvas.html
-from dockitchen.engine import store  # noqa: E402
+from dockitchen.engine import ids, store  # noqa: E402
 from dockitchen.engine.config import doc_paths, docs_root, state_file_for  # noqa: E402
 from dockitchen.engine.content import content_dir  # noqa: E402
 from dockitchen.engine.pyexec import actions_root  # noqa: E402
@@ -48,7 +48,8 @@ def front(text: str):
 
 
 def runs_of(step_dir: Path):
-    return sorted(p for p in step_dir.glob("runs/*") if p.is_dir())
+    """A step's run folders, oldest first (`001` and `3-chris-261211142233` alike: engine/ids.py run_order_key)."""
+    return sorted((p for p in step_dir.glob("runs/*") if p.is_dir()), key=ids.run_order_key)
 
 
 def read(p: Path) -> str:
@@ -103,15 +104,25 @@ ACT = {"draft": "Draft", "review": "Review", "revise": "Revise", "rewrite": "Rew
        "edit": "Hand edit", "python": "Python step", "publish": "Publish"}
 
 
-def step_no(sid: str) -> str:
-    """s003 -> 'Step 3' (plain English on the canvas; the ids stay in the data)."""
-    m = re.match(r"s0*(\d+)$", sid)
-    return f"Step {m.group(1)}" if m else sid
+def _step_no(sid: str, labels: dict | None = None) -> str:
+    """A step's display name: 'Step <label>' with the document's labels (engine/ids.py labels: 1, 2, 3 in creation
+    order); without them s003 -> 'Step 3'. The ids stay in the data."""
+    if labels and sid in labels:
+        return f"Step {labels[sid]}"
+    k = ids.order_key(sid)
+    return f"Step {k[1]}" if k[0] == 0 else sid
+
+
+step_no = _step_no
+
+# a meta-review's point reference: `<reviewer label> <point number>`; a label may hold hyphens (a reviewer with no
+# short label shows its file name, e.g. `skeptical-data-engineer 3`)
+POINT_REF = re.compile(r"([a-z-]+) (\d+)")
 
 
 def attempt(run_name: str) -> str:
-    """run 002 -> 'attempt 2'."""
-    return f"attempt {int(run_name)}" if run_name.isdigit() else f"run {run_name}"
+    """run 002 or 2-chris-261211142233 -> 'attempt 2'."""
+    return f"attempt {ids.run_number(run_name)}" if ids.is_run_id(run_name) else f"run {run_name}"
 
 
 def words(text: str) -> int:
@@ -139,18 +150,18 @@ def first_note(text: str) -> str:
     return ""
 
 
-def story(steps, nodes, frames):
+def story(steps, nodes, frames, labels: dict | None = None):
     """One plain-English row per step for the story timeline: what happened, the result, the word-count change."""
     by_id = {n["id"]: n for n in nodes}
     frame_of = {}
     for i, f in enumerate(frames):
-        m = re.match(r"Step (\d+)\b", f["title"])
-        if m: frame_of[int(m.group(1))] = i
+        m = re.match(r"(Step \S+?)(?:\s|$)", f["title"])
+        if m: frame_of[m.group(1)] = i
     rows, last_words = [], None
     for st in steps:
         sid, act = st["id"], st.get("action")
-        no = int(re.sub(r"\D", "", sid) or 0)
-        label = f"Step {no} · {ACT.get(act, act)}"
+        no = _step_no(sid, labels)
+        label = f"{no} · {ACT.get(act, act)}"
         out = by_id.get(f"{sid}-out")
         if f"{sid}-pick" in by_id or any(k.startswith(f"{sid}-") and k.endswith("-out") and by_id[k]["kind"] == "review" for k in by_id):
             revs = [n for n in nodes if n["id"].startswith(f"{sid}-") and n["kind"] == "review"]
@@ -226,14 +237,14 @@ def lane_plan(all_steps: dict, cfg: dict) -> list:
     for ln in lanes:    # a review run on the version's last draft (no apply yet: it waits for picks) belongs to the lane
         rv = [k for k, st in all_steps.items() if st.get("after") == ln["chain"][-1] and st.get("action") == "review"]
         if rv:
-            ln["chain"].append(max(rv))
+            ln["chain"].append(ids.latest(rv))
     if len(lanes) < 2:      # one version left (the other deleted): today's path, its Publish names the head
         return []
     trunk = []
-    for ids in zip(*[ln["chain"] for ln in lanes]):
-        if len(set(ids)) != 1:
+    for same in zip(*[ln["chain"] for ln in lanes]):
+        if len(set(same)) != 1:
             break
-        trunk.append(ids[0])
+        trunk.append(same[0])
     for ln in lanes:
         ln["trunk"] = trunk
     return lanes
@@ -269,8 +280,8 @@ def loop_groups(docname: str, drawn: set, lane_of: dict) -> list:
             by_loop.setdefault(str(st.extra["loop"]), []).append(st.id)
     out = []
     for r in recs:
-        ids = sorted(by_loop.get(str(r.get("id")), []))
-        on = [i for i in ids if i in drawn]
+        mine = ids.sort_ids(by_loop.get(str(r.get("id")), []))
+        on = [i for i in mine if i in drawn]
         if not on:
             continue
         try:
@@ -280,7 +291,7 @@ def loop_groups(docname: str, drawn: set, lane_of: dict) -> list:
         out.append({"id": r["id"], "start": r.get("start"), "until": r.get("until"), "kind": kind,
                     "label": _LABEL.get(kind, ""), "before": r.get("before"), "after": r.get("after"),
                     "rounds": len(r.get("rounds") or []), "stopped": r.get("stopped"), "best": r.get("best"),
-                    "steps": ids, "lane": next((lane_of[i] for i in on if lane_of.get(i)), None),
+                    "steps": mine, "lane": next((lane_of[i] for i in on if lane_of.get(i)), None),
                     "cut_at": r.get("cut_at"),
                     # the opened loop's rounds view: each round's steps, its measure and how much it changed
                     "detail": [{"round": x.get("round"), "review": x.get("review"), "apply": x.get("apply"),
@@ -294,6 +305,8 @@ def loop_groups(docname: str, drawn: set, lane_of: dict) -> list:
 def build(docname: str):
     doc = doc_paths(docname).root
     steps, cfg = steps_in_order(doc)
+    labels = ids.labels(list(_all_steps(doc)))        # 1, 2, 3 in creation order (engine/ids.py): never renumber
+    step_no = lambda sid: _step_no(sid, labels)     # noqa: E731
     nodes, edges, frames = [], [], []
     seed_now = doc / "recipe" / "seed.md"
     def rel(p):
@@ -383,7 +396,7 @@ def build(docname: str):
                 picked = [l for l in read(doc / "meta" / f"{st['id']}.apply.txt").splitlines() if l.strip()]
                 from dockitchen.library import reviewer_label
                 short = {name: reviewer_label(name) for name in names}
-                refs = re.findall(r"([a-z]+) (\d+)", " ".join(re.findall(r"^\s*\d+\.\s*\[([^\]]+)\]", "\n".join(picked), re.M)))
+                refs = POINT_REF.findall(" ".join(re.findall(r"^\s*\d+\.\s*\[([^\]]+)\]", "\n".join(picked), re.M)))
                 for name in names:   # tell each review box which of its points the meta-reviewer picked
                     box = next(nn for nn in nodes if nn["id"] == f"{st['id']}-{name}-out")
                     box["tabs"][0]["picked"] = sorted({int(nb) for lab, nb in refs if lab == short.get(name, name)})
@@ -395,13 +408,13 @@ def build(docname: str):
                     for line in decision.split("## Rejected", 1)[1].splitlines():
                         m = re.match(r"\s*[-*]\s*(.+?):\s*(.+)", line)
                         if m:
-                            for lab, nb in re.findall(r"([a-z]+) (\d+)", m.group(1)):
+                            for lab, nb in POINT_REF.findall(m.group(1)):
                                 reasons[(lab, int(nb))] = m.group(2).strip()
                 apply_text = {}
                 for line in picked:
                     m = re.match(r"\s*\d+\.\s*\[([^\]]+)\]\s*(.*)", line)
                     if m:
-                        for lab, nb in re.findall(r"([a-z]+) (\d+)", m.group(1)):
+                        for lab, nb in POINT_REF.findall(m.group(1)):
                             apply_text[(lab, int(nb))] = m.group(2).strip()
                 points = []
                 for name in names:
@@ -598,11 +611,11 @@ def build(docname: str):
         except Exception:  # noqa: BLE001  (a canvas still builds when the graph cannot be read)
             pass
 
-    timeline = story(walked, nodes, frames)
+    timeline = story(walked, nodes, frames, labels)
     docs_nodes = [n for n in nodes if n["kind"] == "doc" and not n.get("pending")]
     if lanes and docs_nodes:     # the latest draft is current's (its nearest step with a draft), not the last drawn
-        ids = {n["id"]: n for n in docs_nodes}
-        mine = next((ids[f"{s}-out"] for s in reversed(_chain(all_steps, cfg.get("current"))) if f"{s}-out" in ids),
+        outs = {n["id"]: n for n in docs_nodes}
+        mine = next((outs[f"{s}-out"] for s in reversed(_chain(all_steps, cfg.get("current"))) if f"{s}-out" in outs),
                     docs_nodes[-1])
         mine["latest"] = True
     elif docs_nodes: docs_nodes[-1]["latest"] = True
@@ -656,8 +669,8 @@ def build(docname: str):
         edges.append({"from": last["id"], "to": "publish", "label": "", "dashed": True})
         frames.append({"title": "Publish", "x": px - 40, "y": last["y"] + last.get("h", 230) / 2 - 105, "w": 320, "h": 210, "dashed": False})
     for n in nodes:     # plain step label for the reader header ("Step 7 · Review")
-        m = re.match(r"s0*(\d+)-", n["id"])
-        if m: n["step_label"] = f"Step {m.group(1)}"
+        sid = ids.step_of(n["id"])
+        if sid: n["step_label"] = step_no(sid)
     # header title: the latest draft's title; the brief's first line only before any draft exists
     title = (read(seed_now).splitlines() or [docname])[0].lstrip("# ").strip()
     if docs_nodes:
@@ -674,7 +687,7 @@ def build(docname: str):
         prune = {st.id: prune_plan(docname, st.id) for st in _ls(docname)}
     except Exception:
         prune = {}
-    out = {"doc": docname, "title": title, "reviewers": reviewers, "template": template_data(docname), "prune": prune,
+    out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "template": template_data(docname), "prune": prune,
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
            "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline}
     if lane_rows:       # only with heads: a document without them builds exactly as before
@@ -683,7 +696,7 @@ def build(docname: str):
     if cfg.get("heads"):    # every version name, also when one is left and no lanes are drawn (the Branch dialog)
         out["heads"] = [str(k) for k in cfg["heads"]]
     lane_of = {s: ln["name"] for ln in lane_rows for s in ln["steps"]}
-    drawn = {m.group(1) for n in nodes for m in [re.match(r"(s\d{3})-", n["id"])] if m}
+    drawn = {sid for n in nodes if (sid := ids.step_of(n["id"]))}
     groups = loop_groups(docname, drawn, lane_of)
     if groups:
         out["loops"] = groups
@@ -704,7 +717,8 @@ def template_data(docname: str) -> dict:
                           "voices": tl.voice_choices(),
                           "image_styles": tl.image_style_choices(),
                           "meta_personas": tl.meta_persona_choices(),
-                          "destinations": [{k: d.get(k) for k in ("name", "label", "runs", "how", "settings", "requires")}
+                          "destinations": [{**{k: d.get(k) for k in ("name", "label", "runs", "how", "settings", "requires")},
+                                            "audience_reviewers": _audience_reviewers(d["name"])}
                                            for d in (tl.load_destination(n) for n in tl.list_destinations())]}
         snap = tl.read_snapshot(docname)
         if snap is None:
@@ -722,6 +736,13 @@ def template_data(docname: str) -> dict:
     except Exception as e:  # noqa: BLE001  (a template problem must never break the canvas)
         out["error"] = f"{type(e).__name__}: {e}"
     return out
+
+
+def _audience_reviewers(destination: str) -> list[str]:
+    """The reviewers a version published to `destination` adds to its panel: its workspace audiences' reviewers
+    (dockitchen.audiences, what branches.plan_branch adds). The page's cost estimates read them from here."""
+    from dockitchen import audiences
+    return audiences.add_reviewers([], audiences.for_destination(destination))
 
 
 TITLE_TAG = "<title>Flow Canvas · DocKitchen</title>"     # in flow_canvas.html; build_canvas and view replace it

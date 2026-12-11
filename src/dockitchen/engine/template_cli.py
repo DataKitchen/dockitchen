@@ -50,8 +50,8 @@ def _docs() -> list[str]:
 
 
 def _last_step(doc: str) -> str:
-    ids = [s.id for s in list_steps(doc)]
-    return max(ids, key=lambda i: int(re.match(r"s(\d+)", i).group(1))) if ids else SEED
+    from dockitchen.engine import ids
+    return ids.latest((s.id for s in list_steps(doc)), SEED)
 
 
 # -- list / show ----------------------------------------------------------------------------------------------------

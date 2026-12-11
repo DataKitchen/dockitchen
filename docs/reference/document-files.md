@@ -9,8 +9,34 @@ A document is a folder in the workspace's `docs` folder. From DocKitchen 0.0.6 i
 | `recipe/template/` | the snapshot of the template the document was made with (`source.yaml`, `template.yaml`, `destinations.yaml`, `files/`) | `new`, `template adopt`, `template upgrade` |
 | `recipe/lock.yaml` | a record of what the document was made with (below) | `new`, `again`, `template upgrade`, `migrate` |
 | `recipe/locks.yaml` | the facts a revision must keep (below) | `locks seed`, or by hand |
-| `build/<step>/runs/<n>/` | every run of every step: the document, the call, the input hashes | `run`, `replay` |
-| `state.yaml` | the document's settings and pointers: `current`, `default_model`, `judge_model`, `heads`, `last_step_id` | many commands |
+| `build/<step>/runs/<run>/` | every run of every step: the document, the call, the input hashes | `run`, `replay` |
+| `state.yaml` | the document's settings and pointers: `current`, `default_model`, `judge_model`, `heads` (an older file may still hold `last_step_id`; it is no longer read or written) | many commands |
+
+## Ids
+
+Every step has an id; it names the step's file (`recipe/steps/<id>-<slug>.md`), its folder in `build/`, and the step in
+every command (`run <doc> <id>`, `checkout <doc> <id>`, `--after <id>`).
+
+| Made | Step id | Run folder |
+| --- | --- | --- |
+| before 0.0.6 | `s001`, `s002`, … | `001`, `002`, … |
+| from 0.0.6 | `s<yymmddHHMMSS>-<user>`, e.g. `s261211142233-gil` (the time is UTC) | `<n>-<user>-<yymmddHHMMSS>`, e.g. `3-chris-261211142233` |
+
+- `<user>` is who made it: `$DOCKITCHEN_USER`, else the first word of `git config user.name`,
+  else `$USER`, in lowercase letters and digits, at most 16 characters. So two people adding steps to one document never
+  pick the same id, and no counter in `state.yaml` has to be shared.
+- Old ids are never renamed. A document can hold both kinds.
+- **Order.** Old ids come first, by number; new ids follow, by time: `seed`, `s014`, `s015`, `s261211142233-gil`,
+  `s261211142234-chris`. Every place that orders steps uses this order: the graph, the latest step, `view`, the canvas,
+  and a template's `adopted_after` (a template adopted after `s010` applies to `s014` and to every new id).
+- **Two steps in one second** never collide: the id is moved on by a second until it is free and sorts after every step
+  the document has. A step id is never reused while its file or its `build/` folder exists.
+- **Runs** are ordered by their leading number. `step@3`, `step@003` and `step@3-chris-261211142233` all name a run;
+  a bare number finds the old `003` or the new run numbered 3.
+- **Who made a step.** A new step's file has `by: <user>`, or `by: <user> (for <name>)` when
+  `$DOCKITCHEN_REQUESTED_BY` is set (a session acting on someone's request). Old step files are never rewritten to add it.
+- **Labels.** The canvas shows steps as Step 1, Step 2, … in that order (creation order, not graph order), so adding a
+  step under an earlier branch never renumbers the others. The ids stay in the canvas data and in every command.
 
 ## `state.yaml`
 

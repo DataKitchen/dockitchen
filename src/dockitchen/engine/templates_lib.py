@@ -814,7 +814,10 @@ class Snapshot:
         legacy (backfilled) document, so adopting never changes how an old step reruns."""
         if self.legacy:
             return False
-        return _num(step_id) > _num(str(self.source.get("adopted_after") or "seed"))
+        from dockitchen.engine import ids
+        if not ids.is_step_id(step_id):
+            return False
+        return ids.order_key(step_id) > ids.order_key(str(self.source.get("adopted_after") or "seed"))
 
     @property
     def kind(self) -> dict:
@@ -840,11 +843,6 @@ class Snapshot:
 
     def part(self, rel: Optional[str]) -> str:
         return self.files.get(rel, "") if rel else ""
-
-
-def _num(step_id: str) -> int:
-    m = re.match(r"s(\d+)", step_id or "")
-    return int(m.group(1)) if m else 0
 
 
 def read_snapshot(doc: str) -> Optional[Snapshot]:

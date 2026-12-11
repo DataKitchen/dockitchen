@@ -26,6 +26,7 @@ from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps,
                           save_step, set_current, validate)
 from dockitchen.engine import replay as rp
 from dockitchen.engine import rounds
+from dockitchen.engine import ids as _ids
 from dockitchen.engine import lockfile, migrate, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
@@ -224,10 +225,12 @@ def _settings(pairs: list[str]) -> dict:
 
 
 def _parse_ref(ref: str) -> tuple[str, Optional[str]]:
+    """`step`, `step@3`, `step@003` or `step@3-chris-261211142233` -> (step, run or None); a number is padded to the
+    old `003` form, and `_run_dir` also finds the new run with that number."""
     step_id, _, run = ref.partition("@")
-    if run and not run.isdigit():
+    if run and not _ids.is_run_id(run):
         raise BadInput(f"bad run number in {ref!r}")
-    return step_id, (f"{int(run):03d}" if run else None)
+    return step_id, (_ids.run_ref(run) if run else None)
 
 
 def _run_dir(doc: str, ref: str) -> Path:
@@ -237,9 +240,10 @@ def _run_dir(doc: str, ref: str) -> Path:
         if d is None:
             raise BadInput(f"{step_id} has no run")
         return d
-    d = doc_paths(doc).build / step_id / "runs" / run
-    if not d.is_dir():
-        raise BadInput(f"no run {ref} ({d})")
+    runs = doc_paths(doc).build / step_id / "runs"
+    d = _ids.find_run(runs, run)
+    if d is None:
+        raise BadInput(f"no run {ref} ({runs / run})")
     return d
 
 
@@ -262,7 +266,7 @@ def _calls(n: int) -> str:
     return f"{n} model call" + ("" if n == 1 else "s")
 
 
-_STEP_REF = re.compile(r"s\d+")
+_STEP_REF = re.compile(_ids.STEP_RE)
 _STEP_KEYS = {"step", "kept", "incumbent", "start", "runner_up"}
 
 
@@ -790,7 +794,7 @@ def _print_branch_recovery(doc: str, start_id: str, plan, res: dict, resume_cmd:
           + (f"; not made: {', '.join(left)}" if left else ""))
     mine = [s for s in list_steps(doc) if str(s.extra.get("branch")) == start_id]
     unrun = [s.id for s in mine if store.latest_run(doc, s.id) is None]
-    m = re.search(r"\b(s\d{3,}) stopped \(", res["error"] or "")
+    m = re.search(rf"\b({_ids.STEP_RE}) stopped \(", res["error"] or "")
     stuck = m.group(1) if m and m.group(1) in unrun else (unrun[-1] if unrun else None)
     does = ("it runs what did not run (the ones that ran stay): the rest of a version's review round or loop and the "
             "versions not made yet" + (", then the steps after the branch in every version" if template else ""))
@@ -1180,7 +1184,7 @@ def _web_publish_block(doc: str, g, step: str) -> str:
     whole document) or a website publish step inside a version."""
     recs = _published_json(doc)
     web = {str(k): v for k, v in recs.items() if not str(k).startswith("gdoc")}
-    pub_steps = sorted(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in WEB_PUBLISHERS)
+    pub_steps = _ids.sort_ids(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in WEB_PUBLISHERS)
     old = [k for k, v in web.items() if not (isinstance(v, dict) and v.get("head"))]
     loose = [i for i in pub_steps if _version_of(doc, g, i) is None]
     if old or loose:

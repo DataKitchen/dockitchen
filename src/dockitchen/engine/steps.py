@@ -1,6 +1,7 @@
 """Step files: one Markdown file (YAML front matter + body) per step, plus the state file (state.yaml)."""
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,14 +9,14 @@ from typing import Optional
 
 import yaml
 
-from dockitchen.engine.config import doc_paths, state_file_for, write_state
+from dockitchen.engine import ids
+from dockitchen.engine.config import doc_paths, write_state
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
            "guard", "score", "judge"]
 SCOPES = ["title", "heading", "paragraph", "image", "subsection", "section", "document"]
 KEY_ORDER = ["id", "after", "action", "scope", "target", "persona", "model", "reviewers",
              "from_review", "run", "reproducible", "position", "publisher", "backend", "base", "against"]
-_ID_RE = re.compile(r"^s(\d+)")
 _HEADING = (re.compile(r"h:\S+|section:[a-z0-9-]+"), "h:<slug>, h:<section>.<slug> or section:<slug> (a role)")
 TARGET_FORMS = {
     "title": (re.compile(r"t\d*"), "t"),
@@ -73,6 +74,8 @@ def load_step(path: Path) -> Step:
 def save_step(step: Step) -> None:
     if step.path is None:
         raise ValueError(f"step {step.id} has no path")
+    if ids.is_new_id(step.id) and not step.path.exists() and "by" not in step.extra:
+        step.extra["by"] = made_by()      # a new step only: an old step's file is never rewritten for it
     meta = {}
     for k in KEY_ORDER:
         v = getattr(step, k)
@@ -83,12 +86,14 @@ def save_step(step: Step) -> None:
     front = yaml.safe_dump(meta, sort_keys=False, default_flow_style=False).rstrip("\n")
     step.path.parent.mkdir(parents=True, exist_ok=True)
     step.path.write_text(f"---\n{front}\n---\n{step.body}")
-    _bump_high_water(_doc_of(step.path), step.id)
 
 
-def _doc_of(path: Path) -> Path:
-    """state_file for the document that owns this step file."""
-    return state_file_for(Path(path).parent.parent.parent)
+def made_by() -> str:
+    """The `by:` of a new step: the user, plus `(for <$DOCKITCHEN_REQUESTED_BY>)` when someone asked for it."""
+    from dockitchen.gitsync import ENV_REQUESTED_BY
+    from dockitchen.identity import user
+    who, asked = user(), (os.environ.get(ENV_REQUESTED_BY) or "").strip()
+    return f"{who} (for {asked})" if asked else who
 
 
 def new_step_path(doc: str, id: str, slug: str) -> Path:
@@ -99,12 +104,7 @@ def list_steps(doc: str) -> list[Step]:
     d = doc_paths(doc).steps_dir
     if not d.exists():
         return []
-    return sorted((load_step(p) for p in d.glob("s*.md")), key=lambda s: s.id)
-
-
-def _num(step_id: str) -> int:
-    m = _ID_RE.match(step_id)
-    return int(m.group(1)) if m else 0
+    return sorted((load_step(p) for p in d.glob("s*.md")), key=lambda s: ids.order_key(s.id))
 
 
 def _read_state(state_file: Path) -> dict:
@@ -117,23 +117,16 @@ def _write_state(state_file: Path, state: dict) -> None:
     write_state(state_file, yaml.safe_dump(state, sort_keys=False))
 
 
-def _bump_high_water(state_file: Path, step_id: str) -> None:
-    state = _read_state(state_file)
-    if _num(step_id) > _num(str(state.get("last_step_id", ""))):
-        state["last_step_id"] = step_id
-        _write_state(state_file, state)
-
-
 def next_step_id(doc: str) -> str:
-    state = _read_state(doc_paths(doc).state_file)
-    top = max([_num(str(state.get("last_step_id", "")))] + [_num(s.id) for s in list_steps(doc)])
-    return f"s{top + 1:03d}"
+    """A new step's id: `s<yymmddHHMMSS>-<user>` (engine/ids.py). `last_step_id` in an old state file is no longer
+    read or written: a time id never repeats a deleted step's id."""
+    return ids.new_step_id(doc)
 
 
 def delete_step(doc: str, step_id: str) -> None:
     for p in doc_paths(doc).steps_dir.glob(f"{step_id}-*.md"):
-        _bump_high_water(doc_paths(doc).state_file, step_id)
-        p.unlink()
+        if load_step(p).id == step_id:
+            p.unlink()
 
 
 def validate(step: Step) -> list[str]:

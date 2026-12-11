@@ -1,3 +1,5 @@
+import re
+
 from dockitchen.engine.document import Document
 from dockitchen.engine.graph import Graph
 from dockitchen.engine.steps import Step, new_step_path, save_step, list_steps
@@ -20,19 +22,19 @@ def _commit(doc, id, inputs, text="# T\n"):
 
 def test_runs_increment_and_latest_moves_only_on_commit(tmp_doc):
     r1 = new_run(tmp_doc, "s001")
-    assert r1.name == "001"
+    assert re.fullmatch(r"1-[a-z0-9]{1,16}-\d{12}", r1.name)          # Step 2.1: <n>-<user>-<yymmddHHMMSS>
     assert latest_run(tmp_doc, "s001") is None
     commit_run(tmp_doc, "s001", r1, {"step": "a"})
     assert latest_run(tmp_doc, "s001") == r1
     r2 = new_run(tmp_doc, "s001")
-    assert r2.name == "002" and latest_run(tmp_doc, "s001") == r1
+    assert r2.name.startswith("2-") and latest_run(tmp_doc, "s001") == r1
 
 
 def test_failed_run_keeps_previous_latest(tmp_doc):
     r1 = _commit(tmp_doc, "s001", {"step": "a"})
     new_run(tmp_doc, "s001")  # crashes before commit
     assert latest_run(tmp_doc, "s001") == r1
-    assert (r1.parent.parent / "latest").read_text().strip() == "001"
+    assert (r1.parent.parent / "latest").read_text().strip() == r1.name
 
 
 def test_latest_document(tmp_doc):

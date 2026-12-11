@@ -28,8 +28,8 @@ def _git_name() -> str:
 
 
 def user() -> str:
-    for value in (os.environ.get("DOCKITCHEN_USER"), _git_name(), os.environ.get("USER")):
-        v = normalize(value)
+    for source in (lambda: os.environ.get("DOCKITCHEN_USER"), _git_name, lambda: os.environ.get("USER")):
+        v = normalize(source())        # lazily: git runs only when $DOCKITCHEN_USER is not set
         if v:
             return v
     return "user"

@@ -696,7 +696,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     // A step's instruction box sits left of its frame and a review's "you decide" box right of it, so fold by x range:
     // everything between the Inputs frame and the first box of the kept step (its frame or its instruction box).
     const k = keepFrom(), f0 = D.frames[0], hx0 = f0.x + f0.w;
-    const sn = (D.frames[k].title.match(/^Step (\d+)/) || [])[1], pre = sn ? 's' + String(sn).padStart(3, '0') + '-' : null;
+    const ks = frameStep(D.frames[k]), pre = ks ? ks + '-' : null;
     const hx1 = Math.min(D.frames[k].x, ...D.nodes.filter((n) => pre && n.id.startsWith(pre)).map((n) => n.x));
     const stubX = D.frames[1].x + 40, shift = hx1 - (stubX + STUB_W + COL_GAP);
     const fk = D.frames[k], stubH = 240, stubY = fk.y + fk.h / 2 - stubH / 2;
@@ -769,7 +769,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     });
     return { cards, frames, rep, keep, W, box: { L, x: lx0 - 34, y: top - 108, w: W + 68, h: blockH + 142, rounds: frames } };
   }
-  const frameStep = (f) => { const m = String(f.title || '').match(/^Step (\d+)\b/); return m ? 's' + m[1].padStart(3, '0') : null; };
+  // a step frame's title starts "Step <label>"; D.labels (engine/ids.py labels) maps each step id to its label
+  const frameStep = (f) => { const m = String(f.title || '').match(/^Step (\S+?)(?:\s|$)/);
+    return m ? Object.keys(D.labels || {}).find((k) => D.labels[k] === m[1]) || null : null; };
   function foldLoops(v) {
     v.loops = [];
     if (!D.loops || !D.loops.length) return v;
@@ -832,7 +834,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       el('em', null, 'Open the rounds ▸'));
     const go = () => { if (!moved) setLoopOpen(L.id, true); };
     c.addEventListener('click', go); c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
-    if (L.best && plan(L.best) && !PR.lock) stepDots({ id: L.best + '-loop', kind: 'loop', L, title: `Loop ${L.id}, ends on ${L.best}`, step_label: 'Step ' + Number(L.best.slice(1)) }, c);
+    if (L.best && plan(L.best) && !PR.lock) stepDots({ id: L.best + '-loop', kind: 'loop', L, title: `Loop ${L.id}, ends on ${L.best}`, step_label: stepLabel(L.best) }, c);
     return c;
   }
 
@@ -931,7 +933,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       const kind = el('div', 'kindrow'); kind.append(el('span', 'kind', KIND[n.kind] || n.kind));
       const pill = n.pending ? ['pend', 'not run yet'] : n.stale ? ['old', 'earlier brief']
         : n.kind === 'doc' ? (n.latest ? ['latest', 'Latest draft'] : ['old', 'earlier version'])
-        : n.run ? ['now', n.runs > 1 ? 'attempt ' + Number(n.run) + ' of ' + n.runs : 'ran'] : null;
+        : n.run ? ['now', n.runs > 1 ? 'attempt ' + parseInt(String(n.run), 10) + ' of ' + n.runs : 'ran'] : null;
       if (pill) kind.append(el('span', 'pill ' + pill[0], pill[1]));
       if (n.score) kind.append(el('span', 'pill score', n.score));           // an opened loop's rounds
       if (n.best) kind.append(el('span', 'pill best', 'best round · kept'));
@@ -978,12 +980,18 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // ---- Delete from here (Chris, 2026-12-04; writer/docs/flow-canvas.md "Delete from here") ----
   // D.prune[step] = {steps: [what goes, step first], becomes: the step that becomes current, blocked: reason or ""}.
   // A press writes prunereq/<id> and wakes the server; the steps lock on the page until the record is done or failed.
-  const stepOf = (id) => (String(id).match(/^(s\d{3})-/) || [])[1] || null;
+  // step ids: sNNN (before 0.0.6) or s<yymmddHHMMSS>-<user>; the twin of engine/ids.py STEP_RE (a test compares them)
+  const STEP_RE = /^(s(?:\d{12}-[a-z0-9]{1,16}|\d{3,}))-/;
+  const stepOf = (id) => (String(id).match(STEP_RE) || [])[1] || null;
+  const stepKey = (id) => stepOf(id) || String(id).split('-')[0];      // a record's `step` (other boxes: their first word)
+  const stepLabel = (sid) => (D && D.labels && D.labels[sid]) ? 'Step ' + D.labels[sid] : sid;
+  const stepRank = (sid) => sid === 'seed' ? 0 : Number((D && D.labels && D.labels[sid]) || 0);   // creation order
+  const briefId = () => ((D.nodes || []).find((x) => /-brief$/.test(x.id)) || {}).id;
   const PR = { preview: null, cut: null, lock: null };   // lock: {rid, step, steps:Set, becomes}
   const plan = (sid) => (D && D.prune && D.prune[sid]) || null;
   const lockedId = (id) => !!(PR.lock && PR.lock.steps.has(stepOf(id)));
   const lockedNode = (n) => !!n && lockedId(n.id);
-  const stepTitle = (sid) => { const k = Number(sid.slice(1)), f = (D.frames || []).find((x) => new RegExp('^Step ' + k + '\\b').test(x.title || ''));
+  const stepTitle = (sid) => { const f = (D.frames || []).find((x) => frameStep(x) === sid);
     return f ? f.title.replace(/^Step \d+\s*·\s*/, '').split(/\s+·\s+/)[0].trim() : ''; };
   // lane-aware previews (D.after: each step's parent, only with versions)
   const chainTo = (sid) => { const out = []; for (let s = sid, g = 0; s && s !== 'seed' && g < 500; s = (D.after || {})[s], g++) out.unshift(s); return out; };
@@ -1067,7 +1075,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     world.querySelectorAll('.scis.on').forEach((x) => x.classList.remove('on'));
     const pubc = !D.lanes && world.querySelector('.card.k-publish'); if (pubc) { pubc.classList.remove('repoint'); const pf = pubc.querySelector('.pubfrom:not(.lanepf)'); if (pf) pf.remove(); }
     const tag = (c, cls, text) => { const t = el('span', 'ptag ' + cls, text); c.append(t); };
-    const mainOf = (sid) => { const cs = [...world.querySelectorAll('.card[data-id]')].filter((c) => (sid === 'seed' ? c.dataset.id === 's001-brief' : stepsOfCard(c).includes(sid)));
+    const mainOf = (sid) => { const cs = [...world.querySelectorAll('.card[data-id]')].filter((c) => (sid === 'seed' ? c.dataset.id === briefId() : stepsOfCard(c).includes(sid)));
       return cs.find((c) => c.classList.contains('k-doc')) || cs[cs.length - 1] || null; };
     if (PR.lock) {
       for (const c of world.querySelectorAll('.card[data-id]')) if (stepsOfCard(c).some((x) => PR.lock.steps.has(x))) { c.classList.add('locked'); tag(c, 'lock', 'Being deleted'); }
@@ -1099,7 +1107,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function showRange(pl) {   // unfold the history if any of these steps are folded, then fit the range and the step that stays
     const want = new Set(pl.steps.concat(pl.becomes === 'seed' ? [] : [pl.becomes]));
     if (collapsed && D.nodes.some((n) => want.has(stepOf(n.id)) && !V.nodes.some((v) => v.id === n.id))) setCollapsed(false, true);
-    const ns = V.nodes.filter((n) => want.has(stepOf(n.id)) || (n.kind === 'loop' && n.L.steps.some((x) => want.has(x))) || (pl.becomes === 'seed' && n.id === 's001-brief'));
+    const ns = V.nodes.filter((n) => want.has(stepOf(n.id)) || (n.kind === 'loop' && n.L.steps.some((x) => want.has(x))) || (pl.becomes === 'seed' && n.id === briefId()));
     if (!ns.length) return;
     const x0 = Math.min(...ns.map((n) => n.x)) - 60, x1 = Math.max(...ns.map((n) => n.x + n.w)) + 60, y0 = Math.min(...ns.map((n) => n.y)) - 80, y1 = Math.max(...ns.map((n) => n.y + n.h)) + 60;
     const r = vp.getBoundingClientRect(), sc = Math.min(2.5, Math.max(MINS, Math.min(r.width / (x1 - x0), r.height / (y1 - y0)) * 0.92));
@@ -1118,7 +1126,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const strip = el('div', 'pstrip'); strip.setAttribute('aria-label', 'The flow after the delete');
     if (D.lanes && D.after) laneStrip(strip, pl);
     else {
-    const all = Object.keys(D.prune || {}).sort(), bi = all.indexOf(pl.becomes), kept = bi > 0 ? all.slice(Math.max(0, bi - 3), bi) : [];
+    const all = Object.keys(D.prune || {}).sort((a, b) => stepRank(a) - stepRank(b)), bi = all.indexOf(pl.becomes), kept = bi > 0 ? all.slice(Math.max(0, bi - 3), bi) : [];
     if (pl.becomes === 'seed') strip.append(el('span', 'stay', 'brief · current'));
     else { strip.append(el('span', null, 'brief')); if (bi > 3) strip.append(el('span', 'more', '…')); kept.forEach((x) => strip.append(el('span', null, x))); strip.append(el('span', 'stay', pl.becomes + ' · current')); }
     strip.append(el('span', 'cut', '✂'));
@@ -1237,7 +1245,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // Each confirm writes one record (loopreq/, branchreq/, pickreq/) and wakes the server like every other request; the
   // server's Writer session runs `writer.py loop|branch|checkout` with --yes (writer/docs/flow-canvas.md).
   // Costs use engine/loops.py loop_ceiling and engine/branches.py plan_branch's formula (tests/browser checks they agree).
-  const PHARMA = 'commercial-pharma-reviewer', JUDGE_CALLS = 2, MAX_ROUNDS = 5;
+  const JUDGE_CALLS = 2, MAX_ROUNDS = 5;
   const choices = () => ((D && D.template) || {}).choices || {};
   const isEngine = (r) => r === 'sapling' || /\bengine:/i.test((choices().reviewer_info || {})[r] || '');
   const models = (panel) => panel.filter((r) => !isEngine(r)).length;
@@ -1245,11 +1253,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const saplingCalls = (kind, rounds, hasSapling) => kind === 'ai_score' ? rounds + 1 : hasSapling ? rounds + (kind === 'no_high_points' ? 1 : 0) : 0;
   const versionCost = (then, m, kind, rounds) => then === 'review' ? 1 + m + 2 : then === 'loop' ? 1 + loopCeiling(m, rounds, kind) : 1;
   const judgeCost = (n, pick) => pick === 'judge' ? (n - 1) * JUDGE_CALLS : 0;
-  const pharmaDest = (name) => { if (!name) return false; const d = (choices().destinations || []).find((x) => x.name === name), st = (d && d.settings) || {};
-    return st.site === 'pharma' || st.audience === 'pharma' || String(name).startsWith('pharma-'); };
-  const withPharma = (panel, dest) => pharmaDest(dest) && !panel.includes(PHARMA) ? panel.concat(PHARMA) : panel;
-  const panelFor = (sid) => { const l = laneOfStep(sid); return withPharma((D.reviewers || []).slice(), l && l.destination); };
-  window.WriterCost = { loopCeiling, saplingCalls, versionCost, judgeCost, isEngine, pharmaDest };
+  // a destination's workspace audiences add their reviewers to a version's panel (audiences.py; the data carries them)
+  const destReviewers = (name) => { if (!name) return []; const d = (choices().destinations || []).find((x) => x.name === name);
+    return (d && d.audience_reviewers) || []; };
+  const withAudience = (panel, dest) => panel.concat(destReviewers(dest).filter((r, i, a) => !panel.includes(r) && a.indexOf(r) === i));
+  const panelFor = (sid) => { const l = laneOfStep(sid); return withAudience((D.reviewers || []).slice(), l && l.destination); };
+  window.WriterCost = { loopCeiling, saplingCalls, versionCost, judgeCost, isEngine, destReviewers, withAudience };
   const KINDS = { ai: 'ai_score', score: 'score', nohigh: 'no_high_points' };
   const clampRounds = (inp, dflt) => { const v = Math.round(Number(inp.value)); if (v > MAX_ROUNDS) inp.value = MAX_ROUNDS; return Math.max(1, Math.min(MAX_ROUNDS, v || dflt)); };
 
@@ -1349,7 +1358,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // A version name is a short handle (its slug is <doc>-<name>); the label can be long (Chris, 2026-12-10). From a label:
   // its first words after leading stop words, at most 20 characters cut at a word, then -2, -3 past a taken name or a
   // name that reads as a step id. engine/branches.py refuses names over MAX_NAME.
-  const MAX_NAME = 24, NAME_WORDS = 20, STEP_LIKE = /^(s\d{3,}|seed)$/, STOP = new Set(['the', 'a', 'an', 'our', 'my', 'your', 'this', 'that', 'of', 'and', 'to', 'for', 'on', 'in']);
+  const MAX_NAME = 24, NAME_WORDS = 20, STEP_LIKE = /^(s(?:\d{12}-[a-z0-9]{1,16}|\d{3,})|seed)$/, STOP = new Set(['the', 'a', 'an', 'our', 'my', 'your', 'this', 'that', 'of', 'and', 'to', 'for', 'on', 'in']);
   function shortName(label, taken) {
     const ws = slug(label).split('-').filter(Boolean);
     while (ws.length > 1 && STOP.has(ws[0])) ws.shift();
@@ -1411,7 +1420,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       for (const b of boxes) if (b._typed()) used.add(slug(b._nm.value));
       for (const b of boxes) if (!b._typed()) { const n = shortName(b.querySelector('input[aria-label="Version label"]').value, used); b._nm.value = b._nm.dataset.auto = n; if (n) used.add(n); }
       const R = clampRounds(lr, 2), kind = KINDS[lt.value], vers = boxes.map((b) => b._v());
-      const per = vers.map((v) => then === 'none' ? 0 : versionCost(then, models(withPharma((D.reviewers || []).slice(), v.destination)), kind, R) - 1);
+      const per = vers.map((v) => then === 'none' ? 0 : versionCost(then, models(withAudience((D.reviewers || []).slice(), v.destination)), kind, R) - 1);
       const judge = judgeCost(N, pick), total = per.reduce((a, b) => a + 1 + b, 0) + judge;
       const jc = judgeCost(N, 'judge');      // the same count the cost line adds
       const judges = (k) => `${plural(k / JUDGE_CALLS, 'judge')} (${k} model calls)`;      // N-1 judges, 2 model calls each
@@ -1419,7 +1428,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       cost.replaceChildren(`Up to ${total} model calls`);
       const what = then === 'loop' ? 'loop' : 'review round', same = per.every((x) => x === per[0]);
       const how = same ? `${N} versions × (1 rewrite${per[0] ? ` + ${per[0]} for the ${what}` : ''})`
-        : vers.map((v, i) => `${v.label || 'Version ' + (i + 1)} ${1 + per[i]}`).join(' + ') + ` (1 rewrite + the ${what}; a pharma destination adds the pharma reviewer)`;
+        : vers.map((v, i) => `${v.label || 'Version ' + (i + 1)} ${1 + per[i]}`).join(' + ') + ` (1 rewrite + the ${what}; a destination for an audience adds its reviewers)`;
       cost.append(el('small', null, `${how}${judge ? ` + ${judges(judge)}` : ''}. Versions run one after another. Nothing runs past it.`));
       const names = vers.map((v) => v.name);
       const bad = vers.some((v) => !v.label) ? 'Give every version a label.'
@@ -1690,7 +1699,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const before = Object.assign({}, (METAPICKS[mkey(n)] || {}).flips || {}), flips = Object.assign({}, before);
     if (on === p.picked) delete flips[p.key]; else flips[p.key] = on;
     METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips });   // show it now; the snapshot confirms it
-    DB.collection('metapicks').doc(mkey(n)).set({ doc: D.doc, node: n.id, run: n.run || '', step: n.id.split('-')[0], apply_step: n.apply_step || '', flips, by: ME || '', at: new Date().toISOString() })
+    DB.collection('metapicks').doc(mkey(n)).set({ doc: D.doc, node: n.id, run: n.run || '', step: stepKey(n.id), apply_step: n.apply_step || '', flips, by: ME || '', at: new Date().toISOString() })
       .catch((e) => { METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips: before }); banner('err', 'Not saved' + (e && e.code ? ' (' + e.code + ')' : '') + '. You may need edit access.'); if (cur) show(cur.n, cur.i, true); refreshButton(); });
     if (cur) show(cur.n, cur.i, true); refreshButton(); badges();
   }
@@ -1769,7 +1778,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         if (PUB.sending) return;
         PUB.sending = true; yes.disabled = go.disabled = true; yes.textContent = 'Sending…';
         let ref = null;
-        const req = { doc: D.doc, target: choice, label, note: ta.value.trim(), step: ln ? ln.step : latest ? latest.id.split('-')[0] : '', status: 'requested', by: ME || '', at: new Date().toISOString() };
+        const req = { doc: D.doc, target: choice, label, note: ta.value.trim(), step: ln ? ln.step : latest ? stepOf(latest.id) : '', status: 'requested', by: ME || '', at: new Date().toISOString() };
         if (ln) req.head = ln.name;
         try {
           if (inflight()) throw new Error(waitText());
@@ -1971,7 +1980,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       EDITS = EDITS.filter((e) => e !== had); DB.collection('edits').doc(id).delete().catch(() => banner('err', 'Could not undo the saved edit. Try again.'));
     } else {
       if (had && had.text === text && had.status !== 'done') return;
-      const rec = { doc: D.doc, node: key(n), step: n.id.split('-')[0], run: n.run || '', pid: b._ed.pid,
+      const rec = { doc: D.doc, node: key(n), step: stepKey(n.id), run: n.run || '', pid: b._ed.pid,
         scope: b._ed.pid === 't' ? 'title' : b._ed.head ? 'heading' : 'paragraph', base: b._ed.base, text, by: ME || '', at: new Date().toISOString(), status: 'open' };
       EDITS = EDITS.filter((e) => e._id !== id).concat([Object.assign({ _id: id }, rec)]);
       DB.collection('edits').doc(id).set(rec).catch((err) => banner('err', 'Edit not saved' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access.'));
@@ -2080,7 +2089,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const btn = el('button', 'cbtn', 'Comment'); btn.type = 'button'; btn.setAttribute('aria-label', 'Comment on ' + pidLabel(b.dataset.pid));
     btn.onclick = (e) => { e.stopPropagation(); form(b, n, tabLabel, list); };
     const tabObj = (n.tabs || []).find((x) => x.label === tabLabel) || {};
-    const meta = edit === 'pick' && n.reviewer_key ? D.nodes.find((x) => x.points && x.id === n.id.split('-')[0] + '-pick') : null;
+    const meta = edit === 'pick' && n.reviewer_key ? D.nodes.find((x) => x.points && x.id === stepOf(n.id) + '-pick') : null;
     const mp = meta && /^point /.test(b.dataset.pid) ? meta.points.find((p) => p.key === n.reviewer_key + ':' + b.dataset.pid.replace('point ', '')) : null;
     if (mp) {
       const on = isOn(meta, mp), lab = el('label', 'swtoggle sm'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on;
@@ -2103,7 +2112,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       ap.setAttribute('aria-pressed', String(!!picked)); ap.setAttribute('aria-label', (picked ? 'Remove ' : 'Apply ') + b.dataset.pid);
       ap.onclick = (e) => { e.stopPropagation();
         if (picked) DB.collection('comments').doc(picked._id).delete().catch(() => banner('err', 'Not saved. You may need edit access.'));
-        else DB.collection('comments').add({ type: 'pick', doc: D.doc, node: key(n), step: n.id.split('-')[0], run: n.run || '', tab: tabLabel, pid: b.dataset.pid,
+        else DB.collection('comments').add({ type: 'pick', doc: D.doc, node: key(n), step: stepKey(n.id), run: n.run || '', tab: tabLabel, pid: b.dataset.pid,
           quote: b.firstChild ? b.textContent.replace(/(Apply|Applied ✓|Comment)+$/, '').trim().slice(0, 600) : '', text: 'Apply this point.', by: ME || '', at: new Date().toISOString(), status: 'open' }).catch(() => banner('err', 'Not saved. You may need edit access.')); };
       tools.append(ap);
       if (picked) b.classList.add('picked');
@@ -2115,7 +2124,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   let REVREQ = [];
   const NICE = { 'skeptical-data-engineer': 'skeptical data engineer', 'data-leader-buyer': 'data leader buyer', 'writing-editor': 'writing editor', 'commercial-pharma-reviewer': 'commercial pharma reviewer' };
   function reviewBar(n) {
-    const revs = D.reviewers || [], calls = revs.length + 2, step = n.id.split('-')[0];
+    const revs = D.reviewers || [], calls = revs.length + 2, step = stepOf(n.id);
     const box = el('section', 'revbar'); box.setAttribute('aria-label', 'Review this draft');
     const txt = el('div', 'revtxt');
     txt.append(el('b', null, 'Review this draft'), el('span', null, (revs.length || 'All') + ' reviewers, then the meta-reviewer makes a new version · about ' + calls + ' model calls'));
@@ -2168,7 +2177,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text) return;
       save.disabled = true; save.textContent = 'Saving…';
-      DB.collection('comments').add({ doc: D.doc, node: key(n), step: n.id.split('-')[0], run: n.run || '', tab: tabLabel, pid: 'overall',
+      DB.collection('comments').add({ doc: D.doc, node: key(n), step: stepKey(n.id), run: n.run || '', tab: tabLabel, pid: 'overall',
         quote: '', text, by: ME || '', at: new Date().toISOString(), status: 'open' })
         .then(() => { ta.value = ''; ODRAFT[key(n)] = ''; save.disabled = false; save.textContent = 'Save comment'; })
         .catch((err) => { save.disabled = false; save.textContent = 'Save comment'; msg.textContent = 'Not saved: ' + (err && /permission|not_granted/.test(err.code || '') ? 'you need edit or comment access' : 'try again'); });
@@ -2199,7 +2208,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text) return;
       save.disabled = true; save.textContent = 'Saving…';
-      DB.collection('comments').add({ doc: D.doc, node: key(n), step: n.id.split('-')[0], run: n.run || '', tab: tabLabel, pid: b.dataset.pid,
+      DB.collection('comments').add({ doc: D.doc, node: key(n), step: stepKey(n.id), run: n.run || '', tab: tabLabel, pid: b.dataset.pid,
         quote: (quote || b.textContent.replace(/\+$/, '')).trim().slice(0, 200), text, by: ME || '', at: new Date().toISOString(), status: 'open' })
         .then(() => { f.remove(); safeShow(); })
         .catch((err) => { save.disabled = false; save.textContent = 'Save comment'; row.firstChild.textContent = 'Not saved: ' + (err && err.code === 'permission-denied' || (err && /permission|not_granted/.test(err.code || '')) ? 'you need edit or comment access' : 'try again'); });
@@ -2371,7 +2380,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       if (ch.length) { const li = el('li'); li.append(el('b', null, (n.step_label || '') + ' meta-reviewer picks'), document.createTextNode(': ' + ch.filter((p) => f[p.key]).length + ' added, ' + ch.filter((p) => !f[p.key]).length + ' removed. ' + (n.apply_step ? 'Its apply step reruns with your list, then the steps after it.' : ''))); ul.append(li); }
     }
     // rough cost: one call per changed draft or review round, plus every model call in the steps after the earliest change
-    const sn = (id) => Number((String(id).match(/^s0*(\d+)/) || [])[1] || 0);
+    const sn = (id) => stepRank(stepOf(id + '-') || stepOf(id));      // creation order (D.labels), old and new ids
     const starts = [...Object.keys(byBox).map(sn)];
     for (const n of D.nodes) if (n.points && !lockedNode(n) && Object.keys((METAPICKS[mkey(n)] || {}).flips || {}).length) starts.push(sn(n.apply_step || n.id));
     const from = Math.min(...starts.filter(Boolean)), later = D.nodes.filter((x) => x.kind === 'model' && !x.pending && sn(x.id) > from).length;
@@ -2444,7 +2453,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       db.collection('reviewreq').onSnapshot((snap) => {
         REVREQ = snap.docs.map((d) => Object.assign({ id: d.id }, d.data() || {})); trackFlights();
         const b = document.querySelector('.revbar .btn.pri');
-        if (b && cur) { const st = cur.n.id.split('-')[0], p = REVREQ.find((r) => r.doc === D.doc && r.step === st && (r.status === 'requested' || r.status === 'running')); if (p) { b.disabled = true; b.textContent = 'Review requested'; } }
+        if (b && cur) { const st = stepOf(cur.n.id), p = REVREQ.find((r) => r.doc === D.doc && r.step === st && (r.status === 'requested' || r.status === 'running')); if (p) { b.disabled = true; b.textContent = 'Review requested'; } }
       }, () => {});
       db.collection('prunereq').onSnapshot((snap) => {
         PRUNES = snap.docs.map((d) => Object.assign({ id: d.id }, d.data() || {}));

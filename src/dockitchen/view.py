@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from dockitchen.engine.ids import sort_ids
+
 UNICODE = {"fork": "├─ ", "last": "└─ ", "pipe": "│  ", "only": "└ ", "join": " → ", "current": "●",
            "picked": "✓", "stopped": "✗", "never": "○", "times": "×", "arrow": " → "}
 ASCII = {"fork": "|- ", "last": "`- ", "pipe": "|  ", "only": "` ", "join": " -> ", "current": "*",
@@ -159,7 +161,7 @@ def _fold(doc: str, g, recs: dict) -> dict:
     for lid, rec in recs.items():
         if rec.get("kind") == "loop":
             continue
-        for sid in sorted(_record_steps(rec) - {str(rec.get("start"))}):
+        for sid in sort_ids(_record_steps(rec) - {str(rec.get("start"))}):
             if sid in g.steps and sid not in out:
                 out[sid] = f"loop:{lid}"
     return out

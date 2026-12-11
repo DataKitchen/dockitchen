@@ -21,8 +21,10 @@ SRC = PKG.parent
 # `instructions:`) and its install line takes the version from dockitchen.__version__ at build time, so the pin no
 # longer changes with each release (page text only). In 0.0.6 (Step 2.1, Task 2) flow_canvas.html's <title> became
 # the neutral placeholder flow_canvas.TITLE_TAG (page text only).
+# In Task 7 the page's step-id parsing moved to the engine/ids.py twin (STEP_RE, D.labels) and the cost estimates
+# read each destination's audience_reviewers from the data instead of a pharma rule.
 ASSET_SHA256 = {
-    "flow_canvas.html": "2ea57eef2af44ed214c0d6c303d08e65d6ee5f07445c6294ed45c39ff6c1c403",
+    "flow_canvas.html": "09858c83fc034f76d875b00f7ccbd7db8a8a7ee0b599d4d801f4ab9d091c18a7",
     "instructions.html": "1eb972cad6a88a0beb193ac2bf5362800e69cecae3bf182c2c18c1aebbbab10f",
     "library.html": "f236da875cdb7d3a1a4e606b27548bdff3c6b78e37792efc75da7e036298b573",
     "template_viewer.html": "d6db86518b55dc1d41184ae8a03d7b605f4c4ee7b705679d108e2ca8542e6f12",

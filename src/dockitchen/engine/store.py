@@ -1,4 +1,4 @@
-"""Run store: every run of a step is kept in build/<step>/runs/NNN/; `latest` names the one that counts."""
+"""Run store: every run of a step is kept in build/<step>/runs/<run>/ (`001` before 0.0.6, `<n>-<user>-<stamp>` after); `latest` names the one that counts."""
 from __future__ import annotations
 
 import hashlib
@@ -8,6 +8,7 @@ from typing import Optional
 
 import yaml
 
+from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.document import Document
 from dockitchen.engine.graph import Graph, SEED
@@ -29,8 +30,7 @@ def _step_dir(doc: str, step_id: str) -> Path:
 def new_run(doc: str, step_id: str) -> Path:
     runs = _step_dir(doc, step_id) / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    nums = [int(p.name) for p in runs.iterdir() if p.name.isdigit()]
-    run = runs / f"{max(nums, default=0) + 1:03d}"
+    run = runs / ids.new_run_id(doc, step_id)      # <n>-<user>-<yymmddHHMMSS> (engine/ids.py)
     run.mkdir()
     return run
 

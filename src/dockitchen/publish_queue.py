@@ -30,6 +30,8 @@ from pathlib import Path
 
 import yaml
 
+from dockitchen.engine.ids import STEP_RE
+
 WRITER = [sys.executable, "-m", "dockitchen"]
 
 
@@ -251,7 +253,7 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     after = ["--after", pinned] if pinned else []
     add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
                          cwd=_root(), capture_output=True, text=True)
-    step = re.search(r"/(s\d{3})-publish", add.stdout or "")
+    step = re.search(rf"/({STEP_RE})-publish", add.stdout or "")       # sNNN or s<stamp>-<user> (engine/ids.py)
     if add.returncode != 0 or not step:
         err = (add.stderr or add.stdout).strip()[-400:]
         out = {**result, "status": "failed", "error": "could not add the publish step: " + err}

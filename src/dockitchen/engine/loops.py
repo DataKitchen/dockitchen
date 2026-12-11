@@ -29,6 +29,7 @@ from dockitchen.engine import rounds, sapling
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.improve import _next_loop_id, words_changed
 from dockitchen.engine.runner import RunResult, condition_met, read_scores
+from dockitchen.engine.ids import sort_ids
 from dockitchen.engine.steps import Step, get_current, new_step_path, next_step_id, save_step, set_current, validate
 from dockitchen.engine.store import latest_document
 
@@ -527,7 +528,7 @@ def mark_cut(doc: str, step: str, deleted: Optional[list] = None) -> None:
         if rec.get("kind") != "loop":
             continue
         mine = _loop_steps(rec)
-        lost = sorted(mine & gone) if gone is not None else sorted(mine - alive)
+        lost = sort_ids(mine & gone) if gone is not None else sort_ids(mine - alive)
         if not lost:
             continue
         rec["cut_at"] = step
