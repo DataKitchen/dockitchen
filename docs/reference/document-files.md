@@ -10,7 +10,9 @@ A document is a folder in the workspace's `docs` folder. From DocKitchen 0.0.6 i
 | `recipe/lock.yaml` | a record of what the document was made with (below) | `new`, `again`, `template upgrade`, `migrate` |
 | `recipe/locks.yaml` | the facts a revision must keep (below) | `locks seed`, or by hand |
 | `build/<step>/runs/<run>/` | every run of every step: the document, the call, the input hashes | `run`, `replay` |
-| `state.yaml` | the document's settings and pointers: `current`, `default_model`, `judge_model`, `heads` (an older file may still hold `last_step_id`; it is no longer read or written) | many commands |
+| `state.yaml` | the document's settings: `default_model`, `judge_model`, `auto_review`, `auto_meta` | `new`, or by hand |
+| `heads.yaml` | the shared version `main` and the named versions (`heads`); below | every command that adds or runs a step, `checkout <version>`, `branch`, `prune`, `drop` |
+| `.state/<user>.yaml` | one person's own pointer: the step they checked out (`current`) and the hash of their `current.md`; never shared | `checkout`, and every command that writes `current.md` |
 
 ## Ids
 
@@ -45,6 +47,45 @@ otherwise, so a document that has not been migrated still works. The first chang
 to `state.yaml` and removes `writer.yaml`. `dockitchen migrate` renames it for every document at once, in one commit
 (see [commands](commands.md#dockitchen-migrate)). A folder holding both files is refused by `migrate` until you keep
 one.
+
+## `heads.yaml` and `.state/<user>.yaml`: main and your current version
+
+```yaml
+# heads.yaml (shared)
+main: s261211142233-gil
+heads:
+  short: {step: s261211150102-chris, label: Short, slug: my-post-short, trail: [s261211150102-chris]}
+```
+
+```yaml
+# .state/chris.yaml (Chris's own)
+current: s014
+current_md_sha: 3f1c0a9b2e7d
+```
+
+- **`main`** is the shared version: what the canvas, the Library card, the word count and publishing show, on every
+  machine, whoever built them.
+- **Your current version** is the step your `current.md`, `status` and the next `add` start from. It is `current` in
+  your own `.state/<user>.yaml` (`<user>` as in step ids, below), else `main`. You are **on main** while you have no
+  `current`, or it is `main`'s step.
+- **What moves what.**
+  - A command that moves you (`add`, a loop or branch ending, a template step) moves `main` too while you are on main,
+    and only you otherwise. Two runs on main move `main` twice.
+  - `checkout <doc> <step>` moves only you. Checking out `main`'s step puts you back on main, so you follow it when
+    someone else moves it.
+  - `checkout <doc> <version>` is a pick (the canvas's "Pick this version" sends it; a branch's judge does the same):
+    `main` moves to that version for everyone, and you are on main.
+  - `prune` and `drop` move `main` up to the cut step's parent when they delete it. A `current` naming a step that is
+    gone counts as none: that person is back on main.
+  - `improve` pins `main` before its loop, so its steps never move it.
+- `heads` are the named versions a branch makes (`step`, `label`, `destination`, `slug`, `trail`, and `picked` after a
+  pick); see `branch`.
+- `.state/` is each person's: it is never committed.
+- **Before migrating** a document keeps `current` and `heads` in its state file. DocKitchen reads them from there
+  while there is no `heads.yaml`; the first change writes `heads.yaml` and takes them out of the state file.
+  `dockitchen migrate` does it for every document (`split_heads_and_user_state`): `current` becomes `main` (the latest
+  step when there is none), `heads` move, `current_md_sha` goes to the migrating person's `.state/<user>.yaml`, and
+  `last_step_id` is dropped. Every other key stays in `state.yaml`.
 
 ## `recipe/lock.yaml`
 

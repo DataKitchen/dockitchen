@@ -27,7 +27,7 @@ from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps,
 from dockitchen.engine import replay as rp
 from dockitchen.engine import rounds
 from dockitchen.engine import ids as _ids
-from dockitchen.engine import lockfile, migrate, store
+from dockitchen.engine import heads, lockfile, migrate, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen.workspace import WorkspaceError
@@ -137,8 +137,8 @@ def _write_current(doc: str) -> Path:
     """Write the current step's document to current.md, unless Chris edited current.md by hand
     since Writer last wrote it (then warn and leave it alone)."""
     p = doc_paths(doc)
-    state = _state(doc)
-    last = state.get("current_md_sha")
+    mine = heads.user_state(doc)       # current.md is this person's: so is its hash (.state/<user>.yaml)
+    last = mine.get("current_md_sha") or _state(doc).get("current_md_sha")     # a state file not migrated yet
     if p.current_md.exists() and last and store.sha(p.current_md.read_text()) != last:
         print("warning: current.md was edited by hand; not overwritten "
               "(turn the change into an edit step)", file=sys.stderr)
@@ -148,9 +148,9 @@ def _write_current(doc: str) -> Path:
     text = (run / "document.md").read_text() if run is not None else ""
     p.current_md.write_text(text)
     _write_page(doc, text, shown)
-    state = _state(doc)
-    state["current_md_sha"] = store.sha(text)
-    write_state(p.state_file, yaml.safe_dump(state, sort_keys=False))
+    mine = heads.user_state(doc)
+    mine["current_md_sha"] = store.sha(text)
+    heads.save_user_state(doc, mine)
     return p.current_md
 
 
@@ -332,9 +332,9 @@ def cmd_new(args) -> int:
     if tmpl is not None:
         (p.recipe / "inputs.yaml").write_text(yaml.safe_dump(inputs, sort_keys=False, allow_unicode=True))
         tl.write_snapshot(args.doc, tmpl, legacy=False, adopted_after=SEED, mode="new")
-    write_state(p.state_file, yaml.safe_dump({"default_model": DEFAULT_MODEL, "judge_model": JUDGE_MODEL,
-                                              "current": SEED},
+    write_state(p.state_file, yaml.safe_dump({"default_model": DEFAULT_MODEL, "judge_model": JUDGE_MODEL},
                                              sort_keys=False))
+    heads.write(args.doc, {"main": SEED})
     lockfile.write(args.doc)
     _refresh(args.doc)
     print(f"created {p.root}")
@@ -1058,21 +1058,24 @@ def cmd_diff(args) -> int:
 
 
 def cmd_checkout(args) -> int:
-    from dockitchen.engine.branches import heads, pick_head
+    """`checkout <doc> <step>` moves only this person (their current.md); `checkout <doc> <version>` is a pick: it
+    moves the shared `main` and puts this person on it (engine/heads.py)."""
+    from dockitchen.engine.branches import heads as versions, pick_head
     picked = None
-    if args.step in heads(args.doc):      # a version name: this is a pick (the others of its branch: not picked)
+    if args.step in versions(args.doc):      # a version name: this is a pick (the others of its branch: not picked)
         picked = args.step
         args.step = pick_head(args.doc, picked)
-    elif args.step != SEED:
-        _step(args.doc, args.step)
-    set_current(args.doc, args.step)
+    else:
+        if args.step != SEED:
+            _step(args.doc, args.step)
+        heads.set_user_current(args.doc, args.step)
     _refresh(args.doc)
     if args.step != SEED and store.latest_run(args.doc, args.step) is None:
         print(f"warning: {args.step} has not run; current.md shows "
               f"{_shown_step(args.doc, args.step)}, its nearest ancestor that has")
     print(f"current: {args.step}")
     if picked:
-        hs = heads(args.doc)
+        hs = versions(args.doc)
         n = sum(1 for h in hs.values() if h.get("picked") is False)
         print(f"picked: {hs[picked].get('label') or picked} "
               f"(the other version{' is' if n == 1 else 's are'} marked not picked)")
@@ -1264,6 +1267,8 @@ def cmd_prune(args) -> int:
         delete_step(doc, i)
     for b in builds:
         shutil.rmtree(b)
+    if heads.main(doc) in ids:       # the shared version was cut: it moves up, for everyone
+        heads.set_main(doc, becomes)
     if get_current(doc) in ids:
         set_current(doc, becomes)
     from dockitchen.engine import branches, loops
@@ -1384,11 +1389,8 @@ def cmd_improve(args) -> int:
         print("nothing run; rerun with --yes to run it")
         return OK
     backend = _LazyBackend().ensure()
-    sf = doc_paths(doc).state_file
-    state = _state(doc)
-    if not state.get("current"):  # the loop's new steps must not appear to move current
-        state["current"] = get_current(doc)
-        write_state(sf, yaml.safe_dump(state, sort_keys=False))
+    if not heads.read(doc)["main"]:  # pin main: without one it reads as the latest step, so the loop's steps would move it
+        heads.set_main(doc, heads.main(doc))
     try:
         res = run_improve(doc, args.step, backend, args.rounds, args.candidates, args.rubric,
                           reviewers, args.min_change, ceiling=args.ceiling)

@@ -163,6 +163,29 @@ def test_run_ids_mixed(doc):
         _parse_ref("s014@three")
 
 
+def test_sapling_reuses_the_oldest_prior_review(tmp_path):
+    """T7-m3: earlier Sapling reviews are tried oldest first, in step-id then run order (not by name), so
+    `reused_from` names the first run that made the answer: `s999` before `s1000`, old ids before new, run 9 before 10."""
+    import json
+
+    from dockitchen.engine import runner, sapling
+    from dockitchen.engine.document import Document
+    build = tmp_path / "build"
+    made = ["s999/9-chris-261211142233", "s1000/001", f"{GIL}/9-gil-261211142234", f"{GIL}/10-gil-261211142235"]
+    text = "Your partner's CSV arrived broken and nobody saw it until the report was wrong."
+    doc = Document.parse(f"# T\n\n{text}\n")
+    params = sapling.params_from("min_chars: 10")
+    h = sapling.request_hash(sapling.plain_text(doc)[0], params)
+    for rel in reversed(made):          # written newest first: the order must not come from the file system
+        f = build / rel.split("/")[0] / "runs" / rel.split("/")[1] / "reviews" / "sapling.json"
+        f.parent.mkdir(parents=True)
+        f.write_text(json.dumps({"request_hash": h, "response": {"score": 0.5, "sentence_scores": []}}))
+    prior = runner.prior_reviews(build, "sapling")
+    assert [f"{p.parents[3].name}/{p.parents[1].name}" for p in prior] == made
+    _, rec, _ = sapling.review(doc, "min_chars: 10", prior, key="")
+    assert rec["reused_from"] == "s999/9-chris-261211142233"
+
+
 def test_publish_process_new_ids(doc, tmp_path, monkeypatch):
     """`publish-queue process` adds the publish step (here with a new id) and finds it in `add`'s output."""
     from dockitchen import publish_queue as pq

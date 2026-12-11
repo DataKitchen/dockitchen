@@ -216,10 +216,14 @@ def _chain(steps: dict, last) -> list:
 
 
 def steps_in_order(doc: Path):
-    """Today's path: the steps from the first one down to current. A document with heads also draws its lanes
-    (lane_plan); one without heads uses only this path."""
+    """Today's path: the steps from the first one down to `main`, the shared version (engine/heads.py): a canvas is
+    the same on every machine, whoever built it and whatever they checked out. A document with heads also draws its
+    lanes (lane_plan); one without heads uses only this path. `cfg` is the state file with `current` set to `main` and
+    `heads` from heads.yaml."""
+    from dockitchen.engine import heads
     steps = _all_steps(doc)
-    cfg = yaml.safe_load(read(state_file_for(doc))) or {}
+    cfg = {**(yaml.safe_load(read(state_file_for(doc))) or {}),      # read only: nothing here is written back
+           "current": heads.main(doc), "heads": heads.heads(doc) or None}
     path, s = [], cfg.get("current")
     while s and s in steps:
         path.append(s)

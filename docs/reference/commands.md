@@ -68,7 +68,10 @@ upstream; otherwise it prints `not pushed: <n> other commits are waiting; push t
 [document files](document-files.md)). With no `<doc>`, it takes every document in the workspace. For each one it:
 
 1. renames `writer.yaml` to `state.yaml` (the same bytes); a document with neither gets an empty `state.yaml`;
-2. writes `recipe/lock.yaml` when it is missing.
+2. writes `recipe/lock.yaml` when it is missing;
+3. moves `current` (as `main`) and `heads` from the state file to `heads.yaml`, moves `current_md_sha` to your own
+   `.state/<user>.yaml` (never committed), and drops `last_step_id` (see
+   [main and your current version](document-files.md#headsyaml-and-stateuseryaml-main-and-your-current-version)).
 
 It prints `<doc>: <steps>` for each document it changes, then `<n> documents changed`, and makes one commit with your
 git identity: `Migrate to DocKitchen 0.0.6 document format` (`--message` replaces it, for example to add a trailer;

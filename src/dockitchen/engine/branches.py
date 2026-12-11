@@ -9,8 +9,9 @@ Each version is a `revise` step with `after: <start>` and the version's instruct
 A version's panel is its own, else the document's; a version whose destination is for a workspace audience gets
 that audience's reviewers (dockitchen.audiences). Every step a branch makes carries `extra: {branch: <start>, version: <name>}`.
 
-Heads live in state.yaml under `heads: {<name>: {step, label, destination, slug, trail[, picked]}}`. `picked` is
-there only after a pick (`pick_head`: true on the picked version, false on the others of its branch). `trail` is the head's
+Heads live in heads.yaml (engine/heads.py, beside the shared `main`) under `heads: {<name>: {step, label, destination,
+slug, trail[, picked]}}`. `picked` is there only after a pick (`pick_head`: true on the picked version, false on the
+others of its branch; the pick also moves `main` to it). `trail` is the head's
 chain of steps from the version step down to the head, so `repair_heads` can move a head to its nearest surviving
 ancestor after a prune. The heads invariant: a head is on the newest step of its version that has run, never a side
 step, never a deleted step. So `runner.run_step` calls `advance_heads` on a step's first good run (saving or
@@ -34,12 +35,13 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
+from dockitchen.engine import heads as headfile
 from dockitchen.engine import rounds
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.runner import RunResult, read_verdict
 from dockitchen.engine.ids import STEP_RE
-from dockitchen.engine.steps import (Step, _read_state, _write_state, get_current, list_steps, new_step_path, next_step_id,
-                          save_step, set_current, validate)
+from dockitchen.engine.steps import (Step, get_current, list_steps, new_step_path, next_step_id, save_step, set_current,
+                          validate)
 from dockitchen.engine.store import latest_document, latest_run
 
 MIN_VERSIONS, MAX_VERSIONS = 2, 4
@@ -76,7 +78,7 @@ class BranchPlan:
 # ---- heads ---------------------------------------------------------------------------------------------------
 
 def heads(doc: str) -> dict:
-    return dict(_read_state(doc_paths(doc).state_file).get("heads") or {})
+    return headfile.heads(doc)
 
 
 def head_step(doc: str, name: str) -> str:
@@ -102,13 +104,7 @@ def pin_head(doc: str, name: str, step: str) -> None:
 
 
 def _write_heads(doc: str, hs: dict) -> None:
-    sf = doc_paths(doc).state_file
-    state = _read_state(sf)          # every other key stays as it is
-    if hs:
-        state["heads"] = hs
-    else:
-        state.pop("heads", None)
-    _write_state(sf, state)
+    headfile.set_heads(doc, hs)       # `main` stays as it is
 
 
 def advance_heads(doc: str, step: Step) -> None:
@@ -254,7 +250,8 @@ def _branch_points(doc: str, hs: dict) -> dict:
 def pick_head(doc: str, name: str) -> str:
     """Record the pick (the canvas's "Pick this version", `checkout <doc> <head>`, a judge's pick): head `name` gets
     `picked: true` and the other versions of its branch `picked: false` ("not picked" on the canvas). Versions of
-    another branch are untouched. Nothing is deleted and `current` is not moved here. Returns the head's step."""
+    another branch are untouched. Nothing is deleted. The pick moves the shared `main` to the head's step and puts this
+    person back on main (engine/heads.py). Returns the head's step."""
     hs = heads(doc)
     if name not in hs:
         raise ValueError(f"no head {name!r} in {doc}")
@@ -263,6 +260,7 @@ def pick_head(doc: str, name: str) -> str:
         if at[n] == at[name]:
             h["picked"] = n == name
     _write_heads(doc, hs)
+    headfile.pick(doc, str(hs[name]["step"]))
     return str(hs[name]["step"])
 
 

@@ -66,7 +66,8 @@ def test_state_file_keys_preserved(tmp_doc):
     make_steps(tmp_doc, ["s001"])
     set_current(tmp_doc, "s001")
     text = doc_paths(tmp_doc).state_file.read_text()
-    assert "default_model: m" in text and "current: s001" in text
+    assert text == "default_model: m\n"            # Task 8: `current` lives in heads.yaml (engine/heads.py)
+    assert (doc_paths(tmp_doc).root / "heads.yaml").read_text() == "main: s001\n"
     assert "last_step_id" not in text            # Step 2.1: no longer written
 
 

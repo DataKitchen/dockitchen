@@ -206,11 +206,10 @@ def versions_of(d: Path) -> dict:
     import yaml
     out = {}
     try:
-        from dockitchen.engine.config import state_file_for
-        state = yaml.safe_load(state_file_for(d).read_text()) or {}
+        from dockitchen.engine import heads
+        hs = heads.heads(Path(d))
     except (OSError, ValueError):
-        state = {}
-    hs = state.get("heads") or {}
+        hs = {}
     if hs:
         out["heads"] = [str((h or {}).get("label") or k) for k, h in hs.items()]
     recs = []

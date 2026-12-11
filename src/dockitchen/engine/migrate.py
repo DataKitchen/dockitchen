@@ -7,6 +7,10 @@ run, would change) anything; it never changes what is already in the new format,
   `state.yaml` (`_require_doc` looks for it). A document holding both is refused by name; the others go on.
 - `add_lock`: writes `recipe/lock.yaml` when it is missing. Nothing else under `recipe/` or `build/` is touched, and
   `recipe/locks.yaml` never is.
+- `split_heads_and_user_state`: the state file's `current` becomes `main` in `heads.yaml` (the latest step when it has
+  none, so `main` is pinned) and its `heads:` move there too; `current_md_sha` moves to the migrating person's
+  `.state/<user>.yaml` (never committed: it is theirs); `last_step_id` is dropped; every other key stays. A
+  `heads.yaml` a 0.0.6 command already wrote wins: the state file only loses the old keys.
 
 The changes go into one commit through `gitsync.commit` (with `--message`, for example to add a trailer; none with
 `--no-commit`, so the caller commits). `migrate` never pushes.
@@ -72,7 +76,37 @@ def add_lock(doc: str) -> bool:
     return True
 
 
-STEPS: list[Callable[[str], bool]] = [to_state_yaml, add_lock]
+SPLIT = ("current", "heads", "current_md_sha", "last_step_id")     # what leaves the state file
+
+
+def split_heads_and_user_state(doc: str) -> bool:
+    import yaml
+
+    from dockitchen import identity
+    from dockitchen.engine import heads
+    from dockitchen.engine.config import state_file_for, write_state
+    root = _root(doc)
+    sf = state_file_for(root)
+    state = (yaml.safe_load(sf.read_text()) or {}) if sf.is_file() else {}
+    hp = heads.path(root)
+    if hp.exists() and not any(k in state for k in SPLIT):
+        return False
+    if _dry:
+        return True
+    if not hp.exists():
+        _touch(heads.write(root, {"main": state.get("current") or heads.main(root), "heads": state.get("heads")}))
+    sha = state.get("current_md_sha")
+    user = identity.user()
+    mine = heads.user_state(root, user)
+    if sha and not mine.get("current_md_sha"):
+        heads.save_user_state(root, {**mine, "current_md_sha": sha}, user)     # not _touch-ed: never committed
+    rest = {k: v for k, v in state.items() if k not in SPLIT}
+    if rest != state:
+        _touch(write_state(sf, yaml.safe_dump(rest, sort_keys=False) if rest else ""))
+    return True
+
+
+STEPS: list[Callable[[str], bool]] = [to_state_yaml, add_lock, split_heads_and_user_state]
 
 
 def documents(root: Path) -> list[str]:
@@ -158,7 +192,7 @@ def cmd_migrate(args) -> int:
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("migrate", help="bring documents to the 0.0.6 format (state.yaml, recipe/lock.yaml); one commit")
+    p = sub.add_parser("migrate", help="bring documents to the 0.0.6 format (state.yaml, recipe/lock.yaml, heads.yaml); one commit")
     p.add_argument("docs", nargs="*", metavar="doc", help="only these documents (default: every document)")
     p.add_argument("--dry-run", action="store_true", help="say what would change; write nothing")
     p.add_argument("--no-commit", action="store_true", help="change the files but leave the commit to you")

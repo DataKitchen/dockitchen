@@ -125,19 +125,21 @@ def test_migrate_renames_and_locks(docs, capsys):
     for name in ("alpha", "beta"):
         d = docs / name
         assert not (d / "writer.yaml").exists()
-        assert (d / "state.yaml").read_text() == OLD_STATE          # the same bytes, renamed
+        assert (d / "state.yaml").read_text() == "default_model: m\n"     # renamed; `current` split out (Task 8)
+        assert (d / "heads.yaml").read_text() == "main: s002\n"
         lock = yaml.safe_load((d / "recipe" / "lock.yaml").read_text())
         assert lock["lock"] == 1 and lock["saved_with"] == f"dockitchen {__version__}"
     assert tree_bytes(docs) == before                               # recipe/ and build/ untouched but for lock.yaml
     assert (docs / "alpha" / "recipe" / "locks.yaml").read_text() == "facts:\n- claim: 42 tests\n"
-    # one commit, the fixed message, exactly the migration's files; git sees writer.yaml -> state.yaml as a rename
+    # one commit, the fixed message, exactly the migration's files (writer.yaml -> state.yaml, minus the keys
+    # heads.yaml took: Task 8)
     assert sh(docs, "git", "rev-list", "--count", f"{head}..HEAD").stdout.strip() == "1"
     assert sh(docs, "git", "log", "-1", "--format=%s").stdout.strip() == migrate.MESSAGE
-    changed = sh(docs, "git", "show", "--name-status", "-M", "--format=", "HEAD").stdout.split("\n")
+    changed = sh(docs, "git", "show", "--name-status", "--no-renames", "--format=", "HEAD").stdout.split("\n")
     rows = sorted(tuple(r.split("\t")) for r in changed if r)
-    assert rows == sorted([("A", "docs/alpha/recipe/lock.yaml"), ("A", "docs/beta/recipe/lock.yaml"),
-                           ("R100", "docs/alpha/writer.yaml", "docs/alpha/state.yaml"),
-                           ("R100", "docs/beta/writer.yaml", "docs/beta/state.yaml")])
+    assert rows == sorted([(op, f"docs/{d}/{f}") for d in ("alpha", "beta")
+                           for op, f in (("A", "recipe/lock.yaml"), ("A", "heads.yaml"), ("A", "state.yaml"),
+                                         ("D", "writer.yaml"))])
     assert sh(docs, "git", "status", "--porcelain").stdout == ""
 
 
@@ -252,7 +254,8 @@ def test_reads_fall_back_to_writer_yaml(docs, capsys):
     steps.set_current("alpha", "s001")                               # the first write moves it to state.yaml
     assert not (docs / "alpha" / "writer.yaml").exists()
     state = yaml.safe_load((docs / "alpha" / "state.yaml").read_text())
-    assert state == {"default_model": "m", "current": "s001"}
+    assert state == {"default_model": "m"}                           # Task 8: `current` moved to heads.yaml
+    assert yaml.safe_load((docs / "alpha" / "heads.yaml").read_text()) == {"main": "s001"}
     assert doc_paths("alpha").state_file == docs / "alpha" / "state.yaml"
 
 
@@ -278,7 +281,8 @@ def test_write_keeps_writer_yaml_when_both_exist(docs):
     make_doc(docs, "gamma", state="both")
     steps.set_current("gamma", "s002")
     assert (docs / "gamma" / "writer.yaml").read_text() == OLD_STATE    # never thrown away silently
-    assert yaml.safe_load((docs / "gamma" / "state.yaml").read_text())["current"] == "s002"
+    assert "current" not in (yaml.safe_load((docs / "gamma" / "state.yaml").read_text()) or {})
+    assert steps.get_current("gamma") == "s002"                         # Task 8: in heads.yaml
 
 
 def test_template_list_sees_migrated_docs(docs, capsys):
@@ -290,8 +294,10 @@ def test_template_list_sees_migrated_docs(docs, capsys):
 
 
 def test_library_and_canvas_read_state_yaml(docs, capsys):
+    """A state.yaml that still holds `current` and `heads` (no heads.yaml: Task 8's fallback) is read."""
     from dockitchen import flow_canvas, library
     run(capsys, "migrate", "--no-commit")
+    (docs / "alpha" / "heads.yaml").unlink()
     s = docs / "alpha" / "state.yaml"
     s.write_text(yaml.safe_dump({"current": "s002", "heads": {"main": {"step": "s002", "label": "Main"}}}))
     assert library.versions_of(docs / "alpha")["heads"] == ["Main"]

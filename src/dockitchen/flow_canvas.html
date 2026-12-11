@@ -1457,13 +1457,13 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const others = (D.lanes || []).filter((l) => l !== ln).map((l) => l.label), one = others.length === 1;
     const { cf, close } = runDialog(`Pick ${ln.label}`, from);
     cf.append(el('span', 'eyebrow', 'Pick this version'), el('h2', null, `Pick the ${ln.label} version?`),
-      el('p', null, `${ln.label} becomes the current version: what current.md and this canvas open on. ${others.length > 2 ? others.slice(0, -1).join(', ') + ' and ' + others[others.length - 1] : others.join(' and ')} ${one ? 'is' : 'are'} marked "not picked". Nothing is deleted, and each version keeps its own Publish box.`),
+      el('p', null, `${ln.label} becomes the shared version (main): what this canvas, the Library and publishing show, for everyone. ${others.length > 2 ? others.slice(0, -1).join(', ') + ' and ' + others[others.length - 1] : others.join(' and ')} ${one ? 'is' : 'are'} marked "not picked". Nothing is deleted, and each version keeps its own Publish box.`),
       el('p', 'pgreen', 'No model calls.'));
     const go = dlgBtn(`Pick ${ln.label}`, 'pri', async () => {
       go.disabled = true; go.textContent = 'Sending…';
       const rec = stamp({ doc: D.doc, head: ln.name, step: ln.step });
-      if (await sendRun('pickreq', 'pick', rec, `Pick this version on ${D.doc}: ${ln.label} (head ${ln.name}, ${ln.step}) becomes current ({ref}). Follow writer/docs/flow-canvas.md "Pick this version".`,
-        from, `Sent to Claude: ${ln.label} becomes the current version. This canvas refreshes when it is done.`)) close();
+      if (await sendRun('pickreq', 'pick', rec, `Pick this version on ${D.doc}: ${ln.label} (head ${ln.name}, ${ln.step}) becomes the shared version (main) ({ref}). Follow writer/docs/flow-canvas.md "Pick this version".`,
+        from, `Sent to Claude: ${ln.label} becomes the shared version (main). This canvas refreshes when it is done.`)) close();
       else { go.disabled = false; go.textContent = `Pick ${ln.label}`; }
     });
     cf.append(dlgRow(dlgBtn('Cancel', '', close), go));

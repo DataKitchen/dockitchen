@@ -170,15 +170,16 @@ def _fold(doc: str, g, recs: dict) -> dict:
 # ---- the display tree ------------------------------------------------------------------------------------------
 
 def _tree(doc: str, st: Styler, width: int) -> list[str]:
-    from dockitchen.engine import branches
+    from dockitchen.engine import heads
     from dockitchen.engine.cli import _graph
     from dockitchen.engine.graph import SEED
     from dockitchen.engine.steps import get_current
     from dockitchen.flow_canvas import loop_groups
     g = _graph(doc)
     order = g.order()
+    main = heads.main(doc)              # the shared version; `current` is this person's (a checkout, else main)
     current = get_current(doc)
-    hs = branches.heads(doc)
+    hs = heads.heads(doc)
     pub_heads, pub_loose = _published(doc)
     recs = _loop_records(doc)
     loop_of = _fold(doc, g, recs)
@@ -205,8 +206,11 @@ def _tree(doc: str, st: Styler, width: int) -> list[str]:
             notes.setdefault(sid, []).append(Note("never", f"{st.g['never']} never ran"))
         elif flag:
             notes.setdefault(sid, []).append(Note("stopped", f"{st.g['stopped']} {flag}"))
-    if current in g.steps or current == SEED:
-        notes.setdefault(current, []).append(Note("current", f"{st.g['current']} current"))
+    if main in g.steps or main == SEED:
+        word = "current" if current == main else "main"
+        notes.setdefault(main, []).append(Note("current", f"{st.g['current']} {word}"))
+    if current != main and (current in g.steps or current == SEED):     # this person checked out another step
+        notes.setdefault(current, []).append(Note("current", f"{st.g['current']} current (yours)"))
     for name, h in hs.items():
         sid = str(h.get("step") or "")
         if sid not in g.steps:

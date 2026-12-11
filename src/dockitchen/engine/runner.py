@@ -19,6 +19,7 @@ import yaml
 
 from dockitchen.backends import BackendError, Completion
 from dockitchen.backends.images import NoImageBackend, get_image_backend
+from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths, docs_root
 from dockitchen.engine.document import Document, Element
 from dockitchen.engine.guard import run_guard
@@ -472,6 +473,14 @@ def _review(r: _Run, backend) -> Document:
     return copy.deepcopy(r.parent)
 
 
+def prior_reviews(build: Path, name: str) -> list[Path]:
+    """Every earlier `build/<step>/runs/<run>/reviews/<name>.json`, oldest first: steps in id order (engine/ids.py:
+    `s999` before `s1000`, old ids before new), then runs by number (`9-…` before `10-…`). The first one with the
+    same request is the one reused, so `reused_from` names the oldest."""
+    return sorted(build.glob(f"*/runs/*/reviews/{name}.json"),
+                  key=lambda p: (ids.order_key(p.parents[3].name), ids.run_order_key(p.parents[1].name)))
+
+
 def _engine_review(r: _Run, persona: Persona, name: str) -> None:
     """A reviewer with no model call (`engine: sapling`): writes reviews/<name>.md and reviews/<name>.json."""
     if persona.engine != "sapling":
@@ -479,7 +488,7 @@ def _engine_review(r: _Run, persona: Persona, name: str) -> None:
     from dockitchen.engine import sapling
     # any earlier run in the document (build/<step>/runs/<n>/): a loop's measure step and the next round's review
     # read the same text, and the request hash decides reuse
-    prior = sorted(Path(r.run_dir).parents[2].glob(f"*/runs/*/reviews/{name}.json"))
+    prior = prior_reviews(Path(r.run_dir).parents[2], name)
     md, rec, line = sapling.review(r.parent, persona.text, prior)
     (r.run_dir / "reviews" / f"{name}.md").write_text(md)
     (r.run_dir / "reviews" / f"{name}.json").write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n")

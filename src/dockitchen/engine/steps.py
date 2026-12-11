@@ -1,4 +1,4 @@
-"""Step files: one Markdown file (YAML front matter + body) per step, plus the state file (state.yaml)."""
+"""Step files: one Markdown file (YAML front matter + body) per step, and where each person is (engine/heads.py)."""
 from __future__ import annotations
 
 import os
@@ -10,7 +10,7 @@ from typing import Optional
 import yaml
 
 from dockitchen.engine import ids
-from dockitchen.engine.config import doc_paths, write_state
+from dockitchen.engine.config import doc_paths
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
            "guard", "score", "judge"]
@@ -107,16 +107,6 @@ def list_steps(doc: str) -> list[Step]:
     return sorted((load_step(p) for p in d.glob("s*.md")), key=lambda s: ids.order_key(s.id))
 
 
-def _read_state(state_file: Path) -> dict:
-    if not state_file.exists():
-        return {}
-    return yaml.safe_load(state_file.read_text()) or {}
-
-
-def _write_state(state_file: Path, state: dict) -> None:
-    write_state(state_file, yaml.safe_dump(state, sort_keys=False))
-
-
 def next_step_id(doc: str) -> str:
     """A new step's id: `s<yymmddHHMMSS>-<user>` (engine/ids.py). `last_step_id` in an old state file is no longer
     read or written: a time id never repeats a deleted step's id."""
@@ -161,15 +151,17 @@ def validate(step: Step) -> list[str]:
 
 
 def get_current(doc: str) -> str:
-    cur = _read_state(doc_paths(doc).state_file).get("current")
-    if cur:
-        return str(cur)
-    steps = list_steps(doc)
-    return steps[-1].id if steps else "seed"
+    """This person's current step: their checkout (`.state/<user>.yaml`), else the shared `main` (engine/heads.py)."""
+    from dockitchen.engine import heads
+    return heads.user_current(doc) or heads.main(doc)
 
 
 def set_current(doc: str, step_id: str) -> None:
-    sf = doc_paths(doc).state_file
-    state = _read_state(sf)
-    state["current"] = step_id
-    _write_state(sf, state)
+    """A run, an added step or a loop's end moves this person to `step_id`. While they are on main (no checkout, or
+    their checkout is `main`) `main` moves with them; otherwise only their own `current` moves."""
+    from dockitchen.engine import heads
+    if heads.on_main(doc):
+        heads.set_main(doc, step_id)
+        heads.set_user_current(doc, None)
+    else:
+        heads.set_user_current(doc, step_id)

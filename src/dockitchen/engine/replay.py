@@ -170,6 +170,9 @@ def drop_step(doc: str, step_id: str) -> None:
             save_step(child)
     delete_step(doc, step_id)
     branches.repair_heads(doc)
+    from dockitchen.engine import heads
+    if heads.main(doc) == step_id:      # the shared version was dropped: it moves up, for everyone
+        heads.set_main(doc, st.after)
     if get_current(doc) == step_id:
         set_current(doc, st.after)
 
