@@ -33,10 +33,11 @@ SRC = PKG.parent
 # "DocKitchen template"), and the canvas is "the canvas", not "the flow canvas" (page text only).
 # In Step 2.2a Task 7 the pages take destination names and descriptions, include labels and the kind accent from the
 # page data (the workspace or its pack) instead of their own text (page text only).
+# In Step 2.2a (2026-12-11, Chris) library.html is titled "DocKitchen Writing Library" (<title> and <h1>; page text only).
 ASSET_SHA256 = {
     "flow_canvas.html": "0e5d3f5e4640be8d2aada9a2f982526147d8d17e46546d7b8b6247e789534af2",
     "instructions.html": "ea9d215e85891bf467196d6036bf3f393b013c8ef463b3be6b54d5ee9a37bf73",
-    "library.html": "b9869f2ce49905733ea99649e7ff628fe281b6623c7990273b20c7b780a13b0f",
+    "library.html": "b22ab51a8958ec49411893ed788f9f65b03cf0031fe15e0382dce23d54e55724",
     "template_viewer.html": "d53bce81e0f8a0abe8373f97157f537c03f43d0589a7d5c198ecbb3269be6739",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
@@ -182,6 +183,6 @@ def test_engine_commands_delegate(monkeypatch):
 def test_library_page_is_the_dockitchen_library():
     """Chris, 2026-12-10: the page is the DocKitchen Library (canvas titles change in Step 2.1)."""
     page = (PKG / "library.html").read_text()
-    assert "<title>DocKitchen Library</title>" in page and "<h1>DocKitchen Library</h1>" in page
+    assert "<title>DocKitchen Writing Library</title>" in page and "<h1>DocKitchen Writing Library</h1>" in page
     for name in ("library.html", "instructions.html", "library.py", "hooks/library_hook.py", "engine/cli.py"):
         assert "Writer Library" not in (PKG / name).read_text(), name

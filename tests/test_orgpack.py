@@ -77,7 +77,7 @@ def test_workspace_without_org_unchanged(tmp_workspace):
     assert {k: got[k] for k in old} == old
     new = {k: v for k, v in got.items() if k not in old}
     assert new == {"org": None, "org_root": None, "publishers": {}, "include_labels": {}, "kind_accent": None,
-                   "site_hero_script": None}
+                   "site_hero_script": None, "library_title": None}
     assert workspace.settings().layers("templates") == (root / "templates",)
 
 

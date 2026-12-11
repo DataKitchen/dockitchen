@@ -8,6 +8,7 @@ and capabilities {"db": {}, "user": {}, "comments": {}}. Its link is in <state>/
 How to handle a "New document" request: the workspace's `procedures.library` file.
 """
 import datetime as dt
+import html as _esc
 import json
 import re
 import subprocess
@@ -288,6 +289,21 @@ def templates_data() -> dict:
 WORKSPACE_TAB_LABEL = "This workspace"
 
 
+DEFAULT_TITLE = "DocKitchen Writing Library"     # the text in library.html
+
+
+def library_page() -> str:
+    """The Library page, with the `library_title` setting (workspace, else pack) in its <title> and heading when it
+    differs from the page's own."""
+    page = page_html(HERE / "library.html")
+    title = workspace_settings().library_title
+    if title and title != DEFAULT_TITLE:
+        t = _esc.escape(title)
+        page = (page.replace(f"<title>{DEFAULT_TITLE}</title>", f"<title>{t}</title>", 1)
+                    .replace(f"<h1>{DEFAULT_TITLE}</h1>", f"<h1>{t}</h1>", 1))
+    return page
+
+
 def instructions_html() -> str:
     """The Instructions panel: the package's generic text, with this package's version in its install line, plus the
     workspace's `instructions:` fragment as one more tab when that is set. The fragment may start with a
@@ -449,7 +465,7 @@ def build():
     data = {"built": rows[0]["updated"] if rows else "", "docs": rows, "deleted": deleted, **templates_data(),
             **page_labels(), "procedures": workspace_settings().procedure_paths()}
     (_out() / "data.json").write_text(json.dumps(data, indent=1))
-    (_out() / "index.html").write_text(page_html(HERE / "library.html"))
+    (_out() / "index.html").write_text(library_page())
     # repo-relative, so every machine writes the same files.json (Chris, 2026-12-02); prefix the repo root to publish
     rel = lambda f: (_out() / f).relative_to(_root()).as_posix()
     files = {"data.json": rel("data.json")}
@@ -461,7 +477,7 @@ def build():
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
-    ap = argparse.ArgumentParser(description="Build the DocKitchen Library page")
+    ap = argparse.ArgumentParser(description="Build the DocKitchen Writing Library page")
     ap.add_argument("--published", action="store_true", help="record the current build as published (after the Artifact publish)")
     ap.add_argument("--check", action="store_true", help="rebuild only if documents changed; print PENDING if it needs publishing")
     a = ap.parse_args(argv)

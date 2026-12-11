@@ -42,7 +42,7 @@ LIST_KEYS = ("plugin_deps", "plugin_pythonpath")
 MAP_KEYS = ("defaults", "audiences", "legacy_kinds")
 STR_MAP_KEYS = ("publish_labels", "reviewer_labels", "title_words", "include_labels")
 PATH_MAP_KEYS = ("procedures", "publishers")
-STR_KEYS = ("site_repo_url", "kind_accent", "site_hero_script")
+STR_KEYS = ("site_repo_url", "kind_accent", "site_hero_script", "library_title")
 PACK_KEYS = ("name", *PATH_KEYS, *LIST_KEYS, *MAP_KEYS, *STR_MAP_KEYS, *PATH_MAP_KEYS, *STR_KEYS)
 MACHINE_KEYS = ("venvs", "site_repo")
 
@@ -89,6 +89,7 @@ class PackSettings:
     site_repo_url: str | None = None
     kind_accent: str | None = None
     site_hero_script: str | None = None
+    library_title: str | None = None
     extra: dict = field(default_factory=dict)     # keys this version does not read
 
 

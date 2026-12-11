@@ -23,6 +23,7 @@ relative to the folder that holds it:
     git: {sync: manual|auto}      # default manual
     publishers: {name: path}      # publisher modules by name
     include_labels: {...}         # include file stem -> label; the first entry is the house-rules include
+    library_title: <text>         # the Library page's title and heading (default: DocKitchen Writing Library)
     kind_accent: <regex>          # document kinds matching it get the pages' accent color
     site_hero_script: <path>      # the website's hero image script, relative to site_repo (hashed into image steps)
     org: {name, repo, rev}        # an organization pack: a git repo pinned by commit (orgpack.py)
@@ -125,6 +126,7 @@ class Settings:
     publishers: dict[str, Path] = field(default_factory=dict)
     include_labels: dict[str, str] = field(default_factory=dict)
     kind_accent: str | None = None
+    library_title: str | None = None              # None: the page's own "DocKitchen Writing Library"
     site_hero_script: str | None = None           # relative to site_repo; a string, never resolved against a root
     org: OrgSpec | None = None
     org_root: Path | None = None                  # the pack's folder: the cache checkout or the local override
@@ -144,7 +146,7 @@ class Settings:
                 "org": None if self.org is None else {"name": self.org.name, "repo": self.org.repo,
                                                       "rev": self.org.rev},
                 "org_root": s(self.org_root), "publishers": {k: s(v) for k, v in self.publishers.items()},
-                "include_labels": self.include_labels, "kind_accent": self.kind_accent,
+                "include_labels": self.include_labels, "kind_accent": self.kind_accent, "library_title": self.library_title,
                 "site_hero_script": self.site_hero_script}
 
     def layers(self, kind: str) -> tuple[Path, ...]:
@@ -165,7 +167,7 @@ class Settings:
 KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
         "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
-        "publishers", "include_labels", "kind_accent", "site_hero_script", "org")
+        "publishers", "include_labels", "kind_accent", "site_hero_script", "library_title", "org")
 GIT_SYNC = ("manual", "auto")
 CONTENT_KINDS = ("templates", "personas", "destinations")
 
@@ -264,6 +266,7 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         extra={k: v for k, v in data.items() if k not in KEYS},
         publishers=each("publishers", _path_map(root, data, "publishers")),
         include_labels=each("include_labels", _str_map(data, "include_labels")),
+        library_title=one("library_title", _opt_str(data, "library_title")),
         kind_accent=one("kind_accent", _opt_str(data, "kind_accent")),
         site_hero_script=one("site_hero_script", _opt_str(data, "site_hero_script")),
         org=org,

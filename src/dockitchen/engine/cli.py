@@ -1100,7 +1100,7 @@ def cmd_delete(args) -> int:
     if not args.yes:
         print(f"would delete {p.root} (whole folder, every step and build)")
         print(f"would drop its flow canvas link: {canvas or '(none)'}")
-        print("would hide its card on the DocKitchen Library and rebuild the Library")
+        print("would hide its card on the DocKitchen Writing Library and rebuild the Library")
         print("run again with --yes to delete")
         return OK
     shutil.rmtree(p.root)
@@ -1118,7 +1118,7 @@ def cmd_delete(args) -> int:
         print(f"next: delete the flow canvas artifact {canvas} (Artifact delete)")
     from dockitchen.workspace import procedure
     lib = procedure("library")
-    print(f"next: republish the DocKitchen Library{f' ({lib})' if lib else ''}, then run dockitchen library --published")
+    print(f"next: republish the DocKitchen Writing Library{f' ({lib})' if lib else ''}, then run dockitchen library --published")
     return OK
 
 

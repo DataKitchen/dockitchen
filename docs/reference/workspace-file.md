@@ -181,6 +181,10 @@ A map from an include file's name (without `.md`) to the label the pages show, f
 `{house: House rules, partner: Partner rules}`. The first entry names the organization's house-rules include, which every
 template shares: "make this a rule" never targets it. Default: `{}`.
 
+### `library_title`
+
+The Library page's title and heading, for example `Acme Writing Library`. Default: `DocKitchen Writing Library`.
+
 ### `kind_accent`
 
 A regular expression: the Library marks a card whose kind matches it with the accent color, for example
@@ -215,7 +219,7 @@ DocKitchen writes its files like any workspace file. The folder must hold `docki
 The pack's root holds `dockitchen.org.yaml` and the content folders `templates/`, `personas/` and `destinations/`.
 The pack file may set `name` and these keys: `actions`, `plugin_deps`, `plugin_pythonpath`, `agent_rules`,
 `instructions`, `procedures`, `defaults`, `audiences`, `legacy_kinds`, `publish_labels`, `reviewer_labels`,
-`title_words`, `include_labels`, `site_repo_url`, `publishers`, `kind_accent` and `site_hero_script`. Its paths are relative to the pack
+`title_words`, `include_labels`, `site_repo_url`, `publishers`, `kind_accent`, `site_hero_script` and `library_title`. Its paths are relative to the pack
 root. `venvs` and `site_repo` name paths on one machine, so a pack that sets them is refused. Other keys are kept,
 unused.
 
