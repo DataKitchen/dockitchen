@@ -66,3 +66,224 @@ def main(argv: list[str]) -> int:
         userconfig.remove(a.name)
         print(f"removed '{a.name}' from {userconfig.path()}; no files were deleted")
     return 0
+
+
+# -- init, clone, connect git, commit ---------------------------------------------------------------------------------
+
+EXAMPLE = "example-site"
+CONTENT_DIRS = ("templates", "personas", "destinations", "docs")
+GITIGNORE = ".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n"
+
+
+def _sh(cwd: Path | None, *args: str, timeout: int = 120) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(list(args), cwd=None if cwd is None else str(cwd), capture_output=True, text=True,
+                              timeout=timeout)
+    except FileNotFoundError:
+        raise WorkspaceError(f"{args[0]} is not installed (not on PATH)") from None
+    except subprocess.TimeoutExpired:
+        raise WorkspaceError(f"{' '.join(args[:3])} took longer than {timeout}s; nothing more was done") from None
+
+
+def _tail(p: subprocess.CompletedProcess) -> str:
+    from dockitchen.gitsync import _err
+    return _err(p)
+
+
+def _new_name(name: str | None, folder: Path) -> str:
+    """The workspace's name: --name, else the folder's name. It must be free in the user's config."""
+    name = name or folder.name
+    if not userconfig.NAME.match(name):
+        raise WorkspaceError(f"workspace name '{name}' must be letters, digits, '-', '_' or '.'; pass --name")
+    if name in userconfig.load()["workspaces"]:
+        raise WorkspaceError(f"a workspace named '{name}' already exists (dockitchen workspace list); pass --name")
+    return name
+
+
+def _empty_or_absent(folder: Path, what: str) -> None:
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise WorkspaceError(f"{folder} is not empty; {what} needs an empty or new folder")
+
+
+def _register(name: str, root: Path) -> None:
+    userconfig.add(name, root, remote=_git(root, "remote", "get-url", "origin"),
+                   branch=_git(root, "branch", "--show-current"))
+    print(f"added workspace '{name}': {root}")
+
+
+def init(folder: str, name: str | None = None, remote: str | None = None, create: str | None = None) -> Path:
+    """A new workspace: the file, the content folders, .gitignore, `git init -b main`, one commit, a name."""
+    from dockitchen import __version__
+    if remote and create:
+        raise WorkspaceError("give --remote or --create, not both")
+    root = Path(folder).expanduser().resolve()
+    _empty_or_absent(root, "init")
+    name = _new_name(name, root)
+    if _sh(None, "git", "var", "GIT_AUTHOR_IDENT").returncode != 0:
+        raise WorkspaceError("git does not know who you are; run git config --global user.name '<name>' and "
+                             "git config --global user.email '<email>', then retry")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / FILE).write_text("# A DocKitchen workspace: docs/reference/workspace-file.md lists every key.\n"
+                             f"requires: dockitchen>={__version__}\n"
+                             "git: {sync: manual}      # auto: pull before a change, push the change after it\n")
+    for d in CONTENT_DIRS:
+        (root / d).mkdir(exist_ok=True)
+        (root / d / ".gitkeep").write_text("")
+    (root / ".gitignore").write_text(GITIGNORE)
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "Start a DocKitchen workspace")):
+        p = _sh(root, "git", *args)
+        if p.returncode != 0:
+            raise WorkspaceError(f"git {args[0]} failed in {root}: {_tail(p)}")
+    print(f"created workspace {root}")
+    if remote:
+        _sh(root, "git", "remote", "add", "origin", remote)
+        p = _sh(root, "git", "push", "-q", "-u", "origin", "main")
+        print("push ok" if p.returncode == 0 else f"push failed: {_tail(p)}; push later: git push -u origin main")
+    elif create == "github":
+        p = _sh(root, "gh", "repo", "create", name, "--private", "--source", str(root), "--push")
+        print(f"created github repo {name}" if p.returncode == 0 else f"gh repo create failed: {_tail(p)}")
+    elif create == "gitlab":
+        p = _sh(root, "glab", "repo", "create", name, "--private")
+        if p.returncode == 0 and _git(root, "remote", "get-url", "origin"):
+            p = _sh(root, "git", "push", "-q", "-u", "origin", "main")
+        print(f"created gitlab repo {name}" if p.returncode == 0 else f"glab repo create failed: {_tail(p)}")
+    _register(name, root)
+    return root
+
+
+def clone(url: str, folder: str | None = None, name: str | None = None) -> Path:
+    """Clone a workspace repo and name it. A repo with no workspace file is cloned but not named (exit 2)."""
+    if url == EXAMPLE:
+        raise WorkspaceError("the example workspace is not published yet")
+    base = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    base = base[:-4] if base.endswith(".git") else base
+    root = Path(folder or base or "workspace").expanduser().resolve()
+    _empty_or_absent(root, "clone")
+    name = _new_name(name, root)
+    p = _sh(None, "git", "clone", "-q", url, str(root), timeout=600)
+    if p.returncode != 0:
+        raise WorkspaceError(f"git clone failed: {_tail(p)}")
+    if not (root / FILE).is_file():
+        raise WorkspaceError(f"cloned, but {root} has no {FILE}; not added")
+    print(f"cloned {url} into {root}")
+    _register(name, root)
+    return root
+
+
+def _check_remote(root: Path) -> None:
+    """Print `fetch ok|failed` and `push ok|failed|no remote` (a dry-run push)."""
+    if not _git(root, "remote"):
+        print("fetch no remote")
+        print("push no remote")
+        return
+    f = _sh(root, "git", "fetch", "-q")
+    print("fetch ok" if f.returncode == 0 else f"fetch failed: {_tail(f)}")
+    remote = _git(root, "remote").split()[0]
+    p = _sh(root, "git", "push", "--dry-run", "-q", remote, "HEAD")
+    print("push ok" if p.returncode == 0 else f"push failed: {_tail(p)}")
+
+
+CONNECT_FLAGS = ("  --here            name the workspace in this folder\n"
+                 "  --path P          name the workspace in folder P\n"
+                 "  --url U [--to F]  clone U (into F) and name it\n"
+                 "  --new F           make a new workspace in folder F\n"
+                 "  --name N          the name to give it (default: the folder's name)")
+
+
+def _ask_connect() -> argparse.Namespace:
+    print("Connect a workspace:\n  1) the workspace in this folder\n  2) a workspace in another folder\n"
+          "  3) clone a git URL\n  4) a new workspace")
+    choice = input("1-4: ").strip()
+    a = argparse.Namespace(here=False, path=None, url=None, to=None, new=None, name=None)
+    if choice == "1":
+        a.here = True
+    elif choice == "2":
+        a.path = input("folder: ").strip()
+    elif choice == "3":
+        a.url = input("git URL: ").strip()
+        a.to = input("into folder (empty: from the URL): ").strip() or None
+    elif choice == "4":
+        a.new = input("new folder: ").strip()
+    else:
+        raise WorkspaceError(f"no choice '{choice}'; run dockitchen connect git --help")
+    a.name = input("name (empty: the folder's name): ").strip() or None
+    return a
+
+
+def connect(argv: list[str]) -> int:
+    import sys
+    ap = argparse.ArgumentParser(prog="dockitchen connect", description="Connect a workspace git repo",
+                                 epilog=CONNECT_FLAGS, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("kind", choices=["git"])
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--here", action="store_true")
+    g.add_argument("--path")
+    g.add_argument("--url")
+    g.add_argument("--new")
+    ap.add_argument("--to")
+    ap.add_argument("--name")
+    a = ap.parse_args(argv)
+    if not (a.here or a.path or a.url or a.new):
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print(f"dockitchen connect git needs one of:\n{CONNECT_FLAGS}", file=sys.stderr)
+            return 2
+        a = _ask_connect()
+    if a.to and not a.url:
+        raise WorkspaceError("--to goes with --url")
+    if a.url:
+        root = clone(a.url, a.to, a.name)
+    elif a.new:
+        root = init(a.new, a.name)
+    else:
+        root = Path(a.path).expanduser().resolve() if a.path else Path.cwd().resolve()
+        if not (root / FILE).is_file():
+            raise WorkspaceError(f"{root} has no {FILE}; use --new to make one there or --url to clone one")
+        _register(_new_name(a.name, root), root)
+    _check_remote(root)
+    return 0
+
+
+def commit_cmd(argv: list[str]) -> int:
+    """`dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...`."""
+    from dockitchen import gitsync
+    from dockitchen.workspace import workspace_root
+    ap = argparse.ArgumentParser(prog="dockitchen commit", description="Commit these paths in the workspace's repo")
+    ap.add_argument("-m", "--message", required=True)
+    ap.add_argument("--requested-by", help=f"adds 'Requested-by: <v>' (default: ${gitsync.ENV_REQUESTED_BY})")
+    ap.add_argument("--push", action="store_true", help="push it, only if it is the one commit ahead of upstream")
+    ap.add_argument("paths", nargs="+")
+    a = ap.parse_args(argv)
+    ws = workspace_root()
+    top = _git(ws, "rev-parse", "--show-toplevel")
+    if not top:
+        raise WorkspaceError(f"{ws} is not in a git repo; run git init there or dockitchen connect git")
+    paths = [Path(p).expanduser().resolve() for p in a.paths]
+    try:
+        sha = gitsync.commit(Path(top), paths, a.message, requested_by=a.requested_by)
+    except gitsync.SyncError as e:
+        raise WorkspaceError(str(e)) from None
+    print(f"committed {sha[:7]}")
+    if a.push:
+        gitsync.after_commit(Path(top), sha, explicit=True)
+    return 0
+
+
+def init_cmd(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="dockitchen init", description="Make a new workspace in an empty folder")
+    ap.add_argument("folder")
+    ap.add_argument("--name")
+    ap.add_argument("--remote", metavar="URL", help="add it as origin and push")
+    ap.add_argument("--create", choices=["github", "gitlab"], help="create a private repo with gh or glab")
+    a = ap.parse_args(argv)
+    init(a.folder, a.name, a.remote, a.create)
+    return 0
+
+
+def clone_cmd(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="dockitchen clone", description="Clone a workspace repo and name it")
+    ap.add_argument("url")
+    ap.add_argument("folder", nargs="?")
+    ap.add_argument("--name")
+    a = ap.parse_args(argv)
+    clone(a.url, a.folder, a.name)
+    return 0

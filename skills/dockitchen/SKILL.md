@@ -21,9 +21,10 @@ Run `dockitchen workspace --json` once at the start of a session. This skill is 
   `claude plugin marketplace update dockitchen` then `claude plugin update dockitchen@dockitchen` (and a restart) for
   this skill. The workspace may pin its own copy as well (its rules say where). Ask whether to go on before doing
   anything else.
-- If it says there is no `dockitchen.workspace.yaml`, tell the user to `cd` into a workspace, pass
-  `--workspace <name|path>`, set `DOCKITCHEN_WORKSPACE`, or name one with `dockitchen workspace add <name> <path>`
-  and `dockitchen workspace use <name>`, and stop. `dockitchen workspace list` shows the named workspaces.
+- With no workspace (it says there is no `dockitchen.workspace.yaml`): run `dockitchen workspace list`, then offer
+  `dockitchen connect git`, which names a workspace in a folder (`--here`, `--path`), clones one (`--url`) or makes
+  a new one (`--new`). Or the user can `cd` into a workspace, pass `--workspace <name|path>`, set
+  `DOCKITCHEN_WORKSPACE`, or `dockitchen workspace use <name>`. Stop until there is one.
 - Its `docs` is the documents folder (`<docs>` below): each document in `<docs>/<doc>/`, plus `templates/`,
   `personas/` and `destinations/`. Its `state` (`<state>` below) holds the canvas and Library links and the Library
   page. `site_repo` is the website repo the website publishers write into.
@@ -251,8 +252,9 @@ Rules for every row:
 - **End on the canvas.** After every action rebuild the canvas and the Library (each dockitchen command already
   rebuilds them; otherwise `dockitchen canvas <doc>`), republish the canvas to its link and the Library (as the
   workspace's rules say), and give the user the canvas link.
-- **Commit as the workspace's rules say.** `template apply-edit` and `template rule add` commit and push themselves; a
-  publish request is committed and pushed as in Publish. Never commit the Library's `data.json` by hand.
+- **Commit as the workspace's rules say.** `template apply-edit` and `template rule add` commit themselves, and push
+  when the workspace's `git.sync` is `auto`; a publish request is committed and pushed as in Publish. Commit other
+  changes with `dockitchen commit -m <msg> [--requested-by <who asked>] [--push] <paths>...`. Never commit the Library's `data.json` by hand.
 
 | Canvas action | Kind | The user says | Claude runs | Confirm |
 | --- | --- | --- | --- | --- |

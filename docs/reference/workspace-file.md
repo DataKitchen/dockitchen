@@ -159,5 +159,6 @@ The clone URL of the website repo in `site_repo`, for messages that tell someone
 
 ### `git`
 
-How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pushing to you;
-`{sync: auto}` also pushes the one commit it just made.
+How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pulling and pushing to you;
+`{sync: auto}` pulls (`--ff-only`) before a change and pushes the one commit it just made, never other local commits.
+See [Git sync](commands.md#git-sync).

@@ -23,7 +23,8 @@ def test_every_workspace_key_documented():
 COMMANDS = ROOT / "docs" / "reference" / "commands.md"
 COMMAND = re.compile(r"^### `dockitchen ([a-z-]+(?: [a-z-]+)?)`", re.M)
 # The commands each Step 2.1 task adds; the list grows with the tasks.
-STEP_2_1_COMMANDS = ["workspace list", "workspace add", "workspace use", "workspace remove"]
+STEP_2_1_COMMANDS = ["workspace list", "workspace add", "workspace use", "workspace remove",
+                     "init", "clone", "connect git", "commit"]
 
 
 def test_commands_documented():
@@ -32,7 +33,7 @@ def test_commands_documented():
     assert not missing, f"commands with no '### `dockitchen <cmd>`' heading in {COMMANDS.name}: {missing}"
     assert len(documented) == len(set(documented)), "a command is documented twice"
     top = {c.split()[0] for c in documented}
-    known = set(cli.FORWARDING) | {"workspace"} | set(_engine_commands())
+    known = set(cli.FORWARDING) | set(cli.SETUP) | {"workspace"} | set(_engine_commands())
     assert top <= known, f"headings for commands that do not exist: {sorted(top - known)}"
 
 
@@ -41,3 +42,55 @@ def _engine_commands():
     from dockitchen.engine import cli as engine_cli
     sub = next(a for a in engine_cli._parser()._actions if isinstance(a, argparse._SubParsersAction))
     return list(sub.choices)
+
+
+HOWTO = ROOT / "docs" / "how-to"
+EXAMPLE_HOST = "https://git.example.com/"
+
+
+def _console_blocks(text: str) -> list[list[tuple[str, list[str]]]]:
+    """Each ```console block as [(command, [expected output lines])]."""
+    blocks = []
+    for body in re.findall(r"^```console\n(.*?)^```", text, re.S | re.M):
+        steps = []
+        for line in body.splitlines():
+            if line.startswith("$ "):
+                steps.append((line[2:], []))
+            elif line.strip():
+                steps[-1][1].append(line)
+        blocks.append(steps)
+    return blocks
+
+
+def test_howto_examples_run(tmp_path):
+    """Every ```console block in docs/how-to/ runs, in order, in a tmp HOME: each command exits 0 and prints each line
+    shown under it (`...` matches any text). The example host's URLs go to bare repos in tmp (git's insteadOf)."""
+    import os
+    import subprocess
+    import sys
+    home = Path(os.environ["HOME"])          # the conftest's tmp HOME
+    remotes = tmp_path / "remotes"
+    (home / ".gitconfig").write_text(f"[user]\n\tname = Test Person\n\temail = test@example.com\n"
+                                     f'[url "file://{remotes}/"]\n\tinsteadOf = {EXAMPLE_HOST}\n')
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("DOCKITCHEN_REQUESTED_BY", None)
+    pages = sorted(HOWTO.glob("*.md"))
+    assert pages, f"no how-to pages in {HOWTO}"
+    for page in pages:
+        text = page.read_text()
+        for url in sorted(set(re.findall(re.escape(EXAMPLE_HOST) + r"[\w./-]+\.git", text))):
+            bare = remotes / url[len(EXAMPLE_HOST):]
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True, capture_output=True)
+        cwd = tmp_path / page.stem
+        cwd.mkdir()
+        for block in _console_blocks(text):
+            for cmd, expected in block:
+                if cmd.startswith("cd "):
+                    cwd = (cwd / cmd[3:].strip()).resolve()
+                    continue
+                p = subprocess.run(["bash", "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True)
+                assert p.returncode == 0, f"{page.name}: `{cmd}` exited {p.returncode}: {p.stdout}{p.stderr}"
+                got = (p.stdout + p.stderr).splitlines()
+                for want in expected:
+                    rx = re.compile(".*".join(re.escape(part) for part in want.split("...")) + r"\Z")
+                    assert any(rx.match(g) for g in got), f"{page.name}: `{cmd}` did not print {want!r}: {got}"

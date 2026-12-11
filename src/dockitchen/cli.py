@@ -17,6 +17,14 @@ FORWARDING = {
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
 }
 
+# dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it
+SETUP = {
+    "init": ("init_cmd", "make a new workspace in an empty folder"),
+    "clone": ("clone_cmd", "clone a workspace repo and name it"),
+    "connect": ("connect", "connect git: name, clone or make a workspace, then check fetch and push"),
+    "commit": ("commit_cmd", "commit paths in the workspace's repo (Requested-by, --push)"),
+}
+
 
 def _parser() -> argparse.ArgumentParser:
     """The top-level help: the engine's subcommands (with their help lines) and the forwarding ones."""
@@ -28,7 +36,7 @@ def _parser() -> argparse.ArgumentParser:
     engine_sub = next(a for a in engine_cli._parser()._actions if isinstance(a, argparse._SubParsersAction))
     for choice in engine_sub._choices_actions:
         sub.add_parser(choice.dest, help=choice.help)
-    for name, (_, help) in FORWARDING.items():
+    for name, (_, help) in {**FORWARDING, **SETUP}.items():
         sub.add_parser(name, help=help)
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
     return ap
@@ -95,6 +103,9 @@ def _main(argv: list[str] | None) -> int:
     if argv and argv[0] == "workspace":
         from dockitchen import workspace
         return workspace.main(argv[1:])
+    if argv and argv[0] in SETUP:
+        from dockitchen import setup_cli
+        return getattr(setup_cli, SETUP[argv[0]][0])(argv[1:]) or 0
     if argv and argv[0] in FORWARDING:
         module = importlib.import_module(f"dockitchen.{FORWARDING[argv[0]][0]}")
         return module.main(argv[1:]) or 0

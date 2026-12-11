@@ -27,6 +27,7 @@ from pathlib import Path
 
 import yaml
 
+from dockitchen import gitsync
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root
 from dockitchen.engine.content import content_dir
@@ -761,9 +762,7 @@ def apply_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
              f"a sandbox without its own writing/templates/ reads the repo's but may not change them")
     with templates_lock():
         if git:
-            r = _git("pull", "--ff-only", check=False)
-            if r.returncode != 0:
-                _bad(f"git pull --ff-only failed; nothing written: {(r.stderr or r.stdout).strip()[-300:]}")
+            _before_change()
         plan = plan_edit(rec)
         backup = {}
         for rel in list(plan["files"]) + [f"{plan['name']}/template.yaml"]:
@@ -795,12 +794,8 @@ def apply_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
             if git:
                 top = Path(_git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
                 rels = [str(p.resolve().relative_to(top)) for p in written]
-                _git("add", "-A", "--", *rels, *([str(snap_dir.resolve().relative_to(top))] if doc else []))
-                c = _git("commit", "-m", msg + "\n\nrecord: " + json.dumps(
-                    {k: rec.get(k) for k in ("id", "store", "by", "at")}), "--", *rels,
-                    *([str(snap_dir.resolve().relative_to(top))] if doc else []), check=False)
-                if c.returncode != 0:
-                    raise RuntimeError(f"git commit failed: {(c.stderr or c.stdout).strip()[-300:]}")
+                sha = gitsync.commit(top, [*rels, *([str(snap_dir.resolve().relative_to(top))] if doc else [])],
+                                     msg + "\n\nrecord: " + json.dumps({k: rec.get(k) for k in ("id", "store", "by", "at")}))
                 committed = True
                 out["commit"] = _git("rev-parse", "--short", "HEAD").stdout.strip()
                 out["files"] = rels
@@ -828,7 +823,7 @@ def apply_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
         if snap_backup is not None:
             shutil.rmtree(snap_backup, ignore_errors=True)
         if git:
-            out.update(_push_own())
+            out.update(_push_own(sha))
         if doc:
             steps, calls = _replay_cost(doc)
             out["switch"]["stale"], out["switch"]["replay_calls"] = steps, calls
@@ -881,9 +876,7 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
     out = {"reviewer": name, "action": action, "commit": "", "pushed": False}
     with templates_lock():
         if git:
-            r = _git("pull", "--ff-only", check=False)
-            if r.returncode != 0:
-                _bad(f"git pull --ff-only failed; nothing written: {(r.stderr or r.stdout).strip()[-300:]}")
+            _before_change()
         # checked again under the lock: another session may have saved in the meantime
         if action == "reviewer_save_as" and target.exists():
             _bad(f"refused: a reviewer named {name} already exists")
@@ -897,17 +890,17 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
             users = [t for t in tl.list_templates() if name in ((tl.resolve(t).get("review") or {}).get("panel") or [])]
             msg = (f"Reviewer: {name} ({'new, from ' + base_name if action == 'reviewer_save_as' else 'edited; used by ' + (', '.join(users) or 'no template')})"
                    f", requested by {rec.get('by') or 'unknown'} from {rec.get('store') or 'chat'}")
-            _git("add", "--", rel)
-            c = _git("commit", "-m", msg, "--", rel, check=False)
-            if c.returncode != 0:
+            try:
+                sha = gitsync.commit(top, [rel], msg)
+            except gitsync.SyncError as e:
                 if old is None:
                     target.unlink(missing_ok=True)
                 else:
                     target.write_text(old)
                 _git("reset", "-q", "--", rel, check=False)
-                _bad(f"failed, nothing saved: git commit: {(c.stderr or c.stdout).strip()[-300:]}")
+                _bad(f"failed, nothing saved: {e}")
             out["commit"] = _git("rev-parse", "--short", "HEAD").stdout.strip()
-            out.update(_push_own())
+            out.update(_push_own(sha))
     if action == "reviewer_save_as" and rec.get("add_to_template") and rec.get("template"):
         t = tl.resolve(rec["template"])
         panel = list((t.get("review") or {}).get("panel") or [])
@@ -927,32 +920,29 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
 VOICE_MAX = 300000       # characters of SKILL.md
 
 
-def _push_own() -> dict:
-    """Push only when this edit's commit is the one commit waiting; never someone else's local work. {pushed[, push_error]}."""
-    ahead = _git("rev-list", "--count", "@{u}..HEAD", check=False)
-    if ahead.returncode == 0 and ahead.stdout.strip() not in ("0", "1"):
-        return {"pushed": False, "push_error": f"not pushed: {int(ahead.stdout) - 1} other local commits are waiting "
-                                                f"in this checkout; push or move them, then push this one"}
-    p = _git("push", "origin", "HEAD", check=False)
-    if p.returncode != 0:
-        if _git("pull", "--rebase", check=False).returncode != 0:
-            _git("rebase", "--abort", check=False)
-        p = _git("push", "origin", "HEAD", check=False)
-    out = {"pushed": p.returncode == 0}
-    if not out["pushed"]:
-        out["push_error"] = (p.stderr or p.stdout).strip()[-300:]
-    return out
+def _before_change() -> None:
+    """With git.sync auto, pull --ff-only before writing (gitsync.before_change); refuse when it fails."""
+    try:
+        gitsync.before_change(_git_top())
+    except gitsync.SyncError as e:
+        _bad(f"nothing written: {e}")
+
+
+def _push_own(sha: str) -> dict:
+    """With git.sync auto, push this edit's commit, only when it is the one commit waiting (gitsync.push_own); never
+    someone else's local work. {pushed[, push_error]}."""
+    top = _git_top()
+    if gitsync.sync_mode(top) != "auto":
+        return {"pushed": False}
+    return gitsync.push_own(top, sha)
 
 
 def _commit(paths: list[Path], msg: str) -> dict:
-    """Commit exactly these paths and push (pull --rebase and retry once). {commit, pushed[, push_error]}."""
-    top = Path(_git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
+    """Commit exactly these paths (gitsync.commit), then push as _push_own does. {commit, pushed[, push_error]}."""
+    top = _git_top().resolve()
     rels = [str(p.resolve().relative_to(top)) for p in paths]
-    _git("add", "-A", "--", *rels)
-    c = _git("commit", "-m", msg, "--", *rels, check=False)
-    if c.returncode != 0:
-        raise RuntimeError(f"git commit: {(c.stderr or c.stdout).strip()[-300:]}")
-    return {"commit": _git("rev-parse", "--short", "HEAD").stdout.strip(), **_push_own()}
+    sha = gitsync.commit(top, rels, msg)
+    return {"commit": _git("rev-parse", "--short", "HEAD").stdout.strip(), **_push_own(sha)}
 
 
 def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
@@ -992,9 +982,7 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
     out = {"voice": f"writers/{name}", "action": action, "commit": "", "pushed": False}
     with templates_lock():
         if git:
-            r = _git("pull", "--ff-only", check=False)
-            if r.returncode != 0:
-                _bad(f"git pull --ff-only failed; nothing written: {(r.stderr or r.stdout).strip()[-300:]}")
+            _before_change()
         dest = root / name
         if action == "voice_save_as" and dest.exists():      # checked again under the lock
             _bad(f"refused: a voice named {name} already exists")
@@ -1067,9 +1055,7 @@ def apply_image_style_edit(rec: dict, git: bool = True, rebuild: bool = True) ->
     out = {"style": name, "action": action, "commit": "", "pushed": False}
     with templates_lock():
         if git:
-            r = _git("pull", "--ff-only", check=False)
-            if r.returncode != 0:
-                _bad(f"git pull --ff-only failed; nothing written: {(r.stderr or r.stdout).strip()[-300:]}")
+            _before_change()
         if action == "image_style_save_as" and f.exists():      # checked again under the lock
             _bad(f"refused: an image style named {name} already exists")
         if action == "image_style_save" and rec["base_sha"] != tl.sha(f.read_text()):
@@ -1120,9 +1106,11 @@ def cmd_apply_edit(args) -> int:
     else:
         out = apply_edit(rec, git=not args.no_git, rebuild=not args.no_rebuild)
     print(json.dumps(out, indent=1))
-    if out.get("commit") and not out.get("pushed"):
+    if out.get("commit") and out.get("push_error"):      # sync auto, and the push did not happen
         print("warning: the commit was not pushed; say so on the page", file=sys.stderr)
         return STOPPED
+    if out.get("commit") and not out.get("pushed"):     # sync manual: committed here, pushed by the user
+        print("committed; git.sync is manual, so it was not pushed", file=sys.stderr)
     return OK
 
 

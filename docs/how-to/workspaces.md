@@ -1,0 +1,61 @@
+# Set up and share a workspace
+
+A workspace is a git repo with a `dockitchen.workspace.yaml` at its top. One person makes it, the others clone it,
+and everyone names it once so `dockitchen` finds it from any folder.
+
+The examples use `https://git.example.com/team/docs.git` as the shared repo; use your own. Every `console` block on
+this page runs in the package's tests, so the commands and the lines they print are the real ones (`...` stands for a
+path or a commit id that differs on your machine).
+
+## Make a workspace
+
+Make it in a new folder and push it to an empty repo on your git host:
+
+```console
+$ dockitchen init team-docs --remote https://git.example.com/team/docs.git
+created workspace .../team-docs
+push ok
+added workspace 'team-docs': .../team-docs
+```
+
+To have DocKitchen create the repo too, use `--create github` (it runs `gh`) or `--create gitlab` (it runs `glab`)
+in place of `--remote`. With neither flag, `init` contacts no host.
+
+## Join a workspace
+
+A teammate clones it and gives it a name of their own:
+
+```console
+$ dockitchen clone https://git.example.com/team/docs.git gil-docs --name docs
+cloned https://git.example.com/team/docs.git into .../gil-docs
+added workspace 'docs': .../gil-docs
+$ dockitchen workspace list
+* team-docs  .../team-docs
+  docs  .../gil-docs
+```
+
+The first workspace you name is the current one: `dockitchen` uses it when you run it outside every workspace.
+`dockitchen workspace use docs` changes that.
+
+If you are not sure which of these you need, run `dockitchen connect git`. It asks, then checks that you can fetch
+from and push to the remote.
+
+## Commit a change
+
+`dockitchen commit` commits exactly the paths you name, with your own git identity. `--requested-by` records who
+asked for the change (a teammate in a chat, for example). `--push` pushes it, but only when it is the one commit
+waiting; any other local commit is yours to push.
+
+```console
+$ cd team-docs
+$ echo "Our style rules." > docs/rules.md
+$ dockitchen commit -m "Add the style rules" --requested-by Gil --push docs/rules.md
+committed ...
+pushed ...
+```
+
+## Pull and push for every change
+
+By default (`git: {sync: manual}` in the workspace file), a change made from a page or chat is committed and left for
+you to push. Set `git: {sync: auto}` and DocKitchen pulls (`git pull --ff-only`) before each change and pushes the
+change's own commit after it. It never pushes other local commits and never forces a push.
