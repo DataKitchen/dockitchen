@@ -144,7 +144,7 @@ class Settings:
                 "title_words": self.title_words, "site_repo_url": self.site_repo_url,
                 "procedures": {k: s(v) for k, v in self.procedures.items()}, "git": self.git, "extra": self.extra,
                 "org": None if self.org is None else {"name": self.org.name, "repo": self.org.repo,
-                                                      "rev": self.org.rev},
+                                                      "rev": self.org.rev, "path": self.org.rel},
                 "org_root": s(self.org_root), "publishers": {k: s(v) for k, v in self.publishers.items()},
                 "include_labels": self.include_labels, "kind_accent": self.kind_accent, "library_title": self.library_title,
                 "site_hero_script": self.site_hero_script}

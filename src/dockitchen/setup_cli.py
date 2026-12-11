@@ -387,8 +387,10 @@ def doctor_cmd(argv: list[str]) -> int:
             print(out["error"])
             ok = False
         else:
-            print(f"org {spec.name} in workspace ok" if spec.path is not None
-                  else f"org {spec.name} @ {spec.rev[:7]} ok")
+            overridden = spec.path is not None and out["override"]
+            if not overridden:
+                print(f"org {spec.name} in workspace ok" if spec.path is not None
+                      else f"org {spec.name} @ {spec.rev[:7]} ok")
             if out["warning"]:
                 print(out["warning"])
     return 0 if ok else 1

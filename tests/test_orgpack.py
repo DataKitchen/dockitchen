@@ -464,3 +464,45 @@ def test_org_fetch_path_pack_says_nothing_to_fetch(tmp_workspace, capsys):
     assert json.loads(capsys.readouterr().out)["path"] == "org/acme"
     assert cli.main(["doctor"]) == 0
     assert "org acme in workspace ok" in capsys.readouterr().out
+
+
+# --- Step 2.2a final review fixes ------------------------------------------------------------------------------------
+def test_ssh_default_skipped_when_config_sets_it(monkeypatch, tmp_path):
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("[core]\n\tsshCommand = ssh -i k\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    env = orgpack._git_env()
+    assert "GIT_SSH_COMMAND" not in env and env["GIT_TERMINAL_PROMPT"] == "0"
+    cfg.write_text("")
+    assert orgpack._git_env()["GIT_SSH_COMMAND"] == "ssh -o BatchMode=yes"
+
+
+def test_repo_starting_with_dash_is_not_an_option(tmp_path, monkeypatch):
+    monkeypatch.setenv(orgpack.CACHE_ENV, str(tmp_path / "cache"))
+    spec = orgpack.OrgSpec("acme", "--upload-pack=x@h:", "abc1234")
+    with pytest.raises(orgpack.OrgError, match="can't check out"):
+        orgpack.fetch(spec)
+    with pytest.raises(orgpack.OrgError, match="can't read main"):
+        orgpack.remote_main(spec)
+
+
+def test_user_override_of_path_pack_warns(tmp_workspace, tmp_path, capsys):
+    _path_pack(tmp_workspace)
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    (clone / orgpack.PACK_FILE).write_text("name: acme\n")
+    _override("acme", clone)
+    msg = ("warning: user config orgs.acme.path overrides the pack in this workspace at org/acme; "
+           "remove it to use the workspace's pack")
+    assert cli.main(["org", "status"]) == 0
+    assert msg in capsys.readouterr().out
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert msg in out and "in workspace ok" not in out
+    assert workspace.settings().org_root == clone.resolve()
+
+
+def test_settings_json_org_path(tmp_workspace):
+    _path_pack(tmp_workspace)
+    assert workspace.settings().as_json()["org"]["path"] == "org/acme"

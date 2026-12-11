@@ -166,8 +166,19 @@ def _git_env() -> dict[str, str]:
     passphrase), so a server job fails fast instead of hanging."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_REPO_VARS}
     env["GIT_TERMINAL_PROMPT"] = "0"
-    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    if "GIT_SSH_COMMAND" not in env and not _configured_ssh_command(env):
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"   # the env beats git config, so only when the user set neither
     return env
+
+
+def _configured_ssh_command(env: dict[str, str]) -> bool:
+    """True when the user's global/system git config sets core.sshCommand."""
+    try:
+        p = subprocess.run(["git", "config", "--get", "core.sshCommand"], capture_output=True, text=True, env=env,
+                           timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0 and bool(p.stdout.strip())
 
 
 def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -223,7 +234,7 @@ def fetch(spec: OrgSpec) -> Path:
         return d                                       # process just finished it
     tmp = Path(tempfile.mkdtemp(dir=d.parent, prefix=f".{spec.rev}-"))
     try:
-        p = _git("clone", "--quiet", "--no-checkout", spec.repo, str(tmp))
+        p = _git("clone", "--quiet", "--no-checkout", "--", spec.repo, str(tmp))
         if p.returncode != 0:
             raise _fetch_error(spec, _tail(p))
         p = _git("checkout", "--quiet", "--detach", spec.rev, cwd=tmp)
@@ -345,7 +356,10 @@ def status(spec: OrgSpec, settings=None) -> dict:
         return out
     out["root"] = str(root)
     if spec.path is not None:
-        pass                                           # the workspace's own commit pins it: no head, no drift
+        # the workspace's own commit pins it: no head, no drift
+        if local is not None:
+            out["warning"] = (f"warning: user config orgs.{spec.name}.path overrides the pack in this workspace at "
+                              f"{spec.rel}; remove it to use the workspace's pack")
     elif local is not None:
         head = _git("rev-parse", "HEAD", cwd=root).stdout.strip() or None
         out["head"] = head
@@ -379,7 +393,7 @@ def shadowed(settings, pack_root: Path) -> list[str]:
 
 def remote_main(spec: OrgSpec) -> str:
     """The sha of the pack repo's `main` branch."""
-    p = _git("ls-remote", spec.repo, "refs/heads/main")
+    p = _git("ls-remote", "--", spec.repo, "refs/heads/main")
     sha = p.stdout.split()[0] if p.returncode == 0 and p.stdout.split() else None
     if not sha:
         raise OrgError(f"org {spec.name}: can't read main from {spec.repo} ({_tail(p) or 'no main branch'})")
