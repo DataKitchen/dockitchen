@@ -62,7 +62,7 @@ engine reads: panel, meta-review, shape, voice, publish destinations). Use a sho
 
 ## Templates
 
-Templates live in `<docs>/templates/<name>/template.yaml`, shared rule files in `<docs>/templates/_shared/`, publish
+Templates live in `<docs>/templates/<name>/template.yaml` (schema `<docs>/templates/schema.json`), shared rule files in `<docs>/templates/_shared/`, publish
 destinations in `<docs>/destinations/<name>.yaml`. A document reads only its own snapshot, so editing a template never
 changes how an existing document reruns. Every template change is a commit (no approval step; undo is `git revert`
 then `dockitchen canvases rebuild --template <name>`).

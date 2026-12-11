@@ -86,3 +86,13 @@ def test_commands_reference_skill():
         text = p.read_text()
         assert "$ARGUMENTS" in text, p.name
         assert "dockitchen" in text.split("---\n", 2)[2], p.name
+
+
+def test_open_asks_before_publishing():
+    """/dockitchen:open prints a link; with no link yet it says so and publishes only after the user says go."""
+    text = (ROOT / "commands" / "open.md").read_text().split("---\n", 2)[2]
+    steps = [s for s in re.split(r"\n(?=\d+\. )", text) if re.match(r"\d+\. ", s) and "publish" in s.lower()]
+    assert steps, "open.md never says what happens when there is no link"
+    assert "publishes\nnothing" in text or "publishes nothing" in text
+    for s in steps:
+        assert "no link" in s.lower() and "ask" in s.lower() and "go" in s.lower(), s
