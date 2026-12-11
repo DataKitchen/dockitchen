@@ -100,7 +100,25 @@ def find(kind: Kind, rel: str | Path) -> Path:
         p = d / rel
         if p.exists():
             return p
-    return dirs[0] / rel
+    return _new_path(kind, rel, dirs)
+
+
+def _new_path(kind: str, rel: str | Path, dirs: tuple[Path, ...]) -> Path:
+    """Where a file that exists nowhere goes: the first layer's. Except a shared part (`_shared/...`) of a path pack
+    whose workspace has a templates folder but no `_shared/` in it: that goes to the pack's templates/_shared. Whole
+    templates stay in the workspace."""
+    first = dirs[0] / rel
+    if kind != "templates" or Path(rel).parts[:1] != ("_shared",):
+        return first
+    s = _settings_or_none(True)
+    if s is None or not s._pack_in_workspace() or s.org_root is None:
+        return first
+    pack = Path(s.org_root) / "templates"
+    own = s.layers("templates")
+    mine = next((d for d in own if d != pack), None)
+    if pack in dirs and mine is not None and not (mine / "_shared").is_dir():
+        return pack / rel
+    return first
 
 
 def listing(kind: Kind, pattern: str) -> list[Path]:

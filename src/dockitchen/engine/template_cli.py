@@ -1126,7 +1126,7 @@ def apply_image_style_edit(rec: dict, git: bool = True, rebuild: bool = True) ->
     except tl.TemplateError as e:
         _bad(f"refused: {e}")
     f = _save_target("templates", tl.image_style_path(name)) if action == "image_style_save" else \
-        tl.templates_root() / tl.image_style_path(name)
+        content.find("templates", tl.image_style_path(name))
     in_pack = content.owner(f) == "pack"
     if action == "image_style_save" and not rec.get("base_sha"):
         _bad("refused: saving over an image style needs base_sha (the settings the page started from)")

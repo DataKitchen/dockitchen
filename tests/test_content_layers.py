@@ -348,3 +348,22 @@ def test_repo_pack_keeps_the_workspace_layer_first(tmp_workspace, make_pack):
     repo, head = make_pack({})
     root = _workspace(tmp_workspace, repo, head)
     assert workspace.settings().layers("personas")[0] == root / "personas"
+
+
+def test_new_shared_files_go_to_the_pack_when_the_workspace_has_no_shared_folder(path_pack):
+    """R21, per folder: the workspace has templates/ (its own whole templates) but no templates/_shared/."""
+    from dockitchen.engine import template_cli as tc
+    root, pack = path_pack
+    (root / "templates").mkdir()
+    (root / "templates" / "keep.txt").write_text("x\n")
+    for args in (("add", "-A"), ("commit", "-q", "-m", "ws templates")):
+        _git(root, *args)
+    assert content.find("templates", "_shared/image-styles/new.yaml") == pack / "templates/_shared/image-styles/new.yaml"
+    assert content.find("templates", "mine/template.yaml") == root / "templates/mine/template.yaml"     # whole templates stay
+    tc.apply_image_style_edit({"action": "image_style_save_as", "style": "plain", "name": "fancy",
+                               "data": {**STYLE, "label": "Fancy"}, "by": "test"}, git=True, rebuild=False)
+    assert (pack / "templates/_shared/image-styles/fancy.yaml").is_file() and not (root / "templates/_shared").exists()
+    assert "org/acme/templates/_shared/image-styles/fancy.yaml" in _committed(root)
+    # with a _shared/ of its own, the workspace keeps new shared files
+    (root / "templates/_shared").mkdir()
+    assert content.find("templates", "_shared/x.md") == root / "templates/_shared/x.md"
