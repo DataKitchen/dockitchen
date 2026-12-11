@@ -367,3 +367,27 @@ def test_new_shared_files_go_to_the_pack_when_the_workspace_has_no_shared_folder
     # with a _shared/ of its own, the workspace keeps new shared files
     (root / "templates/_shared").mkdir()
     assert content.find("templates", "_shared/x.md") == root / "templates/_shared/x.md"
+
+
+# ---- Fix round 2: shadowing means a workspace-layer file over a pack file, never the pack over itself ----------------
+
+def test_path_pack_without_workspace_folders_shadows_nothing(path_pack, capsys):
+    from dockitchen import cli
+    root, pack = path_pack
+    s = workspace.settings()
+    assert orgpack.shadowed(s, s.org_root) == []
+    assert orgpack.status(s.org, s)["shadowed"] == []
+    assert cli.main(["org", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "shadowed: 0" in out and "personas/" not in out
+
+
+def test_path_pack_still_lists_a_real_workspace_file_over_a_pack_file(path_pack, capsys):
+    from dockitchen import cli
+    root, pack = path_pack
+    (root / "personas/reviewers").mkdir(parents=True)
+    (root / "personas/reviewers/a.md").write_text("Workspace a.\n")
+    s = workspace.settings()
+    assert orgpack.shadowed(s, s.org_root) == ["personas/reviewers/a.md"]
+    assert cli.main(["org", "status"]) == 0
+    assert "shadowed: 1\n  personas/reviewers/a.md" in capsys.readouterr().out

@@ -364,9 +364,11 @@ def shadowed(settings, pack_root: Path) -> list[str]:
     """The pack's content files (`<kind>/<path>`) the workspace's own content folders also hold: the workspace's win."""
     out = []
     for kind in ("templates", "personas", "destinations"):
-        own = settings.layers(kind)[0]
         base = pack_root / kind
-        if not base.is_dir():
+        # the workspace layer: the first layer that is not the pack's own folder (a path pack with no folder of its
+        # own for this kind lists the pack first, and the workspace's absent folder second)
+        own = next((d for d in settings.layers(kind) if d.resolve() != base.resolve()), None)
+        if own is None or not base.is_dir():
             continue
         for f in sorted(base.rglob("*")):
             rel = f.relative_to(base)
