@@ -19,7 +19,9 @@ STYLE = {"name": "plain", "label": "Plain", "hero": {"generator": "website", "la
 
 
 def _git(cwd, *args) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    # a fixed identity: the test HOME has none, and neither do CI runners
+    ident = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
+    return subprocess.run(["git", *ident, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 @pytest.fixture(autouse=True)
