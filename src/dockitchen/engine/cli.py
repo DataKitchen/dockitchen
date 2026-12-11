@@ -1122,7 +1122,12 @@ def cmd_delete(args) -> int:
     return OK
 
 
-WEB_PUBLISHERS = {"blog_draft", "answer_draft"}     # publishers that put a page on a website
+def _site_publishers() -> set:
+    """The publishers that put a page on a site: the ones the workspace or its org pack defines (`publishers:`).
+    A Google Doc export is not a publish step, so it never counts."""
+    from dockitchen.workspace import current
+    s = current()
+    return set(s.publishers) if s is not None else set()
 
 
 def prune_plan(doc: str, step: str) -> dict:
@@ -1182,7 +1187,8 @@ def _web_publish_block(doc: str, g, step: str) -> str:
     whole document) or a website publish step inside a version."""
     recs = _published_json(doc)
     web = {str(k): v for k, v in recs.items() if not str(k).startswith("gdoc")}
-    pub_steps = _ids.sort_ids(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in WEB_PUBLISHERS)
+    site = _site_publishers()
+    pub_steps = _ids.sort_ids(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in site)
     old = [k for k, v in web.items() if not (isinstance(v, dict) and v.get("head"))]
     loose = [i for i in pub_steps if _version_of(doc, g, i) is None]
     if old or loose:

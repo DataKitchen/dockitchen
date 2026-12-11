@@ -152,14 +152,6 @@ def test_actions_path(tmp_workspace, tmp_path):
     assert resolve_run_path("d", "actions/x.py") == Path(dockitchen.__file__).resolve().parent / "actions" / "x.py"
 
 
-def test_site_repo_unset_is_an_error(tmp_workspace):
-    from dockitchen.publishers import answer_draft, blog_draft
-    tmp_workspace()
-    for mod in (blog_draft, answer_draft):
-        with pytest.raises(ValueError, match="set site_repo in dockitchen.workspace.yaml or pass --set site_repo=<path>"):
-            mod._default_repo()
-
-
 def test_plugin_host_step_api(tmp_workspace, tmp_path):
     """Review Focus 2: step code importing engine.document runs in the plugin host, its Document is the class the
     host parsed with, and plugin_pythonpath reaches the plugin (as dk_brand did through writer/images)."""

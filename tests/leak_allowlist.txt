@@ -1,7 +1,5 @@
 # DataKitchen values still in the package, one per line: <path>[:<lines>] | <reason> | <removed in>
 # Paths are relative to src/dockitchen/; <lines> is a number or a range. Read by tests/test_leaks.py, which fails
 # on a stale entry (file gone, or lines past its end).
-publishers/blog_draft.py | the DataKitchen website blog publisher | Step 2.2 (website publishers move to the workspace)
-publishers/answer_draft.py | the DataKitchen website /answers/ publisher | Step 2.2 (website publishers move to the workspace)
 engine/template_cli.py:206-245 | backfill code (_published_kind, propose) naming the dk-/pharma- templates and the pharma audience; 214-242 in Task 2, 205-244 in Task 5 | leak gate (after Step 2.2)
 engine/template_cli.py:1231 | check-shape backfill: the starter template a template-less seed looks like (dk-/pharma-); 1188 before Task 11, 1203 before Step 2.2a Task 4 | leak gate (after Step 2.2)

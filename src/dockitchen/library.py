@@ -161,7 +161,7 @@ def canvas_status(d: Path) -> str:
 
 
 def publish_label(key: str) -> str:
-    """How the pages name a publish target (`blog_draft:main`, `gdoc`, a destination name): the workspace's
+    """How the pages name a publish target (`<publisher>:<site>`, `gdoc`, a destination name): the workspace's
     publish_labels, else the destination's label, else the key itself."""
     from dockitchen.workspace import current
     s = current()

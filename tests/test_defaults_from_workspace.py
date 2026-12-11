@@ -126,17 +126,3 @@ def test_canvas_page_carries_the_title(tmp_workspace):
     """The page template's <title> is the placeholder build_canvas and view replace."""
     from dockitchen import flow_canvas as fc
     assert fc.TITLE_TAG in (fc.HERE / "flow_canvas.html").read_text()
-
-
-# -- the website repo's clone URL ------------------------------------------------------------------------------------
-
-def test_site_repo_url_from_workspace(tmp_workspace, tmp_path):
-    from dockitchen import publishers
-    tmp_workspace(site_repo_url="git@example.com:acme/site.git")
-    with pytest.raises(ValueError, match=r"git clone git@example\.com:acme/site\.git"):
-        publishers.require_site_repo(tmp_path / "nowhere")
-    tmp_workspace()
-    with pytest.raises(ValueError) as e:
-        publishers.require_site_repo(tmp_path / "nowhere")
-    assert "git clone" not in str(e.value) and "site_repo=<path>" in str(e.value)
-    assert not hasattr(publishers, "SITE_REPO_URL")

@@ -63,7 +63,7 @@ def test_every_module_imports():
         if name == "dockitchen.__main__":
             continue   # running it is test_package.test_python_m; importing it would call sys.exit
         importlib.import_module(name)
-    for name in ("dockitchen.engine.cli", "dockitchen.backends.claude_cli", "dockitchen.publishers.blog_draft",
+    for name in ("dockitchen.engine.cli", "dockitchen.backends.claude_cli", "dockitchen.publishers",
                  "dockitchen.flow_canvas", "dockitchen.library", "dockitchen.publish_queue", "dockitchen.meta_review",
                  "dockitchen.gdoc_export", "dockitchen.doc_kind", "dockitchen.hooks.library_hook"):
         importlib.import_module(name)
