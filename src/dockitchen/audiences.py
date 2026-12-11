@@ -10,7 +10,8 @@ An audience is named in the workspace file with its rules:
         name_prefix: <prefix>     # a destination named with this prefix is for it
         reviewers: [<reviewer>]   # reviewers who join the panel only for this audience
 
-`legacy_kinds.flags` names more seed regexes, and `legacy_kinds.rows` maps flags to a label and a publish target. Every
+`legacy_kinds.flags` names more seed regexes, `legacy_kinds.rows` maps flags to a label and a publish target, and
+`legacy_kinds.published` maps a publish record (site, kind) to a template (template_cli, backfill). Every
 regex is compiled case-insensitive. With neither key (or outside a workspace) a document has no audience and its
 legacy kind is {"label": "Document", "target": ""}.
 """
@@ -83,12 +84,18 @@ def flags_for_seed(seed: str) -> set[str]:
     return set(for_seed(seed)) | {f for f, rx in flags.items() if _search(rx, seed, f"legacy_kinds.flags.{f}")}
 
 
-def legacy_row(seed: str) -> dict:
-    """{label, target}: the first `legacy_kinds.rows` row whose `when` flags all hold for the seed, else Document."""
+def legacy_kinds() -> dict:
+    """The workspace's `legacy_kinds` map ({} outside a workspace)."""
+    return _legacy()
+
+
+def legacy_row(seed: str, extra_flags=()) -> dict:
+    """{label, target}: the first `legacy_kinds.rows` row whose `when` flags all hold for the seed (plus
+    `extra_flags`), else Document."""
     rows = _legacy().get("rows") or []
     if not isinstance(rows, list):
         raise WorkspaceError(f"{FILE}: legacy_kinds.rows must be a list, got {rows!r}")
-    flags = flags_for_seed(seed)
+    flags = flags_for_seed(seed) | set(extra_flags)
     for row in rows:
         if not isinstance(row, dict):
             raise WorkspaceError(f"{FILE}: a legacy_kinds row must be a mapping, got {row!r}")

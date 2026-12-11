@@ -203,8 +203,32 @@ def cmd_adopt(args) -> int:
 SKIP_DOCS = {"test-on-creating-answer": "test document"}
 
 
-def _published_kind(doc: str) -> tuple[str, str]:
-    """(template, why) from published.json, the strongest evidence of what a document is."""
+def _published_rows() -> list[dict]:
+    """The workspace's `legacy_kinds.published` rows: {when: {site?, kind: blog|answer}, target}."""
+    from dockitchen import audiences
+    from dockitchen.workspace import FILE, WorkspaceError
+    rows = audiences.legacy_kinds().get("published") or []
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("when"), dict) for r in rows):
+        raise WorkspaceError(f"{FILE}: legacy_kinds.published must be a list of {{when: {{kind: ...}}, target: ...}} "
+                             f"rows, so fix that key.")
+    return rows
+
+
+def _row_target(rows: list[dict], kind: str, sites: set[str]) -> str:
+    for r in rows:
+        w = r["when"]
+        if w.get("kind") == kind and (not w.get("site") or w["site"] in sites):
+            return str(r.get("target") or "")
+    return ""
+
+
+def _published_kind(doc: str, audience_sites: frozenset = frozenset()) -> tuple[str, str] | None:
+    """(template, why) from published.json, the strongest evidence of what a document is, by the workspace's
+    `legacy_kinds.published` rows; None when no row names it. A record's site is its key's `:<site>` or the
+    `/sites/<site>/` of its path; `audience_sites` (the seed's audiences) count as sites too."""
+    rows = _published_rows()
+    if not rows:
+        return None
     f = doc_paths(doc).root / "published.json"
     try:
         recs = json.loads(f.read_text()) if f.exists() else {}
@@ -213,36 +237,42 @@ def _published_kind(doc: str) -> tuple[str, str]:
     for key, rec in sorted(recs.items(), key=lambda kv: kv[1].get("at", "") if isinstance(kv[1], dict) else "",
                            reverse=True):
         pub, _, site = key.split("@", 1)[0].partition(":")     # a version's publish: <target>@<head>
+        kind = {"blog_draft": "blog", "answer_draft": "answer"}.get(pub)
+        if not kind:
+            continue
         path = str((rec or {}).get("path", "")) if isinstance(rec, dict) else ""
-        pharma = site == "pharma" or "/sites/pharma/" in path
-        if pub == "blog_draft":
-            return ("pharma-blog" if pharma else "dk-blog"), f"published as {key}"
-        if pub == "answer_draft":
-            return ("pharma-answer" if pharma else "dk-answer"), f"published as {key}"
-    return "", ""
+        sites = {site} | set(audience_sites) | set(re.findall(r"/sites/([^/]+)/", path))
+        target = _row_target(rows, kind, sites)
+        if target:
+            return target, f"published as {key}"
+    return None
 
 
-def propose(doc: str) -> tuple[str, str]:
+def propose(doc: str) -> tuple[str, str] | None:
+    """(template, why) a document made before templates should adopt, or None when the workspace's `legacy_kinds`
+    rows give no guess."""
     from dockitchen import audiences, doc_kind
     p = doc_paths(doc)
     seed = p.seed.read_text() if p.seed.exists() else ""
     cur = heads.main_text(doc)       # the shared version: every machine proposes the same template
-    pharma = "pharma" in audiences.for_seed(seed)
-    t, why = _published_kind(doc)
-    if t:      # the type from the publish record; pharma when the record or the seed says so (nbrx: pharma canonical)
-        if pharma and not t.startswith("pharma-"):
-            return "pharma-" + t.split("-", 1)[1], why + ", seed says pharma"
-        return t, why
+    auds = audiences.for_seed(seed)
+    got = _published_kind(doc, frozenset(auds))
+    if got:    # the type from the publish record; the seed's audience can move it (a canonical audience wins)
+        plain = _published_kind(doc)
+        return got if got == plain or not plain else (got[0], got[1] + ", seed says " + ", ".join(auds))
     title = (re.search(r"^# (.+)$", cur, re.M) or re.search(r"^# (.+)$", seed, re.M))
     if re.search(r"^## Answer\s*$", cur, re.M):
-        kind, why = "answer", "## Answer in current.md"
+        extra, why = {"answer"}, "## Answer in current.md"
     elif title and title.group(1).strip().endswith("?"):
-        kind, why = "answer", "title ends in ?"
+        extra, why = {"answer"}, "title ends in ?"
     elif doc_kind.is_answer(seed):
-        kind, why = "answer", "seed mentions an answer page"
+        extra, why = {"answer"}, "seed mentions an answer page"
     else:
-        kind, why = "blog", "no answer shape"
-    return f"{'pharma' if pharma else 'dk'}-{kind}", why + (", seed says pharma" if pharma else "")
+        extra, why = set(), "no answer shape"
+    target = audiences.legacy_row(seed, extra)["target"]
+    if not target:
+        return None
+    return target, why + (", seed says " + ", ".join(auds) if auds else "")
 
 
 def meta_line(meta: dict) -> str:
@@ -294,7 +324,12 @@ def cmd_backfill(args) -> int:
                 rows.append({"doc": doc, "template": "", "why": SKIP_DOCS[doc], "published": published,
                              "changes": "", "action": "skip"})
                 continue
-            name, why = propose(doc)
+            got = propose(doc)
+            if got is None:
+                rows.append({"doc": doc, "template": "", "why": "no legacy_kinds row names it: add one to the "
+                             "workspace file and plan again", "published": published, "changes": "", "action": "skip"})
+                continue
+            name, why = got
             rows.append({"doc": doc, "template": name, "why": why, "published": published,
                          "changes": _changes(doc, name), "action": "adopt"})
         with out.open("w", newline="") as f:
@@ -1227,8 +1262,11 @@ def shape_for_doc(doc: str) -> tuple[list[str], list[str]]:
     snap = tl.read_snapshot(doc)
     if snap is None:
         from dockitchen import doc_kind
-        k = doc_kind.for_doc(doc)      # no template yet: the starter template its seed looks like
-        t = tl.load(("pharma-" if "pharma" in k["audiences"] else "dk-") + ("answer" if k["is_answer"] else "blog"))
+        k = doc_kind.for_doc(doc)      # no template yet: the starter template its seed looks like (a legacy_kinds row)
+        if not k["publish_target"]:
+            _bad(f"{doc} has no template and the workspace's legacy_kinds has no row for it; "
+                 f"add one to the workspace file, or adopt a template with `template backfill`.")
+        t = tl.load(k["publish_target"])
         return tl.required_shape(t), list((t.get("shape") or {}).get("checks") or [])
     return tl.required_shape(snap.template, snap.destinations), list((snap.template.get("shape") or {}).get("checks") or [])
 

@@ -727,7 +727,7 @@ def template_data(docname: str) -> dict:
         snap = tl.read_snapshot(docname)
         if snap is None:
             from dockitchen.engine.template_cli import propose
-            out["suggest"] = propose(docname)[0]
+            out["suggest"] = (propose(docname) or [""])[0]
             return out
         out["has"] = True
         out["doc"] = tl.snapshot_viewer_data(snap)

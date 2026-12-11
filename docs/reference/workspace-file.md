@@ -143,7 +143,19 @@ legacy_kinds:
     - {when: [], label: Document, target: ""}
 ```
 
-The `flags` regexes are case-insensitive. Default: `{}` (every legacy document is a `Document`).
+`published` maps a document's publish record to the template `template backfill` proposes: a list of
+`{when: {site: <name>, kind: blog|answer}, target: <template>}` rows; the first row whose `kind` matches the record
+and whose `site` (optional) is the record's site, the `/sites/<site>/` of its path, or one of the seed's audiences wins.
+`rows` also gives the starter template `check-shape` loads for a document with no template yet.
+
+```yaml
+  published:
+    - {when: {site: <name>, kind: blog}, target: <template>}
+    - {when: {kind: blog}, target: <template>}
+```
+
+The `flags` regexes are case-insensitive. Default: `{}` (every legacy document is a `Document`, and backfill makes no
+guess).
 
 ### `publish_labels`
 
