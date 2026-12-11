@@ -548,8 +548,8 @@ def _check_step_settings(ss) -> list[str]:
             errs.append(f"step {sid}: max_rounds must be 1 to {loops.MAX_ROUNDS}")
         if "panel" in st and not (isinstance(st["panel"], list) and all(r in reviewers for r in st["panel"])):
             errs.append(f"step {sid}: panel must name existing reviewers ({', '.join(sorted(reviewers))})")
-        if "pick" in st and st["pick"] not in branches.PICKS:
-            errs.append(f"step {sid}: pick must be chris or judge")
+        if "pick" in st and branches.LEGACY_PICKS.get(st["pick"], st["pick"]) not in branches.PICKS:
+            errs.append(f"step {sid}: pick must be human or judge")
         if "then" in st:
             try:
                 th = branches._then(st["then"])

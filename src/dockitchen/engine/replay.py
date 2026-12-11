@@ -1,7 +1,7 @@
 """Replay: rerun a step and everything below it, in graph order.
 
 A step that stops skips its whole subtree; sibling branches keep running. The
-open stops come back as a list, and Claude Code records Chris's decision on each
+open stops come back as a list, and Claude Code records the user's decision on each
 with retarget / keep_edit / drop_step / edit_to_revise, then replays again.
 
 Which planner the CLI uses:
@@ -178,7 +178,7 @@ def drop_step(doc: str, step_id: str) -> None:
 
 
 def edit_to_revise(doc: str, step_id: str, comments: str) -> None:
-    """Turn a hand edit into a revise step whose body is Chris's comments."""
+    """Turn a hand edit into a revise step whose body is the user's comments."""
     st = _load(doc, step_id)
     st.action = "revise"
     st.body = comments if comments.endswith("\n") else comments + "\n"

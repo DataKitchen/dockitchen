@@ -1,4 +1,4 @@
-"""`dockitchen view <doc>`: look at a document's step graph without changing anything (Chris, 2026-12-10).
+"""`dockitchen view <doc>`: look at a document's step graph without changing anything (2026-12-10).
 
     dockitchen view <doc>             a text tree of the steps, like `git log --graph`
     dockitchen view <doc> --ascii     the same in plain ASCII

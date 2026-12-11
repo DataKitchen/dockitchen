@@ -699,3 +699,19 @@ def test_slugs_stay_short_with_short_names(doc, picks):
                                             V("a" * 24, "Other", "y")], then="none")
     assert plan.slugs == {"six-seinfeld-quotes": D, "a" * 24: f"{D}-{'a' * 24}"}
     assert all(len(s) <= len(D) + 1 + branches.MAX_NAME for s in plan.slugs.values())
+
+
+def test_human_pick_runs_nothing_and_chris_is_the_old_name(doc, picks):
+    """Task 11b: `human` is the keyword; `chris` is read forever as an alias and nothing new is written as `chris`."""
+    assert branches.plan_branch(D, "s001", two(), then="none", pick="human").pick == "human"
+    assert branches.plan_branch(D, "s001", two(), then="none", pick="chris").pick == "human"
+    with pytest.raises(ValueError, match="pick must be human or judge"):
+        branches.plan_branch(D, "s001", two(), then="none", pick="nobody")
+
+
+def test_template_pick_check_accepts_human_and_the_old_alias(monkeypatch):
+    from dockitchen.engine import template_cli as tc
+    monkeypatch.setattr(tc.tl, "reviewer_choices", lambda: [])
+    assert tc._check_step_settings({"s": {"pick": "human"}}) == []
+    assert tc._check_step_settings({"s": {"pick": "ch" + "ris"}}) == []
+    assert tc._check_step_settings({"s": {"pick": "x"}}) == ["step s: pick must be human or judge"]

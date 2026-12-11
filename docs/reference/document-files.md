@@ -29,18 +29,18 @@ every command (`run <doc> <id>`, `checkout <doc> <id>`, `--after <id>`).
 | Made | Step id | Run folder |
 | --- | --- | --- |
 | before 0.0.6 | `s001`, `s002`, … | `001`, `002`, … |
-| from 0.0.6 | `s<yymmddHHMMSS>-<user>`, e.g. `s261211142233-gil` (the time is UTC) | `<n>-<user>-<yymmddHHMMSS>`, e.g. `3-chris-261211142233` |
+| from 0.0.6 | `s<yymmddHHMMSS>-<user>`, e.g. `s261211142233-gil` (the time is UTC) | `<n>-<user>-<yymmddHHMMSS>`, e.g. `3-ana-261211142233` |
 
 - `<user>` is who made it: `$DOCKITCHEN_USER`, else the first word of `git config user.name`,
   else `$USER`, in lowercase letters and digits, at most 16 characters. So two people adding steps to one document never
   pick the same id, and no counter in `state.yaml` has to be shared.
 - Old ids are never renamed. A document can hold both kinds.
 - **Order.** Old ids come first, by number; new ids follow, by time: `seed`, `s014`, `s015`, `s261211142233-gil`,
-  `s261211142234-chris`. Every place that orders steps uses this order: the graph, the latest step, `view`, the canvas,
+  `s261211142234-ana`. Every place that orders steps uses this order: the graph, the latest step, `view`, the canvas,
   and a template's `adopted_after` (a template adopted after `s010` applies to `s014` and to every new id).
 - **Two steps in one second** never collide: the id is moved on by a second until it is free and sorts after every step
   the document has. A step id is never reused while its file or its `build/` folder exists.
-- **Runs** are ordered by their leading number. `step@3`, `step@003` and `step@3-chris-261211142233` all name a run;
+- **Runs** are ordered by their leading number. `step@3`, `step@003` and `step@3-ana-261211142233` all name a run;
   a bare number finds the old `003` or the new run numbered 3.
 - **Who made a step.** A new step's file has `by: <user>`, or `by: <user> (for <name>)` when
   `$DOCKITCHEN_REQUESTED_BY` is set (a session acting on someone's request). Old step files are never rewritten to add it.
@@ -61,11 +61,11 @@ one.
 # heads.yaml (shared)
 main: s261211142233-gil
 heads:
-  short: {step: s261211150102-chris, label: Short, slug: my-post-short, trail: [s261211150102-chris]}
+  short: {step: s261211150102-ana, label: Short, slug: my-post-short, trail: [s261211150102-ana]}
 ```
 
 ```yaml
-# .state/chris.yaml (Chris's own)
+# .state/ana.yaml (one person's own: .state/<user>.yaml)
 current: s014
 current_md_sha: 3f1c0a9b2e7d
 ```

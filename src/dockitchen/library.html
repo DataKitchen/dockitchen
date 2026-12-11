@@ -9,17 +9,17 @@
 <style>
 :root {
   --bg: #eef1ef; --surface: #ffffff; --fg: #17211c; --muted: #5b6962; --line: #d3dcd6; --line-strong: #9fb0a6;
-  --brand: #137742; --brand-deep: #0d4f2c; --brand-ink: #0f2a1b; --sage: #A9D08D; --accent-soft: #e4f2e9; --chris: #a2600a;
+  --brand: #137742; --brand-deep: #0d4f2c; --brand-ink: #0f2a1b; --sage: #A9D08D; --accent-soft: #e4f2e9; --amber: #a2600a;
   --shadow: 0 1px 2px rgba(0,0,0,.06), 0 6px 18px rgba(0,0,0,.06);
   --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #0e1411; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #2b3832; --line-strong: #3d4d45;
-  --accent-soft: #173023; --chris: #e8b45a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark } }
+  --accent-soft: #173023; --amber: #e8b45a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #0e1411; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #2b3832; --line-strong: #3d4d45;
-  --accent-soft: #173023; --chris: #e8b45a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark }
+  --accent-soft: #173023; --amber: #e8b45a; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--body); }
 .bar { background: linear-gradient(90deg, var(--brand-deep), var(--brand)); color: #fff; border-bottom: 3px solid var(--sage); }
@@ -28,7 +28,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--
 h1 { margin: 6px 0 4px; font: 700 30px/1.1 var(--display); }
 .lede { margin: 0; color: #d7ebcb; max-width: 62ch; }
 .bar .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-/* the three header buttons are one set: same height, padding, type and shape (Chris, 2026-12-04) */
+/* the three header buttons are one set: same height, padding, type and shape (2026-12-04) */
 .bar .actions > .themebtn, .bar .actions .howto > summary, .bar .actions > .btn { box-sizing: border-box; height: 36px;
   padding: 0 16px; font: 600 13px/1 var(--body); display: inline-flex; align-items: center; border-radius: 999px; }
 @media (max-width: 560px) { .bar .actions > .themebtn, .bar .actions .howto > summary, .bar .actions > .btn { height: 34px; padding: 0 12px; } }
@@ -59,12 +59,12 @@ a.card:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 .k { font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--brand); }
 :root[data-theme="dark"] .k { color: var(--sage); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .k { color: var(--sage); } }
-.k.accent { background: color-mix(in srgb, var(--chris) 16%, transparent); color: var(--chris); }
+.k.accent { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }
 .pubd { color: var(--brand); font-weight: 600; }
 :root[data-theme="dark"] .pubd { color: var(--sage); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pubd { color: var(--sage); } }
 .notpub { color: var(--muted); }
-.pend { color: var(--chris); }
+.pend { color: var(--amber); }
 /* Versions (named heads) and the last loop's before → after (loops and branches, 2026-12-09) */
 .vers .vk { font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 999px; border: 1px solid var(--brand); color: var(--brand); background: var(--surface); }
 .vers .lp { color: var(--fg); font-weight: 600; }
@@ -76,7 +76,7 @@ a.card:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 :root[data-theme="dark"] .open { color: var(--sage); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .open { color: var(--sage); } }
 .nocanvas { margin-left: auto; font: 500 12px var(--body); color: var(--muted); }
-.card.req { border-style: dashed; border-width: 2px; border-color: var(--chris); }
+.card.req { border-style: dashed; border-width: 2px; border-color: var(--amber); }
 .card.req .tile { background: repeating-linear-gradient(45deg, var(--brand-deep) 0 14px, var(--brand) 14px 28px); }
 .note { font-size: 13px; color: var(--muted); }
 .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--brand); display: inline-block; animation: sp 1s linear infinite; vertical-align: -1px; margin-right: 6px; }
@@ -143,7 +143,7 @@ textarea { min-height: 150px; resize: vertical; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .viewlink { color: var(--sage); } }
 .viewlink:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
 .finputs { display: grid; gap: 14px; }
-.finputs .req { color: var(--chris); font-weight: 700; }
+.finputs .req { color: var(--amber); font-weight: 700; }
 .finputs textarea.short { min-height: 70px; }
 @media (prefers-reduced-motion: reduce) { .card, .spin { transition: none; animation: none; } }
 </style>
@@ -215,7 +215,7 @@ textarea { min-height: 150px; resize: vertical; }
     m2.append(url ? el('span', 'open', 'Open canvas ↗') : el('span', 'nocanvas', 'No canvas yet'));
     b.append(m, m2); c.append(b); return c;
   }
-  // ---- Delete a document that was never published (Chris, 2026-12-04): an inline confirm, then deletereq/<id> + the Slack wake-up ----
+  // ---- Delete a document that was never published (2026-12-04): an inline confirm, then deletereq/<id> + the Slack wake-up ----
   let DELS = [], FOCUS = '';
   const CONFIRM = new Set(), HIDDEN = new Set();
   const delSel = (doc, what) => `.delrow[data-doc="${CSS.escape(doc)}"] [data-a="${what}"]`;
@@ -278,7 +278,7 @@ textarea { min-height: 150px; resize: vertical; }
     const match = (k) => !filt || k === filt;   // chips are the documents' kinds (their template labels)
     const list = DOCS.filter((d) => match(d.kind) && (!unpub || !(d.published && d.published.at)) && (!q || d.title.toLowerCase().includes(q)));
     document.getElementById('unpub').textContent = 'Unpublished (' + DOCS.filter((d) => match(d.kind) && !(d.published && d.published.at)).length + ')';
-    // Delete only documents never published to a website; a Google Doc copy does not count (Chris, 2026-12-04)
+    // Delete only documents never published to a website; a Google Doc copy does not count (2026-12-04)
     list.forEach((d) => g.append((d.web_published ?? !!d.published) ? card(d) : withDelete(d, card(d))));
     if (FOCUS) { const f = g.querySelector(FOCUS); FOCUS = ''; if (f) f.focus(); }
     if (!list.length && !reqs.length) g.append(el('div', 'empty', DOCS.length ? 'Nothing matches.' : 'No documents yet. Start one with “New document”.'));
@@ -293,7 +293,7 @@ textarea { min-height: 150px; resize: vertical; }
     document.querySelectorAll('.chipbtn[data-k]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.k === filt)); b.onclick = () => {
       filt = b.dataset.k; document.querySelectorAll('.chipbtn[data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); render(); }; });
   }
-  // Unpublished: combines with the kind chips and search (Chris, 2026-12-02)
+  // Unpublished: combines with the kind chips and search (2026-12-02)
   document.getElementById('unpub').onclick = (e) => { unpub = !unpub; e.currentTarget.setAttribute('aria-pressed', String(unpub)); render(); };
   document.getElementById('q').oninput = (e) => { q = e.target.value.trim().toLowerCase(); render(); };
 
@@ -402,7 +402,7 @@ textarea { min-height: 150px; resize: vertical; }
       const woke = await (window.WriterTV ? window.WriterTV.wakeServer('new-doc', 'library', `requests/${id}`) : Promise.resolve(false));
       if (!woke) DB.collection('requests').doc(id).set(Object.assign({}, req, { status: 'queued', note: 'Saved. Claude picks it up when a DocKitchen session next looks.' })).catch(() => {});
     } catch (err) {
-      fail('Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. Send your brief to Chris instead.');
+      fail('Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. Send your brief to the workspace owner instead.');
     } finally { send.disabled = false; send.textContent = 'Send to Claude'; }
   });
 

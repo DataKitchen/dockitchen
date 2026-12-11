@@ -222,7 +222,7 @@ Both commands print a plan without `--yes` and run nothing; the plan ends with `
   "Loop it" or "improve it" with no target is still the improve loop (Improve it, below).
 - **Branch** ("make a shorter cut", "try a shorter version and a warmer one"): 2 to 4 named versions, each a rewrite
   of one step with its own instruction, then `--then review` (default), `none` or `loop:<until>[:<rounds>]` on each,
-  and `--pick judge|chris` or no pick (the first version is current; `chris` means the user picks). Each version keeps
+  and `--pick judge|human` or no pick (the first version is current; `human` means the user picks). Each version keeps
   its own history, reviews and Publish box.
 
       dockitchen branch <doc> <step> --version "short: <instruction>" --version "warm: <instruction>" \

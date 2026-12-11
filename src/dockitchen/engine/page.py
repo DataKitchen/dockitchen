@@ -1,6 +1,6 @@
 """current.html: the current document as a reading page, images included.
 
-Chris (2026-11-10): "at the end of each writer loop generate a webpage with the document
+Requirement (2026-11-10): "at the end of each writer loop generate a webpage with the document
 and images, if any". Written next to current.md every time Writer refreshes it. Image
 paths stay relative to the document root, so the page opens straight from disk, and
 page_files() lists them for publishing it elsewhere (an Artifact's `files` map)."""

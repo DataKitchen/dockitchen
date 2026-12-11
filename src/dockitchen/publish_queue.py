@@ -1,4 +1,4 @@
-"""Publish through git (Chris, 2026-12-01). Writer records where a document should be published as a request file in
+"""Publish through git (2026-12-01). Writer records where a document should be published as a request file in
 the repo; the Mac server's `dockitchen-publish` minion pulls git every 20 minutes, publishes each pending request into
 the website repo, pushes it, and writes the result back into the same file.
 
@@ -8,7 +8,7 @@ the website repo, pushes it, and writes the result back into the same file.
     dockitchen publish-queue process [--dry-run]
 
 Targets are the destinations in writing/destinations/ that run as `server-queue` (the website's blog and answer
-destinations; Phase 1, Chris 2026-12-03). Settings resolve destination file -> the document's template (its
+destinations; Phase 1, 2026-12-03). Settings resolve destination file -> the document's template (its
 snapshot) -> the request. A request is pinned: it records the step it publishes and a hash of that step's document,
 and the server refuses it if the document changed since. A request file is
 writing/<doc>/publish_requests/<YYYYmmdd-HHMMSS>-<target>.yaml with status pending -> done | failed.
@@ -49,7 +49,7 @@ def docs_root() -> Path:
 
 def targets() -> dict[str, tuple[str, dict]]:
     """{destination: (publisher, settings)} for every destination the server queue runs (writing/destinations/).
-    Queued publishes go live (draft: "false" in the files, Chris 2026-12-01); a request can still ask for draft=true."""
+    Queued publishes go live (draft: "false" in the files, 2026-12-01); a request can still ask for draft=true."""
     from dockitchen.engine import templates_lib as tl
     out = {}
     for name in tl.list_destinations():
@@ -287,7 +287,7 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
                              env=env)
         if pub.returncode != 0:
             out = {**result, "status": "failed", "step": step.group(1), "error": (pub.stderr or pub.stdout).strip()[-600:]}
-            # Drop the step that failed (Chris, 2026-12-02): left in place it stays `current`, so the next request's step
+            # Drop the step that failed (2026-12-02): left in place it stays `current`, so the next request's step
             # hangs off a step that never ran and fails with "parent sNNN has not run".
             subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=_root(), capture_output=True, text=True, env=env)
         else:

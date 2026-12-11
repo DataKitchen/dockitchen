@@ -2,7 +2,7 @@
 
 Every review, candidate, guard, judge and score is an ordinary step, created with
 save_step and run with run_step. The loop never moves `current` and never publishes;
-it ends with a shortlist (the final incumbent and the best runner-up) that Chris picks
+it ends with a shortlist (the final incumbent and the best runner-up) that the user picks
 from with `checkout`. The decisions are recorded in recipe/loops/<id>.yaml and shown
 in writing/<doc>/loops/<id>.md.
 """

@@ -1,4 +1,4 @@
-"""Claude Code PostToolUse hook (Chris, 2026-12-02): keep the DocKitchen Library artifact current.
+"""Claude Code PostToolUse hook (2026-12-02): keep the DocKitchen Library artifact current.
 
 After every Bash call in the workspace it rebuilds the Library (<state>/library/) if a document was created, edited or
 deleted (cheap check), and, when the built page differs from the last published one, tells the Claude session to

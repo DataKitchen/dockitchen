@@ -152,7 +152,8 @@ def test_allowlist_entries_exist():
 # ---- The text scan: everything the product ships (call 8). The allowlist ends empty; a hit is fixed at its source.
 ROOT = SRC.parent.parent
 SHIPPED = ["src/dockitchen", "skills", "commands", "docs", ".claude-plugin"]
-ORG_WORDS = re.compile(r"datakitchen|dkinternal|pharma|testgen|dk_brand|nbrx", re.I)
+ORG_WORDS = re.compile(r"datakitchen|dkinternal|pharma|testgen|dk_brand|nbrx|\bchris\b|bergh", re.I)
+PERSON_WORDS = re.compile(r"\bchris\b|bergh", re.I)      # the product's owner: a person, never named in what ships
 # The product's own name and home, removed from a line before the pattern runs.
 OWN_HOME = re.compile(r"DataKitchen/dockitchen|DataKitchen/example-site|datakitchen\.github\.io/dockitchen", re.I)
 # JSON fields that name the product's owner (the LICENSE/pyproject author line, repeated in the plugin manifests):
@@ -224,6 +225,18 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
 def test_no_org_words_in_shipped_files():
     found = shipped_hits(ROOT)
     assert not found, "organization words in what the product ships (rewrite to acme/neutral):\n" + "\n".join(found)
+
+
+def test_no_person_names_in_product():
+    """Task 11b: no template, page, skill, doc or message names the product's owner (the alias `chris` is read from
+    old recipes by code that spells it in a way this scan allows: see engine/branches.py LEGACY_PICKS)."""
+    found = [h for h in shipped_hits(ROOT) if PERSON_WORDS.search(h.split(": ", 1)[1])]
+    assert not found, "a person's name in what the product ships:\n" + "\n".join(found)
+
+
+def test_templates_are_scanned():
+    tpl = ROOT / "src/dockitchen/engine/templates"
+    assert any(tpl.glob("*.md")) and "src/dockitchen" in SHIPPED
 
 
 def test_shipped_scan_catches_planted_words(tmp_path):

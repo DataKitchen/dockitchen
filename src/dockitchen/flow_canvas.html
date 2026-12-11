@@ -5,7 +5,7 @@
 /* Layout: a full-window canvas (dot grid, pan and zoom) with Figma-style frames, boxes and curved lines; a top bar; an inspector that slides in from the right with a box's full text. */
 :root {
   --bg: #eef1ef; --grid: #c9d2cc; --surface: #ffffff; --fg: #17211c; --muted: #5b6962; --line: #9fb0a6; --edge: #7d8f85;
-  --accent: #138549; --accent-soft: #e4f2e9; --model: #3d5a9e; --model-soft: #e8edf8; --chris: #a2600a; --chris-soft: #fbf0dc;
+  --accent: #138549; --accent-soft: #e4f2e9; --model: #3d5a9e; --model-soft: #e8edf8; --amber: #a2600a; --amber-soft: #fbf0dc;
   --review: #7a4fa0; --review-soft: #f1eaf8; --file: #5b6962; --file-soft: #f2f5f3; --frame: rgba(23,33,28,.035);
   --shadow: 0 1px 2px rgba(0,0,0,.06), 0 6px 18px rgba(0,0,0,.06);
   --brand: #137742; --brand-deep: #0d4f2c; --brand-ink: #0f2a1b; --sage: #A9D08D; --bar-fg: #ffffff; --bar-muted: #cfe6c0;
@@ -14,18 +14,18 @@
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #0e1411; --grid: #26322c; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #3d4d45; --edge: #6f8379;
-  --accent: #4ccf85; --accent-soft: #173023; --model: #9db4ec; --model-soft: #24345f; --chris: #e8b45a; --chris-soft: #36290f;
+  --accent: #4ccf85; --accent-soft: #173023; --model: #9db4ec; --model-soft: #24345f; --amber: #e8b45a; --amber-soft: #36290f;
   --review: #c4a2e6; --review-soft: #2a1f38; --file: #8a9a92; --file-soft: #262e2a; --frame: rgba(255,255,255,.025);
   --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #0e1411; --grid: #26322c; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #3d4d45; --edge: #6f8379;
-  --accent: #4ccf85; --accent-soft: #173023; --model: #9db4ec; --model-soft: #24345f; --chris: #e8b45a; --chris-soft: #36290f;
+  --accent: #4ccf85; --accent-soft: #173023; --model: #9db4ec; --model-soft: #24345f; --amber: #e8b45a; --amber-soft: #36290f;
   --review: #c4a2e6; --review-soft: #2a1f38; --file: #8a9a92; --file-soft: #262e2a; --frame: rgba(255,255,255,.025);
   --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); color-scheme: dark }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--body); overflow: hidden; }
-.app { height: 100%; display: grid; grid-template-rows: auto 1fr auto; }   /* the step strip is gone (Chris, 2026-12-01): the story panel moves between steps */
+.app { height: 100%; display: grid; grid-template-rows: auto 1fr auto; }   /* the step strip is gone (2026-12-01): the story panel moves between steps */
 .steps { display: flex; gap: 6px; overflow-x: auto; padding: 8px max(16px, env(safe-area-inset-left, 0px)); background: var(--surface); border-bottom: 1px solid var(--line); scrollbar-width: thin; }
 .steps button { flex: none; font: 600 12.5px/1 var(--body); border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 999px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
 .steps button b { font-family: var(--mono); color: var(--brand); margin-right: 5px; }
@@ -45,9 +45,9 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .rebuild { background: var(--sage) !important; color: var(--brand-ink) !important; border-color: var(--sage) !important; }
 .rebuild:disabled { background: rgba(255,255,255,.12) !important; color: var(--bar-muted) !important; border-color: rgba(255,255,255,.3) !important; }
 .rebuild.idle:disabled { background: transparent !important; color: var(--bar-fg) !important; border-color: rgba(255,255,255,.35) !important; cursor: default; }
-.rebuild.idle.warn:disabled { background: var(--chris-soft) !important; color: var(--chris) !important; border-color: var(--chris-soft) !important; }
+.rebuild.idle.warn:disabled { background: var(--amber-soft) !important; color: var(--amber) !important; border-color: var(--amber-soft) !important; }
 .bar .t { display: grid; gap: 1px; min-width: 0; flex: 1 1 260px; }
-/* Template button (Writer templates, Phase 1; Chris chose "header right + Brief box"): opens the template viewer */
+/* Template button (Writer templates, Phase 1; "header right + Brief box" was chosen): opens the template viewer */
 .tplbtn { font: 600 13px/1 var(--body); padding: 9px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.4); background: rgba(255,255,255,.12); color: #fff; white-space: nowrap; cursor: pointer; }
 .tplbtn:hover { background: rgba(255,255,255,.22); text-decoration: underline; text-underline-offset: 3px; }
 .tplbtn:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
@@ -74,7 +74,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 :root[data-theme="dark"] .tplline { color: var(--accent); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tplline { color: var(--accent); } }
 .app { grid-template-columns: minmax(0, 1fr); }
-/* Delete from here (Chris, 2026-12-04): a ⋯ menu on every step box, scissors on the line into each step, a preview, a confirm, a lock */
+/* Delete from here (2026-12-04): a ⋯ menu on every step box, scissors on the line into each step, a preview, a confirm, a lock */
 .card .dots { position: absolute; top: 6px; right: 6px; z-index: 2; width: clamp(28px, calc(26px / var(--s, 1)), 64px); height: clamp(28px, calc(26px / var(--s, 1)), 64px);
   border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); font: 700 clamp(14px, calc(14px / var(--s, 1)), 34px)/1 var(--body);
   cursor: pointer; opacity: 0; transition: opacity .12s; display: grid; place-items: center; padding: 0; }
@@ -126,10 +126,10 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .pstrip .more { font-style: italic; color: var(--muted); }
 .pgreen { border: 1px solid var(--brand); background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; color: var(--fg) !important; font-size: 14px !important; }
 .btn.danger { background: #c0392b; border-color: #c0392b; color: #fff; } .btn.danger:hover { background: #a93226; }
-.banner.amber { border-left-color: var(--chris); background: color-mix(in srgb, var(--chris) 10%, var(--surface)); }
+.banner.amber { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); }
 .world.busy .scis { display: none; }
 .banner .bx { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; padding: 0 0 0 6px; }
-/* One set of header buttons (Chris, 2026-12-04): Template, Theme, Instructions and the status button share size and shape */
+/* One set of header buttons (2026-12-04): Template, Theme, Instructions and the status button share size and shape */
 .bar .tplbtn, .bar .themebtn, .bar .howto > summary, .bar .rebuild { box-sizing: border-box; height: 34px; padding: 0 14px; display: inline-flex; align-items: center;
   font: 600 13px/1 var(--body); border-radius: 999px; border-width: 1px; border-style: solid; white-space: nowrap; }
 .bar .themebtn, .bar .howto > summary, .bar .tplbtn { border-color: rgba(255,255,255,.4); }
@@ -144,12 +144,12 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .tools button { font: 500 13px/1 var(--body); border: 0; background: var(--surface); color: var(--fg); padding: 8px 11px; cursor: pointer; }
 .tools button + button { border-left: 1px solid var(--line); }
 .tools button:hover { background: var(--file-soft); }
-.rebuild { font: 600 13px/1 var(--body); border: 1px solid var(--chris); background: var(--chris); color: var(--surface); border-radius: 8px; padding: 9px 14px; cursor: pointer; }
+.rebuild { font: 600 13px/1 var(--body); border: 1px solid var(--amber); background: var(--amber); color: var(--surface); border-radius: 8px; padding: 9px 14px; cursor: pointer; }
 .rebuild:disabled { background: var(--surface); color: var(--muted); border-color: var(--line); cursor: default; }
 .banner { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 7; background: var(--surface); border: 1px solid var(--line);
-  border-left: 4px solid var(--chris); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 14px; font-size: 13.5px; max-width: min(640px, calc(100% - 32px)); display: flex; gap: 10px; align-items: center; }
+  border-left: 4px solid var(--amber); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 14px; font-size: 13.5px; max-width: min(640px, calc(100% - 32px)); display: flex; gap: 10px; align-items: center; }
 .banner.ok { border-left-color: var(--accent); } .banner.err { border-left-color: #c2410c; }
-.banner .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--chris); animation: spin 1s linear infinite; flex: none; }
+.banner .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: spin 1s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .banner .spin { animation: none; } }
 .themebtn { font: 600 12px/1 var(--body); border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.1); color: var(--bar-fg); border-radius: 999px; padding: 7px 11px; cursor: pointer; }
@@ -157,7 +157,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .rbwrap { display: inline-grid; justify-items: center; gap: 2px; }
 .rbwhy { font: 500 10.5px/1 var(--mono); color: var(--bar-muted); min-height: 10px; }
 .chip { font: 600 12px/1 var(--body); padding: 6px 10px; border-radius: 999px; background: var(--sage); color: var(--brand-ink); }
-.chip.warn { background: var(--chris-soft); color: var(--chris); }
+.chip.warn { background: var(--amber-soft); color: var(--amber); }
 [hidden] { display: none !important; }
 .confirm { position: absolute; inset: 0; background: rgba(10,20,15,.35); z-index: 9; display: grid; place-items: center; padding: 16px; }
 .cfbox { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 20px 22px; width: min(560px, 100%); display: grid; gap: 10px; border-top: 5px solid var(--brand); }
@@ -175,7 +175,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .story li:not(:last-child) button::after { content: ""; position: absolute; left: 13px; top: 24px; bottom: -6px; width: 1px; background: var(--line); }
 .story .sl { font: 600 12.5px var(--body); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .story .delta { font: 600 11px var(--mono); color: var(--muted); }
-.story .delta.up { color: var(--brand); } .story .delta.down { color: var(--chris); }
+.story .delta.up { color: var(--brand); } .story .delta.down { color: var(--amber); }
 .story .lt { font: 700 10px var(--mono); background: var(--sage); color: var(--brand-ink); padding: 2px 5px; border-radius: 4px; }
 .story .st { color: var(--muted); }
 .storybtn { background: var(--sage) !important; border-color: var(--sage) !important; color: var(--brand-ink) !important; }
@@ -206,7 +206,7 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
   display: grid; grid-template-rows: auto 1fr; overflow: hidden; cursor: pointer; transition: box-shadow .15s, transform .15s; }
 .card:hover { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent), var(--shadow); }
 .card.sel { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow); }
-.card.pending { border-style: dashed; opacity: .9; background-image: repeating-linear-gradient(45deg, transparent 0 10px, color-mix(in srgb, var(--chris) 10%, transparent) 10px 20px); }
+.card.pending { border-style: dashed; opacity: .9; background-image: repeating-linear-gradient(45deg, transparent 0 10px, color-mix(in srgb, var(--amber) 10%, transparent) 10px 20px); }
 .card.k-doc.latest { box-shadow: 0 0 0 6px var(--sage), 0 0 0 9px var(--brand), var(--shadow); }
 .pill.latest { background: var(--sage); color: var(--brand-ink); }
 /* Collapsed history: the middle steps fold into one dashed card between the inputs and the latest steps */
@@ -237,7 +237,7 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .k-doc .pill.now { background: var(--sage); color: var(--brand-ink); }
 .k-review { border-color: var(--review); } .k-review .kind { color: var(--review); } .k-review .hd { background: var(--review-soft); }
 .card.k-publish { border-radius: 999px; border: 3px solid var(--brand); background: var(--sage); text-align: center; grid-template-rows: auto 1fr; box-shadow: 0 0 0 5px color-mix(in srgb, var(--brand) 20%, transparent), var(--shadow); }
-.card.k-publish { display: flex; align-items: center; justify-content: center; }   /* just the word, centered (Chris, 2026-12-01) */
+.card.k-publish { display: flex; align-items: center; justify-content: center; }   /* just the word, centered (2026-12-01) */
 .card.k-publish .hd { background: transparent; border-bottom: none; padding: 0; justify-items: center; }
 .card.k-publish .bd, .card.k-publish .sum { display: none; }
 .card.k-publish .hd h3 { font: 700 40px/1 var(--display); color: var(--brand-ink); }
@@ -263,8 +263,8 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .publist { display: grid; gap: 8px; } .publist .pubrow { font-size: 13.5px; border-left: 3px solid var(--line); padding: 4px 10px; }
 .publist .pubrow.done { border-left-color: var(--brand); } .publist .pubrow.failed { border-left-color: #c0392b; }
 .pubnote textarea { width: 100%; min-height: 54px; font: 14px/1.45 var(--body); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
-.k-chris { border-color: var(--chris); } .k-chris .kind { color: var(--chris); } .k-chris .hd { background: var(--chris-soft); }
-/* Zoom text (Chris, 2026-12-01): one smooth rule at every zoom. Titles keep ~13px on screen as you zoom out
+.k-human { border-color: var(--amber); } .k-human .kind { color: var(--amber); } .k-human .hd { background: var(--amber-soft); }
+/* Zoom text (2026-12-01): one smooth rule at every zoom. Titles keep ~13px on screen as you zoom out
    (13px / scale), never below their normal size, and stop growing once they fill a 380px box (the cap); past that
    they shrink with the box instead of being chopped. Bodies fade, then hide. */
 .card h3 { font-size: clamp(15px, calc(13px / var(--s, 1)), 42px); }
@@ -282,7 +282,7 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .kindrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .pill { font: 600 10px/1 var(--mono); padding: 3px 6px; border-radius: 999px; letter-spacing: .03em; }
 .pill.now { background: var(--accent); color: #fff; } .pill.old { background: var(--file-soft); color: var(--muted); border: 1px solid var(--line); }
-.pill.pend { background: transparent; color: var(--chris); border: 1px dashed var(--chris); }
+.pill.pend { background: transparent; color: var(--amber); border: 1px dashed var(--amber); }
 .card .sum { font: 600 12.5px/1.3 var(--body); color: var(--fg); margin-top: 2px; }
 .card:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
@@ -314,7 +314,7 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .swhelp { color: var(--muted); font-size: 14px; }
 .swrow { display: grid; grid-template-columns: 52px 1fr; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; background: var(--surface); }
 .swrow.on { border-color: var(--accent); background: var(--accent-soft); }
-.swrow.changed { box-shadow: inset 4px 0 0 var(--chris); }
+.swrow.changed { box-shadow: inset 4px 0 0 var(--amber); }
 .swtoggle { position: relative; width: 44px; height: 24px; margin-top: 2px; cursor: pointer; display: inline-block; vertical-align: middle; }
 .swtoggle.sm { margin: 0 4px 0 0; }
 .swtoggle input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
@@ -325,11 +325,11 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .swmain { min-width: 0; display: grid; gap: 4px; font-size: 14px; line-height: 1.5; }
 .swhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .swstate { font: 600 11px var(--mono); color: var(--muted); margin-left: auto; }
-.swrow.changed .swstate { color: var(--chris); }
+.swrow.changed .swstate { color: var(--amber); }
 .swnote { font-size: 13px; color: var(--muted); border-left: 2px solid var(--line); padding-left: 8px; }
 @media (prefers-reduced-motion: reduce) { .swtoggle .knob, .swtoggle .knob::after { transition: none; } }
 .sev { display: inline-block; font: 700 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .05em; padding: 3px 6px; border-radius: 5px; margin-right: 6px; vertical-align: 1px; }
-.sev-high { background: #b42318; color: #fff; } .sev-medium { background: var(--chris-soft); color: var(--chris); } .sev-low { background: var(--file-soft); color: var(--muted); }
+.sev-high { background: #b42318; color: #fff; } .sev-medium { background: var(--amber-soft); color: var(--amber); } .sev-low { background: var(--file-soft); color: var(--muted); }
 .metabadge { display: inline-block; font: 700 10.5px/1 var(--mono); padding: 3px 6px; border-radius: 5px; margin-right: 6px; vertical-align: 1px; background: var(--model-soft); color: var(--model); }
 .metabadge.no { background: transparent; color: var(--muted); border: 1px dashed var(--line); }
 .md .fig { margin: 14px 0 4px; } .md .fig img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
@@ -341,11 +341,11 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .md .marker { font: 11px var(--mono); color: var(--muted); }
 .md .add { background: color-mix(in srgb, var(--accent) 18%, transparent); display: block; }
 .md .del { background: color-mix(in srgb, #d24a3c 16%, transparent); display: block; text-decoration: line-through; opacity: .8; }
-/* Inline editing (Chris, 2026-12-01): the latest draft's text is editable in place; changes show as word highlights */
+/* Inline editing (2026-12-01): the latest draft's text is editable in place; changes show as word highlights */
 .md .lnk { color: var(--brand); text-decoration: underline dotted; text-underline-offset: 2px; }
 .blk.ed { cursor: text; outline: none; }
 .blk.ed:hover { background: transparent; box-shadow: 0 0 0 1px var(--line); }
-.blk.ed.hascm:hover { background: color-mix(in srgb, var(--chris) 7%, transparent); }
+.blk.ed.hascm:hover { background: color-mix(in srgb, var(--amber) 7%, transparent); }
 .blk.ed:focus { background: var(--surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent); }
 mark.ed-ins { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 ::highlight(ed-live) { color: #b42318; background-color: color-mix(in srgb, #d24a3c 10%, transparent); }
@@ -359,10 +359,10 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .bubble button:hover, .bubble button:focus-visible { background: color-mix(in srgb, var(--surface) 18%, transparent); }
 .bubble form { display: flex; gap: 4px; }
 .bubble input { width: 240px; font: 13px var(--body); padding: 6px 8px; border-radius: 6px; border: 0; background: var(--surface); color: var(--fg); }
-.pcm { position: absolute; z-index: 7; height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--chris); background: var(--surface);
-  color: var(--chris); font: 600 12px var(--body); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow); }
+.pcm { position: absolute; z-index: 7; height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--amber); background: var(--surface);
+  color: var(--amber); font: 600 12px var(--body); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow); }
 .pcm[hidden] { display: none; }
-.pcm:hover { background: var(--chris-soft); }
+.pcm:hover { background: var(--amber-soft); }
 :root[data-theme="dark"] .md a, :root[data-theme="dark"] .md .lnk, :root[data-theme="dark"] .steps button b { color: var(--accent); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .md a, :root:not([data-theme="light"]) .md .lnk, :root:not([data-theme="light"]) .steps button b { color: var(--accent); } }
 .cstate .edc { color: var(--accent); font-weight: 600; }
@@ -389,31 +389,31 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .read.wide { max-width: none; font-size: 14px; line-height: 1.55; }
 .read h1 { font-size: 30px; } .read h2 { font-size: 22px; margin-top: 1.4em; } .read h3 { font-size: 18px; }
 .blk { position: relative; border-radius: 6px; transition: background .12s; }
-.blk:hover, .blk.hascm { background: color-mix(in srgb, var(--chris) 7%, transparent); }
-.blk.hascm { box-shadow: inset 3px 0 0 var(--chris); }
+.blk:hover, .blk.hascm { background: color-mix(in srgb, var(--amber) 7%, transparent); }
+.blk.hascm { box-shadow: inset 3px 0 0 var(--amber); }
 .btools { position: absolute; top: 2px; left: calc(100% + 10px); display: flex; gap: 4px; opacity: .35; transition: opacity .12s; }
 .blk:hover .btools, .blk:focus-within .btools, .blk.picked .btools { opacity: 1; }
 .cbtn, .abtn { height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
-  color: var(--chris); font: 600 12px var(--body); cursor: pointer; white-space: nowrap; }
+  color: var(--amber); font: 600 12px var(--body); cursor: pointer; white-space: nowrap; }
 .abtn { color: var(--accent); border-color: var(--accent); }
 .abtn.on { background: var(--accent); color: #fff; }
 li.blk { padding: 2px 4px; }
 li.blk.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .cmlist { display: grid; gap: 8px; margin: 6px 0 14px; font-size: 14px; line-height: 1.5; }
-.cm { border: 1px solid var(--line); border-left: 3px solid var(--chris); border-radius: 8px; padding: 8px 10px; background: var(--chris-soft); display: grid; gap: 4px; }
+.cm { border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 8px; padding: 8px 10px; background: var(--amber-soft); display: grid; gap: 4px; }
 .cm.done { opacity: .6; border-left-color: var(--accent); background: var(--accent-soft); }
 .cm .who { font: 500 11.5px var(--mono); color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .cm .who button { border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
 .cm p { margin: 0; white-space: pre-wrap; }
 .cform { display: grid; gap: 6px; margin: 6px 0 14px; }
-.cform textarea { font: 14px/1.5 var(--body); padding: 8px 10px; border: 1px solid var(--chris); border-radius: 8px; background: var(--surface); color: var(--fg); min-height: 80px; resize: vertical; width: 100%; }
+.cform textarea { font: 14px/1.5 var(--body); padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: var(--surface); color: var(--fg); min-height: 80px; resize: vertical; width: 100%; }
 .cform .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .cform .row span { margin-right: auto; font-size: 12px; color: var(--muted); }
 .btn { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 8px; padding: 6px 12px; font: 500 13px var(--body); cursor: pointer; }
 .btn.pri { background: var(--brand); border-color: var(--brand); color: #fff; }
 :root[data-theme="dark"] .pill.now, :root[data-theme="dark"] .abtn.on { color: var(--brand-ink); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pill.now, :root:not([data-theme="light"]) .abtn.on { color: var(--brand-ink); } }
-.cc { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--chris); color: var(--surface); font: 600 11px/18px var(--mono); vertical-align: 1px; }
+.cc { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--amber); color: var(--surface); font: 600 11px/18px var(--mono); vertical-align: 1px; }
 .cstate { font-size: 12.5px; color: var(--muted); padding: 0 16px 8px; }
 @media (max-width: 1100px) { .btools { position: static; display: inline-flex; margin-left: 8px; opacity: .8; vertical-align: 1px; } }
 .insp .ih { padding: 14px 16px 10px; display: grid; gap: 4px; border-bottom: 1px solid var(--line); }
@@ -432,7 +432,7 @@ li.blk.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--
 @media (max-width: 640px) { .minimap { display: none !important; } .zfoot { gap: 8px; } .zfoot #z100, .zfoot .zoomv { display: none; } .bar .eyebrow { display: none; } .zfoot { flex-wrap: wrap; row-gap: 4px; } .themebtn { display: none; } }
 @media (max-width: 640px) { .legend { display: none; } .minimap { width: 140px; height: 92px; } .zoomctl .zslider { display: none; } .zfoot .hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .insp, .card { transition: none; } }
-/* ---- Loops and branches (2026-12-09; from the loops-branches mockup, approved by Chris) ---- */
+/* ---- Loops and branches (2026-12-09; from the loops-branches mockup, approved) ---- */
 /* Folded loop: one box with its numbers; click opens the rounds */
 .card.k-loop { display: flex; flex-direction: column; justify-content: safe center; gap: 6px; padding: 12px 16px; text-align: left;
   border: 2px dashed var(--review); background: var(--review-soft); color: var(--fg); font: inherit; overflow: hidden; }
@@ -505,7 +505,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 .ver .vh .inp.nm { flex: 0 0 13em; font: 500 12.5px var(--mono); color: var(--muted); }
 .ver details summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
 .ver details .opt { margin-top: 6px; }
-.cost { font: 600 14px var(--body) !important; color: var(--fg) !important; border: 1px solid var(--chris); background: var(--chris-soft); border-radius: 10px; padding: 9px 12px; }
+.cost { font: 600 14px var(--body) !important; color: var(--fg) !important; border: 1px solid var(--amber); background: var(--amber-soft); border-radius: 10px; padding: 9px 12px; }
 .cost small { display: block; font-weight: 400; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
 .runcf .err { color: #c0392b !important; font-weight: 600; }
 .stepmenu button.add { color: var(--fg); }
@@ -521,7 +521,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       <span><i style="border-color:var(--model);background:var(--model-soft)"></i>Model call</span>
       <span><i style="border-color:#fff;background:var(--brand)"></i>Draft</span>
       <span><i style="border-color:var(--review);background:var(--review-soft)"></i>Review</span>
-      <span id="lgchris"><i style="border-color:var(--chris);background:var(--chris-soft)"></i>You decide</span>
+      <span id="lgyou"><i style="border-color:var(--amber);background:var(--amber-soft)"></i>You decide</span>
       <span id="lgloop" hidden><i style="border-color:var(--review);background:var(--review-soft);border-style:dashed"></i>Loop</span>
       <span id="lgver" hidden><i style="border-color:#fff;background:var(--brand)"></i>Version</span>
     </div>
@@ -595,7 +595,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 <!--TEMPLATE_VIEWER-->
 <script>
 (() => {
-  const KIND = { file: 'Input', model: 'Model call', doc: 'Post', review: 'Review', chris: 'You decide', publish: 'Publish', loop: 'Loop' };
+  const KIND = { file: 'Input', model: 'Model call', doc: 'Post', review: 'Review', human: 'You decide', publish: 'Publish', loop: 'Loop' };
   const vp = document.getElementById('vp'), world = document.getElementById('world'), svg = document.getElementById('edges');
   const mini = document.getElementById('mini'), mctx = mini.getContext('2d');
   let D = null, scale = 1, tx = 40, ty = 60, bounds = { x0: 0, y0: 0, x1: 1, y1: 1 }, sel = null;
@@ -672,7 +672,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     return box;
   }
 
-  // ---- collapsed history (Chris, 2026-12-01): keep the inputs and the latest steps, fold the middle into one card ----
+  // ---- collapsed history (2026-12-01): keep the inputs and the latest steps, fold the middle into one card ----
   // V is what gets drawn: frames aligned with D.frames (hidden ones flagged), nodes and edges with the middle folded away.
   const HKEY = 'dk-writer-flow-collapse:', STUB = 'history-stub', STUB_W = 380, COL_GAP = 150;
   let V = null, collapsed = false;
@@ -892,7 +892,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // ---- layout ----
   function build() {
     V = view(); histButton();
-    const lg = document.getElementById('lgchris'); if (lg) lg.hidden = !D.nodes.some((x) => x.kind === 'chris');
+    const lg = document.getElementById('lgyou'); if (lg) lg.hidden = !D.nodes.some((x) => x.kind === 'human');
     document.getElementById('lgloop').hidden = !(D.loops && D.loops.length); document.getElementById('lgver').hidden = !D.lanes;
     if (D.lanes || (D.loops && D.loops.length)) document.getElementById('hint').textContent = (V.nodes.some((n) => n.kind === 'loop') ? 'Click the loop box to open its rounds · ' : '') + 'hover a box and press ⋯ for Loop, Branch and Delete' + (D.lanes ? ' · Pick this version sits on each lane' : '');
     document.getElementById('title').textContent = D.title || D.doc;
@@ -977,7 +977,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const ld = document.getElementById('loading'); if (ld) { ld.remove(); fit(); } else apply();
   }
 
-  // ---- Delete from here (Chris, 2026-12-04; the canvas procedure, "Delete from here") ----
+  // ---- Delete from here (2026-12-04; the canvas procedure, "Delete from here") ----
   // D.prune[step] = {steps: [what goes, step first], becomes: the step that becomes current, blocked: reason or ""}.
   // A press writes prunereq/<id> and wakes the server; the steps lock on the page until the record is done or failed.
   // step ids: sNNN (before 0.0.6) or s<yymmddHHMMSS>-<user>; the twin of engine/ids.py STEP_RE (a test compares them)
@@ -1357,7 +1357,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
 
   const slug = (t) => String(t || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  // A version name is a short handle (its slug is <doc>-<name>); the label can be long (Chris, 2026-12-10). From a label:
+  // A version name is a short handle (its slug is <doc>-<name>); the label can be long (2026-12-10). From a label:
   // its first words after leading stop words, at most 20 characters cut at a word, then -2, -3 past a taken name or a
   // name that reads as a step id. engine/branches.py refuses names over MAX_NAME.
   const MAX_NAME = 24, NAME_WORDS = 20, STEP_LIKE = /^(s(?:\d{12}-[a-z0-9]{1,16}|\d{3,})|seed)$/, STOP = new Set(['the', 'a', 'an', 'our', 'my', 'your', 'this', 'that', 'of', 'and', 'to', 'for', 'on', 'in']);
@@ -1404,7 +1404,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       radio('bthen', 'none', false, 'Nothing', dim('just the rewrite')));
     const pk = el('fieldset', 'fset'); pk.append(el('legend', null, 'Pick one'));
     const jdim = dim('');
-    pk.append(radio('bpick', 'chris', true, 'I pick', dim('"Pick this version" on each lane')),
+    pk.append(radio('bpick', 'human', true, 'I pick', dim('"Pick this version" on each lane')),
       radio('bpick', 'judge', false, 'A judge picks', jdim),
       radio('bpick', 'none', false, 'No pick', dim('all versions stay live')));
     pk.append(el('p', 'hint2', 'A pick sets the current version and marks the others "not picked". It deletes nothing.'));
@@ -1564,7 +1564,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const ox = (W - w * s) / 2 - bounds.x0 * s, oy = (H - h * s) / 2 - bounds.y0 * s;
     const css = getComputedStyle(document.documentElement), col = (v) => css.getPropertyValue(v).trim();
     mctx.clearRect(0, 0, W, H);
-    for (const n of V.nodes) { mctx.fillStyle = col({ file: '--file', model: '--model', doc: '--brand', review: '--review', chris: '--chris', stub: '--muted' }[n.kind] || '--file'); mctx.globalAlpha = n.pending ? .45 : .85; mctx.fillRect(ox + n.x * s, oy + n.y * s, n.w * s, n.h * s); }
+    for (const n of V.nodes) { mctx.fillStyle = col({ file: '--file', model: '--model', doc: '--brand', review: '--review', human: '--amber', stub: '--muted' }[n.kind] || '--file'); mctx.globalAlpha = n.pending ? .45 : .85; mctx.fillRect(ox + n.x * s, oy + n.y * s, n.w * s, n.h * s); }
     mctx.globalAlpha = 1; const r = vp.getBoundingClientRect();
     mctx.strokeStyle = col('--fg'); mctx.lineWidth = 2;
     mctx.strokeRect(ox + (-tx / scale) * s, oy + (-ty / scale) * s, (r.width / scale) * s, (r.height / scale) * s);
@@ -1626,7 +1626,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
     const c = document.querySelector(`.card[data-id="${CSS.escape(n.id)}"]`); if (c) c.classList.add('sel');
     document.getElementById('ititle').textContent = n.title;
-    document.getElementById('imeta').textContent = n.kind === 'doc'   // drafts: no attempt numbers or file names (Chris, 2026-12-01)
+    document.getElementById('imeta').textContent = n.kind === 'doc'   // drafts: no attempt numbers or file names (2026-12-01)
       ? [n.step_label, n.pending ? 'not run yet' : n.latest ? 'Latest draft' : 'Earlier draft'].filter(Boolean).join(' · ')
       : [n.step_label, KIND[n.kind] || n.kind, n.pending ? 'not run yet' : '', n.sub].filter(Boolean).join(' · ');
     const drafts = D.nodes.filter((x) => x.kind === 'doc' && !x.pending), di = drafts.findIndex((x) => x.id === n.id);
@@ -1687,7 +1687,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   const pidLabel = (pid) => pid === 't' ? 'the title' : pid === 'overall' ? 'the whole draft' : /^p\d+$/.test(pid) ? 'paragraph ' + pid.slice(1)
     : /^h:/.test(pid) ? 'this heading' : /^point /.test(pid) ? pid : /^img:/.test(pid) ? 'this image' : 'this part';
-  // ---- Your picks: every point of a review round as a switch (Chris, 2026-12-01) ----
+  // ---- Your picks: every point of a review round as a switch (2026-12-01) ----
   // Saved in metapicks/<meta box id> as {flips: {key: true|false}}; only flips that differ from the meta-reviewer count.
   let METAPICKS = {};
   const mkey = (n) => (n.id + '@' + (n.run || '')).replace(/[^A-Za-z0-9_-]/g, '_');
@@ -1730,7 +1730,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     return box;
   }
 
-  // ---- Publish (Chris, 2026-12-01): the last oval; a choice goes to Claude as a publish request ----
+  // ---- Publish (2026-12-01): the last oval; a choice goes to Claude as a publish request ----
   let PUBS = [];
   const PUB = { choice: null, note: '', sending: false };   // survives re-renders and live updates
   const pageDests = () => (D && Array.isArray(D.destinations) ? D.destinations : []);   // every destination: {name, label, description}, from the workspace
@@ -1812,7 +1812,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     }
   }
 
-  // ---- Inline editing (Chris, 2026-12-01) ----
+  // ---- Inline editing (2026-12-01) ----
   // The latest draft's paragraphs, headings and title are contenteditable. Each changed block is one doc in the page's
   // "edits" collection: {doc, node, step, run, pid, scope, base, text, by, at, status}; base and text are Markdown.
   // Unfocused, an edited block shows a word diff against the draft (green = added, red strikethrough = removed).
@@ -2039,7 +2039,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (!BUB.busy) return; BUB.busy = false; document.getElementById('blink').hidden = true; bub.hidden = true;
     const b = BUB.blk; if (b && b.isContentEditable && document.activeElement !== b) { liveClear(); b._editing = false; paint(b); if (pendingShow) safeShow(); }
   }, 0));
-  // one Comment button beside the paragraph you hover or type in (Chris, 2026-12-01: edit and comment, without a button on every paragraph)
+  // one Comment button beside the paragraph you hover or type in (2026-12-01: edit and comment, without a button on every paragraph)
   const ibody = document.getElementById('ibody'), pcm = el('button', 'pcm', 'Comment'); pcm.type = 'button'; pcm.hidden = true;   // lives inside the scrolling text, so it moves with its paragraph
   let pcmBlk = null;
   const pcr = el('button', 'pcr', 'Make rule'); pcr.type = 'button'; pcr.hidden = true; pcr.title = 'Turn this paragraph (or the selected words) into a rule for this template';
@@ -2115,8 +2115,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     }
     tools.append(btn); b.append(tools);
   }
-  // ---- Overall comments on a whole draft (Chris, 2026-12-01): pid "overall", folded into the same revise step on Rebuild ----
-  // ---- Review this draft (Chris, 2026-12-01): every reviewer, then the meta-review and a new version ----
+  // ---- Overall comments on a whole draft (2026-12-01): pid "overall", folded into the same revise step on Rebuild ----
+  // ---- Review this draft (2026-12-01): every reviewer, then the meta-review and a new version ----
   let REVREQ = [];
   const reviewerName = (r) => String(r).replace(/-/g, ' ');   // `skeptical-data-engineer` -> `skeptical data engineer`
   function reviewBar(n) {
@@ -2231,7 +2231,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   document.getElementById('iclose').onclick = close;
   document.getElementById('ifull').onclick = () => { const f = insp.classList.toggle('full'); document.getElementById('ifull').textContent = f ? 'Exit full screen' : 'Full screen'; };
 
-  // ---- Wake the server's Writer session through Slack (Chris, 2026-12-02) ----
+  // ---- Wake the server's Writer session through Slack (2026-12-02) ----
   // sendToClaude only wakes a cloud session; Writer runs in a terminal session on the Mac server, which it cannot
   // reach. So every button press is also posted to the alerts channel, where the dockitchen_watch minion reads it
   // (a minute at most) and hands it to the server's Writer session. Best effort: a failure here never blocks the press.
@@ -2246,7 +2246,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     } catch (e) { console.warn('writer: Slack wake-up failed', e && e.code); return false; }
   }
 
-  // ---- One request path for every action that makes steps or changes the flow (Chris, 2026-12-04) ----
+  // ---- One request path for every action that makes steps or changes the flow (2026-12-04) ----
   // Write the record first, then wake the server's Writer session through Slack. Only when that cannot be posted,
   // fall back to a comment to Claude. Never both: two paths meant two sessions ran the same request.
   async function reachClaude(kind, ref, text, anchorEl) {
@@ -2348,7 +2348,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const n = openCount(); let can = 'off';
     try { can = CM ? await CM.canSendToClaude() : 'off'; } catch (e) {}
     const fl = inflight(), busy = !!fl;
-    // one header button (Chris, 2026-12-01): what is in flight, else the Rebuild action when something is pending, else the document's state
+    // one header button (2026-12-01): what is in flight, else the Rebuild action when something is pending, else the document's state
     if (can !== 'available' && MCP_OK) can = 'available';     // the Slack wake-up reaches the server's session
     rb.disabled = !n || busy || can !== 'available';
     const why = can === 'no_session' ? 'no Claude session' : can === 'writers_only' ? 'editors only' : can !== 'available' ? 'not available here' : '';

@@ -1,4 +1,4 @@
-"""Writer library page (Chris, 2026-12-01): every Writer document, newest first, with a small hero image, a link to
+"""Writer library page (2026-12-01): every Writer document, newest first, with a small hero image, a link to
 its flow canvas, and a "New document" form that sends the request to Claude.
 
     dockitchen library      # writes <state>/library/index.html + data.json + thumbs/
@@ -96,7 +96,7 @@ def _all_times() -> dict:
 
 def _run_times(d: Path) -> tuple[list[float], list[float]]:
     """(commit times of the doc's runs, mtimes of runs not committed yet). Dates come from git so every machine builds
-    the same data.json (Chris, 2026-12-02); only work not yet committed falls back to this machine's file times."""
+    the same data.json (2026-12-02); only work not yet committed falls back to this machine's file times."""
     committed, dirty = _all_times().get(d.name, (set(), set()))
     local = [r.stat().st_mtime for r in dirty if r.exists()]
     if not committed and not local:
@@ -466,7 +466,7 @@ def build():
             **page_labels(), "procedures": workspace_settings().procedure_paths()}
     (_out() / "data.json").write_text(json.dumps(data, indent=1))
     (_out() / "index.html").write_text(library_page())
-    # repo-relative, so every machine writes the same files.json (Chris, 2026-12-02); prefix the repo root to publish
+    # repo-relative, so every machine writes the same files.json (2026-12-02); prefix the repo root to publish
     rel = lambda f: (_out() / f).relative_to(_root()).as_posix()
     files = {"data.json": rel("data.json")}
     files.update({r["thumb"]: rel(r["thumb"]) for r in rows if r["thumb"]})

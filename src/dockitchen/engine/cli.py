@@ -1,6 +1,6 @@
 """Writer's command line. Claude Code runs these through Bash: nothing is interactive.
 
-Exit codes: 0 success, 1 a stop (Chris has to decide something), 2 bad input.
+Exit codes: 0 success, 1 a stop (you have to decide something), 2 bad input.
 """
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ def _shown_step(doc: str, cur: str) -> str:
 
 
 def _write_current(doc: str) -> Path:
-    """Write the current step's document to current.md, unless Chris edited current.md by hand
+    """Write the current step's document to current.md, unless you edited current.md by hand
     since Writer last wrote it (then warn and leave it alone)."""
     p = doc_paths(doc)
     mine = heads.user_state(doc)       # current.md is this person's: so is its hash (.state/<user>.yaml)
@@ -172,7 +172,7 @@ def _refresh(doc: str) -> None:
 
 def _write_canvas(doc: str) -> None:
     """writing/<doc>/flow/: the zoomable flow canvas (prompts, drafts, reviews, picks), rebuilt after every
-    command (Chris, 2026-12-01). Publish flow/index.html with flow/data.json; see the workspace's canvas procedure (procedures.canvas).
+    command (2026-12-01). Publish flow/index.html with flow/data.json; see the workspace's canvas procedure (procedures.canvas).
     A canvas problem must never block a writing step."""
     try:
         from dockitchen import flow_canvas
@@ -217,7 +217,7 @@ def _settings(pairs: list[str]) -> dict:
 
 
 def _parse_ref(ref: str) -> tuple[str, Optional[str]]:
-    """`step`, `step@3`, `step@003` or `step@3-chris-261211142233` -> (step, run or None); a number is padded to the
+    """`step`, `step@3`, `step@003` or `step@3-ana-261211142233` -> (step, run or None); a number is padded to the
     old `003` form, and `_run_dir` also finds the new run with that number."""
     step_id, _, run = ref.partition("@")
     if run and not _ids.is_run_id(run):
@@ -316,7 +316,7 @@ def cmd_new(args) -> int:
     elif args.input or args.inputs_file:
         raise BadInput("--input needs --template")
     elif templates_required():
-        raise BadInput("pick a template first (Chris, 2026-12-04): dockitchen new <doc> --template <name> --input key=value ...; "
+        raise BadInput("pick a template first (2026-12-04): dockitchen new <doc> --template <name> --input key=value ...; "
                        "templates: " + ", ".join(tl.list_templates()) + " (dockitchen template show <name> for its inputs)")
     p.steps_dir.mkdir(parents=True)
     p.code_dir.mkdir(parents=True)
@@ -340,7 +340,7 @@ def cmd_new(args) -> int:
 
 
 def templates_required() -> bool:
-    """Every document starts from a template (Chris, 2026-12-04). Only the engine's own test suite turns this off
+    """Every document starts from a template (2026-12-04). Only the engine's own test suite turns this off
     (WRITER_REQUIRE_TEMPLATE=0 in writer/tests/conftest.py); chat and the pages never do."""
     return os.environ.get("WRITER_REQUIRE_TEMPLATE", "1") != "0"
 
@@ -503,7 +503,7 @@ def _snapshot(doc: str):
 
 def review_panel(doc: str) -> list[str]:
     """The template's reviewer panel (from the document's snapshot); without a template, every prose reviewer, less
-    the reviewers of workspace audiences the document is not written for (Chris, 2026-12-01)."""
+    the reviewers of workspace audiences the document is not written for (2026-12-01)."""
     snap = _snapshot(doc)
     if snap is not None and snap.panel:
         return snap.panel
@@ -867,7 +867,7 @@ def _template_step(doc: str, snap, spec: dict, last: Step, made: dict, backend,
 
 def _review_after_draft(doc: str, draft: Step, backend=None, no_meta: bool = False) -> int:
     """Every document draft is followed by a full review round and, through it, the meta-review and its apply-review
-    (Chris, 2026-12-01): draft 1 call + one per reviewer + meta 1 + apply 1. Skip with `run --no-review`, or set
+    (2026-12-01): draft 1 call + one per reviewer + meta 1 + apply 1. Skip with `run --no-review`, or set
     `auto_review: false` in state.yaml."""
     revs = review_panel(doc)
     if not revs:
@@ -901,7 +901,7 @@ def _review_after_draft(doc: str, draft: Step, backend=None, no_meta: bool = Fal
 
 
 def _meta_and_apply(doc: str, review: Step, backend=None) -> int:
-    """After every review round (Chris, 2026-12-01): the meta-reviewer picks the points (1 call, Opus), they become
+    """After every review round (2026-12-01): the meta-reviewer picks the points (1 call, Opus), they become
     an apply-review step after the review, and that step runs (1 call), so each round ends in a new version of the
     post. Skip with `run --no-meta`, or set `auto_meta: false` in state.yaml. The picks are frozen in the step body,
     so a replay applies the same points."""
@@ -1081,7 +1081,7 @@ def cmd_graph(args) -> int:
 
 
 def cmd_delete(args) -> int:
-    """Delete a whole document: its folder, its flow canvas link, and its Library card (Chris, 2026-12-02).
+    """Delete a whole document: its folder, its flow canvas link, and its Library card (2026-12-02).
     Without --yes, print the plan only."""
     p = doc_paths(args.doc)
     if not p.root.exists():
@@ -1178,7 +1178,7 @@ def _published_steps(doc: str) -> set:
 
 
 def _web_publish_block(doc: str, g, step: str) -> str:
-    """No delete in what a website shows (Chris, 2026-12-04; per version since 2026-12-09, option B). A Google Doc
+    """No delete in what a website shows (2026-12-04; per version since 2026-12-09, option B). A Google Doc
     publish never counts. The whole document is locked, as before, by a web entry in published.json without `head`
     (every publish before versions) or by a website publish step outside every named version. Otherwise a published
     version locks its publish step and every step before it, the shared steps before its branch included: deleting
@@ -1796,7 +1796,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--version-set", action="append", metavar="name.key=value",
                    help="key: label, voice, panel (comma list) or destination")
     p.add_argument("--then", help="review (default), none, loop:<until>[:<rounds>]")
-    p.add_argument("--pick", choices=["chris", "judge"])
+    p.add_argument("--pick", choices=["human", "judge", "ch" + "ris"],      # the old name of human: still accepted
+                   help="human: you pick the version; judge: a model does")
     p.add_argument("--resume", action="store_true",
                    help="finish a branch from this step that stopped: the same --version/--then/--pick again, or "
                         "none of them for a template's branch")

@@ -3,14 +3,14 @@
 A new step id is `s<yymmddHHMMSS>-<user>` (UTC), e.g. `s261211142233-gil`. A step made before 0.0.6 keeps its
 `sNNN` id; nothing is ever renamed. Every sort, max and comparison of step ids goes through `order_key`:
 
-    seed  <  s001 < s014 < s999 < s1000  <  s261211142233-gil < s261211142234-chris
+    seed  <  s001 < s014 < s999 < s1000  <  s261211142233-gil < s261211142234-ana
 
 so the old steps come first, in number order, and the new ones after them in time order. A new id always sorts after
 every step the document has, so the display labels (`labels`: 1, 2, 3 in that order) never change when a step is
 added, whichever branch it is added under.
 
-A new run is `<n>-<user>-<yymmddHHMMSS>`, e.g. `3-chris-261211142233`, beside the old `001`, `002`; `run_order_key`
-orders both by the leading number. `step@3`, `step@003` and `step@3-chris-261211142233` all name a run.
+A new run is `<n>-<user>-<yymmddHHMMSS>`, e.g. `3-ana-261211142233`, beside the old `001`, `002`; `run_order_key`
+orders both by the leading number. `step@3`, `step@003` and `step@3-ana-261211142233` all name a run.
 
 This is the only module that parses ids: the canvas page's twin (`STEP_RE` in flow_canvas.html) is tested to match.
 """
@@ -121,7 +121,7 @@ def run_number(run: str) -> int:
 
 
 def run_order_key(run) -> tuple:
-    """A run folder (or its name) in run order: by its leading number, old `003` and new `3-chris-…` alike."""
+    """A run folder (or its name) in run order: by its leading number, old `003` and new `3-ana-…` alike."""
     name = run.name if isinstance(run, Path) else str(run)
     return (run_number(name), name)
 
@@ -145,7 +145,7 @@ def run_ref(run: str) -> str:
 
 
 def find_run(runs_dir: Path, run: str) -> Optional[Path]:
-    """The run folder `run` names: its exact name, else the run with that number (`3` finds `003` or `3-chris-…`)."""
+    """The run folder `run` names: its exact name, else the run with that number (`3` finds `003` or `3-ana-…`)."""
     if not run or not runs_dir.is_dir():
         return None
     exact = runs_dir / run

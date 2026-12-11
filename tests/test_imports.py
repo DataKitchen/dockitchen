@@ -34,11 +34,14 @@ SRC = PKG.parent
 # In Step 2.2a Task 7 the pages take destination names and descriptions, include labels and the kind accent from the
 # page data (the workspace or its pack) instead of their own text (page text only).
 # In Step 2.2a (2026-12-11, Chris) library.html is titled "DocKitchen Writing Library" (<title> and <h1>; page text only).
+# In Step 2.2a Task 11b (2026-12-11) the pages name no person: the loop keyword is `human` (node kind and radio value),
+# the CSS variable --chris became --amber, provenance comments lost the name, and the Library's request-failed text says
+# "the workspace owner" (page text and class names only; the template viewer still reads an old `pick` alias).
 ASSET_SHA256 = {
-    "flow_canvas.html": "0e5d3f5e4640be8d2aada9a2f982526147d8d17e46546d7b8b6247e789534af2",
-    "instructions.html": "ea9d215e85891bf467196d6036bf3f393b013c8ef463b3be6b54d5ee9a37bf73",
-    "library.html": "b22ab51a8958ec49411893ed788f9f65b03cf0031fe15e0382dce23d54e55724",
-    "template_viewer.html": "d53bce81e0f8a0abe8373f97157f537c03f43d0589a7d5c198ecbb3269be6739",
+    "flow_canvas.html": "72c5d0f87c0039329069b67351a7134a00965ad35d7a50a1bb0b7d28dcb5a0cf",
+    "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
+    "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
+    "template_viewer.html": "7e3669cb1b6827a747da45842ec5b63b050ec3712cdf84a95f7d1ed5d58446b7",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

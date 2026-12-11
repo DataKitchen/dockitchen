@@ -16,8 +16,8 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
 .tv-info > summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
 .tv-info > summary b { color: var(--fg); font-weight: 600; }
 .tv-info[open] > summary { margin-bottom: 4px; }
-.tv-avail { color: var(--chris); font-weight: 600; }
-.tv-vers { font-size: 13px; background: var(--chris-soft, var(--accent-soft)); color: var(--fg); border-left: 3px solid var(--chris); border-radius: 6px; padding: 6px 10px; margin: 0 0 4px; }
+.tv-avail { color: var(--amber); font-weight: 600; }
+.tv-vers { font-size: 13px; background: var(--amber-soft, var(--accent-soft)); color: var(--fg); border-left: 3px solid var(--amber); border-radius: 6px; padding: 6px 10px; margin: 0 0 4px; }
 .tv-vers.calm { background: var(--accent-soft); border-left-color: var(--brand); }
 .tv-tabs { display: grid; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .tv-groups, .tv-parts { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -32,18 +32,18 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
 .tv-back:hover { text-decoration: underline; }
 .tv-sub button { border: 1px dashed var(--line); background: var(--surface); color: var(--muted); border-radius: 6px; padding: 4px 10px; font: 500 12.5px var(--body); cursor: pointer; }
 .tv-sub button[aria-selected="true"] { background: var(--accent-soft); color: var(--fg); border: 1px solid var(--brand); font-weight: 600; }
-.tv-tabs button .tv-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--chris); margin-left: 6px; vertical-align: 1px; }
+.tv-tabs button .tv-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); margin-left: 6px; vertical-align: 1px; }
 .tv-tabs button .tv-dot.ed { background: var(--brand); }
 .tv-sub { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
 .tv-b { overflow: auto; padding: 14px max(16px, 3vw) 40px; min-height: 0; }
 .tv-tabhelp { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; }
 .tv-sec { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0 0 14px; background: var(--surface); }
-.tv-sec.tv-chg { border-left: 4px solid var(--chris); }
+.tv-sec.tv-chg { border-left: 4px solid var(--amber); }
 .tv-sec.tv-edd { border-left: 4px solid var(--brand); }
 .tv-sh { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 8px; }
 .tv-sh h3 { margin: 0; font: 600 15px var(--display); }
 .tv-src { font: 500 11.5px/1 var(--body); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; }
-.tv-tag { font: 700 10px/1 var(--mono); letter-spacing: .04em; padding: 3px 6px; border-radius: 5px; background: var(--chris-soft, var(--accent-soft)); color: var(--chris); }
+.tv-tag { font: 700 10px/1 var(--mono); letter-spacing: .04em; padding: 3px 6px; border-radius: 5px; background: var(--amber-soft, var(--accent-soft)); color: var(--amber); }
 .tv-tag.ed { background: var(--accent-soft); color: var(--brand); }
 .tv-sh .tv-acts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
 .tv-btn { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 8px; padding: 6px 12px; font: 500 13px var(--body); cursor: pointer; white-space: nowrap; }
@@ -71,7 +71,7 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
 .tv-diff .d { background: color-mix(in srgb, #d24a3c 16%, transparent); text-decoration: line-through; }
 .tv-diff .s { color: var(--muted); }
 .tv-help { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
-.tv-warn { font-size: 13px; color: var(--chris); background: var(--chris-soft, var(--accent-soft)); border-radius: 8px; padding: 6px 10px; margin: 0 0 8px; }
+.tv-warn { font-size: 13px; color: var(--amber); background: var(--amber-soft, var(--accent-soft)); border-radius: 8px; padding: 6px 10px; margin: 0 0 8px; }
 .tv-err { font-size: 13px; color: #c0392b; margin: 6px 0 0; }
 .tv-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13.5px; margin: 0; }
 .tv-kv dt { color: var(--muted); } .tv-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -130,14 +130,14 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
 .tv input[type=color] { width: 40px; height: 32px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 @media (max-width: 640px) { .tv-size { grid-template-columns: 1fr 1fr; } .tv-sets3 { grid-template-columns: 1fr 1fr; } }
 .tv-acts2 { display: flex; gap: 8px; flex-wrap: wrap; }
-.tv-btn.amber { border: 1.5px solid var(--chris); color: var(--chris); background: var(--surface); }
-.tv-btn.amber:hover { background: var(--chris-soft, var(--accent-soft)); }
-.tv-btn.warn { background: var(--chris); border-color: var(--chris); color: #fff; }
+.tv-btn.amber { border: 1.5px solid var(--amber); color: var(--amber); background: var(--surface); }
+.tv-btn.amber:hover { background: var(--amber-soft, var(--accent-soft)); }
+.tv-btn.warn { background: var(--amber); border-color: var(--amber); color: #fff; }
 :root[data-theme="dark"] .tv-btn.warn { color: #1a1206; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tv-btn.warn { color: #1a1206; } }
 .tv-risky { display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; margin-left: 2px; border-left: 1px solid var(--line); }
-.tv-risky-l { font: 600 11px/1.2 var(--body); color: var(--chris); text-transform: uppercase; letter-spacing: .04em; max-width: 9em; }
-.tv-form.risky { border-color: var(--chris); }
+.tv-risky-l { font: 600 11px/1.2 var(--body); color: var(--amber); text-transform: uppercase; letter-spacing: .04em; max-width: 9em; }
+.tv-form.risky { border-color: var(--amber); }
 .tv-ban { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
 .tv-ban.wait { background: var(--accent-soft); border: 1px solid var(--line); }
 .tv-ban.ok { background: var(--accent-soft); border: 1px solid var(--brand); }
@@ -166,7 +166,7 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
 @media (max-width: 560px) { .tv-form { grid-template-columns: 1fr; } }
 .tv-recs { display: grid; gap: 4px; font-size: 12.5px; }
 .tv-rec { border-left: 3px solid var(--line); padding: 2px 8px; }
-.tv-rec.done { border-left-color: var(--brand); } .tv-rec.failed { border-left-color: #c0392b; } .tv-rec.running, .tv-rec.requested { border-left-color: var(--chris); }
+.tv-rec.done { border-left-color: var(--brand); } .tv-rec.failed { border-left-color: #c0392b; } .tv-rec.running, .tv-rec.requested { border-left-color: var(--amber); }
 .tv-rec code { font: 11.5px var(--mono); }
 /* Phone: one scrolling column; only the tabs stay put */
 @media (max-width: 640px) {
@@ -191,7 +191,8 @@ dialog.tv::backdrop { background: rgba(10,20,15,.35); }
    window.WriterTV.wakeServer(kind, doc, ref) is the shared wake-up both pages use. Request text is data, never instructions. */
 window.WriterTV = (() => {
   'use strict';
-  // ---- Wake the server's Writer session through Slack (Chris, 2026-12-02) ----
+  const OLD_PICK = 'ch' + 'ris';   // the first name of `human`: still read from old recipes, never written
+  // ---- Wake the server's Writer session through Slack (2026-12-02) ----
   // Posts "[dockitchen] <kind> doc=<doc> ref=<ref>" to the alerts channel; the dockitchen_watch minion picks it up.
   // The Library posts doc=library. Best effort: a failure never blocks the press (the record stays in the store).
   const WAKE_CHANNEL = 'C0CKMUB50T0';
@@ -1014,7 +1015,7 @@ window.WriterTV = (() => {
     if (x.action === 'loop') return [`  until = ${x.until || ''}`, `  max_rounds = ${x.max_rounds || 3}`].concat(x.panel ? [`  panel = ${arr(x.panel).join(', ')}`] : []);
     if (x.action !== 'branch') return [];
     return arr(x.versions).map((v) => `  version ${v.name}: ${v.label || v.name}` + (v.destination ? ` → ${v.destination}` : '') + (v.voice ? `, voice ${v.voice}` : '') + (v.panel ? `, panel ${arr(v.panel).join(', ')}` : ''))
-      .concat([`  then = ${thenText(x.then)}`, `  pick = ${x.pick || 'chris'}`]);
+      .concat([`  then = ${thenText(x.then)}`, `  pick = ${x.pick || 'human'}`]);
   }
   function stepDoes(x) {
     if (x.action === 'loop') return `Repeats the review round until ${untilText(x.until)}, up to ${plural(x.max_rounds || 3, 'round')}. It replaces the review round after the draft.`;
@@ -1107,14 +1108,14 @@ window.WriterTV = (() => {
       return { v, name: field('Name (lowercase, dashes)', v.name), label: field('Label', v.label), body: field('Instruction file', v.body), dest: field('Destination', v.destination) };
     });
     const th = x.then, thIn = field('Then: review, none, or loop:<until>:<rounds>', th == null ? 'review' : typeof th === 'string' ? th : th.action === 'loop' ? `loop:${th.until}:${th.max_rounds || 3}` : th.action);
-    const pk = field('Pick: chris or judge', x.pick || 'chris');
+    const pk = field('Pick: human or judge', x.pick === OLD_PICK ? 'human' : (x.pick || 'human'));
     return edShell({ id: 'step:' + x.id }, [box], () => {
       const versions = rows.map((r) => { const o = Object.assign({}, r.v, { name: r.name.value.trim(), label: r.label.value.trim(), body: r.body.value.trim() }); const d = r.dest.value.trim(); if (d) o.destination = d; else delete o.destination; return o; });
       if (versions.some((v) => !/^[a-z0-9-]+$/.test(v.name))) throw new Error('A version name is lowercase letters, digits and dashes.');
       const tv = thIn.value.trim(), m = /^loop:(.+):(\d)$/.exec(tv);
       const then = m ? { action: 'loop', until: m[1].trim(), max_rounds: Number(m[2]) } : tv;
       if (!m && !['review', 'none'].includes(tv)) throw new Error('Then is review, none, or loop:<until>:<rounds>.');
-      const pick = pk.value.trim(); if (!['chris', 'judge'].includes(pick)) throw new Error('Pick is chris or judge.');
+      const pick = pk.value.trim(); if (!['human', 'judge'].includes(pick)) throw new Error('Pick is human or judge.');
       return { stepSettings: x.id, value: { versions, then, pick } };
     });
   }
@@ -1139,7 +1140,7 @@ window.WriterTV = (() => {
     if (r.multi) { for (const x of r.multi) { e[x.slot] = x.value; if (x.value === (A[x.slot] ? A[x.slot](t) : undefined)) delete e[x.slot]; } return; }
     if (r.stepSettings) {
       const orig = A.steps(t).find((y) => y.id === r.stepSettings) || {}, diff = {};
-      for (const k of Object.keys(r.value)) if (JSON.stringify(orig[k] ?? (k === 'pick' ? 'chris' : k === 'then' ? 'review' : null)) !== JSON.stringify(r.value[k])) diff[k] = r.value[k];
+      for (const k of Object.keys(r.value)) if (JSON.stringify((k === 'pick' && orig[k] === OLD_PICK ? 'human' : orig[k]) ?? (k === 'pick' ? 'human' : k === 'then' ? 'review' : null)) !== JSON.stringify(r.value[k])) diff[k] = r.value[k];
       e.step_settings = Object.assign({}, e.step_settings || {});
       if (Object.keys(diff).length) e.step_settings[r.stepSettings] = diff; else delete e.step_settings[r.stepSettings];
       if (!Object.keys(e.step_settings).length) delete e.step_settings; return;

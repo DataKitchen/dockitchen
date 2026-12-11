@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a zoomable flow canvas of one Writer document (Chris, 2026-12-01).
+"""Build a zoomable flow canvas of one Writer document (2026-12-01).
 
 Shows, from the saved runs, what went into every model call and what came out: the brief and the persona, the
 prompt, the draft, each reviewer's prompt and review, your picks, and the next step. Earlier runs stay as tabs.
@@ -48,7 +48,7 @@ def front(text: str):
 
 
 def runs_of(step_dir: Path):
-    """A step's run folders, oldest first (`001` and `3-chris-261211142233` alike: engine/ids.py run_order_key)."""
+    """A step's run folders, oldest first (`001` and `3-ana-261211142233` alike: engine/ids.py run_order_key)."""
     return sorted((p for p in step_dir.glob("runs/*") if p.is_dir()), key=ids.run_order_key)
 
 
@@ -121,7 +121,7 @@ POINT_REF = re.compile(r"([a-z-]+) (\d+)")
 
 
 def attempt(run_name: str) -> str:
-    """run 002 or 2-chris-261211142233 -> 'attempt 2'."""
+    """run 002 or 2-ana-261211142233 -> 'attempt 2'."""
     return f"attempt {ids.run_number(run_name)}" if ids.is_run_id(run_name) else f"run {run_name}"
 
 
@@ -389,7 +389,7 @@ def build(docname: str):
                 edge(cid, oid)
             frames.append({"title": f"{label}  ·  {n_model} model calls" + (f"  ·  AI score {ai:.2f}" if ai is not None else ""), "x": x(col) - 40, "y": -70,
                            "w": 3 * COL + 2 * GAP + 80, "h": h + 110, "dashed": stale})
-            pick = node(id=f"{st['id']}-pick", kind="chris", x=x(col + 3), y=h / 2 - 110, h=220, **runtag,
+            pick = node(id=f"{st['id']}-pick", kind="human", x=x(col + 3), y=h / 2 - 110, h=220, **runtag,
                         title="You pick the points", sub="Nothing changes until you choose", summary="Use Apply on any review point",
                         tabs=[{"label": "How it works", "edit": None, "text":
                                "Open a review box and press Apply next to each point you want. Add a comment if you want it done a certain way.\n\n"
@@ -405,8 +405,8 @@ def build(docname: str):
                     box = next(nn for nn in nodes if nn["id"] == f"{st['id']}-{name}-out")
                     box["tabs"][0]["picked"] = sorted({int(nb) for lab, nb in refs if lab == short.get(name, name)})
                     box["reviewer_key"] = short.get(name, name)     # review points share the meta box's switches
-                # Every point of the round as a switch list (Chris, 2026-12-01): picked ones start on, the rest off with
-                # the meta-reviewer's reason. Chris's flips are saved on the page and applied by Rebuild.
+                # Every point of the round as a switch list (2026-12-01): picked ones start on, the rest off with
+                # the meta-reviewer's reason. The user's flips are saved on the page and applied by Rebuild.
                 reasons = {}
                 if "## Rejected" in decision:
                     for line in decision.split("## Rejected", 1)[1].splitlines():
@@ -470,7 +470,7 @@ def build(docname: str):
             col += 1
             ins = [(bid, "user prompt"), (writer_persona, "system prompt"), (sid, "")]
         elif act == "edit":
-            # a hand edit has no separate instruction box (Chris, 2026-12-01): its text is shown on the "Hand edit applied" box
+            # a hand edit has no separate instruction box (2026-12-01): its text is shown on the "Hand edit applied" box
             ins = [(prev_out, "current post")]
         else:
             sid = node(id=f"{st['id']}-step", kind="file", x=x(col), y=0, h=220, title=f"{step_no(st['id'])}: {ACT.get(act, act)}", **runtag,
@@ -543,7 +543,7 @@ def build(docname: str):
             n0, f0 = len(nodes), len(frames)
             walk(seq)
             ln["steps"] = [st["id"] for st in seq if st["id"] in after_step]
-            if pick:            # this version's review waits for Chris's picks
+            if pick:            # this version's review waits for the user's picks
                 lane_picks.append((ln["name"], col, pick))
             new_n, new_f = nodes[n0:], frames[f0:]
             if not (new_n or new_f):
@@ -651,7 +651,7 @@ def build(docname: str):
                               "publish": pub_id, "current": cur in ln.get("steps", []), "published": published,
                               "picked": h.get("picked"),          # True, False ("not picked") or None (no pick made)
                               "from": ln["trunk"][-1] if ln.get("trunk") else None})
-    # Publish (Chris, 2026-12-01): the last box is always an oval with the publish targets; a choice is sent to Claude.
+    # Publish (2026-12-01): the last box is always an oval with the publish targets; a choice is sent to Claude.
     if not lanes and docs_nodes and nodes:
         last = docs_nodes[-1]
         px = max(n["x"] + n.get("w", COL) for n in nodes) + GAP

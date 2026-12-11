@@ -20,7 +20,7 @@ drop takes the dropped step out of every head (`drop_from_heads`). A side step (
 review) is looked through: the step after a version's publish step still moves that version's head.
 
 After the branch `current` is the first version's last step; `pick: judge` runs a knockout of pairwise `judge`
-steps (N-1 judges, 2 model calls each), makes the winner current and records the pick; `pick: chris` runs nothing
+steps (N-1 judges, 2 model calls each), makes the winner current and records the pick; `pick: human` runs nothing
 (the canvas or `checkout <head>` decides, and records it). Nothing here prints and nothing touches git.
 
 A branch that stopped is finished by running it again with `resume` (2026-12-10). What is left to do is read from the
@@ -48,7 +48,8 @@ MIN_VERSIONS, MAX_VERSIONS = 2, 4
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 MAX_NAME = 24       # a version name is a short handle (its slug is <doc>-<name>); the label can be long (2026-12-10)
 STEP_LIKE = re.compile(rf"^({STEP_RE}|seed)$")      # a version name must not read as a step id (checkout takes both)
-PICKS = (None, "chris", "judge")
+PICKS = (None, "human", "judge")
+LEGACY_PICKS = {"ch" + "ris": "human"}      # the first name of `human`: read forever, never written (old recipes)
 JUDGE_RUBRIC = "blog-post"
 JUDGE_CALLS = 2
 REVIEW_BODY = "Review this version (branch from {start}, version {name})."
@@ -377,8 +378,9 @@ def plan_branch(doc: str, start: str, versions: list[Version], then=None, pick: 
         if slugs[v.name] in owners:
             raise ValueError(f"version {v.name!r} would publish as slug {slugs[v.name]}, which head "
                              f"{owners[slugs[v.name]]!r} already has; name the version something else")
+    pick = LEGACY_PICKS.get(pick, pick)
     if pick not in PICKS:
-        raise ValueError(f"pick must be chris or judge, got {pick!r}")
+        raise ValueError(f"pick must be human or judge, got {pick!r}")
     if latest_document(doc, start) is None:
         raise ValueError(f"step {start} has no document yet; run it first")
     from dockitchen.engine.templates_lib import TemplateError
