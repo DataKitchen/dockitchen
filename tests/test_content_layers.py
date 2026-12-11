@@ -1,0 +1,219 @@
+"""Layered content (Step 2.2a Task 4): templates' shared parts, personas and destinations are found in the workspace
+first, then in the org pack. Recorded data does not change: a `_shared/x.md` reference stays that string and a persona
+hashes as sha(text) wherever it lives. A file found in the pack is read-only through dockitchen (design call 5),
+except in a local override clone of the pack."""
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from dockitchen import orgpack, workspace
+from dockitchen.engine import content
+from dockitchen.engine import templates_lib as tl
+from dockitchen.engine.store import sha
+
+SCHEMA = '{"type": "object", "$defs": {"destination": {"type": "object"}, "image_style": {"type": "object"}}}'
+STYLE = {"name": "plain", "label": "Plain", "hero": {"generator": "website", "layout": "website-title-card"}}
+
+
+def _git(cwd, *args) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_settings():
+    workspace._load.cache_clear()
+    yield
+    workspace._load.cache_clear()
+
+
+@pytest.fixture
+def make_pack(tmp_path):
+    """make_pack(files, **keys): a git repo holding the pack file (name acme, plus `keys`) and `files`
+    ({relpath: text}). Returns (repo, head sha)."""
+    home = Path(os.environ["HOME"])
+    (home / ".gitconfig").write_text("[user]\n\tname = Test Person\n\temail = test@example.com\n"
+                                     "[init]\n\tdefaultBranch = main\n")
+
+    def make(files: dict, **keys):
+        repo = tmp_path / "pack"
+        repo.mkdir()
+        (repo / orgpack.PACK_FILE).write_text(yaml.safe_dump({"name": "acme", **keys}))
+        for rel, text in files.items():
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text(text)
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "pack")
+        return repo, _git(repo, "rev-parse", "HEAD")
+    return make
+
+
+def _workspace(tmp_workspace, repo, sha_, files: dict | None = None, **keys) -> Path:
+    root = tmp_workspace(org={"name": "acme", "repo": str(repo), "rev": sha_}, **keys).resolve()
+    (root / "templates").mkdir()
+    (root / "templates" / "schema.json").write_text(SCHEMA)
+    for rel, text in (files or {}).items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return root
+
+
+def _override(path: Path) -> None:
+    from dockitchen import userconfig
+    f = userconfig.path()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(yaml.safe_dump({"orgs": {"acme": {"path": str(path)}}}))
+
+
+POST = yaml.safe_dump({"name": "post", "label": "Post", "version": 1, "include": ["_shared/x.md"]})
+
+
+def test_shared_include_from_pack(tmp_workspace, make_pack):
+    repo, head = make_pack({"templates/_shared/x.md": "Pack rule.\n"})
+    _workspace(tmp_workspace, repo, head, {"templates/post/template.yaml": POST})
+    t = tl.load("post")                                       # the include is found: no "file missing"
+    assert t["include"] == ["_shared/x.md"]                   # the recorded reference is the same string
+    assert tl.read_part("_shared/x.md") == "Pack rule.\n"
+    assert content.find("templates", "_shared/x.md") == workspace.settings().org_root / "templates/_shared/x.md"
+
+
+def test_persona_from_pack_same_hash(tmp_workspace, make_pack):
+    from dockitchen.engine.personas import load_persona
+    text = "You doubt every claim.\n"
+    repo, head = make_pack({"personas/reviewers/skeptic.md": text,
+                            "personas/writers/house/SKILL.md": "House voice.\n"})
+    _workspace(tmp_workspace, repo, head)
+    p = load_persona("reviewers/skeptic")
+    assert p.text == text and p.hash == sha(text)
+    w = load_persona("writers/house")
+    assert w.hash == sha("House voice.\n")
+    assert content.owner(content.find("personas", "reviewers/skeptic.md")) == "pack"
+
+
+def test_missing_stays_missing(tmp_workspace, make_pack):
+    repo, head = make_pack({})
+    root = _workspace(tmp_workspace, repo, head)
+    assert content.find("personas", "reviewers/none.md") == root / "personas" / "reviewers" / "none.md"
+    from dockitchen.engine.lockfile import MISSING, _persona_hash
+    assert _persona_hash("reviewers/none") == MISSING
+
+
+def test_action_from_pack(tmp_workspace, make_pack):
+    from dockitchen.engine.pyexec import resolve_run_path
+    repo, head = make_pack({"actions/a.py": "def run(doc, target, note, ctx):\n    return doc\n"}, actions=".")
+    _workspace(tmp_workspace, repo, head)
+    pr = workspace.settings().org_root
+    assert resolve_run_path("demo", "actions/a.py") == pr / "actions" / "a.py"
+
+
+def test_workspace_shadows_pack(tmp_workspace, make_pack):
+    from dockitchen.engine.personas import load_persona
+    repo, head = make_pack({"personas/reviewers/skeptic.md": "PACK\n", "templates/_shared/x.md": "PACK\n",
+                            "destinations/site.yaml": "name: site\nlabel: PACK\n"})
+    root = _workspace(tmp_workspace, repo, head, {"personas/reviewers/skeptic.md": "MINE\n",
+                                                  "templates/_shared/x.md": "MINE\n",
+                                                  "destinations/site.yaml": "name: site\nlabel: MINE\n"})
+    assert load_persona("reviewers/skeptic").text == "MINE\n"
+    assert tl.read_part("_shared/x.md") == "MINE\n"
+    assert tl.load_destination("site")["label"] == "MINE"
+    assert content.find("personas", "reviewers/skeptic.md") == root / "personas" / "reviewers" / "skeptic.md"
+    assert tl.reviewer_choices() == ["skeptic"]
+    s = workspace.settings()
+    assert orgpack.shadowed(s, s.org_root) == ["templates/_shared/x.md", "personas/reviewers/skeptic.md",
+                                               "destinations/site.yaml"]      # what `org status` lists
+
+
+def test_sandbox_wins_over_layers(tmp_workspace, make_pack, monkeypatch, tmp_path):
+    repo, head = make_pack({"personas/reviewers/skeptic.md": "PACK\n", "personas/reviewers/only-pack.md": "P\n"})
+    _workspace(tmp_workspace, repo, head, {"personas/reviewers/skeptic.md": "MINE\n"})
+    sandbox = tmp_path / "sandbox"
+    (sandbox / "personas" / "reviewers").mkdir(parents=True)
+    (sandbox / "personas" / "reviewers" / "skeptic.md").write_text("SANDBOX\n")
+    monkeypatch.setenv("WRITER_DOCS", str(sandbox))
+    from dockitchen.engine.personas import load_persona
+    assert load_persona("reviewers/skeptic").text == "SANDBOX\n"
+    assert load_persona("reviewers/only-pack").text == "P\n"
+    assert content.content_dirs("personas")[0] == sandbox / "personas"
+
+
+def test_listing_union(tmp_workspace, make_pack):
+    repo, head = make_pack({"personas/reviewers/b.md": "b\n", "personas/reviewers/both.md": "pack\n",
+                            "personas/judges/meta.md": "j\n", "personas/writers/pack-voice/SKILL.md": "# Pack\n",
+                            "destinations/pd.yaml": "name: pd\n",
+                            "templates/_shared/image-styles/plain.yaml": yaml.safe_dump(STYLE)})
+    _workspace(tmp_workspace, repo, head, {"personas/reviewers/a.md": "a\n", "personas/reviewers/both.md": "mine\n",
+                                           "personas/writers/mine/SKILL.md": "# Mine\n",
+                                           "destinations/wd.yaml": "name: wd\n"})
+    assert tl.reviewer_choices() == ["a", "b", "both"]
+    assert tl.reviewer_texts()["both"]["text"] == "mine\n"
+    assert set(tl.reviewer_info()) == {"a", "b", "both"}
+    assert tl.meta_persona_choices() == ["judges/meta"]
+    assert sorted(tl.voice_choices()) == ["writers/mine", "writers/pack-voice"]
+    assert tl.list_destinations() == ["pd", "wd"]
+    assert tl.list_image_styles() == ["plain"]
+    assert [p.name for p in content.listing("personas", "reviewers/*.md")] == ["a.md", "b.md", "both.md"]
+
+
+def _style_rec(**kw):
+    return {"action": "image_style_save", "style": "plain", "data": {**STYLE, "label": "Plainer"},
+            "base_sha": sha(yaml.safe_dump(STYLE)), "by": "test", **kw}
+
+
+def test_pack_file_write_refused(tmp_workspace, make_pack):
+    from dockitchen.engine import template_cli as tc
+    from dockitchen.engine.cli import BadInput
+    rel = "templates/_shared/image-styles/plain.yaml"
+    repo, head = make_pack({rel: yaml.safe_dump(STYLE)})
+    _workspace(tmp_workspace, repo, head)
+    f = workspace.settings().org_root / rel
+    msg = f"{rel} belongs to the acme pack; edit it in the pack repo and run `dockitchen org update`"
+    with pytest.raises(orgpack.PackFileError) as e:
+        content.writable(f)
+    assert str(e.value) == msg
+    assert isinstance(e.value, workspace.WorkspaceError)      # every command prints it as one line
+    with pytest.raises(BadInput, match="belongs to the acme pack"):
+        tc.apply_image_style_edit(_style_rec(), git=False, rebuild=False)
+    assert f.read_text() == yaml.safe_dump(STYLE)
+
+
+def test_pack_file_write_to_override(tmp_workspace, make_pack, tmp_path):
+    from dockitchen.engine import template_cli as tc
+    rel = "templates/_shared/image-styles/plain.yaml"
+    repo, head = make_pack({rel: yaml.safe_dump(STYLE)})
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(repo), str(clone))
+    _override(clone)
+    root = _workspace(tmp_workspace, repo, head)
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+        _git(root, *args)
+    assert orgpack.is_override(workspace.settings())
+    f = clone.resolve() / rel
+    assert content.writable(f) == f
+    out = tc.apply_image_style_edit(_style_rec(), git=True, rebuild=False)
+    assert yaml.safe_load(f.read_text())["label"] == "Plainer"           # written into the local clone
+    assert "commit and push it there" in out["note"] and str(clone.resolve()) in out["note"]
+    assert out["commit"] == ""                                            # nothing committed in the workspace
+    assert _git(root, "log", "--oneline").count("\n") == 0
+    assert "plain.yaml" in _git(clone, "status", "--porcelain")           # left for the user to commit and push
+
+
+def test_not_override_without_user_config(tmp_workspace, make_pack):
+    repo, head = make_pack({})
+    _workspace(tmp_workspace, repo, head)
+    assert not orgpack.is_override(workspace.settings())
+
+
+def test_pack_file_error_one_line_cli(tmp_workspace, make_pack, capsys, monkeypatch):
+    from dockitchen import cli
+    repo, head = make_pack({})
+    _workspace(tmp_workspace, repo, head)
+
+    def boom(argv):
+        raise orgpack.PackFileError("x belongs to the acme pack; edit it in the pack repo and run "
+                                    "`dockitchen org update`")
+    monkeypatch.setattr(cli, "_main", boom)
+    assert cli.main(["anything"]) == 2
+    assert capsys.readouterr().err.strip().startswith("x belongs to the acme pack")

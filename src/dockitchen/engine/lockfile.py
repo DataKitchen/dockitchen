@@ -77,13 +77,13 @@ def _persona_hash(ref: str) -> str:
 
 
 def _destinations(doc: str) -> dict[str, str]:
-    from dockitchen.engine.templates_lib import destinations_root
+    from dockitchen.engine.content import find
     f = doc_paths(doc).root / SNAPSHOT / "destinations.yaml"
     rows = (yaml.safe_load(f.read_text()) or []) if f.is_file() else []
     names = sorted({str(r["name"] if isinstance(r, dict) else r) for r in rows if r})
     out = {}
     for name in names:
-        y = destinations_root() / f"{name}.yaml"
+        y = find("destinations", f"{name}.yaml")
         out[name] = sha(y.read_bytes()) if y.is_file() else MISSING
     return out
 

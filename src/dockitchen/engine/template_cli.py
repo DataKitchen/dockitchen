@@ -28,7 +28,7 @@ from pathlib import Path
 import yaml
 
 from dockitchen import gitsync
-from dockitchen.engine import heads, lockfile
+from dockitchen.engine import content, heads, lockfile
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root, is_doc
 from dockitchen.engine.content import content_dir
@@ -749,6 +749,22 @@ def plan_edit(rec: dict) -> dict:
     return {"name": name, "raw": raw, "files": files, "summary": summary, "new": save_as}
 
 
+def _save_target(kind: str, rel: str) -> Path:
+    """Where saving over `rel` writes: the layer that holds it, else the first one (engine.content). A file from the
+    org pack's cache is refused with the PackFileError text (design call 5); one in a local override clone is
+    written there (the caller tells the user to commit and push it in the clone)."""
+    from dockitchen.orgpack import PackFileError
+    try:
+        return content.writable(content.find(kind, rel))
+    except PackFileError as e:
+        _bad(str(e))
+
+
+def _pack_note(paths) -> str:
+    """The commit-and-push note for the paths written into a local pack clone ("" when none were)."""
+    return " ".join(content.override_note(p) for p in paths if content.owner(p) == "pack")
+
+
 def _write_edit(plan: dict) -> list[Path]:
     """Write the template.yaml and part files; return every path written (for the commit)."""
     root = tl.templates_root()
@@ -761,7 +777,7 @@ def _write_edit(plan: dict) -> list[Path]:
     (tdir / "template.yaml").write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=120))
     written.append(tdir / "template.yaml")
     for rel, text in plan["files"].items():
-        f = root / rel
+        f = _save_target("templates", rel)     # a `_shared/` part saves where it is found (a pack part: refused)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text if text.endswith("\n") else text + "\n")
         written.append(f)
@@ -782,7 +798,7 @@ def apply_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
         plan = plan_edit(rec)
         backup = {}
         for rel in list(plan["files"]) + [f"{plan['name']}/template.yaml"]:
-            f = root / rel
+            f = _save_target("templates", rel)       # refuses a pack part before anything is written
             backup[f] = f.read_text() if f.exists() else None
         doc = rec.get("doc") if rec.get("action") == "save_as" and rec.get("use_for_doc") else None
         snap_dir = tl.snapshot_dir(doc) if doc else None
@@ -807,9 +823,11 @@ def apply_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
             where = rec.get("store") or "chat"
             msg = (f"Template: {plan['name']} v{t['version']} ({', '.join(plan['summary'])})"
                    + (f", {doc} switched to it" if doc else "") + f", requested by {who} from {where}")
+            if _pack_note(written):
+                out["note"] = _pack_note(written)
             if git:
                 top = Path(_git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
-                rels = [str(p.resolve().relative_to(top)) for p in written]
+                rels = [str(p.resolve().relative_to(top)) for p in written if content.owner(p) == "workspace"]
                 sha = gitsync.commit(top, [*rels, *([str(snap_dir.resolve().relative_to(top))] if doc else [])],
                                      msg + "\n\nrecord: " + json.dumps({k: rec.get(k) for k in ("id", "store", "by", "at")}))
                 committed = True
@@ -864,7 +882,7 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
         _bad("refused: the record must be a mapping")
     errs = _check_doc(rec)
     action, base_name, text = rec.get("action"), rec.get("reviewer"), rec.get("text")
-    d = content_dir("personas") / "reviewers"
+    d = content_dir("personas") / "reviewers"          # where a new reviewer goes
     if base_name not in tl.reviewer_choices():
         errs.append(f"reviewer must be one of {', '.join(tl.reviewer_choices())}")
     if not isinstance(text, str) or not text.strip() or len(text) > REVIEWER_MAX:
@@ -873,20 +891,21 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
     if action == "reviewer_save_as":
         if not tl._NAME.match(name):
             errs.append(f"new reviewer name {name!r}: lowercase letters, digits and dashes")
-        elif (d / f"{name}.md").exists():
+        elif content.find("personas", f"reviewers/{name}.md").exists():
             errs.append(f"a reviewer named {name} already exists")
     elif action != "reviewer_save":
         errs.append("action must be reviewer_save or reviewer_save_as")
     if errs:
         _bad("refused: " + "; ".join(errs))
-    base_text = (d / f"{base_name}.md").read_text()
+    base_text = content.find("personas", f"reviewers/{base_name}.md").read_text()
     if action == "reviewer_save" and not rec.get("base_sha"):
         _bad("refused: saving over a reviewer needs base_sha (the text the page started from)")
     flag = "sees-images: true"
     body = "\n".join(ln for ln in text.splitlines() if ln.strip().lower() != flag).strip() + "\n"
     if base_text.lstrip().lower().startswith(flag):      # keep the base's image access; a page cannot add or remove it
         body = flag + "\n" + body
-    target = d / f"{name}.md"
+    target = _save_target("personas", f"reviewers/{name}.md") if action == "reviewer_save" else d / f"{name}.md"
+    in_pack = content.owner(target) == "pack"
     if action == "reviewer_save" and body == base_text:
         _bad("nothing changed")
     out = {"reviewer": name, "action": action, "commit": "", "pushed": False}
@@ -894,13 +913,15 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
         if git:
             _before_change()
         # checked again under the lock: another session may have saved in the meantime
-        if action == "reviewer_save_as" and target.exists():
+        if action == "reviewer_save_as" and (target.exists() or content.find("personas", f"reviewers/{name}.md").exists()):
             _bad(f"refused: a reviewer named {name} already exists")
         if action == "reviewer_save" and rec["base_sha"] != tl.sha(target.read_text()):
             _bad(f"{base_name} changed since the page loaded it: reload the page and merge with the newer text")
         old = target.read_text() if target.exists() else None
         target.write_text(body)
-        if git:
+        if in_pack:
+            out["note"] = content.override_note(target)
+        if git and not in_pack:
             top = Path(_git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
             rel = str(target.resolve().relative_to(top))
             users = [t for t in tl.list_templates() if name in ((tl.resolve(t).get("review") or {}).get("panel") or [])]
@@ -975,12 +996,12 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
         errs.append(f"voice must be one of {', '.join(voices)}")
     if not isinstance(text, str) or not text.strip() or len(text) > VOICE_MAX:
         errs.append("text must be the voice's SKILL.md")
-    root = content_dir("personas") / "writers"
+    root = content_dir("personas") / "writers"          # where a new voice goes
     name = str(rec.get("name") or "")
     if action == "voice_save_as":
         if not tl._NAME.match(name):
             errs.append(f"new voice name {name!r}: lowercase letters, digits and dashes")
-        elif (root / name).exists():
+        elif content.find("personas", f"writers/{name}").exists():
             errs.append(f"a voice named {name} already exists")
     elif action == "voice_save":
         name = base.split("/", 1)[1] if isinstance(base, str) and "/" in base else ""
@@ -988,7 +1009,9 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
         errs.append("action must be voice_save or voice_save_as")
     if errs:
         _bad("refused: " + "; ".join(errs))
-    src = root / base.split("/", 1)[1]
+    src = content.find("personas", f"writers/{base.split('/', 1)[1]}")
+    dest = _save_target("personas", f"writers/{name}") if action == "voice_save" else root / name
+    in_pack = content.owner(dest) == "pack"
     if action == "voice_save" and not rec.get("base_sha"):
         _bad("refused: saving over a voice needs base_sha (the text the page started from)")
     if action == "voice_save_as":       # a new skill needs its own name in the front matter
@@ -999,7 +1022,6 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
     with templates_lock():
         if git:
             _before_change()
-        dest = root / name
         if action == "voice_save_as" and dest.exists():      # checked again under the lock
             _bad(f"refused: a voice named {name} already exists")
         if action == "voice_save" and rec["base_sha"] != tl.sha((dest / "SKILL.md").read_text()):
@@ -1011,7 +1033,9 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
                 shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__"))
                 created = True
             (dest / "SKILL.md").write_text(text if text.endswith("\n") else text + "\n")
-            if git:
+            if in_pack:
+                out["note"] = content.override_note(dest / "SKILL.md")
+            if git and not in_pack:
                 users = voices[base]["users"]
                 msg = (f"Voice: writers/{name} ("
                        + (f"new, from {base}" if action == "voice_save_as" else f"edited; used by {', '.join(users) or 'no template'}")
@@ -1065,21 +1089,25 @@ def apply_image_style_edit(rec: dict, git: bool = True, rebuild: bool = True) ->
         tl.load_image_style(name, text)
     except tl.TemplateError as e:
         _bad(f"refused: {e}")
-    f = tl.templates_root() / tl.image_style_path(name)
+    f = _save_target("templates", tl.image_style_path(name)) if action == "image_style_save" else \
+        tl.templates_root() / tl.image_style_path(name)
+    in_pack = content.owner(f) == "pack"
     if action == "image_style_save" and not rec.get("base_sha"):
         _bad("refused: saving over an image style needs base_sha (the settings the page started from)")
     out = {"style": name, "action": action, "commit": "", "pushed": False}
     with templates_lock():
         if git:
             _before_change()
-        if action == "image_style_save_as" and f.exists():      # checked again under the lock
+        if action == "image_style_save_as" and (f.exists() or name in tl.list_image_styles()):   # again, locked
             _bad(f"refused: an image style named {name} already exists")
         if action == "image_style_save" and rec["base_sha"] != tl.sha(f.read_text()):
             _bad(f"{name} changed since the page loaded it: reload the page and merge with the newer text")
         old = f.read_text() if f.exists() else None
         f.write_text(text)
+        if in_pack:
+            out["note"] = content.override_note(f)
         try:
-            if git:
+            if git and not in_pack:
                 users = tl.image_style_choices().get(name, {}).get("users", [])
                 out.update(_commit([f], f"Image style: {name} ("
                                    + (f"new, from {base}" if action == "image_style_save_as" else f"edited; used by {', '.join(users) or 'no template'}")

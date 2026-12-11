@@ -17,7 +17,7 @@ from pathlib import Path
 from dockitchen.backends.claude_cli import ClaudeCLI  # noqa: E402
 from dockitchen.engine import store  # noqa: E402
 from dockitchen.engine.config import doc_paths  # noqa: E402
-from dockitchen.engine.content import content_dir  # noqa: E402
+from dockitchen.engine.content import find  # noqa: E402
 
 
 def review_heading(reviewer: str) -> str:
@@ -27,7 +27,7 @@ def review_heading(reviewer: str) -> str:
 
 
 def _persona(ref: str = "judges/meta-reviewer") -> Path:
-    return content_dir("personas") / f"{ref}.md"
+    return find("personas", f"{ref}.md")
 
 
 def settings(doc: str) -> dict:

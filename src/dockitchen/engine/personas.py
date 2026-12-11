@@ -3,7 +3,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .content import content_dir
+from .content import content_dir, find
 from .store import sha
 
 _KINDS = {"writers": "writer", "reviewers": "reviewer", "illustrators": "illustrator",
@@ -25,15 +25,14 @@ class Persona:
 
 
 def load_persona(ref: str) -> Persona:
-    root = content_dir("personas")
     group = ref.split("/", 1)[0]
     if group not in _KINDS or "/" not in ref:
-        raise FileNotFoundError(f"unknown persona ref {ref!r} under {root}")
+        raise FileNotFoundError(f"unknown persona ref {ref!r} under {content_dir('personas')}")
     kind = _KINDS[group]
     check_script = None
-    if kind == "writer":
-        folder = root / ref
-        skill = folder / "SKILL.md"
+    if kind == "writer":          # a folder: SKILL.md, references/ and check.py all from the layer holding SKILL.md
+        skill = find("personas", f"{ref}/SKILL.md")
+        folder = skill.parent
         if not skill.is_file():
             raise FileNotFoundError(f"persona not found: {skill}")
         text = skill.read_text()
@@ -43,7 +42,7 @@ def load_persona(ref: str) -> Persona:
         check = folder / "check.py"
         check_script = check if check.is_file() else None
     else:
-        path = root / f"{ref}.md"
+        path = find("personas", f"{ref}.md")
         if not path.is_file():
             raise FileNotFoundError(f"persona not found: {path}")
         text = path.read_text()

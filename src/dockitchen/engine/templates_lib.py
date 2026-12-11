@@ -21,7 +21,7 @@ from typing import Optional
 import yaml
 
 from dockitchen.engine.config import doc_paths, docs_root
-from dockitchen.engine.content import content_dir, workspace_dir
+from dockitchen.engine.content import content_dir, find, listing, workspace_dir
 from dockitchen.engine.pyexec import actions_root
 from dockitchen.engine.store import sha
 
@@ -37,18 +37,21 @@ class TemplateError(Exception):
 
 
 def templates_root() -> Path:
-    """The templates folder (engine.content); a sandbox ($WRITER_DOCS) without its own uses the workspace's."""
+    """The folder holding the templates themselves and where new template files go (engine.content); a sandbox
+    ($WRITER_DOCS) without its own uses the workspace's. Templates stay in the workspace; their parts (`_shared/...`)
+    are found in every layer (read_part)."""
     d = content_dir("templates")
     return d if d.is_dir() else workspace_dir("templates")
 
 
 def destinations_root() -> Path:
+    """The first destinations folder: where a new destination goes. Read one with load_destination (every layer)."""
     d = content_dir("destinations")
     return d if d.is_dir() else workspace_dir("destinations")
 
 
 def schema() -> dict:
-    return json.loads((templates_root() / "schema.json").read_text())
+    return json.loads(find("templates", "schema.json").read_text())
 
 
 # -- a small JSON Schema check (the keywords schema.json uses; no extra dependency on the server) ----------------------
@@ -338,8 +341,7 @@ def image_style_path(name: str) -> str:
 
 
 def list_image_styles() -> list[str]:
-    d = templates_root() / IMAGE_STYLES
-    return sorted(p.stem for p in d.glob("*.yaml")) if d.is_dir() else []
+    return sorted({p.stem for p in listing("templates", f"{IMAGE_STYLES}/*.yaml")})
 
 
 def load_image_style(name: str, text: str | None = None) -> dict:
@@ -347,7 +349,7 @@ def load_image_style(name: str, text: str | None = None) -> dict:
     if not _NAME.match(name or ""):
         raise TemplateError(f"bad image style name {name!r}")
     if text is None:
-        f = templates_root() / image_style_path(name)
+        f = find("templates", image_style_path(name))
         if not f.is_file():
             raise TemplateError(f"no image style {name!r} (looked for {f})")
         text = f.read_text()
@@ -385,14 +387,14 @@ def image_style_choices() -> dict[str, dict]:
             d = load_image_style(n)
         except TemplateError:
             continue
-        text = (templates_root() / image_style_path(n)).read_text()
+        text = find("templates", image_style_path(n)).read_text()
         out[n] = {"label": d["label"], "description": d.get("description", ""), "data": d, "sha": sha(text),
                   "users": users.get(n, [])}
     return out
 
 
 def read_part(rel: str) -> str:
-    f = templates_root() / rel
+    f = find("templates", rel)
     if not f.is_file():
         raise TemplateError(f"template file missing: writing/templates/{rel}")
     return f.read_text()
@@ -401,14 +403,13 @@ def read_part(rel: str) -> str:
 # -- destinations ---------------------------------------------------------------------------------------------------
 
 def list_destinations() -> list[str]:
-    d = destinations_root()
-    return sorted(p.stem for p in d.glob("*.yaml")) if d.is_dir() else []
+    return sorted({p.stem for p in listing("destinations", "*.yaml")})
 
 
 def load_destination(name: str) -> dict:
     if not _NAME.match(name or ""):
         raise TemplateError(f"bad destination name {name!r}")
-    f = destinations_root() / f"{name}.yaml"
+    f = find("destinations", f"{name}.yaml")
     if not f.is_file():
         raise TemplateError(f"no destination {name!r} (looked for {f})")
     data = yaml.safe_load(f.read_text()) or {}
@@ -481,7 +482,7 @@ def validate(t: dict) -> list[str]:
         if i.get("required") and not str(i.get("label", "")).strip():
             errs.append(f"required input {i.get('key')} needs a label")
     for rel in files_of(t):
-        if not (templates_root() / rel).is_file():
+        if not find("templates", rel).is_file():
             errs.append(f"file missing: writing/templates/{rel}")
     for st in t.get("steps") or []:
         a = st.get("action")
@@ -500,7 +501,7 @@ def validate(t: dict) -> list[str]:
                 errs.append(f"step {st.get('id')}: {e}")
         if a == "review":
             for r in st.get("reviewers") or []:
-                if not (content_dir("personas") / (r if "/" in r else f"reviewers/{r}")).with_suffix(".md").is_file():
+                if _reviewer_missing(r):
                     errs.append(f"step {st.get('id')}: reviewer {r!r} not found")
             if not st.get("reviewers"):
                 errs.append(f"step {st.get('id')}: a review step needs reviewers")
@@ -510,14 +511,13 @@ def validate(t: dict) -> list[str]:
             errs += [f"step {st.get('id')}: {e}" for e in _loop_branch_problems(st)]
     if sum(1 for st in t.get("steps") or [] if st.get("action") == "branch") > 1:
         errs.append("one branch step per template (the steps after it already run once per version)")
-    personas = content_dir("personas")
     for r in (t.get("review") or {}).get("panel") or []:
-        if not (personas / "reviewers" / f"{r}.md").is_file():
+        if not find("personas", f"reviewers/{r}.md").is_file():
             errs.append(f"reviewer {r!r} not found under writing/personas/reviewers/")
     meta = (t.get("review") or {}).get("meta") or {}
-    if meta.get("persona") and not (personas / f"{meta['persona']}.md").is_file():
+    if meta.get("persona") and not find("personas", f"{meta['persona']}.md").is_file():
         errs.append(f"meta-review persona {meta['persona']!r} not found under writing/personas/")
-    if t.get("voice") and not (personas / t["voice"] / "SKILL.md").is_file():
+    if t.get("voice") and not find("personas", f"{t['voice']}/SKILL.md").is_file():
         errs.append(f"voice {t['voice']!r} not found under writing/personas/")
     try:
         dests = resolve_destinations(t)
@@ -536,7 +536,7 @@ def validate(t: dict) -> list[str]:
 
 
 def _reviewer_missing(r: str) -> bool:
-    return not (content_dir("personas") / (r if "/" in r else f"reviewers/{r}")).with_suffix(".md").is_file()
+    return not find("personas", f"{r if '/' in r else 'reviewers/' + r}.md").is_file()
 
 
 def _loop_branch_problems(st: dict) -> list[str]:
@@ -556,11 +556,10 @@ def _loop_branch_problems(st: dict) -> list[str]:
         errs.append(f"a branch makes {branches.MIN_VERSIONS} to {branches.MAX_VERSIONS} versions, it has {len(vs)}")
     names = [v.get("name") for v in vs]
     errs += [f"two versions are named {n!r}" for n in sorted({n for n in names if names.count(n) > 1})]
-    personas = content_dir("personas")
     for v in vs:
         if not v.get("body"):
             errs.append(f"version {v.get('name')!r} needs body: (an instruction file)")
-        if v.get("voice") and not (personas / v["voice"] / "SKILL.md").is_file():
+        if v.get("voice") and not find("personas", f"{v['voice']}/SKILL.md").is_file():
             errs.append(f"version {v.get('name')!r}: voice {v['voice']!r} not found under writing/personas/")
         errs += [f"version {v.get('name')!r}: reviewer {r!r} not found" for r in v.get("panel") or []
                  if _reviewer_missing(r)]
@@ -921,16 +920,14 @@ def snapshot_viewer_data(snap: Snapshot) -> dict:
 
 
 def reviewer_choices() -> list[str]:
-    d = content_dir("personas") / "reviewers"
-    return sorted(p.stem for p in d.glob("*.md")) if d.is_dir() else []
+    return [p.stem for p in listing("personas", "reviewers/*.md")]
 
 
 def reviewer_info() -> dict[str, str]:
     """{reviewer: one line saying who it is}, from the persona file's first heading ("# Reviewer: a skeptical
     insider") or its first sentence."""
     out = {}
-    d = content_dir("personas") / "reviewers"
-    for p in sorted(d.glob("*.md")) if d.is_dir() else []:
+    for p in listing("personas", "reviewers/*.md"):
         lines = [ln.strip() for ln in p.read_text().splitlines() if ln.strip() and not ln.lower().startswith("sees-images")]
         head = next((ln.lstrip("# ").strip() for ln in lines if ln.startswith("#")), "")
         head = head.split(":", 1)[1].strip() if ":" in head else head
@@ -944,7 +941,6 @@ def reviewer_info() -> dict[str, str]:
 def reviewer_texts() -> dict[str, dict]:
     """{reviewer: {text, sha, users}} for the pages: the persona text a page may edit, its hash (the edit's base) and
     the templates whose panel names it."""
-    d = content_dir("personas") / "reviewers"
     users: dict[str, list[str]] = {}
     for t in list_templates():
         try:
@@ -953,14 +949,13 @@ def reviewer_texts() -> dict[str, dict]:
         except TemplateError:
             continue
     return {p.stem: {"text": p.read_text(), "sha": sha(p.read_text()), "users": users.get(p.stem, [])}
-            for p in sorted(d.glob("*.md"))} if d.is_dir() else {}
+            for p in listing("personas", "reviewers/*.md")}
 
 
 def voice_choices() -> dict[str, dict]:
     """{"writers/<name>": {label, description, words, sha, text, users}}: every writer persona (a skill folder under
     writing/personas/writers/), for the voice dropdown and the voice editor. `text` is SKILL.md, the part a page may
     edit; references/ and check.py are copied by a save as new, never edited from a page."""
-    d = content_dir("personas") / "writers"
     users: dict[str, list[str]] = {}
     for t in list_templates():
         try:
@@ -970,7 +965,7 @@ def voice_choices() -> dict[str, dict]:
         except TemplateError:
             continue
     out = {}
-    for f in sorted(d.glob("*/SKILL.md")) if d.is_dir() else []:
+    for f in listing("personas", "writers/*/SKILL.md"):
         text = f.read_text()
         m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
         meta = (yaml.safe_load(m.group(1)) or {}) if m else {}
@@ -985,8 +980,7 @@ def voice_choices() -> dict[str, dict]:
 
 
 def meta_persona_choices() -> list[str]:
-    d = content_dir("personas") / "judges"
-    return sorted(f"judges/{p.stem}" for p in d.glob("*.md")) if d.is_dir() else []
+    return [f"judges/{p.stem}" for p in listing("personas", "judges/*.md")]
 
 
 # -- shape check ----------------------------------------------------------------------------------------------------

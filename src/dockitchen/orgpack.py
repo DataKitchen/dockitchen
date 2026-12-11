@@ -51,6 +51,11 @@ class OrgError(WorkspaceError):
     prints it as one line."""
 
 
+class PackFileError(WorkspaceError):
+    """A command or page would write a file that comes from the org pack's cache checkout (design call 5): pack files
+    are read-only through dockitchen. A WorkspaceError, so every command prints it as one line."""
+
+
 @dataclass(frozen=True)
 class OrgSpec:
     name: str
@@ -232,6 +237,16 @@ def checkout(spec: OrgSpec) -> Path:
     return fetch(spec)
 
 
+def is_override(settings) -> bool:
+    """True when the workspace's pack root is the user config's local clone (`orgs.<name>.path`), where dockitchen
+    may write pack files; False without a pack or with the cache checkout."""
+    if settings.org is None or settings.org_root is None:
+        return False
+    from dockitchen import userconfig
+    local = userconfig.org_override(settings.org.name)
+    return local is not None and local.resolve() == Path(settings.org_root).resolve()
+
+
 def read(name: str, root: Path) -> PackSettings:
     """The pack file in `root`, its paths resolved against `root`."""
     import yaml
@@ -320,7 +335,7 @@ def shadowed(settings, pack_root: Path) -> list[str]:
     """The pack's content files (`<kind>/<path>`) the workspace's own content folders also hold: the workspace's win."""
     out = []
     for kind in ("templates", "personas", "destinations"):
-        own = getattr(settings, kind) or settings.root / kind
+        own = settings.layers(kind)[0]
         base = pack_root / kind
         if not base.is_dir():
             continue

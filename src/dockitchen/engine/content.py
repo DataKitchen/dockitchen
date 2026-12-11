@@ -1,10 +1,22 @@
-"""The workspace's content folders: templates, personas and destinations.
+"""The workspace's content folders: templates, personas and destinations, in layers.
 
-    content_dir(kind)  $WRITER_DOCS/<kind> when $WRITER_DOCS is set (a test sandbox; it wins over the workspace keys),
-                       else the workspace's `<kind>:` key, else <workspace root>/<kind>.
+    content_dirs(kind) the folders holding `kind`, first wins: $WRITER_DOCS/<kind> when $WRITER_DOCS is set (a test
+                       sandbox, or the documents root a template plugin runs with; it wins over every layer), then the
+                       workspace's own folder (its `<kind>:` key, else <workspace root>/<kind>), then the org pack's
+                       <pack root>/<kind> (Settings.layers).
+    content_dir(kind)  the first of them: where a new file goes.
+    find(kind, rel)    the first layer holding `rel`, else content_dir(kind) / rel, so a missing file still hashes as
+                       missing and its error names the workspace's folder.
+    listing(kind, pattern)  the files matching `pattern` in every layer; a name in an earlier layer hides the same name
+                       in a later one.
+    owner(path)        "pack" for a file under the pack root, else "workspace".
+    writable(path)     the path to write: a pack file only in a local override clone of the pack (the user config's
+                       `orgs.<name>.path`); otherwise orgpack.PackFileError (design call 5).
 
-Every reader of a content folder goes through here, so a workspace may keep them anywhere it names. The imports stay
-inside the functions: the plugin host imports engine modules bare, without the dockitchen package.
+Every reader of a content folder goes through here, so a workspace may keep them anywhere it names and an org pack can
+supply the shared ones. References stay the same strings (`_shared/x.md`, `reviewers/skeptic`): only where they are
+found changes, so no recorded hash moves. The imports stay inside the functions: the plugin host imports engine
+modules bare, without the dockitchen package.
 """
 from __future__ import annotations
 
@@ -25,14 +37,99 @@ def workspace_dir(kind: Kind) -> Path:
     """The workspace's own folder for `kind`, ignoring $WRITER_DOCS: the `<kind>:` key, else <root>/<kind>."""
     _check(kind)
     from dockitchen.workspace import settings
-    s = settings()
-    return getattr(s, kind) or s.root / kind
+    return settings().layers(kind)[0]
 
 
 def content_dir(kind: Kind) -> Path:
-    """The folder holding `kind`: $WRITER_DOCS/<kind> when $WRITER_DOCS is set, else the workspace's folder."""
+    """The first folder holding `kind`: $WRITER_DOCS/<kind> when $WRITER_DOCS is set, else the workspace's folder."""
     _check(kind)
     env = os.environ.get("WRITER_DOCS")
     if env:
         return Path(env) / kind
     return workspace_dir(kind)
+
+
+def _settings_or_none(sandboxed: bool):
+    """The workspace's settings. In a sandbox with no workspace, None (the sandbox is the only layer); an org pack that
+    can't load still stops (no silent fallback, design call 6)."""
+    from dockitchen.orgpack import OrgError
+    from dockitchen.workspace import WorkspaceError, settings
+    try:
+        return settings()
+    except OrgError:
+        raise
+    except WorkspaceError:
+        if not sandboxed:
+            raise
+        return None
+
+
+def content_dirs(kind: Kind) -> tuple[Path, ...]:
+    """The folders holding `kind`, first wins: the sandbox ($WRITER_DOCS), the workspace's own, the org pack's."""
+    _check(kind)
+    env = os.environ.get("WRITER_DOCS")
+    out = [Path(env) / kind] if env else []
+    s = _settings_or_none(bool(env))
+    if s is not None:
+        out += [d for d in s.layers(kind) if d not in out]
+    return tuple(out)
+
+
+def find(kind: Kind, rel: str | Path) -> Path:
+    """The first layer's `rel` that exists, else the first layer's path (missing stays missing)."""
+    dirs = content_dirs(kind)
+    for d in dirs:
+        p = d / rel
+        if p.exists():
+            return p
+    return dirs[0] / rel
+
+
+def listing(kind: Kind, pattern: str) -> list[Path]:
+    """Every file or folder matching `pattern` (a glob relative to the content folder) in any layer, sorted by its
+    path relative to its layer; the earliest layer's wins when two layers hold the same relative path."""
+    seen: dict[str, Path] = {}
+    for d in content_dirs(kind):
+        if not d.is_dir():
+            continue
+        for p in d.glob(pattern):
+            seen.setdefault(p.relative_to(d).as_posix(), p)
+    return [seen[k] for k in sorted(seen)]
+
+
+def _pack_rel(path: Path):
+    """(settings, the path relative to the pack root) for a file under the pack, else (settings or None, None)."""
+    s = _settings_or_none(True)
+    if s is None or s.org_root is None:
+        return s, None
+    path, root = Path(path), Path(s.org_root)
+    for p in (path, path.resolve()):
+        if p.is_relative_to(root):
+            return s, p.relative_to(root)
+    return s, None
+
+
+def owner(path: str | Path) -> Literal["workspace", "pack"]:
+    """"pack" when `path` is under the org pack's root (the cache checkout or the local override), else "workspace"."""
+    return "workspace" if _pack_rel(Path(path))[1] is None else "pack"
+
+
+def writable(path: str | Path) -> Path:
+    """`path` when dockitchen may write it: a workspace file, or a pack file in a local override clone. A pack file
+    from the cache raises orgpack.PackFileError, which says to edit it in the pack repo."""
+    path = Path(path)
+    s, rel = _pack_rel(path)
+    if rel is None:
+        return path
+    from dockitchen import orgpack
+    if orgpack.is_override(s):
+        return path
+    raise orgpack.PackFileError(f"{rel.as_posix()} belongs to the {s.org.name} pack; edit it in the pack repo and run "
+                                "`dockitchen org update`")
+
+
+def override_note(path: str | Path) -> str:
+    """What to tell the user after writing a pack file in the local override clone."""
+    s, rel = _pack_rel(Path(path))
+    return (f"{rel.as_posix()} is in your local {s.org.name} pack clone at {s.org_root}; commit and push it there, "
+            "then run `dockitchen org update`")
