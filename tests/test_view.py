@@ -2,6 +2,7 @@
 Read-only: nothing in the workspace changes. Documents here are synthetic: step files, runs and writer.yaml written
 the way the engine writes them (save_step, new_run/commit_run, heads in writer.yaml, loop records)."""
 import json
+import re
 import webbrowser
 from pathlib import Path
 
@@ -181,7 +182,7 @@ def test_unknown_doc(ws, capsys):
     new_doc()
     code, out, err = run_view(capsys, "nope")
     assert code == 2
-    assert len((out + err).strip().splitlines()) == 1 and "nope" in out + err
+    assert out == "" and len(err.strip().splitlines()) == 1 and "nope" in err
     assert "Traceback" not in out + err
 
 
@@ -226,3 +227,68 @@ def test_open_writes_only_to_a_temp_dir(ws, capsys, monkeypatch, tmp_path):
     html = page.read_text()
     assert "<title>Demo Canvas</title>" in html and "__DK_VIEW_DATA__" in html
     assert str(page) in out
+    assert page.parent == tmp / "dockitchen-view" / D
+    (page.parent / "stale.txt").write_text("old")
+    assert run_view(capsys, D, "--open")[0] == 0
+    assert opened[1] == opened[0] and not (page.parent / "stale.txt").exists()      # one folder, replaced each run
+    assert [p.name for p in (tmp / "dockitchen-view").iterdir()] == [D]
+
+
+def test_long_runs_and_long_version_names_fit_the_width(ws, capsys):
+    """A 40-step document and a 70-character version name: every line stays within the width (100 off a TTY); the
+    name is cut with … (its start kept) and the steps wrap onto continuation lines under the same fork."""
+    new_doc(template="dk-blog")
+    step("s001", "seed", "draft")
+    prev = "s001"
+    for i in range(2, 41):
+        step(f"s{i:03d}", prev, "apply-review" if i % 3 == 0 else "revise", calls=1)
+        prev = f"s{i:03d}"
+    long_a = "the-six-seinfeld-quotes-about-data-teams-that-dont-care-about-quality"[:70].ljust(70, "x")
+    long_b = "the-six-seinfeld-quotes-about-data-teams-that-describe-teams-who-care"[:70].ljust(70, "y")
+    for i, ids in enumerate((("s041", "s042", "s043"), ("s044", "s045", "s046"))):
+        name = (long_a, long_b)[i]
+        step(ids[0], "s040", extra={"branch": "s040", "version": name})
+        step(ids[1], ids[0])
+        step(ids[2], ids[1])
+    state(current="s043", heads={
+        long_a: {"step": "s043", "label": "A", "slug": D, "trail": ["s041", "s042", "s043"], "picked": True},
+        long_b: {"step": "s046", "label": "B", "slug": f"{D}-b", "trail": ["s044", "s045", "s046"], "picked": False}})
+    (doc_paths(D).root / "published.json").write_text(json.dumps({f"gdoc@{long_a}": {"step": "s043", "head": long_a}}))
+    code, out, _ = run_view(capsys, D)
+    assert code == 0
+    lines = out.splitlines()
+    assert max(len(ln) for ln in lines) <= 100, "\n".join(ln for ln in lines if len(ln) > 100)
+    for sid in [f"s{i:03d}" for i in range(1, 47)]:
+        assert re.search(rf"\b{sid}\b", out), sid
+    a = next(ln for ln in lines if "✓ picked" in ln)
+    assert "[the-six-seinfeld" in a and "…" in a and long_a not in out
+    assert "published: gdoc" in out and "● current" in out
+    # the first version's wrapped steps stay under its fork: a │ continues it down to the second version's └─
+    i = next(n for n, ln in enumerate(lines) if "├─ s041" in ln)
+    j = next(n for n, ln in enumerate(lines) if "└─ s044" in ln)
+    assert all(ln.startswith("  │") for ln in lines[i + 1:j])
+
+
+def test_older_improve_loop_folds(ws, capsys):
+    """An improve loop (engine.improve: record keyed `loop:`, steps not tagged) folds by the steps its record names."""
+    straight()
+    step("s004", "s003", "score", calls=1, extra={"rubric": "blog-post"})
+    step("s005", "s003", "review", calls=3)
+    step("s006", "s003", "revise")
+    step("s007", "s006", "guard", calls=0, against="s003")
+    step("s008", "s003", "revise")                                                    # after, not in the loop
+    loops = doc_paths(D).recipe / "loops"
+    loops.mkdir()
+    (loops / "l001.yaml").write_text(yaml.safe_dump({
+        "loop": "l001", "doc": D, "start": "s003", "params": {"rounds": 1},
+        "rounds": [{"round": 1, "incumbent": "s003", "score": {"step": "s004"}, "reviews": [{"step": "s005"}],
+                    "candidates": {"A": {"step": "s006", "guard": {"step": "s007", "ok": False}}}}],
+        "stopped": "no-winner", "incumbent": "s003", "runner_up": None, "calls": 5, "error": None}))
+    state(current="s008")
+    code, out, _ = run_view(capsys, D, "--ascii")
+    assert code == 0
+    loop = [ln for ln in out.splitlines() if "improve" in ln]
+    assert len(loop) == 1 and "improve l001 x1" in loop[0] and "stopped: no-winner" in loop[0] and "(5)" in loop[0]
+    for sid in ("s004", "s005", "s006", "s007"):
+        assert sid not in out
+    assert "s008 revise" in out

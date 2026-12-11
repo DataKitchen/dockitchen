@@ -6,8 +6,8 @@
     dockitchen view <doc> --open      the flow canvas page, built in a temp folder and opened in the browser
 
 Read-only: it reads the same data `graph`, `status` and the canvas read (the step graph, writer.yaml's heads, the loop
-records, published.json, each step's runs) and writes nothing in the workspace. `--open` writes only into a new
-temp folder outside it, and publishes nothing.
+records, published.json, each step's runs) and writes nothing in the workspace. `--open` writes only into
+<temp>/dockitchen-view/<doc>/ (replaced each run), outside it, and publishes nothing.
 """
 from __future__ import annotations
 
@@ -32,11 +32,23 @@ COLOURS = {"current": "1;36", "head": "32", "published": "35", "stopped": "31", 
 _CALL = re.compile(r"^call \d+: ", re.M)
 
 
+class Note:
+    """A mark after a token. A version name in it ({name} in `text`) may be shortened with … to fit the width."""
+    def __init__(self, key: str, text: str, name: Optional[str] = None):
+        self.key, self.text, self.name = key, text, name
+
+    def render(self, name_len: Optional[int] = None) -> str:
+        if self.name is None:
+            return self.text
+        n = self.name if name_len is None or len(self.name) <= name_len else self.name[:max(name_len - 1, 1)] + "…"
+        return self.text.format(name=n)
+
+
 @dataclass
 class Token:
     """One display node: a step, or a whole loop folded into one."""
     text: str
-    notes: list[tuple[str, str]] = field(default_factory=list)     # (colour key, text) after the token
+    notes: list[Note] = field(default_factory=list)
     calls: int = 0
     loop: bool = False
     draft: bool = False
@@ -48,6 +60,22 @@ class Styler:
 
     def __call__(self, key: str, text: str) -> str:
         return f"\x1b[{COLOURS[key]}m{text}\x1b[0m" if self.colour and key in COLOURS else text
+
+
+MIN_NAME = 12       # a version name is never cut shorter than this (the full names: `dockitchen status`, writer.yaml)
+SEP = "  "
+
+
+def fit_notes(notes: list[Note], room: int) -> Optional[list[str]]:
+    """The notes' texts within `room` columns (SEP between them), version names cut with … as needed; None when
+    they do not fit even with the names at MIN_NAME."""
+    named = [n for n in notes if n.name is not None]
+    longest = max((len(n.name) for n in named), default=0)
+    for cut in range(longest, min(longest, MIN_NAME) - 1, -1) if named else [None]:
+        texts = [n.render(cut) for n in notes]
+        if len(SEP.join(texts)) <= room:
+            return texts
+    return None
 
 
 # ---- reading (the engine's own readers) ------------------------------------------------------------------------
@@ -91,7 +119,7 @@ def _template(doc: str) -> str:
     return snap.name if snap is not None and snap.name else "no template"
 
 
-def _published(doc: str, g) -> tuple[dict, list]:
+def _published(doc: str) -> tuple[dict, list]:
     """published.json keys `<target>@<head>`: {head name: [targets]}, and [(target, step)] for entries without a head."""
     from dockitchen.engine.cli import _published_json
     by_head: dict[str, list[str]] = {}
@@ -106,6 +134,37 @@ def _published(doc: str, g) -> tuple[dict, list]:
     return {h: sorted(set(t)) for h, t in by_head.items()}, loose
 
 
+def _loop_records(doc: str) -> dict:
+    """{loop id: record} for every record in recipe/loops/: today's loops (kind: loop) and the older improve loops
+    (keyed `loop:`, no kind; engine.improve)."""
+    import yaml
+    from dockitchen.engine.config import doc_paths
+    d = doc_paths(doc).recipe / "loops"
+    out = {}
+    for f in sorted(d.glob("l*.yaml")) if d.is_dir() else []:
+        try:
+            rec = yaml.safe_load(f.read_text()) or {}
+        except yaml.YAMLError:
+            continue
+        if isinstance(rec, dict):
+            out[str(rec.get("id") or rec.get("loop") or f.stem)] = rec
+    return out
+
+
+def _fold(doc: str, g, recs: dict) -> dict:
+    """{step id: "loop:<id>"}: the steps each loop made. Today's loops tag their steps (extra.loop); an older improve
+    loop is identified by the steps its record names (cli._record_steps, what `status` reads), less its start."""
+    from dockitchen.engine.cli import _record_steps
+    out = {sid: f"loop:{s.extra['loop']}" for sid, s in g.steps.items() if s.extra.get("loop")}
+    for lid, rec in recs.items():
+        if rec.get("kind") == "loop":
+            continue
+        for sid in sorted(_record_steps(rec) - {str(rec.get("start"))}):
+            if sid in g.steps and sid not in out:
+                out[sid] = f"loop:{lid}"
+    return out
+
+
 # ---- the display tree ------------------------------------------------------------------------------------------
 
 def _tree(doc: str, st: Styler, width: int) -> list[str]:
@@ -118,10 +177,9 @@ def _tree(doc: str, st: Styler, width: int) -> list[str]:
     order = g.order()
     current = get_current(doc)
     hs = branches.heads(doc)
-    pub_heads, pub_loose = _published(doc, g)
-
-    # a loop's steps fold into one node, "loop:<id>"
-    loop_of = {sid: f"loop:{g.steps[sid].extra['loop']}" for sid in order if g.steps[sid].extra.get("loop")}
+    pub_heads, pub_loose = _published(doc)
+    recs = _loop_records(doc)
+    loop_of = _fold(doc, g, recs)
     groups = {f"loop:{r['id']}": r for r in loop_groups(doc, set(order), {})}
     members: dict[str, list[str]] = {}
     for sid in order:
@@ -136,29 +194,29 @@ def _tree(doc: str, st: Styler, width: int) -> list[str]:
                     out.append(disp(c))
         return out
 
-    notes: dict[str, list[tuple[str, str]]] = {}
+    notes: dict[str, list[Note]] = {}
     calls: dict[str, int] = {}
     for sid in order:
         flag, n = _run_state(doc, sid)
         calls[sid] = n or 0
         if flag == "never":
-            notes.setdefault(sid, []).append(("never", f"{st.g['never']} never ran"))
+            notes.setdefault(sid, []).append(Note("never", f"{st.g['never']} never ran"))
         elif flag:
-            notes.setdefault(sid, []).append(("stopped", f"{st.g['stopped']} {flag}"))
+            notes.setdefault(sid, []).append(Note("stopped", f"{st.g['stopped']} {flag}"))
     if current in g.steps or current == SEED:
-        notes.setdefault(current, []).append(("current", f"{st.g['current']} current"))
+        notes.setdefault(current, []).append(Note("current", f"{st.g['current']} current"))
     for name, h in hs.items():
         sid = str(h.get("step") or "")
         if sid not in g.steps:
             continue
         mark = {True: f" {st.g['picked']} picked", False: ", not picked"}.get(h.get("picked"), "")
-        notes.setdefault(sid, []).append(("head", f"[{name}{mark}]"))
+        notes.setdefault(sid, []).append(Note("head", "[{name}" + mark + "]", name))
         if pub_heads.get(name):
-            notes[sid].append(("published", f"published: {', '.join(pub_heads[name])}"))
+            notes[sid].append(Note("published", f"published: {', '.join(pub_heads[name])}"))
     header_pub = []
     for target, sid in pub_loose:
         if sid in g.steps:
-            notes.setdefault(sid, []).append(("published", f"published: {target}"))
+            notes.setdefault(sid, []).append(Note("published", f"published: {target}"))
         else:
             header_pub.append(target)
 
@@ -168,60 +226,77 @@ def _tree(doc: str, st: Styler, width: int) -> list[str]:
             kind = s.action + (f" {s.target}" if s.target else "")
             return Token(f"{node} {kind}", notes.get(node, []), calls.get(node, 0), draft=s.action == "draft")
         ids = members[node]
-        rec = groups.get(node) or {}
         lid = node.split(":", 1)[1]
-        n = rec.get("rounds") or len({g.steps[i].extra.get("round") for i in ids} - {0, None})
+        rec = recs.get(lid) or {}
+        inner = [Note(n.key, f"{i}: {n.text}", n.name) for i in ids for n in notes.get(i, [])]
+        total = rec.get("calls") if isinstance(rec.get("calls"), int) else sum(calls.get(i, 0) for i in ids)
+        fmt = lambda v: "none" if v is None else f"{v:g}"  # noqa: E731
+        if rec and rec.get("kind") != "loop":           # an older improve loop
+            parts = [f"improve {lid} {st.g['times']}{len(rec.get('rounds') or [])}"]
+            if rec.get("stopped"):
+                parts.append(f"stopped: {rec['stopped']}")
+            if rec.get("incumbent") and str(rec["incumbent"]) != str(rec.get("start")):
+                parts.append(f"kept {rec['incumbent']}")
+            return Token(", ".join(parts), inner, total, loop=True)
+        grp = groups.get(node) or {}
+        n = grp.get("rounds") or len({g.steps[i].extra.get("round") for i in ids} - {0, None})
         parts = [f"loop {lid} {st.g['times']}{n}"]
-        values = [rec.get("before")] + [r.get("value") for r in rec.get("detail") or []]
-        if rec and any(v is not None for v in values):
-            fmt = lambda v: "none" if v is None else f"{v:g}"  # noqa: E731
-            parts.append(f"{rec.get('label') or 'value'} " + st.g["arrow"].join(fmt(v) for v in values))
-        if rec.get("stopped"):
-            parts.append(f"stopped: {rec['stopped']}")
-        if rec.get("best"):
-            parts.append(f"best {rec['best']}")
-        if rec.get("cut_at"):
-            parts.append(f"cut at {rec['cut_at']}")
-        total = sum(calls.get(i, 0) for i in ids)
-        rec_calls = _loop_calls(doc, lid)
-        inner = [(k, f"{i}: {t}") for i in ids for k, t in notes.get(i, [])]
-        return Token(", ".join(parts), inner, rec_calls if rec_calls is not None else total, loop=True)
+        values = [grp.get("before")] + [r.get("value") for r in grp.get("detail") or []]
+        if grp and any(v is not None for v in values):
+            parts.append(f"{grp.get('label') or 'value'} " + st.g["arrow"].join(fmt(v) for v in values))
+        for k, label in (("stopped", "stopped: "), ("best", "best "), ("cut_at", "cut at ")):
+            if grp.get(k):
+                parts.append(f"{label}{grp[k]}")
+        return Token(", ".join(parts), inner, total, loop=True)
 
     lines: list[str] = []
 
-    def emit(prefix: str, toks: list[Token]) -> None:
-        body = st.g["join"].join(
-            (st("loop", t.text) if t.loop else t.text) + (st("calls", f" ({t.calls})") if t.calls else "")
-            for t in toks)
-        tail = "  ".join(st(k, x) for t in toks for k, x in t.notes)
-        lines.append(prefix + body + (f"  {tail}" if tail else ""))
+    def body(toks: list[Token]) -> tuple[str, int]:
+        """The tokens joined, styled, and their visible length."""
+        plain = [t.text + (f" ({t.calls})" if t.calls else "") for t in toks]
+        styled = [(st("loop", t.text) if t.loop else t.text) + (st("calls", f" ({t.calls})") if t.calls else "")
+                  for t in toks]
+        return st.g["join"].join(styled), len(st.g["join"].join(plain))
+
+    def emit(prefix: str, cont: str, toks: list[Token]) -> None:
+        text, n = body(toks)
+        ns = [x for t in toks for x in t.notes]
+        style = lambda texts: SEP.join(st(x.key, s) for x, s in zip(ns, texts))  # noqa: E731
+        if not ns:
+            lines.append(prefix + text)
+            return
+        texts = fit_notes(ns, width - len(prefix) - n - len(SEP))
+        if texts is not None:
+            lines.append(prefix + text + SEP + style(texts))
+            return
+        lines.append(prefix + text)          # no room beside the steps: the marks go on the next line, indented
+        texts = fit_notes(ns, width - len(cont) - 2) or [x.render(MIN_NAME) for x in ns]
+        lines.append(cont + "  " + style(texts))
 
     def run(node: str, first: str, cont: str) -> None:
         chain = [node]
         while len(kids(chain[-1])) == 1:
             chain.append(kids(chain[-1])[0])
         forks = kids(chain[-1])
-        toks = [token(x) for x in chain]
         line: list[Token] = []
         prefix = first
-        plain = lambda ts: sum(len(t.text) + 4 for t in ts)  # noqa: E731
-        for i, t in enumerate(toks):
-            fork_point = i == len(toks) - 1 and len(forks) > 1
-            if line and (t.loop or fork_point or len(prefix) + plain(line + [t]) > width):
-                emit(prefix, line)
+        for i, t in enumerate(token(x) for x in chain):
+            fork_point = i == len(chain) - 1 and len(forks) > 1
+            if line and (t.loop or fork_point or len(prefix) + body(line + [t])[1] > width):
+                emit(prefix, cont, line)
                 line, prefix = [], cont
             line.append(t)
             if t.notes or t.loop or t.draft:
-                emit(prefix, line)
+                emit(prefix, cont, line)
                 line, prefix = [], cont
         if line:
-            emit(prefix, line)
+            emit(prefix, cont, line)
         for i, k in enumerate(forks):
             last = i == len(forks) - 1
             run(k, cont + st.g["last" if last else "fork"], cont + ("   " if last else st.g["pipe"]))
 
-    seed_notes = "  ".join(st(k, x) for k, x in notes.get(SEED, []))
-    lines.append("seed" + (f"  {seed_notes}" if seed_notes else ""))
+    seed_notes = [n.render() for n in notes.get(SEED, [])]
+    lines.append("seed" + (SEP + SEP.join(seed_notes) if seed_notes else ""))
     top = kids(SEED)
     for i, k in enumerate(top):
         if len(top) == 1:
@@ -232,20 +307,8 @@ def _tree(doc: str, st: Styler, width: int) -> list[str]:
     if header_pub:
         lines.insert(0, f"published (whole document): {', '.join(sorted(set(header_pub)))}")
     if any(c for c in calls.values()):
-        lines.append(st("calls", "(n) = model calls the step's run records"))
+        lines.append(st("calls", "(n) = model calls the step's run records; full version names: dockitchen status"))
     return lines
-
-
-def _loop_calls(doc: str, lid: str) -> Optional[int]:
-    """The calls a loop record counts (its meta-reviewer calls included), None without a record."""
-    import yaml
-    from dockitchen.engine.config import doc_paths
-    f = doc_paths(doc).recipe / "loops" / f"{lid}.yaml"
-    try:
-        rec = yaml.safe_load(f.read_text()) or {}
-    except (OSError, yaml.YAMLError):
-        return None
-    return rec.get("calls") if isinstance(rec.get("calls"), int) else None
 
 
 # ---- the three outputs -----------------------------------------------------------------------------------------
@@ -276,13 +339,19 @@ window.__DK_VIEW_DATA__ = %s;
 
 
 def build_page(doc: str) -> Path:
-    """The flow canvas page (flow_canvas.build, the same page the canvases use) in a new temp folder: index.html,
-    data.json and the images the drafts show, under the same relative paths. Nothing is written in the workspace."""
+    """The flow canvas page (flow_canvas.build, the same page the canvases use) in <temp>/dockitchen-view/<doc>/,
+    replaced on each run so old pages do not pile up: index.html, data.json and the images the drafts show, under the
+    same relative paths. Nothing is written in the workspace."""
     from dockitchen import flow_canvas as fc
     from dockitchen.engine.config import doc_paths
     from dockitchen.library import page_html
     data = fc.build(doc)
-    out = Path(tempfile.mkdtemp(prefix=f"dockitchen-view-{doc}-"))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", doc):
+        raise ValueError(f"not a document name: {doc!r}")
+    out = Path(tempfile.gettempdir()) / "dockitchen-view" / doc
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
     blob = json.dumps(data, ensure_ascii=False)
     (out / "data.json").write_text(blob)
     title = "<title>Pharma Post Flow Canvas</title>"
@@ -307,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("doc")
     how = ap.add_mutually_exclusive_group()
     how.add_argument("--open", action="store_true",
-                     help="build the flow canvas page in a temp folder and open it in the browser")
+                     help="build the flow canvas page in <temp>/dockitchen-view/<doc>/ and open it in the browser")
     how.add_argument("--mermaid", action="store_true", help="print the Mermaid text graph.md holds (writes nothing)")
     ap.add_argument("--ascii", action="store_true", help="plain ASCII lines and marks")
     a = ap.parse_args(argv)
@@ -324,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
             tty = sys.stdout.isatty()
             width = shutil.get_terminal_size((100, 24)).columns if tty else 100
             sys.stdout.write(text_tree(a.doc, a.ascii, tty and not os.environ.get("NO_COLOR"), max(width, 60)))
-    except BadInput as e:
-        print(f"error: {e}")
+    except (BadInput, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
         return 2
     return 0
