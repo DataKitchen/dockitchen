@@ -8,6 +8,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 import dockitchen
 
 SRC = Path(dockitchen.__file__).resolve().parent
@@ -162,23 +164,35 @@ OWNER_FIELDS = {
 }
 
 
-def _owner_values(rel: str, data) -> set[str]:
-    """The exempt string values of a JSON file, found by key path ('*' stands for any list index)."""
-    out: set[str] = set()
+def _json_hits(rel: str, text: str) -> list[str]:
+    """Walk a JSON file: every string (keys too) with an org word is a hit unless its key path is in OWNER_FIELDS.
+    Path indexes are written '*'. The line of the nth visit of a string is the nth line holding it, so an exempt
+    occurrence is never mistaken for a hit that shares its text."""
+    lines = text.splitlines()
+    out = []
+    seen: dict[tuple[str, bool], int] = {}
+
+    def visit(word: str, path: tuple[str, ...], key: bool):
+        n = seen[(word, key)] = seen.get((word, key), 0) + 1
+        if not ORG_WORDS.search(OWN_HOME.sub("", word)) or (not key and (rel, path) in OWNER_FIELDS):
+            return
+        needle = re.compile(re.escape(json.dumps(word)) + (r"\s*:" if key else r"(?!\s*:)"))
+        found = [i for i, ln in enumerate(lines, 1) if needle.search(ln)]
+        no = found[min(n, len(found)) - 1] if found else 1
+        out.append(f"{rel}:{no}: {lines[no - 1].strip()[:100]}")
 
     def walk(node, path):
-        if not path:
-            if isinstance(node, str):
-                out.add(node)
-        elif path[0] == "*" and isinstance(node, list):
-            for item in node:
-                walk(item, path[1:])
-        elif isinstance(node, dict) and path[0] in node:
-            walk(node[path[0]], path[1:])
+        if isinstance(node, dict):
+            for k, v in node.items():
+                visit(k, path, True)
+                walk(v, path + (k,))
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, path + ("*",))
+        elif isinstance(node, str):
+            visit(node, path, False)
 
-    for f, path in OWNER_FIELDS:
-        if f == rel:
-            walk(data, path)
+    walk(json.loads(text), ())
     return out
 
 
@@ -193,19 +207,16 @@ def _is_text(f: Path) -> bool:
 def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
     out = []
     for folder in folders:
+        assert (root / folder).is_dir(), f"{folder} is gone: the scan would shrink (update SHIPPED if it was renamed)"
         for f in sorted((root / folder).rglob("*")):
             if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
                 continue
             rel = f.relative_to(root).as_posix()
-            exempt: set[str] = set()
             if f.suffix == ".json":
-                exempt = _owner_values(rel, json.loads(f.read_text()))
+                out += _json_hits(rel, f.read_text())
+                continue
             for no, line in enumerate(f.read_text().splitlines(), 1):
-                scrubbed = OWN_HOME.sub("", line)
-                for value in exempt:
-                    # an exempt value is dropped only as a whole JSON string, not as a substring anywhere
-                    scrubbed = scrubbed.replace(json.dumps(value), '""')
-                if ORG_WORDS.search(scrubbed):
+                if ORG_WORDS.search(OWN_HOME.sub("", line)):
                     out.append(f"{rel}:{no}: {line.strip()[:100]}")
     return out
 
@@ -219,12 +230,21 @@ def test_shipped_scan_catches_planted_words(tmp_path):
     """Not vacuous: words in any text file are found, the product's own home and owner fields are not, binary is skipped."""
     (tmp_path / "docs").mkdir()
     (tmp_path / ".claude-plugin").mkdir()
-    (tmp_path / "docs" / "a.md").write_text("see DataKitchen/dockitchen and TestGen\nclean\nNBRX here\n")
+    (tmp_path / "docs" / "a.md").write_text("see DataKitchen/dockitchen and TestGen\nclean\nNBRX here\nclass PharmaBlog\ndk_brand_x\n")
     (tmp_path / "docs" / "p.png").write_bytes(b"\x89PNG\0datakitchen")
     (tmp_path / "docs" / "__pycache__").mkdir()
     (tmp_path / "docs" / "__pycache__" / "x.txt").write_text("pharma")
     (tmp_path / ".claude-plugin" / "plugin.json").write_text(
-        '{"author": {"name": "DataKitchen"}, "description": "DataKitchen tool"}')
+        '{\n"author": {"name": "DataKitchen"},\n"description": "DataKitchen tool",\n"keywords": ["DataKitchen"],\n'
+        '"DataKitchen": 1,\n"homepage": "https://github.com/DataKitchen/dockitchen"\n}')
     assert shipped_hits(tmp_path, ["docs", ".claude-plugin"]) == [
         "docs/a.md:1: see DataKitchen/dockitchen and TestGen", "docs/a.md:3: NBRX here",
-        '.claude-plugin/plugin.json:1: {"author": {"name": "DataKitchen"}, "description": "DataKitchen tool"}']
+        "docs/a.md:4: class PharmaBlog", "docs/a.md:5: dk_brand_x",
+        '.claude-plugin/plugin.json:3: "description": "DataKitchen tool",',
+        '.claude-plugin/plugin.json:4: "keywords": ["DataKitchen"],',
+        '.claude-plugin/plugin.json:5: "DataKitchen": 1,']
+
+
+def test_shipped_scan_fails_on_a_missing_folder(tmp_path):
+    with pytest.raises(AssertionError, match="is gone"):
+        shipped_hits(tmp_path, ["docs"])
