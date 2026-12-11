@@ -23,9 +23,9 @@ Keys this version does not read are kept, unused.
 
 ## Keys a pack may not set
 
-`venvs` and `site_repo` name paths on one machine. A pack that sets either is refused. Set them in the workspace
-file. `docs`, `state`, `templates`, `personas`, `destinations`, `requires`, `upgrade_hint`, `git` and `org` also stay
-in the workspace file; a pack's content folders are the fixed folders above.
+`venvs` and `site_repo` name paths on one machine. A pack that sets either is refused with an error. Set them in the
+workspace file. `docs`, `state`, `templates`, `personas`, `destinations`, `requires`, `upgrade_hint`, `git` and `org`
+are ignored in a pack: they are kept but unused. A pack's content folders are the fixed folders above.
 
 ## Example
 

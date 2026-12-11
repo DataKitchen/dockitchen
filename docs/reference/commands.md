@@ -68,7 +68,8 @@ The `org` commands work on the workspace's [`org:`](workspace-file.md#org) pack.
 and say so. For a pack inside the workspace (`path:`), `fetch` and `update` print `nothing to fetch` and change
 nothing. See [share settings across your organization](../how-to/share-settings-across-your-organization.md).
 
-`dockitchen org status [--json]` shows the workspace's `org:` pin, the folder the pack is read from, the user
+`dockitchen org status [--json]` prints `org <name> @ <rev> (<repo>)` for a pack in a repo, or `org <name>: pack in
+workspace at <path>` for a pack in the workspace. It shows the workspace's `org:` pin, the folder the pack is read from, the user
 config's local override and, when that clone is at another commit, the warning `using local pack at <path> (<sha>),
 workspace pins <rev>`. It lists the pack's template, persona and destination files the workspace shadows with its
 own. Exit 1 when the pack can't be checked out.
