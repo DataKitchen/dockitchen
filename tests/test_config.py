@@ -1,5 +1,8 @@
-"""Where documents live: $WRITER_DOCS and the document folder layout."""
+
 from dockitchen.engine.config import doc_paths, docs_root
+import pytest
+
+pytestmark = pytest.mark.usefixtures("engine_env")   # neutral workspace + old-style ids (conftest)
 
 
 def test_docs_root_from_env(monkeypatch, tmp_path):

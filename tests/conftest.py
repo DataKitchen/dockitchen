@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -120,3 +122,153 @@ def template_ws(monkeypatch, tmp_path):
     monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
     monkeypatch.setenv("DOCKITCHEN_USER", "chris")
     return {"root": root, "docs": docs, "responses": responses}
+
+
+# -- the engine tests (moved from the first workspace, Step 2.2a Task 10): a neutral workspace and shared fixtures ---
+
+ENGINE_WORKSPACE = {
+    "defaults": {"voice": "writers/acme-writer", "meta_review": {"persona": "judges/meta-reviewer",
+                                                                 "model": "claude-opus-5-5"}},
+    "publish_labels": {"blog_draft": "Acme blog", "blog_draft:main": "Acme blog", "blog_draft:health": "Health blog",
+                       "answer_draft": "Acme answer", "answer_draft:data-teams": "Acme answer",
+                       "answer_draft:health": "Health answer", "gdoc": "Google Doc"},
+    "reviewer_labels": {"skeptical-data-engineer": "engineer", "data-leader-buyer": "buyer", "writing-editor": "editor",
+                        "commercial-health-reviewer": "health", "design-reviewer": "design"},
+    "title_words": {"dq": "DQ", "ai": "AI", "cli": "CLI", "dbt": "dbt", "vs": "vs", "acme": "Acme"},
+    "audiences": {"health": {"seed": r"audience:\s*`?health|\bfor health\.acme\.io|health\.acme\.io only",
+                             "match": {"site": "health", "audience": "health"}, "name_prefix": "health-",
+                             "reviewers": ["commercial-health-reviewer"]}},
+    "legacy_kinds": {
+        "published": [{"when": {"site": "health", "kind": "blog"}, "target": "health-blog"},
+                      {"when": {"site": "health", "kind": "answer"}, "target": "health-answer"},
+                      {"when": {"kind": "blog"}, "target": "acme-blog"},
+                      {"when": {"kind": "answer"}, "target": "acme-answer"}],
+        "flags": {"answer": r"/answers/|\banswer page\b"},
+        "rows": [{"when": ["health", "answer"], "label": "Health answer", "target": "health-answer"},
+                 {"when": ["health"], "label": "Health blog", "target": "health-blog"},
+                 {"when": ["answer"], "label": "Answer", "target": "acme-answer"},
+                 {"when": [], "label": "Blog", "target": "acme-blog"}]},
+    "include_labels": {"acme": "Acme house rules", "health": "Health rules", "health-meta": "Health priorities"},
+    "kind_accent": "^Health",
+    # website publishers by name (a stub: the tests that need these names only ask whether a step is a site publish)
+    "publishers": {n: str(Path(__file__).resolve().parent / "fixtures" / "orgpack" / "publishers" / "site_draft.py")
+                   for n in ("blog_draft", "answer_draft")},
+}
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "new_ids: run with the real step and run ids (no old-style ids pin)")
+
+
+@pytest.fixture
+def engine_env(request, monkeypatch, tmp_path_factory):
+    """For the engine tests: a neutral workspace (ENGINE_WORKSPACE: the `acme` writer as the default voice, a `health`
+    audience with its reviewer, labels) as $DOCKITCHEN_WORKSPACE, and, unless the test is marked `new_ids`, the old
+    `s001` / `001` ids. Step 2.1 gave steps `s<yymmddHHMMSS>-<user>` and runs `<n>-<user>-<stamp>`; these tests were
+    written against the old sequence and check other behaviour, so new steps are numbered after the document's
+    highest old id and new runs after the step's highest run (the new ids are tested in test_ids.py)."""
+    from dockitchen import workspace
+    from dockitchen.workspace import FILE
+    root = tmp_path_factory.mktemp("engine-ws")
+    (root / FILE).write_text(yaml.safe_dump(ENGINE_WORKSPACE, sort_keys=False))
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(root))
+    workspace._load.cache_clear()
+    if not request.node.get_closest_marker("new_ids"):
+        from dockitchen.engine import ids
+
+        def step_id(doc, user=None, now=None):
+            nums = [k[1] for k in map(ids.order_key, ids._taken(doc)) if k[0] == 0]
+            return f"s{max(nums, default=0) + 1:03d}"
+
+        def run_id(doc, step_id, user=None, now=None):
+            from dockitchen.engine.config import doc_paths
+            runs = doc_paths(doc).build / step_id / "runs"
+            nums = [ids.run_number(p.name) for p in runs.iterdir() if p.is_dir()] if runs.is_dir() else []
+            return f"{max(nums, default=0) + 1:03d}"
+
+        monkeypatch.setattr(ids, "new_step_id", step_id)
+        monkeypatch.setattr(ids, "new_run_id", run_id)
+    yield root
+    workspace._load.cache_clear()
+
+
+@pytest.fixture
+def doc(tmp_doc, tmp_path):
+    """`demo` with the neutral personas in its sandbox and one committed draft run (s001) of SAMPLE."""
+    import shutil
+    from engine_helpers import PERSONAS, SAMPLE, add
+    from dockitchen.engine.config import doc_paths
+    from dockitchen.engine.steps import set_current
+    from dockitchen.engine.store import commit_run, new_run
+    shutil.copytree(PERSONAS, tmp_path / "personas")
+    doc_paths(tmp_doc).state_file.write_text(
+        "default_model: claude-sonnet-5-5\njudge_model: claude-opus-5-5\n")
+    add(tmp_doc, "s001", after="seed", action="draft")
+    run = new_run(tmp_doc, "s001")
+    (run / "document.md").write_text(SAMPLE)
+    commit_run(tmp_doc, "s001", run, {})
+    set_current(tmp_doc, "s001")
+    return tmp_doc
+
+
+@pytest.fixture
+def cli(monkeypatch, tmp_path, capsys):
+    """call(*args, responses_list=None) runs the CLI in a $WRITER_DOCS sandbox with the neutral personas and the fake
+    backend answering from responses_list; returns (exit code, output)."""
+    import json
+    import shutil
+    from engine_helpers import PERSONAS
+    from dockitchen.engine.cli import main
+    monkeypatch.setenv("WRITER_DOCS", str(tmp_path))
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    shutil.copytree(PERSONAS, tmp_path / "personas")
+    responses = tmp_path / "responses.json"
+
+    def call(*args, responses_list=None):
+        responses.write_text(json.dumps(responses_list or []))
+        monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
+        capsys.readouterr()
+        code = main([str(a) for a in args])
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    return call
+
+
+@pytest.fixture
+def sap(monkeypatch, tmp_path):
+    """A fake Sapling sender: the overall score falls by `step` for every fake apply in the text.
+    `calls` holds the texts it was sent. Short sample text is allowed (min_chars 10)."""
+    import re
+    from engine_helpers import FIX
+    from dockitchen.engine import sapling
+    f = tmp_path / "personas" / "reviewers" / "sapling.md"
+    f.write_text(re.sub(r"min_chars: \d+", "min_chars: 10", f.read_text()))
+    monkeypatch.setenv("SAPLING_API_KEY", "test-key")
+    state = {"start": 0.9, "step": 0.2, "scores": None, "calls": []}
+
+    def post(text, key, url, timeout=60):
+        state["calls"].append(text)
+        n = text.count(FIX)
+        score = state["scores"][n] if state["scores"] else round(state["start"] - state["step"] * n, 4)
+        return {"score": score, "ai_fraction": 0.5, "verdict": "mixed", "low_confidence": False,
+                "sentence_scores": [{"sentence": "Your partner's CSV arrived broken", "score": 0.95,
+                                     "start": 0, "end": 30}]}
+
+    monkeypatch.setattr(sapling, "_post", post)
+    return state
+
+
+@pytest.fixture
+def picks(monkeypatch):
+    """meta_review.pick stand-in: picks PICK unless state["empty"] is set."""
+    from engine_helpers import PICK
+    from dockitchen import meta_review
+    state = {"empty": False, "n": 0}
+
+    def pick(d, s, backend=None):
+        state["n"] += 1
+        return ([] if state["empty"] else list(PICK)), "decision.md"
+
+    monkeypatch.setattr(meta_review, "pick", pick)
+    return state

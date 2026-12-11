@@ -1,7 +1,15 @@
-"""Review points: how a reviewer's numbered points parse (engine/reviews.py)."""
+from pathlib import Path
 
+import pytest
 
+import dockitchen.engine
 from dockitchen.engine.reviews import actionable, parse_points
+from engine_helpers import PERSONAS
+
+pytestmark = pytest.mark.usefixtures("engine_env")   # neutral workspace + old-style ids (conftest)
+FILES = [PERSONAS / "reviewers" / n for n in
+         ("skeptical-data-engineer.md", "data-leader-buyer.md", "writing-editor.md")]
+FILES.append(Path(dockitchen.engine.__file__).parent / "templates/review.md")
 
 
 def test_parse_tagged_points():

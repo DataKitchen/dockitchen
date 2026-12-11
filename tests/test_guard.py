@@ -1,11 +1,16 @@
-"""The guard (engine/guard.py): locks, untouched paragraphs, quote anchors and the check script."""
 
+import pytest
 
 from dockitchen.engine.document import Document
 from dockitchen.engine.guard import run_guard
 from dockitchen.engine.locks import Locks
+from dockitchen.engine.runner import run_step
 from dockitchen.engine.replay import model_calls
-from dockitchen.engine.steps import Step, validate
+from dockitchen.engine.steps import Step, new_step_path, save_step, validate
+from dockitchen.engine.store import commit_run, latest_run, new_run
+from engine_helpers import PERSONAS
+
+pytestmark = pytest.mark.usefixtures("engine_env")   # neutral workspace + old-style ids (conftest)
 
 BASE = """<!-- t -->
 # Venture-funded open source comes with an expiration date
@@ -116,6 +121,57 @@ def test_no_locks_still_runs_check_and_untouched_with_note():
 
 # -- runner -------------------------------------------------------------------
 
+def _seed_run(doc, sid, text, after="seed", action="draft"):
+    st = Step(id=sid, after=after, action=action, path=new_step_path(doc, sid, action))
+    save_step(st)
+    run = new_run(doc, sid)
+    (run / "document.md").write_text(text)
+    commit_run(doc, sid, run, {})
+
+
+@pytest.fixture
+def gdoc(tmp_doc, tmp_path):
+    import shutil
+    shutil.copytree(PERSONAS,
+                    tmp_path / "personas")
+    _seed_run(tmp_doc, "s001", BASE)
+    _seed_run(tmp_doc, "s002", BASE.replace("Nothing changes today.", "Everything changes today."),
+              after="s001", action="revise")
+    return tmp_doc
+
+
+def _guard_step(doc, **kw):
+    st = Step(id="s003", after="s002", action="guard", against="s001",
+              path=new_step_path(doc, "s003", "guard"), **kw)
+    save_step(st)
+    return st
+
+
+def test_guard_step_stops_with_guardrail_and_writes_guard_yaml(gdoc):
+    _guard_step(gdoc)
+    res = run_step(gdoc, "s003", backend=None)
+    assert res.stop and res.stop.reason == "guardrail" and "p2" in res.stop.detail
+    assert res.calls == 0
+    assert (res.run_dir / "guard.yaml").is_file()
+    assert latest_run(gdoc, "s003") is None
+
+
+def test_guard_step_passes_and_copies_parent(gdoc):
+    _seed_run(gdoc, "s004", BASE, after="s001", action="revise")
+    st = Step(id="s005", after="s004", action="guard", against="s001",
+              path=new_step_path(gdoc, "s005", "guard"))
+    save_step(st)
+    res = run_step(gdoc, "s005", backend=None)
+    assert res.stop is None
+    import yaml
+    g = yaml.safe_load((res.run_dir / "guard.yaml").read_text())
+    assert g["ok"] is True
+    assert (res.run_dir / "document.md").read_text() == D().render()
+    from dockitchen.engine.runner import step_inputs
+    inp = step_inputs(gdoc, "s005")
+    assert inp["locks"] == "none" and inp["against"] != "none"
+
+
 def test_guard_validate_requires_against():
     st = Step(id="s003", after="s002", action="guard")
     assert any("against" in e for e in validate(st))
@@ -124,6 +180,12 @@ def test_guard_validate_requires_against():
     assert not validate(Step(id="s1", after="s0", action="score", extra={"rubric": "blog-post"}))
     assert any("against" in e for e in validate(Step(id="s1", after="s0", action="judge",
                                                      extra={"rubric": "x"})))
+
+
+def test_against_roundtrips(gdoc):
+    from dockitchen.engine.steps import load_step
+    st = _guard_step(gdoc)
+    assert load_step(st.path).against == "s001"
 
 
 def test_guard_makes_zero_model_calls():
@@ -305,7 +367,7 @@ def test_every_quote_in_a_point_exempts_its_paragraph():
 
 def test_bracketed_link_quote_matches_the_linked_paragraph():
     inc = L("<!-- t -->\n# T\n\n<!-- p:p1 -->\nIt is a commodity: "
-            "[open algorithms](https://example.com/blog/x/), applied to SQL.\n")
+            "[open algorithms](https://acme.io/blog/x/), applied to SQL.\n")
     cand = L("<!-- t -->\n# T\n\n<!-- p:p1 -->\nIt runs open algorithms on SQL output.\n")
     point = ['1. [high] "It is a commodity: [open algorithms], applied to SQL." overreaches.']
     assert run_guard(cand, inc, None, point, ok_check).ok

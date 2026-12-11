@@ -6,31 +6,32 @@ test_meta_review_parse.py
 test_prompts.py
 test_steps.py
 test_store.py
-# Step 2.2a Task 10: the rest of sales-and-marketing/dockitchen/tests. "pack" = the DataKitchen org pack's tests/
-# (they read its personas or plugin); "s&m" = stays in sales-and-marketing; "stays: real documents" = needs its
-# real writing/ documents or workspace layout. Counts are test ids.
-test_guard.py: 31 here; 3 in pack (the guard step with the pack's personas)
+# Step 2.2a Task 10: the rest of sales-and-marketing/dockitchen/tests. Engine tests run here on neutral fixtures
+# (tests/fixtures/personas, the `engine_env` workspace in conftest.py); "pack" = the DataKitchen org pack's tests/
+# (its publishers, action, images plugin and persona content); "s&m" = stays in sales-and-marketing; "stays: real
+# documents" = needs its real writing/ documents, templates, destinations or workspace layout. Counts are test ids.
+test_guard.py: 34 here
 test_reviews.py: 13 here; 4 in pack (severity wording in the pack's reviewer personas)
-test_judge.py: 2 here; 16 in pack
-test_sapling.py: 6 here; 6 in pack; 2 s&m (stays: real documents: the workspace's templates)
-test_replay.py: 3 here; 9 in pack
-test_loops.py: 1 here; 25 in pack
-test_improve.py: 1 here; 30 in pack
-test_cli_branch.py: 1 here; 9 in pack; 2 s&m (stays: real documents: the workspace's templates)
-test_personas.py: 1 here; 14 in pack
+test_judge.py: 17 here; 1 in pack (the pack's judge persona passes its writer's check)
+test_sapling.py: 12 here; 2 s&m (stays: real documents: the workspace's templates)
+test_replay.py: 12 here
+test_loops.py: 26 here
+test_improve.py: 31 here
+test_cli_branch.py: 10 here; 2 s&m (stays: real documents: the workspace's templates)
+test_personas.py: 8 here; 7 in pack (the pack's personas pass its writer's check)
 test_config.py: 2 here; 1 s&m (stays: real documents: docs_root defaults to the workspace's writing/)
-test_templates.py: 2 here; 3 in pack (the images plugin); 70 s&m (stays: real documents: writing/templates)
-test_branches.py: 42 in pack; 2 s&m (stays: real documents: the workspace's templates)
-test_cli.py: 57 in pack; 7 s&m (stays: real documents: the workspace's templates and destinations)
-test_publish_queue.py: 1 in pack; 9 s&m (stays: real documents: the workspace's destinations)
-test_cli_improve.py: 15 in pack
-test_cli_loop.py: 7 in pack
-test_e2e_fake.py: 1 in pack
-test_library.py: 4 in pack
-test_rounds.py: 4 in pack
-test_runner.py: 55 in pack
-test_score.py: 25 in pack
-test_publish.py: 29 in pack (Task 9)
+test_templates.py: 3 here; 2 in pack (the images plugin); 70 s&m (stays: real documents: writing/templates)
+test_branches.py: 42 here; 2 s&m (stays: real documents: the workspace's templates)
+test_cli.py: 52 here; 5 in pack (publishing with the pack's blog_draft); 7 s&m (stays: real documents: templates, destinations)
+test_publish_queue.py: 1 here; 9 s&m (stays: real documents: the workspace's destinations)
+test_cli_improve.py: 15 here
+test_cli_loop.py: 7 here
+test_e2e_fake.py: 1 here
+test_library.py: 4 here
+test_rounds.py: 4 here
+test_runner.py: 54 here; 1 in pack (the pack's actions/word_count.py)
+test_score.py: 21 here; 4 in pack (the pack's rubric and scorer)
+test_publish.py: 29 in pack (the pack's publishers)
 test_flow_canvas.py: stays: real documents
 test_end_to_end_requests.py: stays: real documents
 test_cli_parity.py: stays: real documents
