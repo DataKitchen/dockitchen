@@ -52,13 +52,30 @@ def test_hook_subcommand_exit_zero(tmp_path):
     assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
 
 
+def _library_ready(root: Path, **keys) -> Path:
+    """A workspace where the Library hook has work to do: its state folder holds the canvas list and the Library's
+    artifact url, and nothing was published yet, so the hook builds the page and tells the session."""
+    ws = _workspace(root, state="st", **keys)
+    (ws / "st").mkdir()
+    (ws / "st" / "flow_canvases.json").write_text("{}")
+    (ws / "st" / "library.json").write_text(json.dumps({"url": "https://example.invalid/lib"}))
+    return ws
+
+
 def test_hook_silent_when_requires_fails(tmp_path):
-    """Review Focus 2 / M9: a workspace needing a newer dockitchen gets no hook output at all, and exit 0."""
-    ws = _workspace(tmp_path / "ws", requires="dockitchen>=99.0.0", upgrade_hint="upgrade it")
-    for stdin in ("", json.dumps({"session_id": "s1"})):
+    """Review Focus 2 / M9: a workspace needing a newer dockitchen gets no hook output at all, exit 0, and no build.
+    The control (the same workspace without `requires`) shows the hook would otherwise build and speak."""
+    event = json.dumps({"session_id": "s1"})
+    control = _library_ready(tmp_path / "control")
+    r = _run(["hook", "library"], control, stdin=event)
+    assert r.returncode == 0, r.stderr
+    assert "dockitchen library --published" in json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert (control / "st" / "library" / "index.html").exists()
+    ws = _library_ready(tmp_path / "ws", requires="dockitchen>=99.0.0", upgrade_hint="upgrade it")
+    for stdin in ("", event):
         r = _run(["hook", "library"], ws, stdin=stdin)
         assert (r.returncode, r.stdout, r.stderr) == (0, "", ""), r
-    assert not (ws / "library").exists() and not list(ws.rglob("PENDING"))     # and it built nothing
+    assert sorted(p.name for p in (ws / "st").iterdir()) == ["flow_canvases.json", "library.json"]    # built nothing
 
 
 def test_hook_silent_on_bad_workspace(tmp_path):
