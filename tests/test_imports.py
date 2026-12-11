@@ -16,11 +16,13 @@ SRC = PKG.parent
 # sha256 of the assets as copied from sales-and-marketing@f3d05cc (writer/<name>). instructions.html changed on
 # purpose in 0.0.3 (its Set up section names the plugin, the uv tool and `gh auth setup-git`); it is page text, not a
 # recorded step input, so no recorded run depends on it. library.html and instructions.html also changed on purpose in
-# 0.0.3 for the rename to "DocKitchen Library" (page text only). instructions.html names v0.0.4 in its install line
-# since 0.0.4 (page text only).
+# 0.0.3 for the rename to "DocKitchen Library" (page text only). instructions.html named v0.0.4 in its install line
+# in 0.0.4 (page text only). In 0.0.5 it became generic DocKitchen text (the workspace adds its own tab through
+# `instructions:`) and its install line takes the version from dockitchen.__version__ at build time, so the pin no
+# longer changes with each release (page text only).
 ASSET_SHA256 = {
     "flow_canvas.html": "c8ce73f7faa6cc03347291f59858c33cbe9e64055fdb7c90f03eb80d968795fe",
-    "instructions.html": "9a8b8726965159e99a5178842efec04ccb941860312b4cd7ed033a4762277035",
+    "instructions.html": "1eb972cad6a88a0beb193ac2bf5362800e69cecae3bf182c2c18c1aebbbab10f",
     "library.html": "f236da875cdb7d3a1a4e606b27548bdff3c6b78e37792efc75da7e036298b573",
     "template_viewer.html": "d6db86518b55dc1d41184ae8a03d7b605f4c4ee7b705679d108e2ca8542e6f12",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",

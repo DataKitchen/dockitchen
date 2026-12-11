@@ -1,5 +1,6 @@
 <!-- Instructions dropdown, shared by the DocKitchen Library and every flow canvas (Chris, 2026-12-01).
-     library.py and flow_canvas.py put it where the page has the INSTRUCTIONS placeholder comment. -->
+     library.page_html puts it where the page has the INSTRUCTIONS placeholder comment, writes this package's version
+     into the install line, and adds the workspace's `instructions:` fragment as an extra tab (Chris, 2026-12-10). -->
 <style>
 .howto { position: relative; display: inline-block; }
 .bar:has(.howto[open]), header:has(.howto[open]) { position: relative; z-index: 1000; }
@@ -36,6 +37,7 @@
 .howto .hw-pages { background: #e4f2e9; border-color: #b9dcc6; }
 .howto .hw-code { background: #e8edf8; border-color: #c3cfea; }
 .howto .hw-setup { background: #f2f5f3; border-color: var(--line, #d3dcd6); }
+.howto .hw-ws { background: #f6f1e4; border-color: #e2d6b5; }
 .howto .hw-lead { font-weight: 500; }
 .howto .hw-list { margin: 8px 0 0; display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 8px 14px; }
 .howto .hw-list dt { font-weight: 600; }
@@ -43,30 +45,32 @@
 @media (max-width: 520px) { .howto .hw-list { grid-template-columns: minmax(0, 1fr); } .howto .hw-list dd { margin-bottom: 6px; } }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .howto .hw-pages { background: #17301f; border-color: #2d5a3b; }
   :root:not([data-theme="light"]) .howto .hw-code { background: #1b2336; border-color: #34446b; }
-  :root:not([data-theme="light"]) .howto .hw-setup, :root:not([data-theme="light"]) .howto .hw-what { background: rgba(255,255,255,.04); } }
+  :root:not([data-theme="light"]) .howto .hw-setup, :root:not([data-theme="light"]) .howto .hw-what { background: rgba(255,255,255,.04); }
+  :root:not([data-theme="light"]) .howto .hw-ws { background: #2e2817; border-color: #5c4f2c; } }
 :root[data-theme="dark"] .howto .hw-pages { background: #17301f; border-color: #2d5a3b; }
 :root[data-theme="dark"] .howto .hw-code { background: #1b2336; border-color: #34446b; }
 :root[data-theme="dark"] .howto .hw-setup, :root[data-theme="dark"] .howto .hw-what { background: rgba(255,255,255,.04); }
+:root[data-theme="dark"] .howto .hw-ws { background: #2e2817; border-color: #5c4f2c; }
 </style>
 <details class="howto" id="howto">
   <summary>Instructions</summary>
-  <div class="hpanel" role="region" aria-label="Writer instructions">
+  <div class="hpanel" role="region" aria-label="DocKitchen instructions">
     <div class="hw-tabs" role="tablist" aria-label="Instructions">
-      <button type="button" role="tab" id="hw-t-what" aria-controls="hw-what" aria-selected="true">What Writer does</button>
+      <button type="button" role="tab" id="hw-t-what" aria-controls="hw-what" aria-selected="true">What DocKitchen does</button>
       <button type="button" role="tab" id="hw-t-pages" aria-controls="hw-pages" aria-selected="false">In the pages</button>
       <button type="button" role="tab" id="hw-t-code" aria-controls="hw-code" aria-selected="false">In Claude Code</button>
       <button type="button" role="tab" id="hw-t-setup" aria-controls="hw-setup" aria-selected="false">Set up</button>
+      <!--WORKSPACE_TAB-->
     </div>
 
     <section class="hw-sec hw-what" id="hw-what" role="tabpanel" aria-labelledby="hw-t-what">
-      <p>Writer builds a blog post or answer page as a chain of recorded steps, from a <b>template</b>: Blog, Pharma blog, Answer or Pharma answer, or a copy someone saved. The template carries the house rules, the required sections, the voice, the reviewers, the image style and where it publishes.</p>
-      <p>After the first draft, the template's steps run on their own: section summaries and images (a hero, and for blogs one image per section), a design review of the images, and the GEO step only when Key points, FAQ or Answer are missing. Then every reviewer reviews it, the meta-review picks the points worth applying, and a new version is written: up to 8 model calls (9 or 10 for pharma posts and blogs).</p>
-      <p>Every prompt, draft and review is kept, so any step can be changed and the steps after it rerun. Everything lives in one git repo, so the pages and Claude Code always see the same documents and templates.</p>
-      <p class="libline">The <a href="https://claude.ai/artifact/6qRUGyf4gLkgDDG3DBK7RS" target="_blank" rel="noopener">DocKitchen Library</a> lists every document, newest first.</p>
+      <p>DocKitchen builds a document as a chain of recorded steps, from a <b>template</b>. The template carries the rules, the required sections, the voice, the reviewers, the image style and where the document publishes.</p>
+      <p>After the first draft, the template's steps run on their own: for example summaries, images and a design review of them. Then every reviewer reviews the draft, the meta-review picks the points worth applying, and a new version is written.</p>
+      <p>Every prompt, draft and review is kept, so any step can be changed and the steps after it rerun. Everything lives in one git repo, the workspace, so the pages and Claude Code always see the same documents and templates.</p>
     </section>
 
     <section class="hw-sec hw-pages" id="hw-pages" role="tabpanel" aria-labelledby="hw-t-pages" hidden>
-      <p class="hw-lead">Each button saves your request and wakes Claude on the DataKitchen Mac server through your Slack connector (allow it the first time). Claude does the work, commits it to git and updates the page, usually within a minute or two.</p>
+      <p class="hw-lead">Each button saves your request, and your workspace's server picks up the request. Claude does the work there, commits it to git and updates the page, usually within a minute or two.</p>
       <dl class="hw-list">
         <dt>Start a document</dt><dd>Library: <b>+ New document</b>, pick a template, fill in the form, <b>Send to Claude</b>.</dd>
         <dt>Change the text</dt><dd>On the latest draft, click into the text and type, or select words to bold, link or comment. Comment on a paragraph, or on the whole page at the top.</dd>
@@ -74,43 +78,40 @@
         <dt>Make the new version</dt><dd><b>Rebuild</b> in the header sends every change at once.</dd>
         <dt>Read or change the template</dt><dd><b>Template ▾</b>: read every part; edit it and <b>Save as new template</b>, or save it for everyone.</dd>
         <dt>More from the template</dt><dd><b>Make another like this</b>, <b>Make this a rule</b>, <b>Update to vN</b>.</dd>
-        <dt>Publish</dt><dd>The <b>Publish</b> oval: the website (live within about 20 minutes, through git) or a Google Doc.</dd>
-        <dt>Delete a document</dt><dd>Library: <b>Delete</b> on a document never published to the website.</dd>
+        <dt>Publish</dt><dd>The <b>Publish</b> oval: one of the template's destinations.</dd>
+        <dt>Delete a document</dt><dd>Library: <b>Delete</b> on a document that was never published.</dd>
       </dl>
     </section>
 
     <section class="hw-sec hw-code" id="hw-code" role="tabpanel" aria-labelledby="hw-t-code" hidden>
-      <p class="hw-lead">Everything the pages do, you can say to Claude Code started in the repo (see <b>Set up</b>). The DocKitchen plugin's skill (<code>/dockitchen:dockitchen</code>) turns it into <code>dockitchen</code> commands on your machine. Pull before you start; commit and push when you finish.</p>
+      <p class="hw-lead">Everything the pages do, you can say to Claude Code started in the workspace (see <b>Set up</b>). The DocKitchen plugin's skill (<code>/dockitchen:dockitchen</code>) turns what you say into <code>dockitchen</code> commands on your machine. Pull before you start; commit and push when you finish.</p>
       <dl class="hw-list">
-        <dt>Start a document</dt><dd>“new pharma blog post about NBRx data checks, here are my notes …”</dd>
+        <dt>Start a document</dt><dd><code>/dockitchen:new &lt;template&gt; &lt;what it is about&gt;</code>, or “new blog post about data checks, here are my notes …”</dd>
+        <dt>Review a draft</dt><dd><code>/dockitchen:review &lt;doc&gt;</code>, or “have the reviewers look at it”</dd>
+        <dt>Open the canvas</dt><dd><code>/dockitchen:open &lt;doc&gt;</code> prints the canvas link.</dd>
+        <dt>See the steps</dt><dd><code>dockitchen view &lt;doc&gt;</code> in a terminal: the step graph as a read-only tree.</dd>
         <dt>Change the text</dt><dd>“p2 is too slow, make it plainer” · “I fixed p3 by hand: …”</dd>
         <dt>Pick review points</dt><dd>“apply engineer 2 and buyer 1”</dd>
-        <dt>Read or change the template</dt><dd>“show me the pharma blog template” · “make a copy of pharma blog for Gil that …”</dd>
-        <dt>More from the template</dt><dd>“another one like this, about launch forecasting” · “make that a rule for pharma posts” · “the template changed, update this post”</dd>
-        <dt>Publish</dt><dd>“publish it as a pharma blog post” · “send it to a Google Doc”</dd>
-        <dt>Delete</dt><dd>“delete everything from s007” · “delete the doc …”</dd>
+        <dt>More from the template</dt><dd>“another one like this, about …” · “make that a rule” · “the template changed, update this document”</dd>
+        <dt>Publish or delete</dt><dd>“publish it” · “delete everything from s007”</dd>
       </dl>
     </section>
 
     <section class="hw-sec hw-setup" id="hw-setup" role="tabpanel" aria-labelledby="hw-t-setup" hidden>
-      <p>Get the repo (DataKitchen GitLab access needed), and the website repo next to it if you will publish:</p>
-      <pre>git clone git@gitlab.com:dkinternal/sales-and-marketing/sales-and-marketing.git
-git clone git@gitlab.com:dkinternal/datakitchen-website.git
-cd sales-and-marketing</pre>
-      <p>Set up DocKitchen once. The dockitchen repo is private, so let git use your GitHub login first. Then make a Python venv and install your workspace's requirements into it (they pin the <code>dockitchen</code> package), and install the <code>dockitchen</code> command:</p>
+      <p>Clone your workspace's repo. The dockitchen repo is private, so let git use your GitHub login first, then install the <code>dockitchen</code> command:</p>
       <pre>gh auth setup-git
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt     # your workspace's requirements file
-uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.4</pre>
-      <p>Start <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> in the repo folder and install the DocKitchen plugin, which brings the skill:</p>
+uv tool install git+https://github.com/DataKitchen/dockitchen@v<!--DOCKITCHEN_VERSION--></pre>
+      <p>Start <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> in the workspace folder and install the DocKitchen plugin, which brings the skill and the <code>/dockitchen:new</code>, <code>/dockitchen:review</code> and <code>/dockitchen:open</code> commands:</p>
       <pre>/plugin marketplace add DataKitchen/dockitchen
 /plugin install dockitchen@dockitchen</pre>
-      <p class="muted">Never push the website repo yourself: a push deploys the live site. Model calls run on your own Claude plan. Images need Playwright (<code>pip install playwright</code>, then <code>playwright install chromium</code>); Google Docs need <code>pandoc</code> and the Google Drive connector. Canvases you publish start private: share them from the Share menu.</p>
+      <p>Then install your workspace's pinned version as its README says, so the command, the plugin and the workspace run the same version.</p>
+      <p class="muted">Canvases you publish start private: share them from the Share menu.</p>
     </section>
+    <!--WORKSPACE_SECTION-->
   </div>
 </details>
 <script>
-(function () {   // the four tabs inside Instructions
+(function () {   // the tabs inside Instructions (four, plus the workspace's)
   const tabs = [...document.querySelectorAll('.howto .hw-tabs [role="tab"]')];
   const show = (t) => tabs.forEach((b) => { const on = b === t; b.setAttribute('aria-selected', on);
     const p = document.getElementById(b.getAttribute('aria-controls')); if (p) p.hidden = !on; });

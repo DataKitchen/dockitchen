@@ -88,7 +88,7 @@ def test_defaults_have_no_vendor_values(tmp_path):
     assert s.root == root
     assert s.docs == root / "docs"
     assert s.state == root / ".dockitchen"
-    assert s.actions is None and s.site_repo is None and s.agent_rules is None
+    assert s.actions is None and s.site_repo is None and s.agent_rules is None and s.instructions is None
     assert s.venvs == {}
     assert s.plugin_deps == () and s.plugin_pythonpath == ()
 
@@ -96,6 +96,15 @@ def test_defaults_have_no_vendor_values(tmp_path):
 def test_unknown_keys_are_kept(tmp_path):
     (tmp_path / FILE).write_text("docs: d\nlater_key: 3\n")
     assert settings(tmp_path).extra == {"later_key": 3}
+
+
+def test_instructions_is_a_path_not_an_extra_key(tmp_path):
+    """`instructions:` names an HTML fragment the Instructions panel shows as an extra tab (Chris, 2026-12-10)."""
+    (tmp_path / FILE).write_text("instructions: docs/panel.html\n")
+    s = settings(tmp_path)
+    assert s.instructions == tmp_path.resolve() / "docs/panel.html"
+    assert s.extra == {}
+    assert s.as_json()["instructions"] == str(tmp_path.resolve() / "docs/panel.html")
 
 
 def test_bad_file_is_a_workspace_error(tmp_path):

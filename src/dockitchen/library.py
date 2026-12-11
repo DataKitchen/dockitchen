@@ -255,9 +255,40 @@ def templates_data() -> dict:
                                           "destinations": dests}}
 
 
+WORKSPACE_TAB_LABEL = "This workspace"
+
+
+def instructions_html() -> str:
+    """The Instructions panel: the package's generic text, with this package's version in its install line, plus the
+    workspace's `instructions:` fragment as one more tab when that is set. The fragment may start with a
+    `<!--tab: Label-->` comment naming its tab."""
+    import html as _html
+    from dockitchen import __version__
+    from dockitchen.workspace import WorkspaceError
+    panel = (HERE / "instructions.html").read_text().replace("<!--DOCKITCHEN_VERSION-->", __version__)
+    tab = section = ""
+    try:
+        frag_path = workspace_settings().instructions
+    except WorkspaceError:
+        frag_path = None     # no workspace (a page built outside one): the generic text alone
+    if frag_path is not None:
+        try:
+            frag = frag_path.read_text()
+        except OSError as e:
+            raise WorkspaceError(f"instructions: {frag_path}: {e.strerror or e}") from None
+        m = re.match(r"\s*<!--\s*tab:\s*(.*?)\s*-->", frag)
+        label = (m.group(1) if m else "") or WORKSPACE_TAB_LABEL
+        body = frag[m.end():] if m else frag
+        tab = ('<button type="button" role="tab" id="hw-t-ws" aria-controls="hw-ws" aria-selected="false">'
+               f'{_html.escape(label)}</button>')
+        section = (f'<section class="hw-sec hw-ws" id="hw-ws" role="tabpanel" aria-labelledby="hw-t-ws" hidden>\n'
+                   f'{body.strip()}\n</section>')
+    return panel.replace("<!--WORKSPACE_TAB-->", tab, 1).replace("<!--WORKSPACE_SECTION-->", section, 1)
+
+
 def page_html(template_file: Path) -> str:
     """A page with the shared instructions and the template viewer inlined (one implementation for both pages)."""
-    html = template_file.read_text().replace("<!--INSTRUCTIONS-->", (HERE / "instructions.html").read_text(), 1)
+    html = template_file.read_text().replace("<!--INSTRUCTIONS-->", instructions_html(), 1)
     viewer = HERE / "template_viewer.html"
     if viewer.exists():
         html = html.replace("<!--TEMPLATE_VIEWER-->", viewer.read_text(), 1)

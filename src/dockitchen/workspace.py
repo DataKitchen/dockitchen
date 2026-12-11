@@ -11,6 +11,7 @@ relative to the folder that holds it:
     plugin_pythonpath: [lib]      # PYTHONPATH for template plugins run in another venv
     venvs: {name: path/to/python} # interpreters a template plugin may name with `venv:`
     agent_rules: rules.md         # workspace rules for the agent
+    instructions: panel.html      # an HTML fragment the Instructions panel shows as an extra tab (no default)
 
 The workspace is $DOCKITCHEN_WORKSPACE, else the nearest folder at or above the current directory holding the file.
 """
@@ -54,6 +55,7 @@ class Settings:
     plugin_pythonpath: tuple[Path, ...]
     venvs: dict[str, Path]
     agent_rules: Path | None
+    instructions: Path | None = None
     extra: dict = field(default_factory=dict)     # keys this version does not read (Step 2.1 adds them)
 
     def as_json(self) -> dict:
@@ -62,10 +64,11 @@ class Settings:
                 "site_repo": s(self.site_repo), "plugin_deps": [s(p) for p in self.plugin_deps],
                 "plugin_pythonpath": [s(p) for p in self.plugin_pythonpath],
                 "venvs": {k: s(v) for k, v in self.venvs.items()}, "agent_rules": s(self.agent_rules),
-                "extra": self.extra}
+                "instructions": s(self.instructions), "extra": self.extra}
 
 
-KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules")
+KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
+        "instructions")
 
 
 def _path(root: Path, value, key: str) -> Path:
@@ -100,6 +103,7 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         plugin_pythonpath=_paths(root, data.get("plugin_pythonpath"), "plugin_pythonpath"),
         venvs={str(k): _path(root, v, f"venvs.{k}") for k, v in venvs.items()},
         agent_rules=opt("agent_rules"),
+        instructions=opt("instructions"),
         extra={k: v for k, v in data.items() if k not in KEYS},
     )
 
