@@ -691,9 +691,11 @@ def build(docname: str):
         prune = {st.id: prune_plan(docname, st.id) for st in _ls(docname)}
     except Exception:
         prune = {}
+    from dockitchen.library import page_labels
     out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "template": template_data(docname), "prune": prune,
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
-           "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures()}
+           "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures(),
+           **page_labels()}
     if lane_rows:       # only with heads: a document without them builds exactly as before
         out["lanes"] = lane_rows
         out["after"] = {i: st.get("after") for i, st in all_steps.items()}      # each step's parent: lane-aware previews

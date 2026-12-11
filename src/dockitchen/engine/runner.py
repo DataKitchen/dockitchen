@@ -207,16 +207,17 @@ def step_inputs(doc: str, step_id: str) -> dict[str, str]:
 
 def plugin_deps_hash(step: Step) -> str:
     """What a template plugin's output depends on besides its own code (hashed through `code`): the workspace's
-    plugin_deps (the image toolkit and the logo), the plugin host, and for the website hero generator the site repo's
-    generate-blog-hero.mjs, so changing any of them marks the image step stale. Only file names go into the hashed
+    plugin_deps (the image toolkit and the logo), the plugin host, and for the website hero generator the script the
+    workspace names (`site_hero_script`, relative to the site repo), so changing any of them marks the image step stale. Only file names go into the hashed
     string, so the hash does not depend on where the workspace is."""
     from dockitchen.workspace import settings
     ws = settings()
     files = [(f.name, f) for f in (*ws.plugin_deps, Path(__file__).with_name("plugin_host.py"))]
     spec = (step.extra.get("params") or {}).get("style_spec") or {}
     if (spec.get("hero") or {}).get("generator") == "website":
-        hero = "generate-blog-hero.mjs"
-        files.append((hero, ws.site_repo / "sites" / "main" / "scripts" / hero if ws.site_repo else None))
+        rel = ws.site_hero_script
+        hero = Path(rel).name if rel else "generate-blog-hero.mjs"     # the name is hashed, never the path
+        files.append((hero, ws.site_repo / rel if ws.site_repo and rel else None))
     return sha("".join(f"{n}:{sha(f.read_bytes()) if f is not None and f.is_file() else 'missing'};"
                        for n, f in files))
 

@@ -235,7 +235,7 @@ window.WriterTV = (() => {
   const revName = (r) => { const i = revInfo(r); return i ? (i.includes(':') ? i.slice(0, i.indexOf(':')).trim() : i.trim()) : cap(String(r).replace(/^.*\//, '').replace(/-/g, ' ')); };
   const revDesc = (r) => { const i = revInfo(r); return i.includes(':') ? i.slice(i.indexOf(':') + 1).trim() : ''; };
   const voices = () => (((S.o && S.o.choices) || {}).voices) || {};
-  const voiceName = (v) => (voices()[v] && voices()[v].label) || (v === 'writers/datakitchen-writing-editor' ? 'the DataKitchen writing editor' : v ? 'the ' + String(v).replace(/^.*\//, '').replace(/-/g, ' ') + ' voice' : 'the default writer');
+  const voiceName = (v) => (voices()[v] && voices()[v].label) || (v ? 'the ' + String(v).replace(/^.*\//, '').replace(/-/g, ' ') + ' voice' : 'the default writer');
   const docWord = (R) => ((T(R).kind || {}).type === 'answer' ? 'page' : 'post');
 
   // ---- reading a resolved template ("doc" snapshot or "today": {name,label,version,template:{...},files,destinations,...}) ----
@@ -346,7 +346,7 @@ window.WriterTV = (() => {
   const usersOf = (p) => arr(((today() || {}).include_users || {})[p]);
   const destUsers = (n) => arr(((today() || {}).destination_users || {})[n]);
   const choiceDest = (n) => arr(((S.o && S.o.choices) || {}).destinations).find((d) => d.name === n) || null;
-  function srcText(raw) {   // "from dk-blog, extended here" -> "From Blog, with additions"; "overridden here" -> "Set in Pharma blog"
+  function srcText(raw) {   // "from acme-blog, extended here" -> "From Blog, with additions"; "overridden here" -> "Set in Partner blog"
     if (!raw) return '';
     const m = /^from ([\w-]+)(, extended here)?$/.exec(raw);
     if (m) return 'From ' + tplLabel(m[1]) + (m[2] ? ', with additions' : '');
@@ -534,8 +534,9 @@ window.WriterTV = (() => {
     if (tab === 'steps') return [{ id: 'stepscmp', title: 'Steps', src: 'steps', text: TX.stepsFull, view: viewList }];
     return [];
   }
-  const INCN = { datakitchen: 'DataKitchen house rules', pharma: 'Pharma rules', 'pharma-meta': 'Pharma priorities' };
-  const incName = (p) => { const b = String(p).replace(/^.*\//, '').replace(/\.md$/, ''); return INCN[b] || cap(b.replace(/[-_]/g, ' ')) + ' rules'; };
+  const incLabels = () => (S.o && S.o.includeLabels) || {};    // include file stem -> label, from the workspace (include_labels)
+  const incStem = (p) => String(p).replace(/^.*\//, '').replace(/\.md$/, '');
+  const incName = (p) => { const b = incStem(p); return incLabels()[b] || cap(b.replace(/[-_]/g, ' ')) + ' rules'; };
   function tabChanged(tab) {
     if (!cmpOn()) return false;
     const svs = tab === 'shared' ? [...new Set(A.includes(today()).concat(A.includes(snap())))].map((p) => (X) => A.file(X, p) || '') : sections(tab).map((d) => d.text);
@@ -1612,9 +1613,9 @@ window.WriterTV = (() => {
   }
   // ---- Stage 2 requests from a canvas: againreq (make another), rulereq (make this a rule), upgradereq (update to vN) ----
   function openForm(f) { S.form = f; S.saveAs = null; S.confirm = false; S.msg = ''; refresh(); dlg.scrollTop = 0; }
-  function ruleTarget() {   // a template's own _shared/ include other than datakitchen.md holds rules shared by its site's templates
+  function ruleTarget() {   // a template's own _shared/ include other than the house-rules one (the first include_labels entry) holds rules shared by its site's templates
     const R = today() || snap() || {};
-    const p = A.includes(R).find((x) => /^_shared\//.test(x) && !/datakitchen\.md$/.test(x));
+    const p = A.includes(R).find((x) => /^_shared\//.test(x) && incStem(x) !== Object.keys(incLabels())[0]);
     return p ? { path: p, site: ((T(R).kind || {}).site) || incName(p).toLowerCase() } : null;
   }
   async function sendReq(col, kind, fields, btn, done) {

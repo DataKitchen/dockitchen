@@ -22,8 +22,9 @@ relative to the folder that holds it:
     procedures: {name: path}      # procedure files the pages and messages name: canvas, library, geo
     git: {sync: manual|auto}      # default manual
     publishers: {name: path}      # publisher modules by name
-    include_labels: {...}         # string-to-string map the pages read
-    kind_accent: <css color>      # the accent color the pages use for a document kind
+    include_labels: {...}         # include file stem -> label; the first entry is the house-rules include
+    kind_accent: <regex>          # document kinds matching it get the pages' accent color
+    site_hero_script: <path>      # the website's hero image script, relative to site_repo (hashed into image steps)
     org: {name, repo, rev}        # an organization pack: a git repo pinned by commit (orgpack.py)
 
 docs/reference/workspace-file.md documents every key.
@@ -124,6 +125,7 @@ class Settings:
     publishers: dict[str, Path] = field(default_factory=dict)
     include_labels: dict[str, str] = field(default_factory=dict)
     kind_accent: str | None = None
+    site_hero_script: str | None = None           # relative to site_repo; a string, never resolved against a root
     org: OrgSpec | None = None
     org_root: Path | None = None                  # the pack's folder: the cache checkout or the local override
 
@@ -142,7 +144,8 @@ class Settings:
                 "org": None if self.org is None else {"name": self.org.name, "repo": self.org.repo,
                                                       "rev": self.org.rev},
                 "org_root": s(self.org_root), "publishers": {k: s(v) for k, v in self.publishers.items()},
-                "include_labels": self.include_labels, "kind_accent": self.kind_accent}
+                "include_labels": self.include_labels, "kind_accent": self.kind_accent,
+                "site_hero_script": self.site_hero_script}
 
     def layers(self, kind: str) -> tuple[Path, ...]:
         """The folders holding `kind` (templates, personas, destinations), first wins: the workspace's own, then the
@@ -162,7 +165,7 @@ class Settings:
 KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
         "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
-        "publishers", "include_labels", "kind_accent", "org")
+        "publishers", "include_labels", "kind_accent", "site_hero_script", "org")
 GIT_SYNC = ("manual", "auto")
 CONTENT_KINDS = ("templates", "personas", "destinations")
 
@@ -262,6 +265,7 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         publishers=each("publishers", _path_map(root, data, "publishers")),
         include_labels=each("include_labels", _str_map(data, "include_labels")),
         kind_accent=one("kind_accent", _opt_str(data, "kind_accent")),
+        site_hero_script=one("site_hero_script", _opt_str(data, "site_hero_script")),
         org=org,
         org_root=None if pack is None else pack.root,
     )

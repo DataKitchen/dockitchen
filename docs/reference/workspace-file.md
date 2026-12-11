@@ -177,11 +177,20 @@ The clone URL of the website repo in `site_repo`, for messages that tell someone
 
 ### `include_labels`
 
-A map from an include (a section or block a template can add) to the label the pages show. Default: `{}`.
+A map from an include file's name (without `.md`) to the label the pages show, for example
+`{house: House rules, partner: Partner rules}`. The first entry names the organization's house-rules include, which every
+template shares: "make this a rule" never targets it. Default: `{}`.
 
 ### `kind_accent`
 
-The CSS color the pages use as the accent for a document kind. Default: none (the pages' own).
+A regular expression: the Library marks a card whose kind matches it with the accent color, for example
+`^Partner`. Default: none (no card is marked).
+
+### `site_hero_script`
+
+The website's hero image script, a path inside `site_repo` (for example `scripts/generate-blog-hero.mjs`). A template
+image step with the website hero generator hashes the script's file name and bytes, so changing the script marks the step
+stale. A string, never resolved against the workspace or pack root. Default: none (hashed as missing).
 
 ## Publishers
 
@@ -201,7 +210,7 @@ commit sha. Default: none.
 The pack's root holds `dockitchen.org.yaml` and the content folders `templates/`, `personas/` and `destinations/`.
 The pack file may set `name` and these keys: `actions`, `plugin_deps`, `plugin_pythonpath`, `agent_rules`,
 `instructions`, `procedures`, `defaults`, `audiences`, `legacy_kinds`, `publish_labels`, `reviewer_labels`,
-`title_words`, `include_labels`, `site_repo_url`, `publishers` and `kind_accent`. Its paths are relative to the pack
+`title_words`, `include_labels`, `site_repo_url`, `publishers`, `kind_accent` and `site_hero_script`. Its paths are relative to the pack
 root. `venvs` and `site_repo` name paths on one machine, so a pack that sets them is refused. Other keys are kept,
 unused.
 

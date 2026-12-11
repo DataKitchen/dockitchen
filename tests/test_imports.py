@@ -31,11 +31,13 @@ SRC = PKG.parent
 # instead of writer/docs/flow-canvas.md, and the three pages' comments and hints name no workspace folder (page text only).
 # In 0.0.7 the three pages say DocKitchen instead of Writer ("DocKitchen canvas · <doc>", "New DocKitchen document",
 # "DocKitchen template"), and the canvas is "the canvas", not "the flow canvas" (page text only).
+# In Step 2.2a Task 7 the pages take destination names and descriptions, include labels and the kind accent from the
+# page data (the workspace or its pack) instead of their own text (page text only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "2200a4338ce90514e2b9b6d3619c39110ee8f28e590487c12c7c3277fb8c87dd",
+    "flow_canvas.html": "0e5d3f5e4640be8d2aada9a2f982526147d8d17e46546d7b8b6247e789534af2",
     "instructions.html": "ea9d215e85891bf467196d6036bf3f393b013c8ef463b3be6b54d5ee9a37bf73",
-    "library.html": "cccf1abd33c8f7f949b28d613c349ead28d56df750269a886201e442c574c484",
-    "template_viewer.html": "5680717a2ce01e43f8bd2994428cc74620adc5a406bd52c34293bd5a3b3d2187",
+    "library.html": "b9869f2ce49905733ea99649e7ff628fe281b6623c7990273b20c7b780a13b0f",
+    "template_viewer.html": "d53bce81e0f8a0abe8373f97157f537c03f43d0589a7d5c198ecbb3269be6739",
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

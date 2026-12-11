@@ -167,7 +167,7 @@ def publish_label(key: str) -> str:
     s = current()
     if s is not None and key in s.publish_labels:
         return s.publish_labels[key]
-    try:      # a destination name (Phase 1 records), e.g. "pharma-blog"
+    try:      # a destination name (Phase 1 records), e.g. "acme-blog"
         from dockitchen.engine.templates_lib import load_destination
         return load_destination(key)["label"]
     except Exception:  # noqa: BLE001
@@ -180,6 +180,23 @@ def reviewer_label(name: str) -> str:
     from dockitchen.workspace import current
     s = current()
     return s.reviewer_labels.get(name, name) if s is not None else name
+
+
+def page_labels() -> dict:
+    """The words the pages take from the workspace (or its pack), never from their own text: every destination's
+    name, label and description; the reviewer and include labels; the regex marking a kind with the accent."""
+    from dockitchen.engine import templates_lib as tl
+    from dockitchen.workspace import current
+    s = current()
+    dests = []
+    for n in tl.list_destinations():
+        try:
+            d = tl.load_destination(n)
+        except tl.TemplateError:
+            continue
+        dests.append({"name": n, "label": d["label"], "description": d.get("description") or ""})
+    return {"destinations": dests, "reviewer_labels": dict(s.reviewer_labels) if s else {},
+            "include_labels": dict(s.include_labels) if s else {}, "kind_accent": s.kind_accent if s else None}
 
 
 def last_publish(d: Path):
@@ -430,7 +447,7 @@ def build():
             record_deleted(doc, canvas)
     deleted = sorted({r["doc"] for r in _read_json(_deleted(), [])} - present)
     data = {"built": rows[0]["updated"] if rows else "", "docs": rows, "deleted": deleted, **templates_data(),
-            "procedures": workspace_settings().procedure_paths()}
+            **page_labels(), "procedures": workspace_settings().procedure_paths()}
     (_out() / "data.json").write_text(json.dumps(data, indent=1))
     (_out() / "index.html").write_text(page_html(HERE / "library.html"))
     # repo-relative, so every machine writes the same files.json (Chris, 2026-12-02); prefix the repo root to publish
