@@ -22,7 +22,7 @@ import yaml
 
 HERE = Path(__file__).resolve().parent     # the package: flow_canvas.html
 from dockitchen.engine import store  # noqa: E402
-from dockitchen.engine.config import doc_paths, docs_root  # noqa: E402
+from dockitchen.engine.config import doc_paths, docs_root, state_file_for  # noqa: E402
 from dockitchen.engine.content import content_dir  # noqa: E402
 from dockitchen.engine.pyexec import actions_root  # noqa: E402
 from dockitchen.workspace import settings as workspace_settings  # noqa: E402
@@ -208,7 +208,7 @@ def steps_in_order(doc: Path):
     """Today's path: the steps from the first one down to current. A document with heads also draws its lanes
     (lane_plan); one without heads uses only this path."""
     steps = _all_steps(doc)
-    cfg = yaml.safe_load(read(doc / "writer.yaml")) or {}
+    cfg = yaml.safe_load(read(state_file_for(doc))) or {}
     path, s = [], cfg.get("current")
     while s and s in steps:
         path.append(s)
@@ -217,7 +217,7 @@ def steps_in_order(doc: Path):
 
 
 def lane_plan(all_steps: dict, cfg: dict) -> list:
-    """One lane per head (named version), in writer.yaml order: {name, head, chain, trunk}. `chain` is the head's steps
+    """One lane per head (named version), in the state file's order: {name, head, chain, trunk}. `chain` is the head's steps
     from the first step down; `trunk` the steps every chain shares (before the branch). [] without heads."""
     hs = cfg.get("heads") or {}
     lanes = [{"name": str(k), "head": dict(h or {}), "chain": _chain(all_steps, str((h or {}).get("step") or ""))}

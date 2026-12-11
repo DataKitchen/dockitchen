@@ -206,7 +206,8 @@ def versions_of(d: Path) -> dict:
     import yaml
     out = {}
     try:
-        state = yaml.safe_load((d / "writer.yaml").read_text()) or {}
+        from dockitchen.engine.config import state_file_for
+        state = yaml.safe_load(state_file_for(d).read_text()) or {}
     except (OSError, ValueError):
         state = {}
     hs = state.get("heads") or {}

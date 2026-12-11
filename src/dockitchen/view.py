@@ -5,7 +5,7 @@
     dockitchen view <doc> --mermaid   the Mermaid text `dockitchen graph` writes to graph.md, on stdout
     dockitchen view <doc> --open      the flow canvas page, built in a temp folder and opened in the browser
 
-Read-only: it reads the same data `graph`, `status` and the canvas read (the step graph, writer.yaml's heads, the loop
+Read-only: it reads the same data `graph`, `status` and the canvas read (the step graph, state.yaml's heads, the loop
 records, published.json, each step's runs) and writes nothing in the workspace. `--open` writes only into
 <temp>/dockitchen-view/<doc>/ (replaced each run), outside it, and publishes nothing.
 """
@@ -62,7 +62,7 @@ class Styler:
         return f"\x1b[{COLOURS[key]}m{text}\x1b[0m" if self.colour and key in COLOURS else text
 
 
-MIN_NAME = 12       # a version name is never cut shorter than this (the full names: `dockitchen status`, writer.yaml)
+MIN_NAME = 12       # a version name is never cut shorter than this (the full names: `dockitchen status`, state.yaml)
 SEP = "  "
 
 

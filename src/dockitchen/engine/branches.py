@@ -9,7 +9,7 @@ Each version is a `revise` step with `after: <start>` and the version's instruct
 A version's panel is its own, else the document's; a version whose destination is for a workspace audience gets
 that audience's reviewers (dockitchen.audiences). Every step a branch makes carries `extra: {branch: <start>, version: <name>}`.
 
-Heads live in writer.yaml under `heads: {<name>: {step, label, destination, slug, trail[, picked]}}`. `picked` is
+Heads live in state.yaml under `heads: {<name>: {step, label, destination, slug, trail[, picked]}}`. `picked` is
 there only after a pick (`pick_head`: true on the picked version, false on the others of its branch). `trail` is the head's
 chain of steps from the version step down to the head, so `repair_heads` can move a head to its nearest surviving
 ancestor after a prune. The heads invariant: a head is on the newest step of its version that has run, never a side

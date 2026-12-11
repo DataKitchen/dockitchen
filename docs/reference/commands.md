@@ -60,6 +60,30 @@ repo with your git identity. When `--requested-by` or `$DOCKITCHEN_REQUESTED_BY`
 `Requested-by: <v>` line (the flag wins). `--push` pushes the commit, but only when it is the one commit ahead of the
 upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`.
 
+## Documents
+
+### `dockitchen migrate`
+
+`dockitchen migrate [--dry-run] [--no-commit] [--message M] [<doc>...]` brings documents to the 0.0.6 format (see
+[document files](document-files.md)). With no `<doc>`, it takes every document in the workspace. For each one it:
+
+1. renames `writer.yaml` to `state.yaml` (the same bytes); a document with neither gets an empty `state.yaml`;
+2. writes `recipe/lock.yaml` when it is missing.
+
+It prints `<doc>: <steps>` for each document it changes, then `<n> documents changed`, and makes one commit with your
+git identity: `Migrate to DocKitchen 0.0.6 document format` (`--message` replaces it, for example to add a trailer;
+`--no-commit` leaves the commit to you). It never pushes, whatever `git.sync` says; with `git.sync: auto` it pulls
+first, as every change does.
+
+- `--dry-run` prints what would change (`<n> documents would change`) and writes nothing.
+- A document that holds both `writer.yaml` and `state.yaml` is refused by name (`refused <doc>: ...`) and left as it
+  is. The others are still migrated; the command then exits 2.
+- A second run changes nothing (`0 documents changed`, no commit).
+- Nothing else under `recipe/` or `build/` changes. `recipe/locks.yaml` is never touched.
+
+Documents not migrated yet still work: every command reads `writer.yaml` when there is no `state.yaml`, and the first
+change it writes moves the state to `state.yaml`.
+
 ## Git sync
 
 The workspace file's `git: {sync: manual|auto}` (default `manual`) decides what DocKitchen does with git when a page

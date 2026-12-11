@@ -179,12 +179,12 @@ Every target is an id. Read the ids from the `<!-- ... -->` markers in `current.
 and runs a document review with the document's panel, then the meta-review and its apply step. `dockitchen new` prints
 what a first draft costs (`a first draft costs N model calls: draft 1, steps after it …, reviewers …, meta-review …,
 apply …`; the count includes the template's loop and branch steps): quote that line before running the draft, never a
-number from memory. Skip with `run --no-review`, or `auto_review: false` in writer.yaml.
+number from memory. Skip with `run --no-review`, or `auto_review: false` in state.yaml.
 
 **A meta-review runs after every full review round.** When a `review --scope document` step runs, DocKitchen runs the
 meta-reviewer (`dockitchen meta-review`, 1 call), saves its decision in `<docs>/<doc>/meta/<step>.md`, adds an
 apply-review step with its picks, and runs it (1 call): every round ends in a new version. Tell the user a document
-review costs reviewers + 2 calls. Skip it with `run --no-meta` or `auto_meta: false` in writer.yaml. Section reviews
+review costs reviewers + 2 calls. Skip it with `run --no-meta` or `auto_meta: false` in state.yaml. Section reviews
 are spot checks and get no meta-review. The user can still apply any point themselves (Apply on the canvas, or
 "apply engineer 2" in chat), including points the meta-reviewer rejected.
 
@@ -229,7 +229,7 @@ Both commands print a plan without `--yes` and run nothing; the plan ends with `
   longer ones); pick 1 to 3 words of at most 20 characters (`six-seinfeld-quotes`, not the whole label) and put the
   long wording in `.label`. Its web slug is `<doc>-<name>` (the first version keeps the doc's slug).
 - **Pick** ("pick the warm version"): `dockitchen checkout <doc> warm`. It makes that version current and records the
-  pick (`picked:` under `heads:` in `<docs>/<doc>/writer.yaml`); the other versions of its branch show "not picked"
+  pick (`picked:` under `heads:` in `<docs>/<doc>/state.yaml`, `writer.yaml` before `dockitchen migrate`); the other versions of its branch show "not picked"
   on the canvas. `dockitchen checkout <doc> <step id>` only moves current. No model calls; nothing is deleted.
 - **Publish one version** ("publish the warm version"): `dockitchen publish-queue request <doc> --head warm
   [<target>] --set ...` (the version's destination when no target), commit and push the request as in Publish.
@@ -463,7 +463,7 @@ dockitchen publish <doc> <sNNN>
 
 This writes a draft post into the website repo (`site_repo`). It stops there. In a document with versions, add the
 step after the version's head step (`--after <head step>`): DocKitchen then publishes that version under its own slug
-(`heads.<name>.slug` in writer.yaml) and records `head: <name>` in published.json, so only that version is locked. You
+(`heads.<name>.slug` in state.yaml) and records `head: <name>` in published.json, so only that version is locked. You
 need no `--set head=` or `--set slug=` for that; pass them only to override. Never commit or push that repo without
 asking the user, because a push can deploy the live site. Tell the user the file path and that the commit there is
 theirs.

@@ -13,6 +13,39 @@ def docs_root() -> Path:
     return settings().docs
 
 
+STATE = "state.yaml"
+OLD_STATE = "writer.yaml"       # the state file's name before 0.0.6; `dockitchen migrate` renames it
+
+
+def state_file_for(root: Path) -> Path:
+    """A document folder's state file: `state.yaml` when it exists, else `writer.yaml` when that exists (a document
+    not migrated yet), else `state.yaml`."""
+    root = Path(root)
+    new = root / STATE
+    if new.exists():
+        return new
+    old = root / OLD_STATE
+    return old if old.exists() else new
+
+
+def is_doc(path: Path) -> bool:
+    """Whether a folder is a document: it holds `state.yaml` or `writer.yaml`."""
+    return (Path(path) / STATE).is_file() or (Path(path) / OLD_STATE).is_file()
+
+
+def write_state(state_file: Path, text: str) -> Path:
+    """Write a document's state. It always lands in `state.yaml`: the first write into a document that still has only
+    `writer.yaml` moves it (the old file is removed). When both exist, `writer.yaml` stays for `migrate` to report."""
+    root = Path(state_file).parent
+    new, old = root / STATE, root / OLD_STATE
+    first = not new.exists()
+    root.mkdir(parents=True, exist_ok=True)
+    new.write_text(text)
+    if first and old.exists():
+        old.unlink()
+    return new
+
+
 @dataclass(frozen=True)
 class DocPaths:
     root: Path
@@ -38,5 +71,5 @@ def doc_paths(name: str) -> DocPaths:
         build=root / "build",
         graph_md=root / "graph.md",
         current_md=root / "current.md",
-        state_file=root / "writer.yaml",
+        state_file=state_file_for(root),
     )

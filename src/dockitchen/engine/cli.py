@@ -17,7 +17,7 @@ from typing import Optional
 
 import yaml
 
-from dockitchen.engine.config import doc_paths
+from dockitchen.engine.config import doc_paths, write_state
 from dockitchen.engine.graph import SEED, Graph, GraphError, render_mermaid
 from dockitchen.engine.personas import load_persona
 from dockitchen.engine.runner import (DEFAULT_MODEL, JUDGE_MODEL, WRITING, Stop, _is_image_making,
@@ -26,7 +26,7 @@ from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps,
                           save_step, set_current, validate)
 from dockitchen.engine import replay as rp
 from dockitchen.engine import rounds
-from dockitchen.engine import store
+from dockitchen.engine import lockfile, migrate, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen.workspace import WorkspaceError
@@ -149,7 +149,7 @@ def _write_current(doc: str) -> Path:
     _write_page(doc, text, shown)
     state = _state(doc)
     state["current_md_sha"] = store.sha(text)
-    p.state_file.write_text(yaml.safe_dump(state, sort_keys=False))
+    write_state(p.state_file, yaml.safe_dump(state, sort_keys=False))
     return p.current_md
 
 
@@ -328,9 +328,10 @@ def cmd_new(args) -> int:
     if tmpl is not None:
         (p.recipe / "inputs.yaml").write_text(yaml.safe_dump(inputs, sort_keys=False, allow_unicode=True))
         tl.write_snapshot(args.doc, tmpl, legacy=False, adopted_after=SEED, mode="new")
-    p.state_file.write_text(yaml.safe_dump({"default_model": DEFAULT_MODEL, "judge_model": JUDGE_MODEL,
-                                            "current": SEED},
-                                           sort_keys=False))
+    write_state(p.state_file, yaml.safe_dump({"default_model": DEFAULT_MODEL, "judge_model": JUDGE_MODEL,
+                                              "current": SEED},
+                                             sort_keys=False))
+    lockfile.write(args.doc)
     _refresh(args.doc)
     print(f"created {p.root}")
     print(f"seed: {p.seed}")
@@ -533,7 +534,7 @@ def meta_settings(doc: str) -> dict:
 
 
 def auto_meta(doc: str) -> bool:
-    """A document's `auto_meta` in writer.yaml wins over the template's review.meta.auto."""
+    """A document's `auto_meta` in state.yaml wins over the template's review.meta.auto."""
     st = _state(doc)
     if "auto_meta" in st:
         return bool(st["auto_meta"])
@@ -871,7 +872,7 @@ def _template_step(doc: str, snap, spec: dict, last: Step, made: dict, backend,
 def _review_after_draft(doc: str, draft: Step, backend=None, no_meta: bool = False) -> int:
     """Every document draft is followed by a full review round and, through it, the meta-review and its apply-review
     (Chris, 2026-12-01): draft 1 call + one per reviewer + meta 1 + apply 1. Skip with `run --no-review`, or set
-    `auto_review: false` in writer.yaml."""
+    `auto_review: false` in state.yaml."""
     revs = review_panel(doc)
     if not revs:
         print("auto review skipped: no reviewer personas found")
@@ -906,7 +907,7 @@ def _review_after_draft(doc: str, draft: Step, backend=None, no_meta: bool = Fal
 def _meta_and_apply(doc: str, review: Step, backend=None) -> int:
     """After every review round (Chris, 2026-12-01): the meta-reviewer picks the points (1 call, Opus), they become
     an apply-review step after the review, and that step runs (1 call), so each round ends in a new version of the
-    post. Skip with `run --no-meta`, or set `auto_meta: false` in writer.yaml. The picks are frozen in the step body,
+    post. Skip with `run --no-meta`, or set `auto_meta: false` in state.yaml. The picks are frozen in the step body,
     so a replay applies the same points."""
     print(f"meta-review of {review.id}: 1 model call ({meta_settings(doc)['model']})")
     backend = backend or _LazyBackend()
@@ -1383,7 +1384,7 @@ def cmd_improve(args) -> int:
     state = _state(doc)
     if not state.get("current"):  # the loop's new steps must not appear to move current
         state["current"] = get_current(doc)
-        sf.write_text(yaml.safe_dump(state, sort_keys=False))
+        write_state(sf, yaml.safe_dump(state, sort_keys=False))
     try:
         res = run_improve(doc, args.step, backend, args.rounds, args.candidates, args.rubric,
                           reviewers, args.min_change, ceiling=args.ceiling)
@@ -1799,6 +1800,7 @@ def _parser() -> argparse.ArgumentParser:
 
     from dockitchen.engine import template_cli
     template_cli.add_parsers(sub)
+    migrate.add_parser(sub)
     return ap
 
 

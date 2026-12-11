@@ -28,8 +28,9 @@ from pathlib import Path
 import yaml
 
 from dockitchen import gitsync
+from dockitchen.engine import lockfile
 from dockitchen.engine import templates_lib as tl
-from dockitchen.engine.config import doc_paths, docs_root
+from dockitchen.engine.config import doc_paths, docs_root, is_doc
 from dockitchen.engine.content import content_dir
 from dockitchen.engine.graph import SEED
 from dockitchen.engine.steps import list_steps
@@ -45,7 +46,7 @@ def _bad(msg: str):
 def _docs() -> list[str]:
     root = docs_root()
     return sorted(d.name for d in root.iterdir() if d.is_dir() and d.name not in tl.RESERVED
-                  and (d / "recipe" / "seed.md").is_file() and (d / "writer.yaml").is_file())
+                  and (d / "recipe" / "seed.md").is_file() and is_doc(d))
 
 
 def _last_step(doc: str) -> str:
@@ -1279,6 +1280,7 @@ def cmd_upgrade(args) -> int:
                       str(snap.source.get("adopted_after") or SEED), mode="upgrade")
     if new_seed is not None and new_seed != seed:
         p.seed.write_text(new_seed)
+    lockfile.write(doc)
     steps, calls = _replay_cost(doc)
     _refresh(doc)
     print(f"{doc}: now on {t['name']} v{t['version']}")

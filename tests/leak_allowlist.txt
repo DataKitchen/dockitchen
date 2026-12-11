@@ -3,5 +3,5 @@
 # on a stale entry (file gone, or lines past its end).
 publishers/blog_draft.py | the DataKitchen website blog publisher | Step 2.2 (website publishers move to the workspace)
 publishers/answer_draft.py | the DataKitchen website /answers/ publisher | Step 2.2 (website publishers move to the workspace)
-engine/template_cli.py:205-244 | backfill code (_published_kind, propose) naming the dk-/pharma- templates and the pharma audience; 214-242 in Task 2 | leak gate (after Step 2.2)
-engine/template_cli.py:1187 | check-shape backfill: the starter template a template-less seed looks like (dk-/pharma-) | leak gate (after Step 2.2)
+engine/template_cli.py:206-245 | backfill code (_published_kind, propose) naming the dk-/pharma- templates and the pharma audience; 214-242 in Task 2, 205-244 in Task 5 | leak gate (after Step 2.2)
+engine/template_cli.py:1188 | check-shape backfill: the starter template a template-less seed looks like (dk-/pharma-) | leak gate (after Step 2.2)

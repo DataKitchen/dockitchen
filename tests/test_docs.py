@@ -24,7 +24,7 @@ COMMANDS = ROOT / "docs" / "reference" / "commands.md"
 COMMAND = re.compile(r"^### `dockitchen ([a-z-]+(?: [a-z-]+)?)`", re.M)
 # The commands each Step 2.1 task adds; the list grows with the tasks.
 STEP_2_1_COMMANDS = ["workspace list", "workspace add", "workspace use", "workspace remove",
-                     "init", "clone", "connect git", "commit"]
+                     "init", "clone", "connect git", "commit", "migrate"]
 
 
 def test_commands_documented():

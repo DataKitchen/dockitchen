@@ -1,4 +1,4 @@
-"""Step files: one Markdown file (YAML front matter + body) per step, plus writer.yaml state."""
+"""Step files: one Markdown file (YAML front matter + body) per step, plus the state file (state.yaml)."""
 from __future__ import annotations
 
 import re
@@ -8,7 +8,7 @@ from typing import Optional
 
 import yaml
 
-from dockitchen.engine.config import doc_paths
+from dockitchen.engine.config import doc_paths, state_file_for, write_state
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
            "guard", "score", "judge"]
@@ -88,7 +88,7 @@ def save_step(step: Step) -> None:
 
 def _doc_of(path: Path) -> Path:
     """state_file for the document that owns this step file."""
-    return Path(path).parent.parent.parent / "writer.yaml"
+    return state_file_for(Path(path).parent.parent.parent)
 
 
 def new_step_path(doc: str, id: str, slug: str) -> Path:
@@ -114,8 +114,7 @@ def _read_state(state_file: Path) -> dict:
 
 
 def _write_state(state_file: Path, state: dict) -> None:
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    state_file.write_text(yaml.safe_dump(state, sort_keys=False))
+    write_state(state_file, yaml.safe_dump(state, sort_keys=False))
 
 
 def _bump_high_water(state_file: Path, step_id: str) -> None:

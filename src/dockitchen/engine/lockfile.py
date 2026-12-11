@@ -1,0 +1,107 @@
+"""`recipe/lock.yaml`: a record of what a document was made with (Step 2.1).
+
+    lock: 1
+    template: {name, version, snapshot: recipe/template, hash}   # absent without a template snapshot
+    personas: {<ref>: <load_persona(ref).hash>}                  # every step's personas, the template's voice and panel
+    destinations: {<name>: <sha of its yaml>}                    # the snapshot's destinations
+    saved_with: dockitchen <version>
+
+`template.hash` is the sha of the sorted `<path>:<sha>` lines of every file under `recipe/template/`, so it changes when
+the snapshot does. The lock is only a record: nothing reads it to hash a step, so writing it never makes a step stale.
+
+It is not `recipe/locks.yaml` (the facts a revision must keep, hashed into guard steps). This module never reads or
+writes that file.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from dockitchen.engine.config import doc_paths
+from dockitchen.engine.store import sha
+
+LOCK = 1
+NAME = "lock.yaml"
+SNAPSHOT = "recipe/template"
+MISSING = "missing"
+
+
+def path(doc: str) -> Path:
+    return doc_paths(doc).recipe / NAME
+
+
+def _template(doc: str) -> dict | None:
+    d = doc_paths(doc).root / SNAPSHOT
+    src = d / "source.yaml"
+    if not src.is_file():
+        return None
+    source = yaml.safe_load(src.read_text()) or {}
+    lines = sorted(f"{p.relative_to(d).as_posix()}:{sha(p.read_bytes())}" for p in d.rglob("*")
+                   if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
+    tmpl = (yaml.safe_load((d / "template.yaml").read_text()) or {}) if (d / "template.yaml").is_file() else {}
+    return {"name": source.get("template") or tmpl.get("name") or "",
+            "version": int(source.get("version") or tmpl.get("version") or 1),
+            "snapshot": SNAPSHOT, "hash": sha("\n".join(lines))}
+
+
+def _persona_refs(doc: str) -> set[str]:
+    """Every persona the document's steps use, plus the template snapshot's voice, panel and meta-review persona.
+    Steps are read in no particular order: every step counts, whatever its id (old `sNNN`, `seed`-adopted or new)."""
+    from dockitchen.engine import runner
+    from dockitchen.engine.steps import list_steps
+    from dockitchen.workspace import WorkspaceError
+    refs: set[str] = set()
+    for st in list_steps(doc):
+        try:
+            refs.update(r for r in runner._persona_refs(st) if r)
+        except WorkspaceError:          # a writing step with no persona and no workspace defaults.voice
+            continue
+    t = doc_paths(doc).root / SNAPSHOT / "template.yaml"
+    tmpl = (yaml.safe_load(t.read_text()) or {}) if t.is_file() else {}
+    if tmpl.get("voice"):
+        refs.add(str(tmpl["voice"]))
+    review = tmpl.get("review") or {}
+    refs.update(r if "/" in r else f"reviewers/{r}" for r in map(str, review.get("panel") or []))
+    if (review.get("meta") or {}).get("persona"):
+        refs.add(str(review["meta"]["persona"]))
+    return refs
+
+
+def _persona_hash(ref: str) -> str:
+    from dockitchen.engine.personas import load_persona
+    try:
+        return load_persona(ref).hash
+    except FileNotFoundError:
+        return MISSING
+
+
+def _destinations(doc: str) -> dict[str, str]:
+    from dockitchen.engine.templates_lib import destinations_root
+    f = doc_paths(doc).root / SNAPSHOT / "destinations.yaml"
+    rows = (yaml.safe_load(f.read_text()) or []) if f.is_file() else []
+    names = sorted({str(r["name"] if isinstance(r, dict) else r) for r in rows if r})
+    out = {}
+    for name in names:
+        y = destinations_root() / f"{name}.yaml"
+        out[name] = sha(y.read_bytes()) if y.is_file() else MISSING
+    return out
+
+
+def build(doc: str) -> dict:
+    from dockitchen import __version__
+    out: dict = {"lock": LOCK}
+    t = _template(doc)
+    if t is not None:
+        out["template"] = t
+    out["personas"] = {ref: _persona_hash(ref) for ref in sorted(_persona_refs(doc))}
+    out["destinations"] = _destinations(doc)
+    out["saved_with"] = f"dockitchen {__version__}"
+    return out
+
+
+def write(doc: str) -> Path:
+    p = path(doc)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(yaml.safe_dump(build(doc), sort_keys=False, allow_unicode=True))
+    return p
