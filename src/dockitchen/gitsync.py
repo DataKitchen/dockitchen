@@ -72,17 +72,18 @@ def commit(root: Path | str, paths: list, message: str, requested_by: str | None
     gone = [str(p) for p in removed]
     if not rels and not gone:
         raise SyncError("nothing to commit: no paths given")
-    if rels:
-        a = _run(root, "add", "-A", "--", *rels)
-        if a.returncode != 0:
-            raise SyncError(f"git add failed: {_err(a)}")
-    if gone:
+    if gone:      # checked before staging anything of ours, so a refused commit leaves the index as it was
         prefix = _run(root, "rev-parse", "--show-prefix").stdout.strip()
         mine = {prefix + r.rstrip("/") for r in rels + gone}
         staged = _run(root, "diff", "--cached", "--name-only").stdout.split("\n")
         other = sorted(f for f in staged if f and f not in mine and not any(f.startswith(m + "/") for m in mine))
         if other:
             raise SyncError(f"other changes are staged ({', '.join(other[:5])}); commit or unstage them, then retry")
+    if rels:
+        a = _run(root, "add", "-A", "--", *rels)
+        if a.returncode != 0:
+            raise SyncError(f"git add failed: {_err(a)}")
+    if gone:
         c = _run(root, "commit", "-m", message)
     else:
         c = _run(root, "commit", "-m", message, "--", *rels)

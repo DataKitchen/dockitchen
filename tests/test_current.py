@@ -330,15 +330,62 @@ def test_untrack_no_commit_leaves_the_removal_staged(repo, capsys):
 
 
 def test_untrack_refuses_to_commit_other_staged_changes(repo, capsys):
+    """Something else is staged: the run is refused before it changes anything (the commit would take the whole
+    index). The user unstages it and runs migrate again: every step, the other steps too, lands in one commit."""
+    sd = doc_paths(D).root
+    (sd / "state.yaml").rename(sd / "writer.yaml")          # an old-format state file: to_state_yaml has work to do
+    sh(repo, "git", "add", "-A", "--", f"docs/{D}")
+    sh(repo, "git", "commit", "-qm", "old state file")
     (repo / "notes.txt").write_text("mine\n")
     sh(repo, "git", "add", "notes.txt")
     head = sh(repo, "git", "rev-parse", "HEAD").stdout.strip()
+    on_disk = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.parts}
     capsys.readouterr()
     assert dk.main(["migrate"]) == 2
     out = capsys.readouterr().out
     assert "notes.txt" in out and "Traceback" not in out
     assert sh(repo, "git", "rev-parse", "HEAD").stdout.strip() == head    # nothing committed
-    sh(repo, "git", "commit", "-qm", "notes", "--", "notes.txt")          # commit them, then retry
+    assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file() and ".git" not in p.parts} == on_disk
+    assert sh(repo, "git", "diff", "--cached", "--name-only").stdout.split() == ["notes.txt"]
+    sh(repo, "git", "reset", "-q", "--", "notes.txt")                    # unstage it, then retry
+    capsys.readouterr()
     assert dk.main(["migrate"]) == 0
-    assert tracked(repo) == [] and sh(repo, "git", "status", "--short").stdout == ""
-    assert not sh(repo, "git", "ls-tree", "-r", "--name-only", "HEAD", "--", f"docs/{D}").stdout.count("current.")
+    assert "to_state_yaml" in capsys.readouterr().out
+    assert tracked(repo) == []
+    assert sh(repo, "git", "rev-list", "--count", f"{head}..HEAD").stdout.strip() == "1"
+    assert sh(repo, "git", "status", "--short").stdout == "?? notes.txt\n"
+    files_ = sh(repo, "git", "show", "--name-status", "--format=", "HEAD").stdout
+    assert f"docs/{D}/state.yaml" in files_ and f"docs/{D}/writer.yaml" in files_
+
+
+def test_gitsync_refusal_leaves_the_index_as_it_was(repo):
+    """gitsync.commit with removals checks the index before it stages its own paths, so a refusal stages nothing."""
+    from dockitchen import gitsync
+    (repo / "notes.txt").write_text("mine\n")
+    sh(repo, "git", "add", "notes.txt")
+    (doc_paths(D).root / "state.yaml").write_text("default_model: x\n")
+    sh(repo, "git", "rm", "-q", "--cached", f"docs/{D}/graph.md")
+    with pytest.raises(gitsync.SyncError, match="notes.txt"):
+        gitsync.commit(repo, [f"docs/{D}/state.yaml"], "m", removed=[f"docs/{D}/graph.md"])
+    assert sorted(sh(repo, "git", "diff", "--cached", "--name-only").stdout.split()) == \
+        sorted(["notes.txt", f"docs/{D}/graph.md"])
+
+
+def test_publish_request_off_main_pins_main(two, monkeypatch):
+    """Review Focus 5: chris has a side version checked out and asks for a publish without --step. The request pins
+    main's step, so the published body and the description both come from main."""
+    from dockitchen import publish_queue as pq
+    run, s1, s2 = two
+    assert run("checkout", D, s1)[0] == 0
+    monkeypatch.setenv("DOCKITCHEN_USER", "chris")
+    monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
+    req = pq.request(D, "blog", {}, by="chris")
+    data = yaml.safe_load(req.read_text())
+    assert data["step"] == s2 and data["doc_sha"] == pq._doc_hash(D, s2)
+    out = dry_run(req)
+    assert out["step"] == s2 and out["settings"]["description"].startswith("Version two of the text")
+    run("add", D, "revise", "--persona", "writers/house", "--body", "Write 3.", user="gil")
+    s3 = list_steps(D)[-1].id                                  # main's newest step has not run: pin its shown step
+    monkeypatch.setenv("DOCKITCHEN_USER", "chris")
+    assert heads.main(D) == s3
+    assert yaml.safe_load(pq.request(D, "blog", {}).read_text())["step"] == s2

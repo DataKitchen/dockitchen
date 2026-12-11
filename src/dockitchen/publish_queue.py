@@ -88,14 +88,20 @@ def _head(doc: str, head: str) -> dict:
     return h
 
 
+def _main_step(doc: str) -> str:
+    """A request's default pin: `main`'s shown step (the nearest with a run), never a person's own checkout, so the
+    body and the description (from `heads.main_text`) come from the same document on every machine."""
+    from dockitchen.engine import heads
+    return heads.shown_step(doc, heads.main(doc))
+
+
 def _infer_head(doc: str, step: str | None) -> tuple[str | None, str | None]:
     """A request without `head` whose pinned step (default: current) belongs to a version publishes that version
     (final fix wave, 2026-12-09): returns (that head or None, the pinned step). The version is decided the way a
     publish step decides it (branches.version_of): the nearest step at or above the pinned one that a branch made or
     that is on a head's trail. So a request from a step after a version's publish step is still that version's."""
     from dockitchen.engine import branches
-    from dockitchen.engine.steps import get_current
-    pinned = step or get_current(doc)
+    pinned = step or _main_step(doc)
     name = branches.version_of(doc, pinned)
     if name and name in branches.heads(doc):
         return name, pinned
@@ -147,7 +153,7 @@ def _doc_hash(doc: str, step: str) -> str:
 
 def request(doc: str, target: str | None, settings: dict, by: str = "", step: str | None = None,
             head: str | None = None) -> Path:
-    """Write a pending request, pinned to `step` (default: the document's current step) and its document's hash.
+    """Write a pending request, pinned to `step` (default: `main`'s shown step, never a person's checkout) and its document's hash.
     With `head` (a named version), it is pinned to that version's step, the target defaults to the version's
     destination, and the request records `head`. Without `head`, a pinned step on a version's trail names that
     version as the head."""
@@ -178,8 +184,7 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     d = docs_root() / doc
     if not (d / "recipe" / "seed.md").exists():
         raise SystemExit(f"no Writer document {doc!r}")
-    from dockitchen.engine.steps import get_current
-    step = step or get_current(doc)
+    step = step or _main_step(doc)
     pin = {"step": step, "doc_sha": _doc_hash(doc, step)} if step and step != "seed" else {}
     out = d / "publish_requests"
     out.mkdir(exist_ok=True)
@@ -285,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("request"); r.add_argument("doc"); r.add_argument("target", nargs="?")
     r.add_argument("--set", action="append", default=[], help="key=value (slug, description, tags=a,b, date, ...)")
     r.add_argument("--by", default="")
-    r.add_argument("--step", help="the step to publish (default: the current step); the request is pinned to it")
+    r.add_argument("--step", help="the step to publish (default: main's step); the request is pinned to it")
     r.add_argument("--head", help="publish this named version: pinned to its step, its destination when no target")
     p = sub.add_parser("process"); p.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)

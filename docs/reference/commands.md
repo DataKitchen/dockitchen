@@ -78,8 +78,9 @@ upstream; otherwise it prints `not pushed: <n> other commits are waiting; push t
 
 It prints `<doc>: <steps>` for each document it changes, then `<n> documents changed`, and makes one commit with your
 git identity: `Migrate to DocKitchen 0.0.6 document format` (`--message` replaces it, for example to add a trailer;
-`--no-commit` leaves the commit to you, with step 4's removals staged). When step 4 removed files, the commit takes the
-whole index, so other staged changes refuse it (exit 2; commit or unstage them, then run `migrate` again). It never pushes, whatever `git.sync` says; with `git.sync: auto` it pulls
+`--no-commit` leaves the commit to you, with step 4's removals staged). When step 4 removes files, the commit takes the
+whole index, so changes already staged refuse the run before it changes anything (exit 2; commit or unstage them,
+then run `migrate` again). It never pushes, whatever `git.sync` says; with `git.sync: auto` it pulls
 first, as every change does.
 
 - `--dry-run` prints what would change (`<n> documents would change`) and writes nothing.

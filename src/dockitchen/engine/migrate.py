@@ -167,6 +167,25 @@ def _commit_paths(root: Path) -> list[str]:
     return out
 
 
+def _refuse_other_staged(root: Path, names: list[str]) -> None:
+    """Before anything is written: when a document's working copy would leave git, the commit takes the whole index
+    (gitsync.commit), so changes already staged refuse the run here, while nothing has changed yet and a rerun after
+    unstaging does everything again."""
+    global _dry
+    from dockitchen.engine.cli import BadInput
+    staged = [f for f in _git(root, "diff", "--cached", "--name-only").stdout.split("\n") if f]
+    if not staged:
+        return
+    _dry = True
+    try:
+        untrack = any(untrack_generated(d) for d in names)
+    finally:
+        _dry = False
+    if untrack:
+        raise BadInput(f"other changes are staged ({', '.join(staged[:5])}); commit or unstage them, "
+                       f"then run migrate again (nothing was changed)")
+
+
 def cmd_migrate(args) -> int:
     global _dry, _touched, _removed
     from dockitchen import gitsync
@@ -183,6 +202,8 @@ def cmd_migrate(args) -> int:
             gitsync.before_change(root)
         except gitsync.SyncError as e:
             raise BadInput(str(e))
+    if not args.dry_run and not args.no_commit and in_git:
+        _refuse_other_staged(root, names)
     _dry, _touched, _removed = args.dry_run, [], []
     changed, refused = [], []
     try:

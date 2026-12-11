@@ -451,7 +451,7 @@ destination needs this session's Google Drive connector); a document without a t
 choice arrives as a comment; follow "Publish" in the workspace's rules, including any checks they require before a
 publish (run the GEO step first if the post lacks Key points or an FAQ). Website publishes go through git:
 `dockitchen publish-queue request <doc> <target> --set ...` (settings resolve destination file, then the template's
-`set`, then `--set`; the request is pinned to the current step and its document hash, and the server refuses it if the
+`set`, then `--set`; the request is pinned to `main`'s step (or `--step`) and its document hash, and the server refuses it if the
 document changed), commit and push the request; the workspace's publish server publishes it. Republishing overwrites
 what is there (same slug; `<docs>/<doc>/published.json` remembers each target). The user can also say it in chat:
 "publish <doc> as a blog post".
