@@ -88,6 +88,9 @@ then `dockitchen canvases rebuild --template <name>`).
 | "re-pick the review points with the new meta-review" | `dockitchen template repick <doc> <review step>` (1 call, `--yes`), then the replay it prints |
 | "does it have Key points and an FAQ?" | `dockitchen check-shape <doc>`; on a failure run the GEO step (the workspace's rules say how) |
 | "backfill the templates" | `dockitchen template backfill --plan`, then `--apply`; commit the list and the snapshots |
+| "make a post for each row of this spreadsheet" / "one doc per file in this folder" | `dockitchen batch <t> <file.csv or folder/> [--draft]` without `--yes` first: show the names and the `<n> documents; <m> model calls` line and wait for their OK; then the same with `--yes`. Never add `--yes` unasked. Report each failed row |
+| "make this post a template" / "a template from these three posts" | `dockitchen save-template <doc> <new-t> --input key="<text from the seed>" ...` (or `--from <d1> <d2> ... <new-t>`, one model call) without `--yes` first: show the YAML (or the call) and wait for their OK; then `--yes` (a commit). Never add `--yes` unasked |
+| "use this post as an example for the blog template" / "which posts should be examples?" | `dockitchen example add <t> <doc>` (or `remove`; a template version and a commit); `dockitchen example suggest <t>` lists candidates (no model calls) and changes nothing: ask before adding any |
 
 A `templateedits` record (from a page, or written by you for chat): `{action: save|save_as, template, base_version,
 name, label, copy, use_for_doc, doc, parts: {label, description, inputs, brief, includes: {<file>: text}, rules,

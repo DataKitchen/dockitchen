@@ -113,6 +113,13 @@ def build_judge_prompt(rubric_text: str, judge_text: str, a: Document, b: Docume
     return Prompt(system=judge_text, user=_fill(template, values), template_hash=sha(template))
 
 
+def build_save_template_prompt(documents: dict[str, str]) -> Prompt:
+    """`save-template --from`: the documents ({name: text}) the model reads to write a template's shape and rules."""
+    template = (TEMPLATE_DIR / "save-template.md").read_text()
+    body = "".join(f'<document name="{n}">\n{t.strip()}\n</document>\n\n' for n, t in documents.items())
+    return Prompt(system="", user=_fill(template, {"DOCUMENTS": body}), template_hash=sha(template))
+
+
 def parse_output(step: Step, raw: str) -> tuple[str, str]:
     start = raw.find("<text>")
     if start < 0:

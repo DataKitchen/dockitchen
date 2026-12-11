@@ -24,7 +24,8 @@ COMMANDS = ROOT / "docs" / "reference" / "commands.md"
 COMMAND = re.compile(r"^### `dockitchen ([a-z-]+(?: [a-z-]+)?)`", re.M)
 # The commands each Step 2.1 task adds; the list grows with the tasks.
 STEP_2_1_COMMANDS = ["workspace list", "workspace add", "workspace use", "workspace remove",
-                     "init", "clone", "connect git", "commit", "migrate"]
+                     "init", "clone", "connect git", "commit", "migrate",
+                     "batch", "save-template", "example add", "example remove", "example suggest"]
 
 
 def test_commands_documented():
@@ -63,20 +64,23 @@ def _console_blocks(text: str) -> list[list[tuple[str, list[str]]]]:
 
 
 def test_howto_examples_run(tmp_path):
-    """Every ```console block in docs/how-to/ runs, in order, in a tmp HOME: each command exits 0 and prints each line
-    shown under it (`...` matches any text). The example host's URLs go to bare repos in tmp (git's insteadOf)."""
+    """Every ```console block in docs/how-to/ runs, in order, in a tmp HOME of its page's own: each command exits 0
+    and prints each line shown under it (`...` matches any text). The example host's URLs go to bare repos in tmp (git's insteadOf)."""
     import os
     import subprocess
     import sys
-    home = Path(os.environ["HOME"])          # the conftest's tmp HOME
     remotes = tmp_path / "remotes"
-    (home / ".gitconfig").write_text(f"[user]\n\tname = Test Person\n\temail = test@example.com\n"
-                                     f'[url "file://{remotes}/"]\n\tinsteadOf = {EXAMPLE_HOST}\n')
-    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
-    env.pop("DOCKITCHEN_REQUESTED_BY", None)
     pages = sorted(HOWTO.glob("*.md"))
     assert pages, f"no how-to pages in {HOWTO}"
     for page in pages:
+        # each page starts in its own tmp HOME: its workspace names (and which one is current) are its own
+        home = tmp_path / f"{page.stem}-home"
+        home.mkdir()
+        (home / ".gitconfig").write_text(f"[user]\n\tname = Test Person\n\temail = test@example.com\n"
+                                         f'[url "file://{remotes}/"]\n\tinsteadOf = {EXAMPLE_HOST}\n')
+        env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+               "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+        env.pop("DOCKITCHEN_REQUESTED_BY", None)
         text = page.read_text()
         for url in sorted(set(re.findall(re.escape(EXAMPLE_HOST) + r"[\w./-]+\.git", text))):
             bare = remotes / url[len(EXAMPLE_HOST):]

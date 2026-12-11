@@ -333,7 +333,7 @@ def cmd_backfill(args) -> int:
 # -- apply-edit (a page's `templateedits` record) -------------------------------------------------------------------
 
 PAGE_PARTS = {"label", "description", "inputs", "brief", "includes", "rules", "meta", "panel", "destinations",
-              "required", "voice", "step_params", "step_settings"}
+              "required", "voice", "step_params", "step_settings", "examples"}
 # What a page may change of a loop or a branch template step (`step_settings`); code, ids and actions stay in git.
 STEP_SETTINGS = {"loop": {"until", "max_rounds", "panel"}, "branch": {"versions", "then", "pick"}}
 # Destination settings a page may set (an allow-list: site, slug, geo, audience and paths stay in the destination file,
@@ -455,6 +455,18 @@ def _check_record(rec: dict) -> list[str]:
                         errs.append(f"step {sid}: {k} is filled in by Writer, not set from a page")
     if "step_settings" in parts:
         errs += _check_step_settings(parts["step_settings"])
+    if "examples" in parts:
+        ex = parts["examples"]
+        if not (isinstance(ex, list) and all(isinstance(x, str) for x in ex)):
+            errs.append("examples must be a list of document names")
+        else:
+            try:        # only the names it adds must be documents: a deleted example can still be removed
+                had = set(tl.resolve(rec.get("template")).get("examples") or [])
+            except tl.TemplateError:
+                had = set()
+            errs += [f"example {x!r} is not a document" for x in ex if x not in had and (
+                     not re.fullmatch(r"[a-z0-9][a-z0-9-]*", x) or x in tl.RESERVED
+                     or not doc_paths(x).state_file.is_file())]
     if "voice" in parts and parts["voice"] not in tl.voice_choices():
         errs.append(f"voice must be one of {', '.join(tl.voice_choices())}")
     if "includes" in parts and not (isinstance(parts["includes"], dict) and
@@ -718,6 +730,9 @@ def plan_edit(rec: dict) -> dict:
         if new != owner_resolved.get("destinations"):
             raw["destinations"] = [d if d.get("set") else d["name"] for d in new]
             summary.append("destinations")
+    if "examples" in parts and parts["examples"] != (owner_resolved.get("examples") or []):
+        raw["examples"] = list(parts["examples"])     # a child's list replaces its parent's (tl.merge)
+        summary.append("examples")
     if "required" in parts and parts["required"] != (owner_resolved.get("shape") or {}).get("required"):
         shape = dict(owner_resolved.get("shape") or {}) if not raw.get("shape") else dict(raw["shape"])
         shape["required"] = list(parts["required"])

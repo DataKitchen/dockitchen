@@ -36,6 +36,7 @@ ASSET_SHA256 = {
     "engine/templates/revise.md": "b2824071795d09b898a4f907508844015d6db973992ebc0ae327911f87ca5d9e",
     "engine/templates/rewrite.md": "664e090f1db032ea626629147e96e1e0c2527cf8fd56b20a9272bd6ba2b15444",
     "engine/templates/score.md": "86de4ccd2eec618228450e0f728ea6aff9896eed36f9893e041065d85cd25dab",
+    "engine/templates/save-template.md": "f2b9aedb36fb5e4fa0cb785d70ba00083b599c4798426d4039788f13c8777193",
 }
 
 BARE = re.compile(

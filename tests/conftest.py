@@ -63,3 +63,59 @@ def _templates_optional(monkeypatch):
 def _no_template_steps(monkeypatch):
     """The template's steps after a draft (images in the Playwright venv, design review, GEO) are tested on their own."""
     monkeypatch.setenv("WRITER_TEMPLATE_STEPS", "0")
+
+
+@pytest.fixture
+def template_ws(monkeypatch, tmp_path):
+    """A git workspace in tmp for the template commands (Step 2.1, Task 11): docs/ with personas, a destination, the
+    `post` template (title and audience inputs, one revise step, panel [editor]) and the `notes` template (a `sources`
+    input), the fake backend, DOCKITCHEN_USER chris. Returns {"root", "docs", "responses"}: write a JSON list to
+    `responses` for the model calls."""
+    import json
+    import os
+    import subprocess
+    from pathlib import Path
+    from dockitchen.workspace import FILE
+    home = Path(os.environ["HOME"])
+    (home / ".gitconfig").write_text("[user]\n\tname = Test Person\n\temail = test@example.com\n"
+                                     "[init]\n\tdefaultBranch = main\n")
+    monkeypatch.delenv("DOCKITCHEN_REQUESTED_BY", raising=False)
+    monkeypatch.delenv("GIT_DIR", raising=False)
+    root = tmp_path / "ws"
+    docs = root / "docs"
+    (docs / "personas" / "writers" / "house").mkdir(parents=True)
+    (docs / "personas" / "writers" / "house" / "SKILL.md").write_text("house voice\n")
+    (docs / "personas" / "reviewers").mkdir(parents=True)
+    (docs / "personas" / "reviewers" / "editor.md").write_text("an editor\n")
+    (docs / "destinations").mkdir()
+    (docs / "destinations" / "site.yaml").write_text(yaml.safe_dump(
+        {"name": "site", "label": "Site", "runs": "site_draft", "how": "a file", "requires": ["section:faq"]}))
+    t = docs / "templates"
+    (t / "post").mkdir(parents=True)
+    (t / "schema.json").write_text(json.dumps({"type": "object", "$defs": {"destination": {"type": "object"}}}))
+    (t / "post" / "template.yaml").write_text(yaml.safe_dump({
+        "name": "post", "label": "Post", "description": "a post", "version": 1, "voice": "writers/house",
+        "inputs": [{"key": "title", "label": "Title", "required": True}, {"key": "audience", "label": "Reader"}],
+        "brief": "brief.md", "shape": {"required": ["section:faq"]},
+        "steps": [{"id": "tidy", "label": "Tidy", "action": "revise", "body": "tidy.md", "calls": 1}],
+        "review": {"panel": ["editor"]}, "destinations": ["site"]}, sort_keys=False))
+    (t / "post" / "brief.md").write_text("# {title}\n\nA post for {audience}.\n")
+    (t / "post" / "tidy.md").write_text("Tidy the post.\n")
+    (t / "notes").mkdir()
+    (t / "notes" / "template.yaml").write_text(yaml.safe_dump({
+        "name": "notes", "label": "Notes", "version": 1, "voice": "writers/house",
+        "inputs": [{"key": "sources", "label": "Sources", "type": "text", "required": True}],
+        "brief": "brief.md"}, sort_keys=False))
+    (t / "notes" / "brief.md").write_text("Notes from the sources.\n")
+    (root / FILE).write_text("")
+    (root / ".gitignore").write_text(".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n")
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    responses = tmp_path / "responses.json"
+    responses.write_text("[]")
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(root))
+    monkeypatch.setenv("WRITER_DOCS", str(docs))
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
+    monkeypatch.setenv("DOCKITCHEN_USER", "chris")
+    return {"root": root, "docs": docs, "responses": responses}

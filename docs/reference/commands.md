@@ -92,6 +92,71 @@ first, as every change does.
 Documents not migrated yet still work: every command reads `writer.yaml` when there is no `state.yaml`, and the first
 change it writes moves the state to `state.yaml`.
 
+## Many documents and templates
+
+See [make many documents](../how-to/make-many-documents.md) for a worked example.
+
+### `dockitchen batch`
+
+`dockitchen batch <template> <inputs.csv|dir/> [--draft] [--yes]` makes one document per CSV row, or one per file in
+a folder.
+
+- In a CSV, the columns are the template's input keys, plus an optional `doc` column with the document's name.
+  Without `doc`, the name is a slug of the row's first required input (`Why tests fail` becomes `why-tests-fail`).
+- In a folder, each file (hidden files skipped) becomes the `sources` input of one document, named after the file. The
+  template must have a `sources` input.
+
+It prints the names, then `<n> documents; <m> model calls`: with `--draft`, `m` is `n` times the template's
+first-draft cost (`dockitchen template show`); without it, `0`. Without `--yes` it stops there and prints
+`nothing created; add --yes`.
+
+With `--yes` it runs `new` for each row and, with `--draft`, that document's first draft (`add <doc> draft` and
+`run`), one row at a time, and prints `<doc>: done` or `<doc>: failed (exit <code>)`. Names that repeat, already
+exist or are not valid refuse the whole batch before anything is created (exit 2). A row that fails later (a missing
+required input, a stopped draft) is reported and the other rows go on; the last line is `<n> done, <m> failed`, and
+the command exits 1 when any row failed.
+
+### `dockitchen save-template`
+
+`dockitchen save-template <doc> <template> [--input KEY=TEXT]... [--extends T] [--yes]` makes a new template from one
+document:
+
+- `brief.md` is the document's seed, without the template markers. Each `--input KEY=TEXT` replaces `TEXT` in it with
+  `{KEY}` and adds `KEY` as a required input. Text the seed does not contain is an error (exit 2).
+- `shape.md` lists the `##` headings of the document's `main` version, in order. The template's own
+  `shape.required` is empty; the sections its destinations require are added, or the template would not load.
+- The steps come from the document's template snapshot (their instruction files are copied into the new folder), the
+  review panel and the voice are the ones the document uses, and the destinations are the document's.
+- `examples: [<doc>]`, `version: 1`. `--extends T` makes it a child of `T`.
+
+Without `--yes` it prints the `template.yaml` it would write and writes nothing. With `--yes` it writes
+`<templates>/<template>/` and commits it (`Template: <template> v1 (new, saved from <doc>)`) as every template change
+is committed (see Git sync below). A template name that exists is refused.
+
+`dockitchen save-template --from <d1> <d2> [<d3>...] <template> [--extends T] [--yes]` makes one from several
+documents. One model call reads their `main` versions and writes the shape and the rules. The model is the
+workspace's `defaults.models.template`, else the engine's judge model. The brief takes a `title` and a `brief` input;
+the steps, panel, voice and destinations come from the first document; the examples are all of them. Without `--yes`
+it prints the call it would make and makes none.
+
+### `dockitchen example add`
+
+`dockitchen example add <template> <doc>` adds a document to the template's `examples` (the published documents its
+writer is shown). The document must be made from that template. It is a template edit: the version goes up by one
+and the change is committed as `Template: <template> v<n> (examples), ...`, the way `template apply-edit` commits.
+Documents made before the change keep their snapshot; new ones see the example.
+
+### `dockitchen example remove`
+
+`dockitchen example remove <template> <doc>` takes a document out of the template's `examples`, as a template edit
+(version up by one, one commit).
+
+### `dockitchen example suggest`
+
+`dockitchen example suggest <template> [--json]` lists the documents made from the template since its newest example
+whose latest `score` step scored at least the examples' best, best first (any scored document when no example has a
+score). It writes nothing and makes no model calls.
+
 ## Git sync
 
 The workspace file's `git: {sync: manual|auto}` (default `manual`) decides what DocKitchen does with git when a page
