@@ -23,13 +23,14 @@ def _parser() -> argparse.ArgumentParser:
     from dockitchen.engine import cli as engine_cli
     ap = argparse.ArgumentParser(prog="dockitchen", description=TAGLINE)
     ap.add_argument("--version", action="version", version=f"dockitchen {__version__}")
+    ap.add_argument("--workspace", metavar="NAME|PATH", help="the workspace to use: a name from `dockitchen workspace list` or a path")
     sub = ap.add_subparsers(dest="cmd", metavar="<command>")
     engine_sub = next(a for a in engine_cli._parser()._actions if isinstance(a, argparse._SubParsersAction))
     for choice in engine_sub._choices_actions:
         sub.add_parser(choice.dest, help=choice.help)
     for name, (_, help) in FORWARDING.items():
         sub.add_parser(name, help=help)
-    sub.add_parser("workspace", help="show the workspace and its paths ([--json])")
+    sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
     return ap
 
 
@@ -50,13 +51,42 @@ def _check_requires(argv: list[str]) -> None:
     workspace.check_requires(s, __version__)
 
 
+def _take_workspace_flag(argv: list[str]) -> tuple[str | None, list[str]]:
+    """Pull the global `--workspace <name|path>` (or `--workspace=<x>`) out of argv, wherever it stands."""
+    out, value, i = [], None, 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--workspace":
+            if i + 1 >= len(argv):
+                raise SystemExit("dockitchen: --workspace needs a workspace name or path")
+            value, i = argv[i + 1], i + 2
+            continue
+        if a.startswith("--workspace="):
+            value, i = a.split("=", 1)[1], i + 1
+            continue
+        out.append(a)
+        i += 1
+    return value, out
+
+
 def main(argv: list[str] | None = None) -> int:
-    from dockitchen.workspace import WorkspaceError
+    import os
+    from dockitchen import workspace
+    argv = sys.argv[1:] if argv is None else list(argv)
+    saved = os.environ.get(workspace.ENV)
     try:
+        flag, argv = _take_workspace_flag(argv)
+        if flag is not None:        # the flag wins over $DOCKITCHEN_WORKSPACE; child processes inherit it
+            os.environ[workspace.ENV] = str(workspace.resolve(flag))
         return _main(argv)
-    except WorkspaceError as e:     # outside any workspace, or it needs a newer dockitchen: one line, no traceback
+    except workspace.WorkspaceError as e:   # no workspace, an unknown one, or one needing a newer dockitchen
         print(e, file=sys.stderr)
         return 2
+    finally:
+        if saved is None:
+            os.environ.pop(workspace.ENV, None)
+        else:
+            os.environ[workspace.ENV] = saved
 
 
 def _main(argv: list[str] | None) -> int:

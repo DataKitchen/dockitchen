@@ -24,7 +24,9 @@ relative to the folder that holds it:
 
 docs/reference/workspace-file.md documents every key.
 
-The workspace is $DOCKITCHEN_WORKSPACE, else the nearest folder at or above the current directory holding the file.
+The workspace is, in order: `--workspace` (it sets $DOCKITCHEN_WORKSPACE), $DOCKITCHEN_WORKSPACE (a name or a path),
+the nearest folder at or above the current directory holding the file, the `current` workspace in the user's config
+(userconfig.py).
 """
 from __future__ import annotations
 
@@ -42,17 +44,40 @@ class WorkspaceError(Exception):
     """No workspace, or its file can't be read; the message says what to do."""
 
 
+def resolve(value: str, source: str = "") -> Path:
+    """The workspace folder a `--workspace` / $DOCKITCHEN_WORKSPACE value names. A value with `/` or `~`, or a folder
+    here that holds the workspace file, is a path; anything else is a name in the user's config."""
+    if "/" in value or "~" in value or (Path(value) / FILE).is_file():
+        root = Path(value).expanduser()
+        if not (root / FILE).is_file():
+            raise WorkspaceError(f"{source}{value} has no {FILE}")
+        return root.resolve()
+    from dockitchen import userconfig
+    workspaces = userconfig.load()["workspaces"]
+    if value not in workspaces:
+        raise WorkspaceError(f"unknown workspace '{value}'; known: {', '.join(sorted(workspaces)) or 'none'} "
+                             "(dockitchen workspace list)")
+    root = Path(str(workspaces[value].get("path") or "")).expanduser()
+    if not (root / FILE).is_file():
+        raise WorkspaceError(f"workspace '{value}' points to {root}, which has no {FILE} "
+                             "(dockitchen workspace list)")
+    return root.resolve()
+
+
 def workspace_root(start: Path | None = None) -> Path:
+    """$DOCKITCHEN_WORKSPACE (the `--workspace` flag sets it; a name or a path), else the nearest folder at or above
+    `start` (default: the current folder) holding the file, else the config's `current` workspace."""
     env = os.environ.get(ENV)
     if env:
-        root = Path(env).expanduser()
-        if not (root / FILE).is_file():
-            raise WorkspaceError(f"{ENV}={env} has no {FILE}")
-        return root.resolve()
+        return resolve(env, f"{ENV}=")
     start = Path(start) if start is not None else Path.cwd()
     for d in (start, *start.parents):
         if (d / FILE).is_file():
             return d.resolve()
+    from dockitchen import userconfig
+    cfg = userconfig.load()
+    if cfg.get("current"):
+        return resolve(cfg["current"])
     raise WorkspaceError(f"no {FILE} in {start} or any folder above it; cd into a workspace or set {ENV}")
 
 
@@ -264,7 +289,11 @@ def main(argv: list[str] | None = None) -> int:
     """`dockitchen workspace [--json]`: the workspace this command finds, and every path it resolves."""
     import argparse
     import json
-    ap = argparse.ArgumentParser(prog="dockitchen workspace", description="Show the workspace and its paths")
+    if argv and argv[0] in ("list", "add", "use", "remove"):
+        from dockitchen import setup_cli
+        return setup_cli.main(argv)
+    ap = argparse.ArgumentParser(prog="dockitchen workspace", description="Show the workspace and its paths "
+                                 "(or: list | add <name> [<path>] | use <name> | remove <name>)")
     ap.add_argument("--json", action="store_true", help="print the settings as JSON")
     a = ap.parse_args(argv)
     from dockitchen import __version__

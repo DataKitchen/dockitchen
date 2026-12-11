@@ -1,0 +1,100 @@
+"""The user's own list of workspaces: `$XDG_CONFIG_HOME/dockitchen/config.yaml`, else `~/.config/dockitchen/config.yaml`.
+
+    current: docs-team
+    workspaces:
+      docs-team: {path: /Users/me/docs-repo, remote: <origin url>, branch: main}
+
+It names workspaces and records which one `dockitchen` uses when the current folder is in none. It holds no
+secrets and never changes a workspace's files. docs/reference/user-config.md describes it.
+"""
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from dockitchen.workspace import FILE, WorkspaceError
+
+NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+
+
+def path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(base).expanduser() if base else Path.home() / ".config") / "dockitchen" / "config.yaml"
+
+
+def load() -> dict:
+    """{"current": name or None, "workspaces": {name: {"path", "remote", "branch"}}}; empty when there is no file."""
+    import yaml
+    f = path()
+    try:
+        data = yaml.safe_load(f.read_text()) if f.is_file() else None
+    except (OSError, yaml.YAMLError) as e:
+        raise WorkspaceError(f"{f}: {e}") from None
+    if data is None:
+        data = {}
+    if not isinstance(data, dict) or not isinstance(data.get("workspaces") or {}, dict):
+        raise WorkspaceError(f"{f}: expected `current:` and a `workspaces:` mapping")
+    workspaces = {str(k): dict(v) if isinstance(v, dict) else {"path": v}
+                  for k, v in (data.get("workspaces") or {}).items()}
+    return {"current": data.get("current"), "workspaces": workspaces}
+
+
+def save(cfg: dict) -> None:
+    """Write the file atomically (a temp file in the same folder, then a rename)."""
+    import yaml
+    f = path()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".config-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as out:
+            yaml.safe_dump({"current": cfg.get("current"), "workspaces": cfg.get("workspaces") or {}}, out,
+                           sort_keys=False)
+        os.replace(tmp, f)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def add(name: str, path_: str | Path, remote: str | None = None, branch: str | None = None) -> dict:
+    """Record a workspace under a name. The folder must hold the workspace file. The first one added becomes current."""
+    if not NAME.match(name):
+        raise WorkspaceError(f"workspace name '{name}' must be letters, digits, '-', '_' or '.' (no '/' or '~')")
+    root = Path(path_).expanduser().resolve()
+    if not (root / FILE).is_file():
+        raise WorkspaceError(f"{root} has no {FILE}; run `dockitchen init` there first")
+    cfg = load()
+    entry = {"path": str(root)}
+    if remote:
+        entry["remote"] = remote
+    if branch:
+        entry["branch"] = branch
+    cfg["workspaces"][name] = entry
+    if not cfg.get("current"):
+        cfg["current"] = name
+    save(cfg)
+    return entry
+
+
+def _known(cfg: dict, name: str) -> None:
+    if name not in cfg["workspaces"]:
+        names = ", ".join(sorted(cfg["workspaces"])) or "none"
+        raise WorkspaceError(f"unknown workspace '{name}'; known: {names} (dockitchen workspace list)")
+
+
+def remove(name: str) -> None:
+    """Forget a name. The workspace's folder is not touched."""
+    cfg = load()
+    _known(cfg, name)
+    del cfg["workspaces"][name]
+    if cfg.get("current") == name:
+        cfg["current"] = None
+    save(cfg)
+
+
+def use(name: str) -> None:
+    cfg = load()
+    _known(cfg, name)
+    cfg["current"] = name
+    save(cfg)

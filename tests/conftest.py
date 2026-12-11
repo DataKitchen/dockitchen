@@ -9,6 +9,14 @@ def _no_outside_workspace(monkeypatch):
     monkeypatch.delenv("WRITER_DOCS", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_user_config(monkeypatch, tmp_path_factory):
+    """A test never reads or writes the real ~/.config/dockitchen/config.yaml."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+
+
 @pytest.fixture
 def tmp_workspace(monkeypatch, tmp_path):
     """make(**keys) writes dockitchen.workspace.yaml with these keys in a fresh folder, points

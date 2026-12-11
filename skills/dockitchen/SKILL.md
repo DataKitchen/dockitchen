@@ -21,8 +21,9 @@ Run `dockitchen workspace --json` once at the start of a session. This skill is 
   `claude plugin marketplace update dockitchen` then `claude plugin update dockitchen@dockitchen` (and a restart) for
   this skill. The workspace may pin its own copy as well (its rules say where). Ask whether to go on before doing
   anything else.
-- If it says there is no `dockitchen.workspace.yaml`, tell the user to `cd` into a workspace or set
-  `DOCKITCHEN_WORKSPACE`, and stop.
+- If it says there is no `dockitchen.workspace.yaml`, tell the user to `cd` into a workspace, pass
+  `--workspace <name|path>`, set `DOCKITCHEN_WORKSPACE`, or name one with `dockitchen workspace add <name> <path>`
+  and `dockitchen workspace use <name>`, and stop. `dockitchen workspace list` shows the named workspaces.
 - Its `docs` is the documents folder (`<docs>` below): each document in `<docs>/<doc>/`, plus `templates/`,
   `personas/` and `destinations/`. Its `state` (`<state>` below) holds the canvas and Library links and the Library
   page. `site_repo` is the website repo the website publishers write into.
