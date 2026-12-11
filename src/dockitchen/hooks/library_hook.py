@@ -1,10 +1,11 @@
 """Claude Code PostToolUse hook (Chris, 2026-12-02): keep the DocKitchen Library artifact current.
 
-After every Bash call in this repo it rebuilds writer/library/ if a Writer document was created, edited or deleted
-(cheap check), and, when the built page differs from the last published one, tells the Claude session to republish
-it. It tells each session once per change, so it does not nag on every command.
+After every Bash call in the workspace it rebuilds the Library (<state>/library/) if a document was created, edited or
+deleted (cheap check), and, when the built page differs from the last published one, tells the Claude session to
+republish it. It tells each session once per change, so it does not nag on every command.
 
-Configured in .claude/settings.json. Run with the Writer venv (library.py imports Writer modules).
+Run as `dockitchen hook library` from the project's .claude/settings.json. `dockitchen.cli` runs it only in a
+workspace whose `requires` this version meets, and always exits 0.
 """
 import json
 import sys
@@ -20,7 +21,7 @@ def main() -> int:
         if library.stale():
             library.build()
     except Exception as e:  # never block the session
-        print(f"writer library hook: {e}", file=sys.stderr)
+        print(f"dockitchen library hook: {e}", file=sys.stderr)
         return 0
     if not library._pending().exists():
         return 0
@@ -36,12 +37,15 @@ def main() -> int:
     seen[session] = sig
     seen_f.write_text(json.dumps(dict(list(seen.items())[-50:])))
     from dockitchen.workspace import settings
-    url = json.loads((settings().state / "library.json").read_text())["url"]
-    msg = ("The DocKitchen Library changed (a Writer document was created, edited or deleted) and the published page is "
-           f"out of date. Republish it now: Artifact publish with url={url}, file_path=writer/library/index.html and "
-           "files = the map in writer/library/files.json, its paths relative to the repo root (prefix the repo root for "
-           "an absolute path; omit capabilities so they carry forward). Then run "
-           "`writer/.venv/bin/python writer/library.py --published`. See writer/docs/library.md.")
+    s = settings()
+    url = json.loads((s.state / "library.json").read_text())["url"]
+    out = library._out()
+    rel = out.relative_to(s.root) if out.is_relative_to(s.root) else out
+    msg = ("The DocKitchen Library changed (a document was created, edited or deleted) and the published page is "
+           f"out of date. Republish it now: Artifact publish with url={url}, file_path={rel}/index.html and "
+           f"files = the map in {rel}/files.json, its paths relative to the workspace root (prefix the workspace root "
+           "for an absolute path; omit capabilities so they carry forward). Then run "
+           "`dockitchen library --published`. See writer/docs/library.md.")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))
     return 0
 

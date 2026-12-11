@@ -29,7 +29,7 @@ CLOSING = ("Change only the paragraphs these points quote; "
            "every other paragraph must stay word for word.")
 FEWEST = "Make the fewest changes possible."
 NO_LOCKS = ("no locks.yaml: facts are not protected. "
-            "Run `W locks seed` and confirm it before looping.")
+            "Run `dockitchen locks seed` and confirm it before looping.")
 STOPS = ("converged", "no-winner", "small-change", "rounds", "ceiling", "error", "interrupted")
 SAME_MODEL = "judge and writer use the same model; independence is reduced"
 
@@ -466,5 +466,5 @@ def _write_report(doc: str, start: str, plan: ImprovePlan, res: LoopResult) -> N
             f"- Final incumbent: {res.incumbent}",
             f"- Runner-up: {res.runner_up}", "",
             "The loop left `current` where it was. Pick one with "
-            f"`W checkout {doc} <step>`.", ""]
+            f"`dockitchen checkout {doc} <step>`.", ""]
     (d / f"{res.loop_id}.md").write_text("\n".join(out))

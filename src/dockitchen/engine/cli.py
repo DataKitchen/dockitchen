@@ -185,7 +185,7 @@ def _write_canvas(doc: str) -> None:
         if Path(docs_root()).resolve() == library.DOCS.resolve():   # not for tests or a WRITER_DOCS sandbox
             library.build()
     except Exception as e:
-        print(f"warning: writer library not updated: {e}", file=sys.stderr)
+        print(f"warning: the Library was not updated: {e}", file=sys.stderr)
 
 
 def _slug(text: str) -> str:
@@ -316,8 +316,8 @@ def cmd_new(args) -> int:
     elif args.input or args.inputs_file:
         raise BadInput("--input needs --template")
     elif templates_required():
-        raise BadInput("pick a template first (Chris, 2026-12-04): W new <doc> --template <name> --input key=value ...; "
-                       "templates: " + ", ".join(tl.list_templates()) + " (W template show <name> for its inputs)")
+        raise BadInput("pick a template first (Chris, 2026-12-04): dockitchen new <doc> --template <name> --input key=value ...; "
+                       "templates: " + ", ".join(tl.list_templates()) + " (dockitchen template show <name> for its inputs)")
     p.steps_dir.mkdir(parents=True)
     p.code_dir.mkdir(parents=True)
     p.seed.write_text(seed_text)
@@ -347,8 +347,8 @@ def templates_required() -> bool:
 
 def require_template(doc: str) -> None:
     if templates_required() and _snapshot(doc) is None:
-        raise BadInput(f"{doc} has no template: attach one first with `W template adopt {doc} <template>` "
-                       f"(W template backfill --plan suggests one)")
+        raise BadInput(f"{doc} has no template: attach one first with `dockitchen template adopt {doc} <template>` "
+                       f"(dockitchen template backfill --plan suggests one)")
 
 
 def cmd_add(args) -> int:
@@ -1112,11 +1112,11 @@ def cmd_delete(args) -> int:
         library.record_deleted(args.doc, canvas)
         library.build()
     except Exception as e:
-        print(f"warning: writer library not updated: {e}", file=sys.stderr)
+        print(f"warning: the Library was not updated: {e}", file=sys.stderr)
     print(f"deleted {p.root}")
     if canvas:
         print(f"next: delete the flow canvas artifact {canvas} (Artifact delete)")
-    print("next: republish the DocKitchen Library (writer/docs/library.md), then run writer/.venv/bin/python writer/library.py --published")
+    print("next: republish the DocKitchen Library (writer/docs/library.md), then run dockitchen library --published")
     return OK
 
 
@@ -1415,7 +1415,7 @@ def cmd_improve(args) -> int:
             continue
         pct = words_changed(doc, args.step, sid)
         print(f"  {label}: {sid}, {pct:.1%} words changed vs {args.step}")
-        print(f"    W diff {doc} {args.step} {sid}")
+        print(f"    dockitchen diff {doc} {args.step} {sid}")
     print(f"report: {doc_paths(doc).root / 'loops' / (res.loop_id + '.md')}")
     # The loop's winner as a page, beside its report (current.html still shows current).
     win = store.latest_run(doc, res.incumbent) if res.incumbent else None
@@ -1693,7 +1693,7 @@ def cmd_edit_to_revise(args) -> int:
 # -- parser ---------------------------------------------------------------------
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="writer.py", description="Writer: replayable documents")
+    ap = argparse.ArgumentParser(prog="dockitchen", description="DocKitchen: replayable documents")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def cmd(name, fn, help, step=True):

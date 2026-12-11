@@ -3,9 +3,9 @@ the repo; the Mac server's `writer-publish` minion pulls git every 20 minutes, p
 the website repo, pushes it, and writes the result back into the same file.
 
     # anyone, on their own machine (then commit and push the new file):
-    writer/.venv/bin/python writer/publish_queue.py request <doc> <target> [--set key=value ...]
+    dockitchen publish-queue request <doc> <target> [--set key=value ...]
     # the server (the minion calls this; --dry-run lists what it would do):
-    writer/.venv/bin/python writer/publish_queue.py process [--dry-run]
+    dockitchen publish-queue process [--dry-run]
 
 Targets are the destinations in writing/destinations/ that run as `server-queue` (the website's blog and answer
 destinations; Phase 1, Chris 2026-12-03). Settings resolve destination file -> the document's template (its

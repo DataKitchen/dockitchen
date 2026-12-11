@@ -144,7 +144,8 @@ def test_cli_refuses_old(tmp_path):
     assert req["ok"] is False and req["spec"] == "dockitchen>=99.0.0" and req["message"] == want.strip()
     r = _run(["--version"], tmp_path)
     assert r.returncode == 0 and r.stdout.strip() == f"dockitchen {dockitchen.__version__}"
-    # (`hook library` staying silent is tested in Task 12, which adds the hook; Ruling P1.)
+    r = _run(["hook", "library"], tmp_path)                       # the hook stays silent (M9, Ruling P1)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
 
 
 def test_cli_runs_when_satisfied(tmp_path):

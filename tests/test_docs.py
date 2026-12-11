@@ -25,7 +25,7 @@ COMMAND = re.compile(r"^### `dockitchen ([a-z-]+(?: [a-z-]+)?)`", re.M)
 # The commands each Step 2.1 task adds; the list grows with the tasks.
 STEP_2_1_COMMANDS = ["workspace list", "workspace add", "workspace use", "workspace remove",
                      "init", "clone", "connect git", "commit", "migrate",
-                     "batch", "save-template", "example add", "example remove", "example suggest"]
+                     "batch", "save-template", "example add", "example remove", "example suggest", "hook library"]
 
 
 def test_commands_documented():
@@ -34,7 +34,7 @@ def test_commands_documented():
     assert not missing, f"commands with no '### `dockitchen <cmd>`' heading in {COMMANDS.name}: {missing}"
     assert len(documented) == len(set(documented)), "a command is documented twice"
     top = {c.split()[0] for c in documented}
-    known = set(cli.FORWARDING) | set(cli.SETUP) | {"workspace"} | set(_engine_commands())
+    known = set(cli.FORWARDING) | set(cli.SETUP) | {"workspace", "hook"} | set(_engine_commands())
     assert top <= known, f"headings for commands that do not exist: {sorted(top - known)}"
 
 

@@ -157,6 +157,18 @@ Documents made before the change keep their snapshot; new ones see the example.
 whose latest `score` step scored at least the examples' best, best first (any scored document when no example has a
 score). It writes nothing and makes no model calls.
 
+## Hooks
+
+### `dockitchen hook library`
+
+The Claude Code hook that keeps the Library page current. Run it from the project's `.claude/settings.json` as a
+PostToolUse hook on Bash. It reads the hook event on stdin and rebuilds the Library when a document was created,
+edited or deleted. When the built page differs from the last one published, it prints a hook answer that tells the
+session to republish it and then run `dockitchen library --published`, once per session per change. It always exits
+0. It prints nothing when there is no usable workspace: none here, an unknown or missing `--workspace` or
+`$DOCKITCHEN_WORKSPACE`, or a workspace whose `requires` this version does not meet. Only an unknown hook name is an
+error (exit 2).
+
 ## Git sync
 
 The workspace file's `git: {sync: manual|auto}` (default `manual`) decides what DocKitchen does with git when a page

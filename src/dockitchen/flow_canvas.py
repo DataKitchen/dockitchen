@@ -5,10 +5,10 @@ Shows, from the saved runs, what went into every model call and what came out: t
 prompt, the draft, each reviewer's prompt and review, your picks, and the next step. Earlier runs stay as tabs.
 Steps made from an earlier brief (the seed changed since their run) and steps added but not run yet appear as dashed boxes.
 
-    writer/.venv/bin/python writer/flow_canvas.py <doc>
+    dockitchen canvas <doc>
     -> writing/<doc>/flow/index.html and writing/<doc>/flow/data.json (publish index.html with data.json in `files`)
 
-writer.py calls build_canvas() after every command that writes current.md, so the files stay current.
+The engine calls build_canvas() after every command that writes current.md, so the files stay current.
 Reads only: writing/<doc>/recipe/, writing/<doc>/build/, writing/personas/. Writes only writing/<doc>/flow/.
 """
 import difflib
@@ -787,7 +787,7 @@ def persona_title(ref: str) -> str:
 
 
 def build_canvas(docname: str) -> Path:
-    """Write writing/<doc>/flow/index.html and data.json. Called by writer.py after every run."""
+    """Write writing/<doc>/flow/index.html and data.json. Called by the engine after every run."""
     data = build(docname)
     out = doc_paths(docname).root / "flow"
     out.mkdir(exist_ok=True)

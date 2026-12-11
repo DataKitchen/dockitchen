@@ -1,4 +1,4 @@
-"""`writer.py template ...`, `check-shape`, `canvases rebuild` and `again` (Phase 1, templates plan).
+"""`dockitchen template ...`, `check-shape`, `canvases rebuild` and `again` (Phase 1, templates plan).
 
     template list [--json]
     template show <name> [--json]
@@ -1220,7 +1220,7 @@ def cmd_check_shape(args) -> int:
         return OK
     for p in probs:
         print(f"SHAPE {p}")
-    print(f"next: the GEO step (writer/docs/geo-step.md): W add {doc} revise --scope document "
+    print(f"next: the GEO step (writer/docs/geo-step.md): dockitchen add {doc} revise --scope document "
           f"--body-file writer/docs/geo-step.md")
     return STOPPED
 

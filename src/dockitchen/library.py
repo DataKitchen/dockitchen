@@ -1,7 +1,7 @@
 """Writer library page (Chris, 2026-12-01): every Writer document, newest first, with a small hero image, a link to
 its flow canvas, and a "New document" form that sends the request to Claude.
 
-    writer/.venv/bin/python writer/library.py      # writes writer/library/index.html + data.json + thumbs/
+    dockitchen library      # writes writer/library/index.html + data.json + thumbs/
 
 Publish writer/library/index.html with files from writer/library/files.json (paths relative to the repo root) and capabilities
 {"db": {}, "user": {}, "comments": {}}. Its link is in writer/flow_canvases.json under "_library".
@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent     # the package: library.html, flow_canvas.py, engine/
-SKIP = {"personas", "templates", "destinations"}     # not documents (writer.py new refuses these names too)
+SKIP = {"personas", "templates", "destinations"}     # not documents (`dockitchen new` refuses these names too)
 
 import sys
 from dockitchen.engine.content import content_dir  # noqa: E402

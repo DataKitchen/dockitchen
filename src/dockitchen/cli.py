@@ -39,8 +39,16 @@ def _parser() -> argparse.ArgumentParser:
     for name, (_, help) in {**FORWARDING, **SETUP}.items():
         sub.add_parser(name, help=help)
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
+    sub.add_parser("hook", help="run a Claude Code hook: " + ", ".join(HOOKS) + " (exits 0; silent without a usable workspace)")
     return ap
 
+
+# dockitchen hook <name> calls dockitchen.hooks.<module>.main(): Claude Code hooks. They always exit 0 and stay silent
+# when there is no usable workspace (a bad --workspace or $DOCKITCHEN_WORKSPACE, none at all, or one whose `requires`
+# this version does not meet): a hook must never block or nag a session.
+HOOKS = {
+    "library": ("library_hook", "keep the Library current; tell the session when to republish it (PostToolUse)"),
+}
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
 NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook"}
@@ -77,10 +85,55 @@ def _take_workspace_flag(argv: list[str]) -> tuple[str | None, list[str]]:
     return value, out
 
 
+def _is_hook(argv: list[str]) -> bool:
+    """Is this `dockitchen [--workspace X] hook ...`? Decided before the flag is resolved (Parked T4-m1)."""
+    i = 0
+    while i < len(argv) and argv[i].startswith("--workspace"):
+        i += 1 if "=" in argv[i] else 2
+    return i < len(argv) and argv[i] == "hook"
+
+
+def _hook(argv: list[str]) -> int:
+    """`dockitchen hook <name>`: exit 0 whatever happens in the workspace; only a wrong hook name is an error."""
+    import os
+    from dockitchen import workspace
+    try:
+        flag, argv = _take_workspace_flag(argv)
+    except SystemExit:          # `--workspace` with no value: a bad workspace, so nothing to do
+        return 0
+    name = argv[1] if len(argv) > 1 else None
+    if name in ("-h", "--help", None):
+        usage = "usage: dockitchen [--workspace NAME|PATH] hook {" + ",".join(HOOKS) + "}"
+        print(usage, file=sys.stdout if name else sys.stderr)
+        return 0 if name else 2
+    if name not in HOOKS:
+        print(f"dockitchen hook: unknown hook {name!r}; known: {', '.join(HOOKS)}", file=sys.stderr)
+        return 2
+    saved = os.environ.get(workspace.ENV)
+    try:
+        if flag is not None:
+            os.environ[workspace.ENV] = str(workspace.resolve(flag))
+        s = workspace.settings()
+        if not workspace.requires_status(s, __version__)["ok"]:
+            return 0
+        module = importlib.import_module(f"dockitchen.hooks.{HOOKS[name][0]}")
+        module.main()
+    except (Exception, SystemExit):     # no workspace, an unknown one, a broken file: a hook never fails the session
+        pass
+    finally:
+        if saved is None:
+            os.environ.pop(workspace.ENV, None)
+        else:
+            os.environ[workspace.ENV] = saved
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     import os
     from dockitchen import workspace
     argv = sys.argv[1:] if argv is None else list(argv)
+    if _is_hook(argv):
+        return _hook(argv)
     saved = os.environ.get(workspace.ENV)
     try:
         flag, argv = _take_workspace_flag(argv)

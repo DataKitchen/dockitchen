@@ -1,6 +1,6 @@
 """Export a Writer document's shared version (`main`) as a .docx (images embedded) for the "Google Doc" publish target.
 
-    writer/.venv/bin/python writer/gdoc_export.py <doc>      # -> writing/<doc>/out/<doc>.docx, prints its path + sha256
+    dockitchen gdoc-export <doc>      # -> writing/<doc>/out/<doc>.docx, prints its path + sha256
 
 Claude then uploads it with the Google Drive connector (create_file, contentMimeType
 application/vnd.openxmlformats-officedocument.wordprocessingml.document, base64Content as a file reference), which

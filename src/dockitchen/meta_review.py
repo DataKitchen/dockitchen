@@ -1,6 +1,6 @@
 """Meta-review: have the meta-reviewer persona pick which review points to apply.
 
-    writer/.venv/bin/python writer/meta_review.py <doc> <review-step> [--model M]
+    dockitchen meta-review <doc> <review-step> [--model M]
 
 Reads the seed, the document the review step saw, and that step's latest reviews.
 Writes writing/<doc>/meta/<step>.md (the full decision) and
