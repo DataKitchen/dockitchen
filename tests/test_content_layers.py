@@ -225,7 +225,7 @@ def test_pack_file_write_to_override(tmp_workspace, make_pack, tmp_path):
     _git(tmp_path, "clone", "-q", str(repo), str(clone))
     _override(clone)
     root = _workspace(tmp_workspace, repo, head)
-    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+    for args in (("init", "-q", "-b", "main"), ("config", "user.name", "Test"), ("config", "user.email", "test@example.com"), ("add", "-A"), ("commit", "-q", "-m", "start")):
         _git(root, *args)
     assert orgpack.is_override(workspace.settings())
     f = clone.resolve() / rel
@@ -267,7 +267,7 @@ def test_path_pack_file_is_writable(tmp_workspace):
     (pack / rel).write_text(yaml.safe_dump(STYLE))
     (root / "templates").mkdir()
     (root / "templates" / "schema.json").write_text(SCHEMA)
-    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+    for args in (("init", "-q", "-b", "main"), ("config", "user.name", "Test"), ("config", "user.email", "test@example.com"), ("add", "-A"), ("commit", "-q", "-m", "start")):
         _git(root, *args)
     f = workspace.settings().org_root / rel
     assert content.writable(f) == f and content.owner(f) == "workspace"
@@ -292,7 +292,7 @@ def path_pack(tmp_workspace):
     for rel, text in files.items():
         (pack / rel).parent.mkdir(parents=True, exist_ok=True)
         (pack / rel).write_text(text)
-    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+    for args in (("init", "-q", "-b", "main"), ("config", "user.name", "Test"), ("config", "user.email", "test@example.com"), ("add", "-A"), ("commit", "-q", "-m", "start")):
         _git(root, *args)
     assert not (root / "personas").exists() and not (root / "templates").exists()
     return root, pack
