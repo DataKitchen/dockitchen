@@ -756,10 +756,10 @@ def build_canvas(docname: str) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
-        sys.exit("usage: flow_canvas.py <doc>")
-    out = build_canvas(argv[0])
+    import argparse
+    ap = argparse.ArgumentParser(description="Build a document's flow canvas: writing/<doc>/flow/index.html and data.json.")
+    ap.add_argument("doc")
+    out = build_canvas(ap.parse_args(argv).doc)
     d = json.loads((out / "data.json").read_text())
     print(f"{len(d['nodes'])} boxes, {len(d['edges'])} lines, {d['status']} -> {out}/index.html (+ data.json)")
     return 0

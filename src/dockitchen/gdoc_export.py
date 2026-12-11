@@ -54,10 +54,11 @@ def record(doc: str, target: str, **fields) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
-        raise SystemExit(__doc__)
-    p = export(argv[0])
+    import argparse
+    ap = argparse.ArgumentParser(description="Export a document's latest draft as writing/<doc>/out/<doc>.docx "
+                                             "(prints its path and sha256). Needs pandoc on PATH.")
+    ap.add_argument("doc")
+    p = export(ap.parse_args(argv).doc)
     print(p)
     print("sha256:" + hashlib.sha256(p.read_bytes()).hexdigest())
     return 0

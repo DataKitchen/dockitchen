@@ -14,7 +14,7 @@ it. Every command is `dockitchen <command> ...`, run from inside the workspace (
 Run `dockitchen workspace --json` once at the start of a session.
 
 - If the shell says `dockitchen` is not found, tell the user to install it with
-  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.1` (or `uv tool install --editable <path>` for a
+  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.0.2` (or `uv tool install --editable <path>` for a
   local checkout), and stop.
 - If it says there is no `dockitchen.workspace.yaml`, tell the user to `cd` into a workspace or set
   `DOCKITCHEN_WORKSPACE`, and stop.

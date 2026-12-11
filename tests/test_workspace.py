@@ -286,6 +286,9 @@ def _old_values() -> dict:
 
 @pytest.mark.needs_sales_and_marketing
 @pytest.mark.skipif(not (SAM / "writer" / ".venv" / "bin" / "python").exists(), reason="needs sales-and-marketing")
+@pytest.mark.skipif(not (SAM / "writer" / "engine").is_dir(),
+                    reason="sales-and-marketing/writer/engine is gone (Task 8 cutover); the equivalence was proven "
+                           "before it, at sales-and-marketing commits f05dad1 and dd7782e")
 def test_settings_match_old_writer_paths(tmp_path, monkeypatch):
     """Task 4's yaml, its paths made absolute into sales-and-marketing, in a temp workspace: every path the package
     now reads from settings() equals what the old constants in sales-and-marketing/writer compute."""
