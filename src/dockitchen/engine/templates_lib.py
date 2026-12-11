@@ -225,8 +225,8 @@ def merge(parent: dict, child: dict) -> dict:
                     s = {**(res[idx].get("set") or {}), **(c.get("set") or {})}
                     res[idx] = {"name": c["name"], **({"set": s} if s else {})}
             # The child's order comes first (its first destination is pre-selected). A child that names a destination
-            # its parent lacks defines its own list (pharma-blog: pharma-blog, gdoc); a child that only overrides
-            # settings of the parent's destinations keeps the parent's others (pharma-blog-gil: author on pharma-blog).
+            # its parent lacks defines its own list (acme-blog: acme-blog, gdoc); a child that only overrides
+            # settings of the parent's destinations keeps the parent's others (acme-blog-gil: author on acme-blog).
             named = [(c if isinstance(c, str) else c["name"]) for c in v or []]
             own_list = any(n not in [p["name"] for p in pd] for n in named)
             res = [d for d in res if d["name"] in named or not own_list]

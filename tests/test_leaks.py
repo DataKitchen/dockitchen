@@ -4,6 +4,7 @@ Each allowlist line is `<path>[:<lines>] | <reason> | <removed in>`, the path re
 lines a number or a range. A hit is allowed when its constant's lines overlap an entry's lines (no lines: the whole
 file). This file scans the package source only, never itself."""
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -144,3 +145,86 @@ def test_allowlist_entries_exist():
         elif hi is not None and (lo > hi or hi > len(f.read_text().splitlines())):
             stale.append(f"{path}:{lo}-{hi}: past the end of the file")
     assert not stale, "stale entries in leak_allowlist.txt:\n" + "\n".join(stale)
+
+
+# ---- The text scan: everything the product ships (call 8). The allowlist ends empty; a hit is fixed at its source.
+ROOT = SRC.parent.parent
+SHIPPED = ["src/dockitchen", "skills", "commands", "docs", ".claude-plugin"]
+ORG_WORDS = re.compile(r"datakitchen|dkinternal|pharma|testgen|dk_brand|nbrx", re.I)
+# The product's own name and home, removed from a line before the pattern runs.
+OWN_HOME = re.compile(r"DataKitchen/dockitchen|DataKitchen/example-site|datakitchen\.github\.io/dockitchen", re.I)
+# JSON fields that name the product's owner (the LICENSE/pyproject author line, repeated in the plugin manifests):
+# (file, key path to the string value).
+OWNER_FIELDS = {
+    (".claude-plugin/plugin.json", ("author", "name")),  # plugin author: the product's owner
+    (".claude-plugin/marketplace.json", ("owner", "name")),  # marketplace owner: the product's owner
+    (".claude-plugin/marketplace.json", ("plugins", "*", "author", "name")),  # same plugin author, in the listing
+}
+
+
+def _owner_values(rel: str, data) -> set[str]:
+    """The exempt string values of a JSON file, found by key path ('*' stands for any list index)."""
+    out: set[str] = set()
+
+    def walk(node, path):
+        if not path:
+            if isinstance(node, str):
+                out.add(node)
+        elif path[0] == "*" and isinstance(node, list):
+            for item in node:
+                walk(item, path[1:])
+        elif isinstance(node, dict) and path[0] in node:
+            walk(node[path[0]], path[1:])
+
+    for f, path in OWNER_FIELDS:
+        if f == rel:
+            walk(data, path)
+    return out
+
+
+def _is_text(f: Path) -> bool:
+    try:
+        f.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return b"\0" not in f.read_bytes()
+
+
+def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
+    out = []
+    for folder in folders:
+        for f in sorted((root / folder).rglob("*")):
+            if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
+                continue
+            rel = f.relative_to(root).as_posix()
+            exempt: set[str] = set()
+            if f.suffix == ".json":
+                exempt = _owner_values(rel, json.loads(f.read_text()))
+            for no, line in enumerate(f.read_text().splitlines(), 1):
+                scrubbed = OWN_HOME.sub("", line)
+                for value in exempt:
+                    # an exempt value is dropped only as a whole JSON string, not as a substring anywhere
+                    scrubbed = scrubbed.replace(json.dumps(value), '""')
+                if ORG_WORDS.search(scrubbed):
+                    out.append(f"{rel}:{no}: {line.strip()[:100]}")
+    return out
+
+
+def test_no_org_words_in_shipped_files():
+    found = shipped_hits(ROOT)
+    assert not found, "organization words in what the product ships (rewrite to acme/neutral):\n" + "\n".join(found)
+
+
+def test_shipped_scan_catches_planted_words(tmp_path):
+    """Not vacuous: words in any text file are found, the product's own home and owner fields are not, binary is skipped."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("see DataKitchen/dockitchen and TestGen\nclean\nNBRX here\n")
+    (tmp_path / "docs" / "p.png").write_bytes(b"\x89PNG\0datakitchen")
+    (tmp_path / "docs" / "__pycache__").mkdir()
+    (tmp_path / "docs" / "__pycache__" / "x.txt").write_text("pharma")
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text(
+        '{"author": {"name": "DataKitchen"}, "description": "DataKitchen tool"}')
+    assert shipped_hits(tmp_path, ["docs", ".claude-plugin"]) == [
+        "docs/a.md:1: see DataKitchen/dockitchen and TestGen", "docs/a.md:3: NBRX here",
+        '.claude-plugin/plugin.json:1: {"author": {"name": "DataKitchen"}, "description": "DataKitchen tool"}']

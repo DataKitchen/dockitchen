@@ -1,3 +1,2 @@
-# DataKitchen values still in the package, one per line: <path>[:<lines>] | <reason> | <removed in>
-# Paths are relative to src/dockitchen/; <lines> is a number or a range. Read by tests/test_leaks.py, which fails
-# on a stale entry (file gone, or lines past its end).
+# Values still in the package: none. Format if one is ever needed: <path>[:<lines>] | <reason> | <removed in>
+# Read by tests/test_leaks.py, which fails on a stale entry (file gone, or lines past its end).
