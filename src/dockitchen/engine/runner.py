@@ -954,9 +954,22 @@ def _doc_sources(doc: str) -> dict[str, str]:
     return {p.relative_to(root).as_posix(): str(p.resolve()) for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+ANSWERS_DIR = "model-answers"     # a plugin step's run: each model callback's answer, <n>.md in call order
+
+
+def plugin_answers(run: Path) -> list[str]:
+    """The model answers a plugin step's run recorded, in call order (replay and check-replay feed them back)."""
+    d = Path(run) / ANSWERS_DIR
+    if not d.is_dir():
+        return []
+    files = [f for f in d.iterdir() if f.suffix == ".md" and f.stem.isdigit()]
+    return [f.read_text() for f in sorted(files, key=lambda f: int(f.stem))]
+
+
 def _plugin(r: _Run, backend, fresh: bool) -> Document:
     """Run a step plugin as a subprocess (engine/step_host.py). Its model lines go through _call like any model call
-    of the engine: a `call N:` block in call.md, and a BackendError stops the step. The model is resolve_model(role,
+    of the engine: a `call N:` block in call.md, the answer in model-answers/<n>.md (so replay counts and check-replay
+    feeds back a plugin's answers like any step's), and a BackendError stops the step. The model is resolve_model(role,
     the line's model or the step's model:); unlike a writing call, the document's state `default_model` is not read,
     so a plugin's call follows the role's configured default. The step sees the secrets its manifest declares; a step
     file's `secrets:` may narrow that list (a name the manifest does not declare stops the step), never widen it."""
@@ -981,10 +994,16 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
                                            f"{', '.join(secrets) or 'its empty list'})")
         secrets = [x for x in secrets if x in wanted]
 
+    answered = [0]
+
     def model_cb(role: str, system: str, user: str, model: Optional[str]) -> str:
         if role not in ROLES:
             raise step_host.ModelError(f"unknown role {role!r}; one of {', '.join(ROLES)}")
-        return _call(r, backend, system, user, model=resolve_model(role, model or st.model)).text
+        text = _call(r, backend, system, user, model=resolve_model(role, model or st.model)).text
+        answered[0] += 1
+        (r.run_dir / ANSWERS_DIR).mkdir(exist_ok=True)
+        (r.run_dir / ANSWERS_DIR / f"{answered[0]}.md").write_text(text)
+        return text
 
     job = {"document": r.parent.render(), "target": st.target, "note": st.body,
            "params": dict(st.extra.get("params") or {}), "sources": _doc_sources(r.doc),

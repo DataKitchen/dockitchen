@@ -96,10 +96,11 @@ def _judge_outputs(text: str) -> list[str]:
 
 def recorded_answers(doc_root: Path, plan_steps: list[str], steps: dict) -> list[str]:
     """For each step that makes model calls, in plan order, the recorded output of its latest run: one per reviewer
-    for a review (an engine reviewer such as Sapling makes no call), both replies for a judge, else output.md."""
+    for a review (an engine reviewer such as Sapling makes no call), both replies for a judge, a plugin step's
+    model-answers/<n>.md in call order, else output.md."""
     from dockitchen.engine import replay as rp
     from dockitchen.engine.personas import engine_of
-    from dockitchen.engine.runner import _persona_refs
+    from dockitchen.engine.runner import _persona_refs, plugin_answers
     out: list[str] = []
     for sid in plan_steps:
         st = steps[sid]
@@ -108,7 +109,9 @@ def recorded_answers(doc_root: Path, plan_steps: list[str], steps: dict) -> list
         run = _latest(Path(doc_root), sid)
         if run is None:
             continue
-        if st.action == "review":
+        if st.action == "plugin":
+            out += plugin_answers(run)
+        elif st.action == "review":
             names = [r.split("/", 1)[1] for r in _persona_refs(st)]
             out += _review_outputs(run, [n for n in names if not engine_of(n)])
         elif (run / "output.md").is_file():

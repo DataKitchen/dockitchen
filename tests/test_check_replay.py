@@ -296,3 +296,58 @@ def test_replay_timeout_kills_the_process_group(tmp_path, monkeypatch):
         time.sleep(0.1)
     else:
         pytest.fail("the replay's child process outlived the timeout")
+
+
+def test_check_replay_feeds_a_plugin_steps_model_answers_back_in_order(monkeypatch, tmp_path, capsys):
+    """I1: a plugin step's `ctx.model` answers are recorded in its run and counted, so check-replay feeds them back in
+    order: the plugin gets its own two answers, the revise step after it gets its own."""
+    from dockitchen import workspace
+    from dockitchen.engine import replay as rp
+    from dockitchen.engine.cli import main
+    from dockitchen.engine.steps import Step, list_steps, new_step_path, next_step_id, save_step
+    (Path(os.environ["HOME"]) / ".gitconfig").write_text(
+        "[user]\n\tname = Test Person\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
+    root = tmp_path / "ws"
+    root.mkdir()
+    shutil.copytree(Path(__file__).resolve().parent / "fixtures" / "steps", root / "plugins" / "echo")
+    (root / workspace.FILE).write_text(yaml.safe_dump({"defaults": {"voice": "writers/acme-writer"},
+                                                      "plugins": {"echo": "plugins/echo/plugin.yaml"}}))
+    shutil.copytree(PERSONAS, root / "personas")
+    (root / "docs").mkdir()
+    (root / ".gitignore").write_text(".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n__pycache__/\n")
+    responses = tmp_path / "responses.json"
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(root))
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
+    monkeypatch.setenv("DOCKITCHEN_USER", "tester")
+    workspace._load.cache_clear()
+
+    def cli(*args, replies=()):
+        responses.write_text(json.dumps(list(replies)))
+        assert main(list(args)) == 0, args
+
+    cli("new", DOC)
+    (root / "docs" / DOC / "recipe" / "seed.md").write_text("Notes: a partner's CSV arrives broken.\n")
+    cli("add", DOC, "draft", "--body", "Draft it.")
+    draft = list_steps(DOC)[-1].id
+    cli("run", DOC, draft, "--no-review", replies=[DRAFT])
+    pid = next_step_id(DOC)
+    save_step(Step(id=pid, after=draft, action="plugin", plugin="echo", extra={"params": {"mode": "twice"}},
+                   path=new_step_path(DOC, pid, "echo")))
+    cli("run", DOC, pid, replies=["alpha", "beta"])
+    cli("add", DOC, "revise", "--after", pid, "--body", "Tighten it.")
+    rev = list_steps(DOC)[-1].id
+    cli("run", DOC, rev, replies=[APPLY])
+    plugin_step = next(s for s in list_steps(DOC) if s.id == pid)
+    assert rp.model_calls(plugin_step) == 2
+    assert rp.plan_replay(DOC, "seed").model_calls == 4
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "record")
+    workspace._load.cache_clear()
+    try:
+        code, out = _check(capsys, DOC)
+    finally:
+        workspace._load.cache_clear()
+    assert code == 0, out
+    assert f"{DOC}: ok (3 steps, 4 recorded answers)" in out

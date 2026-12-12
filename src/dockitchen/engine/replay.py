@@ -13,13 +13,14 @@ Which planner the CLI uses:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 import yaml
 
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.graph import SEED, Graph
-from dockitchen.engine.runner import WRITING, Stop, _is_image_making, edit_base, run_step, step_inputs
+from dockitchen.engine.runner import WRITING, Stop, _is_image_making, edit_base, plugin_answers, run_step, step_inputs
 from dockitchen.engine.steps import Step, delete_step, get_current, list_steps, save_step, set_current
 from dockitchen.engine.store import latest_document, latest_run, stale_steps
 
@@ -42,7 +43,8 @@ def _load(doc: str, step_id: str) -> Step:
 
 
 def model_calls(step: Step) -> int:
-    """Model calls one run of this step makes (image-backend calls are not model calls)."""
+    """Model calls one run of this step makes (image-backend calls are not model calls). A plugin step: the calls its
+    latest run recorded (0 before it ran)."""
     if step.action in ("edit", "python", "publish", "guard") or _is_image_making(step):
         return 0
     if step.action == "score":
@@ -54,7 +56,22 @@ def model_calls(step: Step) -> int:
         return sum(1 for r in step.reviewers if not engine_of(r))     # an engine reviewer (Sapling) is no model call
     if step.action in WRITING:
         return 1
+    if step.action == "plugin":
+        return len(plugin_answers(run)) if (run := _recorded_run(step)) is not None else 0
     return 0
+
+
+def _recorded_run(step: Step):
+    """The latest run of a step loaded from its file (recipe/steps/ of a document), or None. A plugin step's model
+    calls are known only from what its last run recorded."""
+    if step.path is None or not step.id:
+        return None
+    root = Path(step.path).resolve().parent.parent.parent
+    latest = root / "build" / step.id / "latest"
+    if not latest.is_file():
+        return None
+    run = root / "build" / step.id / "runs" / latest.read_text().strip()
+    return run if run.is_dir() else None
 
 
 def _plan(graph: Graph, ids: list[str]) -> ReplayPlan:

@@ -34,6 +34,10 @@ def run(doc: str, ctx: step_api.StepContext) -> str:
         except KeyError as e:
             ctx.log(f"refused: {e}")
         return doc
+    if mode == "twice":
+        first = ctx.model("You echo.", "First.", role="writer")
+        second = ctx.model("You echo.", "Second.", role="writer")
+        return doc.rstrip("\n") + f"\n\n{first} then {second}.\n"
     print("a stray print goes to stderr")
     ctx.log("echo: starting")
     answer = ctx.model("You echo.", "Say hi.", role="writer")
