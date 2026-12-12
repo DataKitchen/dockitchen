@@ -45,3 +45,13 @@ def test_packaged_schema_is_neutral():
     sch = json.loads(text)
     assert sch["properties"]["kind"]["properties"]["site"] == {"type": "string"}
     assert sch["properties"]["steps"]["items"]["properties"]["pick"]["enum"] == ["human", "judge"]
+
+
+def test_plugin_step_and_any_venv_name():
+    sch = json.loads(PACKAGED.read_text())
+    step = sch["properties"]["steps"]["items"]
+    ok = {"id": "count", "label": "Count", "action": "plugin", "plugin": "word-count", "secrets": ["X_TOKEN"],
+          "params": {"n": 1}}
+    assert tl.check_schema(ok, step, "step", sch) == []
+    assert tl.check_schema({"id": "img", "label": "Images", "action": "python", "run": "plugins/x.py",
+                            "venv": "any-name"}, step, "step", sch) == []

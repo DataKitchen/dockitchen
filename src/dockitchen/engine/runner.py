@@ -147,6 +147,8 @@ def _template_hash(step: Step) -> str:
 
 
 def _code_hash(doc: str, step: Step) -> Optional[str]:
+    if step.action == "plugin":
+        return _plugin_code_hash(step)
     if not step.run:
         return None
     p = resolve_run_path(doc, step.run)
@@ -351,8 +353,10 @@ def _finish_ids(r: _Run, d: Document, draft_document: bool = False) -> None:
     r.lines.append(f"new ids: {', '.join(new) or '(none)'}")
 
 
-def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Optional[Persona] = None) -> Completion:
-    model = _model(r.doc, r.step, persona)
+def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Optional[Persona] = None,
+          model: Optional[str] = None) -> Completion:
+    """One model call, recorded in call.md. `model`: an already resolved model string (a plugin's callback)."""
+    model = model or _model(r.doc, r.step, persona)
     r.calls += 1
     try:
         c = (backend.complete(system, user, model, read_dirs=read_dirs) if read_dirs
@@ -805,13 +809,11 @@ def _edit(r: _Run) -> Document:
     return d
 
 
-def _python(r: _Run, fresh: bool) -> Document:
+def _reuse_prior(r: _Run, fresh: bool, reproducible: bool) -> Optional[Document]:
+    """A non-reproducible step's prior run, when its parent, code and step file are unchanged (and not --fresh)."""
     st = r.step
-    _check_target(r)
     prev = latest_run(r.doc, st.id)
-    path = resolve_run_path(r.doc, st.run)
-    r.prompt = f"(python step: {st.run}, no model call)\n"
-    if not st.reproducible and prev is not None and not fresh:
+    if not reproducible and prev is not None and not fresh:
         inputs = prev / "inputs.yaml"
         recorded = (yaml.safe_load(inputs.read_text()) or {}) if inputs.exists() else {}
         now = step_inputs(r.doc, st.id)
@@ -822,6 +824,17 @@ def _python(r: _Run, fresh: bool) -> Document:
             r.output = f"reused run {prev.name}\n"
             return Document.parse((prev / "document.md").read_text())
         r.lines.append(f"{', '.join(changed)} changed, re-ran (run {prev.name} was not reused)")
+    return None
+
+
+def _python(r: _Run, fresh: bool) -> Document:
+    st = r.step
+    _check_target(r)
+    path = resolve_run_path(r.doc, st.run)
+    r.prompt = f"(python step: {st.run}, no model call)\n"
+    reused = _reuse_prior(r, fresh, st.reproducible)
+    if reused is not None:
+        return reused
     r.lines.append(f"code {st.run} {_code_hash(r.doc, st)}")
     ctx = Ctx(r.run_dir, params=st.extra.get("params"), doc_root=doc_paths(r.doc).root)
     if st.extra.get("uses"):        # an earlier step's output, e.g. the section summaries the images are drawn from
@@ -898,6 +911,96 @@ def _python_in_venv(r: _Run, path: Path, ctx: Ctx) -> Document:
     ctx.saved += out.get("saved") or []
     ctx.assets += out.get("assets") or []
     return Document.parse(out["doc_text"])
+
+
+# -- step plugins (subprocess protocol, engine/step_host.py) ------------------------------------------------
+
+def _step_plugin(step: Step):
+    """(Plugin, manifest dict) for a plugin step; _Stopped when there is no valid step plugin of that name."""
+    from dockitchen.plugins import registry
+    try:
+        p = registry.find("step", str(step.plugin))
+    except registry.PluginError as e:
+        raise _Stopped("python-error", f"plugin {step.plugin}: {e.reason}")
+    if not isinstance(p.obj, dict):
+        raise _Stopped("python-error", f"plugin {step.plugin} ({p.source}): a step plugin is a manifest dict")
+    problems = registry.step_manifest_problems(p.obj)
+    if problems:
+        raise _Stopped("python-error", f"plugin {step.plugin} ({p.source}): {'; '.join(problems)}")
+    return p, p.obj
+
+
+def _plugin_code_hash(step: Step) -> str:
+    from dockitchen.engine import step_host
+    try:
+        _, manifest = _step_plugin(step)
+    except _Stopped:
+        return "missing"
+    return step_host.code_hash(manifest)
+
+
+def _doc_sources(doc: str) -> dict[str, str]:
+    """name -> absolute path of each file under the document's sources/ folder."""
+    root = doc_paths(doc).root / "sources"
+    if not root.is_dir():
+        return {}
+    return {p.relative_to(root).as_posix(): str(p.resolve()) for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _plugin(r: _Run, backend, fresh: bool) -> Document:
+    """Run a step plugin as a subprocess (engine/step_host.py). Its model lines go through _call like any model call
+    of the engine: the role's model (resolve_model(role, the line's model or the step's model:)), a `call N:` block in
+    call.md, a BackendError stops the step. The step sees the secrets its manifest and its step file declare."""
+    from dockitchen.backends import ROLES, resolve_model
+    from dockitchen.engine import step_host
+    st = r.step
+    _check_target(r)
+    plugin, manifest = _step_plugin(st)
+    r.prompt = f"(plugin step: {st.plugin})\n"
+    r.lines.append(f"plugin {st.plugin} {plugin.source}")
+    reused = _reuse_prior(r, fresh, st.reproducible and manifest.get("reproducible", True) is not False)
+    if reused is not None:
+        return reused
+    r.lines.append(f"code {step_host.code_hash(manifest)}")
+    secrets = list(dict.fromkeys([*(manifest.get("secrets") or []), *(st.extra.get("secrets") or [])]))
+
+    def model_cb(role: str, system: str, user: str, model: Optional[str]) -> str:
+        if role not in ROLES:
+            raise step_host.ModelError(f"unknown role {role!r}; one of {', '.join(ROLES)}")
+        return _call(r, backend, system, user, model=resolve_model(role, model or st.model)).text
+
+    job = {"document": r.parent.render(), "target": st.target, "note": st.body,
+           "params": dict(st.extra.get("params") or {}), "sources": _doc_sources(r.doc),
+           "run_dir": str(r.run_dir.resolve()), "doc_root": str(doc_paths(r.doc).root.resolve())}
+    res = step_host.run_plugin_step({**manifest, "secrets": secrets}, job, model_cb=model_cb,
+                                    timeout=manifest.get("timeout") or step_host.DEFAULT_TIMEOUT)
+    r.lines += ["log:"] + [f"  {m}" for m in res.logs]
+    if not res.ok:
+        tail = "\n".join(res.stderr_tail)
+        detail = f"plugin {st.plugin}: {res.error}" + (f"\n\nstderr (last {len(res.stderr_tail)} lines):\n{tail}"
+                                                       if tail else "")
+        (r.run_dir / "output.md").write_text(detail + "\n")
+        raise _Stopped("python-error", detail)
+    missing = [a for a in res.assets if not (r.run_dir / a).is_file()]
+    if missing:
+        raise _Stopped("python-error", f"plugin {st.plugin}: listed assets it did not write: {', '.join(missing)}")
+    if res.reviews:
+        (r.run_dir / "findings.json").write_text(json.dumps(res.reviews, indent=2, sort_keys=True) + "\n")
+        r.lines.append(f"findings: {len(res.reviews)} review(s)")
+    for name, text in res.variants.items():
+        (r.run_dir / "variants").mkdir(exist_ok=True)
+        (r.run_dir / "variants" / f"{name}.md").write_text(text)
+    if res.variants:
+        r.lines.append(f"variants: {', '.join(res.variants)}")
+    if res.assets:
+        r.lines.append(f"assets: {', '.join(res.assets)}")
+    d = Document.parse(res.document)
+    ctx = Ctx(r.run_dir)
+    ctx.saved = list(res.assets)
+    _link_saved_images(r, d, ctx)
+    r.output = "\n".join(res.logs) + ("\n" if res.logs else "")
+    _finish_ids(r, d, draft_document=st.scope == "document")
+    return d
 
 
 # -- conditions and role targets (template steps, Stage 2) ---------------------------------------------------
@@ -1069,7 +1172,9 @@ def run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
             return RunResult(step_id, r.run_dir, Stop(step_id, stop.reason, stop.detail), 0)
         r.lines.append(f"target {role} is {step.target}")
     try:
-        if step.action == "python" or (_is_image_making(step) and step.run):
+        if step.action == "plugin":
+            d = _plugin(r, backend, fresh)
+        elif step.action == "python" or (_is_image_making(step) and step.run):
             d = _python(r, fresh)
         elif _is_image_making(step):
             d = _image(r, backend)

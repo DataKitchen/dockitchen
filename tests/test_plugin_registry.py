@@ -48,7 +48,7 @@ def _module(kind="step", name="shout", api_version=1, **extra):
 
 
 def _manifest(path, **kw):
-    data = {"api_version": 1, "kind": "step", "name": "shout", **kw}
+    data = {"api_version": 1, "kind": "step", "name": "shout", "command": ["shout"], **kw}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({k: v for k, v in data.items() if v is not None}))
     return path

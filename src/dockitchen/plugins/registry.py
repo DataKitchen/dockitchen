@@ -107,6 +107,14 @@ def _manifest_schema() -> dict:
     return json.loads((SCHEMAS / "manifest.schema.json").read_text())
 
 
+def step_manifest_problems(data: dict) -> list[str]:
+    """What a `kind: step` manifest lacks beyond the schema: a non-empty `command`."""
+    cmd = data.get("command")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) and a for a in cmd):
+        return ["a step needs command: a non-empty list of strings (the argv)"]
+    return []
+
+
 def _load_manifest(name: str, path: Path, source: str) -> Plugin:
     from dockitchen.engine.templates_lib import check_schema
     try:
@@ -117,6 +125,8 @@ def _load_manifest(name: str, path: Path, source: str) -> Plugin:
         raise PluginError(name, f"{path}: the manifest must be a mapping", source=f"{source}:{path}")
     kind = data.get("kind") if data.get("kind") in KINDS else None
     errs = check_schema(data, _manifest_schema(), "manifest")
+    if not errs and data["kind"] == "step":
+        errs = step_manifest_problems(data)
     if errs:
         raise PluginError(name, f"{path}: " + "; ".join(errs), kind, f"{source}:{path}")
     try:

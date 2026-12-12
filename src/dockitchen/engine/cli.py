@@ -835,7 +835,7 @@ def _template_step(doc: str, snap, spec: dict, last: Step, made: dict, backend,
     extra = _version_extra(spec, version)
     if action == "review" and not spec.get("meta"):
         extra["no_meta"] = True      # only the review round gets the meta-review
-    for k in ("when", "venv", "params", "free_form"):
+    for k in ("when", "venv", "params", "free_form", "secrets"):
         if spec.get(k) is not None:
             extra[k] = spec[k]
     if spec.get("uses"):        # read an earlier template step's output (images read the section summaries)
@@ -850,7 +850,7 @@ def _template_step(doc: str, snap, spec: dict, last: Step, made: dict, backend,
                            "style_spec": load_image_style(style, snap.part(image_style_path(style)))}
     body = snap.part(spec.get("body")) if spec.get("body") else (spec.get("label", "") + "\n")
     st = Step(id=step_id, after=last.id, action=action, scope=spec.get("scope") or "document",
-              target=spec.get("target"), model=None if action == "python" else
+              target=spec.get("target"), plugin=spec.get("plugin"), model=None if action in ("python", "plugin") else
               str(_state(doc).get("default_model") or DEFAULT_MODEL),
               reviewers=list(spec.get("reviewers") or []), from_review=None, run=run, position=None,
               publisher=None, body=body, extra=extra, reproducible=True,

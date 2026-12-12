@@ -501,6 +501,8 @@ def validate(t: dict) -> list[str]:
             errs.append(f"step {st.get('id')}: needs label and action (a child may only change a parent step's params)")
         if a == "python" and not st.get("run"):
             errs.append(f"step {st.get('id')}: a python step needs run:")
+        if a == "plugin" and not st.get("plugin"):
+            errs.append(f"step {st.get('id')}: a plugin step needs plugin: (a step plugin's name)")
         if a == "python" and st.get("run", "").startswith("actions/") and \
                 not (actions_root() / st["run"]).is_file():
             errs.append(f"step {st.get('id')}: {st['run']} not found under {actions_root()}")

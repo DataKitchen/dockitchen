@@ -13,10 +13,10 @@ from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
-           "guard", "score", "judge"]
+           "guard", "score", "judge", "plugin"]
 SCOPES = ["title", "heading", "paragraph", "image", "subsection", "section", "document"]
 KEY_ORDER = ["id", "after", "action", "scope", "target", "persona", "model", "reviewers",
-             "from_review", "run", "reproducible", "position", "publisher", "backend", "base", "against"]
+             "from_review", "run", "reproducible", "position", "publisher", "backend", "base", "against", "plugin"]
 _HEADING = (re.compile(r"h:\S+|section:[a-z0-9-]+"), "h:<slug>, h:<section>.<slug> or section:<slug> (a role)")
 TARGET_FORMS = {
     "title": (re.compile(r"t\d*"), "t"),
@@ -48,6 +48,7 @@ class Step:
     backend: Optional[str] = None
     base: Optional[str] = None
     against: Optional[str] = None
+    plugin: Optional[str] = None      # action plugin: the step plugin's name (front matter `params:`, `secrets:` are extra)
     body: str = ""
     path: Optional[Path] = None
     extra: dict = field(default_factory=dict)
@@ -64,7 +65,7 @@ def load_step(path: Path) -> Step:
         raise ValueError(f"{path}: missing YAML front matter")
     meta = yaml.safe_load(m.group(1)) or {}
     kw = {k: meta[k] for k in KEY_ORDER if k in meta}
-    for k in ("id", "after", "target", "from_review", "base", "against"):
+    for k in ("id", "after", "target", "from_review", "base", "against", "plugin"):
         if k in kw and kw[k] is not None:
             kw[k] = str(kw[k])
     extra = {k: v for k, v in meta.items() if k not in KEY_ORDER}
@@ -137,6 +138,7 @@ def validate(step: Step) -> list[str]:
     needs = {"review": ("reviewers", "at least one reviewer"),
              "apply-review": ("from_review", "from_review (the review step to apply)"),
              "python": ("run", "run (the script to run)"),
+             "plugin": ("plugin", "plugin (the step plugin's name)"),
              "publish": ("publisher", "a publisher"),
              "edit": ("base", "base (the step whose output was hand-edited)"),
              "guard": ("against", "against (the incumbent step to guard against)"),

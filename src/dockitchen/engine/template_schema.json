@@ -156,6 +156,7 @@
           "action": {
             "enum": [
               "python",
+              "plugin",
               "review",
               "revise",
               "loop",
@@ -173,15 +174,23 @@
             "description": "python: plugins/<file>.py (in the template) or actions/<file>.py (in writer/)"
           },
           "venv": {
-            "enum": [
-              "context-observability",
-              "writer"
-            ],
-            "description": "python: run the plugin in this named interpreter"
+            "type": "string",
+            "description": "python: run the plugin in this named interpreter (a name in the workspace's venvs:)"
+          },
+          "plugin": {
+            "type": "string",
+            "description": "plugin: the name of a step plugin (the workspace's or pack's plugins:, an installed entry point, or bundled)"
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "plugin: env var names of keys the step sees, besides those its manifest declares"
           },
           "params": {
             "type": "object",
-            "description": "python: passed to the plugin as ctx.params; a child template can override them"
+            "description": "python and plugin: passed to the step (ctx.params); a child template can override them"
           },
           "reviewers": {
             "type": "array",

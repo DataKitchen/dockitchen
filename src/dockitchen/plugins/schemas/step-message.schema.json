@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dockitchen/plugins/step-message.schema.json",
+  "title": "DocKitchen step protocol: one JSON object per line between the engine and a step subprocess",
+  "description": "No stability promise before 1.0; api_version is 1. The engine writes `job` first, then `model_result` or `model_error` answers on the step's stdin. The step writes any number of log, model, asset, review and variant lines on stdout, then exactly one result or error. Anything else on stdout is a protocol error.",
+  "oneOf": [
+    {"$ref": "#/$defs/job"}, {"$ref": "#/$defs/model_result"}, {"$ref": "#/$defs/model_error"},
+    {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/model"}, {"$ref": "#/$defs/asset"}, {"$ref": "#/$defs/review"},
+    {"$ref": "#/$defs/variant"}, {"$ref": "#/$defs/result"}, {"$ref": "#/$defs/error"}
+  ],
+  "$defs": {
+    "job": {
+      "description": "engine -> step, the first line",
+      "type": "object",
+      "required": ["type", "api_version", "document", "target", "note", "params", "sources", "run_dir", "doc_root"],
+      "properties": {
+        "type": {"enum": ["job"]},
+        "api_version": {"type": "integer"},
+        "document": {"type": "string", "description": "the parent step's document, Markdown with id markers"},
+        "target": {"type": ["string", "null"]},
+        "note": {"type": "string", "description": "the step file's body"},
+        "params": {"type": "object"},
+        "sources": {"type": "object", "description": "name -> absolute path of each file under the document's sources/"},
+        "secrets": {"type": "array", "items": {"type": "string"}, "description": "the declared secret names, set in the step's environment"},
+        "run_dir": {"type": "string", "description": "absolute; the step's working directory"},
+        "doc_root": {"type": "string", "description": "absolute; the document's folder"}
+      }
+    },
+    "model_result": {
+      "description": "engine -> step, the answer to a model line",
+      "type": "object",
+      "required": ["type", "id", "text"],
+      "properties": {"type": {"enum": ["model_result"]}, "id": {"type": "integer"}, "text": {"type": "string"}}
+    },
+    "model_error": {
+      "description": "engine -> step, a model line the engine could not serve",
+      "type": "object",
+      "required": ["type", "id", "error"],
+      "properties": {"type": {"enum": ["model_error"]}, "id": {"type": "integer"}, "error": {"type": "string"}}
+    },
+    "log": {
+      "type": "object",
+      "required": ["type", "message"],
+      "properties": {"type": {"enum": ["log"]}, "message": {"type": "string"}}
+    },
+    "model": {
+      "description": "step -> engine: a model call; the step then reads the answer from stdin",
+      "type": "object",
+      "required": ["type", "id", "role", "system", "user"],
+      "properties": {
+        "type": {"enum": ["model"]},
+        "id": {"type": "integer"},
+        "role": {"type": "string", "description": "writer, reviewer, meta-review, design or template"},
+        "system": {"type": "string"},
+        "user": {"type": "string"},
+        "model": {"type": "string", "description": "optional model string (provider:model or a bare id)"}
+      }
+    },
+    "asset": {
+      "type": "object",
+      "required": ["type", "path"],
+      "properties": {"type": {"enum": ["asset"]}, "path": {"type": "string", "minLength": 1, "description": "relative to run_dir"}}
+    },
+    "review": {
+      "type": "object",
+      "required": ["type", "findings"],
+      "properties": {"type": {"enum": ["review"]}, "findings": {"type": "object", "description": "the findings contract, findings.schema.json"}}
+    },
+    "variant": {
+      "type": "object",
+      "required": ["type", "name", "document"],
+      "properties": {
+        "type": {"enum": ["variant"]},
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+        "document": {"type": "string"}
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["type", "document"],
+      "properties": {"type": {"enum": ["result"]}, "document": {"type": "string"}}
+    },
+    "error": {
+      "type": "object",
+      "required": ["type", "message"],
+      "properties": {"type": {"enum": ["error"]}, "message": {"type": "string"}}
+    }
+  }
+}

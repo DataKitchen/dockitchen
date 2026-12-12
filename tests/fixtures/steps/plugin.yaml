@@ -1,0 +1,9 @@
+name: echo
+api_version: 1
+kind: step
+description: A test step. Upper-cases the document's text, logs, asks the model once, adds an asset, sends one review and one variant.
+command: ["{python}", "echo_step.py"]
+files: [echo_step.py]
+secrets: [ECHO_TOKEN]
+timeout: 30
+reproducible: true
