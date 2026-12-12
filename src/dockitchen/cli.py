@@ -3,7 +3,7 @@ import argparse
 import importlib
 import sys
 
-from dockitchen import __version__
+from dockitchen import __version__, jsonout
 
 TAGLINE = "DocKitchen: Repeatable content, made by your team with AI."
 
@@ -146,11 +146,17 @@ def main(argv: list[str] | None = None) -> int:
     if _is_hook(argv):
         return _hook(argv)
     saved = os.environ.get(workspace.ENV)
-    try:
-        flag, argv = _take_workspace_flag(argv)
+
+    def resolved_main(argv: list[str]) -> int:
         if flag is not None:        # the flag wins over $DOCKITCHEN_WORKSPACE; child processes inherit it
             os.environ[workspace.ENV] = str(workspace.resolve(flag))
         return _main(argv)
+    try:
+        flag, argv = _take_workspace_flag(argv)
+        json_on, argv = jsonout.take_json_flag(argv)
+        if json_on:                 # one JSON object on stdout (jsonout.py)
+            return jsonout.run(argv, resolved_main)
+        return resolved_main(argv)
     except workspace.WorkspaceError as e:   # no workspace, an unknown one, or one needing a newer dockitchen
         print(e, file=sys.stderr)
         return 2

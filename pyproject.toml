@@ -16,7 +16,12 @@ all = ["anthropic>=1.0", "keyring>=25", "litellm>=1.50"]
 dockitchen = "dockitchen.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = [
+    "jsonschema>=4.26.0",
+    "mcp>=2.3.0",
+    "pytest",
+    "ruff",
+]
 
 [build-system]
 requires = ["hatchling"]

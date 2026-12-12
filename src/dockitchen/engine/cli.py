@@ -30,6 +30,7 @@ from dockitchen.engine import ids as _ids
 from dockitchen.engine import current, heads, lockfile, migrate, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
+from dockitchen import jsonout
 from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
 
@@ -1989,12 +1990,18 @@ def main(argv: Optional[list[str]] = None) -> int:
                 current.ensure(args.doc)      # a fresh clone has no working copy: write it before the command reads it
         return args.fn(args)
     except BadInput as e:
+        if jsonout.active():        # --json: jsonout.run makes the error object
+            raise
         print(f"error: {e}")
         return BAD
     except WorkspaceError as e:     # outside any workspace: one line on stderr, no traceback
+        if jsonout.active():
+            raise
         print(e, file=sys.stderr)
         return BAD
     except Exception as e:  # never exit 1 on a crash: 1 means a stop to decide on
+        if jsonout.active():
+            raise
         traceback.print_exc()
         print(f"error: {type(e).__name__}: {e}")
         return BAD

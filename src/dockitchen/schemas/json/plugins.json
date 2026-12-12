@@ -1,0 +1,144 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "plugins",
+ "description": "`dockitchen plugins --json`: the plugins that won, what they shadowed, the refused ones.",
+ "type": "object",
+ "properties": {
+  "plugins": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "backend",
+       "step",
+       "destination"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "api_version": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "kind",
+     "name",
+     "source",
+     "api_version"
+    ]
+   }
+  },
+  "shadowed": {
+   "type": "array",
+   "items": {
+    "allOf": [
+     {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "enum": [
+         "backend",
+         "step",
+         "destination"
+        ]
+       },
+       "name": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string"
+       },
+       "api_version": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "kind",
+       "name",
+       "source",
+       "api_version"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "shadows": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "enum": [
+           "backend",
+           "step",
+           "destination"
+          ]
+         },
+         "name": {
+          "type": "string"
+         },
+         "source": {
+          "type": "string"
+         },
+         "api_version": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "kind",
+         "name",
+         "source",
+         "api_version"
+        ]
+       }
+      },
+      "required": [
+       "shadows"
+      ]
+     }
+    ]
+   }
+  },
+  "refused": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "source": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "kind",
+     "source",
+     "reason"
+    ]
+   }
+  }
+ },
+ "required": [
+  "plugins",
+  "shadowed",
+  "refused"
+ ]
+}

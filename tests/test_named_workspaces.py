@@ -92,11 +92,16 @@ def test_resolve_name_or_path(ws, tmp_path, monkeypatch):
 
 
 def test_unknown_name_exits_2(capsys, monkeypatch):
-    code, _, err = run(capsys, "--workspace", "nope", "workspace", "--json")
+    code, _, err = run(capsys, "--workspace", "nope", "workspace")
     assert code == 2 and err.strip() == "unknown workspace 'nope'; known: none (dockitchen workspace list)"
+    code, out, _ = run(capsys, "--workspace", "nope", "workspace", "--json")     # --json: the error object (2.4)
+    assert code == 2 and json.loads(out) == {"error": "unknown workspace 'nope'; known: none (dockitchen workspace "
+                                                      "list)", "code": 2}
     monkeypatch.setenv(ENV, "nope")
-    code, _, err = run(capsys, "workspace", "--json")
+    code, _, err = run(capsys, "workspace")
     assert code == 2 and "unknown workspace 'nope'" in err
+    code, out, _ = run(capsys, "workspace", "--json")
+    assert code == 2 and "unknown workspace 'nope'" in json.loads(out)["error"]
 
 
 def test_flag_beats_env(ws, monkeypatch, capsys):
@@ -134,14 +139,14 @@ def test_current_outside(ws, tmp_path, monkeypatch, capsys):
     outside = tmp_path / "elsewhere"
     outside.mkdir()
     monkeypatch.chdir(outside)
-    code, _, err = run(capsys, "workspace", "--json")                       # nothing named: the Step 2.0 error
-    assert code == 2 and f"no {FILE} in" in err
+    code, out, _ = run(capsys, "workspace", "--json")                       # nothing named: the Step 2.0 error
+    assert code == 2 and f"no {FILE} in" in json.loads(out)["error"]
     userconfig.add("alpha", a)
     code, out, _ = run(capsys, "workspace", "--json")
     assert code == 0 and json.loads(out)["root"] == str(a.resolve())
     (a / FILE).unlink()                                                    # a current that has gone away says so
-    code, _, err = run(capsys, "workspace", "--json")
-    assert code == 2 and "workspace 'alpha' points to" in err
+    code, out, _ = run(capsys, "workspace", "--json")
+    assert code == 2 and "workspace 'alpha' points to" in json.loads(out)["error"]
 
 
 def test_save_is_atomic_and_leaves_no_temp(ws):

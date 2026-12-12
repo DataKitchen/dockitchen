@@ -61,14 +61,19 @@ def _must(argv: list[str], env: dict, cwd: Path) -> str:
     return out
 
 
-# a draft step with a fixed id (`dockitchen add` names a step by the time), as conftest's tests make one
-ADD_DRAFT = """import sys
+# a step with a fixed id (`dockitchen add` names a step by the time), made as conftest's tests make one
+ADD_STEP = """import json, sys
 from dockitchen.engine.steps import Step, new_step_path, save_step, set_current
-doc = sys.argv[1]
-save_step(Step(id="s001", after="seed", action="draft", persona="writers/house", body="Draft it for engineers.\\n",
-               path=new_step_path(doc, "s001", "draft")))
-set_current(doc, "s001")
+doc, kw = sys.argv[1], json.loads(sys.argv[2])
+save_step(Step(**kw, path=new_step_path(doc, kw["id"], kw["action"])))
+set_current(doc, kw["id"])
 """
+
+
+def add_step(f: Fixture, id: str, doc: str = DOC, **step) -> None:
+    """Save step `id` of `doc` (Step's fields as keywords) and make it current."""
+    subprocess.run([sys.executable, "-c", ADD_STEP, doc, json.dumps({"id": id, **step})], cwd=f.root, check=True,
+                   env={**os.environ, **f.env})
 
 
 def build(base: Path) -> Fixture:
@@ -119,7 +124,8 @@ def build(base: Path) -> Fixture:
         subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=git)
     _must(["workspace", "add", "cases", str(root)], env, root)
     _must(["new", DOC, "--template", "post", "--input", "title=A title", "--input", "audience=engineers"], env, root)
-    subprocess.run([sys.executable, "-c", ADD_DRAFT, DOC], cwd=root, check=True, env={**os.environ, **env})
+    f = Fixture(root=root, docs=docs, home=home, responses=responses, env=env)
+    add_step(f, "s001", after="seed", action="draft", persona="writers/house", body="Draft it for engineers.\n")
     responses.write_text(json.dumps([f"<text>{DRAFT}</text>"]))
     _must(["run", DOC, "s001", "--no-review", "--no-steps"], env, root)
     responses.write_text("[]")                 # from here on a model call fails
@@ -131,7 +137,7 @@ def build(base: Path) -> Fixture:
     made.unlink()
     for args in (("add", "-A"), ("commit", "-q", "-m", "a document, a test case and a request")):
         subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=git)
-    return Fixture(root=root, docs=docs, home=home, responses=responses, env=env)
+    return f
 
 
 # command name -> its argv on the case workspace (Fixture -> argv)
@@ -146,8 +152,11 @@ CASES: dict[str, Callable[[Fixture], list[str]]] = {
     "test": lambda f: ["test", "post", "--json"],
     "example suggest": lambda f: ["example", "suggest", "post", "--json"],
     "publish": lambda f: ["publish", "--pending", "--dry-run", "--json"],
-    "publish-queue process": lambda f: ["publish-queue", "process", "--dry-run"],
+    "publish-queue process": lambda f: ["publish-queue", "process", "--dry-run", "--json"],
 }
+
+# natives that printed JSON without a flag before 2.4 (and took none): their goldens were recorded without --json
+FLAG_DROPPED = ("publish-queue process",)
 
 # the commands whose --json output was there before Step 2.4: pinned byte for byte (tests/fixtures/json_golden/)
 NATIVE_CASES = ("workspace", "workspace list", "plugins", "org status", "template list", "template show",

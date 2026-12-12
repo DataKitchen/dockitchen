@@ -1,0 +1,57 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "template show",
+ "description": "`dockitchen template show <name> --json`: the template viewer's data.",
+ "type": "object",
+ "properties": {
+  "name": {
+   "type": "string"
+  },
+  "label": {
+   "type": "string"
+  },
+  "description": {
+   "type": "string"
+  },
+  "version": {
+   "type": "integer"
+  },
+  "extends": {
+   "type": "string"
+  },
+  "template": {
+   "type": "object"
+  },
+  "files": {
+   "type": "object"
+  },
+  "sources": {
+   "type": "object"
+  },
+  "destinations": {
+   "type": "array",
+   "items": {
+    "type": "object"
+   }
+  },
+  "calls": {
+   "type": "object"
+  },
+  "documents": {
+   "type": "integer"
+  }
+ },
+ "required": [
+  "name",
+  "label",
+  "description",
+  "version",
+  "extends",
+  "template",
+  "files",
+  "sources",
+  "destinations",
+  "calls",
+  "documents"
+ ]
+}

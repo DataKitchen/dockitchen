@@ -1,0 +1,12 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "error",
+ "description": "Any command with --json that ends with exit code 2: one sentence and the exit code.",
+ "type": "object",
+ "properties": {
+  "error": {"type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\n]*$"},
+  "code": {"const": 2}
+ },
+ "required": ["error", "code"],
+ "additionalProperties": false
+}

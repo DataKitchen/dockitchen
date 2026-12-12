@@ -1,0 +1,65 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "workspace list",
+ "description": "`dockitchen workspace list --json`: the named workspaces in the user config.",
+ "type": "object",
+ "properties": {
+  "config": {
+   "type": "string"
+  },
+  "current": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "workspaces": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "current": {
+      "type": "boolean"
+     },
+     "path": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "remote": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "branch": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "exists": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "current",
+     "path",
+     "remote",
+     "branch",
+     "exists"
+    ]
+   }
+  }
+ },
+ "required": [
+  "config",
+  "current",
+  "workspaces"
+ ]
+}

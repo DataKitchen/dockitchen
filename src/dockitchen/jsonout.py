@@ -1,0 +1,201 @@
+"""`--json` on every command (Step 2.4, Design calls 1 and 2): with the flag, stdout carries exactly one JSON object.
+
+A command whose `--json` output was there before 2.4 (NATIVE) prints its own shape, byte for byte as before. Every
+other command prints the envelope `{"code", "lines", "warnings", ...its own keys}`: `lines` is the text it would
+have printed, one string per line; `warnings` what it passed to warn(); its keys what it passed to put(). A command
+that ends with exit code 2 (bad input, outside a workspace, a usage error, a crash) prints the error object
+`{"error": "<one sentence>", "code": 2}` instead. While the command runs, Python's `sys.stdout` is captured and file
+descriptor 1 points at stderr, so whatever a child process (git, a step, a plugin) writes goes to stderr. Each
+shape's JSON Schema is `schemas/json/<command>.json` (spaces as dashes), the error object's `schemas/json/error.json`.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import re
+import sys
+import traceback
+from typing import Callable
+
+# The commands that printed JSON before 2.4: their shapes stay byte-compatible. `publish` only with `--pending`;
+# `publish-queue process` always prints JSON, so the flag is dropped and nothing is captured.
+NATIVE = frozenset({"workspace", "workspace list", "plugins", "org status", "template list", "template show",
+                    "check-replay", "test", "example suggest", "publish", "publish-queue process"})
+# Never wrapped: `hook` must stay silent for Claude Code, `mcp`'s stdout is the protocol, `job run` is the internal
+# worker of a background job (its output goes to the job's files).
+EXCLUDED = frozenset({"hook", "mcp", "job run"})
+# Commands whose name has two words: `<group> <subcommand>`.
+GROUPS = {"template", "example", "workspace", "org", "site", "publish-queue", "plugin", "connect", "locks", "comment",
+          "job"}
+FLAG = "--json"
+HELP = ("-h", "--help")
+MAX_ERROR = 300
+
+_state: dict | None = None      # {"fields": {...}, "warnings": [...]} while a command runs under --json
+
+
+class UsageError(Exception):
+    """argparse's error() under --json: a usage error becomes the error object instead of exiting."""
+
+
+def _before_dashdash(argv: list[str]) -> list[str]:
+    return argv[:argv.index("--")] if "--" in argv else argv
+
+
+def command_name(argv: list[str]) -> str:
+    """The command `argv` runs (the global flags already taken out): `status`, `template show`; "" for none."""
+    head = _before_dashdash(argv)
+    if not head or head[0].startswith("-"):
+        return ""
+    if head[0] in GROUPS and len(head) > 1 and not head[1].startswith("-"):
+        return f"{head[0]} {head[1]}"
+    return head[0]
+
+
+def _native(argv: list[str]) -> bool:
+    """Does `argv` (its --json kept or taken out) print a shape that was there before 2.4?"""
+    head = _before_dashdash(argv)
+    name = command_name(argv)
+    if name not in NATIVE or any(h in head for h in HELP):     # help is text: it goes into the envelope
+        return False
+    return name != "publish" or "--pending" in head
+
+
+def take_json_flag(argv: list[str]) -> tuple[bool, list[str]]:
+    """Take `--json` out of argv wherever it stands before `--`. A native command gets it back (at the end, before
+    `--`) to print its own shape; `publish-queue process` prints JSON anyway and gets nothing. An excluded command
+    keeps argv as it is."""
+    head = _before_dashdash(argv)
+    if FLAG not in head:
+        return False, argv
+    rest = argv[len(head):]
+    out = [a for a in head if a != FLAG]
+    name = command_name(out)
+    if name in EXCLUDED:
+        return False, argv
+    if _native(out) and name != "publish-queue process":
+        out.append(FLAG)
+    return True, out + rest
+
+
+def active() -> bool:
+    """Is a command running under --json?"""
+    return _state is not None
+
+
+def put(**fields) -> None:
+    """Add keys to the command's JSON object (nothing when not under --json)."""
+    if _state is not None:
+        _state["fields"].update(fields)
+
+
+def warn(text: str) -> None:
+    """`warning: <text>` on stderr, and under --json into the object's `warnings`."""
+    print(f"warning: {text}", file=sys.stderr)
+    if _state is not None:
+        _state["warnings"].append(text)
+
+
+def error_message(text: str, command: str) -> str:
+    """The error object's sentence: the first line of `text`, whitespace collapsed, at most MAX_ERROR characters;
+    `<command> failed` when there is no text."""
+    first = next((ln for ln in str(text).splitlines() if ln.strip()), "")
+    msg = re.sub(r"\s+", " ", first).strip()
+    if not msg:
+        return f"{command or 'dockitchen'} failed"
+    return msg if len(msg) <= MAX_ERROR else msg[:MAX_ERROR - 1].rstrip() + "…"
+
+
+class _Capture(io.StringIO):
+    """sys.stdout while a command runs: Python-level prints land here. A child handed sys.stdout gets descriptor 1,
+    which points at stderr for the command's duration."""
+
+    def fileno(self) -> int:
+        return 1
+
+    def isatty(self) -> bool:
+        return False
+
+
+def _usage_error(self: argparse.ArgumentParser, message: str):
+    self.print_usage(sys.stderr)
+    raise UsageError(message)
+
+
+def _last_error_line(text: str) -> str:
+    """The last `error: ...` line a command printed (the engine prints its bad-input line that way)."""
+    for ln in reversed(text.splitlines()):
+        if ln.startswith("error: "):
+            return ln[len("error: "):]
+    return ""
+
+
+def _refusal(e: Exception) -> bool:
+    """Bad input, no workspace, a git sync that failed: said in one line, no traceback. Imported here, after the
+    command ran: importing the engine up front registers the bundled backends, which `plugins` would then list."""
+    from dockitchen import gitsync
+    from dockitchen.engine.cli import BadInput
+    from dockitchen.workspace import WorkspaceError
+    return isinstance(e, (BadInput, WorkspaceError, gitsync.SyncError))
+
+
+def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
+    """Run `fn(argv)` under --json and print its one JSON object; return its exit code."""
+    global _state
+    name, native = command_name(argv), _native(argv)
+    out = sys.stdout
+    out.flush()
+    sys.stderr.flush()
+    saved_fd = os.dup(1)
+    os.dup2(2, 1)
+    buf = _Capture()
+    sys.stdout = buf
+    saved_error = argparse.ArgumentParser.error
+    argparse.ArgumentParser.error = _usage_error
+    outer = _state                          # a command that runs another in process under --json (github-action)
+    _state = state = {"fields": {}, "warnings": []}
+    code, error = 0, None
+    try:
+        try:
+            code = fn(argv)
+            code = 0 if code is None else int(code)
+        except UsageError as e:
+            error = str(e)
+        except SystemExit as e:             # --help and --version exit 0; a text is a refusal
+            if e.code is None or isinstance(e.code, int):
+                code = e.code or 0
+            else:
+                error = str(e.code)
+        except Exception as e:  # noqa: BLE001 - a refusal is one line; a crash adds its traceback on stderr
+            if _refusal(e):
+                error = str(e)
+            else:
+                traceback.print_exc()
+                error = f"{type(e).__name__}: {e}"
+    finally:
+        argparse.ArgumentParser.error = saved_error
+        _state = outer
+        sys.stdout = out
+        sys.stderr.flush()
+        os.dup2(saved_fd, 1)
+        os.close(saved_fd)
+    text = buf.getvalue()
+    if error is not None:
+        code = 2
+    if native and error is None:            # its own shape, as it printed it
+        out.write(text)
+        out.flush()
+        return code
+    if code == 2:
+        if text:                            # the human text is not lost: it goes to stderr
+            sys.stderr.write(text if text.endswith("\n") else text + "\n")
+            sys.stderr.flush()
+        obj = {"error": error_message(error if error else _last_error_line(text), name), "code": 2}
+    else:
+        obj = {"code": code, "lines": text.splitlines(), "warnings": list(state["warnings"]),
+               **{k: v for k, v in state["fields"].items() if k not in ("code", "lines", "warnings")}}
+    out.write(json.dumps(obj) + "\n")
+    out.flush()
+    return code

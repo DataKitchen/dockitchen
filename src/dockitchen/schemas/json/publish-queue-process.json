@@ -1,0 +1,43 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "publish-queue process",
+ "description": "`dockitchen publish-queue process`: the list of request results (always JSON; --json changes nothing).",
+ "type": "array",
+ "items": {
+  "type": "object",
+  "properties": {
+   "file": {
+    "type": [
+     "string",
+     "null"
+    ]
+   },
+   "doc": {
+    "type": [
+     "string",
+     "null"
+    ]
+   },
+   "target": {
+    "type": [
+     "string",
+     "null"
+    ]
+   },
+   "status": {
+    "enum": [
+     "done",
+     "would-publish",
+     "failed"
+    ]
+   }
+  },
+  "required": [
+   "file",
+   "doc",
+   "target",
+   "status"
+  ],
+  "description": "one publish request's result (publish_queue.process_one): also publisher, settings, step, path, error, commit and others"
+ }
+}

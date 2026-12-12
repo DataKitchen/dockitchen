@@ -1,0 +1,77 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "org status",
+ "description": "`dockitchen org status --json`: the workspace's org pack.",
+ "type": "object",
+ "properties": {
+  "name": {
+   "type": "string"
+  },
+  "repo": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "rev": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "path": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "root": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "override": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "head": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "warning": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "error": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "shadowed": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  }
+ },
+ "required": [
+  "name",
+  "repo",
+  "rev",
+  "path",
+  "root",
+  "override",
+  "head",
+  "warning",
+  "error",
+  "shadowed"
+ ]
+}

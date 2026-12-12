@@ -1,0 +1,121 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "test",
+ "description": "`dockitchen test --json`: the template test cases checked with no model, or with --live each live run.",
+ "oneOf": [
+  {
+   "type": "object",
+   "properties": {
+    "cases": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "template": {
+        "type": "string"
+       },
+       "case": {
+        "type": "string"
+       },
+       "ok": {
+        "type": "boolean"
+       },
+       "problems": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "notes": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "template",
+       "case",
+       "ok",
+       "problems",
+       "notes"
+      ]
+     }
+    },
+    "failed": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "cases",
+    "failed"
+   ]
+  },
+  {
+   "type": "object",
+   "properties": {
+    "live": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "template": {
+        "type": "string"
+       },
+       "case": {
+        "type": "string"
+       },
+       "draft": {
+        "type": "string"
+       },
+       "words": {
+        "type": "array",
+        "items": {
+         "type": "integer"
+        }
+       },
+       "shape": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "voice_ok": {
+        "type": [
+         "boolean",
+         "null"
+        ]
+       },
+       "points": {
+        "type": "object"
+       },
+       "diff": {
+        "type": "string"
+       },
+       "error": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "template",
+       "case",
+       "draft",
+       "words",
+       "shape",
+       "voice_ok",
+       "points",
+       "diff",
+       "error"
+      ]
+     }
+    }
+   },
+   "required": [
+    "live"
+   ]
+  }
+ ]
+}

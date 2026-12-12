@@ -1,0 +1,38 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "example suggest",
+ "description": "`dockitchen example suggest <template> --json`: newer documents that score at least as well as the template's examples.",
+ "type": "object",
+ "properties": {
+  "best": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "since": {
+   "type": "string"
+  },
+  "docs": {
+   "type": "array",
+   "items": {
+    "type": "array",
+    "prefixItems": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "number"
+     }
+    ],
+    "minItems": 2,
+    "maxItems": 2
+   }
+  }
+ },
+ "required": [
+  "best",
+  "since",
+  "docs"
+ ]
+}

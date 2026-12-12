@@ -19,3 +19,11 @@ def test_natives_byte_identical(case_ws, name):
     code, out, err = json_cases.run_json(json_cases.CASES[name](case_ws), case_ws.env, case_ws.root)
     assert code == 0, out + err
     assert json_cases.neutral(out, case_ws) == golden_file(name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", json_cases.FLAG_DROPPED)
+def test_flag_dropped_natives_without_the_flag(case_ws, name):
+    argv = [a for a in json_cases.CASES[name](case_ws) if a != "--json"]
+    code, out, err = json_cases.run_json(argv, case_ws.env, case_ws.root)
+    assert code == 0, out + err
+    assert json_cases.neutral(out, case_ws) == golden_file(name).read_text(encoding="utf-8")

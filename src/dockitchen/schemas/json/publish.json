@@ -1,0 +1,76 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "publish",
+ "description": "`dockitchen publish --json`: with --pending, the list of request results (also printed on exit 2, when a pull, commit or push failed); a publish step or --to prints the envelope.",
+ "oneOf": [
+  {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "doc": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "target": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "enum": [
+       "done",
+       "would-publish",
+       "failed"
+      ]
+     }
+    },
+    "required": [
+     "file",
+     "doc",
+     "target",
+     "status"
+    ],
+    "description": "one publish request's result (publish_queue.process_one): also publisher, settings, step, path, error, commit and others"
+   }
+  },
+  {
+   "type": "object",
+   "properties": {
+    "code": {
+     "enum": [
+      0,
+      1
+     ]
+    },
+    "lines": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "code",
+    "lines",
+    "warnings"
+   ],
+   "description": "the envelope of a shape new in 0.1.0: the exit code, the text the command would have printed, its warnings, its own keys"
+  }
+ ]
+}

@@ -27,7 +27,10 @@ def record() -> None:
     with tempfile.TemporaryDirectory(prefix="dockitchen-golden-") as tmp:
         f = json_cases.build(Path(tmp))
         for name in json_cases.NATIVE_CASES:
-            code, out, err = json_cases.run_json(json_cases.CASES[name](f), f.env, f.root)
+            argv = json_cases.CASES[name](f)
+            if name in json_cases.FLAG_DROPPED:
+                argv = [a for a in argv if a != "--json"]
+            code, out, err = json_cases.run_json(argv, f.env, f.root)
             if code not in (0, 1):
                 raise SystemExit(f"{name}: exit {code}\n{out}{err}")
             golden_file(name).write_text(json_cases.neutral(out, f), encoding="utf-8", newline="")

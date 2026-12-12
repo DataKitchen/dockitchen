@@ -1,0 +1,63 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "workspace",
+ "description": "`dockitchen workspace --json`: the workspace this command finds and every path it resolves.",
+ "type": "object",
+ "properties": {
+  "version": {
+   "type": "string"
+  },
+  "root": {
+   "type": "string"
+  },
+  "docs": {
+   "type": "string"
+  },
+  "state": {
+   "type": "string"
+  },
+  "requires": {
+   "type": "object",
+   "properties": {
+    "spec": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "ok": {
+     "type": "boolean"
+    },
+    "message": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "spec",
+    "ok",
+    "message"
+   ]
+  },
+  "git": {
+   "type": "object"
+  },
+  "org": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "org_root": {
+   "type": [
+    "string",
+    "null"
+   ]
+  }
+ },
+ "required": [
+  "version",
+  "root",
+  "docs",
+  "requires"
+ ]
+}

@@ -1,0 +1,68 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "template list",
+ "description": "`dockitchen template list --json`: one row per template (or its name and the error).",
+ "type": "array",
+ "items": {
+  "oneOf": [
+   {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "extends": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "calls": {
+      "type": "integer"
+     },
+     "destinations": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "documents": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "label",
+     "version",
+     "extends",
+     "description",
+     "calls",
+     "destinations",
+     "documents"
+    ]
+   },
+   {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "error": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "error"
+    ],
+    "additionalProperties": false
+   }
+  ]
+ }
+}

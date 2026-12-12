@@ -1,0 +1,52 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "check-replay",
+ "description": "`dockitchen check-replay --json`: each document's replay check and how many differ.",
+ "type": "object",
+ "properties": {
+  "documents": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "doc": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "ok",
+       "brief-only",
+       "differs"
+      ]
+     },
+     "steps": {
+      "type": "integer"
+     },
+     "answers": {
+      "type": "integer"
+     },
+     "problems": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "doc",
+     "status",
+     "steps",
+     "answers",
+     "problems"
+    ]
+   }
+  },
+  "differ": {
+   "type": "integer"
+  }
+ },
+ "required": [
+  "documents",
+  "differ"
+ ]
+}
