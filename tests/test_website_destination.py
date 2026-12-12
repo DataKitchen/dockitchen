@@ -192,7 +192,7 @@ def test_build_renders_pages_and_lists_newest_first(engine_env, site, capsys):
     code, cap = build([], capsys)
     assert code == 0 and "built 4 pages into" in cap.out
     out = engine_env / "_site"
-    assert sorted(tree(out)) == ["answers/new/index.html", "answers/old/index.html", "index.html", "logo.svg",
+    assert sorted(tree(out)) == [".dockitchen-site", "answers/new/index.html", "answers/old/index.html", "index.html", "logo.svg",
                                  "undated/index.html"]
     home = (out / "index.html").read_text()
     assert "<h1>Home</h1>" in home and "Welcome." in home
@@ -250,6 +250,47 @@ def test_build_refuses_an_out_folder_that_holds_the_site(engine_env, site, capsy
     write_site(site)
     code, cap = build(["--out", str(engine_env)], capsys)
     assert code == 2 and "site" in cap.err and (site / "index.md").exists()
+
+
+def test_build_only_clears_an_out_folder_it_made(engine_env, site, capsys):
+    write_site(site)
+    mine = engine_env / "precious"
+    mine.mkdir()
+    (mine / "keep.txt").write_text("mine")
+    code, cap = build(["--out", str(mine)], capsys)
+    assert code == 2 and ".dockitchen-site" in cap.err and (mine / "keep.txt").read_text() == "mine"
+    code, cap = build(["--out", str(engine_env)], capsys)
+    assert code == 2 and (site / "index.md").exists()
+    empty = engine_env / "empty"
+    empty.mkdir()
+    assert build(["--out", str(empty)], capsys)[0] == 0
+    (empty / "stale.html").write_text("old")
+    assert build(["--out", str(empty)], capsys)[0] == 0       # it made the folder: the next build replaces it
+    assert not (empty / "stale.html").exists()
+
+
+def test_build_skips_symlinks(engine_env, site, capsys, tmp_path):
+    write_site(site)
+    outside = tmp_path / "secret"
+    outside.mkdir()
+    (outside / "s.md").write_text("# Secret\n")
+    (outside / "s.txt").write_text("secret")
+    (site / "link.md").symlink_to(outside / "s.md")
+    (site / "link.txt").symlink_to(outside / "s.txt")
+    (site / "linkdir").symlink_to(outside, target_is_directory=True)
+    code, cap = build([], capsys)
+    assert code == 0 and "built 4 pages" in cap.out
+    names = sorted(tree(engine_env / "_site"))
+    assert not any("link" in n or "secret" in n.lower() for n in names)
+
+
+def test_build_names_two_pages_with_one_output(engine_env, site, capsys):
+    (site / "a").mkdir()
+    (site / "a.md").write_text("# A\n")
+    (site / "a" / "index.md").write_text("# A again\n")
+    code, cap = build([], capsys)
+    assert code == 2 and "a.md" in cap.err and "a/index.md" in cap.err and "a/index.html" in cap.err
+    assert not (engine_env / "_site").exists()
 
 
 def test_build_reports_a_bad_front_matter(engine_env, site, capsys):

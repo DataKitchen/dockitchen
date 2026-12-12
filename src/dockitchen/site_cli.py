@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import shutil
 import sys
@@ -41,6 +42,19 @@ code,pre{background:#f4f4f2}pre{padding:.75rem;overflow:auto}table{border-collap
 </body>
 </html>
 """
+
+
+MARKER = ".dockitchen-site"
+
+
+def _files(site: Path) -> list[Path]:
+    """The regular files under the site folder, sorted, skipping hidden names and every symlink (a link could point
+    out of the folder)."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(site, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not (Path(dirpath) / d).is_symlink())
+        found += [Path(dirpath) / f for f in filenames if not f.startswith(".") and not (Path(dirpath) / f).is_symlink()]
+    return sorted(found, key=lambda p: p.relative_to(site).as_posix())
 
 
 class SiteError(Exception):
@@ -104,17 +118,30 @@ def build(site: Path, out: Path, library: Path | None = None) -> int:
     if out == site or out in site.parents or site in out.parents:
         raise SiteError(f"the output folder {out} and the site folder {site} must be separate folders")
     lay = site / "_layout.html"
-    layout = lay.read_text() if lay.is_file() else DEFAULT_LAYOUT
-    pages = [Page(site, p) for p in sorted(site.rglob("*.md"), key=lambda p: p.relative_to(site).as_posix())
-             if not any(part.startswith(".") for part in p.relative_to(site).parts)]
+    layout = lay.read_text() if lay.is_file() and not lay.is_symlink() else DEFAULT_LAYOUT
+    files = _files(site)
+    pages = [Page(site, p) for p in files if p.suffix == ".md"]
+    static = [p for p in files if p.suffix != ".md" and p.name != "_layout.html"]
+    made: dict[str, str] = {}
+    for rel, src in [(p.dest.as_posix(), p.rel.as_posix()) for p in pages] + \
+            [(p.relative_to(site).as_posix(), p.relative_to(site).as_posix()) for p in static]:
+        if rel in made:
+            raise SiteError(f"{made[rel]} and {src} both make {rel}")
+        made[rel] = src
     if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    for f in sorted(site.rglob("*"), key=lambda p: p.relative_to(site).as_posix()):
+        if out.is_dir() and (out / MARKER).is_file():
+            shutil.rmtree(out)
+        elif out.is_dir() and not any(out.iterdir()):
+            pass
+        else:
+            raise SiteError(f"{out} is not empty and `site build` did not make it (no {MARKER} file); "
+                            f"pass an empty or new --out folder, or delete it yourself")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / MARKER).write_text("made by dockitchen site build; the next build replaces this folder\n")
+    for f in static:
         rel = f.relative_to(site)
-        if f.is_file() and f.suffix != ".md" and f.name != "_layout.html" and not any(x.startswith(".") for x in rel.parts):
-            (out / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, out / rel)
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out / rel)
     home = next((p for p in pages if p.dest == Path("index.html")), None)
     others = sorted((p for p in pages if p is not home), key=lambda p: p.rel.as_posix())
     others = sorted((p for p in others if p.date), key=lambda p: p.date, reverse=True) + [p for p in others if not p.date]
