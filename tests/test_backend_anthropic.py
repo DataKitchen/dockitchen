@@ -96,6 +96,25 @@ def test_images_from_read_dirs(monkeypatch, tmp_path):
     assert content[1]["source"]["media_type"] == "image/png"
 
 
+def test_media_type_map_is_explicit(monkeypatch, tmp_path):
+    """T3-2: mimetypes does not know .webp on every Python; the backend uses its own map."""
+    import mimetypes
+    for name in ("a.webp", "b.GIF", "c.jpeg", "d.PNG"):
+        (tmp_path / name).write_bytes(b"x")
+    monkeypatch.setattr(mimetypes, "guess_type", lambda *a, **k: (None, None))
+    calls = _use(monkeypatch)
+    get_backend("anthropic").complete("s", "u", "claude-sonnet-5-5", read_dirs=[str(tmp_path)])
+    types = [b["source"]["media_type"] for b in calls[1]["messages"][0]["content"] if b["type"] == "image"]
+    assert types == ["image/webp", "image/gif", "image/jpeg", "image/png"]
+
+
+def test_an_unreadable_image_is_a_backend_error(monkeypatch, tmp_path):
+    """T3-1: an image that cannot be read (here: a folder that is gone) stops the step, never a traceback."""
+    _use(monkeypatch)
+    with pytest.raises(BackendError, match="FileNotFoundError"):
+        get_backend("anthropic").complete("s", "u", "claude-sonnet-5-5", read_dirs=[str(tmp_path / "gone")])
+
+
 def test_refusal_and_max_tokens(monkeypatch):
     refusal = NS(stop_reason="refusal", stop_details=NS(category="cyber"), content=[], usage=NS())
     _use(monkeypatch, msg=refusal)

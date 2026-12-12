@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import importlib.util
-import mimetypes
 import time
 from pathlib import Path
 
@@ -13,7 +12,9 @@ from . import BackendError, Completion, contract_completion, prices
 
 MAX_TOKENS = 64000
 BETAS = ["server-side-fallback-2026-07-01"]
-IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+               ".gif": "image/gif"}       # explicit: mimetypes does not know .webp on every Python
+IMAGE_SUFFIXES = tuple(MEDIA_TYPES)
 NO_KEY = "no ANTHROPIC_API_KEY (dockitchen connect model anthropic)"
 NO_SDK = "install dockitchen[anthropic]"
 
@@ -27,7 +28,7 @@ def _images(read_dirs: list[str] | None) -> list[dict]:
                    if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
     blocks = []
     for p in files:
-        media = mimetypes.guess_type(p.name)[0] or "image/png"
+        media = MEDIA_TYPES[p.suffix.lower()]
         data = base64.standard_b64encode(p.read_bytes()).decode("ascii")
         blocks.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
     return blocks
@@ -59,9 +60,9 @@ class AnthropicBackend:
         key = keys.get("ANTHROPIC_API_KEY")
         if not key:
             raise BackendError(f"{NO_KEY}: set ANTHROPIC_API_KEY or run `dockitchen connect model anthropic`")
-        content = [*_images(read_dirs), {"type": "text", "text": user}]
         start = time.monotonic()
         try:
+            content = [*_images(read_dirs), {"type": "text", "text": user}]     # an unreadable image: a BackendError
             client = anthropic.Anthropic(api_key=key)
             with client.beta.messages.stream(
                     model=model, max_tokens=MAX_TOKENS,
