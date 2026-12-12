@@ -158,7 +158,7 @@ def test_clone_example_never_prompts_for_a_password(example_url, monkeypatch, ca
     real = subprocess.run
 
     def spy(args, **kw):
-        if list(args[:2]) == ["git", "clone"]:
+        if Path(args[0]).stem == "git" and args[1] == "clone":      # git, /usr/bin/git or C:\...\git.exe
             seen.append((kw.get("env") or {}).get("GIT_TERMINAL_PROMPT"))
         return real(args, **kw)
     monkeypatch.setattr(setup_cli.subprocess, "run", spy)

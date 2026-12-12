@@ -1,5 +1,8 @@
 """`dockitchen leaks`: the leak gate. Fixtures use made-up words (acmecorp), never a real pattern."""
 import subprocess
+import sys
+
+import pytest
 
 from dockitchen import leaks
 from dockitchen.cli import main as cli_main
@@ -198,9 +201,14 @@ def test_leaks_scans_non_utf8_text_and_counts_binary(tmp_path, capsys, monkeypat
     assert "leaks: skipped 1 binary files" in out
 
 
-def test_leaks_paths_with_colons_and_git_failures(tmp_path, capsys, monkeypatch):
+@pytest.mark.skipif(sys.platform == "win32", reason="file names with colons exist only on POSIX")
+def test_leaks_paths_with_colons(tmp_path, capsys, monkeypatch):
     _repo(tmp_path, {"a:1: b.md": "acmecorp\n"})
     assert "leaks: 1 hits in 1 files" in _run(capsys, monkeypatch, tmp_path)[1]
+
+
+def test_leaks_git_failures(tmp_path, capsys, monkeypatch):
+    _repo(tmp_path, {"b.md": "acmecorp\n"})
     (tmp_path / ".git" / "HEAD").write_text("garbage\n")
     code, _, err = _run(capsys, monkeypatch, tmp_path, "--history")
     assert code == 2 and "Traceback" not in err

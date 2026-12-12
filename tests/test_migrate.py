@@ -47,7 +47,7 @@ def content(root: Path) -> None:
     (root / "personas" / "reviewers" / "editor.md").write_text("an editor\n")
     (root / "personas" / "reviewers" / "skeptic.md").write_text("a skeptic\n")
     (root / "destinations").mkdir()
-    (root / "destinations" / "blog.yaml").write_text("name: blog\nkind: blog\n")
+    (root / "destinations" / "blog.yaml").write_bytes(b"name: blog\nkind: blog\n")
 
 
 def step_file(doc_root: Path, text: str, name: str) -> None:

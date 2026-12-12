@@ -80,6 +80,7 @@ def test_resolve_name_or_path(ws, tmp_path, monkeypatch):
     assert workspace.resolve("alpha") == a.resolve()                      # a name
     assert workspace.resolve(str(a)) == a.resolve()                       # a path (has /)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))                     # ~ on Windows
     assert workspace.resolve("~/a") == a.resolve()                        # ~ is a path
     monkeypatch.chdir(tmp_path)
     assert workspace.resolve("a") == a.resolve()                          # an existing folder holding the file

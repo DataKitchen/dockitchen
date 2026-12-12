@@ -4,6 +4,7 @@ Every remote here is a bare repo in tmp; `gh` is a fake script on PATH. No test 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -254,7 +255,7 @@ def test_pull_failure_says_where(tmp_path, remote):
     other = checkout(tmp_path, remote, "o")
     _change(other, "a.md", "theirs\n"); sh(other, "git", "add", "a.md"); sh(other, "git", "commit", "-qm", "t"); sh(other, "git", "push", "-q")
     _change(work, "a.md", "mine\n"); sh(work, "git", "add", "a.md"); sh(work, "git", "commit", "-qm", "m")
-    with pytest.raises(gitsync.SyncError, match=rf"^pull failed: .*; resolve it in {work} \(git status\), then retry$"):
+    with pytest.raises(gitsync.SyncError, match=rf"^pull failed: .*; resolve it in {re.escape(str(work))} \(git status\), then retry$"):
         gitsync.before_change(work)
 
 

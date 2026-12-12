@@ -16,6 +16,7 @@ def _no_real_user_config(monkeypatch, tmp_path_factory):
     """A test never reads or writes the real ~/.config/dockitchen/config.yaml."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))         # Path.home() and ~ on Windows
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("DOCKITCHEN_CACHE", str(home / ".cache" / "dockitchen"))   # org packs: never the real cache
 

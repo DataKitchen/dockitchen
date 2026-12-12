@@ -108,10 +108,10 @@ def _hero_workspace(tmp_workspace, **keys):
     """A workspace with two plugin_deps and a site repo holding a hero script, all with fixed bytes."""
     root = tmp_workspace(site_repo="site", plugin_deps=["lib/brand.py", "lib/logo.png"], **keys)
     (root / "lib").mkdir()
-    (root / "lib" / "brand.py").write_text("brand toolkit\n")
+    (root / "lib" / "brand.py").write_bytes(b"brand toolkit\n")
     (root / "lib" / "logo.png").write_bytes(b"LOGO")
     (root / "site" / "sites" / "main" / "scripts").mkdir(parents=True)
-    (root / "site" / "sites" / "main" / "scripts" / "generate-blog-hero.mjs").write_text("hero script v1\n")
+    (root / "site" / "sites" / "main" / "scripts" / "generate-blog-hero.mjs").write_bytes(b"hero script v1\n")
     return root
 
 

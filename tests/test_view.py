@@ -5,6 +5,8 @@ import json
 import re
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import pytest
 import yaml
@@ -219,7 +221,7 @@ def test_open_writes_only_to_a_temp_dir(ws, capsys, monkeypatch, tmp_path):
     assert code == 0
     assert snapshot(ws) == before
     assert len(opened) == 1 and opened[0].startswith("file://")
-    page = Path(opened[0].removeprefix("file://"))
+    page = Path(url2pathname(urlparse(opened[0]).path))
     assert tmp in page.parents and ws not in page.parents
     assert page.name == "index.html" and (page.parent / "data.json").is_file()
     data = json.loads((page.parent / "data.json").read_text())

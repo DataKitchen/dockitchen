@@ -264,7 +264,8 @@ def test_minimal_env(monkeypatch):
     env = step_host.minimal_env(["ECHO_TOKEN", "MISSING_TOKEN"])
     assert env["ECHO_TOKEN"] == "e" and "MISSING_TOKEN" not in env
     assert "ANTHROPIC_API_KEY" not in env and "SOMETHING_ELSE" not in env
-    assert set(env) <= {"PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT", "ECHO_TOKEN"}
+    windows_only = {"PYTHONUTF8"} if sys.platform == "win32" else set()    # portable: UTF-8 for a Python step
+    assert set(env) <= {"PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT", "ECHO_TOKEN", *windows_only}
 
 
 def test_step_api_is_stdlib_only():

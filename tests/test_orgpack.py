@@ -67,13 +67,16 @@ def test_workspace_without_org_unchanged(tmp_workspace):
                          something_new=1).resolve()
     got = workspace.settings().as_json()
     r = str(root)
+
+    def j(rel):         # f"{r}/{rel}" on POSIX; the OS's separator on Windows
+        return str(root.joinpath(*rel.split("/")))
     old = {  # every key 0.0.7's as_json() produced, with the value it gave this file
-        "root": r, "docs": f"{r}/d", "state": f"{r}/.dockitchen", "actions": f"{r}/acts", "site_repo": None,
-        "plugin_deps": [f"{r}/x.py"], "plugin_pythonpath": [], "venvs": {"pw": f"{r}/v/bin/python"},
+        "root": r, "docs": j("d"), "state": j(".dockitchen"), "actions": j("acts"), "site_repo": None,
+        "plugin_deps": [j("x.py")], "plugin_pythonpath": [], "venvs": {"pw": j("v/bin/python")},
         "agent_rules": None, "instructions": None, "templates": None, "personas": None, "destinations": None,
         "requires": None, "upgrade_hint": None, "defaults": {}, "audiences": {}, "legacy_kinds": {},
         "publish_labels": {}, "reviewer_labels": {}, "title_words": {"x": "X"}, "site_repo_url": None,
-        "procedures": {"canvas": f"{r}/p.md"}, "git": {"sync": "manual"}, "extra": {"something_new": 1}}
+        "procedures": {"canvas": j("p.md")}, "git": {"sync": "manual"}, "extra": {"something_new": 1}}
     assert {k: got[k] for k in old} == old
     new = {k: v for k, v in got.items() if k not in old}
     assert new == {"org": None, "org_root": None, "publishers": {}, "plugins": {}, "include_labels": {}, "kind_accent": None,
@@ -166,6 +169,8 @@ def test_no_network_uses_cache(tmp_workspace, pack, monkeypatch):
     tmp_workspace(org=_org(repo, sha))
     first = workspace.settings().org_root
     workspace._load.cache_clear()
+    for f in repo.rglob("*"):                                      # git's objects are read-only: Windows won't delete them
+        f.chmod(0o700 if f.is_dir() else 0o600)
     shutil.rmtree(repo)                                            # the repo is gone: no network
 
     def no_git(*a, **k):
