@@ -241,7 +241,8 @@ def connect_model(argv: list[str]) -> int:
     import getpass
     import sys
     from dockitchen import keys
-    from dockitchen.backends import BackendError, backend_name_for, check_all, format_check, get_backend, resolve_model
+    from dockitchen.backends import (BackendError, backend_name_for, backend_names, check_all, format_check,
+                                     get_backend, resolve_model)
     ap = argparse.ArgumentParser(
         prog="dockitchen connect model",
         description="List the model backends and whether each is ready (no network call). With a BACKEND: --key "
@@ -255,20 +256,19 @@ def connect_model(argv: list[str]) -> int:
     ap.add_argument("--test", action="store_true", help="make one call to the backend; costs a few tokens")
     ap.add_argument("--model", help="the model id --test uses (default: a small one per backend)")
     a = ap.parse_args(argv)
-    rows = check_all()
+    names = backend_names()
     if a.backend is None:
         if a.key or a.test:
-            raise WorkspaceError("--key and --test need a backend: " + ", ".join(n for n, _, _ in rows))
-        for name, status, reason in rows:
-            print(format_check(name, status, reason))
+            raise WorkspaceError("--key and --test need a backend: " + ", ".join(names))
+        for row in check_all():
+            print(format_check(*row))
         return 0
-    row = next((r for r in rows if r[0] == a.backend), None)
-    if row is None:
-        raise WorkspaceError(f"unknown backend {a.backend!r}; one of {', '.join(n for n, _, _ in rows)}")
+    if a.backend not in names:
+        raise WorkspaceError(f"unknown backend {a.backend!r}; one of {', '.join(names)}")
     if a.key_name and not a.key:
         raise WorkspaceError("--key-name goes with --key")
     if not (a.key or a.test):
-        print(format_check(*row))
+        print(format_check(*check_all(a.backend)[0]))
         return 0
     if a.key:
         secret_names = keys.KNOWN[:-1]                  # the last one is a URL, not a secret
@@ -305,8 +305,9 @@ def connect_model(argv: list[str]) -> int:
             mod.MAX_TOKENS = 1
         try:
             c = backend.complete("Answer in one word.", "Say ok.", model)
-        except BackendError as e:
-            print(f"{a.backend} test failed: {e}", file=sys.stderr)
+        except Exception as e:            # BackendError, or a raw SDK error
+            print(f"{a.backend} test failed: {e}" if isinstance(e, BackendError)
+                  else f"{a.backend} test failed: {type(e).__name__}: {e}", file=sys.stderr)
             return 1
         finally:
             if cap is not None:
@@ -323,7 +324,7 @@ def connect(argv: list[str]) -> int:
         return connect_model(argv[1:])
     ap = argparse.ArgumentParser(prog="dockitchen connect", description="Connect a workspace git repo",
                                  epilog=CONNECT_FLAGS, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("kind", choices=["git", "model"], help="git: a workspace repo; model: " + MODEL_FLAGS)
+    ap.add_argument("kind", choices=["git"])
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--here", action="store_true")
     g.add_argument("--path")

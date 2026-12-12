@@ -159,11 +159,11 @@ def check_backend(plugin) -> tuple[str, str]:
     import inspect
     obj = plugin.obj
     try:
-        fn = obj.check if inspect.isfunction(obj) and hasattr(obj, "check") else obj().check
-    except AttributeError:
-        return "ok", "no check"
+        fn = obj.check if inspect.isfunction(obj) and hasattr(obj, "check") else getattr(obj(), "check", None)
     except Exception as e:
         return "failed", f"{type(e).__name__}: {e}"
+    if fn is None:
+        return "ok", "no check"
     try:
         status, reason = fn()
     except Exception as e:
@@ -171,11 +171,18 @@ def check_backend(plugin) -> tuple[str, str]:
     return status, reason
 
 
-def check_all() -> list[tuple[str, str, str]]:
-    """(name, status, reason) for every registered backend, by name."""
+def backend_names() -> list[str]:
+    """The registered backend names, sorted; runs no check."""
     from dockitchen.plugins import registry
     _register()
-    return [(p.name, *check_backend(p)) for p in registry.all_plugins("backend")]
+    return [p.name for p in registry.all_plugins("backend")]
+
+
+def check_all(only: str | None = None) -> list[tuple[str, str, str]]:
+    """(name, status, reason) for every registered backend, by name; just `only` when given."""
+    from dockitchen.plugins import registry
+    _register()
+    return [(p.name, *check_backend(p)) for p in registry.all_plugins("backend") if only in (None, p.name)]
 
 
 def format_check(name: str, status: str, reason: str) -> str:

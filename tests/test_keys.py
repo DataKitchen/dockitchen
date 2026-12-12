@@ -65,3 +65,12 @@ def test_export_known_uses_keychain(fake_keyring, monkeypatch):
     import os
     assert os.environ["OPENROUTER_API_KEY"] == "or-key"
     monkeypatch.delenv("OPENROUTER_API_KEY")
+
+
+def test_export_known_never_exports_anthropic_key(fake_keyring, monkeypatch):
+    fake_keyring[("dockitchen", "ANTHROPIC_API_KEY")] = "sk-ant"
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    keys.export_known()
+    import os
+    assert "ANTHROPIC_API_KEY" not in os.environ
+    assert keys.get("ANTHROPIC_API_KEY") == "sk-ant"

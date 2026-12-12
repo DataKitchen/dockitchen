@@ -30,7 +30,8 @@ class ClaudeCLI:
         if proc.returncode != 0 or not m:
             return "failed", f"claude --version gave {proc.stdout.strip()[:80] or proc.stderr.strip()[:80]!r}"
         version = m.group(1)
-        if tuple(int(x) for x in version.split(".")) < MIN_CLAUDE:
+        parts = tuple(int(x) for x in version.split("."))
+        if parts + (0,) * (len(MIN_CLAUDE) - len(parts)) < MIN_CLAUDE:
             return "failed", f"claude {version} is older than {need}; update Claude Code"
         return "ok", version
 

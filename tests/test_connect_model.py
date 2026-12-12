@@ -1,7 +1,6 @@
 """`dockitchen connect model`, `doctor` backend lines and the missing-backend stop messages (Step 2.2b Task 5).
 Fake `claude`/`codex` scripts on PATH, a fake keyring module, getpass patched. Never a real call or the real keychain."""
 import json
-import os
 import stat
 import sys
 import types
@@ -21,13 +20,20 @@ else:
 """
 
 
+@pytest.fixture(autouse=True)
+def _only_fake_bin(tmp_path, monkeypatch):
+    """PATH holds only a tmp fake-bin dir (and the Python's own folder is not needed: scripts name it absolutely),
+    so a real `claude` or `codex` is never run."""
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+
 def _fake_claude(tmp_path, monkeypatch, version):
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     exe = bindir / "claude"
     exe.write_text(CLAUDE.format(py=sys.executable, version=version))
     exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
 
 
 @pytest.fixture
@@ -47,7 +53,6 @@ def _lines(capsys):
 def test_doctor_backend_lines(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
     tmp_workspace()
     _fake_claude(tmp_path, monkeypatch, "2.1.346")
-    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + "/usr/bin" + os.pathsep + "/bin")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     assert cli.main(["doctor"]) == 0
     out = _lines(capsys)
@@ -68,25 +73,24 @@ def test_claude_too_old_fails_with_both_versions_and_exit_1(tmp_path, monkeypatc
 
 def test_claude_missing_fails_when_writer_uses_it(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
     tmp_workspace()
-    monkeypatch.setenv("PATH", str(tmp_path))
     assert cli.main(["doctor"]) == 1
     assert any(line.startswith("  claude-cli failed: claude not on PATH") for line in _lines(capsys))
 
 
 def test_claude_failure_ignored_when_writer_uses_another_backend(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
     tmp_workspace(defaults={"models": {"writer": "fake:m"}})
-    monkeypatch.setenv("PATH", str(tmp_path))
     assert cli.main(["doctor"]) == 0
     assert any(line.startswith("  claude-cli failed:") for line in _lines(capsys))
 
 
-def test_other_backend_failure_never_changes_exit(tmp_path, monkeypatch, tmp_workspace, no_extras):
+def test_other_backend_failure_never_changes_exit(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
     tmp_workspace()
     _fake_claude(tmp_path, monkeypatch, "2.1.0")
     codex = tmp_path / "bin" / "codex"
     codex.write_text("#!/bin/sh\nexit 3\n")
     codex.chmod(0o755)
     assert cli.main(["doctor"]) == 0
+    assert any(line.startswith("  codex-cli failed:") for line in _lines(capsys))
 
 
 def test_connect_model_lists(tmp_path, monkeypatch, capsys, no_extras):
@@ -179,7 +183,7 @@ def test_connect_model_test_needs_a_model_for_codex(monkeypatch, capsys, no_extr
 ])
 def test_missing_backend_stop_names_connect_model(tmp_path, monkeypatch, backend, setup, expect):
     if setup == "nopath":
-        monkeypatch.setenv("PATH", str(tmp_path))
+        pass                                    # the autouse fixture's PATH has no claude or codex
     elif setup == "nosdk":
         monkeypatch.setitem(sys.modules, "anthropic", None)
     elif setup == "nokey":
@@ -190,3 +194,39 @@ def test_missing_backend_stop_names_connect_model(tmp_path, monkeypatch, backend
     with pytest.raises(BackendError) as e:
         get_backend(backend).complete("s", "u", "m")
     assert expect in str(e.value) and "dockitchen connect model" in str(e.value)
+
+
+def test_check_backend_failure_branches():
+    from dockitchen.backends import check_backend
+
+    def broken():
+        raise ValueError("bad config")
+
+    class Raises:
+        def check(self):
+            raise RuntimeError("boom")
+
+    class NoCheck:
+        pass
+
+    def plugin(obj):
+        return registry.Plugin("x", "backend", 1, "bundled", obj)
+    assert check_backend(plugin(broken)) == ("failed", "ValueError: bad config")
+    assert check_backend(plugin(Raises)) == ("failed", "RuntimeError: boom")
+    assert check_backend(plugin(NoCheck)) == ("ok", "no check")
+
+
+def test_claude_two_part_version_is_not_too_old(tmp_path, monkeypatch):
+    _fake_claude(tmp_path, monkeypatch, "2.1")
+    assert get_backend("claude-cli").check() == ("ok", "2.1")
+
+
+def test_connect_model_test_reports_raw_exception(monkeypatch, capsys):
+    class Raw:
+        name = "raw"
+
+        def complete(self, *a, **k):
+            raise KeyError("sdk")
+    monkeypatch.setitem(registry._bundled, ("backend", "raw"), registry.Plugin("raw", "backend", 1, "bundled", Raw))
+    assert cli.main(["connect", "model", "raw", "--test", "--model", "m"]) == 1
+    assert "raw test failed: KeyError" in capsys.readouterr().err

@@ -48,9 +48,14 @@ def set(name: str, value: str) -> None:  # noqa: A001 - the documented name
 KNOWN = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "OLLAMA_API_BASE")
 
 
+# What export_known() puts in the environment. Never ANTHROPIC_API_KEY: a later `claude -p` would inherit it, which can
+# switch claude-cli from subscription to API billing, and every child process would see the key.
+LITELLM_KEYS = tuple(n for n in KNOWN if n != "ANTHROPIC_API_KEY")
+
+
 def export_known() -> None:
-    """Set each KNOWN name missing from the environment from get(name)."""
-    for name in KNOWN:
+    """Set each LITELLM_KEYS name missing from the environment from get(name)."""
+    for name in LITELLM_KEYS:
         if not os.environ.get(name):
             value = get(name)
             if value:
