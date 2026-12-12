@@ -25,23 +25,30 @@ class Persona:
 
 
 def writer_skill(ref: str) -> Path:
-    """The SKILL.md of the writer `writers/<name>`. Each personas layer, workspace first, then the org pack: its
-    personas/writers/<name>/SKILL.md, then the skills/<name>/SKILL.md beside its personas folder (an Agent Skills
-    folder is a voice too). Nothing found: the missing personas path, so errors name it. check.py and references/
-    come from the folder holding the SKILL.md."""
+    """The SKILL.md of the writer `writers/<name>`. Each personas layer in Settings.layers order: its
+    personas/writers/<name>/SKILL.md, then the skills/<name>/SKILL.md beside it (an Agent Skills folder is a voice
+    too), but only when that layer's personas/ folder exists: a skills/ folder with no personas/ beside it (a
+    workspace root holding the owner's own Claude skills) is not a voice. Nothing found: the missing personas path,
+    so errors name it. check.py and references/ come from the folder holding the SKILL.md."""
     name = ref.split("/", 1)[1] if "/" in ref else ref
     for d in content_dirs("personas"):
-        for p in (d / ref / "SKILL.md", d.parent / "skills" / name / "SKILL.md"):
+        for p in (d / ref / "SKILL.md", *_skills_dirs(d, name)):
             if p.is_file():
                 return p
     return find("personas", f"{ref}/SKILL.md")
+
+
+def _skills_dirs(personas: Path, name: str) -> tuple[Path, ...]:
+    """The skills/<name>/SKILL.md that counts as a voice for this personas layer: none unless personas/ exists."""
+    return (personas.parent / "skills" / name / "SKILL.md",) if personas.is_dir() else ()
 
 
 def writer_skills() -> dict[str, Path]:
     """{"writers/<name>": SKILL.md} for every writer voice in any layer, resolved as writer_skill does."""
     names = {p.parent.name for p in listing("personas", "writers/*/SKILL.md")}
     for d in content_dirs("personas"):
-        names |= {p.parent.name for p in (d.parent / "skills").glob("*/SKILL.md")}
+        if d.is_dir():                   # skills/ beside a personas/ folder only (see writer_skill)
+            names |= {p.parent.name for p in (d.parent / "skills").glob("*/SKILL.md")}
     return {f"writers/{n}": writer_skill(f"writers/{n}") for n in sorted(names)}
 
 

@@ -21,7 +21,10 @@ def _fresh_settings():
     workspace._load.cache_clear()
 
 
-def _skill(root: Path, name: str, text: str, check: bool = False) -> Path:
+def _skill(root: Path, name: str, text: str, check: bool = False, personas: bool = True) -> Path:
+    """root/skills/<name>/SKILL.md; with `personas`, also the empty root/personas/ a skills/ folder needs to be a voice."""
+    if personas:
+        (root / "personas").mkdir(exist_ok=True)
     d = root / "skills" / name
     d.mkdir(parents=True)
     (d / "SKILL.md").write_text(text)
@@ -108,3 +111,21 @@ def test_voice_choices_list_skill_voice(tmp_workspace, make_pack):
     got = templates_lib.voice_choices()
     assert got["writers/house"]["label"] == "House Voice"
     assert got["writers/own"]["text"] == "# Own from personas\n"
+
+
+def test_root_skills_folder_without_personas_is_not_a_voice(tmp_workspace, make_pack):
+    """A path pack inside the workspace with no personas/ at the workspace root (DataKitchen's layout): the root's
+    skills/ folder is the owner's Claude skills, not voices. Only a skills/ beside a personas/ folder is a voice."""
+    root = tmp_workspace()
+    pack = root / "org" / "acme"
+    (pack / "personas" / "writers" / "house").mkdir(parents=True)
+    (pack / "personas" / "writers" / "house" / "SKILL.md").write_text("# House\n")
+    (pack / "dockitchen.org.yaml").write_text((FIXTURE / "dockitchen.org.yaml").read_text())
+    (root / "dockitchen.workspace.yaml").write_text("org:\n  name: acme\n  path: org/acme\n")
+    _skill(root, "slides", "# A Claude skill\n", personas=False)
+    _skill(root, "house", "# root skill named like the voice\n", personas=False)
+    workspace._load.cache_clear()
+    assert not (root / "personas").exists()
+    assert sorted(templates_lib.voice_choices()) == ["writers/house"]
+    assert writer_skill("writers/house") == pack / "personas" / "writers" / "house" / "SKILL.md"
+    assert not writer_skill("writers/slides").is_file()

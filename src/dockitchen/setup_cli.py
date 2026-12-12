@@ -78,12 +78,23 @@ CONTENT_DIRS = ("templates", "personas", "destinations", "docs")
 GITIGNORE = ".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n"
 
 
-def _sh(cwd: Path | None, *args: str, timeout: int = 120) -> subprocess.CompletedProcess:
+INSTALL_HINTS = {"git": "https://git-scm.com/downloads", "gh": "https://cli.github.com",
+                 "glab": "https://gitlab.com/gitlab-org/cli"}
+
+
+def example_url() -> str:
+    """The URL `dockitchen clone example-site` clones: $DOCKITCHEN_EXAMPLE_URL, else EXAMPLE_URL."""
+    return os.environ.get("DOCKITCHEN_EXAMPLE_URL") or EXAMPLE_URL
+
+
+def _sh(cwd: Path | None, *args: str, timeout: int = 120, env: dict[str, str] | None = None
+        ) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(list(args), cwd=None if cwd is None else str(cwd), capture_output=True, text=True,
-                              timeout=timeout)
+                              timeout=timeout, env=env)
     except FileNotFoundError:
-        raise WorkspaceError(f"{args[0]} is not installed (not on PATH)") from None
+        where = f" ({INSTALL_HINTS[args[0]]})" if args[0] in INSTALL_HINTS else ""
+        raise WorkspaceError(f"{args[0]} is not installed (not on PATH); install {args[0]}{where} and retry") from None
     except subprocess.TimeoutExpired:
         raise WorkspaceError(f"{' '.join(args[:3])} took longer than {timeout}s; nothing more was done") from None
 
@@ -158,14 +169,16 @@ def clone(url: str, folder: str | None = None, name: str | None = None) -> Path:
     """Clone a workspace repo and name it. A repo with no workspace file is cloned but not named (exit 2)."""
     example = url == EXAMPLE
     if example:
-        url = os.environ.get("DOCKITCHEN_EXAMPLE_URL") or EXAMPLE_URL
+        url = example_url()
         folder, name = folder or f"~/{EXAMPLE}", name or EXAMPLE
     base = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
     base = base[:-4] if base.endswith(".git") else base
     root = Path(folder or base or "workspace").expanduser().resolve()
     _empty_or_absent(root, "clone")
     name = _new_name(name, root)
-    p = _sh(None, "git", "clone", "-q", url, str(root), timeout=600)
+    # the example never asks for a password: a private repo without access fails into the "ask for access" text
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"} if example else None
+    p = _sh(None, "git", "clone", "-q", url, str(root), timeout=600, env=env)
     if p.returncode != 0 and example:
         raise WorkspaceError(f"could not clone the example workspace: {_tail(p)}. It is private until DocKitchen "
                              "goes public; ask for access, or start your own with dockitchen init <folder>")

@@ -393,3 +393,56 @@ def test_path_pack_still_lists_a_real_workspace_file_over_a_pack_file(path_pack,
     assert orgpack.shadowed(s, s.org_root) == ["personas/reviewers/a.md"]
     assert cli.main(["org", "status"]) == 0
     assert "shadowed: 1\n  personas/reviewers/a.md" in capsys.readouterr().out
+
+
+# ---- 0.0.9 review: a skills/<name>/ voice saves like a personas voice -------------------------------------------------
+
+SKILL = "---\nname: house\n---\n# House\nVoice.\n"
+_INIT = (("init", "-q", "-b", "main"), ("config", "user.name", "Test"), ("config", "user.email", "test@example.com"),
+         ("add", "-A"), ("commit", "-q", "-m", "start"))
+
+
+def _voice_rec(text=SKILL):
+    return {"action": "voice_save", "voice": "writers/house", "text": text + "More.\n", "base_sha": sha(text),
+            "by": "test"}
+
+
+def test_voice_save_on_a_workspace_skills_voice_is_committed(tmp_workspace, make_pack):
+    from dockitchen.engine import template_cli as tc
+    repo, head = make_pack({"personas/reviewers/a.md": "Review a.\n"})
+    root = _workspace(tmp_workspace, repo, head, {"personas/reviewers/own.md": "Own.\n",
+                                                  "skills/house/SKILL.md": SKILL})
+    for args in _INIT:
+        _git(root, *args)
+    out = tc.apply_voice_edit(_voice_rec(), git=True, rebuild=False)
+    assert (root / "skills/house/SKILL.md").read_text() == SKILL + "More.\n"
+    assert "note" not in out and out["commit"]
+    assert "skills/house/SKILL.md" in _git(root, "show", "--name-only", "--format=", "HEAD")
+
+
+def test_voice_save_on_a_cached_pack_skills_voice_is_refused(tmp_workspace, make_pack):
+    from dockitchen.engine import template_cli as tc
+    from dockitchen.engine.cli import BadInput
+    repo, head = make_pack({"personas/reviewers/a.md": "Review a.\n", "skills/house/SKILL.md": SKILL})
+    _workspace(tmp_workspace, repo, head)
+    f = workspace.settings().org_root / "skills/house/SKILL.md"
+    with pytest.raises(BadInput) as e:
+        tc.apply_voice_edit(_voice_rec(), git=False, rebuild=False)
+    msg = str(e.value)
+    assert "belongs to the acme pack" in msg and "dockitchen org update" in msg and "\n" not in msg.strip()
+    assert f.read_text() == SKILL
+
+
+def test_voice_save_on_an_override_clone_skills_voice_gets_the_push_note(tmp_workspace, make_pack, tmp_path):
+    from dockitchen.engine import template_cli as tc
+    repo, head = make_pack({"personas/reviewers/a.md": "Review a.\n", "skills/house/SKILL.md": SKILL})
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(repo), str(clone))
+    _override(clone)
+    root = _workspace(tmp_workspace, repo, head)
+    for args in _INIT:
+        _git(root, *args)
+    out = tc.apply_voice_edit(_voice_rec(), git=True, rebuild=False)
+    assert (clone.resolve() / "skills/house/SKILL.md").read_text() == SKILL + "More.\n"
+    assert "commit and push it there" in out["note"] and str(clone.resolve()) in out["note"]
+    assert out["commit"] == "" and "skills/house/SKILL.md" in _git(clone, "status", "--porcelain")

@@ -529,7 +529,7 @@ def validate(t: dict) -> list[str]:
     if meta.get("persona") and not find("personas", f"{meta['persona']}.md").is_file():
         errs.append(f"meta-review persona {meta['persona']!r} not found under writing/personas/")
     if t.get("voice") and not writer_skill(t["voice"]).is_file():
-        errs.append(f"voice {t['voice']!r} not found under writing/personas/")
+        errs.append(f"voice {t['voice']!r} not found under personas/{t['voice']}/ or skills/ (beside personas/)")
     try:
         dests = resolve_destinations(t)
     except TemplateError as e:
@@ -571,7 +571,8 @@ def _loop_branch_problems(st: dict) -> list[str]:
         if not v.get("body"):
             errs.append(f"version {v.get('name')!r} needs body: (an instruction file)")
         if v.get("voice") and not writer_skill(v["voice"]).is_file():
-            errs.append(f"version {v.get('name')!r}: voice {v['voice']!r} not found under writing/personas/")
+            errs.append(f"version {v.get('name')!r}: voice {v['voice']!r} not found under personas/{v['voice']}/ "
+                        "or skills/ (beside personas/)")
         errs += [f"version {v.get('name')!r}: reviewer {r!r} not found" for r in v.get("panel") or []
                  if _reviewer_missing(r)]
         if v.get("destination") and v["destination"] not in list_destinations():

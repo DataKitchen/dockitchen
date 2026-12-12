@@ -171,7 +171,8 @@ def first_run_offer() -> int | None:
         _parser().print_help()
         print(f"\nNo workspace yet: dockitchen clone {ex}, or dockitchen init <folder>")
         return 0
-    repo = setup_cli.EXAMPLE_URL.split("github.com/")[1].removesuffix(".git")
+    url = setup_cli.example_url()
+    repo = (url.split("github.com/", 1)[1].removesuffix(".git").rstrip("/") if "github.com/" in url else "") or url
     try:
         answer = input(f"No workspace yet. Start with the example workspace (clones {repo} "
                        f"into ~/{ex})? [y/N] ")
@@ -180,8 +181,10 @@ def first_run_offer() -> int | None:
     if answer.strip().lower() not in ("y", "yes"):
         return None
     root = setup_cli.clone(ex)
-    docs = sorted(d.name for d in workspace.settings(root).docs.iterdir()
-                  if d.is_dir() and not d.name.startswith(".") and d.name not in setup_cli.CONTENT_DIRS)
+    docs_dir = workspace.settings(root).docs
+    docs = sorted(d.name for d in docs_dir.iterdir()
+                  if d.is_dir() and not d.name.startswith(".") and d.name not in setup_cli.CONTENT_DIRS
+                  ) if docs_dir.is_dir() else []
     print(f"next: cd ~/{ex} && dockitchen status <doc>" + (f"   (docs: {', '.join(docs)})" if docs else ""))
     return 0
 

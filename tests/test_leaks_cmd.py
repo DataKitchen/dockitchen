@@ -53,7 +53,16 @@ def test_leaks_skips_untracked_and_binary(tmp_path, capsys, monkeypatch):
     (tmp_path / "new.md").write_text("acmecorp\n")
     code, out, _ = _run(capsys, monkeypatch, tmp_path)
     assert code == 0, out
-    assert "leaks: 0 hits in 0 files" in out
+    assert "leaks: 0 hits in 0 files (scanned 1 files)" in out
+
+
+def test_leaks_summary_counts_what_was_scanned(tmp_path, capsys, monkeypatch):
+    _repo(tmp_path, {"a.md": "clean\n", "b.md": "clean\n", "sub/c.txt": "x\n", "p.png": b"\x89PNG\0"})
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "two")
+    code, out, _ = _run(capsys, monkeypatch, tmp_path)
+    assert code == 0 and out.strip().splitlines()[-1] == "leaks: 0 hits in 0 files (scanned 3 files)"
+    code, out, _ = _run(capsys, monkeypatch, tmp_path, "--history")
+    assert code == 0 and out.strip().splitlines()[-1] == "leaks: 0 hits in 0 files (+ 0 commits) (scanned 3 files, 2 commits)"
 
 
 def test_leaks_allow_file(tmp_path, capsys, monkeypatch):

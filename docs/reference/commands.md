@@ -106,12 +106,15 @@ message. Files with a NUL byte are skipped and counted (`leaks: skipped N binary
 scanned.
 
 The regex comes from `--words-file` or `$DOCKITCHEN_LEAK_WORDS`: one regex per line, blank lines and `#` lines
-ignored, the lines joined as alternatives. It is never printed, and a hit prints only the matched text:
+ignored, the lines joined as alternatives. Each line is stripped of its leading and trailing spaces first, so a regex
+cannot start or end with a space (write `\s` or `[ ]`). It is never printed, and a hit prints only the matched text:
 `path:line: match` (`path: (file name) match`, `path: (link target) match`, `commit <sha7> <field>: match`,
-`tag <name> <field>: match`), then `leaks: <n> hits in <m> files`.
+`tag <name> <field>: match`), then `leaks: <n> hits in <m> files (scanned <f> files)`, where `<f>` counts the tracked
+text files read; with `--history` it is `leaks: <n> hits in <m> files (+ <c> commits) (scanned <f> files, <k>
+commits)`, `<k>` being every commit on every ref. A summary that says `scanned 0 files` scanned nothing.
 
-A line of `<root>/.leaks-allow` (or `--allow-file`, same format; the file itself is not scanned) is a regex cut out of
-a line before the match.
+A line of `<root>/.leaks-allow` (or `--allow-file`, same format, stripped the same way; the file itself is not scanned)
+is a regex cut out of a line before the match.
 
 Exit 0 for no hits and 1 for hits. Exit 2, with a one-line message, for: no words, words that match the empty string,
 an allow pattern that matches everything (such as `.*`), a words or allow file that is unreadable or not UTF-8, an
@@ -130,7 +133,8 @@ the replay never calls a model: `claude` is taken off its PATH, there is no Sapl
 `none` is refused (a stop, so a difference). A python step still runs its own code. The replay is killed, with
 everything it started, after 5 minutes. It then compares every step's `document.md` and `prompt.md` with the recorded
 ones (both workspace folders written as `<WS>`) and its `inputs.yaml` as data. Nothing outside the temp copy is
-written: the copy's `state:` is a folder inside it, the Library is not rebuilt, and git sync is off.
+written: the copy's `state:` is a folder inside it, the Library is not rebuilt, and git sync is off. Because the copy holds only git-tracked files, a `venvs:` folder the workspace keeps untracked is not
+copied, and a python step that needs it fails in the replay.
 
 It prints `<doc>: ok (<steps> steps, <answers> recorded answers)`, `<doc>: brief only, nothing to replay`, or
 `<doc>: <n> differences` followed by one line per difference (`<doc> <step> prompt.md differs:` with a diff under it,

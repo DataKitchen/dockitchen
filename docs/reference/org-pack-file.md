@@ -23,9 +23,13 @@ Keys this version does not read are kept, unused.
 
 ## A `skills/` folder is a writer voice
 
-A pack (or a workspace) may hold `skills/<name>/SKILL.md`, an Agent Skills folder, beside its `personas/` folder. The
-writer ref `writers/<name>` then resolves, layer by layer (workspace first, then the pack), to
-`personas/writers/<name>/SKILL.md`, and otherwise to `skills/<name>/SKILL.md`. So a generic writing skill is also a
+A pack (or a workspace) may hold `skills/<name>/SKILL.md`, an Agent Skills folder, beside its `personas/` folder. A
+`skills/<name>/` folder counts as a voice only when a `personas/` folder exists in the same layer: a workspace root
+with a `skills/` folder and no `personas/` folder (the owner's own Claude skills, say) adds no voices. The writer ref
+`writers/<name>` then resolves layer by layer, in the order the content layers go: the workspace's own `personas/`
+first and then the pack's, except that a `path:` pack inside the workspace comes first when the workspace has no
+`personas/` folder of its own. In each layer it is `personas/writers/<name>/SKILL.md`, and otherwise
+`skills/<name>/SKILL.md`. So a generic writing skill is also a
 voice: a template says `voice: writers/<name>`, and the voice pickers and the flow canvas list it like any other. The
 voice's hash is the hash of the `SKILL.md` text. `check.py` and `references/true-stories.md` come from the folder
 that holds the `SKILL.md`. When both folders exist in one layer, `personas/` wins.

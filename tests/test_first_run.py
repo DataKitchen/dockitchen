@@ -93,7 +93,7 @@ def test_first_run_offers_example_on_tty(example_url, home_env, monkeypatch, cap
     prompts = tty(monkeypatch, "y")
     code, out, _ = run(capsys)
     assert code == 0
-    assert prompts == ["No workspace yet. Start with the example workspace (clones DataKitchen/example-site "
+    assert prompts == [f"No workspace yet. Start with the example workspace (clones {example_url} "
                        "into ~/example-site)? [y/N] "]
     assert (home_env / "example-site" / FILE).is_file()
     assert "next: cd ~/example-site && dockitchen status <doc>" in out
@@ -128,6 +128,63 @@ def test_first_run_skipped_when_a_workspace_is_named(example_url, tmp_path, monk
     prompts = tty(monkeypatch, "y")
     code, out, _ = run(capsys)
     assert prompts == [] and "usage:" in out and "No workspace yet" not in out
+
+
+def test_first_run_names_the_github_repo_by_default(home_env, monkeypatch, capsys):
+    prompts = tty(monkeypatch, "n")
+    run(capsys)
+    assert prompts == ["No workspace yet. Start with the example workspace (clones DataKitchen/example-site "
+                       "into ~/example-site)? [y/N] "]
+
+
+def test_first_run_with_a_file_url_override_and_no_docs_folder(tmp_path, home_env, monkeypatch, capsys):
+    """A file:// override is shown as is (no IndexError), and a clone with no docs/ folder still prints next:."""
+    src, bare = tmp_path / "src2", tmp_path / "bare2.git"
+    src.mkdir()
+    (src / FILE).write_text("")
+    sh(tmp_path, "git", "init", "-q", "--bare", "-b", "main", str(bare))
+    sh(src, "git", "init", "-q", "-b", "main"); sh(src, "git", "add", "-A"); sh(src, "git", "commit", "-qm", "x")
+    sh(src, "git", "push", "-q", str(bare), "main")
+    monkeypatch.setenv("DOCKITCHEN_EXAMPLE_URL", f"file://{bare}")
+    prompts = tty(monkeypatch, "y")
+    code, out, err = run(capsys)
+    assert code == 0, err
+    assert f"clones file://{bare} into" in prompts[0]
+    assert "next: cd ~/example-site && dockitchen status <doc>" in out and "(docs:" not in out
+
+
+def test_clone_example_never_prompts_for_a_password(example_url, monkeypatch, capsys):
+    seen = []
+    real = subprocess.run
+
+    def spy(args, **kw):
+        if list(args[:2]) == ["git", "clone"]:
+            seen.append((kw.get("env") or {}).get("GIT_TERMINAL_PROMPT"))
+        return real(args, **kw)
+    monkeypatch.setattr(setup_cli.subprocess, "run", spy)
+    assert run(capsys, "clone", "example-site")[0] == 0
+    assert seen == ["0"]
+
+
+def test_clone_example_name_already_registered(example_url, home_env, tmp_path, capsys):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / FILE).write_text("")
+    userconfig.add("example-site", other)
+    code, _, err = run(capsys, "clone", "example-site")
+    assert code == 2 and "a workspace named 'example-site' already exists" in err and "--name" in err
+    assert not (home_env / "example-site").exists()
+    assert userconfig.load()["workspaces"]["example-site"]["path"] == str(other.resolve())
+
+
+def test_clone_example_without_git(example_url, home_env, tmp_path, monkeypatch, capsys):
+    empty = tmp_path / "nobin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    code, _, err = run(capsys, "clone", "example-site")
+    assert code == 2
+    assert err.strip() == "git is not installed (not on PATH); install git (https://git-scm.com/downloads) and retry"
+    assert userconfig.load()["workspaces"] == {}
 
 
 def test_skill_has_first_run_section():

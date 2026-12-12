@@ -1031,8 +1031,10 @@ def _commit(paths: list[Path], msg: str) -> dict:
 
 
 def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
-    """A voice (writer persona) edited on a page. `voice_save` rewrites writing/personas/writers/<name>/SKILL.md (every
-    template on that voice writes with it from now on; old writing steps that used it go stale). `voice_save_as`
+    """A voice (writer persona) edited on a page. `voice_save` rewrites the voice's SKILL.md where writer_skill finds it:
+    personas/writers/<name>/ or a skills/<name>/ folder beside personas/ (every template on that voice writes with it
+    from now on; old writing steps that used it go stale). A cached pack's voice is refused; a pack override clone's
+    is written there with a commit-and-push note. `voice_save_as`
     copies the voice folder (SKILL.md, references/, check.py) to a new name with the edited SKILL.md, and can make it
     the record's template's voice (a template edit, its own commit). check.py is code: never edited from a page."""
     if not isinstance(rec, dict):

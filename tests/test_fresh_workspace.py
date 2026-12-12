@@ -64,9 +64,15 @@ def test_template_list_without_a_docs_folder(tmp_path, monkeypatch, capsys):
 
 
 def test_no_canvas_warning_in_a_fresh_workspace(recorded, capsys):  # noqa: F811
+    """A clone of a workspace with documents has no .dockitchen/flow_canvases.json yet: the Library build and a
+    delete dry run read it as "no canvases" instead of failing on the missing file."""
+    from dockitchen import library
+    from dockitchen.engine.cli import main
     (recorded / ".dockitchen" / "flow_canvases.json").unlink(missing_ok=True)
     capsys.readouterr()
-    from dockitchen.engine.cli import _write_canvas
-    _write_canvas(DOC)
-    err = capsys.readouterr().err
-    assert "flow_canvases" not in err and "No such file" not in err
+    library.build()
+    assert DOC in {r["doc"] for r in json.loads((library._out() / "data.json").read_text())["docs"]}
+    assert main(["delete", DOC]) == 0                 # no --yes: says what it would delete, deletes nothing
+    out, err = capsys.readouterr()
+    assert "would delete" in out and (recorded / "docs" / DOC).is_dir()
+    assert "flow_canvases" not in err and "No such file" not in err and "Traceback" not in err
