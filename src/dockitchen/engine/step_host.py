@@ -298,6 +298,7 @@ def run_plugin_step(manifest: dict, job: dict, *, model_cb: ModelCallback,
         _kill(proc)
         raise
     finally:
+        outbox.put(None)         # the writer thread ends even when the step died before its result
         _kill(proc)              # the step's whole group, so nothing it started outlives it
         try:
             proc.wait(timeout=5)

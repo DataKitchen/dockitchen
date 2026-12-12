@@ -380,3 +380,24 @@ def test_a_step_may_not_declare_a_backend_key_as_a_secret(name):
     problems = registry.step_manifest_problems({"command": ["x"], "secrets": ["ECHO_TOKEN", name]})
     assert problems and name in problems[0] and "backend key" in problems[0]
     assert registry.step_manifest_problems({"command": ["x"], "secrets": ["ECHO_TOKEN"]}) == []
+
+
+def test_the_writer_thread_ends_after_a_step_that_fails(tmp_path):
+    """T6-1: a step killed before its result leaves no stdin writer thread blocked on its queue (the long-lived
+    server would otherwise leak one thread per failed step)."""
+    import threading
+    import time
+    script = tmp_path / "quits.py"
+    script.write_text("import sys\nsys.stdin.readline()\nsys.exit(4)\n")
+    manifest = {"name": "quits", "api_version": 1, "kind": "step", "command": ["{python}", str(script)]}
+    before = {t.ident for t in threading.enumerate()}
+    for _ in range(3):
+        res = step_host.run_plugin_step(manifest, _job(tmp_path), model_cb=lambda *a: "", timeout=30)
+        assert not res.ok and "without a result" in res.error
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        left = [t for t in threading.enumerate() if t.ident not in before and t.is_alive()]
+        if not left:
+            break
+        time.sleep(0.05)
+    assert left == [], left
