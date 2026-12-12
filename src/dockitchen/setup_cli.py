@@ -507,8 +507,9 @@ def doctor_cmd(argv: list[str]) -> int:
 
 
 def _doctor_backends() -> bool:
-    """Print the `backends` block. False only when claude-cli failed and the writer role uses it; another backend's
-    failed or skipped never changes the exit code (no network call here)."""
+    """Print the `backends` block. False only when claude-cli failed (too old or broken; a missing claude is skipped)
+    and the writer role uses it; another backend's failed or skipped never changes the exit code (no network call
+    here)."""
     from dockitchen.backends import backend_name_for, check_all, format_check, resolve_model
     rows = check_all()
     print("backends")

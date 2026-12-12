@@ -24,8 +24,10 @@ codex-cli skipped: codex not on PATH
 fake ok (test backend)
 ```
 
-`skipped` means the backend is not set up here; nothing is wrong. `failed` means it is set up and broken, with the
-reason. Only a failed `claude-cli` that the writer role uses makes `doctor` exit 1.
+`skipped` means the backend is not set up here; nothing is wrong. A missing `claude` is skipped too
+(`claude-cli skipped: claude not on PATH; ...`), so `doctor` passes on a machine with no Claude Code. `failed` means
+it is set up and broken, with the reason. Only a failed `claude-cli` (too old or broken) that the writer role uses
+makes `doctor` exit 1.
 
 ## Store a key
 

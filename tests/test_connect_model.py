@@ -71,14 +71,27 @@ def test_claude_too_old_fails_with_both_versions_and_exit_1(tmp_path, monkeypatc
     assert "  claude-cli failed: claude 2.0.9 is older than 2.1.0; update Claude Code" in _lines(capsys)
 
 
-def test_claude_missing_fails_when_writer_uses_it(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
+def test_claude_missing_is_skipped_with_a_reason_and_exit_0(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
+    """Ruling T9a: a missing `claude` is skipped (doctor exits 0 even when the writer role uses it); only a `claude`
+    that is too old or broken fails."""
     tmp_workspace()
+    assert cli.main(["doctor"]) == 0
+    assert ("  claude-cli skipped: claude not on PATH; install Claude Code or pick another backend "
+            "(dockitchen connect model)") in _lines(capsys)
+
+
+def test_broken_claude_fails_when_writer_uses_it(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
+    tmp_workspace()
+    exe = tmp_path / "bin" / "claude"
+    exe.write_text("#!/bin/sh\necho boom >&2\nexit 3\n")
+    exe.chmod(0o755)
     assert cli.main(["doctor"]) == 1
-    assert any(line.startswith("  claude-cli failed: claude not on PATH") for line in _lines(capsys))
+    assert any(line.startswith("  claude-cli failed: claude --version gave") for line in _lines(capsys))
 
 
 def test_claude_failure_ignored_when_writer_uses_another_backend(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
     tmp_workspace(defaults={"models": {"writer": "fake:m"}})
+    _fake_claude(tmp_path, monkeypatch, "2.0.9")
     assert cli.main(["doctor"]) == 0
     assert any(line.startswith("  claude-cli failed:") for line in _lines(capsys))
 

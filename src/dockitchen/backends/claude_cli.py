@@ -18,10 +18,11 @@ class ClaudeCLI:
     name = "claude-cli"
 
     def check(self) -> tuple[str, str]:
-        """`claude --version` prints `2.1.346 (Claude Code)`; failed when claude is missing or older than MIN_CLAUDE."""
+        """`claude --version` prints `2.1.346 (Claude Code)`. Skipped when claude is not on PATH (Ruling T9a: doctor
+        then exits 0); failed when it is broken or older than MIN_CLAUDE."""
         need = ".".join(map(str, MIN_CLAUDE))
         if shutil.which("claude") is None:
-            return "failed", NOT_FOUND
+            return "skipped", NOT_FOUND
         try:
             proc = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as e:
