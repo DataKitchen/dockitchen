@@ -46,7 +46,7 @@ class ClaudeCLI:
         # No tools by default. A design review gets Read only, scoped to the image
         # folders it was handed, so it can look at the pictures and nothing else.
         tools = ["--tools", "Read", "--allowedTools", "Read"] if read_dirs else ["--tools", ""]
-        cmd = [portable.exe("claude"), "-p", "--model", model, "--system-prompt", system,
+        cmd = ["claude", "-p", "--model", model, "--system-prompt", system,
                "--output-format", "json", "--no-session-persistence", *tools,
                "--strict-mcp-config", "--disable-slash-commands",
                "--setting-sources", SETTING_SOURCES]
@@ -55,7 +55,7 @@ class ClaudeCLI:
         try:
             # Fresh empty cwd: no CLAUDE.md, project memory or skills get loaded.
             with tempfile.TemporaryDirectory(prefix="writer-claude-") as cwd:
-                proc = subprocess.run(cmd, input=user, capture_output=True, text=True,
+                proc = subprocess.run([portable.exe(cmd[0]), *cmd[1:]], input=user, capture_output=True, text=True,
                                       timeout=TIMEOUT_S, cwd=cwd)
         except subprocess.TimeoutExpired as e:
             raise BackendError(f"claude -p timed out after {TIMEOUT_S}s") from e

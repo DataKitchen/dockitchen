@@ -110,17 +110,49 @@ def test_run_check_uses_this_python(tmp_path):
     assert ok and out.strip() == sys.executable
 
 
-def test_claude_cli_resolves_its_executable(monkeypatch):
+def test_claude_cli_runs_the_resolved_path_but_records_the_bare_name(monkeypatch):
     from dockitchen.backends import claude_cli
     seen = []
-    monkeypatch.setattr(portable.shutil, "which", lambda name: "C:/bin/claude.cmd")
+    monkeypatch.setattr(portable.shutil, "which", lambda name: "/Users/someone/bin/claude.cmd")
 
     def fake_run(cmd, **kw):
         seen.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout='{"result": "hi", "usage": {}}', stderr="")
     monkeypatch.setattr(claude_cli.subprocess, "run", fake_run)
-    try:
-        claude_cli.ClaudeCLI().complete("sys", "user", "sonnet")
-    except Exception:
-        pass            # the shape of the reply is not under test, only the program that was run
-    assert seen and seen[0][0] == "C:/bin/claude.cmd"
+    c = claude_cli.ClaudeCLI().complete("sys", "user", "sonnet")
+    assert seen[0][0] == "/Users/someone/bin/claude.cmd"          # what ran
+    assert c.command[0] == "claude"                               # what a committed call record keeps
+    assert not any("/Users/someone" in a for a in c.command)
+
+
+def test_codex_cli_records_the_bare_name(monkeypatch):
+    from dockitchen.backends import codex_cli
+    monkeypatch.setattr(portable.shutil, "which", lambda name: "/Users/someone/bin/codex")
+    ran = []
+
+    class FakeProc:
+        pid, returncode = 1, 0
+
+        def communicate(self, *a, **kw):
+            Path(ran[0][ran[0].index("--output-last-message") + 1]).write_text("ok")
+            return "", ""
+    monkeypatch.setattr(codex_cli.portable, "popen_group", lambda cmd, **kw: ran.append(cmd) or FakeProc())
+    c = codex_cli.CodexCLI().complete("sys", "user", "m")
+    assert c.command[0] == "codex" and not any("/Users/someone" in a for a in c.command)
+
+
+def test_windows_file_lock_polls_until_it_gets_the_lock(monkeypatch, tmp_path):
+    import types
+    calls = []
+
+    def locking(fd, mode, n):
+        calls.append(mode)
+        if mode == 2 and len(calls) <= 2:       # LK_NBLCK fails twice, as with another holder
+            raise OSError("locked")
+    fake = types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, LK_LOCK=1, locking=locking)
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    monkeypatch.setattr(portable, "WINDOWS", True)
+    with portable.file_lock(tmp_path / ".lock"):
+        assert calls == [2, 2, 2]
+    assert calls == [2, 2, 2, 0]
+    assert 1 not in calls                       # never the 10-second LK_LOCK

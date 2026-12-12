@@ -40,7 +40,7 @@ def test_claude_cli_builds_command_and_parses_json(monkeypatch):
     assert seen["cwd"] and seen["cwd"] != os.getcwd()
     assert seen["timeout"] == 600
     assert (c.text, c.input_tokens, c.output_tokens) == ("hi", 18, 2)
-    assert c.model == "claude-sonnet-5-5" and c.duration_s == 1.2 and c.command == seen["cmd"]
+    assert c.model == "claude-sonnet-5-5" and c.duration_s == 1.2 and c.command[0] == "claude" and c.command[1:] == seen["cmd"][1:]
 
 
 def test_claude_cli_nonzero_raises_with_stderr(monkeypatch):

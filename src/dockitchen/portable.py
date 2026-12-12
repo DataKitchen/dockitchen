@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
@@ -53,8 +54,13 @@ def file_lock(path: Path):
     with Path(path).open("a+b") as fh:
         if WINDOWS:
             import msvcrt
-            fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            while True:     # LK_LOCK gives up after about 10 s; poll so this blocks like flock does
+                fh.seek(0)
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
             try:
                 yield
             finally:
