@@ -22,6 +22,8 @@ class Persona:
     sees_images: bool = False
     # A reviewer whose file starts with `engine: <name>` runs that engine module instead of a model (`sapling`).
     engine: str = ""
+    # A reviewer whose header lines hold `model: <string>` (`anthropic:claude-sonnet-5-5`) is called with that model.
+    model: str = ""
 
 
 def writer_skill(ref: str) -> Path:
@@ -74,12 +76,24 @@ def load_persona(ref: str) -> Persona:
         if not path.is_file():
             raise FileNotFoundError(f"persona not found: {path}")
         text = path.read_text()
-    sees_images = kind == "reviewer" and text.lstrip().lower().startswith("sees-images: true")
-    engine = ""
-    if kind == "reviewer" and text.lstrip().lower().startswith("engine:"):
-        engine = text.lstrip().splitlines()[0].split(":", 1)[1].strip().lower()
+    head = _header(text) if kind == "reviewer" else {}
     return Persona(ref=ref, kind=kind, text=text, hash=sha(text), check_script=check_script,
-                   sees_images=sees_images, engine=engine)
+                   sees_images=head.get("sees-images", "").lower() == "true", engine=head.get("engine", "").lower(),
+                   model=head.get("model", ""))
+
+
+_HEADER_KEYS = ("sees-images", "engine", "model")
+
+
+def _header(text: str) -> dict[str, str]:
+    """A reviewer file's header: the `sees-images:`, `engine:` and `model:` lines it starts with, in any order."""
+    out: dict[str, str] = {}
+    for line in text.lstrip().splitlines():
+        key, sep, value = line.partition(":")
+        if not sep or key.strip().lower() not in _HEADER_KEYS:
+            break
+        out.setdefault(key.strip().lower(), value.strip())
+    return out
 
 
 def engine_of(name: str) -> str:

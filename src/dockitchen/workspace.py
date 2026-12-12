@@ -331,14 +331,16 @@ def procedure(name: str) -> str | None:
 
 def meta_defaults() -> dict:
     """The meta-review settings before a template's review.meta: the engine's defaults overlaid with the
-    workspace's `defaults.meta_review`."""
-    from dockitchen.engine.runner import JUDGE_MODEL
-    out = {"persona": "judges/meta-reviewer", "model": JUDGE_MODEL, "priorities": "", "max_picks": None, "auto": True}
+    workspace's `defaults.meta_review`. The model is the meta-review role's (backends.resolve_model: the user's
+    `models.meta-review`, then `defaults.models.meta-review`, then `defaults.meta_review.model`, then the built-in)."""
+    from dockitchen.backends import resolve_model
+    out = {"persona": "judges/meta-reviewer", "model": None, "priorities": "", "max_picks": None, "auto": True}
     s = current()
     meta = (s.defaults.get("meta_review") if s is not None else None) or {}
     if not isinstance(meta, dict):
         raise WorkspaceError(f"{FILE}: defaults.meta_review must be a mapping, got {meta!r}")
     out.update(meta)
+    out["model"] = resolve_model("meta-review")
     return out
 
 

@@ -11,7 +11,7 @@ SETTING_SOURCES = ""
 
 
 class ClaudeCLI:
-    name = "claude_cli"
+    name = "claude-cli"
 
     def complete(self, system: str, user: str, model: str,
                  read_dirs: list[str] | None = None) -> Completion:

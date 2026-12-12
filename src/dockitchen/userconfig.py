@@ -5,9 +5,13 @@
       docs-team: {path: /Users/me/docs-repo, remote: <origin url>, branch: main}
     orgs:
       acme: {path: /Users/me/acme-pack}     # use this local clone of the `acme` org pack instead of the pinned commit
+    models:                                 # the model per role, over the workspace's defaults.models (optional)
+      writer: anthropic:claude-sonnet-5-5
+    backend: claude-cli                     # the backend for a model string with no `provider:` prefix (optional)
 
-It names workspaces and records which one `dockitchen` uses when the current folder is in none. It holds no
-secrets and never changes a workspace's files. docs/reference/user-config.md describes it.
+It names workspaces and records which one `dockitchen` uses when the current folder is in none, and the user's own
+model choices (backends.ROLES; backends.resolve_model). It holds no secrets (no API keys) and never changes a
+workspace's files. docs/reference/user-config.md describes it.
 """
 from __future__ import annotations
 
@@ -27,8 +31,8 @@ def path() -> Path:
 
 
 def load() -> dict:
-    """{"current": name or None, "workspaces": {name: {"path", "remote", "branch"}}, "orgs": {name: {"path"}}};
-    empty when there is no file."""
+    """{"current": name or None, "workspaces": {name: {"path", "remote", "branch"}}, "orgs": {name: {"path"}},
+    "models": {role: model string}, "backend": name or None}; empty when there is no file."""
     import yaml
     f = path()
     try:
@@ -40,9 +44,16 @@ def load() -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("workspaces") or {}, dict) \
             or not isinstance(data.get("orgs") or {}, dict):
         raise WorkspaceError(f"{f}: expected `current:` and `workspaces:` and `orgs:` mappings")
+    models = data.get("models") or {}
+    if not isinstance(models, dict) or not all(isinstance(v, str) for v in models.values()):
+        raise WorkspaceError(f"{f}: `models:` must map a role to a model string, e.g. writer: anthropic:claude-sonnet-5-5")
+    backend = data.get("backend")
+    if backend is not None and not isinstance(backend, str):
+        raise WorkspaceError(f"{f}: `backend:` must be a backend name, e.g. claude-cli")
     entries = lambda key: {str(k): dict(v) if isinstance(v, dict) else {"path": v}  # noqa: E731
                            for k, v in (data.get(key) or {}).items()}
-    return {"current": data.get("current"), "workspaces": entries("workspaces"), "orgs": entries("orgs")}
+    return {"current": data.get("current"), "workspaces": entries("workspaces"), "orgs": entries("orgs"),
+            "models": {str(k): v for k, v in models.items()}, "backend": backend}
 
 
 def org_override(name: str) -> Path | None:
@@ -60,8 +71,9 @@ def save(cfg: dict) -> None:
     try:
         with os.fdopen(fd, "w") as out:
             data = {"current": cfg.get("current"), "workspaces": cfg.get("workspaces") or {}}
-            if cfg.get("orgs"):
-                data["orgs"] = cfg["orgs"]
+            for key in ("orgs", "models", "backend"):
+                if cfg.get(key):
+                    data[key] = cfg[key]
             yaml.safe_dump(data, out, sort_keys=False)
         os.replace(tmp, f)
     except BaseException:

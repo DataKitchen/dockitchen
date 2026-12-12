@@ -153,14 +153,30 @@ def _code_hash(doc: str, step: Step) -> Optional[str]:
     return sha(p.read_bytes()) if p.is_file() else "missing"
 
 
-def _model(doc: str, step: Step) -> str:
+def _model(doc: str, step: Step, persona: Optional[Persona] = None) -> str:
+    """The model string of one call. A writing call: the step's `model:`, the document's state `default_model`, then
+    the writer role (backends.resolve_model). The state comes before the user's and workspace's role defaults so a
+    document keeps the models `dockitchen new` gave it. A score or judge call hashes its model (step_inputs), so it is
+    resolved exactly as before roles: the step's `model:`, state `judge_model`, state `default_model`, DEFAULT_MODEL.
+    A reviewer call (role `reviewer`, `design` for one that sees images): the persona's `model:` line, the step's
+    `model:`, the role's user or workspace default, the state's `default_model`, the built-in."""
+    from dockitchen.backends import configured_model, resolve_model
+    sf = doc_paths(doc).state_file
+    if persona is not None and persona.kind == "reviewer":
+        if persona.model or step.model:
+            return persona.model or str(step.model)
+        role = "design" if persona.sees_images else "reviewer"
+        conf = configured_model(role)
+        if conf:
+            return conf
+        state = (yaml.safe_load(sf.read_text()) or {}) if sf.exists() else {}
+        return resolve_model(role, state.get("default_model"))
     if step.model:
         return step.model
-    sf = doc_paths(doc).state_file
     state = (yaml.safe_load(sf.read_text()) or {}) if sf.exists() else {}
-    if step.action in ("score", "judge") and state.get("judge_model"):
-        return str(state["judge_model"])
-    return str(state.get("default_model") or DEFAULT_MODEL)
+    if step.action in ("score", "judge"):         # hashed (step_inputs): exactly as before roles, never the config
+        return str(state.get("judge_model") or state.get("default_model") or DEFAULT_MODEL)
+    return resolve_model("writer", state.get("default_model"))
 
 
 def step_inputs(doc: str, step_id: str) -> dict[str, str]:
@@ -335,8 +351,8 @@ def _finish_ids(r: _Run, d: Document, draft_document: bool = False) -> None:
     r.lines.append(f"new ids: {', '.join(new) or '(none)'}")
 
 
-def _call(r: _Run, backend, system: str, user: str, read_dirs=None) -> Completion:
-    model = _model(r.doc, r.step)
+def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Optional[Persona] = None) -> Completion:
+    model = _model(r.doc, r.step, persona)
     r.calls += 1
     try:
         c = (backend.complete(system, user, model, read_dirs=read_dirs) if read_dirs
@@ -349,6 +365,8 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None) -> Completio
                 f"  model: {c.model}",
                 f"  tokens: {c.input_tokens} in, {c.output_tokens} out",
                 f"  duration: {c.duration_s}s"]
+    if getattr(c, "cost_usd", None) is not None:
+        r.lines.append(f"  cost: ${c.cost_usd:.4f}")
     return c
 
 
@@ -460,7 +478,7 @@ def _review(r: _Run, backend) -> Document:
         prompts.append(f"# Reviewer: {name}\n\n" + _prompt_md(prompt.system, user))
         r.prompt = "\n".join(prompts)
         (r.run_dir / "prompt.md").write_text(r.prompt)
-        c = _call(r, backend, prompt.system, user, read_dirs)
+        c = _call(r, backend, prompt.system, user, read_dirs, persona)
         try:
             text, notes = parse_output(st, c.text)
         except OutputError as e:

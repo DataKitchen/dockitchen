@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-from dockitchen.backends import get_backend  # noqa: E402
+from dockitchen import backends  # noqa: E402
 from dockitchen.engine import store  # noqa: E402
 from dockitchen.engine.config import doc_paths  # noqa: E402
 from dockitchen.engine.content import find  # noqa: E402
@@ -97,7 +97,11 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     meta = doc_dir / "meta"
     meta.mkdir(exist_ok=True)
     (meta / f"{step}.prompt.md").write_text(f"---\nmodel: {model}\npersona: {s['persona']}\n---\n# System\n\n{system}\n\n# User\n\n{user}")
-    out = (backend or get_backend()).complete(system, user, model)
+    if backend is None:          # no CLI backend handed in: the one the model string names
+        backend, call_model = backends.backend_for(model)
+    else:
+        call_model = model
+    out = backend.complete(system, user, call_model)
     (meta / f"{step}.md").write_text(out.text.strip() + "\n")
     m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", out.text, re.S)
     picks = parse_picks(m.group(1) if m else "")
@@ -109,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("doc")
     ap.add_argument("step")
-    ap.add_argument("--model", default=None, help="default: the template's meta-review model, else Opus")
+    ap.add_argument("--model", default=None, help="default: the template's meta-review model, else the meta-review role's")
     a = ap.parse_args(argv)
     picks, path = pick(a.doc, a.step, a.model)
     print(f"{len(picks)} points picked -> {path.with_suffix('').as_posix()}.apply.txt")

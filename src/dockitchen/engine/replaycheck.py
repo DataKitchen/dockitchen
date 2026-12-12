@@ -11,7 +11,9 @@ How `check` works on one document:
    clone resets them) are removed, and `latest` names the newest run left that finished, or is deleted. Each step then
    sees the history it saw when it was recorded (a second draft sees the first).
 3. `dockitchen replay <doc> seed --yes` runs in the copy as a subprocess, on the fake backend only
-   (WRITER_BACKEND=fake whatever the caller's environment says; no Sapling key, no `claude` on PATH), with a timeout
+   (WRITER_BACKEND=fake whatever the caller's environment says and whatever provider a model string names; no Sapling
+   or model API key, no `claude` or `codex` on PATH; the user config's `models:` and `backend:` are ignored, so a
+   meta-review resolves its model from the workspace alone), with a timeout
    that kills its whole process group. A model call beyond the recorded answers stops the step: a difference, never a
    real call; answers left over are a difference too. The copy's `state:` is a folder inside it and
    DOCKITCHEN_CHECK_REPLAY=1 skips the Library and refuses every image backend but `none`, so nothing is written
@@ -254,14 +256,18 @@ def _run_user(doc_root: Path, plan_steps: list[str]) -> Optional[str]:
     return None
 
 
+_MODEL_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
+
+
 def _replay_env(copy: Path, answers: Path, user: Optional[str]) -> dict:
-    """The fake backend only: no $WRITER_DOCS, no Sapling key, no `claude` on PATH, and DOCKITCHEN_CHECK_REPLAY=1 (the
-    replay then skips the Library and refuses every image backend but `none`)."""
+    """The fake backend only: no $WRITER_DOCS, no Sapling or model API key, no `claude` or `codex` on PATH, and
+    DOCKITCHEN_CHECK_REPLAY=1 (the replay then skips the Library, refuses every image backend but `none` and ignores the
+    user config's `models:` and `backend:`)."""
     env = dict(os.environ)
-    for k in ("WRITER_DOCS", "SAPLING_API_KEY"):
+    for k in ("WRITER_DOCS", "SAPLING_API_KEY", *_MODEL_KEYS):
         env.pop(k, None)
     path = [d for d in env.get("PATH", "").split(os.pathsep)
-            if d and not (Path(d) / "claude").exists()]
+            if d and not any((Path(d) / cmd).exists() for cmd in ("claude", "codex"))]
     env.update({"DOCKITCHEN_WORKSPACE": str(copy), "WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(answers),
                 "WRITER_TEMPLATE_STEPS": "0", "DOCKITCHEN_CHECK_REPLAY": "1", "PATH": os.pathsep.join(path)})
     if user:

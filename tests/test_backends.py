@@ -107,3 +107,10 @@ def test_no_image_backend():
         get_image_backend("none").generate("a prompt", None, "out.png")
     with pytest.raises(ValueError):
         get_image_backend("nope")
+
+
+def test_backend_names_and_cost_default():
+    from dockitchen.backends import Completion
+    assert ClaudeCLI.name == "claude-cli" and FakeBackend.name == "fake"
+    assert Completion("t", "m", 1, 2, 0.1).cost_usd is None
+    assert FakeBackend(["x"]).complete("s", "u", "m").cost_usd is None

@@ -44,17 +44,15 @@ def _bad(msg: str):
 
 
 def backend():
-    """The model backend for --from (tests replace this)."""
-    from dockitchen.backends import get_backend
-    return get_backend(None)
+    """The model backend for --from: the one model()'s string names (tests replace this)."""
+    from dockitchen.engine.cli import _LazyBackend
+    return _LazyBackend()
 
 
 def model() -> str:
-    from dockitchen.engine.runner import JUDGE_MODEL
-    from dockitchen.workspace import current
-    s = current()
-    models = (s.defaults.get("models") if s is not None else None) or {}
-    return str((models.get("template") if isinstance(models, dict) else None) or JUDGE_MODEL)
+    """The template role's model (backends.resolve_model)."""
+    from dockitchen.backends import resolve_model
+    return resolve_model("template")
 
 
 def _check_name(name: str) -> None:

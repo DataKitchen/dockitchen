@@ -20,7 +20,7 @@ import yaml
 from dockitchen.engine.config import doc_paths, write_state
 from dockitchen.engine.graph import SEED, Graph, GraphError, render_mermaid
 from dockitchen.engine.personas import load_persona
-from dockitchen.engine.runner import (DEFAULT_MODEL, JUDGE_MODEL, WRITING, Stop, _is_image_making,
+from dockitchen.engine.runner import (DEFAULT_MODEL, WRITING, Stop, _is_image_making,
                            _persona_refs, default_writer, edit_base, run_step, step_inputs)
 from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps, new_step_path, next_step_id,
                           save_step, set_current, validate)
@@ -43,35 +43,49 @@ class BadInput(Exception):
 
 
 class _LazyBackend:
-    """Builds the model backend on the first model call, so edit and python steps need none."""
+    """Builds each model backend on its first call, so edit and python steps need none. Each call goes to the backend
+    its model string names (backends.backend_name_for); one instance per backend, so a file-fed fake keeps its place."""
 
     def __init__(self):
-        self._real = None
+        self._made: dict = {}
+        self._last = None
+
+    def _build(self, name: str):
+        if name not in self._made:
+            from dockitchen import backends
+            self._made[name] = backends.get_backend(name)
+        return self._made[name]
 
     def _get(self):
-        if self._real is None:
-            from dockitchen.backends import get_backend
-            try:
-                self._real = get_backend(None)
-            except (ValueError, OSError) as e:  # bad WRITER_BACKEND / fake responses file
-                raise BadInput(f"model backend: {e}")
-        return self._real
+        """The default backend (no provider prefix)."""
+        from dockitchen import backends
+        try:
+            return self._build(backends.default_backend_name())
+        except (ValueError, OSError) as e:  # bad WRITER_BACKEND / fake responses file / unknown user backend
+            raise BadInput(f"model backend: {e}")
 
     def ensure(self) -> "_LazyBackend":
-        """Build the backend now, before any run folder is made."""
+        """Build the default backend now, before any run folder is made."""
         self._get()
         return self
 
     @property
     def name(self) -> str:
-        """The real backend's name (claude_cli, fake), recorded in call.md."""
-        real = self._get()
+        """The name of the backend that answered the last call (else the default's), recorded in call.md."""
+        real = self._last if self._last is not None else self._get()
         return getattr(real, "name", type(real).__name__)
 
     def complete(self, system, user, model, read_dirs=None):
+        from dockitchen import backends
+        name, model_id = backends.backend_name_for(model)
+        try:
+            real = self._build(name)
+        except (ValueError, OSError) as e:  # a provider prefix naming no backend: the step stops, no traceback
+            raise backends.BackendError(f"model {model!r}: {e}") from None
+        self._last = real
         if read_dirs:
-            return self._get().complete(system, user, model, read_dirs=read_dirs)
-        return self._get().complete(system, user, model)
+            return real.complete(system, user, model_id, read_dirs=read_dirs)
+        return real.complete(system, user, model_id)
 
     def __getattr__(self, name):
         return getattr(self._get(), name)
@@ -320,13 +334,15 @@ def cmd_new(args) -> int:
     elif templates_required():
         raise BadInput("pick a template first (2026-12-04): dockitchen new <doc> --template <name> --input key=value ...; "
                        "templates: " + ", ".join(tl.list_templates()) + " (dockitchen template show <name> for its inputs)")
+    from dockitchen.backends import resolve_model
+    models = {"default_model": resolve_model("writer"), "judge_model": resolve_model("meta-review")}
     p.steps_dir.mkdir(parents=True)
     p.code_dir.mkdir(parents=True)
     p.seed.write_text(seed_text)
     if tmpl is not None:
         (p.recipe / "inputs.yaml").write_text(yaml.safe_dump(inputs, sort_keys=False, allow_unicode=True))
         tl.write_snapshot(args.doc, tmpl, legacy=False, adopted_after=SEED, mode="new")
-    write_state(p.state_file, yaml.safe_dump({"default_model": DEFAULT_MODEL, "judge_model": JUDGE_MODEL},
+    write_state(p.state_file, yaml.safe_dump(models,
                                              sort_keys=False))
     heads.write(args.doc, {"main": SEED})
     lockfile.write(args.doc)
