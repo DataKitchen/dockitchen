@@ -8,7 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from dockitchen import userconfig
+from dockitchen import portable, userconfig
 from dockitchen.workspace import FILE, WorkspaceError
 
 SUBCOMMANDS = ("list", "add", "use", "remove")
@@ -90,7 +90,7 @@ def example_url() -> str:
 def _sh(cwd: Path | None, *args: str, timeout: int = 120, env: dict[str, str] | None = None
         ) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(list(args), cwd=None if cwd is None else str(cwd), capture_output=True, text=True,
+        return subprocess.run([portable.exe(args[0]), *args[1:]], cwd=None if cwd is None else str(cwd), capture_output=True, text=True,
                               timeout=timeout, env=env)
     except FileNotFoundError:
         where = f" ({INSTALL_HINTS[args[0]]})" if args[0] in INSTALL_HINTS else ""
