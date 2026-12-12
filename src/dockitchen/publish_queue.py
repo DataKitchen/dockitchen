@@ -430,7 +430,10 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
         doc = res.get("doc") or req.get("doc")
         if not doc:
             continue
-        paths = _commit_paths(top, doc, res)
+        try:
+            paths = _commit_paths(top, doc, res)
+        except ValueError:          # a `doc` that leaves the documents folder: nothing of ours to commit
+            continue
         if not gitsync._run(top, "status", "--porcelain", "--", *paths).stdout.strip():
             continue
         by = str(req.get("requested_by") or "").strip()
@@ -444,12 +447,36 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
             e.results = results
             raise
     if not dry_run and push:
+        before = _log(top, "@{u}..HEAD")
         try:
             gitsync.push_head(top)
         except gitsync.SyncError as e:
             e.results = results
             raise
+        finally:
+            _remap_commits(top, before, results)
     return results
+
+
+def _log(top: Path, *rev: str) -> list[tuple[str, str]]:
+    """(sha, subject) of the commits in `rev`, oldest first ([] when git cannot list them)."""
+    from dockitchen.gitsync import _run
+    p = _run(top, "log", "--reverse", "--format=%H%x00%s", *rev)
+    return [tuple(ln.split("\0", 1)) for ln in p.stdout.splitlines() if "\0" in ln] if p.returncode == 0 else []
+
+
+def _remap_commits(top: Path, before: list[tuple[str, str]], results: list[dict]) -> None:
+    """After a push retry rebased the local commits, point each result's `commit` at its rebased commit: the last
+    len(before) commits of HEAD are the same commits, in the same order, with the same subjects."""
+    if not before or _log(top, "-n", "1", "HEAD")[-1:] == before[-1:]:
+        return
+    after = _log(top, "-n", str(len(before)), "HEAD")
+    if [s for _, s in after] != [s for _, s in before]:
+        return
+    new = {old: sha for (old, _), (sha, _) in zip(before, after)}
+    for r in results:
+        if r.get("commit") in new:
+            r["commit"] = new[r["commit"]]
 
 
 def main(argv: list[str] | None = None) -> int:

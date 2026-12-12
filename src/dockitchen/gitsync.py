@@ -145,10 +145,16 @@ def pull_ff(root: Path | str) -> None:
                         f"local changes are in the way. Resolve it there (git status), then retry")
 
 
+def _lines(p: subprocess.CompletedProcess) -> list[str]:
+    return [ln for ln in p.stdout.split("\n") if ln.strip()] if p.returncode == 0 else []
+
+
 def push_head(root: Path | str) -> str:
     """Push the current branch to its upstream: `"pushed"`, or NO_UPSTREAM when it has none. A rejected push gets
-    one `pull --rebase` (local changes stashed and put back) and one more push; never `--force`. SyncError naming the
-    repo when that fails too: the commits stay local."""
+    one `pull --rebase` and one more push; never `--force`. Uncommitted changes are stashed for the rebase and put
+    back (`--autostash`), but only when the incoming commits touch none of the files they change: otherwise it
+    refuses before rebasing, so the repo is never left half-merged. SyncError naming the repo when the retry cannot
+    be made or fails: the commits stay local."""
     up = _upstream(root)
     if up is None:
         return NO_UPSTREAM
@@ -156,11 +162,29 @@ def push_head(root: Path | str) -> str:
     p = _run(root, "push", remote, f"HEAD:{merge}")
     if p.returncode == 0:
         return "pushed"
+    f = _run(root, "fetch", remote)
+    if f.returncode != 0:
+        raise SyncError(f"push to {remote} was rejected and fetch failed in {root}: {_err(f)}; the commits are local")
+    dirty = set(_lines(_run(root, "diff", "--name-only", "HEAD")))
+    clash = sorted(dirty & set(_lines(_run(root, "diff", "--name-only", "HEAD...@{u}"))))
+    if clash:
+        raise SyncError(f"push to {remote} was rejected, and the new commits there change files that have uncommitted "
+                        f"changes in {root} ({', '.join(clash[:5])}); nothing was rebased and the commits are local. "
+                        f"Commit or set those changes aside, then git pull --rebase and git push")
+    stash = _run(root, "rev-parse", "-q", "--verify", "refs/stash").stdout.strip()
     r = _run(root, "pull", "--rebase", "--autostash")
     if r.returncode != 0:
         _run(root, "rebase", "--abort")
         raise SyncError(f"push to {remote} was rejected and pull --rebase failed in {root}: {_err(r)}; the commits "
                         f"are local. Resolve it there (git status), then push")
+    unmerged = _lines(_run(root, "diff", "--name-only", "--diff-filter=U"))
+    left = _run(root, "rev-parse", "-q", "--verify", "refs/stash").stdout.strip()
+    if unmerged or left != stash:
+        where = f" ({', '.join(unmerged[:5])} now have conflicts)" if unmerged else ""
+        kept = f"; they are kept in the stash entry {left[:12]} (git stash list)" if left and left != stash else ""
+        raise SyncError(f"push to {remote} was rejected; after pull --rebase in {root} the uncommitted changes could "
+                        f"not be put back{where}{kept}. Nothing was pushed and the commits are local. Resolve the "
+                        f"conflicts, drop that stash entry once its changes are back, then push")
     p = _run(root, "push", remote, f"HEAD:{merge}")
     if p.returncode != 0:
         raise SyncError(f"push to {remote} was rejected twice in {root}: {_err(p)}; the commits are local. Push "

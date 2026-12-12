@@ -350,3 +350,71 @@ def test_pull_and_push_without_an_upstream(tmp_path):
     git(tmp_path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a")
     gitsync.pull_ff(tmp_path)                                   # nothing to pull from: no-op
     assert gitsync.push_head(tmp_path) == gitsync.NO_UPSTREAM
+
+
+def _race_once(repo, monkeypatch, change=None):
+    """Before our first push, someone else pushes a commit (changing `change` when given, else a new file)."""
+    other = competitor(repo, "other")
+    real = gitsync._run
+    raced = []
+
+    def spy(root, *args):
+        if args and args[0] == "push" and not raced:
+            raced.append(1)
+            if change:
+                (other / change).write_text("theirs\n")
+                git(other, "commit", "-q", "-am", "theirs")
+                git(other, "push", "-q")
+            else:
+                push_from(other, 1)
+        return real(root, *args)
+    monkeypatch.setattr(gitsync, "_run", spy)
+    return spy
+
+
+def _tracked_notes(repo):
+    (repo.root / "notes.txt").write_text("base\n")
+    git(repo.top, "add", "notes.txt")
+    git(repo.top, "commit", "-q", "-m", "notes")
+    git(repo.top, "push", "-q")
+    (repo.root / "notes.txt").write_text("mine\n")
+
+
+def test_json_commit_is_the_pushed_sha_after_a_retry(repo, capsys, monkeypatch):
+    """A retry rebases our commits; the JSON reports the commits that were pushed, not the ones before the rebase."""
+    _race_once(repo, monkeypatch)
+    code, out, err = cli(capsys, "publish", "--pending", "--json")
+    assert code == 0, err
+    item = json.loads(out.strip().splitlines()[-1])[0]
+    assert item["commit"] == git(repo.origin, "rev-parse", "HEAD").strip()
+
+
+def test_retry_refuses_when_incoming_commits_touch_a_dirty_file(repo, capsys, monkeypatch):
+    """Someone else changed notes.txt, which has an uncommitted edit here: no rebase, no stash, exit 2, the edit stays."""
+    _tracked_notes(repo)
+    _race_once(repo, monkeypatch, change="notes.txt")
+    code, out, err = cli(capsys, "publish", "--pending")
+    assert code == 2, out + err
+    assert "notes.txt" in err and "the commits are local" in err
+    assert (repo.root / "notes.txt").read_text() == "mine\n"
+    assert git(repo.top, "stash", "list").strip() == ""
+    assert "UU" not in git(repo.top, "status", "--porcelain")
+    assert git(repo.origin, "log", "-1", "--format=%s").strip() == "theirs"
+
+
+def test_autostash_conflict_is_reported_not_pushed(repo, capsys, monkeypatch):
+    """If the autostash still cannot be put back (the clash check missed it), nothing is pushed: exit 2 names the
+    file and the stash entry that holds the edit."""
+    _tracked_notes(repo)
+    spy = _race_once(repo, monkeypatch, change="notes.txt")
+
+    def blind(root, *args):                        # hide the incoming change from the clash check
+        if args[:3] == ("diff", "--name-only", "HEAD...@{u}"):
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return spy(root, *args)
+    monkeypatch.setattr(gitsync, "_run", blind)
+    code, out, err = cli(capsys, "publish", "--pending")
+    assert code == 2, out + err
+    assert "notes.txt" in err and "stash entry" in err and "Nothing was pushed" in err
+    assert git(repo.origin, "log", "-1", "--format=%s").strip() == "theirs"
+    assert "autostash" in git(repo.top, "stash", "list")
