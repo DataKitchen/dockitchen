@@ -39,6 +39,11 @@ def settings(engine_env, **over):
     return {"doc_root": str(engine_env / "docs" / "my-doc"), **over}
 
 
+def other(engine_env, **over):
+    """Settings of another document, for the overwrite rule."""
+    return {"doc_root": str(engine_env / "docs" / "other-doc"), **over}
+
+
 @pytest.fixture
 def site(engine_env):
     (engine_env / "site").mkdir()
@@ -65,7 +70,7 @@ def test_publish_writes_page_with_front_matter(engine_env, site):
     assert r.record == {"path": "site/pages/how-does-larder-work.md", "slug": "how-does-larder-work"}
     front, body = front_and_body(page)
     assert front == {"title": "How does Larder work?", "date": datetime.date(2026, 12, 12),
-                     "description": "Larder runs the sh blocks in a runbook. It reports each failing step."}
+                     "doc": "my-doc", "description": "Larder runs the sh blocks in a runbook. It reports each failing step."}
     assert "<!--" not in page.read_text() and "# How does" not in body
     assert "## Answer" in body and "- two" in body
 
@@ -99,7 +104,7 @@ def test_refuses_to_overwrite_unless_update(engine_env, site):
     d.publish(doc, settings(engine_env, slug="p", date="2026-01-01"))
     first = (site / "pages" / "p.md").read_text()
     with pytest.raises(ValueError, match="update: true"):
-        d.publish(Document.parse(BODY.replace("Larder runs", "It runs")), settings(engine_env, slug="p"))
+        d.publish(Document.parse(BODY.replace("Larder runs", "It runs")), other(engine_env, slug="p"))
     assert (site / "pages" / "p.md").read_text() == first
     r = d.publish(Document.parse(BODY.replace("Larder runs", "It runs")),
                   settings(engine_env, slug="p", date="2026-01-01", update=True))
@@ -109,9 +114,9 @@ def test_refuses_to_overwrite_unless_update(engine_env, site):
 def test_update_may_be_the_string_true(engine_env, site):
     d, doc = get_publisher("website"), Document.parse(BODY)
     d.publish(doc, settings(engine_env, slug="p"))
-    d.publish(doc, settings(engine_env, slug="p", update="true"))
+    d.publish(doc, other(engine_env, slug="p", update="true"))
     with pytest.raises(ValueError):
-        d.publish(doc, settings(engine_env, slug="p", update="false"))
+        d.publish(doc, {"doc_root": str(engine_env / "docs" / "third"), "slug": "p", "update": "false"})
 
 
 @pytest.mark.parametrize("over, why", [
@@ -409,3 +414,68 @@ def test_publish_refuses_a_symlink_inside_the_site(engine_env, site, tmp_path, w
             getattr(get_publisher("website"), call)(Document.parse(IMG_BODY), settings(engine_env, **kw))
     assert (elsewhere / "hero.png").read_bytes() == b"precious"
     assert (elsewhere / "pictures.md").read_text() == "precious\n"
+
+
+# -- doc in front matter, the overwrite rule, inline images (Step 2.3 Task 5) ---------------------------------------
+
+def test_front_matter_has_doc(engine_env, site):
+    get_publisher("website").publish(Document.parse(BODY), settings(engine_env, slug="p"))
+    assert front_and_body(site / "pages" / "p.md")[0]["doc"] == "my-doc"
+    get_publisher("website").publish(Document.parse(BODY), {"slug": "q"})       # no doc_root: no doc key
+    assert "doc" not in front_and_body(site / "pages" / "q.md")[0]
+
+
+def test_republish_of_the_same_doc_updates(engine_env, site):
+    d = get_publisher("website")
+    d.publish(Document.parse(BODY), settings(engine_env, slug="p", date="2026-01-01"))
+    r = d.publish(Document.parse(BODY.replace("Larder runs", "It runs")), settings(engine_env, slug="p", date="2026-01-01"))
+    assert r.record["path"] == "site/pages/p.md" and "It runs" in (site / "pages" / "p.md").read_text()
+    assert "would replace" in d.preview(Document.parse(BODY), settings(engine_env, slug="p"))
+
+
+def test_another_docs_page_refused(engine_env, site):
+    d = get_publisher("website")
+    d.publish(Document.parse(BODY), settings(engine_env, slug="p"))
+    first = (site / "pages" / "p.md").read_text()
+    with pytest.raises(ValueError, match=r"refusing to overwrite site/pages/p.md: it is my-doc's page "
+                                         r"\(set update: true to replace it\)"):
+        d.publish(Document.parse(BODY), other(engine_env, slug="p"))
+    assert (site / "pages" / "p.md").read_text() == first
+    d.publish(Document.parse(BODY), other(engine_env, slug="p", update=True))
+    assert front_and_body(site / "pages" / "p.md")[0]["doc"] == "other-doc"
+
+
+def test_page_without_doc_refused_without_update(engine_env, site):
+    (site / "pages").mkdir()
+    (site / "pages" / "p.md").write_text("---\ntitle: Old\n---\n\nhand written\n")
+    with pytest.raises(ValueError, match="site/pages/p.md: it has no doc"):
+        get_publisher("website").publish(Document.parse(BODY), settings(engine_env, slug="p"))
+    assert "hand written" in (site / "pages" / "p.md").read_text()
+    get_publisher("website").publish(Document.parse(BODY), settings(engine_env, slug="p", update=True))
+    assert front_and_body(site / "pages" / "p.md")[0]["doc"] == "my-doc"
+
+
+PARA_BODY = ("<!-- t -->\n# Inline\n\n<!-- p:p1 -->\nSee ![chart](build/s003/runs/1/hero.png) and "
+             "![web](https://example.com/x.png) here.\n\n<!-- p:p2 -->\n```md\n![code](build/nope.png)\n```\n")
+
+
+def test_paragraph_image_copied_and_relinked(engine_env, site):
+    _doc_with_image(engine_env)
+    r = get_publisher("website").publish(Document.parse(PARA_BODY), settings(engine_env, slug="i"))
+    assert (site / "pages" / "i" / "hero.png").read_bytes() == b"\x89PNG fake"
+    body = front_and_body(site / "pages" / "i.md")[1]
+    assert "See ![chart](hero.png) and ![web](https://example.com/x.png) here." in body
+    assert "![code](build/nope.png)" in body                                  # inside a code fence: left alone
+    assert r.record["images"] == ["site/pages/i/hero.png"]
+
+
+def test_paragraph_image_outside_the_doc_refused(engine_env, site):
+    _doc_with_image(engine_env)
+    doc = Document.parse(PARA_BODY.replace("build/s003/runs/1/hero.png", "../outside.png"))
+    for call in ("preview", "publish"):
+        with pytest.raises(ValueError, match="outside the document folder"):
+            getattr(get_publisher("website"), call)(doc, settings(engine_env, slug="i"))
+    assert not (site / "pages").exists()
+    missing = Document.parse(PARA_BODY.replace("build/s003/runs/1/hero.png", "build/gone.png"))
+    with pytest.raises(ValueError, match="is not there"):
+        get_publisher("website").publish(missing, settings(engine_env, slug="i"))

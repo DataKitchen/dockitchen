@@ -15,7 +15,7 @@ FORWARDING = {
     "meta-review": ("meta_review", "pick the review points to apply"),
     "gdoc-export": ("gdoc_export", "export a document as .docx for Google Docs"),
     "leaks": ("leaks", "look for leak words in a repo's tracked files (--history: commits too)"),
-    "site": ("site_cli", "build the web site from the site folder (build) or write its Pages workflow (workflow)"),
+    "site": ("site_cli", "build the web site from the site folder (build), check its pages (check) or write its Pages workflow (workflow)"),
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
 }
 
