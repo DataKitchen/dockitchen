@@ -40,7 +40,7 @@ def main() -> int:
     s = settings()
     url = json.loads((s.state / "library.json").read_text())["url"]
     out = library._out()
-    rel = out.relative_to(s.root) if out.is_relative_to(s.root) else out
+    rel = (out.relative_to(s.root) if out.is_relative_to(s.root) else out).as_posix()
     msg = ("The DocKitchen Writing Library changed (a document was created, edited or deleted) and the published page is "
            f"out of date. Republish it now: Artifact publish with url={url}, file_path={rel}/index.html and "
            f"files = the map in {rel}/files.json, its paths relative to the workspace root (prefix the workspace root "
