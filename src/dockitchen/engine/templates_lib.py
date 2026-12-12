@@ -614,6 +614,8 @@ def check_inputs(t: dict, given: dict) -> dict:
             v = str(v or "").strip()
         if i.get("required") and not v:
             errs.append(f"{k} ({i['label']}) is required")
+        if v and i.get("type") == "file" and _input_file(v) is None:
+            errs.append(f"{k}: {v} is not a file in the workspace")
         if v and i.get("ends_with") and not str(v).endswith(i["ends_with"]):
             errs.append(f"{k} must end with {i['ends_with']!r}")
         out[k] = v
@@ -622,12 +624,40 @@ def check_inputs(t: dict, given: dict) -> dict:
     return out
 
 
-def fill(text: str, inputs: dict) -> str:
-    """Replace {key} with the input's value, for keys the template has; other braces stay."""
+def _input_file(rel: str) -> Optional[Path]:
+    """The file a `type: file` input names: a POSIX path relative to the workspace root that resolves (links
+    followed) to a file inside it; else None."""
+    from dockitchen.workspace import settings
+    root = Path(settings().root).resolve()
+    if not rel or "\\" in rel or Path(rel).is_absolute() or rel.startswith("/"):
+        return None
+    f = (root / rel).resolve()
+    return f if f.is_relative_to(root) and f.is_file() else None
+
+
+def read_input_file(rel: str) -> str:
+    """The text of the workspace file a `type: file` input names; TemplateError when it is not one."""
+    f = _input_file(rel)
+    if f is None:
+        raise TemplateError(f"{rel} is not a file in the workspace")
+    return f.read_text()
+
+
+def _file_keys(t: Optional[dict]) -> set:
+    return {i["key"] for i in (t or {}).get("inputs") or [] if i.get("type") == "file"}
+
+
+def fill(text: str, inputs: dict, t: Optional[dict] = None) -> str:
+    """Replace {key} with the input's value, for keys the template has; other braces stay. With the template `t`, a
+    `type: file` input puts the file's text (read_input_file)."""
+    files = _file_keys(t)
+
     def sub(m):
         v = inputs.get(m.group(1))
         if v is None:
             return m.group(0)
+        if m.group(1) in files and v:
+            return read_input_file(v).rstrip()
         return ", ".join(v) if isinstance(v, list) else str(v)
     return re.sub(r"\{([a-z][a-z0-9_]*)\}", sub, text)
 
@@ -645,7 +675,7 @@ def assemble_seed(t: dict, inputs: dict, files: Optional[dict] = None) -> str:
     read = (lambda r: files[r]) if files is not None else read_part
     out = []
     if t.get("brief"):
-        out += [_marker(t, "brief"), fill(read(t["brief"]), inputs).strip(), ""]
+        out += [_marker(t, "brief"), fill(read(t["brief"]), inputs, t).strip(), ""]
     for rel in t.get("include") or []:
         out += [_marker(t, part_name(rel)), read(rel).strip(), ""]
     if t.get("rules"):
@@ -662,6 +692,8 @@ def assemble_seed(t: dict, inputs: dict, files: Optional[dict] = None) -> str:
             lines += [f"{i['label']}:", ""] + [f"- {x}" for x in v] + [""]
         elif i.get("type") == "text":
             lines += [f"{i['label']}:", "", v, ""]
+        elif i.get("type") == "file":
+            lines += [f"{i['label']} ({v}):", "", read_input_file(v).rstrip(), ""]
         else:
             lines += [f"{i['label']}: {v}", ""]
     if len(lines) > 3:

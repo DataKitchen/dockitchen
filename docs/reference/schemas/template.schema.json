@@ -72,9 +72,11 @@
             "enum": [
               "line",
               "text",
-              "list"
+              "list",
+              "file"
             ],
-            "default": "line"
+            "default": "line",
+            "description": "file: a path relative to the workspace root; the seed holds the file's text, and `dockitchen ci` regenerates the document when the file changes."
           },
           "required": {
             "type": "boolean",
