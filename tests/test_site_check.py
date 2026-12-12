@@ -87,3 +87,9 @@ def test_site_check_writes_nothing(published, engine_env, capsys):
     before = {p: p.read_bytes() for p in Path(engine_env).rglob("*") if p.is_file()}
     run_check(engine_env, capsys)
     assert {p: p.read_bytes() for p in Path(engine_env).rglob("*") if p.is_file()} == before
+
+
+def test_site_check_page_with_crlf_line_ends_is_ok(published, engine_env, capsys):
+    published.write_bytes(published.read_bytes().replace(b"\n", b"\r\n"))
+    code, out = run_check(engine_env, capsys)
+    assert code == 0 and "ok site/answers/my-post.md" in out

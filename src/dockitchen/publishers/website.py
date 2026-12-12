@@ -202,7 +202,7 @@ class WebsiteDestination:
             return
         from dockitchen.site_cli import SiteError, split_front
         try:
-            other = str(split_front(target.read_text(encoding="utf-8"), rel)[0].get("doc") or "")
+            other = str(split_front(target.read_bytes().decode("utf-8").replace("\r\n", "\n"), rel)[0].get("doc") or "")
         except (SiteError, OSError, UnicodeDecodeError):
             other = ""
         if other and other == doc_name(settings):
@@ -224,7 +224,7 @@ class WebsiteDestination:
             shutil.copyfile(src, folder / name)
             copied.append((folder / name).relative_to(root).as_posix())
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(page.text, encoding="utf-8")
+        target.write_bytes(page.text.encode("utf-8"))      # LF on every OS: the same bytes everywhere
         return PublishResult(target="website", record={"path": rel, "slug": slug, **({"images": copied} if copied else {})})
 
 

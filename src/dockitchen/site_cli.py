@@ -262,7 +262,7 @@ def check(site: Path, root: Path) -> CheckResult:
             continue
         name = (src.relative_to(root) if src.is_relative_to(root) else src.relative_to(site)).as_posix()
         try:
-            front, _ = split_front(src.read_bytes().decode("utf-8", "replace"), name)
+            front, _ = split_front(src.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n"), name)
         except SiteError as e:
             result.problems.append(f"{name}: {e}")
             continue
