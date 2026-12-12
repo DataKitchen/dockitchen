@@ -87,3 +87,40 @@ def test_pack_parent_cannot_extend(acme):
     acme(parent_extends="other-base")
     with pytest.raises(tl.TemplateError, match="one level only"):
         tl.resolve("faq-page")
+
+
+def _pack_templates(root) -> Path:
+    return Path(workspace.settings().org_root) / "templates"
+
+
+def test_edit_child_of_pack_parent(acme):
+    from dockitchen.engine import template_cli as tc
+    root = acme()
+    before = (_pack_templates(root) / "answer-base" / "template.yaml").read_text()
+    out = tc.apply_edit({"action": "save", "template": "faq-page", "base_version": 1,
+                         "parts": {"rules": ["Answer first.", "Cite sources."]}, "by": "t", "store": "test"},
+                        git=False, rebuild=False)
+    assert out["version"] == 2
+    assert "Cite sources." in tl.resolve("faq-page")["rules"]
+    assert (_pack_templates(root) / "answer-base" / "template.yaml").read_text() == before
+    assert not (root / "templates" / "answer-base").exists()
+
+
+def test_save_as_from_child_of_pack_parent(acme):
+    from dockitchen.engine import template_cli as tc
+    root = acme()
+    tc.apply_edit({"action": "save_as", "template": "faq-page", "base_version": 1, "name": "faq-copy",
+                   "label": "FAQ copy", "parts": {}, "by": "t", "store": "test"}, git=False, rebuild=False)
+    assert (root / "templates" / "faq-copy" / "template.yaml").is_file()
+    assert "Answer first." in tl.resolve("faq-copy")["rules"]
+    assert not (root / "templates" / "answer-base").exists()
+
+
+def test_snapshot_vs_today_sees_pack_parent_change(acme):
+    root = acme()
+    assert cli.main(["new", "faq-two", "--template", "faq-page"]) == 0
+    snap = tl.read_snapshot("faq-two")
+    assert tl.snapshot_vs_today(snap)["changed"] == []
+    brief = _pack_templates(root) / "answer-base" / "brief.md"
+    brief.write_text("Changed base brief.\n")
+    assert "answer-base/brief.md" in tl.snapshot_vs_today(snap)["changed"]

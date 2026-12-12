@@ -586,7 +586,7 @@ def plan_edit(rec: dict) -> dict:
     parts = rec.get("parts") or {}
     resolved = tl.resolve(src_name)
     parent_name = base.get("extends")
-    parent = tl.resolve(parent_name) if parent_name else {}
+    parent = tl.resolve(parent_name, parent=True) if parent_name else {}
     files: dict[str, str] = {}
     summary: list[str] = []
     save_as = rec["action"] == "save_as"

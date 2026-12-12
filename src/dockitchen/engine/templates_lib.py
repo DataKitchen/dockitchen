@@ -269,9 +269,10 @@ def sources(name: str) -> dict:
     return out
 
 
-def resolve(name: str) -> dict:
-    """The template after `extends` and merging, file paths relative to writing/templates/."""
-    raw = raw_template(name)
+def resolve(name: str, *, parent: bool = False) -> dict:
+    """The template after `extends` and merging, file paths relative to writing/templates/. `parent=True` is for a
+    template that is itself the base of another (it may live in the org pack)."""
+    raw = raw_template(name, parent=parent)
     t = rebase(raw, name)
     parent = raw.get("extends")
     if parent:

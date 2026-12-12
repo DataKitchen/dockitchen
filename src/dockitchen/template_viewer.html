@@ -348,8 +348,8 @@ window.WriterTV = (() => {
   const choiceDest = (n) => arr(((S.o && S.o.choices) || {}).destinations).find((d) => d.name === n) || null;
   function srcText(raw) {   // "from acme-blog, extended here" -> "From Blog, with additions"; "overridden here" -> "Set in Partner blog"
     if (!raw) return '';
-    const m = /^from ([\w-]+)(, extended here)?$/.exec(raw);
-    if (m) return 'From ' + tplLabel(m[1]) + (m[2] ? ', with additions' : '');
+    const m = /^from ([\w-]+)( \(pack\))?(, extended here)?$/.exec(raw);
+    if (m) return 'From ' + tplLabel(m[1]) + (m[2] || '') + (m[3] ? ', with additions' : '');
     if (/^(overridden|set|defined) here$/.test(raw)) return 'Set in ' + A.label(today() || snap() || {});
     return raw;
   }
