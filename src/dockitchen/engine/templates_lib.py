@@ -111,10 +111,12 @@ def list_templates() -> list[str]:
                   and (p / "template.yaml").is_file())
 
 
-def raw_template(name: str) -> dict:
+def raw_template(name: str, *, parent: bool = False) -> dict:
+    """The template.yaml as written. `parent=True` (a base template named by `extends`) searches every layer, the
+    workspace first, so the org pack may supply it; otherwise whole templates are the workspace's only."""
     if not _NAME.match(name or ""):
         raise TemplateError(f"bad template name {name!r} (lowercase letters, digits and dashes)")
-    f = templates_root() / name / "template.yaml"
+    f = find("templates", f"{name}/template.yaml") if parent else templates_root() / name / "template.yaml"
     if not f.is_file():
         raise TemplateError(f"no template {name!r} (looked for {f})")
     try:
@@ -248,20 +250,22 @@ def sources(name: str) -> dict:
     """Where each part comes from: 'here', 'from <parent>' or 'overridden here'."""
     raw = raw_template(name)
     parent = raw.get("extends")
-    praw = raw_template(parent) if parent else {}
+    praw = raw_template(parent, parent=True) if parent else {}
+    in_pack = bool(parent) and not (templates_root() / parent / "template.yaml").is_file()
+    label = f"{parent} (pack)" if in_pack else parent
     out = {}
     keys = ["label", "description", "kind", "inputs", "brief", "include", "rules", "voice", "shape", "steps",
             "review.panel", "review.meta", "images", "destinations", "examples"]
     for k in keys:
         mine, theirs = _get(raw, k) is not None, _get(praw, k) is not None
         if k in ("inputs", "include", "rules", "destinations", "review.meta") and mine and theirs:
-            out[k] = f"from {parent}, extended here"
+            out[k] = f"from {label}, extended here"
         elif mine and theirs:
             out[k] = "overridden here"
         elif mine:
             out[k] = "here"
         elif theirs:
-            out[k] = f"from {parent}"
+            out[k] = f"from {label}"
     return out
 
 
@@ -271,7 +275,7 @@ def resolve(name: str) -> dict:
     t = rebase(raw, name)
     parent = raw.get("extends")
     if parent:
-        praw = raw_template(parent)
+        praw = raw_template(parent, parent=True)
         if praw.get("extends"):
             raise TemplateError(f"{name} extends {parent}, which extends {praw['extends']}: one level only "
                                 f"(make a full copy instead)")

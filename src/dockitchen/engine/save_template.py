@@ -180,7 +180,7 @@ def plan_one(doc: str, name: str, pairs: list[str], extends: str | None) -> dict
     _check_name(name)
     if extends:
         try:
-            tl.raw_template(extends)
+            tl.raw_template(extends, parent=True)
         except tl.TemplateError as e:
             _bad(str(e))
     seed = _MARKER.sub("", doc_paths(doc).seed.read_text())
@@ -267,7 +267,7 @@ def cmd_save_template(args) -> int:
         _check_name(name)
         if args.extends:
             try:
-                tl.raw_template(args.extends)
+                tl.raw_template(args.extends, parent=True)
             except tl.TemplateError as e:
                 _bad(str(e))
         if not args.yes:

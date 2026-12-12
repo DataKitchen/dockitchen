@@ -93,6 +93,30 @@ orgs:
 Pages then write into the clone. Commit and push it there, then run `dockitchen org update` in the workspaces.
 `dockitchen org status` warns while the clone is at another commit than the pin.
 
+## Base templates
+
+A workspace template may extend a base template that lives in the pack. Put the base in the pack's `templates/`
+folder, with the files it names beside it:
+
+```text
+org/acme/templates/answer-base/
+  template.yaml
+  brief.md
+```
+
+The workspace template names it in `extends:` and holds only what it changes:
+
+```yaml
+name: faq-page
+label: FAQ page
+version: 1
+extends: answer-base
+```
+
+The base is hidden from the template list: people pick whole templates from the workspace only. A base of the same
+name in the workspace wins over the pack's. A base cannot extend another template (one level only). `dockitchen new`
+copies the base's files into the new document's snapshot, so a replay never reads the pack.
+
 ## One pack, two workspaces
 
 Acme has a legal workspace and a marketing workspace. Both pin the same pack commit:
