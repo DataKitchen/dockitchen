@@ -166,8 +166,6 @@ def test_clone_not_a_workspace(tmp_path, capsys):
     assert code == 2
     assert err.strip() == f"cloned, but {folder.resolve()} has no {FILE}; not added"
     assert userconfig.load()["workspaces"] == {}
-    code, out, err = run(capsys, "clone", "example-site")
-    assert code == 2 and err.strip() == "the example workspace is not published yet"
 
 
 def test_clone_auth_failure(tmp_path, capsys):

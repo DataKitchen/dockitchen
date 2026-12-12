@@ -32,6 +32,15 @@ Run `dockitchen workspace --json` once at the start of a session. This skill is 
   rules" means that file. Where it says nothing, ask the user. If `agent_rules` is set but the file does not exist,
   tell the user the path, and ask before doing anything that commits, pushes or publishes.
 
+## First run
+
+With no workspace (`dockitchen workspace list` is empty too), offer the example workspace first:
+`dockitchen clone example-site` clones DataKitchen/example-site into `~/example-site` and names it. It is private
+until DocKitchen goes public; if the clone fails, say so and offer `dockitchen init <folder>`. Then walk through its
+three documents in chat: `dockitchen status <doc>` on each, what each one shows (steps, reviews, picks), and
+`dockitchen check-replay` to prove the recorded runs replay. Do not clone without the user's yes. The full tour is in
+`docs/how-to/start-from-the-example.md`.
+
 ## Rules that always apply
 
 - One chat request is one `add` and one `run`. Then show the result.

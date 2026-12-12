@@ -44,7 +44,13 @@ neither, it contacts no host. A folder that is not empty is refused.
 `dockitchen clone <url> [<folder>] [--name N]` clones a workspace repo into an absent or empty folder (default: the
 repo's name) and names it. When git fails (no access, a wrong URL), it prints git's message and exits 2; your config
 is unchanged. A repo with no `dockitchen.workspace.yaml` stays cloned but is not named (exit 2).
-`dockitchen clone example-site` is reserved for the example workspace, which is not published yet.
+`dockitchen clone example-site` clones the example workspace (DataKitchen/example-site; `$DOCKITCHEN_EXAMPLE_URL`
+overrides the URL) into `~/example-site` and names it `example-site`. While that repo is private, a clone without
+access exits 2 and says to ask for access or start with `dockitchen init <folder>`.
+
+Run `dockitchen` with no arguments and no workspace: on a terminal it offers the example (`[y/N]`); with no terminal
+or with `$CI` set it prints the help and the hint `No workspace yet: dockitchen clone example-site, or dockitchen
+init <folder>`. It never prompts in a pipe.
 
 ### `dockitchen connect git`
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -72,6 +73,7 @@ def main(argv: list[str]) -> int:
 # -- init, clone, connect git, commit ---------------------------------------------------------------------------------
 
 EXAMPLE = "example-site"
+EXAMPLE_URL = "https://github.com/DataKitchen/example-site.git"   # $DOCKITCHEN_EXAMPLE_URL overrides it
 CONTENT_DIRS = ("templates", "personas", "destinations", "docs")
 GITIGNORE = ".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n"
 
@@ -154,14 +156,19 @@ def init(folder: str, name: str | None = None, remote: str | None = None, create
 
 def clone(url: str, folder: str | None = None, name: str | None = None) -> Path:
     """Clone a workspace repo and name it. A repo with no workspace file is cloned but not named (exit 2)."""
-    if url == EXAMPLE:
-        raise WorkspaceError("the example workspace is not published yet")
+    example = url == EXAMPLE
+    if example:
+        url = os.environ.get("DOCKITCHEN_EXAMPLE_URL") or EXAMPLE_URL
+        folder, name = folder or f"~/{EXAMPLE}", name or EXAMPLE
     base = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
     base = base[:-4] if base.endswith(".git") else base
     root = Path(folder or base or "workspace").expanduser().resolve()
     _empty_or_absent(root, "clone")
     name = _new_name(name, root)
     p = _sh(None, "git", "clone", "-q", url, str(root), timeout=600)
+    if p.returncode != 0 and example:
+        raise WorkspaceError(f"could not clone the example workspace: {_tail(p)}. It is private until DocKitchen "
+                             "goes public; ask for access, or start your own with dockitchen init <folder>")
     if p.returncode != 0:
         raise WorkspaceError(f"git clone failed: {_tail(p)}")
     if not (root / FILE).is_file():

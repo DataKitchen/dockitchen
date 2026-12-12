@@ -153,6 +153,39 @@ def main(argv: list[str] | None = None) -> int:
             os.environ[workspace.ENV] = saved
 
 
+def first_run_offer() -> int | None:
+    """`dockitchen` with no arguments and no workspace anywhere: offer the example workspace on a terminal, print a
+    one-line hint otherwise. None means "not a first run" or "declined": the caller prints the help."""
+    import os
+    from dockitchen import userconfig, workspace
+    if os.environ.get(workspace.ENV) or userconfig.load()["workspaces"]:
+        return None
+    try:
+        workspace.workspace_root()
+        return None
+    except workspace.WorkspaceError:
+        pass
+    from dockitchen import setup_cli
+    ex = setup_cli.EXAMPLE
+    if not (sys.stdin.isatty() and sys.stdout.isatty()) or os.environ.get("CI"):
+        _parser().print_help()
+        print(f"\nNo workspace yet: dockitchen clone {ex}, or dockitchen init <folder>")
+        return 0
+    repo = setup_cli.EXAMPLE_URL.split("github.com/")[1].removesuffix(".git")
+    try:
+        answer = input(f"No workspace yet. Start with the example workspace (clones {repo} "
+                       f"into ~/{ex})? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        return None
+    root = setup_cli.clone(ex)
+    docs = sorted(d.name for d in workspace.settings(root).docs.iterdir()
+                  if d.is_dir() and not d.name.startswith(".") and d.name not in setup_cli.CONTENT_DIRS)
+    print(f"next: cd ~/{ex} && dockitchen status <doc>" + (f"   (docs: {', '.join(docs)})" if docs else ""))
+    return 0
+
+
 def _main(argv: list[str] | None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     _check_requires(argv)
@@ -165,6 +198,10 @@ def _main(argv: list[str] | None) -> int:
     if argv and argv[0] in FORWARDING:
         module = importlib.import_module(f"dockitchen.{FORWARDING[argv[0]][0]}")
         return module.main(argv[1:]) or 0
+    if not argv:
+        done = first_run_offer()
+        if done is not None:
+            return done
     if not argv or argv[0].startswith("-"):
         ap = _parser()
         ap.parse_args(argv)     # --help and --version exit here
