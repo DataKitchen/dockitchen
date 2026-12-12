@@ -36,6 +36,9 @@ class TemplateError(Exception):
     """A template or destination is missing or invalid; the message says what to fix."""
 
 
+PACKAGED_SCHEMA = Path(__file__).with_name("template_schema.json")
+
+
 def templates_root() -> Path:
     """The folder holding the templates themselves and where new template files go (engine.content); a sandbox
     ($WRITER_DOCS) without its own uses the workspace's. Templates stay in the workspace; their parts (`_shared/...`)
@@ -51,7 +54,9 @@ def destinations_root() -> Path:
 
 
 def schema() -> dict:
-    return json.loads(find("templates", "schema.json").read_text())
+    """The first layer's `templates/schema.json`, else the copy packaged with DocKitchen (`init` writes none)."""
+    f = find("templates", "schema.json")
+    return json.loads((f if f.is_file() else PACKAGED_SCHEMA).read_text())
 
 
 # -- a small JSON Schema check (the keywords schema.json uses; no extra dependency on the server) ----------------------

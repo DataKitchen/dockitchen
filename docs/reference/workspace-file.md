@@ -23,6 +23,10 @@ Built files: `flow_canvases.json`, `library.json` and `library/`. Default: `.doc
 
 The templates folder. Default: `templates` at the workspace root.
 
+The template schema ships inside the package. A workspace needs no `templates/schema.json`, and `init` writes none, so
+an upgrade brings the new schema. A `schema.json` in the workspace's (or the org pack's) templates folder is used
+instead of the packaged one.
+
 ### `personas`
 
 The personas folder (`writers/`, `reviewers/`, `judges/`, ...). Default: `personas` at the workspace root.
