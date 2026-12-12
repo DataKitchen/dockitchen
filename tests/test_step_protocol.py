@@ -21,7 +21,6 @@ from engine_helpers import SAMPLE, add
 
 pytestmark = pytest.mark.usefixtures("engine_env")
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "steps"
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups and signals")
 
 
 @pytest.fixture
@@ -140,7 +139,6 @@ def test_nonzero_exit_without_result_stops(doc, echo):
     assert "STOPPED: python-error" in (r.run_dir / "call.md").read_text()
 
 
-@posix_only
 def test_hang_is_killed_at_the_plugin_timeout(doc, echo):
     import time
     _set(echo, timeout=1)
@@ -284,7 +282,6 @@ def test_message_schema_is_published():
             "error"} <= set(data["$defs"])
 
 
-@posix_only
 def test_a_step_that_never_reads_a_large_job_still_times_out(tmp_path):
     import time
     script = tmp_path / "deaf.py"
@@ -295,7 +292,6 @@ def test_a_step_that_never_reads_a_large_job_still_times_out(tmp_path):
     assert time.monotonic() - t0 < 10 and "timed out after 1 s" in res.error
 
 
-@posix_only
 def test_a_step_that_never_reads_a_large_model_answer_still_times_out(tmp_path):
     import time
     script = tmp_path / "busy.py"
@@ -308,7 +304,6 @@ def test_a_step_that_never_reads_a_large_model_answer_still_times_out(tmp_path):
     assert time.monotonic() - t0 < 8 and "timed out after 2 s" in res.error
 
 
-@posix_only
 def test_a_child_holding_stdout_does_not_spoil_a_result(tmp_path):
     import time
     script = tmp_path / "parent.py"

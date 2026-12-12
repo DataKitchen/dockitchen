@@ -6,6 +6,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from dockitchen.backends import BackendError, get_backend
+from fakecli import make_cli
 
 
 def _use(monkeypatch, cost=0.0123, raises=None, cost_raises=False):
@@ -103,10 +104,8 @@ def keychain(monkeypatch):
     return store
 
 
-def _env_dump_script(path, out):
-    path.write_text(f"#!{sys.executable}\nimport os, sys\nopen({str(out)!r}, 'a').write(repr(dict(os.environ)))\n"
-                    "sys.exit(1)\n")
-    path.chmod(0o755)
+def _env_dump_script(bindir, name, out):
+    return make_cli(bindir, name, f"import os, sys\nopen({str(out)!r}, 'a').write(repr(dict(os.environ)))\nsys.exit(1)\n")
 
 
 def test_keychain_key_is_passed_per_call_never_put_in_the_environment(monkeypatch, keychain, tmp_path):
@@ -122,13 +121,13 @@ def test_keychain_key_is_passed_per_call_never_put_in_the_environment(monkeypatc
     assert CANARY not in repr(dict(os.environ))
     bindir, dump = tmp_path / "bin", tmp_path / "env.txt"
     bindir.mkdir()
-    for name in ("codex", "claude"):
-        _env_dump_script(bindir / name, dump)
+    codex = _env_dump_script(bindir, "codex", dump)
+    _env_dump_script(bindir, "claude", dump)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     for backend in ("codex-cli", "claude-cli"):
         with pytest.raises(BackendError):
             get_backend(backend).complete("s", "u", "m")
-    subprocess.run([str(bindir / "codex")], check=False)   # any other child of this process
+    subprocess.run([str(codex)], check=False)   # any other child of this process
     seen = dump.read_text()
     assert seen.count("'PATH'") == 3 and CANARY not in seen
 

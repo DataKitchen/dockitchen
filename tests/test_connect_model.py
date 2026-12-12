@@ -1,7 +1,6 @@
 """`dockitchen connect model`, `doctor` backend lines and the missing-backend stop messages (Step 2.2b Task 5).
 Fake `claude`/`codex` scripts on PATH, a fake keyring module, getpass patched. Never a real call or the real keychain."""
 import json
-import stat
 import sys
 import types
 
@@ -10,9 +9,9 @@ import pytest
 from dockitchen import cli
 from dockitchen.backends import BackendError, get_backend
 from dockitchen.plugins import registry
+from fakecli import make_cli
 
-CLAUDE = """#!{py}
-import sys
+CLAUDE = """import sys
 if sys.argv[1:] == ["--version"]:
     print("{version} (Claude Code)")
 else:
@@ -31,9 +30,7 @@ def _only_fake_bin(tmp_path, monkeypatch):
 def _fake_claude(tmp_path, monkeypatch, version):
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    exe = bindir / "claude"
-    exe.write_text(CLAUDE.format(py=sys.executable, version=version))
-    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    make_cli(bindir, "claude", CLAUDE.format(version=version))
 
 
 @pytest.fixture
@@ -82,9 +79,7 @@ def test_claude_missing_is_skipped_with_a_reason_and_exit_0(tmp_path, monkeypatc
 
 def test_broken_claude_fails_when_writer_uses_it(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
     tmp_workspace()
-    exe = tmp_path / "bin" / "claude"
-    exe.write_text("#!/bin/sh\necho boom >&2\nexit 3\n")
-    exe.chmod(0o755)
+    make_cli(tmp_path / "bin", "claude", "import sys\nsys.stderr.write('boom\\n')\nsys.exit(3)\n")
     assert cli.main(["doctor"]) == 1
     assert any(line.startswith("  claude-cli failed: claude --version gave") for line in _lines(capsys))
 
@@ -99,9 +94,7 @@ def test_claude_failure_ignored_when_writer_uses_another_backend(tmp_path, monke
 def test_other_backend_failure_never_changes_exit(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
     tmp_workspace()
     _fake_claude(tmp_path, monkeypatch, "2.1.0")
-    codex = tmp_path / "bin" / "codex"
-    codex.write_text("#!/bin/sh\nexit 3\n")
-    codex.chmod(0o755)
+    make_cli(tmp_path / "bin", "codex", "import sys\nsys.exit(3)\n")
     assert cli.main(["doctor"]) == 0
     assert any(line.startswith("  codex-cli failed:") for line in _lines(capsys))
 

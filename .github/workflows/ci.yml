@@ -17,7 +17,14 @@ jobs:
             python: "3.10"
           - os: macos-latest
             python: "3.14"
+          - os: windows-latest
+            python: "3.12"
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

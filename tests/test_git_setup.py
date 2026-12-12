@@ -12,6 +12,7 @@ import yaml
 
 from dockitchen import cli, gitsync, identity, userconfig
 from dockitchen.workspace import FILE
+from fakecli import make_cli
 
 
 def sh(cwd, *a, check=True):
@@ -120,9 +121,8 @@ def fake_hosts(tmp_path, monkeypatch):
     bin_.mkdir()
     log = tmp_path / "hosts.log"
     for tool in ("gh", "glab"):
-        f = bin_ / tool
-        f.write_text(f'#!/bin/sh\necho "{tool} $*" >> "{log}"\n')
-        f.chmod(0o755)
+        make_cli(bin_, tool, f"import sys\nwith open({str(log)!r}, 'a') as f:\n"
+                             f"    f.write(' '.join([{tool!r}, *sys.argv[1:]]) + '\\n')\n")
     monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
     return log
 
@@ -341,3 +341,12 @@ def test_template_apply_edit_uses_gitsync(tmp_path, remote, monkeypatch, tmp_wor
     assert out["pushed"] is True, out
     assert remote_subjects(remote)[0].startswith("Template: blog v2 (label)")
     assert sh(work, "git", "log", "-1", "--format=%B").stdout.rstrip().endswith("Requested-by: Page Person")
+
+
+def test_setup_programs_are_looked_up_like_every_other_program(tmp_path, monkeypatch):
+    """`gh`, `glab` and `git` go through portable.exe, so a `.cmd` or `.bat` wrapper on PATH is found on Windows."""
+    from dockitchen import portable, setup_cli
+    seen = []
+    monkeypatch.setattr(portable, "exe", lambda name: seen.append(name) or name)
+    setup_cli._sh(tmp_path, "git", "--version")
+    assert seen == ["git"]

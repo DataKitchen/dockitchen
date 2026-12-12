@@ -1,10 +1,13 @@
 """The reference docs match the code: every key the workspace file reads has its own section, and no section names a
 key the code does not read."""
 import re
+import sys
 from pathlib import Path
 
+import pytest
+
+from dockitchen import cli, portable
 from dockitchen.workspace import KEYS
-from dockitchen import cli
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_FILE = ROOT / "docs" / "reference" / "workspace-file.md"
@@ -64,12 +67,12 @@ def _console_blocks(text: str) -> list[list[tuple[str, list[str]]]]:
     return blocks
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the examples print POSIX paths; they run on Linux and macOS")
 def test_howto_examples_run(tmp_path):
     """Every ```console block in docs/how-to/ runs, in order, in a tmp HOME of its page's own: each command exits 0
     and prints each line shown under it (`...` matches any text). The example host's URLs go to bare repos in tmp (git's insteadOf)."""
     import os
     import subprocess
-    import sys
     remotes = tmp_path / "remotes"
     pages = sorted(HOWTO.glob("*.md"))
     assert pages, f"no how-to pages in {HOWTO}"
@@ -93,7 +96,7 @@ def test_howto_examples_run(tmp_path):
                 if cmd.startswith("cd "):
                     cwd = (cwd / cmd[3:].strip()).resolve()
                     continue
-                p = subprocess.run(["bash", "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True)
+                p = subprocess.run([portable.exe("bash"), "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True)
                 assert p.returncode == 0, f"{page.name}: `{cmd}` exited {p.returncode}: {p.stdout}{p.stderr}"
                 got = (p.stdout + p.stderr).splitlines()
                 for want in expected:

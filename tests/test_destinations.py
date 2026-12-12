@@ -14,6 +14,7 @@ from dockitchen.plugins import registry
 from dockitchen.publishers import PublishResult, get_publisher
 from dockitchen.publishers.base import Destination, LegacyFunction
 from engine_helpers import DOC, FIRST, add
+from fakecli import alive, kill
 
 pytestmark = pytest.mark.usefixtures("engine_env")
 
@@ -238,16 +239,6 @@ def test_command_runs_without_a_shell(drafted, tmp_path):
     assert not marker.exists()
 
 
-def _alive(pid: int) -> bool:
-    import os
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 def test_command_timeout_kills_the_whole_process_group(engine_env, tmp_path, monkeypatch):
     """T8-1: on a timeout the program and every child it started are killed, so a publish script's `git push` cannot
     finish after DocKitchen reported the failure."""
@@ -269,9 +260,9 @@ def test_command_timeout_kills_the_whole_process_group(engine_env, tmp_path, mon
     assert time.monotonic() - start < 20
     pid = int(pidfile.read_text())
     deadline = time.monotonic() + 5
-    while _alive(pid) and time.monotonic() < deadline:
+    while alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert not _alive(pid)
+    assert not alive(pid)
 
 
 # -- webhook --------------------------------------------------------------------------------------------------------
@@ -403,7 +394,6 @@ def test_dry_run_of_legacy_publisher_calls_nothing(drafted, engine_env):
     assert code == 0 and runs_of("s002") == []
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 def test_command_kills_its_group_on_any_exception(engine_env, tmp_path, monkeypatch):
     """Re-review 1: an interrupt (here KeyboardInterrupt from communicate) kills the program's whole group too."""
     import subprocess
@@ -433,12 +423,11 @@ def test_command_kills_its_group_on_any_exception(engine_env, tmp_path, monkeypa
         get_publisher("command").publish(Document.parse("# T\n\nText.\n"), {"argv": [sys.executable, str(script)]})
     pid = int(pidfile.read_text())
     deadline = time.monotonic() + 5
-    while _alive(pid) and time.monotonic() < deadline:
+    while alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert not _alive(pid)
+    assert not alive(pid)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 def test_command_kill_gives_up_reading_an_escaped_child(engine_env, tmp_path, monkeypatch):
     """Re-review 2: a grandchild that left the group (setsid) and holds stdout cannot hang the publish after the
     kill: the read after it has a short limit."""
@@ -461,10 +450,5 @@ def test_command_kill_gives_up_reading_an_escaped_child(engine_env, tmp_path, mo
                                              {"argv": [sys.executable, str(script)]})
         assert time.monotonic() - start < 15
     finally:
-        import os
-        import signal
         if pidfile.exists():
-            try:
-                os.kill(int(pidfile.read_text()), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            kill(int(pidfile.read_text()))

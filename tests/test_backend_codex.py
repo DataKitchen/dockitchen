@@ -1,27 +1,25 @@
 """The codex-cli backend against a fake `codex` script on PATH (Step 2.2b Task 4). Never a real call."""
 import json
 import os
-import stat
-import sys
 import time
 
 import pytest
 
 from dockitchen.backends import BackendError, codex_cli, get_backend
+from fakecli import alive, make_cli
 
-SCRIPT = r'''#!{py}
-import json, os, sys, time
+SCRIPT = r'''import json, os, sys, time
 a = sys.argv[1:]
 if a == ["--version"]:
     print("codex-cli 9.9.9"); sys.exit(0)
-rec = {{"argv": a, "stdin": sys.stdin.read(), "cwd": os.getcwd()}}
+rec = {"argv": a, "stdin": sys.stdin.read(), "cwd": os.getcwd()}
 open(os.environ["FAKE_CODEX_REC"], "w").write(json.dumps(rec))
 mode = os.environ.get("FAKE_CODEX_MODE", "ok")
 if mode == "fail":
     sys.stderr.write("boom: bad model"); sys.exit(3)
 if mode == "grandchild":
     import subprocess
-    g = subprocess.Popen(["sleep", "30"])
+    g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     open(os.environ["FAKE_CODEX_PID"], "w").write(str(g.pid))
     time.sleep(60)
 if mode == "hang":
@@ -35,9 +33,7 @@ if mode != "nolast":
 def fake(tmp_path, monkeypatch):
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    exe = bindir / "codex"
-    exe.write_text(SCRIPT.format(py=sys.executable))
-    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    make_cli(bindir, "codex", SCRIPT)
     rec = tmp_path / "rec.json"
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_CODEX_REC", str(rec))
@@ -111,9 +107,7 @@ def test_timeout_kills_grandchildren(fake, monkeypatch, tmp_path):
     assert time.monotonic() - t < 10
     pid = int(pidfile.read_text())
     for _ in range(50):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not alive(pid):
             break
         time.sleep(0.1)
     else:

@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from engine_helpers import PERSONAS
+from fakecli import alive, make_cli
 
 DOC = "acme-profiling"
 DRAFT = ("<text># Profile a table in ten minutes\n\n## Intro\n\n"
@@ -122,9 +123,7 @@ def test_check_replay_never_calls_real_backend(recorded, capsys, monkeypatch, tm
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     marker = tmp_path / "claude-was-called"
-    claude = bin_dir / "claude"
-    claude.write_text(f"#!/bin/sh\ntouch {marker}\necho '<text>called</text>'\n")
-    claude.chmod(0o755)
+    make_cli(bin_dir, "claude", f"from pathlib import Path\nPath({str(marker)!r}).touch()\nprint('<text>called</text>')\n")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("WRITER_BACKEND", "claude_cli")
     monkeypatch.delenv("WRITER_FAKE_RESPONSES", raising=False)
@@ -270,8 +269,7 @@ def test_replay_env_is_fake_only(tmp_path, monkeypatch):
     from dockitchen.engine import replaycheck
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "claude").write_text("#!/bin/sh\n")
-    (bin_dir / "claude").chmod(0o755)
+    make_cli(bin_dir, "claude", "")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("WRITER_DOCS", str(tmp_path))
     env = replaycheck._replay_env(tmp_path / "copy", tmp_path / "a.json", "tester")
@@ -289,9 +287,7 @@ def test_replay_timeout_kills_the_process_group(tmp_path, monkeypatch):
     child = int(pidfile.read_text())
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
+        if not alive(child):
             break
         time.sleep(0.1)
     else:

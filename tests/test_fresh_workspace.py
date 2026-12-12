@@ -1,10 +1,10 @@
 """0.0.9: meta-review honours the configured backend; a fresh workspace has no canvases and no docs yet."""
 import json
 import os
-import stat
 
 import yaml
 
+from fakecli import make_cli
 from test_check_replay import DOC, META, recorded  # noqa: F401  (recorded is a fixture)
 
 
@@ -12,9 +12,7 @@ def _claude_stub(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     marker = tmp_path / "claude-was-called"
-    stub = bin_dir / "claude"
-    stub.write_text(f"#!/bin/sh\ntouch {marker}\nexit 97\n")
-    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    make_cli(bin_dir, "claude", f"import sys\nfrom pathlib import Path\nPath({str(marker)!r}).touch()\nsys.exit(97)\n")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     return marker
 
