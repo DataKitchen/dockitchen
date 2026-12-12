@@ -4,6 +4,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from dockitchen import portable
+
 from .content import content_dir, content_dirs, find, listing
 from .store import sha
 
@@ -125,9 +127,15 @@ def run_check(persona: Persona, text: str) -> tuple[bool, str]:
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "text.md"
         f.write_text(text)
+        proc = portable.popen_group([sys.executable, str(persona.check_script), str(f)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
-            r = subprocess.run([sys.executable, str(persona.check_script), str(f)],
-                               capture_output=True, text=True, timeout=CHECK_TIMEOUT)
+            out, err = proc.communicate(timeout=CHECK_TIMEOUT)
         except subprocess.TimeoutExpired:
+            portable.kill_group(proc)       # check.py and everything it started, so nothing holds the pipes
+            try:
+                proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
             return False, f"{TIMED_OUT} {CHECK_TIMEOUT} s"
-    return r.returncode == 0, r.stdout + r.stderr
+    return proc.returncode == 0, out + err

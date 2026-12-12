@@ -325,3 +325,53 @@ def test_replace_keeps_the_old_case_when_the_new_one_fails(template_ws, capsys, 
 def test_report_into_a_missing_folder_is_one_line(template_ws, capsys, tmp_path):
     code, out = run(capsys, "test", "notes", "--report", tmp_path / "no" / "such" / "summary.md")
     assert code == 2 and "can't write the report" in out and "Traceback" not in out
+
+
+# -- fix round 2 -----------------------------------------------------------------------------------------------------
+
+def test_voice_check_timeout_kills_the_checks_children(template_ws, monkeypatch, tmp_path):
+    """A check.py that starts a grandchild holding its stdout: after the timeout run_check returns at once (EOF comes
+    only when the grandchild is dead too) and the grandchild is gone."""
+    from dockitchen.engine import personas
+    pid_file = tmp_path / "grandchild.pid"
+    check = template_ws["docs"] / "personas" / "writers" / "house" / "check.py"
+    check.write_text(
+        "import subprocess, sys, time\n"
+        "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(g.pid))\n"
+        "time.sleep(60)\n")
+    monkeypatch.setattr(personas, "CHECK_TIMEOUT", 2)
+    start = time.monotonic()
+    ok, report = personas.run_check(personas.load_persona("writers/house"), "text")
+    assert (ok, report) == (False, "check.py timed out after 2 s")
+    assert time.monotonic() - start < 8          # 2 s timeout; a surviving grandchild would hold stdout far longer
+    if sys.platform != "win32":                  # signal 0 asks whether the pid exists (on Windows os.kill terminates)
+        import os
+        pid = int(pid_file.read_text())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail(f"grandchild {pid} still runs")
+
+
+def test_replace_restores_the_old_case_when_the_swap_fails(template_ws, capsys, monkeypatch):
+    import pathlib
+    drafted(template_ws, capsys, "alpha")
+    assert run(capsys, "test", "post", "--add", "alpha")[0] == 0
+    before = (case_dir(template_ws, "post", "alpha") / "approved.md").read_bytes()
+    real = pathlib.Path.rename
+
+    def rename(self, target):
+        if self.name == ".alpha.new":
+            raise OSError("rename refused")
+        return real(self, target)
+    monkeypatch.setattr(pathlib.Path, "rename", rename)
+    code, out = run(capsys, "test", "post", "--add", "alpha", "--replace")
+    assert code == 2 and "rename refused" in out and "Traceback" not in out
+    assert (case_dir(template_ws, "post", "alpha") / "approved.md").read_bytes() == before
+    assert [p.name for p in (template_ws["docs"] / "templates" / "post" / "tests").iterdir()] == ["alpha"]

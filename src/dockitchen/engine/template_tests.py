@@ -174,9 +174,17 @@ def add_case(template: str, doc: str, *, replace: bool = False) -> Path:
         (new / "approved.md").write_bytes(text.encode())       # bytes: LF on every OS, so a PR diff stays clean
         if sources.is_dir():
             shutil.copytree(sources, new / "sources")
+        aside = out.parent / f".{doc}.old"
+        shutil.rmtree(aside, ignore_errors=True)
         if out.exists():
-            shutil.rmtree(out)
-        new.rename(out)
+            out.rename(aside)       # the old case is set aside, not deleted, until the new one is in place
+        try:
+            new.rename(out)
+        except BaseException:
+            if aside.exists() and not out.exists():
+                aside.rename(out)
+            raise
+        shutil.rmtree(aside, ignore_errors=True)
     finally:
         shutil.rmtree(new, ignore_errors=True)
     return out
