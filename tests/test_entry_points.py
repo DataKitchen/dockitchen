@@ -180,7 +180,7 @@ def test_engine_help_says_dockitchen(tmp_path):
     assert r.returncode == 2 and r.stderr.startswith("usage: dockitchen status")
 
 
-def test_version_007(tmp_path):
+def test_version(tmp_path):
     r = _run(["--version"], tmp_path)
     assert r.returncode == 0 and r.stdout.strip() == "dockitchen 0.0.9"
     # tomllib is 3.11+ and the package supports 3.10: read the [project] version line directly.

@@ -97,7 +97,8 @@ this workspace requires dockitchen>=0.0.7; installed 0.0.6. Upgrade: <upgrade_hi
 ```
 
 `dockitchen workspace --json` still runs and reports `"requires": {"spec": ..., "ok": false, "message": ...}`.
-Versions before 0.0.6 do not read this key.
+Versions before 0.0.6 do not read this key. A workspace with no `templates/schema.json` of its own needs 0.0.9 or later, the first version that
+ships the schema in the package: set `requires: dockitchen>=0.0.9`.
 
 ### `upgrade_hint`
 
