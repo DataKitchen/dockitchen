@@ -37,6 +37,7 @@ from dockitchen.workspace import settings as workspace_settings
 OK, STOPPED, BAD = 0, 1, 2
 NO_ENSURE = {"delete"}      # commands that must not rebuild a missing current.md first (engine/current.py)
 SETTINGS_LISTS = {"tags"}
+_main_depth = 0             # main() calls running in this process (batch runs new, add and run through main)
 
 
 class BadInput(Exception):
@@ -1987,12 +1988,33 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    global _main_depth
+    _main_depth += 1
+    try:
+        return _main(argv)
+    finally:
+        _main_depth -= 1
+
+
+def _raise_for_json() -> bool:
+    """Under --json the outermost command lets an error escape, so jsonout.run makes the error object. A command run
+    inside another one (batch -> new/add/run) returns its exit code as it does without --json, so the outer command
+    carries on exactly as in the human mode."""
+    return jsonout.active() and _main_depth == 1
+
+
+def _main(argv: Optional[list[str]]) -> int:
     try:
         args = _parser().parse_args(argv)
         if getattr(args, "check_args", None):
             args.check_args(args)
     except SystemExit as e:
         return BAD if e.code not in (0, None) else OK
+    except jsonout.UsageError as e:     # --json patches argparse's error(); nested, it is a plain exit 2
+        if _raise_for_json():
+            raise
+        print(f"error: {e}", file=sys.stderr)
+        return BAD
     try:
         if args.cmd != "new" and getattr(args, "doc", None) and not getattr(args, "no_doc_check", False):
             _require_doc(args.doc)
@@ -2008,17 +2030,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         finally:                        # the step line comes last (engine/stepcmd.py)
             stepcmd.finish(args.cmd, args, code)
     except BadInput as e:
-        if jsonout.active():        # --json: jsonout.run makes the error object
+        if _raise_for_json():       # --json: jsonout.run makes the error object
             raise
         print(f"error: {e}")
         return BAD
     except WorkspaceError as e:     # outside any workspace: one line on stderr, no traceback
-        if jsonout.active():
+        if _raise_for_json():
             raise
         print(e, file=sys.stderr)
         return BAD
     except Exception as e:  # never exit 1 on a crash: 1 means a stop to decide on
-        if jsonout.active():
+        if _raise_for_json():
             raise
         traceback.print_exc()
         print(f"error: {type(e).__name__}: {e}")

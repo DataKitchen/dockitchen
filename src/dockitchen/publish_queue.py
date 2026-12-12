@@ -263,16 +263,16 @@ def request_env(req: dict) -> dict:
 
 
 def _json_run(argv: list[str], env: dict) -> tuple[int, dict, str]:
-    """`dockitchen <argv> --json` in the workspace root: (exit code, its JSON object, the error text a failure is
-    reported with: what it wrote on stderr, then the error object's sentence)."""
+    """`dockitchen <argv> --json` in the workspace root: (exit code, its JSON object, the text a failure is reported
+    with). On exit 2 stderr ends with the whole error (`error: <text>`, jsonout.run), so that is the text, as stdout
+    was before 0.1.0; the object's one-sentence `error` only when stderr is empty."""
     p = subprocess.run(WRITER + [*argv, "--json"], cwd=_root(), capture_output=True, text=True, env=env)
     try:
         obj = json.loads(p.stdout)
     except ValueError:
         obj = {}
     obj = obj if isinstance(obj, dict) else {}
-    err = "\n".join(x for x in ((p.stderr or "").strip(), f"error: {obj['error']}" if obj.get("error") else
-                                 (p.stdout or "").strip()) if x)
+    err = (p.stderr or "").strip() or (f"error: {obj['error']}" if obj.get("error") else (p.stdout or "").strip())
     return p.returncode, obj, err
 
 

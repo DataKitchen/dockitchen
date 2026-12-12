@@ -436,22 +436,10 @@ def _tail(out: str) -> str:
     return " ".join("\n".join(out.strip().splitlines()[-6:]).split())
 
 
-def _dockitchen(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool, str]:
-    """(ok, output) of `python -m dockitchen <argv>` against the workspace copy, run from `tmp` (outside the copy)."""
-    from dockitchen.engine import replaycheck
-    code, out = replaycheck._run_replay([sys.executable, "-m", "dockitchen", *argv], tmp, _live_env(copy, rel),
-                                        LIVE_TIMEOUT)
-    if code is None:
-        return False, f"did not finish in {LIVE_TIMEOUT} s"
-    lines = out.rstrip("\n").split("\n")
-    if code in (0, 1) and lines and lines[-1].startswith("step ") and ": " in lines[-1]:
-        out = "\n".join(lines[:-1]) + "\n"        # the step line (engine/stepcmd.py) is not part of an error's tail
-    return code == 0, out
-
-
 def _dockitchen_json(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool, dict, str]:
     """(ok, its JSON object, its output) of `python -m dockitchen <argv> --json` against the workspace copy, run from
-    `tmp`: stdout is the object; the output is stderr, then the error object's sentence when it failed."""
+    `tmp`, outside the copy. stdout is the object. The output (for an error's tail) is stderr, then the lines the
+    command printed without its step line; on exit 2 stderr already ends with the whole error (jsonout.run)."""
     from dockitchen import portable
     p = portable.popen_group([sys.executable, "-m", "dockitchen", *argv, "--json"], cwd=tmp, env=_live_env(copy, rel),
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -466,8 +454,14 @@ def _dockitchen_json(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool
     except ValueError:
         obj = {}
     obj = obj if isinstance(obj, dict) else {}
-    text = "\n".join(x for x in ((err or "").strip(), f"error: {obj['error']}" if obj.get("error") else
-                                  (out or "").strip()) if x)
+    lines = [str(x) for x in obj.get("lines") or []]
+    if obj.get("step") and lines[-1:] == [f"step {obj['step']}: {obj.get('path')}"]:
+        lines = lines[:-1]
+    if not obj:
+        lines = [(out or "").strip()]
+    elif obj.get("error") and not (err or "").strip():
+        lines = [f"error: {obj['error']}"]
+    text = "\n".join(x for x in ((err or "").strip(), *lines) if x)
     return p.returncode == 0, obj, text
 
 
@@ -523,8 +517,8 @@ def live_case(template: str, case: Path, tmp: Path) -> LiveResult:
         rel = replaycheck._docs_rel(root)
         copy = _live_copy(template, tmp)
         doc = f"t-{case.name}"
-        ok, out = _dockitchen(copy, rel, tmp, "new", doc, "--template", template, "--inputs-file",
-                              str((case / "inputs.yaml").resolve()))
+        ok, _, out = _dockitchen_json(copy, rel, tmp, "new", doc, "--template", template, "--inputs-file",
+                                      str((case / "inputs.yaml").resolve()))
         if not ok:
             res.error = f"new: {_tail(out)}"
             return res
@@ -536,7 +530,7 @@ def live_case(template: str, case: Path, tmp: Path) -> LiveResult:
         if not ok or not _ids.is_step_id(sid):
             res.error = f"add: {_tail(out)}"
             return res
-        ok, out = _dockitchen(copy, rel, tmp, "run", doc, sid, "--no-meta", "--no-steps")
+        ok, _, out = _dockitchen_json(copy, rel, tmp, "run", doc, sid, "--no-meta", "--no-steps")
         doc_root = copy / rel / doc
         run = _latest_dir(doc_root, sid)
         if not ok or run is None or not (run / "document.md").is_file():

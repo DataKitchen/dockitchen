@@ -29,7 +29,7 @@ _depth = 0      # step-making commands running in this process (an in-process ch
 
 
 def step_folder(doc: str, step: str) -> str:
-    """The step's folder: relative to the workspace root (`/` separated), absolute when it is outside the root."""
+    """The step's folder, `/` separated: relative to the workspace root, absolute when it is outside the root."""
     from dockitchen.engine.config import doc_paths
     from dockitchen.engine.graph import SEED
     from dockitchen.workspace import current
@@ -41,7 +41,7 @@ def step_folder(doc: str, step: str) -> str:
             return folder.relative_to(Path(ws.root).resolve()).as_posix()
         except ValueError:
             pass
-    return str(folder)
+    return folder.as_posix()
 
 
 def before(cmd: str, args: argparse.Namespace) -> None:
@@ -53,11 +53,19 @@ def before(cmd: str, args: argparse.Namespace) -> None:
 def finish(cmd: str, args: argparse.Namespace, code: int) -> None:
     """After a step-making command (always called, also when it raised: then `code` is 2). On exit 0 or 1, for the
     outermost command, when it changed exactly one document that still exists: print its step line last and put
-    `doc`, `step`, `path`. `delete` puts `deleted` (batch puts `created` itself)."""
+    `doc`, `step`, `path`. `delete` puts `deleted` (batch puts `created` itself). The command's work is done by now:
+    a failure here is a warning, never a change of its exit code."""
     global _depth
     _depth -= 1
     if _depth > 0 or code not in (0, 1):
         return
+    try:
+        _link(cmd, args)
+    except Exception as e:  # noqa: BLE001 - e.g. a state file that no longer reads
+        jsonout.warn(f"no step line: {type(e).__name__}: {e}")
+
+
+def _link(cmd: str, args: argparse.Namespace) -> None:
     from dockitchen.engine.config import doc_paths
     from dockitchen.engine.steps import get_current
     docs = STEP_MAKING[cmd](args)

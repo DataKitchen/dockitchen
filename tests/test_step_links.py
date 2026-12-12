@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import jsonschema
 import pytest
+import yaml
 
 import json_cases
 from dockitchen.cli import main
@@ -130,7 +132,7 @@ def test_step_folder_outside_root_is_absolute(capsys, ws, tmp_path, monkeypatch)
     monkeypatch.setenv("WRITER_DOCS", str(outside))
     code, out, err = call(capsys, ws, "new", "demo")
     assert code == 0, out + err
-    assert last(out) == f"step seed: {(outside / 'demo' / 'recipe').resolve()}"
+    assert last(out) == f"step seed: {(outside / 'demo' / 'recipe').resolve().as_posix()}"
     folder = step_folder("demo", "s004")
     assert Path(folder).is_absolute()
     assert Path(folder) == (outside / "demo" / "build" / "s004").resolve()
@@ -234,5 +236,90 @@ def test_live_case_reads_add_json(ws, monkeypatch, tmp_path):
     r = tt.live_case("post", case, tmp_path / "live")
     assert r.error is None, r.error
     assert r.draft.strip() == DRAFT.strip()
-    [(cmd, ok, obj)] = seen
-    assert cmd == "add" and ok and obj["step"] and obj["path"].endswith(f"/build/{obj['step']}")
+    assert [(cmd, ok) for cmd, ok, _ in seen] == [("new", True), ("add", True), ("run", True)]
+    added, ran = seen[1][2], seen[2][2]
+    assert added["step"] and added["path"].endswith(f"/build/{added['step']}")
+    assert ran["path"] == f"{ran['path'].rsplit('/', 1)[0]}/{ran['step']}"   # run's step: current after its review
+
+
+def test_live_case_error_tail_has_no_step_line(ws, tmp_path):
+    """A draft that stops (exit 1) is reported with the STOP line at the end of its tail, not the step line."""
+    from dockitchen.engine import template_tests as tt
+    case = ws["docs"] / "templates" / "post" / "tests" / "one"
+    case.mkdir(parents=True)
+    (case / "inputs.yaml").write_text("title: A title\n")
+    (case / "approved.md").write_text(DRAFT)
+    (case / "case.yaml").write_text("draft_note: Draft it.\n")
+    ws["responses"].write_text(json.dumps(["no text tags at all"]))
+    r = tt.live_case("post", case, tmp_path / "live")
+    assert r.error.startswith("run: ") and "STOP" in r.error
+    assert "step s" not in r.error.split("STOP", 1)[1]              # the STOP ends the tail
+
+
+# -- fix round 1 -------------------------------------------------------------------------------------------------------
+
+BAD_ROWS = "doc,title\nbeta,Beta\ngamma,\nzeta,Zeta\n"          # gamma lacks its required title
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_batch_bad_middle_row_same_with_and_without_json(tmp_path, as_json):
+    """A row that fails inside batch is reported and the batch carries on, with --json exactly as without it."""
+    f = json_cases.build(tmp_path)
+    rows = tmp_path / "rows.csv"
+    rows.write_text(BAD_ROWS)
+    code, out, err = json_cases.run_json(["batch", "post", rows, "--yes", *(["--json"] if as_json else [])],
+                                         f.env, f.root)
+    assert code == 1, out + err
+    made = sorted(d.name for d in f.docs.iterdir() if (d / "state.yaml").exists())
+    assert made == ["alpha", "beta", "zeta"]
+    text = "\n".join(json.loads(out)["lines"]) if as_json else out
+    assert "2 done, 1 failed: gamma" in text
+    if as_json:
+        obj = json.loads(out)
+        jsonschema.validate(obj, json.loads((SCHEMAS / "batch.json").read_text()))
+        assert obj["created"] == ["beta", "zeta"] and obj["failed"] == ["gamma"]
+
+
+FAIL_SCRIPT = """import sys
+sys.stdin.read()
+for n in range(5):
+    print(f"line {n}", file=sys.stderr)
+print("Fatal: the real reason", file=sys.stderr)
+sys.exit(3)
+"""
+
+
+def test_queued_publish_records_the_whole_error(tmp_path):
+    """A publisher's multi-line error (the command publisher's `exited N: <stderr tail>`) is recorded whole in the
+    request result, as before 0.1.0, not cut to the error object's first line."""
+    f = json_cases.build(tmp_path)
+    script = tmp_path / "fail.py"
+    script.write_text(FAIL_SCRIPT)
+    dest = {"name": "hook", "label": "Hook", "runs": "server-queue", "how": "command",
+            "settings": {"argv": [sys.executable, str(script)]}}
+    (f.root / "org" / "destinations" / "hook.yaml").write_text(yaml.safe_dump(dest, sort_keys=False))
+    code, out, err = json_cases.run_json(["publish", json_cases.DOC, "--to", "hook", "--json"], f.env, f.root)
+    assert code == 1, out + err
+    rec = json.loads(out)["record"]
+    assert rec["status"] == "failed"
+    assert "exited 3: line 0" in rec["error"] and rec["error"].rstrip().endswith("Fatal: the real reason")
+
+
+def test_json_error_object_stays_one_sentence_and_stderr_has_it_all(tmp_path):
+    f = json_cases.build(tmp_path)
+    code, out, err = json_cases.run_json(["status", "nosuch", "--json"], f.env, f.root)
+    obj = json.loads(out)
+    assert code == 2 and set(obj) == {"error", "code"} and "\n" not in obj["error"]
+    assert err.rstrip().splitlines()[-1] == f"error: {obj['error']}"
+
+
+def test_finish_failure_is_a_warning_not_an_exit_code(capsys, ws, monkeypatch):
+    from dockitchen.engine import stepcmd as sc
+
+    def boom(doc, step):
+        raise OSError("disk gone")
+    new_demo(capsys, ws)
+    monkeypatch.setattr(sc, "step_folder", boom)
+    code, out, err = call(capsys, ws, "add", "demo", "draft", "--body", "Draft it.")
+    assert code == 0 and not step_lines(out)
+    assert "warning: no step line: OSError: disk gone" in err

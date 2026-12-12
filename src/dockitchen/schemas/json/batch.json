@@ -67,6 +67,13 @@
     "type": "string"
    },
    "description": "the documents `new` made (empty for the plan, without --yes)"
+  },
+  "failed": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the rows' documents that failed or stopped (left out for the plan, without --yes)"
   }
  },
  "required": [

@@ -134,7 +134,7 @@ def cmd_batch(args) -> int:
             failed.append(doc)
             print(f"{doc}: {'stopped' if code == STOPPED else 'failed'} (exit {code})")
     print(f"{len(plan) - len(failed)} done, {len(failed)} failed" + (f": {', '.join(failed)}" if failed else ""))
-    jsonout.put(created=args.created)
+    jsonout.put(created=args.created, failed=failed)
     return STOPPED if failed else OK
 
 

@@ -7,6 +7,8 @@ that ends with exit code 2 (bad input, outside a workspace, a usage error, a cra
 `{"error": "<one sentence>", "code": 2}` instead. While the command runs, Python's `sys.stdout` is captured and file
 descriptor 1 points at stderr, so whatever a child process (git, a step, a plugin) writes goes to stderr. Each
 shape's JSON Schema is `schemas/json/<command>.json` (spaces as dashes), the error object's `schemas/json/error.json`.
+On exit 2 the whole error text (`error: <text>`, every line of it) also goes to stderr, after what the command printed:
+the object keeps one sentence, a caller that records the cause reads stderr.
 """
 from __future__ import annotations
 
@@ -191,7 +193,9 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
     if code == 2:
         if text:                            # the human text is not lost: it goes to stderr
             sys.stderr.write(text if text.endswith("\n") else text + "\n")
-            sys.stderr.flush()
+        if error:                           # so is the whole error, which the object shortens to one sentence
+            sys.stderr.write(f"error: {error}" if str(error).endswith("\n") else f"error: {error}\n")
+        sys.stderr.flush()
         obj = {"error": error_message(error if error else _last_error_line(text), name), "code": 2}
     else:
         obj = {"code": code, "lines": text.splitlines(), "warnings": list(state["warnings"]),
