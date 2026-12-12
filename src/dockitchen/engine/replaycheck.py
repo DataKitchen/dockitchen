@@ -9,7 +9,11 @@ How `check` works on one document:
    not a repo) are copied to a temp folder. The real workspace is never written.
 2. In the copy, each replayed step's latest run and every run after it (`ids.run_order_key`, never mtimes: a fresh
    clone resets them) are removed, and `latest` names the newest run left that finished, or is deleted. Each step then
-   sees the history it saw when it was recorded (a second draft sees the first).
+   sees the history it saw when it was recorded (a second draft sees the first). A step that is not reproducible
+   (`runner.is_reproducible`: a python or plugin step with `reproducible: false`) is kept as recorded, even when its
+   latest run was made with `--fresh`: its runs are set aside, outside the build folder so that the steps before it
+   do not see its ids as used, and put back when the replay reaches it, so it reuses its latest run (it is never run
+   again, and its model answers are not queued).
 3. `dockitchen replay <doc> seed --yes` runs in the copy as a subprocess, on the fake backend only
    (WRITER_BACKEND=fake whatever the caller's environment says and whatever provider a model string names; no Sapling
    or model API key, no `claude` or `codex` on PATH; the user config's `models:` and `backend:` are ignored, so a
@@ -94,17 +98,18 @@ def _judge_outputs(text: str) -> list[str]:
     return [p[:-1] if p.endswith("\n") else p for p in parts[1:]]
 
 
-def recorded_answers(doc_root: Path, plan_steps: list[str], steps: dict) -> list[str]:
+def recorded_answers(doc_root: Path, plan_steps: list[str], steps: dict, keep: frozenset[str] = frozenset()) -> list[str]:
     """For each step that makes model calls, in plan order, the recorded output of its latest run: one per reviewer
     for a review (an engine reviewer such as Sapling makes no call), both replies for a judge, a plugin step's
-    model-answers/<n>.md in call order, else output.md."""
+    model-answers/<n>.md in call order, else output.md. A step in `keep` (not reproducible, reused as recorded)
+    makes no call in the replay, so it has none."""
     from dockitchen.engine import replay as rp
     from dockitchen.engine.personas import engine_of
     from dockitchen.engine.runner import _persona_refs, plugin_answers
     out: list[str] = []
     for sid in plan_steps:
         st = steps[sid]
-        if rp.model_calls(st) == 0:
+        if sid in keep or rp.model_calls(st) == 0:
             continue
         run = _latest(Path(doc_root), sid)
         if run is None:
@@ -158,24 +163,31 @@ def copy_workspace(ws_root: Path, dest: Path, state: Optional[Path] = None) -> N
             shutil.copy2(src, to)
 
 
-def trim_runs(doc_root: Path) -> None:
+def trim_runs(doc_root: Path, keep: frozenset[str] = frozenset(), stash: Optional[Path] = None) -> None:
     """For every step folder in build/ (publish steps and deleted steps too: their documents hold ids the replay must
     not see as used), remove the latest run and every run `ids.run_order_key` puts after it; `latest` names the newest
-    run left that finished (it has inputs.yaml), or is deleted. Never by mtime."""
+    run left that finished (it has inputs.yaml), or is deleted. Never by mtime. A step in `keep` is not trimmed: its
+    latest run stays for the replay to reuse. With `stash`, its step folder is moved to stash/<step> instead, for the
+    replay to put back when it reaches the step (see _restore_kept in runner.py)."""
     build = Path(doc_root) / "build"
     for sd in sorted(p for p in build.iterdir() if p.is_dir()) if build.is_dir() else []:
         latest = sd / "latest"
         if not latest.is_file() or not (sd / "runs").is_dir():
             continue
+        if sd.name in keep:
+            if stash is not None:
+                stash.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(sd), str(stash / sd.name))
+            continue
         cut = ids.run_order_key(latest.read_text().strip())
-        keep = []
+        left = []
         for run in sorted((p for p in (sd / "runs").iterdir() if p.is_dir()), key=ids.run_order_key):
             if ids.run_order_key(run) >= cut:
                 shutil.rmtree(run)
             elif (run / "inputs.yaml").is_file():
-                keep.append(run.name)
-        if keep:
-            latest.write_text(keep[-1])
+                left.append(run.name)
+        if left:
+            latest.write_text(left[-1])
         else:
             latest.unlink()
 
@@ -262,7 +274,7 @@ def _run_user(doc_root: Path, plan_steps: list[str]) -> Optional[str]:
 _MODEL_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
 
 
-def _replay_env(copy: Path, answers: Path, user: Optional[str]) -> dict:
+def _replay_env(copy: Path, answers: Path, user: Optional[str], kept: Optional[Path] = None) -> dict:
     """The fake backend only: no $WRITER_DOCS, no Sapling or model API key, no `claude` or `codex` on PATH, and
     DOCKITCHEN_CHECK_REPLAY=1 (the replay then skips the Library, refuses every image backend but `none` and ignores the
     user config's `models:` and `backend:`)."""
@@ -276,6 +288,8 @@ def _replay_env(copy: Path, answers: Path, user: Optional[str]) -> dict:
                 "WRITER_TEMPLATE_STEPS": "0", "DOCKITCHEN_CHECK_REPLAY": "1", "PATH": os.pathsep.join(path)})
     if user:
         env["DOCKITCHEN_USER"] = user
+    if kept is not None:
+        env["DOCKITCHEN_CHECK_REPLAY_KEPT"] = str(kept)
     return env
 
 
@@ -356,6 +370,7 @@ def _check_in(ws_root: Path, rel: Path, doc: str, tmp: Path) -> Result:
     from dockitchen import workspace
     from dockitchen.engine import replay as rp
     from dockitchen.engine.graph import SEED
+    from dockitchen.engine.runner import is_reproducible
     from dockitchen.engine.steps import list_steps
     copy = tmp / "ws"
     copy_workspace(ws_root, copy, workspace.settings(ws_root).state)
@@ -369,16 +384,19 @@ def _check_in(ws_root: Path, rel: Path, doc: str, tmp: Path) -> Result:
         if not plan.steps:
             return Result(doc, "brief-only")
         steps = {s.id: s for s in list_steps(doc)}
-        answers = recorded_answers(doc_root, plan.steps, steps)
+        keep = frozenset(sid for sid in plan.steps if not is_reproducible(steps[sid]))
+        answers = recorded_answers(doc_root, plan.steps, steps, keep)
     recorded = _snapshot(doc_root, plan.steps)
     user = _run_user(doc_root, plan.steps)
-    trim_runs(doc_root)
-    kept = _runs(doc_root)
+    stash = tmp / "kept"
+    trim_runs(doc_root, keep, stash)
+    kept = _runs(doc_root) | {doc_root / "build" / sd.name / "runs" / r.name
+                              for sd in (stash.iterdir() if stash.is_dir() else []) for r in (sd / "runs").iterdir()}
     af = tmp / "answers.json"
     af.write_text(json.dumps(answers))
     problems = []
     code, output = _run_replay([sys.executable, "-c", LAUNCHER, "replay", doc, SEED, "--yes"], copy,
-                               _replay_env(copy, af, user), TIMEOUT)
+                               _replay_env(copy, af, user, stash), TIMEOUT)
     if code is None:
         problems.append(f"replay did not finish in {TIMEOUT} s")
     elif code != 0:

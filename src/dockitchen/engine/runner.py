@@ -9,7 +9,9 @@ from __future__ import annotations
 import copy
 import difflib
 import json
+import os
 import re
+import shutil
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -835,6 +837,20 @@ def _reuse_prior(r: _Run, fresh: bool, reproducible: bool) -> Optional[Document]
     return None
 
 
+def is_reproducible(step: Step) -> bool:
+    """Whether a rerun of this step makes the same document: a python step by its `reproducible:`, a plugin step by that
+    and its manifest's (the rule `_plugin` uses); every other action is."""
+    if step.action == "python":
+        return step.reproducible
+    if step.action == "plugin":
+        try:
+            _, manifest = _step_plugin(step)
+        except _Stopped:
+            return step.reproducible
+        return step.reproducible and manifest.get("reproducible", True) is not False
+    return True
+
+
 def _python(r: _Run, fresh: bool) -> Document:
     st = r.step
     _check_target(r)
@@ -979,7 +995,7 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
     plugin, manifest = _step_plugin(st)
     r.prompt = f"(plugin step: {st.plugin})\n"
     r.lines.append(f"plugin {st.plugin} {plugin.source}")
-    reused = _reuse_prior(r, fresh, st.reproducible and manifest.get("reproducible", True) is not False)
+    reused = _reuse_prior(r, fresh, is_reproducible(st))
     if reused is not None:
         return reused
     r.lines.append(f"code {step_host.code_hash(manifest)}")
@@ -1169,8 +1185,25 @@ def _call_body(r: _Run, stop: Optional[_Stopped] = None) -> str:
     return "\n".join(head + r.lines) + "\n"
 
 
+def _restore_kept(doc: str, step_id: str) -> None:
+    """check-replay (engine/replaycheck.py) sets a non-reproducible step's recorded runs aside so that the steps before
+    it, which ran before those runs existed, do not see their ids as used; they come back when the step is reached."""
+    stash = os.environ.get("DOCKITCHEN_CHECK_REPLAY_KEPT")
+    kept = Path(stash) / step_id if stash else None
+    if kept is None or not kept.is_dir():
+        return
+    dest = doc_paths(doc).build / step_id
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "runs").mkdir(exist_ok=True)
+    for run in (kept / "runs").iterdir():
+        shutil.move(str(run), str(dest / "runs" / run.name))
+    shutil.move(str(kept / "latest"), str(dest / "latest"))
+    shutil.rmtree(kept)
+
+
 def run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
     step = _load(doc, step_id)
+    _restore_kept(doc, step_id)
     if step.action == "publish":
         raise NotImplementedError("publish runs via the publish command")
     first = latest_run(doc, step_id) is None     # a step's first good run moves a head on its parent (branches)

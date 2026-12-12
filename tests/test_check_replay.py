@@ -361,3 +361,119 @@ def test_replay_env_drops_a_windows_claude_wrapper(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     env = replaycheck._replay_env(tmp_path / "copy", tmp_path / "a.json", "tester")
     assert str(bin_dir) not in env["PATH"].split(os.pathsep)
+
+
+def _workspace(monkeypatch, tmp_path, plugin_dir=None):
+    """An empty git-less workspace (acme personas) with DOC created and a seed; returns (root, cli)."""
+    from dockitchen import workspace
+    from dockitchen.engine.cli import main
+    (Path(os.environ["HOME"]) / ".gitconfig").write_text(
+        "[user]\n\tname = Test Person\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
+    root = tmp_path / "ws"
+    root.mkdir()
+    cfg = {"defaults": {"voice": "writers/acme-writer"}}
+    if plugin_dir is not None:
+        shutil.copytree(plugin_dir, root / "plugins" / "costly")
+        cfg["plugins"] = {"costly": "plugins/costly/plugin.yaml"}
+    (root / workspace.FILE).write_text(yaml.safe_dump(cfg))
+    shutil.copytree(PERSONAS, root / "personas")
+    (root / "docs").mkdir()
+    (root / ".gitignore").write_text(".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n__pycache__/\n")
+    responses = tmp_path / "responses.json"
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(root))
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
+    monkeypatch.setenv("DOCKITCHEN_USER", "tester")
+    workspace._load.cache_clear()
+
+    def cli(*args, replies=()):
+        responses.write_text(json.dumps(list(replies)))
+        assert main(list(args)) == 0, args
+
+    cli("new", DOC)
+    (root / "docs" / DOC / "recipe" / "seed.md").write_text("Notes: a partner's CSV arrives broken.\n")
+    return root, cli
+
+
+def _commit(root):
+    from dockitchen import workspace
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "record")
+    workspace._load.cache_clear()
+
+
+def test_fresh_rerun_of_a_non_reproducible_plugin_step_replays(monkeypatch, tmp_path, capsys):
+    """A non-reproducible plugin step is never re-run by check-replay: its latest run, even one made by `run --fresh`
+    with another answer, is kept and used; its answer is not queued, so the revise step after it gets its own."""
+    from dockitchen.engine.steps import Step, list_steps, new_step_path, next_step_id, save_step
+    root, cli = _workspace(monkeypatch, tmp_path, Path(__file__).resolve().parent / "fixtures" / "steps_unrep")
+    marker = tmp_path / "marker.txt"
+    cli("add", DOC, "draft", "--body", "Draft it.")
+    draft = list_steps(DOC)[-1].id
+    cli("run", DOC, draft, "--no-review", replies=[DRAFT])
+    pid = next_step_id(DOC)
+    save_step(Step(id=pid, after=draft, action="plugin", plugin="costly", extra={"params": {"marker": str(marker)}},
+                   path=new_step_path(DOC, pid, "costly")))
+    cli("run", DOC, pid, replies=["first answer"])
+    cli("run", DOC, pid, "--fresh", replies=["second answer"])
+    cli("add", DOC, "revise", "--after", pid, "--body", "Tighten it.")
+    rev = list_steps(DOC)[-1].id
+    cli("run", DOC, rev, replies=[APPLY])
+    assert marker.read_text() == "ran\nran\n"
+    _commit(root)
+    try:
+        code, out = _check(capsys, DOC)
+    finally:
+        from dockitchen import workspace
+        workspace._load.cache_clear()
+    assert code == 0, out
+    assert "were not used" not in out
+    assert f"{DOC}: ok (3 steps, 2 recorded answers)" in out
+    assert marker.read_text() == "ran\nran\n"
+
+
+def test_non_reproducible_python_step_is_not_rerun(monkeypatch, tmp_path, capsys):
+    """An `--unreproducible` python step runs its code once, when recorded; check-replay leaves its marker alone."""
+    from dockitchen import workspace
+    root, cli = _workspace(monkeypatch, tmp_path)
+    marker = tmp_path / "marker.txt"
+    (root / "docs" / DOC / "recipe" / "mark.py").write_text(
+        "def run(doc, target, body, ctx):\n"
+        f"    open({str(marker)!r}, 'a').write('ran\\n')\n"
+        "    return doc\n")
+    from dockitchen.engine.steps import list_steps
+    cli("add", DOC, "draft", "--body", "Draft it.")
+    draft = list_steps(DOC)[-1].id
+    cli("run", DOC, draft, "--no-review", replies=[DRAFT])
+    cli("add", DOC, "python", "--after", draft, "--run", "mark.py", "--unreproducible")
+    cli("run", DOC, list_steps(DOC)[-1].id)
+    assert marker.read_text() == "ran\n"
+    _commit(root)
+    try:
+        code, out = _check(capsys, DOC)
+    finally:
+        workspace._load.cache_clear()
+    assert code == 0, out
+    assert marker.read_text() == "ran\n"
+
+
+def test_reproducible_steps_still_rerun(recorded, capsys):
+    """An ordinary draft is replayed: it consumes its recorded answer, and the check still counts the answers."""
+    code, out = _check(capsys, DOC)
+    assert code == 0, out
+    assert "recorded answers" in out and "were not used" not in out
+
+
+def test_is_reproducible_follows_step_and_manifest(monkeypatch, tmp_path):
+    from dockitchen import workspace
+    from dockitchen.engine import runner
+    from dockitchen.engine.steps import Step
+    root, _ = _workspace(monkeypatch, tmp_path, Path(__file__).resolve().parent / "fixtures" / "steps_unrep")
+    try:
+        assert runner.is_reproducible(Step(id="s1", after="s0", action="draft", reproducible=False))
+        assert not runner.is_reproducible(Step(id="s1", after="s0", action="python", run="x.py", reproducible=False))
+        assert runner.is_reproducible(Step(id="s1", after="s0", action="python", run="x.py"))
+        assert not runner.is_reproducible(Step(id="s1", after="s0", action="plugin", plugin="costly"))
+    finally:
+        workspace._load.cache_clear()

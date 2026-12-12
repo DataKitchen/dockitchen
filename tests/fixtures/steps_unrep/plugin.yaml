@@ -1,0 +1,8 @@
+name: costly
+api_version: 1
+kind: step
+description: A test step that cannot be reproduced. Asks the model once and appends a line to params.marker.
+command: ["{python}", "costly_step.py"]
+files: [costly_step.py]
+timeout: 30
+reproducible: false
