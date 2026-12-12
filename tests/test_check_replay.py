@@ -347,3 +347,17 @@ def test_check_replay_feeds_a_plugin_steps_model_answers_back_in_order(monkeypat
         workspace._load.cache_clear()
     assert code == 0, out
     assert f"{DOC}: ok (3 steps, 4 recorded answers)" in out
+
+
+def test_replay_env_drops_a_windows_claude_wrapper(tmp_path, monkeypatch):
+    """On Windows `claude` is usually `claude.cmd` (or .exe): its folder leaves PATH too."""
+    from dockitchen import portable
+    from dockitchen.engine import replaycheck
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude.cmd").write_text("@echo off\n")
+    monkeypatch.setattr(portable, "WINDOWS", True)
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = replaycheck._replay_env(tmp_path / "copy", tmp_path / "a.json", "tester")
+    assert str(bin_dir) not in env["PATH"].split(os.pathsep)

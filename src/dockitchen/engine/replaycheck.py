@@ -269,8 +269,9 @@ def _replay_env(copy: Path, answers: Path, user: Optional[str]) -> dict:
     env = dict(os.environ)
     for k in ("WRITER_DOCS", "SAPLING_API_KEY", *_MODEL_KEYS):
         env.pop(k, None)
+    exts = ("", *os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").lower().split(";")) if portable.WINDOWS else ("",)
     path = [d for d in env.get("PATH", "").split(os.pathsep)
-            if d and not any((Path(d) / cmd).exists() for cmd in ("claude", "codex"))]
+            if d and not any((Path(d) / (cmd + ext)).exists() for cmd in ("claude", "codex") for ext in exts)]
     env.update({"DOCKITCHEN_WORKSPACE": str(copy), "WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(answers),
                 "WRITER_TEMPLATE_STEPS": "0", "DOCKITCHEN_CHECK_REPLAY": "1", "PATH": os.pathsep.join(path)})
     if user:
