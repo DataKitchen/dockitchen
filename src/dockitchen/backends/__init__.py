@@ -172,10 +172,21 @@ def _anthropic():
     return AnthropicBackend()
 
 
+def _litellm():
+    from .litellm_backend import LiteLLMBackend
+    return LiteLLMBackend()
+
+
+def _codex_cli():
+    from .codex_cli import CodexCLI
+    return CodexCLI()
+
+
 def _register() -> None:
     """Register the bundled backends (idempotent; a test may clear the registry)."""
     from dockitchen.plugins import registry
-    for name, factory in (("claude-cli", _claude_cli), ("anthropic", _anthropic), ("fake", _fake)):
+    for name, factory in (("claude-cli", _claude_cli), ("anthropic", _anthropic),
+                          ("litellm", _litellm), ("codex-cli", _codex_cli), ("fake", _fake)):
         if ("backend", name) not in registry._bundled:
             registry.register_bundled("backend", name, factory)
 
