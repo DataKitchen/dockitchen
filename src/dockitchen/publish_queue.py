@@ -75,10 +75,29 @@ class _Targets(dict):
 TARGETS = _Targets()
 
 
-# Settings a publish request may not set: they point a publisher at files or overwrite rules (a request is written by
-# Claude from a page's Publish choice; these stay in the destination file, the template, or a hand-run `W publish`).
-# `head` too: a version's publish is asked for with request(head=...), which pins it to that version's step.
-REQUEST_REFUSED = {"site_repo", "related_file", "doc_root", "overwrite", "update", "head"}
+# The only settings a publish request may set: what the page says, never where or how it is sent. A request is written
+# by Claude from a page's Publish choice, so a prompt injection could write one; `url`, `secret`, `argv`, `path`,
+# `site_dir`, `site_repo`, `overwrite` and every other key stay in the destination file, the template, or a hand-run
+# `dockitchen publish`. `head` too: a version's publish is asked for with request(head=...), which pins it to that
+# version's step.
+REQUEST_ALLOWED = frozenset({"slug", "title", "description", "tags", "date", "draft", "author", "topic"})
+
+
+def _refused(settings: dict | None) -> None:
+    bad = sorted(k for k in (settings or {}) if k not in REQUEST_ALLOWED)
+    if bad:
+        raise SystemExit(f"a publish request may not set {', '.join(bad)} (allowed: "
+                         f"{', '.join(sorted(REQUEST_ALLOWED))})")
+
+
+def _set_arg(k: str, v) -> str:
+    """`k=v` for `dockitchen add --set`: a list of `tags` as a comma list (as always), any other list or dict as JSON,
+    which `--set` reads back as a list or dict."""
+    if isinstance(v, list) and k == "tags":
+        return f"{k}={','.join(str(x) for x in v)}"
+    if isinstance(v, (list, dict)):
+        return f"{k}={json.dumps(v)}"
+    return f"{k}={v}"
 
 
 def _head(doc: str, head: str) -> dict:
@@ -130,9 +149,7 @@ def resolve(doc: str, target: str, request_settings: dict | None = None, head: s
     if target not in tg:
         raise SystemExit(f"target must be one of {', '.join(tg)} (Google Docs need an interactive session)")
     publisher, base = tg[target]
-    bad = sorted(set(request_settings or {}) & REQUEST_REFUSED)
-    if bad:
-        raise SystemExit(f"a publish request may not set {', '.join(bad)}")
+    _refused(request_settings)
     snap = tl.read_snapshot(doc)
     if snap is not None:
         for d in snap.destinations:
@@ -180,9 +197,7 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
         step = step or str(h["step"])
     if target not in tg:
         raise SystemExit(f"target must be one of {', '.join(tg)} (Google Docs need an interactive session)")
-    bad = sorted(set(settings or {}) & REQUEST_REFUSED)
-    if bad:
-        raise SystemExit(f"a publish request may not set {', '.join(bad)}")
+    _refused(settings)
     d = docs_root() / doc
     if not (d / "recipe" / "seed.md").exists():
         raise SystemExit(f"no Writer document {doc!r}")
@@ -273,7 +288,7 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     if dry_run:
         return {**result, "status": "would-publish", "publisher": publisher, "settings": settings,
                 **({"step": pinned} if pinned else {})}
-    sets = [x for k, v in settings.items() for x in ("--set", f"{k}={','.join(v) if isinstance(v, list) else v}")]
+    sets = [x for k, v in settings.items() for x in ("--set", _set_arg(k, v))]
     after = ["--after", pinned] if pinned else []
     env = request_env(req)
     add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],

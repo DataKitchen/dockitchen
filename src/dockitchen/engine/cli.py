@@ -221,6 +221,19 @@ def _body(args) -> str:
     return text if not text or text.endswith("\n") else text + "\n"
 
 
+def _setting_value(k: str, v: str):
+    """One `--set key=value`: a value that is a JSON array or object (`argv=["prog", "--flag"]`, `env={"K": "v"}`)
+    becomes that list or dict; `tags` is a comma list; anything else is the string as given."""
+    if v[:1] in ("[", "{"):
+        try:
+            parsed = json.loads(v)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (list, dict)):
+            return parsed
+    return [t.strip() for t in v.split(",") if t.strip()] if k in SETTINGS_LISTS else v
+
+
 def _settings(pairs: list[str]) -> dict:
     out = {}
     for pair in pairs or []:
@@ -228,7 +241,7 @@ def _settings(pairs: list[str]) -> dict:
             raise BadInput(f"--set needs key=value, got {pair!r}")
         k, v = pair.split("=", 1)
         k = k.strip()
-        out[k] = [t.strip() for t in v.split(",") if t.strip()] if k in SETTINGS_LISTS else v
+        out[k] = _setting_value(k, v)
     return out
 
 

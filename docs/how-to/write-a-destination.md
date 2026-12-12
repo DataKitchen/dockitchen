@@ -38,7 +38,12 @@ DESTINATION = Wiki
 - `doc` is the document: `doc.render(markers=False)` is its Markdown, `doc.elements` its parts. The helpers in
   `dockitchen.publishers.base` (`markdown_of`, `html_of`, `title_of`, `slug_of`) cover the common needs.
 - `settings` are the publish step's settings (`--set key=value` on `dockitchen add <doc> publish`), plus `doc_root`, the
-  document's folder.
+  document's folder. A value that is a JSON array or object becomes a list or dict
+  (`--set 'argv=["./publish.sh", "--live"]'`), `tags` is a comma list (`--set tags=a,b`), and anything else is a
+  string. The publish queue passes list and dict settings the same way.
+- A publish request (`dockitchen publish-queue request`) may set only `slug`, `title`, `description`, `tags`, `date`,
+  `draft`, `author` and `topic`. Where and how a document is sent (`url`, `secret`, `argv`, `path`, `site_dir`, ...)
+  stays in the destination file, so a request cannot redirect a publish.
 - A failure is a `ValueError` with the reason. The publish stops, nothing is recorded in `published.json`, and
   DocKitchen shows the reason.
 - `dockitchen publish <doc> <step> --dry-run` runs `validate` and prints `preview`; it never calls `publish` and
