@@ -79,7 +79,8 @@ def test_mode_ci_since_from_event(recorded, tmp_path, monkeypatch):
     assert recorded == [(["ci", "--since", "a" * 40, "--yes", "--pr", "--base", "main"], "fake")]
 
 
-def test_mode_ci_zero_sha_falls_back(recorded, tmp_path):
+def test_mode_ci_zero_sha_falls_back(recorded, tmp_path, monkeypatch):
+    monkeypatch.setattr(github_action, "_has_commit", lambda ref: True)     # not the product repo's history
     ev = tmp_path / "event.json"
     ev.write_text(json.dumps({"before": ZERO}))
     github_action.main(["ci"], {"GITHUB_EVENT_PATH": str(ev)})
@@ -91,6 +92,7 @@ def test_mode_ci_zero_sha_falls_back(recorded, tmp_path):
 
 
 def test_backend_env_is_restored(recorded, monkeypatch):
+    monkeypatch.setattr(github_action, "_has_commit", lambda ref: True)
     monkeypatch.delenv("WRITER_BACKEND", raising=False)
     import os
     github_action.main(["ci"], {"DOCKITCHEN_CI_BACKEND": "fake"})
@@ -216,3 +218,14 @@ def test_publish_summary_has_the_error_column(monkeypatch, tmp_path):
     summary = tmp_path / "s.md"
     github_action.main(["publish"], {"GITHUB_STEP_SUMMARY": str(summary)})
     assert "| error |" in summary.read_text() and "boom" in summary.read_text()
+
+
+def test_ci_single_commit_checkout_gives_the_fetch_depth_message(recorded, tmp_path, monkeypatch, capsys):
+    proj = tmp_path / "one"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, check=True)
+    subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "x"],
+                   cwd=proj, check=True)
+    monkeypatch.chdir(proj)
+    assert github_action.main(["ci"], {}) == 2            # HEAD~1 does not exist
+    assert "HEAD~1" in capsys.readouterr().err and recorded == []
