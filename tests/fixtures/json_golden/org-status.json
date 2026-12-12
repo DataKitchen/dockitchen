@@ -1,0 +1,12 @@
+{
+ "name": "acme",
+ "repo": null,
+ "rev": null,
+ "path": "org",
+ "root": "<ROOT>/org",
+ "override": null,
+ "head": null,
+ "warning": null,
+ "error": null,
+ "shadowed": []
+}

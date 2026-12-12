@@ -1,0 +1,14 @@
+{
+ "config": "<HOME>/.config/dockitchen/config.yaml",
+ "current": "cases",
+ "workspaces": [
+  {
+   "name": "cases",
+   "current": true,
+   "path": "<ROOT>",
+   "remote": null,
+   "branch": "main",
+   "exists": true
+  }
+ ]
+}

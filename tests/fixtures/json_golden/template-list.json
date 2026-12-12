@@ -1,0 +1,25 @@
+[
+ {
+  "name": "notes",
+  "label": "Notes",
+  "version": 1,
+  "extends": "",
+  "description": "",
+  "calls": 1,
+  "destinations": [],
+  "documents": 0
+ },
+ {
+  "name": "post",
+  "label": "Post",
+  "version": 1,
+  "extends": "",
+  "description": "a post",
+  "calls": 5,
+  "destinations": [
+   "site",
+   "blog"
+  ],
+  "documents": 1
+ }
+]

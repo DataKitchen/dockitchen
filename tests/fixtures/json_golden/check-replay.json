@@ -1,0 +1,12 @@
+{
+ "documents": [
+  {
+   "doc": "alpha",
+   "status": "ok",
+   "steps": 1,
+   "answers": 1,
+   "problems": []
+  }
+ ],
+ "differ": 0
+}

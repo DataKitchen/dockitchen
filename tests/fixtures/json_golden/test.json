@@ -1,0 +1,12 @@
+{
+ "cases": [
+  {
+   "template": "post",
+   "case": "alpha",
+   "ok": true,
+   "problems": [],
+   "notes": []
+  }
+ ],
+ "failed": 0
+}

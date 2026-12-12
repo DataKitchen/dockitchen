@@ -1,0 +1,49 @@
+{
+ "version": "<VERSION>",
+ "root": "<ROOT>",
+ "docs": "<ROOT>/docs",
+ "state": "<ROOT>/.dockitchen",
+ "actions": null,
+ "site_repo": null,
+ "plugin_deps": [],
+ "plugin_pythonpath": [],
+ "venvs": {},
+ "agent_rules": null,
+ "instructions": null,
+ "templates": null,
+ "personas": null,
+ "destinations": null,
+ "requires": {
+  "spec": null,
+  "ok": true,
+  "message": ""
+ },
+ "upgrade_hint": null,
+ "defaults": {},
+ "audiences": {},
+ "legacy_kinds": {},
+ "publish_labels": {},
+ "reviewer_labels": {},
+ "title_words": {},
+ "site_repo_url": null,
+ "procedures": {},
+ "git": {
+  "sync": "manual"
+ },
+ "extra": {},
+ "org": {
+  "name": "acme",
+  "repo": null,
+  "rev": null,
+  "path": "org"
+ },
+ "org_root": "<ROOT>/org",
+ "publishers": {},
+ "plugins": {},
+ "include_labels": {},
+ "kind_accent": null,
+ "library_title": null,
+ "site_hero_script": null,
+ "publisher_kinds": {},
+ "voice_references": []
+}

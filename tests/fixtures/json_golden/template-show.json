@@ -1,0 +1,113 @@
+{
+ "name": "post",
+ "label": "Post",
+ "description": "a post",
+ "version": 1,
+ "extends": "",
+ "template": {
+  "name": "post",
+  "label": "Post",
+  "description": "a post",
+  "version": 1,
+  "voice": "writers/house",
+  "inputs": [
+   {
+    "key": "title",
+    "label": "Title",
+    "required": true
+   },
+   {
+    "key": "audience",
+    "label": "Reader"
+   }
+  ],
+  "brief": "post/brief.md",
+  "shape": {
+   "required": [
+    "section:faq"
+   ]
+  },
+  "steps": [
+   {
+    "id": "tidy",
+    "label": "Tidy",
+    "action": "revise",
+    "body": "post/tidy.md",
+    "calls": 1
+   }
+  ],
+  "review": {
+   "panel": [
+    "editor"
+   ]
+  },
+  "destinations": [
+   {
+    "name": "site"
+   },
+   {
+    "name": "blog"
+   }
+  ]
+ },
+ "files": {
+  "post/brief.md": "# {title}\n\nA post for {audience}.\n",
+  "post/tidy.md": "Tidy the post.\n"
+ },
+ "sources": {
+  "label": "here",
+  "description": "here",
+  "inputs": "here",
+  "brief": "here",
+  "voice": "here",
+  "shape": "here",
+  "steps": "here",
+  "review.panel": "here",
+  "destinations": "here"
+ },
+ "destinations": [
+  {
+   "name": "site",
+   "label": "Site",
+   "runs": "site_draft",
+   "how": "a file",
+   "settings": {},
+   "requires": [
+    "section:faq"
+   ],
+   "republish": "",
+   "description": ""
+  },
+  {
+   "name": "blog",
+   "label": "Blog",
+   "runs": "server-queue",
+   "how": "site_draft",
+   "settings": {},
+   "requires": [],
+   "republish": "",
+   "description": ""
+  }
+ ],
+ "destination_users": {
+  "site": [
+   "post"
+  ],
+  "blog": [
+   "post"
+  ]
+ },
+ "include_users": {},
+ "required": [
+  "section:faq"
+ ],
+ "calls": {
+  "draft": 1,
+  "steps": 1,
+  "reviewers": 1,
+  "meta": 1,
+  "apply": 1,
+  "total": 5
+ },
+ "documents": 1
+}

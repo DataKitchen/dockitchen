@@ -1,0 +1,54 @@
+{
+  "plugins": [
+    {
+      "kind": "destination",
+      "name": "command",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "destination",
+      "name": "file",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "destination",
+      "name": "webhook",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "destination",
+      "name": "website",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "step",
+      "name": "link-check",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "step",
+      "name": "remove-element",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "step",
+      "name": "run-sql-examples",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "step",
+      "name": "word-count",
+      "source": "bundled",
+      "api_version": 1
+    }
+  ],
+  "shadowed": [],
+  "refused": []
+}

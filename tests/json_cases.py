@@ -1,0 +1,163 @@
+"""The `--json` case table (Step 2.4): one argv per command, run on one prepared workspace, and the runner.
+
+`build(base)` makes the workspace: conftest's `template_ws` content (personas, the `site` destination, the `post` and
+`notes` templates, the fake backend), held by an org pack inside the workspace, plus a server-queue destination
+`blog`, a named workspace in the user config, one document `alpha` with a run draft step, a test case made from it
+and one pending publish request, all committed. `CASES` maps a command name to its argv on that workspace; `run_json` runs `python -m dockitchen`
+in a child process (so a write to file descriptor 1 is seen) and returns (exit code, stdout, stderr). Later tasks add
+their commands to `CASES`."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+DOC = "alpha"
+DRAFT = "# A title\n\n## Intro\n\nSome words.\n\n## FAQ\n\nA question.\n"
+REQUEST = "20261212-000000-blog.yaml"       # the pending request's file name (a fixed time, so the output is fixed)
+
+
+@dataclass
+class Fixture:
+    root: Path              # the workspace
+    docs: Path              # its documents folder
+    home: Path              # $HOME (the user config lives under it)
+    responses: Path         # the fake backend's answers: a JSON list
+    env: dict = field(default_factory=dict)     # the variables a command runs with (also set in os.environ)
+
+
+def environment(root: Path, home: Path, responses: Path) -> dict:
+    """The variables every case runs with; the same as the test suite's autouse fixtures set."""
+    return {"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+            "DOCKITCHEN_CACHE": str(home / ".cache" / "dockitchen"), "DOCKITCHEN_WORKSPACE": str(root),
+            "WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(responses),
+            "DOCKITCHEN_USER": "pat", "WRITER_AUTO_REVIEW": "0", "WRITER_REQUIRE_TEMPLATE": "0",
+            "WRITER_TEMPLATE_STEPS": "0"}
+
+
+UNSET = ("DOCKITCHEN_REQUESTED_BY", "GIT_DIR", "DOCKITCHEN_SYNC", "DOCKITCHEN_NOTIFY", "DOCKITCHEN_RESPECT_CLAIMS")
+
+
+def run_json(argv: list[str], env: dict | None = None, cwd: Path | None = None) -> tuple[int, str, str]:
+    """`python -m dockitchen <argv>` in a child process with os.environ (plus `env`): (exit code, stdout, stderr)."""
+    full = {**os.environ, **(env or {})}
+    for k in UNSET:
+        full.pop(k, None)
+    p = subprocess.run([sys.executable, "-m", "dockitchen", *[str(a) for a in argv]], cwd=cwd, env=full,
+                       capture_output=True, text=True, encoding="utf-8")
+    return p.returncode, p.stdout, p.stderr
+
+
+def _must(argv: list[str], env: dict, cwd: Path) -> str:
+    code, out, err = run_json(argv, env, cwd)
+    if code != 0:
+        raise AssertionError(f"dockitchen {' '.join(argv)} exited {code}:\n{out}{err}")
+    return out
+
+
+# a draft step with a fixed id (`dockitchen add` names a step by the time), as conftest's tests make one
+ADD_DRAFT = """import sys
+from dockitchen.engine.steps import Step, new_step_path, save_step, set_current
+doc = sys.argv[1]
+save_step(Step(id="s001", after="seed", action="draft", persona="writers/house", body="Draft it for engineers.\\n",
+               path=new_step_path(doc, "s001", "draft")))
+set_current(doc, "s001")
+"""
+
+
+def build(base: Path) -> Fixture:
+    """Make the case workspace under `base` (an empty folder) and return it; os.environ is left alone."""
+    base = base.resolve()       # macOS: /var is /private/var; the workspace root is always resolved
+    home = base / "home"
+    home.mkdir(parents=True)
+    (home / ".gitconfig").write_text("[user]\n\tname = Test Person\n\temail = test@example.com\n"
+                                     "[init]\n\tdefaultBranch = main\n")
+    root = base / "ws"
+    docs = root / "docs"
+    pack = root / "org"         # the org pack inside the workspace holds the content: templates, personas, destinations
+    (pack / "personas" / "writers" / "house").mkdir(parents=True)
+    (pack / "personas" / "writers" / "house" / "SKILL.md").write_text("house voice\n")
+    (pack / "personas" / "reviewers").mkdir(parents=True)
+    (pack / "personas" / "reviewers" / "editor.md").write_text("an editor\n")
+    (pack / "destinations").mkdir()
+    (pack / "destinations" / "site.yaml").write_text(yaml.safe_dump(
+        {"name": "site", "label": "Site", "runs": "site_draft", "how": "a file", "requires": ["section:faq"]}))
+    (pack / "destinations" / "blog.yaml").write_text(yaml.safe_dump(
+        {"name": "blog", "label": "Blog", "runs": "server-queue", "how": "site_draft"}))
+    t = pack / "templates"
+    (t / "post").mkdir(parents=True)
+    (t / "schema.json").write_text(json.dumps({"type": "object", "$defs": {"destination": {"type": "object"}}}))
+    (t / "post" / "template.yaml").write_text(yaml.safe_dump({
+        "name": "post", "label": "Post", "description": "a post", "version": 1, "voice": "writers/house",
+        "inputs": [{"key": "title", "label": "Title", "required": True}, {"key": "audience", "label": "Reader"}],
+        "brief": "brief.md", "shape": {"required": ["section:faq"]},
+        "steps": [{"id": "tidy", "label": "Tidy", "action": "revise", "body": "tidy.md", "calls": 1}],
+        "review": {"panel": ["editor"]}, "destinations": ["site", "blog"]}, sort_keys=False))
+    (t / "post" / "brief.md").write_text("# {title}\n\nA post for {audience}.\n")
+    (t / "post" / "tidy.md").write_text("Tidy the post.\n")
+    (t / "notes").mkdir()
+    (t / "notes" / "template.yaml").write_text(yaml.safe_dump({
+        "name": "notes", "label": "Notes", "version": 1, "voice": "writers/house",
+        "inputs": [{"key": "sources", "label": "Sources", "type": "text", "required": True}],
+        "brief": "brief.md"}, sort_keys=False))
+    (t / "notes" / "brief.md").write_text("Notes from the sources.\n")
+    docs.mkdir()
+    (pack / "dockitchen.org.yaml").write_text("name: acme\n")
+    (root / "dockitchen.workspace.yaml").write_text(yaml.safe_dump({"org": {"name": "acme", "path": "org"}}))
+    (root / ".gitignore").write_text(".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n")
+    responses = base / "responses.json"
+    responses.write_text("[]")
+    env = environment(root, home, responses)
+    git = {**os.environ, **env}
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=git)
+    _must(["workspace", "add", "cases", str(root)], env, root)
+    _must(["new", DOC, "--template", "post", "--input", "title=A title", "--input", "audience=engineers"], env, root)
+    subprocess.run([sys.executable, "-c", ADD_DRAFT, DOC], cwd=root, check=True, env={**os.environ, **env})
+    responses.write_text(json.dumps([f"<text>{DRAFT}</text>"]))
+    _must(["run", DOC, "s001", "--no-review", "--no-steps"], env, root)
+    responses.write_text("[]")                 # from here on a model call fails
+    _must(["test", "post", "--add", DOC], env, root)
+    made = Path(root / _must(["publish-queue", "request", DOC, "blog", "--by", "pat"], env, root).strip())
+    req = yaml.safe_load(made.read_text())
+    req["requested_at"] = "2026-12-12T00:00:00+00:00"
+    (made.parent / REQUEST).write_text(yaml.safe_dump(req, sort_keys=False))
+    made.unlink()
+    for args in (("add", "-A"), ("commit", "-q", "-m", "a document, a test case and a request")):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=git)
+    return Fixture(root=root, docs=docs, home=home, responses=responses, env=env)
+
+
+# command name -> its argv on the case workspace (Fixture -> argv)
+CASES: dict[str, Callable[[Fixture], list[str]]] = {
+    "workspace": lambda f: ["workspace", "--json"],
+    "workspace list": lambda f: ["workspace", "list", "--json"],
+    "plugins": lambda f: ["plugins", "--json"],
+    "org status": lambda f: ["org", "status", "--json"],
+    "template list": lambda f: ["template", "list", "--json"],
+    "template show": lambda f: ["template", "show", "post", "--json"],
+    "check-replay": lambda f: ["check-replay", "--json"],
+    "test": lambda f: ["test", "post", "--json"],
+    "example suggest": lambda f: ["example", "suggest", "post", "--json"],
+    "publish": lambda f: ["publish", "--pending", "--dry-run", "--json"],
+    "publish-queue process": lambda f: ["publish-queue", "process", "--dry-run"],
+}
+
+# the commands whose --json output was there before Step 2.4: pinned byte for byte (tests/fixtures/json_golden/)
+NATIVE_CASES = ("workspace", "workspace list", "plugins", "org status", "template list", "template show",
+                "check-replay", "test", "example suggest", "publish", "publish-queue process")
+
+
+def neutral(text: str, f: Fixture) -> str:
+    """The output with this machine's folders and the version replaced: <ROOT>, <HOME>, <VERSION>."""
+    from dockitchen import __version__
+    for path, mark in ((f.root, "<ROOT>"), (f.home, "<HOME>")):
+        for p in sorted({str(path), str(path.resolve())}, key=len, reverse=True):
+            text = text.replace(json.dumps(p)[1:-1], mark).replace(p, mark)
+    return text.replace(__version__, "<VERSION>")
