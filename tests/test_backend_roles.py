@@ -307,3 +307,25 @@ def test_template_role(tmp_workspace):
     _user(models={"template": "anthropic:claude-fable-5-2"})
     assert save_template.model() == "anthropic:claude-fable-5-2"
 
+
+
+def test_add_review_leaves_model_empty_so_the_reviewer_role_resolves_at_run_time(cli, engine_env):
+    """I3 (Ruling F2): `dockitchen add ... review` writes no `model:` unless --model is given, so the user's
+    `models.reviewer` reaches the step when it runs."""
+    from dockitchen.engine.steps import list_steps
+    from engine_helpers import DOC, FIRST
+    assert cli("new", DOC)[0] == 0
+    doc_paths(DOC).seed.write_text("Notes: a CSV arrives broken.\n")
+    assert cli("add", DOC, "draft", "--body", "Draft it.")[0] == 0
+    assert cli("run", DOC, "s001", responses_list=[FIRST])[0] == 0
+    assert cli("add", DOC, "review", "--reviewers", "writing-editor")[0] == 0
+    assert cli("add", DOC, "review", "--after", "s001", "--reviewers", "writing-editor",
+               "--model", "claude-opus-5-5")[0] == 0
+    steps = {s.id: s for s in list_steps(DOC)}
+    assert steps["s002"].model is None and "model:" not in steps["s002"].path.read_text()
+    assert steps["s003"].model == "claude-opus-5-5"
+    assert steps["s001"].model == "claude-sonnet-5-5"          # a writing step still gets the document's default
+    _user(models={"reviewer": "fake:reviewer-model"})
+    code, out = cli("run", DOC, "s002", responses_list=["<text>\n1. [low] \"CSV\" fine.\n</text>"])
+    assert code == 0, out
+    assert "  model: reviewer-model" in (latest_run(DOC, "s002") / "call.md").read_text()

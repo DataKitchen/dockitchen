@@ -78,8 +78,10 @@ step's or reviewer's own `model:`, then your user config, then the workspace's d
 Two things the order does not cover:
 
 - A document remembers the models it was made with (`default_model`, `judge_model` in `state.yaml`), so recorded
-  documents replay the same way. Your `models.reviewer` reaches review steps you add directly. It does not reach review
-  steps that loops and branches make: those record the document's default model.
+  documents replay the same way. `dockitchen add <doc> review` writes no `model:` into the step unless you pass
+  `--model`, so your `models.reviewer` (or `models.design` for a reviewer that looks at images) reaches it when it
+  runs. Review steps that review rounds, loops and branches make record the document's default model, so the role
+  setting does not reach them.
 - Score and judge steps use the step's own `model:`, then the document's `judge_model`. Role settings do not change
   them.
 

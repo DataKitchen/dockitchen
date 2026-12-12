@@ -379,7 +379,8 @@ def cmd_add(args) -> int:
     step_id = next_step_id(doc)
     slug = _slug(args.slug or "-".join(x for x in (args.action, args.target) if x))
     st = Step(id=step_id, after=after, action=args.action, scope=args.scope, target=args.target,
-              model=args.model or ("" if args.action in ("score", "judge") else
+              # a review step gets no model: unless --model, so the reviewer/design role resolves when it runs
+              model=args.model or ("" if args.action in ("score", "judge", "review") else
                                    str(_state(doc).get("default_model") or DEFAULT_MODEL)),
               reviewers=[r.strip() for r in (args.reviewers or "").split(",") if r.strip()],
               from_review=args.from_review, run=args.run, position=args.position,
