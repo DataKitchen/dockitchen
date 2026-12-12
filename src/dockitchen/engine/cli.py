@@ -382,6 +382,30 @@ def require_template(doc: str) -> None:
                        f"(dockitchen template backfill --plan suggests one)")
 
 
+def _known_step_plugin(name: str) -> None:
+    from dockitchen.plugins import registry
+    try:
+        registry.find("step", name)
+    except registry.PluginError as e:
+        raise BadInput(f"plugin {name}: {e.reason}; see dockitchen plugins")
+
+
+def _plugin_params(settings: dict) -> dict:
+    """A plugin step's `--set` values: a bare JSON number or true/false is that value (`n=3` is the int 3);
+    arrays and objects are already parsed by `_settings`; anything else stays the string."""
+    out = {}
+    for k, v in settings.items():
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, (int, float, bool)):
+                v = parsed
+        out[k] = v
+    return out
+
+
 def cmd_add(args) -> int:
     doc = args.doc
     require_template(doc)
@@ -389,6 +413,13 @@ def cmd_add(args) -> int:
     ids = {s.id for s in list_steps(doc)}
     if after != SEED and after not in ids:
         raise BadInput(f"--after {after}: no such step")
+    if args.plugin and args.action != "plugin":
+        raise BadInput("--plugin is only for the plugin action")
+    extra = _settings(args.set)
+    if args.action == "plugin":
+        if args.plugin:
+            _known_step_plugin(args.plugin)
+        extra = {"params": _plugin_params(extra)} if extra else {}
     step_id = next_step_id(doc)
     slug = _slug(args.slug or "-".join(x for x in (args.action, args.target) if x))
     st = Step(id=step_id, after=after, action=args.action, scope=args.scope, target=args.target,
@@ -397,14 +428,14 @@ def cmd_add(args) -> int:
                                    str(_state(doc).get("default_model") or DEFAULT_MODEL)),
               reviewers=[r.strip() for r in (args.reviewers or "").split(",") if r.strip()],
               from_review=args.from_review, run=args.run, position=args.position,
-              publisher=args.publisher, body=_body(args), extra=_settings(args.set),
+              publisher=args.publisher, plugin=args.plugin, body=_body(args), extra=extra,
               reproducible=not args.unreproducible,
               path=new_step_path(doc, step_id, slug))
     if args.persona:
         st.persona = args.persona
     elif st.action in WRITING and not _is_image_making(st):
         st.persona = writer_for(doc)
-    if st.action in ("edit", "python", "publish") and not args.model:
+    if st.action in ("edit", "python", "publish", "plugin") and not args.model:
         st.model = None  # no model call
     if st.action == "edit" and st.target:
         parent = store.latest_document(doc, after)
@@ -1779,10 +1810,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--run")
     p.add_argument("--position")
     p.add_argument("--publisher")
+    p.add_argument("--plugin", help="the step plugin to run (action plugin)")
     p.add_argument("--slug")
     p.add_argument("--unreproducible", action="store_true", help="reproducible: false")
     p.add_argument("--set", action="append", metavar="KEY=VALUE",
-                   help="publisher setting (slug, description, tags=a,b, date, site_repo)")
+                   help="publisher settings (slug, description, tags=a,b, date, site_repo), or a plugin step's params")
     body_args(p)
 
     p = cmd("run", cmd_run, "run one step")
