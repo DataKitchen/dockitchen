@@ -7,11 +7,12 @@ before anything is published), `preview(doc, settings)` (what a publish would do
 """
 from __future__ import annotations
 
-import html
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
+
+from .markdown_html import attr, convert, inline
 
 
 @dataclass
@@ -87,45 +88,20 @@ def markdown_of(doc) -> str:
     return doc.render(markers=False)
 
 
-_INLINE = [(re.compile(r"`([^`]+)`"), r"<code>\1</code>"),
-           (re.compile(r"\*\*([^*]+)\*\*"), r"<strong>\1</strong>"),
-           (re.compile(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])"), r"<em>\1</em>"),
-           (re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)"), r'<a href="\2">\1</a>')]
-
-
-_NUM = re.compile(r"^\d+[.)] ")
-
-
-def _inline(text: str) -> str:
-    out = html.escape(text, quote=False)
-    for rx, sub in _INLINE:
-        out = rx.sub(sub, out)
-    return out
-
-
 def html_of(doc) -> str:
-    """A small, dependency-free HTML rendering of the document: headings, paragraphs, lists, code, images."""
+    """A small, dependency-free HTML rendering of the document: headings, paragraphs, lists, code, tables, images.
+    Text and attribute values are escaped (see `markdown_html`)."""
     out: list[str] = []
     for e in doc.elements:
         if e.kind in ("title", "heading"):
             n = min(max(e.level or 1, 1), 6)
-            out.append(f"<h{n}>{_inline(e.text)}</h{n}>")
+            out.append(f"<h{n}>{inline(e.text)}</h{n}>\n")
         elif e.kind == "image":
             im = e.image
-            fig = f'<img src="{html.escape(im.path)}" alt="{html.escape(im.alt)}">'
+            fig = f'<img src="{attr(im.path)}" alt="{attr(im.alt)}">'
             if im.caption:
-                fig += f"<figcaption>{_inline(im.caption)}</figcaption>"
-            out.append(f"<figure>{fig}</figure>")
+                fig += f"<figcaption>{inline(im.caption)}</figcaption>"
+            out.append(f"<figure>{fig}</figure>\n")
         else:
-            lines = e.text.split("\n")
-            if lines[0].startswith("```"):
-                body = [ln for ln in lines[1:] if not ln.startswith("```")]
-                out.append("<pre><code>" + html.escape("\n".join(body), quote=False) + "</code></pre>")
-            elif all(re.match(r"[-*] ", ln) for ln in lines):
-                out.append("<ul>" + "".join(f"<li>{_inline(ln[2:])}</li>" for ln in lines) + "</ul>")
-            elif all(re.match(r"\d+[.)] ", ln) for ln in lines):
-                items = [_inline(_NUM.sub("", ln)) for ln in lines]
-                out.append("<ol>" + "".join(f"<li>{i}</li>" for i in items) + "</ol>")
-            else:
-                out.append(f"<p>{_inline(' '.join(lines))}</p>")
-    return "\n".join(out) + "\n"
+            out.append(convert(e.text))
+    return "".join(out)

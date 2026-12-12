@@ -1,0 +1,40 @@
+name: pages
+
+# Publishes the site folder to GitHub Pages on every push to main. Make the site with `dockitchen site build`.
+# Pages must be on: Settings, Pages, Source: GitHub Actions.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  DOCKITCHEN_REF: @@REF@@
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install dockitchen
+        run: uv tool install "git+https://github.com/DataKitchen/dockitchen.git@${DOCKITCHEN_REF}"
+      - name: Build _site
+        run: dockitchen site build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

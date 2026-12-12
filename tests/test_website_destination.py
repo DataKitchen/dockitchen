@@ -1,0 +1,273 @@
+"""The `website` destination, `dockitchen site build` and `dockitchen site workflow` (Step 2.2b Task 9)."""
+import datetime
+import json
+
+import pytest
+import yaml
+
+from dockitchen import cli as top_cli
+from dockitchen.engine.config import doc_paths
+from dockitchen.engine.document import Document
+from dockitchen.plugins import registry
+from dockitchen.publishers import get_publisher
+from dockitchen.publishers.base import Destination
+from engine_helpers import DOC, FIRST, add
+
+pytestmark = pytest.mark.usefixtures("engine_env")
+
+BODY = ("<!-- t -->\n# How does Larder work?\n\n<!-- h:a -->\n## Answer\n\n<!-- p:p1 -->\n"
+        "Larder runs the `sh` blocks in a runbook. It reports each failing [step](https://x.test/s).\n\n"
+        "<!-- p:p2 -->\n- one\n- two\n")
+
+
+@pytest.fixture
+def drafted(cli):
+    assert cli("new", DOC)[0] == 0
+    doc_paths(DOC).seed.write_text("Notes.\n")
+    assert cli("add", DOC, "draft", "--body", "Draft it.")[0] == 0
+    code, out = cli("run", DOC, "s001", responses_list=[FIRST])
+    assert code == 0, out
+    return cli
+
+
+def publish_step(**extra):
+    add(DOC, "s002", after="s001", action="publish", publisher="website", extra=extra)
+
+
+def settings(engine_env, **over):
+    return {"doc_root": str(engine_env / "docs" / "my-doc"), **over}
+
+
+@pytest.fixture
+def site(engine_env):
+    (engine_env / "site").mkdir()
+    return engine_env / "site"
+
+
+def front_and_body(path):
+    text = path.read_text()
+    _, front, body = text.split("---\n", 2)
+    return yaml.safe_load(front), body
+
+
+# -- the destination ------------------------------------------------------------------------------------------------
+
+def test_website_is_a_bundled_destination():
+    assert registry.find("destination", "website").source == "bundled"
+    assert isinstance(get_publisher("website"), Destination)
+
+
+def test_publish_writes_page_with_front_matter(engine_env, site):
+    r = get_publisher("website").publish(Document.parse(BODY), settings(engine_env, date="2026-12-12"))
+    page = site / "pages" / "how-does-larder-work.md"
+    assert r.target == "website"
+    assert r.record == {"path": "site/pages/how-does-larder-work.md", "slug": "how-does-larder-work"}
+    front, body = front_and_body(page)
+    assert front == {"title": "How does Larder work?", "date": datetime.date(2026, 12, 12),
+                     "description": "Larder runs the sh blocks in a runbook. It reports each failing step."}
+    assert "<!--" not in page.read_text() and "# How does" not in body
+    assert "## Answer" in body and "- two" in body
+
+
+def test_settings_section_slug_site_dir_description(engine_env):
+    (engine_env / "web").mkdir()
+    r = get_publisher("website").publish(Document.parse(BODY), settings(
+        engine_env, site_dir="web", section="answers", slug="What is Larder", date="2026-01-02",
+        description="Given."))
+    assert r.record == {"path": "web/answers/what-is-larder.md", "slug": "what-is-larder"}
+    assert front_and_body(engine_env / "web" / "answers" / "what-is-larder.md")[0]["description"] == "Given."
+
+
+def test_date_may_be_a_yaml_date_and_defaults_to_today(engine_env, site):
+    d = get_publisher("website")
+    d.publish(Document.parse(BODY), settings(engine_env, date=datetime.date(2026, 3, 4), slug="a"))
+    assert front_and_body(site / "pages" / "a.md")[0]["date"] == datetime.date(2026, 3, 4)
+    d.publish(Document.parse(BODY), settings(engine_env, slug="b"))
+    assert front_and_body(site / "pages" / "b.md")[0]["date"] == datetime.date.today()
+
+
+def test_long_description_is_cut_at_a_word(engine_env, site):
+    doc = Document.parse("<!-- t -->\n# T\n\n<!-- p:p1 -->\n" + "word " * 100 + "\n")
+    get_publisher("website").publish(doc, settings(engine_env, slug="t"))
+    desc = front_and_body(site / "pages" / "t.md")[0]["description"]
+    assert 100 < len(desc) <= 163 and desc.endswith("word...")
+
+
+def test_refuses_to_overwrite_unless_update(engine_env, site):
+    d, doc = get_publisher("website"), Document.parse(BODY)
+    d.publish(doc, settings(engine_env, slug="p", date="2026-01-01"))
+    first = (site / "pages" / "p.md").read_text()
+    with pytest.raises(ValueError, match="update: true"):
+        d.publish(Document.parse(BODY.replace("Larder runs", "It runs")), settings(engine_env, slug="p"))
+    assert (site / "pages" / "p.md").read_text() == first
+    r = d.publish(Document.parse(BODY.replace("Larder runs", "It runs")),
+                  settings(engine_env, slug="p", date="2026-01-01", update=True))
+    assert r.record["path"] == "site/pages/p.md" and "It runs" in (site / "pages" / "p.md").read_text()
+
+
+def test_update_may_be_the_string_true(engine_env, site):
+    d, doc = get_publisher("website"), Document.parse(BODY)
+    d.publish(doc, settings(engine_env, slug="p"))
+    d.publish(doc, settings(engine_env, slug="p", update="true"))
+    with pytest.raises(ValueError):
+        d.publish(doc, settings(engine_env, slug="p", update="false"))
+
+
+@pytest.mark.parametrize("over, why", [
+    ({"section": "../x"}, "section"), ({"section": "A b"}, "section"), ({"section": ""}, "section"),
+    ({"slug": "!!!"}, "slug"), ({"date": "yesterday"}, "date"), ({"site_dir": "../out"}, "inside the workspace"),
+    ({"site_dir": "/tmp"}, "inside the workspace"), ({"site_dir": "nope"}, "does not exist"),
+    ({"update": "maybe"}, "update"),
+])
+def test_bad_settings_are_refused_and_nothing_is_written(engine_env, site, over, why):
+    d = get_publisher("website")
+    problems = d.validate(settings(engine_env, **over))
+    assert problems and why in "; ".join(problems)
+    with pytest.raises(ValueError, match=why):
+        d.publish(Document.parse(BODY), settings(engine_env, **over))
+    assert list(site.iterdir()) == []
+
+
+def test_missing_site_folder_names_it(engine_env):
+    with pytest.raises(ValueError, match=r"site_dir 'site' does not exist"):
+        get_publisher("website").publish(Document.parse(BODY), settings(engine_env))
+
+
+def test_dry_run_writes_nothing_and_preview_says_where(engine_env, site):
+    d = get_publisher("website")
+    r = d.publish(Document.parse(BODY), settings(engine_env, slug="p"), dry_run=True)
+    assert r.target == "(dry run)" and list(site.iterdir()) == []
+    assert "site/pages/p.md" in d.preview(Document.parse(BODY), settings(engine_env, slug="p"))
+
+
+def test_publish_step_records_path_and_slug_in_published_json(drafted, engine_env, site):
+    publish_step(slug="my-post", section="answers", date="2026-12-12")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 0, out
+    assert (site / "answers" / "my-post.md").is_file()
+    rec = json.loads((doc_paths(DOC).root / "published.json").read_text())["website"]
+    assert rec["path"] == "site/answers/my-post.md" and rec["slug"] == "my-post" and rec["step"] == "s002"
+    assert "published s002 with website" in out
+
+
+def test_publish_step_fails_cleanly_when_the_folder_is_missing(drafted, engine_env):
+    publish_step(slug="x", site_dir="missing")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "does not exist" in out
+    assert not (doc_paths(DOC).root / "published.json").exists()
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 2
+
+
+def test_dry_run_publish_step_writes_nothing(drafted, engine_env, site):
+    publish_step(slug="x")
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 0 and "site/pages/x.md" in out
+    assert list(site.iterdir()) == [] and not (doc_paths(DOC).root / "published.json").exists()
+
+
+# -- dockitchen site build ------------------------------------------------------------------------------------------
+
+def write_site(site):
+    (site / "answers").mkdir(parents=True, exist_ok=True)
+    (site / "index.md").write_text("# Home\n\nWelcome.\n")
+    (site / "answers" / "old.md").write_text("---\ntitle: Old one\ndate: 2026-01-05\n---\n\nOld *text*.\n")
+    (site / "answers" / "new.md").write_text(
+        "---\ntitle: New <one>\ndate: 2026-02-01\ndescription: d\n---\n\n## Part\n\n```sh\nls <x>\n```\n")
+    (site / "undated.md").write_text("# Undated page\n\nBody.\n")
+    (site / "logo.svg").write_text("<svg/>")
+
+
+def build(args, capsys):
+    code = top_cli.main(["site", "build", *args])
+    return code, capsys.readouterr()
+
+
+def tree(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_build_renders_pages_and_lists_newest_first(engine_env, site, capsys):
+    write_site(site)
+    code, cap = build([], capsys)
+    assert code == 0 and "built 4 pages into" in cap.out
+    out = engine_env / "_site"
+    assert sorted(tree(out)) == ["answers/new/index.html", "answers/old/index.html", "index.html", "logo.svg",
+                                 "undated/index.html"]
+    home = (out / "index.html").read_text()
+    assert "<h1>Home</h1>" in home and "Welcome." in home
+    order = [home.index(t) for t in ("New &lt;one&gt;", "Old one", "Undated page")]
+    assert order == sorted(order)
+    assert '<a href="/answers/new/">New &lt;one&gt;</a>' in home
+    page = (out / "answers" / "new" / "index.html").read_text()
+    assert "<title>New &lt;one&gt;</title>" in page and "<h1>New &lt;one&gt;</h1>" in page
+    assert '<pre><code class="language-sh">ls &lt;x&gt;' in page and "2026-02-01" in page
+    assert "<h1>Undated page</h1>" in (out / "undated" / "index.html").read_text()
+    assert (out / "undated" / "index.html").read_text().count("<h1>") == 1
+
+
+def test_two_builds_are_byte_identical(engine_env, site, capsys):
+    write_site(site)
+    build([], capsys)
+    first = tree(engine_env / "_site")
+    build([], capsys)
+    assert tree(engine_env / "_site") == first
+    build(["--out", str(engine_env / "other")], capsys)
+    assert tree(engine_env / "other") == first
+
+
+def test_build_uses_the_sites_own_layout(engine_env, site, capsys):
+    write_site(site)
+    (site / "_layout.html").write_text("<html><title>{{title}}</title><body>{{content}}</body></html>")
+    build([], capsys)
+    page = (engine_env / "_site" / "answers" / "old" / "index.html").read_text()
+    assert page.startswith("<html><title>Old one</title><body>") and "Old <em>text</em>." in page
+    assert not (engine_env / "_site" / "_layout.html").exists()
+
+
+def test_text_that_looks_like_a_placeholder_stays_text(engine_env, site, capsys):
+    (site / "a.md").write_text("---\ntitle: A\n---\n\nUse {{title}} and {{content}} here.\n")
+    (site / "_layout.html").write_text("<title>{{title}}</title>{{content}}")
+    build([], capsys)
+    assert "Use {{title}} and {{content}} here." in (engine_env / "_site" / "a" / "index.html").read_text()
+
+
+def test_build_copies_the_library(engine_env, site, capsys, tmp_path):
+    write_site(site)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "index.html").write_text("library")
+    build(["--library", str(lib)], capsys)
+    assert (engine_env / "_site" / "library" / "index.html").read_text() == "library"
+
+
+def test_build_with_no_site_folder_fails_with_the_reason(engine_env, capsys):
+    code, cap = build([], capsys)
+    assert code == 2 and "no site folder" in cap.err
+
+
+def test_build_refuses_an_out_folder_that_holds_the_site(engine_env, site, capsys):
+    write_site(site)
+    code, cap = build(["--out", str(engine_env)], capsys)
+    assert code == 2 and "site" in cap.err and (site / "index.md").exists()
+
+
+def test_build_reports_a_bad_front_matter(engine_env, site, capsys):
+    (site / "bad.md").write_text("---\ntitle: [unclosed\n---\n\nx\n")
+    code, cap = build([], capsys)
+    assert code == 2 and "bad.md" in cap.err
+
+
+# -- dockitchen site workflow ---------------------------------------------------------------------------------------
+
+def test_workflow_writes_pages_yml_once(engine_env, capsys):
+    path = engine_env / ".github" / "workflows" / "pages.yml"
+    assert top_cli.main(["site", "workflow"]) == 0
+    text = path.read_text()
+    wf = yaml.safe_load(text)
+    assert wf["name"] == "pages" and "dockitchen site build" in text and "@@" not in text
+    assert wf["jobs"]["pages"]["steps"]
+    path.write_text("mine\n")
+    capsys.readouterr()
+    assert top_cli.main(["site", "workflow"]) == 0
+    assert path.read_text() == "mine\n" and "already exists" in capsys.readouterr().out
