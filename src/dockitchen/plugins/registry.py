@@ -108,10 +108,16 @@ def _manifest_schema() -> dict:
 
 
 def step_manifest_problems(data: dict) -> list[str]:
-    """What a `kind: step` manifest lacks beyond the schema: a non-empty `command`."""
+    """What a `kind: step` manifest lacks beyond the schema: a non-empty `command`, and no backend key among its
+    `secrets` (steps never see backend keys; a step that needs a model calls ctx.model)."""
+    from dockitchen.keys import BACKEND_KEYS
     cmd = data.get("command")
     if not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) and a for a in cmd):
         return ["a step needs command: a non-empty list of strings (the argv)"]
+    banned = [str(x) for x in data.get("secrets") or [] if str(x) in BACKEND_KEYS]
+    if banned:
+        return [f"secrets: {', '.join(banned)} is a backend key, which a step never sees; call the model through "
+                f"ctx.model instead"]
     return []
 
 

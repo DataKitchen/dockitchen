@@ -44,19 +44,8 @@ def set(name: str, value: str) -> None:  # noqa: A001 - the documented name
     kr.set_password(SERVICE, name, value)
 
 
-# Env vars litellm reads itself; export_known() fills the missing ones before a litellm call.
+# The backend keys: the litellm backend passes the one its model needs per call (api_key= / api_base=), never through
+# os.environ, so no child process the engine starts (codex exec, claude -p, a legacy venv step, a plugin step) inherits
+# a keychain key. A step plugin may not declare one of these as a secret (plugins/registry.py).
 KNOWN = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "OLLAMA_API_BASE")
-
-
-# What export_known() puts in the environment. Never ANTHROPIC_API_KEY: a later `claude -p` would inherit it, which can
-# switch claude-cli from subscription to API billing, and every child process would see the key.
-LITELLM_KEYS = tuple(n for n in KNOWN if n != "ANTHROPIC_API_KEY")
-
-
-def export_known() -> None:
-    """Set each LITELLM_KEYS name missing from the environment from get(name)."""
-    for name in LITELLM_KEYS:
-        if not os.environ.get(name):
-            value = get(name)
-            if value:
-                os.environ[name] = value
+BACKEND_KEYS = tuple(n for n in KNOWN if n != "OLLAMA_API_BASE")

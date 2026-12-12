@@ -62,15 +62,6 @@ def test_read_dirs_refused(monkeypatch):
     assert calls == []
 
 
-def test_exports_known_keys_before_call(monkeypatch):
-    from dockitchen import keys
-    seen = []
-    monkeypatch.setattr(keys, "export_known", lambda: seen.append(1))
-    _use(monkeypatch)
-    get_backend("litellm").complete("s", "u", "m")
-    assert seen == [1]
-
-
 def test_check_skipped_without_package(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None)
     assert get_backend("litellm").check() == ("skipped", "install dockitchen[litellm]")
@@ -87,17 +78,6 @@ def test_missing_package_message(monkeypatch):
         get_backend("litellm").complete("s", "u", "m")
 
 
-def test_export_known_fills_missing_only(monkeypatch):
-    from dockitchen import keys
-    monkeypatch.setenv("OPENAI_API_KEY", "keep")
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setattr(keys, "get", lambda n: {"GEMINI_API_KEY": "g", "OPENAI_API_KEY": "other"}.get(n))
-    keys.export_known()
-    import os
-    assert os.environ["OPENAI_API_KEY"] == "keep" and os.environ["GEMINI_API_KEY"] == "g"
-    monkeypatch.delenv("GEMINI_API_KEY")
-
-
 def test_error_redacts_known_keys(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-123")
     _use(monkeypatch, raises=RuntimeError("bad auth sk-secret-123 rejected"))
@@ -105,3 +85,72 @@ def test_error_redacts_known_keys(monkeypatch):
         get_backend("litellm").complete("s", "u", "m")
     assert "sk-secret-123" not in str(e.value) and "sk-secret-123" not in e.value.stderr
     assert "***" in str(e.value)
+
+
+CANARY = "sk-canary-from-keychain-4242"
+
+
+@pytest.fixture
+def keychain(monkeypatch):
+    """A fake keyring holding CANARY under OPENAI_API_KEY; the environment holds no model key."""
+    import types
+    store = {("dockitchen", "OPENAI_API_KEY"): CANARY}
+    mod = types.ModuleType("keyring")
+    mod.get_password = lambda service, name: store.get((service, name))
+    monkeypatch.setitem(sys.modules, "keyring", mod)
+    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "OLLAMA_API_BASE"):
+        monkeypatch.delenv(k, raising=False)
+    return store
+
+
+def _env_dump_script(path, out):
+    path.write_text(f"#!{sys.executable}\nimport os, sys\nopen({str(out)!r}, 'a').write(repr(dict(os.environ)))\n"
+                    "sys.exit(1)\n")
+    path.chmod(0o755)
+
+
+def test_keychain_key_is_passed_per_call_never_put_in_the_environment(monkeypatch, keychain, tmp_path):
+    """I4: a keychain key goes to litellm as api_key= for that call only. os.environ never holds it, so no child the
+    engine starts later (codex exec, claude -p, a legacy venv step, a plugin step) can see it."""
+    import os
+    import subprocess
+    calls = _use(monkeypatch)
+    get_backend("litellm").complete("s", "u", "openai/gpt-5")
+    assert calls[0]["api_key"] == CANARY
+    get_backend("litellm").complete("s", "u", "gemini/gemini-3")
+    assert "api_key" not in calls[1]                      # no GEMINI key anywhere: litellm's own lookup decides
+    assert CANARY not in repr(dict(os.environ))
+    bindir, dump = tmp_path / "bin", tmp_path / "env.txt"
+    bindir.mkdir()
+    for name in ("codex", "claude"):
+        _env_dump_script(bindir / name, dump)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    for backend in ("codex-cli", "claude-cli"):
+        with pytest.raises(BackendError):
+            get_backend(backend).complete("s", "u", "m")
+    subprocess.run([str(bindir / "codex")], check=False)   # any other child of this process
+    seen = dump.read_text()
+    assert seen.count("'PATH'") == 3 and CANARY not in seen
+
+
+def test_error_redacts_a_keychain_key(monkeypatch, keychain):
+    _use(monkeypatch, raises=RuntimeError(f"bad auth {CANARY} rejected"))
+    with pytest.raises(BackendError) as e:
+        get_backend("litellm").complete("s", "u", "openai/gpt-5")
+    assert CANARY not in str(e.value) and CANARY not in e.value.stderr
+
+
+@pytest.mark.parametrize("model, var, kwarg", [
+    ("gpt-5", "OPENAI_API_KEY", "api_key"),
+    ("openai/gpt-5", "OPENAI_API_KEY", "api_key"),
+    ("gemini/gemini-3", "GEMINI_API_KEY", "api_key"),
+    ("openrouter/x/y", "OPENROUTER_API_KEY", "api_key"),
+    ("anthropic/claude-sonnet-5-5", "ANTHROPIC_API_KEY", "api_key"),
+    ("ollama/llama3", "OLLAMA_API_BASE", "api_base"),
+])
+def test_key_for_each_provider(monkeypatch, keychain, model, var, kwarg):
+    keychain.clear()
+    keychain[("dockitchen", var)] = "v-" + var
+    calls = _use(monkeypatch)
+    get_backend("litellm").complete("s", "u", model)
+    assert calls[0][kwarg] == "v-" + var

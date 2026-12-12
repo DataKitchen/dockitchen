@@ -58,19 +58,6 @@ def test_set_stores_under_service(fake_keyring):
     assert fake_keyring == {("dockitchen", "ANTHROPIC_API_KEY"): "sk-1"}
 
 
-def test_export_known_uses_keychain(fake_keyring, monkeypatch):
-    fake_keyring[("dockitchen", "OPENROUTER_API_KEY")] = "or-key"
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    keys.export_known()
-    import os
-    assert os.environ["OPENROUTER_API_KEY"] == "or-key"
-    monkeypatch.delenv("OPENROUTER_API_KEY")
-
-
-def test_export_known_never_exports_anthropic_key(fake_keyring, monkeypatch):
-    fake_keyring[("dockitchen", "ANTHROPIC_API_KEY")] = "sk-ant"
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    keys.export_known()
-    import os
-    assert "ANTHROPIC_API_KEY" not in os.environ
-    assert keys.get("ANTHROPIC_API_KEY") == "sk-ant"
+def test_nothing_exports_keys_into_the_environment():
+    """I4: keys are passed per call; the module has no helper that writes them into os.environ."""
+    assert not hasattr(keys, "export_known")

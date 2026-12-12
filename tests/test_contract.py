@@ -82,10 +82,12 @@ def test_a_step_that_reports_its_own_error_passes(tmp_path, monkeypatch):
     assert contract.check_step(name) == []
 
 
-def test_a_declared_secret_is_not_an_undeclared_read(tmp_path, monkeypatch):
+def test_a_step_that_declares_a_backend_key_fails(tmp_path, monkeypatch):
+    """Steps never see backend keys (I4): declaring the canary's own name is a manifest problem, not a pass."""
     body = "import os\nfrom dockitchen import step_api\nstep_api.run(lambda d, c: d + os.environ.get('ANTHROPIC_API_KEY',''))\n"
     name = _step(tmp_path, monkeypatch, body, secrets=["ANTHROPIC_API_KEY"])
-    assert contract.check_step(name) == []
+    problems = contract.check_step(name)
+    assert problems and any("backend key" in p for p in problems)
 
 
 def test_a_canary_in_the_output_is_reported(tmp_path, monkeypatch):

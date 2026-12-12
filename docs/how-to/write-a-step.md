@@ -114,8 +114,9 @@ secrets: [PUBLISH_TOKEN]
 
 The engine looks each name up (environment first, then the OS keychain) and sets it in the step's environment;
 `ctx.secret("PUBLISH_TOKEN")` reads it. A step file may add `secrets: [...]` to its front matter, but only to narrow
-the list: a name the manifest does not declare stops the step. A backend key such as `ANTHROPIC_API_KEY` is never in
-the step's environment unless the manifest declares it.
+the list: a name the manifest does not declare stops the step. A backend key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `OPENROUTER_API_KEY`) is never in the step's environment, and a manifest that declares one is
+refused; a step that needs a model calls `ctx.model`.
 
 ## What the step runs in
 

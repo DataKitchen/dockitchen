@@ -40,10 +40,11 @@ variable's name. The keychain needs `pip install dockitchen[keyring]`. For `lite
 variable: `OPENAI_API_KEY` (the default), `GEMINI_API_KEY` or `OPENROUTER_API_KEY`.
 
 Keys never go in a workspace, a template or a document. DocKitchen looks a key up in the environment first, then in
-the keychain, so a variable you export always wins. For `litellm`, DocKitchen sets the other providers' variables
-from the keychain for the call. It never puts `ANTHROPIC_API_KEY` into the environment: a later `claude -p` would
-inherit it, and `claude-cli` would switch from your subscription login to API billing. A step plugin never sees a
-backend key unless its manifest declares it.
+the keychain, so a variable you export always wins. For `litellm`, DocKitchen passes the key the model's provider needs
+with that one call (`api_key=`; `api_base=` from `OLLAMA_API_BASE` for `ollama/...`). It never writes a keychain key
+into the environment, so no program DocKitchen starts inherits one: not `claude -p` (which would switch from your
+subscription login to API billing), not `codex exec`, not a step. A step plugin never sees a backend key: a manifest
+that declares one in `secrets:` is refused.
 
 ## Test a backend
 

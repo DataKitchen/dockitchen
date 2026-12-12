@@ -14,7 +14,8 @@ What DocKitchen does to limit the damage from a mistake, not from an attacker:
 - A step gets a minimal environment (`PATH`, `HOME`, `LANG`, `TMPDIR`) and only the secrets its manifest declares. A
   step file can narrow that list, never widen it. Backend keys are not passed to steps.
 - Keys are read from the environment, then the OS keychain. They are not written to a workspace, a template or a
-  document, and `ANTHROPIC_API_KEY` is never exported into the environment.
+  document, and a keychain key is never written into the environment: the `litellm` backend passes it with the one
+  call, so no child process inherits it. A step manifest that declares a backend key in `secrets:` is refused.
 - The `command` destination runs a program without a shell, with a minimal environment and a time limit.
 - A workspace file or an org pack can name plugins. Read a workspace or pack before you use it, as you would a
   repository whose code you are about to run.

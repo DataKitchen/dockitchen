@@ -372,3 +372,11 @@ def test_non_reproducible_step_reruns_after_a_source_change(doc, echo):
     again = run_step(doc, "s002", FakeBackend(["again"]))
     assert again.stop is None and again.calls == 1
     assert "sources changed, re-ran" in (again.run_dir / "call.md").read_text()
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"])
+def test_a_step_may_not_declare_a_backend_key_as_a_secret(name):
+    """I4 / Minor 1: steps never see backend keys, so a manifest that declares one is refused."""
+    problems = registry.step_manifest_problems({"command": ["x"], "secrets": ["ECHO_TOKEN", name]})
+    assert problems and name in problems[0] and "backend key" in problems[0]
+    assert registry.step_manifest_problems({"command": ["x"], "secrets": ["ECHO_TOKEN"]}) == []
