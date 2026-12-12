@@ -21,10 +21,12 @@ under `tests/` ever reaches `recipe/template/` or any hash.
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import json
 import os
 import shutil
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -310,6 +312,18 @@ def _add(args, template: str) -> int:
     return BAD if refused else OK
 
 
+def _live_cases(args, names: list[str]) -> int:
+    picked: list[tuple[str, Path]] = []
+    for t in names:
+        cs = [c for c in cases(t) if not args.case or c.name == args.case]
+        if not cs and not args.case:
+            print(f"{t}: no test cases (dockitchen test {t} --add <doc>)")
+        picked += [(t, c) for c in cs]
+    if args.case and not picked:
+        _bad(f"no test case {args.case} in {', '.join(names)}")
+    return _live(args, picked)
+
+
 def cmd_test(args) -> int:
     known = tl.list_templates()
     unknown = [t for t in args.templates if t not in known]
@@ -325,6 +339,8 @@ def cmd_test(args) -> int:
     if not args.templates and not args.all:
         _bad("name a template or add --all: dockitchen test <template> | dockitchen test --all")
     names = known if args.all else list(dict.fromkeys(args.templates))
+    if args.live:
+        return _live_cases(args, names)
     results, empty = [], []
     for t in names:
         cs = cases(t)
@@ -360,6 +376,195 @@ def cmd_test(args) -> int:
     return STOPPED if failed else OK
 
 
+# -- live: the changed template, once more, on each case's frozen inputs -----------------------------------------------
+
+DIFF_CAP = 4000
+LIVE_TIMEOUT = 900          # seconds for one case's draft and review round
+SEVERITIES = ("high", "medium", "low")
+
+
+@dataclass
+class LiveResult:
+    case: str
+    draft: str
+    words: tuple[int, int]
+    shape: list[str]
+    voice_ok: bool | None
+    points: dict[str, dict[str, int]]
+    diff: str
+    error: str | None = None
+
+
+def live_calls(template: str) -> int:
+    """Model calls of one live case: the draft + one per model reviewer of the template's panel (no meta-review, no
+    template steps)."""
+    panel = list((tl.resolve(template).get("review") or {}).get("panel") or [])
+    return 1 + tl._model_count(panel)
+
+
+def _latest_dir(doc_root: Path, sid: str) -> Path | None:
+    f = doc_root / "build" / sid / "latest"
+    if not f.is_file():
+        return None
+    run = doc_root / "build" / sid / "runs" / f.read_text().strip()
+    return run if run.is_dir() else None
+
+
+def _live_env(copy: Path, rel: Path) -> dict:
+    """The environment of every command: the copy as the workspace and its documents folder as $WRITER_DOCS (never
+    the real one's), DOCKITCHEN_USER=test, the panel's review round on (the draft's review is what a live test reports)."""
+    from dockitchen import workspace
+    env = dict(os.environ)
+    env.update({workspace.ENV: str(copy), "WRITER_DOCS": str(copy / rel), "DOCKITCHEN_USER": "test",
+                "WRITER_AUTO_REVIEW": "1"})
+    return env
+
+
+def _tail(out: str) -> str:
+    return " ".join("\n".join(out.strip().splitlines()[-6:]).split())
+
+
+def _dockitchen(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool, str]:
+    """(ok, output) of `python -m dockitchen <argv>` against the workspace copy, run from `tmp` (outside the copy)."""
+    from dockitchen.engine import replaycheck
+    code, out = replaycheck._run_replay([sys.executable, "-m", "dockitchen", *argv], tmp, _live_env(copy, rel),
+                                        LIVE_TIMEOUT)
+    if code is None:
+        return False, f"did not finish in {LIVE_TIMEOUT} s"
+    return code == 0, out
+
+
+def _live_copy(tmp: Path) -> Path:
+    """The temp copy of the workspace inside `tmp` (made on first use, with its state and git sync contained)."""
+    from dockitchen import workspace
+    from dockitchen.engine import replaycheck
+    copy = tmp / "ws"
+    if not copy.is_dir():
+        root = workspace.settings().root.resolve()
+        replaycheck.copy_workspace(root, copy, workspace.settings(root).state)
+        replaycheck._contain(copy)
+    return copy
+
+
+def live_case(template: str, case: Path, tmp: Path) -> LiveResult:
+    """Run the template once more on the case's frozen inputs, in a temp copy of the workspace (never the real one):
+    the case's draft_note as the draft, then the panel's review round, no meta-review and no template steps. Never
+    raises: a failure is the result's `error`."""
+    from dockitchen import workspace
+    from dockitchen.engine import replaycheck
+    from dockitchen.engine.document import Document
+    case, tmp = Path(case), Path(tmp)
+    res = LiveResult(case.name, "", (0, 0), [], None, {}, "", None)
+    try:
+        approved = (case / "approved.md").read_text()
+        res.words = (len(approved.split()), 0)
+        meta = _load_yaml(case / "case.yaml")
+        t = tl.resolve(template)
+        root = workspace.settings().root.resolve()
+        rel = replaycheck._docs_rel(root)
+        copy = _live_copy(tmp)
+        doc = f"t-{case.name}"
+        ok, out = _dockitchen(copy, rel, tmp, "new", doc, "--template", template, "--inputs-file",
+                              str((case / "inputs.yaml").resolve()))
+        if not ok:
+            res.error = f"new: {_tail(out)}"
+            return res
+        if (case / "sources").is_dir():
+            shutil.copytree(case / "sources", copy / rel / doc / "sources", dirs_exist_ok=True)
+        ok, out = _dockitchen(copy, rel, tmp, "add", doc, "draft", "--scope", "document",
+                              "--body", str(meta.get("draft_note") or ""))
+        added = out.strip().splitlines()[-1] if out.strip() else ""
+        if not ok or not added.endswith("-draft.md"):
+            res.error = f"add: {_tail(out)}"
+            return res
+        sid = Path(added).name[:-len("-draft.md")]
+        ok, out = _dockitchen(copy, rel, tmp, "run", doc, sid, "--no-meta", "--no-steps")
+        doc_root = copy / rel / doc
+        run = _latest_dir(doc_root, sid)
+        if not ok or run is None or not (run / "document.md").is_file():
+            res.error = f"run: {_tail(out)}"
+            return res
+        res.draft = Document.parse((run / "document.md").read_text()).render(markers=False)
+        res.words = (res.words[0], len(res.draft.split()))
+        required, checks = _shape(t)
+        res.shape = tl.shape_problems(res.draft, required, checks)
+        voice, _ = _voice(t, res.draft)
+        res.voice_ok = {"pass": True, "fail": False}.get(voice)
+        diff = "".join(difflib.unified_diff(approved.splitlines(True), res.draft.splitlines(True),
+                                            "approved", "new", n=2))
+        res.diff = diff if len(diff) <= DIFF_CAP else diff[:DIFF_CAP] + "\n... (diff cut at 4000 characters)\n"
+        from dockitchen.engine.reviews import parse_points
+        for f in sorted((doc_root / "build").glob("*/runs/*/reviews/*.md")):      # the draft's review round
+            counts = dict.fromkeys(SEVERITIES, 0)
+            for p in parse_points(f.read_text(), f.stem):
+                counts[p.severity] += 1
+            res.points[f.stem] = counts
+    except Exception as e:      # one case's failure never stops the others
+        res.error = res.error or f"{type(e).__name__}: {e}"
+    return res
+
+
+def _live_lines(template: str, r: LiveResult) -> list[str]:
+    if r.error:
+        return [f"{template}/{r.case}: error: {r.error}"]
+    voice = {True: "ok", False: "FAIL", None: "none"}[r.voice_ok]
+    lines = [f"{template}/{r.case}: words {r.words[0]} -> {r.words[1]}",
+             f"  shape: {'ok' if not r.shape else '; '.join(r.shape)}", f"  voice: {voice}"]
+    for name, c in r.points.items():
+        lines.append(f"  {name}: " + ", ".join(f"{s} {c[s]}" for s in SEVERITIES))
+    lines.append("  diff:" if r.diff else "  diff: none")
+    lines += ["    " + ln for ln in r.diff.splitlines()]
+    return lines
+
+
+def _live_report(f: str, rows: list[tuple[str, LiveResult]]) -> None:
+    lines = ["", "## DocKitchen live template test", ""]
+    for t, r in rows:
+        lines.append(f"### {t}/{r.case}")
+        lines.append("")
+        if r.error:
+            lines += [f"Error: {r.error}", ""]
+            continue
+        lines += [f"- words: {r.words[0]} -> {r.words[1]}",
+                  f"- shape: {'ok' if not r.shape else '; '.join(r.shape)}",
+                  f"- voice: {({True: 'ok', False: 'FAIL', None: 'none'})[r.voice_ok]}"]
+        lines += [f"- {n}: " + ", ".join(f"{s} {c[s]}" for s in SEVERITIES) for n, c in r.points.items()]
+        lines += ["", "```diff", r.diff.rstrip("\n") or "(no difference)", "```", ""]
+    with open(f, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def _live(args, picked: list[tuple[str, Path]]) -> int:
+    calls = sum(live_calls(t) for t, _ in picked)
+    if not args.yes:
+        print(f"live test of {len(picked)} cases costs {calls} model calls; add --yes")
+        return OK
+    rows: list[tuple[str, LiveResult]] = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="dockitchen-test-live-") as tmp:
+            for t, c in picked:
+                r = live_case(t, c, Path(tmp))
+                rows.append((t, r))
+                if not args.json:
+                    print("\n".join(_live_lines(t, r)))
+    finally:
+        from dockitchen import workspace
+        workspace._load.cache_clear()
+    errors = sum(1 for _, r in rows if r.error)
+    shape = sum(1 for _, r in rows if not r.error and r.shape)
+    if args.json:
+        print(json.dumps({"live": [{"template": t, **asdict(r)} for t, r in rows]}, indent=1))
+    else:
+        print(f"{len(rows)} cases, {errors} errors, {shape} with shape problems")
+    if args.report:
+        try:
+            _live_report(args.report, rows)
+        except OSError as e:
+            print(f"error: can't write the report {args.report}: {e}", file=sys.stderr)
+            return BAD
+    return STOPPED if shape or (rows and errors == len(rows)) else OK
+
+
 def add_parser(sub) -> None:
     p = sub.add_parser("test", help="check a template's test cases (approved outputs of finished documents) with "
                                     "no model; add cases with --add or --from-examples")
@@ -370,5 +575,9 @@ def add_parser(sub) -> None:
     p.add_argument("--from-examples", action="store_true", help="add a test case from each of the template's examples")
     p.add_argument("--case", metavar="NAME", help="check only this case")
     p.add_argument("--report", metavar="FILE", help="append a Markdown table of the results to FILE")
+    p.add_argument("--live", action="store_true", help="run the template once more on each case's frozen inputs "
+                                                       "(model calls) and report the draft diff, shape, voice and "
+                                                       "the panel's points")
+    p.add_argument("--yes", action="store_true", help="with --live: spend the model calls")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_test)
