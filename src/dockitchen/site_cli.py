@@ -122,12 +122,13 @@ def build(site: Path, out: Path, library: Path | None = None) -> int:
     files = _files(site)
     pages = [Page(site, p) for p in files if p.suffix == ".md"]
     static = [p for p in files if p.suffix != ".md" and p.name != "_layout.html"]
-    made: dict[str, str] = {}
+    made: dict[str, str] = {}      # output path, lower case (a case-insensitive disk sees one file) -> its source
     for rel, src in [(p.dest.as_posix(), p.rel.as_posix()) for p in pages] + \
             [(p.relative_to(site).as_posix(), p.relative_to(site).as_posix()) for p in static]:
-        if rel in made:
-            raise SiteError(f"{made[rel]} and {src} both make {rel}")
-        made[rel] = src
+        if rel.lower() in made:
+            raise SiteError(f"{made[rel.lower()]} and {src} both make {rel} (output names that differ only in case "
+                            f"are one file on macOS and Windows)")
+        made[rel.lower()] = src
     if out.exists():
         if out.is_dir() and (out / MARKER).is_file():
             shutil.rmtree(out)

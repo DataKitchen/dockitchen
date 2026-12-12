@@ -294,6 +294,16 @@ def test_build_names_two_pages_with_one_output(engine_env, site, capsys):
     assert not (engine_env / "_site").exists()
 
 
+def test_build_names_two_outputs_that_differ_only_in_case(engine_env, site, capsys):
+    """T9-c: `About/index.md` and `about.md` would overwrite each other on a case-insensitive disk (macOS, Windows)."""
+    (site / "About").mkdir()
+    (site / "About" / "index.md").write_text("# About\n")
+    (site / "about.md").write_text("# about\n")
+    code, cap = build([], capsys)
+    assert code == 2 and "About/index.md" in cap.err and "about.md" in cap.err, cap.err
+    assert not (engine_env / "_site").exists()
+
+
 def test_build_reports_a_bad_front_matter(engine_env, site, capsys):
     (site / "bad.md").write_text("---\ntitle: [unclosed\n---\n\nx\n")
     code, cap = build([], capsys)
