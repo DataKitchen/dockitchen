@@ -1,7 +1,9 @@
 """Bundled step `run-sql-examples`: run every fenced ```sql block against a SQLite database and append the result as a
 ```text block after it.
 
-params.database: the database's path relative to the document's sources/ folder (opened read-only).
+params.database: the database's path relative to the document's sources/ folder. It is opened read-only (mode=ro),
+with `PRAGMA query_only=ON` (no write, not even a temp table) and an authorizer that refuses ATTACH and DETACH (which
+could create and write another file) and any later `PRAGMA query_only`.
 params.max_rows: how many result rows to show (default 10).
 A query that fails becomes an error finding and its block is left as it was. A ```text block that already follows a
 ```sql block is replaced, so running the step again on its own output gives the same document.
@@ -54,6 +56,23 @@ def _result(cur: sqlite3.Cursor, max_rows: int) -> list[str]:
     return out
 
 
+def _deny_attach(action, arg1, *_args):
+    """No ATTACH or DETACH, and no turning query_only back off."""
+    if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA and str(arg1 or "").lower() == "query_only":
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+def connect(path) -> sqlite3.Connection:
+    """The database, read-only three ways: mode=ro, query_only, and no ATTACH or DETACH."""
+    con = sqlite3.connect(f"file:{quote(Path(path).as_posix())}?mode=ro", uri=True)
+    con.execute("PRAGMA query_only=ON")
+    con.set_authorizer(_deny_attach)
+    return con
+
+
 def step(text: str, ctx: step_api.StepContext) -> str:
     name = ctx.params.get("database")
     if not name:
@@ -65,7 +84,7 @@ def step(text: str, ctx: step_api.StepContext) -> str:
     lines = text.split("\n")
     out: list[str] = []
     findings: list[dict] = []
-    con = sqlite3.connect(f"file:{quote(Path(path).as_posix())}?mode=ro", uri=True)
+    con = connect(path)
     try:
         pos = 0
         for start, end in _blocks(lines):

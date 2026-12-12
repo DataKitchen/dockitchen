@@ -161,6 +161,28 @@ def test_run_sql_examples_is_read_only(tmp_doc, sqldb):
     assert sqlite3.connect(sqldb).execute("SELECT count(*) FROM t").fetchone() == (5,)
 
 
+def test_run_sql_examples_cannot_attach_a_file(tmp_doc, sqldb, tmp_path):
+    """T7-2: mode=ro guards only the main file. ATTACH would create (and CREATE TABLE write) another file; the
+    authorizer refuses ATTACH and DETACH, and query_only refuses any write."""
+    other = tmp_path / "made-by-attach.db"
+    doc = _doc(tmp_doc, f"# T\n\n```sql\nATTACH DATABASE '{other}' AS x\n```\n\n"
+                        "```sql\nATTACH 'relative.db' AS y\n```\n\n```sql\nDETACH DATABASE x\n```\n")
+    r = _run(doc, "run-sql-examples", params={"database": "ex.db"})
+    assert r.stop is None, r.stop
+    issues = [f["issue"] for f in _findings(r)[0]["findings"]]
+    assert len(issues) == 3 and all("not authorized" in i for i in issues), issues
+    assert not other.exists() and not (r.run_dir / "relative.db").exists()
+    assert not list(doc_paths(tmp_doc).root.rglob("relative.db"))
+
+
+def test_run_sql_examples_query_only(tmp_doc, sqldb):
+    """A temp table is a write too: query_only refuses it."""
+    doc = _doc(tmp_doc, "# T\n\n```sql\nPRAGMA query_only=OFF\n```\n\n```sql\nCREATE TEMP TABLE z (a)\n```\n")
+    r = _run(doc, "run-sql-examples", params={"database": "ex.db"})
+    issues = [f["issue"] for f in _findings(r)[0]["findings"]]
+    assert r.stop is None and "not authorized" in issues[0] and "readonly" in issues[1], issues
+
+
 def test_run_sql_examples_needs_a_database_in_sources(tmp_doc, sqldb):
     doc = _doc(tmp_doc, SQL_DOC)
     r = _run(doc, "run-sql-examples", params={"database": "../x.db"})
