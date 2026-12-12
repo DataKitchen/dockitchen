@@ -349,6 +349,26 @@ CASES.update({
     "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
 })
 
+def add_comment(f: Fixture, *extra: str) -> str:
+    """Add a comment on the case document (committed): its id."""
+    return _json(["comment", "add", DOC, "--body", "Cut the intro, @sam.", *extra], f)["comment"]["id"]
+
+
+def _comment_list_case(f: Fixture) -> list[str]:
+    add_comment(f)
+    add_comment(f, "--request", "--assign", "sam", "--due", "2026-12-24")
+    return ["comment", "list", "--json"]
+
+
+# comments and requests (Task 5)
+CASES.update({
+    "comment add": lambda f: ["comment", "add", DOC, "--body", "Cut the intro.\nIt is slow.", "--target", "p1",
+                              "--json"],
+    "comment list": _comment_list_case,
+    "comment resolve": lambda f: ["comment", "resolve", DOC, add_comment(f), "--note", "Done.", "--json"],
+    "comment reply": lambda f: ["comment", "reply", DOC, add_comment(f), "--body", "Agreed.", "--json"],
+})
+
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)
 PUBLISH_FORMS: dict[str, Callable[[Fixture], list[str]]] = {
     "publish step": _publish_step_case,

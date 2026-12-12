@@ -35,7 +35,7 @@ from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
 
 OK, STOPPED, BAD = 0, 1, 2
-NO_ENSURE = {"delete"}      # commands that must not rebuild a missing current.md first (engine/current.py)
+NO_ENSURE = {"delete", "comment"}   # commands that must not rebuild a missing current.md first (engine/current.py)
 SETTINGS_LISTS = {"tags"}
 _main_depth = 0             # main() calls running in this process (batch runs new, add and run through main)
 
@@ -1997,6 +1997,8 @@ def _parser() -> argparse.ArgumentParser:
     replaycheck.add_parser(sub)
     template_tests.add_parser(sub)
     ci.add_parser(sub)
+    from dockitchen import comments
+    comments.add_parser(sub)
     return ap
 
 

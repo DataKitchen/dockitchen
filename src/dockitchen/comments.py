@@ -1,0 +1,486 @@
+"""Comments and requests as files (Step 2.4, Design calls 6 and 8): `dockitchen comment add|list|resolve|reply`.
+
+One file per comment, `<docs>/<doc>/comments/<id>.yaml`, keys in this order: `kind` (comment|request), `id`, `author`,
+`step`, `target`, `anchor_quote`, `status` (open|resolved), `assignees`, `mentions`, `thread_parent`, `due`,
+`created_at`, `body`, then `resolved_by`, `resolved_at`, `note` once resolved. A key whose value is None is left out.
+A request is a comment with at least one assignee (the spec's `from` is `author`, its `to` is `assignees`).
+
+The id is `c<YYYYmmdd-HHMMSS>-<user>` in UTC, with `-2`, `-3`, ... when that id is taken in the workspace: the author
+is part of the id, so two people writing in the same second on two clones never pick the same file.
+
+Every change commits its one file, and only it, in both sync modes: a record of who said what is the point. With
+`git.sync: auto` the command pulls first (gitsync.before_change) and pushes after (gitsync.after_commit). Comments live
+beside a document's recipe, never under `recipe/`, `build/` or `steps/`, and nothing reads them into a prompt, a
+template snapshot or a step's inputs: adding one changes no replay.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Optional, Sequence
+
+import yaml
+
+from dockitchen import gitsync, identity, jsonout
+
+DIR = "comments"
+KINDS = ("comment", "request")
+STATUSES = ("open", "resolved")
+MAX_BODY = 20000
+MAX_QUOTE = 500
+ID_RE = re.compile(r"^c[0-9]{8}-[0-9]{6}-[a-z0-9]{1,16}(-[0-9]+)?$")
+TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+DUE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.@])@([A-Za-z0-9][A-Za-z0-9._-]*)")
+STAMP = "%Y%m%d-%H%M%S"
+
+
+def _bad(text: str) -> Exception:
+    from dockitchen.engine.cli import BadInput
+    return BadInput(text)
+
+
+@dataclass
+class Comment:
+    kind: str
+    id: str
+    author: str
+    step: str
+    target: Optional[str]
+    anchor_quote: Optional[str]
+    status: str
+    assignees: list[str]
+    mentions: list[str]
+    thread_parent: Optional[str]
+    due: Optional[str]
+    created_at: str
+    body: str
+    resolved_by: Optional[str] = None
+    resolved_at: Optional[str] = None
+    note: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        """The file's keys in Design call 6's order; None values left out."""
+        return {f.name: getattr(self, f.name) for f in fields(self) if getattr(self, f.name) is not None}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Comment":
+        known = {f.name for f in fields(cls)}
+        kw = {k: v for k, v in data.items() if k in known}
+        for k in ("target", "anchor_quote", "thread_parent", "due", "resolved_by", "resolved_at", "note"):
+            kw.setdefault(k, None)
+        for k, v in kw.items():
+            if k in ("assignees", "mentions"):
+                kw[k] = [str(x) for x in (v or [])]
+            elif isinstance(v, (dt.date, dt.datetime)):     # a hand-edited file: an unquoted date or time
+                kw[k] = v.isoformat()
+            elif v is not None and not isinstance(v, str):
+                kw[k] = str(v)
+        return cls(**kw)
+
+
+# -- files ----------------------------------------------------------------------------------------------------------
+
+class _Dumper(yaml.SafeDumper):
+    """Multi-line strings as `|` blocks, so a comment file reads like the comment."""
+
+
+def _str(dumper: yaml.SafeDumper, s: str):
+    return dumper.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None)
+
+
+_Dumper.add_representer(str, _str)
+
+
+def dumps(c: Comment) -> str:
+    """The file's text. Any body round-trips exactly: when the readable form would not (PyYAML falls back from a
+    block for some text, but not every case), the plain quoted form is used."""
+    data = c.to_dict()
+    text = yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=4096)
+    if yaml.safe_load(text) != data:
+        text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+    return text
+
+
+def _doc_root(doc: str) -> Path:
+    from dockitchen.engine.config import doc_paths
+    return doc_paths(doc).root
+
+
+def _require_doc(doc: str) -> None:
+    from dockitchen.engine.cli import _require_doc as require
+    if not doc or "/" in doc or "\\" in doc or doc.startswith("."):
+        raise _bad(f"bad document name {doc!r}")
+    require(doc)
+
+
+def path(doc: str, id: str) -> Path:
+    return _doc_root(doc) / DIR / f"{id}.yaml"
+
+
+def _check_id(id: str) -> None:
+    if not ID_RE.match(id or ""):
+        raise _bad(f"bad comment id {id!r}: expected c<YYYYmmdd>-<HHMMSS>-<user>[-N]")
+
+
+def _load(p: Path) -> Comment:
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not data.get("id"):
+        raise ValueError("not a comment file")
+    return Comment.from_dict(data)
+
+
+def get(doc: str, id: str) -> Comment:
+    """The comment `id` of `doc`; BadInput when there is none."""
+    _check_id(id)
+    p = path(doc, id)
+    if not p.is_file():
+        raise _bad(f"no comment {id} on {doc}")
+    return _load(p)
+
+
+def _docs_with_comments() -> list[str]:
+    from dockitchen.engine.config import docs_root
+    root = docs_root()
+    if not root.is_dir():
+        return []
+    return sorted(d.name for d in root.iterdir() if (d / DIR).is_dir())
+
+
+def list_comments(doc: Optional[str] = None, *, status: str = "open", assigned_to: Optional[str] = None,
+                  kind: Optional[str] = None) -> list[Comment]:
+    """The comments of `doc` (every document when None), oldest first. `status`: open, resolved or all. A file that
+    cannot be read is skipped with a warning."""
+    if status not in (*STATUSES, "all"):
+        raise _bad(f"status must be open, resolved or all, got {status!r}")
+    who = identity.normalize(assigned_to) if assigned_to is not None else None
+    out = []
+    for d in ([doc] if doc else _docs_with_comments()):
+        folder = _doc_root(d) / DIR
+        for p in sorted(folder.glob("c*.yaml")) if folder.is_dir() else []:
+            try:
+                c = _load(p)
+            except Exception as e:  # noqa: BLE001 - one broken file must not hide the others
+                jsonout.warn(f"{d}: cannot read {DIR}/{p.name}: {type(e).__name__}: {' '.join(str(e).split())}")
+                continue
+            if status != "all" and c.status != status:
+                continue
+            if who is not None and who not in c.assignees:
+                continue
+            if kind is not None and c.kind != kind:
+                continue
+            out.append((d, c))
+    out.sort(key=lambda dc: (dc[1].created_at, dc[1].id))
+    return [c for _, c in out]
+
+
+def doc_of(c: Comment) -> Optional[str]:
+    """The document a listed comment belongs to (its file's folder)."""
+    for d in _docs_with_comments():
+        if path(d, c.id).is_file():
+            return d
+    return None
+
+
+# -- making ---------------------------------------------------------------------------------------------------------
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+
+
+def _taken(id: str) -> bool:
+    from dockitchen.engine.config import docs_root
+    root = docs_root()
+    return root.is_dir() and any((d / DIR / f"{id}.yaml").exists() for d in root.iterdir() if d.is_dir())
+
+
+def new_id(user: str, now: Optional[dt.datetime] = None) -> str:
+    """`c<YYYYmmdd-HHMMSS>-<user>` (UTC), then `-2`, `-3`, ... while that id is taken in the workspace."""
+    who = identity.normalize(user) or "user"
+    base = f"c{(now or _now()).astimezone(dt.timezone.utc).strftime(STAMP)}-{who}"
+    cid, n = base, 1
+    while _taken(cid):
+        n += 1
+        cid = f"{base}-{n}"
+    return cid
+
+
+def mentions(body: str) -> list[str]:
+    """The `@name` tokens of `body`, normalized (identity.normalize), each once, in order."""
+    out: list[str] = []
+    for m in MENTION_RE.finditer(body):
+        name = identity.normalize(m.group(1))
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def _names(values: Sequence[str]) -> list[str]:
+    out: list[str] = []
+    for v in values:
+        for part in str(v).split(","):
+            if not part.strip():
+                continue
+            name = identity.normalize(part)
+            if not name:
+                raise _bad(f"bad assignee {part.strip()!r}: a name needs letters or digits")
+            if name not in out:
+                out.append(name)
+    return out
+
+
+def _known_step(doc: str, step: str) -> bool:
+    from dockitchen.engine.heads import SEED
+    from dockitchen.engine.steps import list_steps
+    return step == SEED or step in {s.id for s in list_steps(doc)}
+
+
+def _check_body(body: str) -> None:
+    if not isinstance(body, str) or not body.strip():
+        raise _bad("the body is empty")
+    if len(body) > MAX_BODY:
+        raise _bad(f"the body has {len(body)} characters; at most {MAX_BODY}")
+
+
+def _build(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = None, target: Optional[str] = None,
+           quote: Optional[str] = None, assignees: Sequence[str] = (), due: Optional[str] = None,
+           parent: Optional[str] = None) -> Comment:
+    from dockitchen.engine import heads
+    _require_doc(doc)
+    if kind not in KINDS:
+        raise _bad(f"kind must be comment or request, got {kind!r}")
+    _check_body(body)
+    if quote is not None and len(quote) > MAX_QUOTE:
+        raise _bad(f"the quote has {len(quote)} characters; at most {MAX_QUOTE}")
+    if quote is not None and not quote.strip():
+        quote = None
+    if target is not None and not TARGET_RE.match(target):
+        raise _bad(f"bad target {target!r}: an element id such as p3")
+    who = _names(assignees)
+    if kind == "request" and not who:
+        raise _bad("a request needs at least one assignee (--assign NAME)")
+    if due is not None:
+        if kind != "request":
+            raise _bad("--due is for requests (--request --assign NAME)")
+        try:
+            if not DUE_RE.match(due):
+                raise ValueError
+            dt.date.fromisoformat(due)
+        except ValueError:
+            raise _bad(f"bad due date {due!r}: expected YYYY-MM-DD") from None
+    if step is None:
+        step = heads.shown_step(doc, heads.main(doc))
+    elif parent is None and not _known_step(doc, step):     # a reply keeps its parent's step, even a pruned one
+        raise _bad(f"no step {step!r} in {doc} (dockitchen status {doc})")
+    if parent is not None:
+        get(doc, parent)
+    author = identity.user()
+    now = _now()
+    return Comment(kind=kind, id=new_id(author, now), author=author, step=step, target=target, anchor_quote=quote,
+                   status="open", assignees=who, mentions=mentions(body), thread_parent=parent, due=due,
+                   created_at=now.isoformat(), body=body)
+
+
+def message(doc: str, c: Comment, action: str) -> str:
+    """The commit message: `add` (a comment or a request), `reply` or `resolve`."""
+    if action == "resolve":
+        return f"Resolve {c.id} on {doc}"
+    if action == "reply":
+        return f"Reply {c.id} to {c.thread_parent} on {doc}"
+    if c.kind == "request":
+        return f"Request {c.id} on {doc} for {', '.join(c.assignees)}"
+    return f"Comment {c.id} on {doc}"
+
+
+def _top(doc: str) -> Optional[Path]:
+    root = _doc_root(doc)
+    p = gitsync._run(root if root.is_dir() else root.parent, "rev-parse", "--show-toplevel")
+    return Path(p.stdout.strip()).resolve() if p.returncode == 0 and p.stdout.strip() else None
+
+
+def _pull(doc: str) -> None:
+    """With git.sync auto, pull before reading or writing (BadInput when it fails)."""
+    top = _top(doc)
+    if top is None:
+        return
+    try:
+        gitsync.before_change(top)
+    except gitsync.SyncError as e:
+        raise _bad(str(e)) from None
+
+
+def save(doc: str, c: Comment, message: str, *, pulled: bool = False) -> Optional[str]:
+    """Write the comment's file (saying `comment <id> on <doc> (<step>)`) and commit exactly it (pulling first and pushing after with git.sync auto); the new
+    commit's sha, or None when the document is not in a git repo (said in one line)."""
+    top = _top(doc)
+    if top is not None and not pulled:
+        _pull(doc)
+    p = path(doc, c.id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(dumps(c), encoding="utf-8")
+    print(f"comment {c.id} on {doc} ({c.step})")
+    if top is None:
+        print(f"{_doc_root(doc)} is not in a git repo; not committed")
+        return None
+    try:
+        sha = gitsync.commit(top, [str(p.resolve().relative_to(top))], message)
+    except gitsync.SyncError as e:
+        raise _bad(str(e)) from None
+    print(f"committed {sha[:7]}")
+    gitsync.after_commit(top, sha)
+    return sha
+
+
+def _add(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
+    _require_doc(doc)
+    _pull(doc)
+    return _add_pulled(doc, body, **kw)
+
+
+def _add_pulled(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
+    c = _build(doc, body, **kw)
+    return c, save(doc, c, message(doc, c, "reply" if c.thread_parent else "add"), pulled=True)
+
+
+def add(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = None, target: Optional[str] = None,
+        quote: Optional[str] = None, assignees: Sequence[str] = (), due: Optional[str] = None,
+        parent: Optional[str] = None) -> Comment:
+    """Add a comment (or, with kind `request`, a request) to `doc`, write its file and commit it."""
+    return _add(doc, body, kind=kind, step=step, target=target, quote=quote, assignees=assignees, due=due,
+                parent=parent)[0]
+
+
+def _reply(doc: str, parent_id: str, body: str) -> tuple[Comment, Optional[str]]:
+    _require_doc(doc)
+    _check_id(parent_id)
+    _pull(doc)
+    parent = get(doc, parent_id)
+    return _add_pulled(doc, body, step=parent.step, target=parent.target, parent=parent_id)
+
+
+def reply(doc: str, parent_id: str, body: str) -> Comment:
+    """Reply to comment `parent_id`: a comment on the same step and target, threaded under it."""
+    return _reply(doc, parent_id, body)[0]
+
+
+def _resolve(doc: str, id: str, note: Optional[str] = None) -> tuple[Comment, Optional[str]]:
+    _require_doc(doc)
+    _check_id(id)
+    _pull(doc)
+    c = get(doc, id)
+    if c.status == "resolved":
+        raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
+    if note is not None:
+        if len(note) > MAX_BODY:
+            raise _bad(f"the note has {len(note)} characters; at most {MAX_BODY}")
+        note = note if note.strip() else None
+    c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
+    return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
+
+
+def resolve(doc: str, id: str, note: Optional[str] = None) -> Comment:
+    """Mark comment `id` resolved, recording who and when (and the note), and commit it."""
+    return _resolve(doc, id, note)[0]
+
+
+# -- command line ---------------------------------------------------------------------------------------------------
+
+def line(doc: str, c: Comment) -> str:
+    first = " ".join(c.body.split())[:60]
+    return f"{c.id}  {doc}  {c.step}  {c.kind}  {c.status}  {c.author}: {first}"
+
+
+def _body(args) -> str:
+    if (args.body is None) == (args.body_file is None):
+        raise _bad("give the text with --body or --body-file (one of them)")
+    if args.body is not None:
+        return args.body
+    try:
+        return Path(args.body_file).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise _bad(f"cannot read --body-file {args.body_file}: {e}") from None
+
+
+def _done(doc: str, c: Comment, sha: Optional[str]) -> int:
+    jsonout.put(comment=c.to_dict(), commit=sha)
+    return 0
+
+
+def cmd_add(args) -> int:
+    if args.assign and not args.request:
+        raise _bad("--assign is for requests: add --request")
+    c, sha = _add(args.doc, _body(args), kind="request" if args.request else "comment", step=args.step,
+                  target=args.target, quote=args.quote, assignees=args.assign or (), due=args.due)
+    return _done(args.doc, c, sha)
+
+
+def cmd_reply(args) -> int:
+    c, sha = _reply(args.doc, args.id, _body(args))
+    return _done(args.doc, c, sha)
+
+
+def cmd_resolve(args) -> int:
+    c, sha = _resolve(args.doc, args.id, args.note)
+    return _done(args.doc, c, sha)
+
+
+def cmd_list(args) -> int:
+    status = "all" if args.all else "resolved" if args.resolved else "open"
+    if args.doc:
+        _require_doc(args.doc)
+    found = list_comments(args.doc, status=status, assigned_to=args.assigned_to,
+                          kind="request" if args.requests else None)
+    rows = []
+    for c in found:
+        d = args.doc or doc_of(c) or "?"
+        print(line(d, c))
+        rows.append({"doc": d, **c.to_dict()})
+    if not found:
+        print("no comments" if status == "all" else f"no {status} comments")
+    jsonout.put(comments=rows)
+    return 0
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("comment", help="comments and requests on a document, kept as files: add | list | resolve | "
+                                       "reply")
+    cs = p.add_subparsers(dest="ccmd", required=True)
+
+    def body_args(q):
+        q.add_argument("--body", help="the text")
+        q.add_argument("--body-file", metavar="F", help="read the text from this file")
+
+    q = cs.add_parser("add", help="add a comment, or a request (--request --assign NAME)")
+    q.add_argument("doc")
+    body_args(q)
+    q.add_argument("--step", help="the step it is about (default: the step main shows)")
+    q.add_argument("--target", metavar="ID", help="the element it is about, such as p3")
+    q.add_argument("--quote", help="the words it is about (at most 500 characters)")
+    q.add_argument("--request", action="store_true", help="a request: someone is asked to act (needs --assign)")
+    q.add_argument("--assign", action="append", metavar="NAME", help="who the request is for (repeatable)")
+    q.add_argument("--due", metavar="YYYY-MM-DD", help="when a request is due")
+    q.set_defaults(fn=cmd_add)
+
+    q = cs.add_parser("list", help="list open comments (of one document, or every one)")
+    q.add_argument("doc", nargs="?")
+    which = q.add_mutually_exclusive_group()
+    which.add_argument("--all", action="store_true", help="open and resolved")
+    which.add_argument("--resolved", action="store_true", help="resolved only")
+    q.add_argument("--assigned-to", metavar="NAME", help="only requests for this person")
+    q.add_argument("--requests", action="store_true", help="only requests")
+    q.set_defaults(fn=cmd_list)
+
+    q = cs.add_parser("resolve", help="mark a comment resolved")
+    q.add_argument("doc")
+    q.add_argument("id")
+    q.add_argument("--note", help="how it was resolved")
+    q.set_defaults(fn=cmd_resolve)
+
+    q = cs.add_parser("reply", help="reply to a comment")
+    q.add_argument("doc")
+    q.add_argument("id")
+    body_args(q)
+    q.set_defaults(fn=cmd_reply)
+

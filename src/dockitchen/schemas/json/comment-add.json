@@ -1,0 +1,126 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "comment add",
+ "description": "`dockitchen comment add <doc> --body T --json`: add a comment or a request, committed.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "comment": {
+   "type": "object",
+   "description": "the comment file's keys (Design call 6); a key with no value is left out",
+   "properties": {
+    "kind": {
+     "enum": [
+      "comment",
+      "request"
+     ]
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^c[0-9]{8}-[0-9]{6}-[a-z0-9]{1,16}(-[0-9]+)?$"
+    },
+    "author": {
+     "type": "string"
+    },
+    "step": {
+     "type": "string",
+     "description": "the step it is about"
+    },
+    "target": {
+     "type": "string",
+     "description": "the element it is about, such as p3"
+    },
+    "anchor_quote": {
+     "type": "string",
+     "description": "the words it is about"
+    },
+    "status": {
+     "enum": [
+      "open",
+      "resolved"
+     ]
+    },
+    "assignees": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "who a request is for"
+    },
+    "mentions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the @names in the body"
+    },
+    "thread_parent": {
+     "type": "string",
+     "description": "the comment this one replies to"
+    },
+    "due": {
+     "type": "string",
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "created_at": {
+     "type": "string"
+    },
+    "body": {
+     "type": "string"
+    },
+    "resolved_by": {
+     "type": "string"
+    },
+    "resolved_at": {
+     "type": "string"
+    },
+    "note": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "kind",
+    "id",
+    "author",
+    "step",
+    "status",
+    "assignees",
+    "mentions",
+    "created_at",
+    "body"
+   ]
+  },
+  "commit": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the commit that recorded it (full sha; null: not in a git repo)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "comment",
+  "commit"
+ ]
+}
