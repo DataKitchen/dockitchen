@@ -4,12 +4,18 @@ Settings: `site_dir` (a folder inside the workspace, default `site`; it must exi
 default `pages`), `slug` (default: from the title), `date` (YYYY-MM-DD, default today), `description` (default: the
 document's first paragraph, cut short), `update` (true to replace a page that is already there; without it a publish
 never overwrites). The page is `<site_dir>/<section>/<slug>.md`: front matter `{title, date, description}`, then the
-document without its title heading and without marker comments. The record is `{path, slug}`, with `path` relative to
-the workspace root. `dockitchen site build` turns the folder into a web site. Never runs git."""
+document without its title heading and without marker comments. Each image of the document that is a local file (a
+path relative to the document folder) is copied to `<site_dir>/<section>/<slug>/<name>` and its link becomes `<name>`,
+which is where `site build` puts the page's index.html; an image outside the document folder (`..`, an absolute path,
+a symlink out) or missing refuses the publish. A URL is left as it is. The record is `{path, slug}` (plus `images`,
+the copied files, when there are any), with paths relative to the workspace root. `dockitchen site build` turns the
+folder into a web site. Never runs git."""
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import re
+import shutil
 from pathlib import Path
 
 import yaml
@@ -20,6 +26,7 @@ from .base import PublishResult, slug_of, title_of
 
 SECTION_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 DESCRIPTION_MAX = 160
+URL_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*:|//|#)")
 _YES, _NO = {"true", "yes", "1"}, {"false", "no", "0", ""}
 
 
@@ -98,7 +105,33 @@ class WebsiteDestination:
             raise ValueError(f"website site_dir {name!r} does not exist (make the folder {site} first)")
         return root, site
 
-    def _plan(self, doc, settings: dict) -> tuple[Path, Path, str]:
+    @staticmethod
+    def _images(doc, settings: dict) -> list[tuple[int, Path, str]]:
+        """(element index, source file, name next to the page) for each local image; ValueError for one that is
+        outside the document folder (after symlinks) or not there. Two files with one name: the later is `<n>-name`."""
+        out, names = [], {}
+        for i, e in enumerate(doc.elements):
+            if e.kind != "image" or e.image is None or e.image.placeholder or not e.image.path:
+                continue
+            path = e.image.path
+            if URL_RE.match(path):
+                continue
+            if not settings.get("doc_root"):
+                raise ValueError(f"website needs doc_root to copy the image {path}")
+            folder = Path(str(settings["doc_root"])).resolve()
+            src = (folder / path).resolve()
+            if not src.is_relative_to(folder):
+                raise ValueError(f"website: the image {path} is outside the document folder {folder}")
+            if not src.is_file():
+                raise ValueError(f"website: the image {path} is not there ({src})")
+            name = names.get(src)
+            if name is None:
+                name = src.name if src.name not in names.values() else f"{len(names) + 1}-{src.name}"
+                names[src] = name
+            out.append((i, src, name))
+        return out
+
+    def _plan(self, doc, settings: dict) -> tuple[Path, Path, str, list]:
         problems = self.validate(settings)
         if problems:
             raise ValueError("; ".join(problems))
@@ -106,15 +139,15 @@ class WebsiteDestination:
             raise ValueError("website needs a document with a title")
         root, site = self._site(settings)
         slug = slug_of(doc, settings)
-        return root, site / settings.get("section", "pages") / f"{slug}.md", slug
+        return root, site / settings.get("section", "pages") / f"{slug}.md", slug, self._images(doc, settings)
 
     def preview(self, doc, settings: dict) -> str:
-        root, target, _ = self._plan(doc, settings)
+        root, target, _, _ = self._plan(doc, settings)
         verb = "replace" if target.exists() else "write"
         return f"would {verb} the page {target.relative_to(root).as_posix()}"
 
     def publish(self, doc, settings: dict, dry_run: bool = False) -> PublishResult:
-        root, target, slug = self._plan(doc, settings)
+        root, target, slug, images = self._plan(doc, settings)
         rel = target.relative_to(root).as_posix()
         if target.exists() and not _flag(settings.get("update", False)):
             raise ValueError(f"refusing to overwrite {rel}: set update: true to replace it")
@@ -124,11 +157,20 @@ class WebsiteDestination:
             else datetime.date.today()
         front = {"title": title_of(doc).strip(), "date": date,
                  "description": str(settings.get("description") or describe(doc))}
-        body = Document([e for e in doc.elements if e.kind != "title"]).render(markers=False).strip("\n")
+        elements = list(doc.elements)
+        folder = target.with_suffix("")
+        copied = []
+        for i, src, name in images:
+            elements[i] = dataclasses.replace(elements[i], image=dataclasses.replace(elements[i].image, path=name))
+            folder.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, folder / name)
+            if (folder / name).relative_to(root).as_posix() not in copied:
+                copied.append((folder / name).relative_to(root).as_posix())
+        body = Document([e for e in elements if e.kind != "title"]).render(markers=False).strip("\n")
         text = "---\n" + yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=10**6) + f"---\n\n{body}\n"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
-        return PublishResult(target="website", record={"path": rel, "slug": slug})
+        return PublishResult(target="website", record={"path": rel, "slug": slug, **({"images": copied} if copied else {})})
 
 
 DESTINATION = WebsiteDestination

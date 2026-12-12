@@ -292,7 +292,9 @@ in the workspace) to `<out>/**/index.html` (default `_site`) and writes `<out>/i
 is one, and a list of the other pages, newest first. The front matter keys are `title`, `date` and `description`. The
 page frame is `<site>/_layout.html` with `{{title}}` and `{{content}}`, or a plain built-in one. Other files in the site
 folder are copied as they are. `--library DIR` copies the Library into `<out>/library`. The output depends only on the
-files, so two builds are byte-identical. It prints `built <n> pages into <out>`.
+files, so two builds are byte-identical. It prints `built <n> pages into <out>`. The `website` destination copies a
+document's local images to `<site>/<section>/<slug>/` and links them by name, so they land next to the page's
+`index.html`; an image outside the document folder, or one that is missing, stops the publish.
 
 ### `dockitchen site workflow`
 

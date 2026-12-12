@@ -1,6 +1,7 @@
 """The `website` destination, `dockitchen site build` and `dockitchen site workflow` (Step 2.2b Task 9)."""
 import datetime
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -312,3 +313,61 @@ def test_workflow_writes_pages_yml_once(engine_env, capsys):
     capsys.readouterr()
     assert top_cli.main(["site", "workflow"]) == 0
     assert path.read_text() == "mine\n" and "already exists" in capsys.readouterr().out
+
+
+# -- images (I8) ----------------------------------------------------------------------------------------------------
+
+IMG_BODY = ("<!-- t -->\n# Pictures\n\n<!-- p:p1 -->\nText.\n\n<!-- img:hero -->\n![A hero](build/s003/runs/1/hero.png)\n"
+            "*Caption: The hero*\n\n<!-- img:web -->\n![Remote](https://example.com/x.png)\n")
+
+
+def _doc_with_image(engine_env, rel="build/s003/runs/1/hero.png"):
+    root = engine_env / "docs" / "my-doc"
+    (root / Path(rel).parent).mkdir(parents=True, exist_ok=True)
+    (root / rel).write_bytes(b"\x89PNG fake")
+    return root
+
+
+def test_publish_copies_local_images_next_to_the_page(engine_env, site):
+    _doc_with_image(engine_env)
+    r = get_publisher("website").publish(Document.parse(IMG_BODY), settings(engine_env, date="2026-12-12"))
+    page = site / "pages" / "pictures.md"
+    assert (site / "pages" / "pictures" / "hero.png").read_bytes() == b"\x89PNG fake"
+    body = front_and_body(page)[1]
+    assert "![A hero](hero.png)" in body and "*Caption: The hero*" in body
+    assert "![Remote](https://example.com/x.png)" in body                     # a URL is left as it is
+    assert r.record == {"path": "site/pages/pictures.md", "slug": "pictures", "images": ["site/pages/pictures/hero.png"]}
+    from dockitchen.site_cli import build
+    build(site, engine_env / "_site")
+    html = (engine_env / "_site" / "pages" / "pictures" / "index.html").read_text()
+    assert 'src="hero.png"' in html and (engine_env / "_site" / "pages" / "pictures" / "hero.png").is_file()
+
+
+@pytest.mark.parametrize("path", ["../outside.png", "/etc/hosts", "build/link.png"])
+def test_publish_refuses_an_image_outside_the_document_folder(engine_env, site, path):
+    root = _doc_with_image(engine_env)
+    (engine_env / "docs" / "outside.png").write_bytes(b"x")
+    (root / "build" / "link.png").symlink_to(engine_env / "docs" / "outside.png")
+    doc = Document.parse(IMG_BODY.replace("build/s003/runs/1/hero.png", path))
+    with pytest.raises(ValueError, match="outside the document folder"):
+        get_publisher("website").publish(doc, settings(engine_env))
+    with pytest.raises(ValueError, match="outside the document folder"):
+        get_publisher("website").preview(doc, settings(engine_env))
+    assert not (site / "pages").exists()
+
+
+def test_publish_refuses_a_missing_image(engine_env, site):
+    (engine_env / "docs" / "my-doc").mkdir(parents=True)
+    with pytest.raises(ValueError, match="image build/s003/runs/1/hero.png is not there"):
+        get_publisher("website").publish(Document.parse(IMG_BODY), settings(engine_env))
+    assert not (site / "pages").exists()
+
+
+def test_two_images_with_one_name_both_survive(engine_env, site):
+    _doc_with_image(engine_env)
+    _doc_with_image(engine_env, "build/s004/runs/1/hero.png").joinpath("build/s004/runs/1/hero.png").write_bytes(b"2")
+    body = IMG_BODY + "\n<!-- img:two -->\n![Two](build/s004/runs/1/hero.png)\n"
+    r = get_publisher("website").publish(Document.parse(body), settings(engine_env))
+    assert r.record["images"] == ["site/pages/pictures/hero.png", "site/pages/pictures/2-hero.png"]
+    assert (site / "pages" / "pictures" / "2-hero.png").read_bytes() == b"2"
+    assert "![Two](2-hero.png)" in front_and_body(site / "pages" / "pictures.md")[1]
