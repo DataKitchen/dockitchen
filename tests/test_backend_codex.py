@@ -3,13 +3,14 @@ import json
 import os
 import stat
 import sys
+import time
 
 import pytest
 
 from dockitchen.backends import BackendError, codex_cli, get_backend
 
 SCRIPT = r'''#!{py}
-import json, os, sys
+import json, os, sys, time
 a = sys.argv[1:]
 if a == ["--version"]:
     print("codex-cli 9.9.9"); sys.exit(0)
@@ -18,6 +19,11 @@ open(os.environ["FAKE_CODEX_REC"], "w").write(json.dumps(rec))
 mode = os.environ.get("FAKE_CODEX_MODE", "ok")
 if mode == "fail":
     sys.stderr.write("boom: bad model"); sys.exit(3)
+if mode == "grandchild":
+    import subprocess
+    g = subprocess.Popen(["sleep", "30"])
+    open(os.environ["FAKE_CODEX_PID"], "w").write(str(g.pid))
+    time.sleep(60)
 if mode == "hang":
     import time; time.sleep(60)
 if mode != "nolast":
@@ -92,3 +98,29 @@ def test_check_ok(fake):
 def test_check_skipped_when_absent(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
     assert get_backend("codex-cli").check() == ("skipped", "codex not on PATH")
+
+
+def test_timeout_kills_grandchildren(fake, monkeypatch, tmp_path):
+    pidfile = tmp_path / "gpid"
+    monkeypatch.setenv("FAKE_CODEX_MODE", "grandchild")
+    monkeypatch.setenv("FAKE_CODEX_PID", str(pidfile))
+    monkeypatch.setattr(codex_cli, "TIMEOUT_S", 1)
+    t = time.monotonic()
+    with pytest.raises(BackendError, match="timed out"):
+        get_backend("codex-cli").complete("s", "u", "m")
+    assert time.monotonic() - t < 10
+    pid = int(pidfile.read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("grandchild survived")
+
+
+def test_missing_binary_at_call_time(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(BackendError, match="codex not on PATH; install the Codex CLI"):
+        get_backend("codex-cli").complete("s", "u", "m")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import time
 
 from dockitchen import keys
@@ -10,6 +11,15 @@ from . import BackendError, Completion
 
 MAX_TOKENS = 16000
 NO_PKG = "install dockitchen[litellm]"
+
+
+def _redact(text: str) -> str:
+    """Hide the value of any known key in the environment."""
+    for name in keys.KNOWN:
+        value = os.environ.get(name)
+        if value:
+            text = text.replace(value, "***")
+    return text
 
 
 class LiteLLMBackend:
@@ -37,7 +47,8 @@ class LiteLLMBackend:
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
             text = resp.choices[0].message.content or ""
         except Exception as e:  # litellm raises provider-specific classes
-            raise BackendError(f"{type(e).__name__}: {e}", stderr=str(e)) from e
+            msg = _redact(str(e))
+            raise BackendError(f"{type(e).__name__}: {msg}", stderr=msg) from None
         usage = getattr(resp, "usage", None)
         try:
             cost = litellm.completion_cost(resp)

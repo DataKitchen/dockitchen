@@ -96,3 +96,12 @@ def test_export_known_fills_missing_only(monkeypatch):
     import os
     assert os.environ["OPENAI_API_KEY"] == "keep" and os.environ["GEMINI_API_KEY"] == "g"
     monkeypatch.delenv("GEMINI_API_KEY")
+
+
+def test_error_redacts_known_keys(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-123")
+    _use(monkeypatch, raises=RuntimeError("bad auth sk-secret-123 rejected"))
+    with pytest.raises(BackendError) as e:
+        get_backend("litellm").complete("s", "u", "m")
+    assert "sk-secret-123" not in str(e.value) and "sk-secret-123" not in e.value.stderr
+    assert "***" in str(e.value)
