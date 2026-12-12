@@ -54,10 +54,33 @@ def destinations_root() -> Path:
     return d if d.is_dir() else workspace_dir("destinations")
 
 
+def packaged_schema() -> dict:
+    return json.loads(PACKAGED_SCHEMA.read_text())
+
+
 def schema() -> dict:
-    """The first layer's `templates/schema.json`, else the copy packaged with DocKitchen (`init` writes none)."""
+    """The first layer's `templates/schema.json`, else the copy packaged with DocKitchen (`init` writes none). A
+    workspace schema gets the packaged `$defs` it does not define itself (destinations, image styles, ...), so a stub
+    such as `{"type": "object"}` still checks those."""
     f = find("templates", "schema.json")
-    return json.loads((f if f.is_file() else PACKAGED_SCHEMA).read_text())
+    if not f.is_file():
+        return packaged_schema()
+    data = json.loads(f.read_text())
+    if isinstance(data, dict):
+        own = data.get("$defs") if isinstance(data.get("$defs"), dict) else {}
+        data["$defs"] = {**packaged_schema()["$defs"], **own}
+    return data
+
+
+def schema_part(*keys: str) -> dict:
+    """The sub-schema at `keys` (e.g. "properties", "inputs") of schema(), else of the packaged schema."""
+    for sch in (schema(), packaged_schema()):
+        part = sch
+        for k in keys:
+            part = part.get(k) if isinstance(part, dict) else None
+        if isinstance(part, dict):
+            return part
+    raise KeyError("/".join(keys))
 
 
 # -- a small JSON Schema check (the keywords schema.json uses; no extra dependency on the server) ----------------------

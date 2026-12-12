@@ -55,3 +55,21 @@ def test_plugin_step_and_any_venv_name():
     assert tl.check_schema(ok, step, "step", sch) == []
     assert tl.check_schema({"id": "img", "label": "Images", "action": "python", "run": "plugins/x.py",
                             "venv": "any-name"}, step, "step", sch) == []
+
+
+def test_a_stub_workspace_schema_without_defs_does_not_crash(tmp_workspace):
+    """A `templates/schema.json` of `{"type": "object"}` (no `$defs`, no `properties`): destinations, image styles and
+    a page's template parts are checked with the packaged definitions instead of a KeyError."""
+    from dockitchen.engine import template_cli
+    root = _workspace(tmp_workspace, ACME, {"type": "object"})
+    (root / "destinations").mkdir()
+    (root / "destinations" / "out.yaml").write_text(yaml.safe_dump(
+        {"name": "out", "label": "Out", "runs": "server-queue", "how": "file", "settings": {"path": "out/{slug}.md"}}))
+    (root / "destinations" / "bad.yaml").write_text(yaml.safe_dump({"name": "bad", "label": "Bad"}))
+    assert tl.raw_template("acme")["name"] == "acme"
+    assert tl.load_destination("out")["how"] == "file"
+    with pytest.raises(tl.TemplateError, match="destination bad"):
+        tl.load_destination("bad")
+    assert tl.schema()["$defs"]["destination"] == json.loads(PACKAGED.read_text())["$defs"]["destination"]
+    errs = template_cli._check_record({"action": "save", "parts": {"inputs": "not a list", "required": 5}})
+    assert any(e.startswith("inputs") for e in errs) and any(e.startswith("required") for e in errs)

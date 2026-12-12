@@ -10,14 +10,14 @@ ones (`...` stands for a path or a commit id that differs on your machine). None
 ## A workspace with a template
 
 The example starts in a new workspace with one small template, `howto`, written by hand. Your workspace has its own
-templates (`dockitchen template list`) and its own `templates/schema.json`.
+templates (`dockitchen template list`). A workspace needs no `templates/schema.json`: DocKitchen checks templates with
+the schema in its package.
 
 ```console
 $ dockitchen init posts
 created workspace .../posts
 added workspace 'posts': .../posts
 $ cd posts
-$ printf '{"type": "object"}\n' > templates/schema.json
 $ mkdir templates/howto
 $ printf 'name: howto\nlabel: How-to\nversion: 1\ninputs:\n  - {key: title, label: Title, required: true}\n  - {key: tool, label: Tool}\nbrief: brief.md\n' > templates/howto/template.yaml
 $ printf '# {title}\n\nA how-to for {tool} users.\n' > templates/howto/brief.md

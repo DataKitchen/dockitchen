@@ -516,9 +516,9 @@ def _check_record(rec: dict) -> list[str]:
     if "destinations" in parts and not isinstance(parts["destinations"], list):
         errs.append("destinations must be a list")
     if "inputs" in parts:
-        errs += tl.check_schema(parts["inputs"], tl.schema()["properties"]["inputs"], "inputs")
+        errs += tl.check_schema(parts["inputs"], tl.schema_part("properties", "inputs"), "inputs")
     if "required" in parts:
-        errs += tl.check_schema(parts["required"], tl.schema()["properties"]["shape"]["properties"]["required"],
+        errs += tl.check_schema(parts["required"], tl.schema_part("properties", "shape", "properties", "required"),
                                 "required")
     if rec.get("action") == "save_as":
         name = str(rec.get("name") or "")
