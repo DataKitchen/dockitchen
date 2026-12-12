@@ -46,6 +46,8 @@ def _bad(msg: str):
 
 def _docs() -> list[str]:
     root = docs_root()
+    if not root.is_dir():
+        return []
     return sorted(d.name for d in root.iterdir() if d.is_dir() and d.name not in tl.RESERVED
                   and (d / "recipe" / "seed.md").is_file() and is_doc(d))
 

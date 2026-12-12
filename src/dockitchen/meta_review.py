@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-from dockitchen.backends.claude_cli import ClaudeCLI  # noqa: E402
+from dockitchen.backends import get_backend  # noqa: E402
 from dockitchen.engine import store  # noqa: E402
 from dockitchen.engine.config import doc_paths  # noqa: E402
 from dockitchen.engine.content import find  # noqa: E402
@@ -97,7 +97,7 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     meta = doc_dir / "meta"
     meta.mkdir(exist_ok=True)
     (meta / f"{step}.prompt.md").write_text(f"---\nmodel: {model}\npersona: {s['persona']}\n---\n# System\n\n{system}\n\n# User\n\n{user}")
-    out = (backend or ClaudeCLI()).complete(system, user, model)
+    out = (backend or get_backend()).complete(system, user, model)
     (meta / f"{step}.md").write_text(out.text.strip() + "\n")
     m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", out.text, re.S)
     picks = parse_picks(m.group(1) if m else "")

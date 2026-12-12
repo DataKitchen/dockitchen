@@ -34,6 +34,12 @@ def _docs() -> Path:
     return workspace_settings().docs
 
 
+def _doc_dirs() -> list[Path]:
+    """The document folders; a workspace with no docs folder yet has none."""
+    docs = _docs()
+    return [p for p in docs.iterdir() if p.is_dir()] if docs.is_dir() else []
+
+
 def _state() -> Path:
     return workspace_settings().state       # flow_canvases.json, library.json
 
@@ -401,7 +407,7 @@ def stale() -> bool:
     if not data_f.exists():
         return True
     listed = {r["doc"] for r in _read_json(data_f, {}).get("docs", [])}
-    present = {d.name for d in _docs().iterdir() if d.is_dir() and d.name not in SKIP and (d / "recipe" / "seed.md").exists()}
+    present = {d.name for d in _doc_dirs() if d.is_dir() and d.name not in SKIP and (d / "recipe" / "seed.md").exists()}
     if listed != present:
         return True
     built = data_f.stat().st_mtime
@@ -417,7 +423,8 @@ def stale() -> bool:
         snap = _docs() / name / "recipe" / "template" / "source.yaml"
         if snap.exists() and snap.stat().st_mtime > built:
             return True
-    return (_state() / "flow_canvases.json").stat().st_mtime > built
+    canvases_f = _state() / "flow_canvases.json"
+    return canvases_f.exists() and canvases_f.stat().st_mtime > built      # none yet: nothing to be newer
 
 
 def _template_of(doc: str):
@@ -427,10 +434,11 @@ def _template_of(doc: str):
 
 
 def build():
-    canvases = json.loads((_state() / "flow_canvases.json").read_text())
+    canvases_f = _state() / "flow_canvases.json"
+    canvases = json.loads(canvases_f.read_text()) if canvases_f.is_file() else {}     # a fresh clone has none yet
     before = {r["doc"]: r.get("canvas") for r in _read_json(_out() / "data.json", {}).get("docs", [])}
     rows = []
-    for d in sorted(p for p in _docs().iterdir() if p.is_dir() and p.name not in SKIP):
+    for d in sorted(p for p in _doc_dirs() if p.name not in SKIP):
         seed_p = d / "recipe" / "seed.md"
         if not seed_p.exists():
             continue
@@ -456,7 +464,7 @@ def build():
             **versions_of(d),
         })
     rows.sort(key=lambda r: r["updated"], reverse=True)
-    _out().mkdir(exist_ok=True)
+    _out().mkdir(parents=True, exist_ok=True)
     present = {r["doc"] for r in rows}
     for doc, canvas in before.items():      # a document folder removed by hand still counts as deleted
         if doc not in present and doc not in {r.get("doc") for r in _read_json(_deleted(), [])}:

@@ -1097,7 +1097,7 @@ def cmd_delete(args) -> int:
         raise BadInput(f"{args.doc} has been published to a website ({', '.join(web)}); delete it only on purpose, "
                        f"from chat or git, with --published (a Library delete request never may)")
     canvases_f = workspace_settings().state / "flow_canvases.json"
-    canvases = json.loads(canvases_f.read_text())
+    canvases = json.loads(canvases_f.read_text()) if canvases_f.is_file() else {}
     canvas = canvases.get(args.doc)
     if not args.yes:
         print(f"would delete {p.root} (whole folder, every step and build)")
