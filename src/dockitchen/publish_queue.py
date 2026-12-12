@@ -293,7 +293,7 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     env = request_env(req)
     add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
                          cwd=_root(), capture_output=True, text=True, env=env)
-    step = re.search(rf"/({STEP_RE})-publish", add.stdout or "")       # sNNN or s<stamp>-<user> (engine/ids.py)
+    step = re.search(rf"[/\\]({STEP_RE})-publish", add.stdout or "")   # sNNN or s<stamp>-<user> (engine/ids.py)
     if add.returncode != 0 or not step:
         err = (add.stderr or add.stdout).strip()[-400:]
         out = {**result, "status": "failed", "error": "could not add the publish step: " + err}

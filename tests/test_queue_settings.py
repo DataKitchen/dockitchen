@@ -62,3 +62,24 @@ def test_allowed_request_keys_pass(two, monkeypatch):  # noqa: F811
     r = pq.resolve(D, "blog", allowed)
     assert {k: r["settings"][k] for k in allowed} == allowed and r["settings"]["url"] == "http://127.0.0.1:9/x"
     assert yaml.safe_load(pq.request(D, "blog", allowed).read_text())["settings"] == json.loads(json.dumps(allowed))
+
+
+def test_queue_finds_the_new_step_in_a_windows_path(two, monkeypatch):  # noqa: F811
+    """On Windows `add` prints its new step file with backslashes; the queue still finds the step id in it."""
+    import subprocess
+    monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
+    monkeypatch.setattr(pq, "resolve", lambda *a, **k: {"publisher": "fake-publisher", "settings": {}})
+    req = doc_paths(D).root / "publish_requests" / "20261212-120000-blog.yaml"
+    req.parent.mkdir()
+    req.write_text(yaml.safe_dump({"doc": D, "target": "blog", "settings": {}, "status": "pending"}))
+    published = []
+
+    def fake_run(argv, **kw):
+        cmd = argv[3:]
+        if cmd[0] == "add":
+            return subprocess.CompletedProcess(argv, 0, f"added C:\\ws\\docs\\{D}\\steps\\s009-publish.md\n", "")
+        published.append(cmd[2])
+        return subprocess.CompletedProcess(argv, 0, "published\npath: x.md\n", "")
+    monkeypatch.setattr(pq.subprocess, "run", fake_run)
+    res = pq.process_one(req)
+    assert res["status"] == "done" and res["step"] == "s009" and published == ["s009"], res
