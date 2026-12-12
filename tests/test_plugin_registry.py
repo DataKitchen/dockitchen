@@ -146,3 +146,56 @@ def test_manifest_schema_rejects_missing_api_version(tmp_workspace):
     assert templates_lib.check_schema({"kind": "step"}, sch, "manifest") == ["manifest: missing api_version"]
     assert templates_lib.check_schema({"api_version": 1, "kind": "step"}, sch, "manifest") == []
     json.loads((registry.SCHEMAS / "findings.schema.json").read_text())
+
+
+def test_refused_loser_does_not_block_winner(tmp_workspace, monkeypatch, capsys):
+    root = tmp_workspace(plugins={"shout": "plugin.yaml"})
+    _manifest(root / "plugin.yaml")
+    _entry_points(monkeypatch, _EP(_module("step", "shout", api_version=7)))
+    workspace._load.cache_clear()
+    assert registry.find("step", "shout").source.startswith("workspace:")
+    assert [(e.name, e.kind) for e in registry.refused()] == [("shout", "step")]
+    assert cli.main(["plugins"]) == 0
+    out = capsys.readouterr().out
+    assert "refused:" in out and "step shout entry-point:acme-plugins" in out and "7" in out
+    assert cli.main(["plugins", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["refused"][0]["source"] == "entry-point:acme-plugins"
+
+
+def test_refused_only_candidate_raises_naming_reason(tmp_workspace):
+    root = tmp_workspace(plugins={"shout": "plugin.yaml"})
+    (root / "plugin.yaml").write_text(yaml.safe_dump({"kind": "step"}))
+    workspace._load.cache_clear()
+    with pytest.raises(PluginError) as e:
+        registry.find("step", "shout")
+    assert "api_version" in str(e.value) and "plugin.yaml" in str(e.value)
+
+
+def test_entry_point_load_raising_is_isolated(monkeypatch):
+    class Boom(_EP):
+        def load(self):
+            raise ImportError("no module named nope")
+    registry.register_bundled("step", "shout", {"from": "bundled"})
+    _entry_points(monkeypatch, Boom(None, name="shout"), _EP(_module("step", "other")))
+    assert registry.find("step", "shout").source == "bundled"
+    assert registry.find("step", "other").source.startswith("entry-point:")
+    assert any("nope" in e.reason for e in registry.refused())
+    registry._bundled.clear()
+    with pytest.raises(PluginError, match="nope"):
+        registry.find("step", "shout")
+
+
+def test_entry_point_missing_kind_attribute_refused(monkeypatch):
+    mod = types.SimpleNamespace(KIND="step", NAME="shout", API_VERSION=1)      # no STEP
+    _entry_points(monkeypatch, _EP(mod))
+    with pytest.raises(PluginError, match="STEP"):
+        registry.find("step", "shout")
+    assert registry.all_plugins() == []
+
+
+def test_refusal_of_other_kind_does_not_block(monkeypatch):
+    registry.register_bundled("backend", "shout", object())
+    _entry_points(monkeypatch, _EP(_module("step", "shout", api_version=7)))
+    assert registry.find("backend", "shout").source == "bundled"
+    with pytest.raises(PluginError, match="7"):
+        registry.find("step", "shout")

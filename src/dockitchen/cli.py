@@ -202,7 +202,8 @@ def _plugins(argv: list[str]) -> int:
         row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version}  # noqa: E731
         print(json.dumps({"plugins": [row(p) for p in won],
                           "shadowed": [{**row(w), "shadows": row(l)} for w, l in lost],
-                          "refused": [{"name": e.name, "reason": e.reason} for e in bad]}, indent=2))
+                          "refused": [{"name": e.name, "kind": e.kind, "source": e.source, "reason": e.reason}
+                                  for e in bad]}, indent=2))
         return 0
     for p in won:
         print(f"{p.kind} {p.name} {p.source}")
@@ -213,7 +214,7 @@ def _plugins(argv: list[str]) -> int:
     if bad:
         print("refused:")
         for e in bad:
-            print(f"  {e.name}: {e.reason}")
+            print(f"  {e.kind or '?'} {e.name} {e.source or '?'}: {e.reason}")
     return 0
 
 

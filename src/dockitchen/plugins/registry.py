@@ -28,8 +28,9 @@ _RANK = {"workspace": 0, "pack": 1, "entry-point": 2, "bundled": 3}      # lower
 
 
 class PluginError(Exception):
-    def __init__(self, name: str, reason: str):
+    def __init__(self, name: str, reason: str, kind: str | None = None, source: str | None = None):
         self.name, self.reason = name, reason
+        self.kind, self.source = kind, source           # set for a refused candidate when known; None: unknown
         super().__init__(f"plugin {name!r}: {reason}")
 
 
@@ -81,15 +82,23 @@ def _entry_points() -> tuple[list[Plugin], list[PluginError]]:
             kind = getattr(mod, "KIND", None)
             if kind not in KINDS:
                 raise PluginError(name, f"KIND must be one of {', '.join(KINDS)}, got {kind!r}")
-            _check_version(name, getattr(mod, "API_VERSION", None))
-            if not hasattr(mod, _ATTR[kind]):
-                raise PluginError(name, f"a {kind} plugin must expose {_ATTR[kind]}")
             dist = getattr(getattr(ep, "dist", None), "name", None) or "unknown"
+            src = f"entry-point:{dist}"
+            try:
+                _check_version(name, getattr(mod, "API_VERSION", None))
+                if not hasattr(mod, _ATTR[kind]):
+                    raise PluginError(name, f"a {kind} plugin must expose {_ATTR[kind]}")
+            except PluginError as e:
+                e.kind, e.source = kind, src
+                raise
             found.append(Plugin(name, kind, API_VERSION, f"entry-point:{dist}", getattr(mod, _ATTR[kind])))
         except PluginError as e:
+            e.source = e.source or f"entry-point:{getattr(getattr(ep, 'dist', None), 'name', None) or 'unknown'}"
             bad.append(e)
         except Exception as e:      # a broken plugin must not take the others down
-            bad.append(PluginError(name, f"cannot load entry point: {type(e).__name__}: {e}"))
+            dist = getattr(getattr(ep, "dist", None), "name", None) or "unknown"
+            bad.append(PluginError(name, f"cannot load entry point: {type(e).__name__}: {e}",
+                                   source=f"entry-point:{dist}"))
     _entry = (found, bad)
     return _entry
 
@@ -103,13 +112,18 @@ def _load_manifest(name: str, path: Path, source: str) -> Plugin:
     try:
         data = yaml.safe_load(path.read_text())
     except (OSError, yaml.YAMLError) as e:
-        raise PluginError(name, f"{path}: {e}") from None
+        raise PluginError(name, f"{path}: {e}", source=f"{source}:{path}") from None
     if not isinstance(data, dict):
-        raise PluginError(name, f"{path}: the manifest must be a mapping")
+        raise PluginError(name, f"{path}: the manifest must be a mapping", source=f"{source}:{path}")
+    kind = data.get("kind") if data.get("kind") in KINDS else None
     errs = check_schema(data, _manifest_schema(), "manifest")
     if errs:
-        raise PluginError(name, f"{path}: " + "; ".join(errs))
-    _check_version(name, data["api_version"])
+        raise PluginError(name, f"{path}: " + "; ".join(errs), kind, f"{source}:{path}")
+    try:
+        _check_version(name, data["api_version"])
+    except PluginError as e:
+        e.kind, e.source = kind, f"{source}:{path}"
+        raise
     return Plugin(name, data["kind"], API_VERSION, f"{source}:{path}", {**data, "_path": str(path)})
 
 
@@ -149,15 +163,18 @@ def _groups() -> dict[tuple[str, str], list[Plugin]]:
 
 
 def find(kind: str, name: str) -> Plugin:
-    """The winning plugin of this kind and name. Raises PluginError: a refused plugin (bad manifest, wrong
-    api_version) named `name`, or an unknown name (the message lists the known ones)."""
+    """The winning plugin of this kind and name. A refused candidate (bad manifest, wrong api_version, broken import)
+    never blocks a valid one: PluginError is raised only when no valid candidate of this kind wins, and then names the
+    refused ones (a refused candidate whose kind is unknown counts for every kind), or lists the known names."""
     plugins, bad = _candidates()
-    mine = [p for p in plugins if (p.kind, p.name) == (kind, name)]
-    for e in bad:
-        if e.name == name:
-            raise e
+    for p in plugins:
+        if (p.kind, p.name) == (kind, name):
+            return p
+    mine = [e for e in bad if e.name == name and e.kind in (kind, None)]
     if mine:
-        return mine[0]
+        if len(mine) == 1:
+            raise mine[0]
+        raise PluginError(name, "; ".join(f"{e.source or 'unknown source'}: {e.reason}" for e in mine))
     known = sorted({p.name for p in plugins if p.kind == kind})
     raise PluginError(name, f"no {kind} plugin of that name; known: {', '.join(known) or 'none'}")
 
