@@ -231,3 +231,11 @@ def test_settings_is_frozen(tmp_path):
     assert isinstance(s, Settings)
     with pytest.raises(Exception):
         s.docs = tmp_path
+
+
+def test_a_windows_path_is_a_path_not_a_name(monkeypatch):
+    """On Windows `C:\\docs\\ws` (no `/`) is a folder, so a wrong one says which file is missing."""
+    from dockitchen import portable, workspace
+    monkeypatch.setattr(portable, "WINDOWS", True)
+    with pytest.raises(WorkspaceError, match=r"has no dockitchen\.workspace\.yaml"):
+        workspace.resolve("C:\\nowhere\\ws")

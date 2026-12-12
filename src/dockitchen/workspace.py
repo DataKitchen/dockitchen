@@ -51,6 +51,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dockitchen import portable
+
 if TYPE_CHECKING:
     from dockitchen.orgpack import OrgSpec
 
@@ -63,9 +65,11 @@ class WorkspaceError(Exception):
 
 
 def resolve(value: str, source: str = "") -> Path:
-    """The workspace folder a `--workspace` / $DOCKITCHEN_WORKSPACE value names. A value with `/` or `~`, or a folder
-    here that holds the workspace file, is a path; anything else is a name in the user's config."""
-    if "/" in value or "~" in value or (Path(value) / FILE).is_file():
+    """The workspace folder a `--workspace` / $DOCKITCHEN_WORKSPACE value names. A value with `/` or `~` (on Windows
+    also `\\` or a drive `:`), or a folder here that holds the workspace file, is a path; anything else is a name in the
+    user's config."""
+    seps = "/~\\:" if portable.WINDOWS else "/~"
+    if any(c in value for c in seps) or (Path(value) / FILE).is_file():
         root = Path(value).expanduser()
         if not (root / FILE).is_file():
             raise WorkspaceError(f"{source}{value} has no {FILE}")
