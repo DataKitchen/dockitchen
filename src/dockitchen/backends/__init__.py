@@ -65,6 +65,18 @@ class Backend(Protocol):
                  read_dirs: list[str] | None = None) -> Completion: ...
 
 
+CONTRACT_ENV = "DOCKITCHEN_CONTRACT"
+
+
+def contract_completion(model: str) -> Completion | None:
+    """A canned Completion when $DOCKITCHEN_CONTRACT is 1, else None. The bundled backends call this first in
+    `complete()`, so the plugin contract checks (dockitchen.testing.contract) never reach a network or a CLI."""
+    if os.environ.get(CONTRACT_ENV) != "1":
+        return None
+    return Completion(text="contract check", model=model, input_tokens=0, output_tokens=0, duration_s=0,
+                      command=["contract"])
+
+
 def parse_model(s: str) -> tuple[str | None, str]:
     """("anthropic", "claude-sonnet-5-5") for "anthropic:claude-sonnet-5-5"; (None, s) for a bare id. Only a lowercase
     name with no dots counts as a provider, so an id carrying its own colon (`vendor.model-v1:0`) stays bare."""
@@ -198,6 +210,8 @@ def _claude_cli():
 def _fake():
     from .fake import FakeBackend
     path = os.environ.get("WRITER_FAKE_RESPONSES")
+    if not path and os.environ.get(CONTRACT_ENV) == "1":
+        return FakeBackend(lambda system, user, model: "contract check")
     if not path:
         raise ValueError("fake backend needs WRITER_FAKE_RESPONSES (a JSON list file)")
     with open(path, encoding="utf-8") as f:

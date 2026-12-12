@@ -9,7 +9,7 @@ from pathlib import Path
 
 from dockitchen import keys
 
-from . import BackendError, Completion, prices
+from . import BackendError, Completion, contract_completion, prices
 
 MAX_TOKENS = 64000
 BETAS = ["server-side-fallback-2026-07-01"]
@@ -48,6 +48,9 @@ class AnthropicBackend:
 
     def complete(self, system: str, user: str, model: str,
                  read_dirs: list[str] | None = None) -> Completion:
+        canned = contract_completion(model)
+        if canned is not None:
+            return canned
         try:
             import anthropic
         except ImportError:

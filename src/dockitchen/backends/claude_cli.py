@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import BackendError, Completion
+from . import BackendError, Completion, contract_completion
 
 TIMEOUT_S = 600
 SETTING_SOURCES = ""
@@ -37,6 +37,9 @@ class ClaudeCLI:
 
     def complete(self, system: str, user: str, model: str,
                  read_dirs: list[str] | None = None) -> Completion:
+        canned = contract_completion(model)
+        if canned is not None:
+            return canned
         # No tools by default. A design review gets Read only, scoped to the image
         # folders it was handed, so it can look at the pictures and nothing else.
         tools = ["--tools", "Read", "--allowedTools", "Read"] if read_dirs else ["--tools", ""]

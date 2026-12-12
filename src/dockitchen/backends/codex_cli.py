@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import BackendError, Completion
+from . import BackendError, Completion, contract_completion
 
 TIMEOUT_S = 600
 
@@ -30,6 +30,9 @@ class CodexCLI:
 
     def complete(self, system: str, user: str, model: str,
                  read_dirs: list[str] | None = None) -> Completion:
+        canned = contract_completion(model)
+        if canned is not None:
+            return canned
         if read_dirs:
             raise BackendError("codex-cli backend can't read files; use claude-cli or anthropic "
                                "for reviewers that see images")

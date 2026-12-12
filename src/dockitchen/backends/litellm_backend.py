@@ -7,7 +7,7 @@ import time
 
 from dockitchen import keys
 
-from . import BackendError, Completion
+from . import BackendError, Completion, contract_completion
 
 MAX_TOKENS = 16000
 NO_PKG = "install dockitchen[litellm]"
@@ -32,6 +32,9 @@ class LiteLLMBackend:
 
     def complete(self, system: str, user: str, model: str,
                  read_dirs: list[str] | None = None) -> Completion:
+        canned = contract_completion(model)
+        if canned is not None:
+            return canned
         if read_dirs:
             raise BackendError("litellm backend can't read files; use claude-cli or anthropic "
                                "for reviewers that see images")

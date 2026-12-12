@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import BackendError, Completion
+from . import BackendError, Completion, contract_completion
 
 
 class FakeBackend:
@@ -16,6 +16,9 @@ class FakeBackend:
         return "ok", "test backend"
 
     def complete(self, system: str, user: str, model: str, read_dirs=None) -> Completion:
+        canned = contract_completion(model)
+        if canned is not None:
+            return canned
         self.calls.append((system, user, model))
         if callable(self._responses):
             text = self._responses(system, user, model)

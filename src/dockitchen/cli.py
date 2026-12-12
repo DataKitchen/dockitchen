@@ -43,6 +43,7 @@ def _parser() -> argparse.ArgumentParser:
     for name, (_, help) in {**FORWARDING, **SETUP}.items():
         sub.add_parser(name, help=help)
     sub.add_parser("plugins", help="list the backend, step and destination plugins and where each came from ([--json])")
+    sub.add_parser("plugin", help="check a plugin against its contract: check <name> [--kind backend|step|destination]")
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
     sub.add_parser("hook", help="run a Claude Code hook: " + ", ".join(HOOKS) + " (exits 0; silent without a usable workspace)")
     return ap
@@ -219,6 +220,24 @@ def _plugins(argv: list[str]) -> int:
     return 0
 
 
+def _plugin(argv: list[str]) -> int:
+    """`dockitchen plugin check <name> [--kind K]`: run the contract checks; exit 1 and print each problem."""
+    from dockitchen.plugins import registry
+    from dockitchen.testing import contract
+    ap = argparse.ArgumentParser(prog="dockitchen plugin", description="Plugin tools.")
+    sp = ap.add_subparsers(dest="action", required=True)
+    c = sp.add_parser("check", help="check a plugin against its contract (no model or network call)")
+    c.add_argument("name")
+    c.add_argument("--kind", choices=registry.KINDS, help="only this kind (default: every kind that has the name)")
+    args = ap.parse_args(argv)
+    problems = contract.check(args.name, args.kind)
+    for p in problems:
+        print(p)
+    if not problems:
+        print(f"plugin {args.name}: ok")
+    return 1 if problems else 0
+
+
 def _main(argv: list[str] | None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     _check_requires(argv)
@@ -227,6 +246,8 @@ def _main(argv: list[str] | None) -> int:
         return workspace.main(argv[1:])
     if argv and argv[0] == "plugins":
         return _plugins(argv[1:])
+    if argv and argv[0] == "plugin":
+        return _plugin(argv[1:])
     if argv and argv[0] in SETUP:
         from dockitchen import setup_cli
         return getattr(setup_cli, SETUP[argv[0]][0])(argv[1:]) or 0
