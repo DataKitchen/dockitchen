@@ -413,7 +413,9 @@ failed (a failed pull publishes nothing; after a failed push the commits are loc
 
 The push sends the whole branch: it pushes `HEAD` to the upstream, so commits that were already on the branch and not
 yet pushed go out together with the publish commits (for example, the ones a push that was rejected earlier left behind).
-A branch that has diverged from the upstream stops at the pull, before anything is published. The retry uses
+A branch that has diverged from the upstream stops at the pull, before anything is published. A checkout with no
+upstream (a detached `HEAD`, a branch that tracks nothing) stops with exit 2 before anything is published when requests
+are pending, unless `--no-push` is given: the commits could not be pushed, and the next run would publish them again. The retry uses
 `git pull --rebase --autostash`, so unrelated changes in the tree do not block it, and is refused when the incoming
 commits touch a file with uncommitted changes. The `--json` `commit` is the sha that was pushed, after a rebase too.
 A request the queue refuses (a setting it does not allow, an unknown target) is committed as `failed` and does not stop the

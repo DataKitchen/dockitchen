@@ -130,7 +130,8 @@ $ dockitchen publish --pending --no-push
 ```
 
 The last command finds nothing to do and prints nothing. `--no-push` keeps the commit local and `--no-pull` skips the
-pull; a workspace with no upstream does neither. The exit code is 0 when every request was published or none was
+pull. A checkout with no upstream (a detached `HEAD`, a branch that tracks nothing) stops with exit 2 before anything
+is published, unless you pass `--no-push`. The exit code is 0 when every request was published or none was
 waiting, 1 when a request failed (the others still run, and the failed one is committed as `failed`, so a daily job
 does not fail forever on it), and 2 when the pull, a commit or the push failed.
 

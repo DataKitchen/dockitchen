@@ -418,3 +418,23 @@ def test_autostash_conflict_is_reported_not_pushed(repo, capsys, monkeypatch):
     assert "notes.txt" in err and "stash entry" in err and "Nothing was pushed" in err
     assert git(repo.origin, "log", "-1", "--format=%s").strip() == "theirs"
     assert "autostash" in git(repo.top, "stash", "list")
+
+
+@pytest.mark.parametrize("how", ["detached", "untracked"])
+def test_pending_without_an_upstream_refuses_before_publishing(repo, capsys, how):
+    """A detached checkout (an Action on a tag or sha) or a branch with no upstream could not push the publish
+    commits: refuse with exit 2 before anything is published, so nothing goes out twice."""
+    if how == "detached":
+        git(repo.top, "checkout", "-q", "--detach")
+    else:
+        git(repo.top, "checkout", "-q", "-b", "local-only")
+    head = git(repo.top, "rev-parse", "HEAD")
+    code, out, err = cli(capsys, "publish", "--pending")
+    assert code == 2, out + err
+    assert "no upstream" in err and "--no-push" in err and len(err.strip().splitlines()) == 1
+    assert status(repo.req) == "pending"
+    assert not (repo.root / "out").exists()
+    assert git(repo.top, "rev-parse", "HEAD") == head
+    code, out, err = cli(capsys, "publish", "--pending", "--no-push")
+    assert code == 0, out + err
+    assert status(repo.req) == "done"

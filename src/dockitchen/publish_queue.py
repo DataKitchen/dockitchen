@@ -403,7 +403,8 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
     one push (one `pull --rebase` and retry when rejected; never `--force`). Each result is process_one's, plus
     `commit` (the sha) when one was made. A dry run lists what it would publish and touches neither files nor git.
     gitsync.SyncError when the pull, a commit or the push fails; its `results` holds what was done before it (after
-    a failed pull: nothing was published)."""
+    a failed pull: nothing was published). With `push` and requests pending, a checkout with no upstream is refused
+    before anything is published."""
     from dockitchen import gitsync
     top = None
     if not dry_run:
@@ -411,6 +412,10 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
         if top is None:
             raise gitsync.SyncError(f"{docs_root()} is not in a git repo; publish --pending commits each request "
                                     f"(publish-queue process publishes without git)")
+        if push and pending() and gitsync._upstream(top) is None:
+            raise gitsync.SyncError("the checkout has no upstream branch (a detached HEAD or a branch that tracks "
+                                    "nothing), so the publish commits could not be pushed and nothing was published; "
+                                    "check out a branch that tracks origin, or pass --no-push")
         if pull:
             gitsync.pull_ff(top)
     results: list[dict] = []
