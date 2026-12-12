@@ -217,6 +217,42 @@ def test_command_runs_without_a_shell(drafted, tmp_path):
     assert not marker.exists()
 
 
+def _alive(pid: int) -> bool:
+    import os
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_command_timeout_kills_the_whole_process_group(engine_env, tmp_path, monkeypatch):
+    """T8-1: on a timeout the program and every child it started are killed, so a publish script's `git push` cannot
+    finish after DocKitchen reported the failure."""
+    import time
+    from dockitchen.engine.document import Document
+    from dockitchen.publishers import command
+    monkeypatch.setattr(command, "TIMEOUT", 2)
+    pidfile = tmp_path / "child.pid"
+    script = tmp_path / "spawn.py"
+    script.write_text("import subprocess, sys, time\n"
+                      "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+                      " stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                      f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+                      "time.sleep(60)\n")
+    start = time.monotonic()
+    with pytest.raises(ValueError, match="did not finish in 2 s"):
+        get_publisher("command").publish(Document.parse("# T\n\nText.\n"),
+                                         {"argv": [sys.executable, str(script)]})
+    assert time.monotonic() - start < 20
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not _alive(pid)
+
+
 # -- webhook --------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
