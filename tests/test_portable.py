@@ -156,3 +156,30 @@ def test_windows_file_lock_polls_until_it_gets_the_lock(monkeypatch, tmp_path):
         assert calls == [2, 2, 2]
     assert calls == [2, 2, 2, 0]
     assert 1 not in calls                       # never the 10-second LK_LOCK
+
+
+_ORPHAN = textwrap.dedent("""
+    import subprocess, sys
+    g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(g.pid, flush=True)
+""")
+
+
+def test_kill_group_kills_children_after_the_program_exited():
+    """A step that exits after starting a child: kill_group still stops the child (POSIX: the group outlives its
+    leader; Windows: the job object holds the child)."""
+    from fakecli import alive, kill
+    proc = portable.popen_group([sys.executable, "-c", _ORPHAN], stdout=subprocess.PIPE, text=True)
+    child = int(proc.stdout.readline())
+    try:
+        proc.wait(timeout=10)
+        assert alive(child)
+        portable.kill_group(proc)
+        deadline = time.monotonic() + 5
+        while alive(child) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not alive(child)
+    finally:
+        kill(child)
+        proc.stdout.close()

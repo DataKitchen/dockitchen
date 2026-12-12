@@ -24,16 +24,53 @@ def popen_group(argv: list[str], **kw) -> subprocess.Popen:
     """`subprocess.Popen` with the program in its own process group (POSIX: its own session), so `kill_group` can stop
     it and everything it started."""
     argv = [exe(argv[0]), *argv[1:]]
-    if WINDOWS:
-        kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        kw["start_new_session"] = True
-    return subprocess.Popen(argv, **kw)
+    if not WINDOWS:
+        return subprocess.Popen(argv, start_new_session=True, **kw)
+    kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP
+    proc = subprocess.Popen(argv, **kw)
+    proc._dockitchen_job = _job_for(proc)     # holds every child, also after the program itself has exited
+    return proc
+
+
+def _kernel32():
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return k32
+
+
+def _job_for(proc: subprocess.Popen):
+    """A Windows job object holding `proc` (its children join it), or None when the OS refuses one."""
+    try:
+        k32 = _kernel32()
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        if not k32.AssignProcessToJobObject(job, int(proc._handle)):
+            k32.CloseHandle(job)
+            return None
+        return job
+    except Exception:
+        return None
 
 
 def kill_group(proc: subprocess.Popen) -> None:
-    """Kill the program and every child it started (also after the program itself has exited, where the OS allows).
-    Never raises."""
+    """Kill the program and every child it started, also after the program itself has exited (POSIX: its process
+    group; Windows: the job object `popen_group` put it in, then `taskkill /T`). Never raises."""
+    job = getattr(proc, "_dockitchen_job", None)
+    if job:
+        try:
+            k32 = _kernel32()
+            k32.TerminateJobObject(job, 1)
+            k32.CloseHandle(job)
+        except Exception:
+            pass
+        proc._dockitchen_job = None
     try:
         if WINDOWS:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
