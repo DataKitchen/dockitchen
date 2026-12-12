@@ -168,7 +168,10 @@ jobs:
 The workflow's own `GITHUB_TOKEN` is enough to push; give the job `contents: write`. A destination that needs a key
 (a `webhook` destination's `secret`, say) reads it from an environment variable of the name the destination file
 gives: pass each one from a repository secret, as `WEBHOOK_SECRET` above. The job summary holds a table with each
-request's document, target, status and path.
+request's file (relative to the workspace), document, target, status and path. The `schedule` trigger runs on the
+default branch only, and a publish commit pushed with `GITHUB_TOKEN` starts no other workflow (your pages or ci
+workflow): push with a personal access token or a GitHub App token if it should. The checkout must be on a branch that
+tracks origin; a detached checkout stops with exit 2 before anything is published.
 
 ## Regenerate documents when their files change
 
@@ -214,14 +217,21 @@ jobs:
   command, installed by the step before the action, reads `ANTHROPIC_API_KEY`. `dockitchen connect model` lists the
   backends and what each one needs.
 - The action takes the push event's earlier commit as `--since`, falls back to `HEAD~1` for a first push, and stops
-  with a message when the commit is not in the checkout (a shallow clone).
+  with a message when the commit is not in the checkout (a shallow clone, or a force-push that replaced it).
+- `ci` mode runs on `push`, `schedule` and `workflow_dispatch` only. On any other event, `pull_request` included, it
+  stops with exit 2: a pull request's checkout is its merge commit, and a ci pull request cut from it would carry the
+  first pull request's unreviewed changes.
+- A `schedule` trigger runs on the default branch only.
+- Commits pushed and pull requests opened with `GITHUB_TOKEN` start no other workflow: the ci pull request gets no
+  `test` check, and a publish commit does not start your pages or ci workflow. Use a personal access token or a
+  GitHub App token for the push if you need them to.
 - The pull request opens from a branch `dockitchen-ci/<date>-<time>`. `ci` never pushes the branch you ran it on. For
   `GITHUB_TOKEN` to open a pull request, turn on "Allow GitHub Actions to create and approve pull requests" in the
   repository's Actions settings.
 - `ci` refuses a working tree with uncommitted or untracked files and returns to the branch it started on on every
   exit, so keep the `.dockitchen-action/` line in `.gitignore`. When the push fails, the regenerated commits stay on
   the local `dockitchen-ci/...` branch, and `ci` prints its name.
-- On a `pull_request` event the checkout is detached; the action adds `--base <the pull request's base>` so `ci`
-  knows where the pull request goes. Outside the action, give `--base` yourself on a detached `HEAD`.
+- On a detached `HEAD` (a `workflow_dispatch` on a tag or sha), give `--base` in `args`, the branch the pull request
+  goes to.
 
 Keep the model key out of every workflow that does not need it, and set it as a repository secret, never in the file.

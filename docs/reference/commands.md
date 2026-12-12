@@ -359,10 +359,12 @@ repository's `action.yml`) runs. It sets the commit identity of the repo from `D
 
 - `test`: `dockitchen test --all --report $GITHUB_STEP_SUMMARY` and your `args`.
 - `publish`: `dockitchen publish --pending --json` and your `args`. It prints one line per request and writes a table
-  (`document`, `target`, `status`, `step`, `path`, `error`) to the job summary.
-- `ci`: `dockitchen ci --since <the push's earlier commit, else HEAD~1> --yes --pr` and your `args`. On a detached `HEAD` with
-  `$GITHUB_BASE_REF` set and no `--base`, it adds `--base $GITHUB_BASE_REF`. A `--since` commit that the checkout lacks
-  stops it with `check out with fetch-depth: 0` (exit 2). `$DOCKITCHEN_CI_BACKEND` sets `WRITER_BACKEND` for the run.
+  (`file`, relative to the workspace, `document`, `target`, `status`, `step`, `path`, `error`) to the job summary.
+- `ci`: `dockitchen ci --since <the push's earlier commit, else HEAD~1> --yes --pr` and your `args`. It runs only on
+  a `push`, `schedule` or `workflow_dispatch` event (or with no `$GITHUB_EVENT_NAME`, a local run); any other event,
+  `pull_request` included, exits 2. A push's earlier commit that the checkout lacks stops it with `the push's previous
+  commit is not in this checkout (force-push or shallow clone)` (exit 2); a missing `HEAD~1` says `check out with
+  fetch-depth: 0`. `$DOCKITCHEN_CI_BACKEND` sets `WRITER_BACKEND` for the run.
 
 The exit code is the command's; an unknown mode exits 2. Model keys and `GITHUB_TOKEN` reach the commands only through
 the environment, and nothing prints an environment value.

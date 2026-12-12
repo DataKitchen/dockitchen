@@ -15,6 +15,7 @@ import sys
 from collections.abc import Mapping, Sequence
 
 MODES = ("test", "publish", "ci")
+CI_EVENTS = ("push", "schedule", "workflow_dispatch")      # ci on a pull_request would branch from its merge commit
 ZERO_SHA = "0" * 40
 COLUMNS = ("file", "doc", "target", "status", "step", "path", "error")
 
@@ -27,7 +28,7 @@ def _set_git_identity(env: Mapping[str, str]) -> None:
 
 
 def _before(env: Mapping[str, str]) -> str:
-    """The push event's `before` sha when it is a real commit, else HEAD~1 (a pull request, a first push, no event)."""
+    """The push event's `before` sha when it is a real commit, else HEAD~1 (a first push, a schedule, no event)."""
     try:
         with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
             before = json.load(f).get("before")
@@ -45,10 +46,6 @@ def _has_commit(ref: str) -> bool:
     return p.returncode == 0 or subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True).returncode != 0
 
 
-def _detached() -> bool:
-    return subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], capture_output=True).returncode != 0
-
-
 def _summary(env: Mapping[str, str], text: str) -> None:
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
@@ -64,6 +61,18 @@ def _table(results: list[dict]) -> str:
     rows = ["| " + " | ".join(head) + " |", "|" + " --- |" * len(head)]
     rows += ["| " + " | ".join(_cell(r.get(c)) for c in COLUMNS) + " |" for r in results]
     return "### DocKitchen publish\n\n" + "\n".join(rows) + "\n"
+
+
+def _ws_relative(path) -> str:
+    """A request file as a path relative to the workspace root (POSIX), or as given when it is not inside it."""
+    from pathlib import Path
+    if not path:
+        return path
+    try:
+        from dockitchen import workspace
+        return Path(path).resolve().relative_to(Path(workspace.settings().root).resolve()).as_posix()
+    except Exception:  # noqa: BLE001 - no workspace, or outside it: the path as the command gave it
+        return path
 
 
 def _publish(argv: list[str], env: Mapping[str, str]) -> int:
@@ -92,7 +101,7 @@ def _publish(argv: list[str], env: Mapping[str, str]) -> int:
         from dockitchen.engine.cli import _publish_line
         for r in results:
             print(_publish_line(r))
-        _summary(env, _table(results))
+        _summary(env, _table([{**r, "file": _ws_relative(r.get("file"))} for r in results]))
     return code
 
 
@@ -113,12 +122,20 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         return cli.main(["test", "--all", *report, *extra]) or 0
     if mode == "publish":
         return _publish(extra, env)
+    event = env.get("GITHUB_EVENT_NAME")
+    if event and event not in CI_EVENTS:
+        print(f"error: ci mode runs on push, schedule or workflow_dispatch, not on {event}: a pull request's checkout "
+              "is its merge commit, and a ci pull request cut from it would carry the unreviewed changes",
+              file=sys.stderr)
+        return 2
     since = _before(env)
     if not _has_commit(since):
-        print(f"error: {since} is not in this checkout's history; check out with fetch-depth: 0", file=sys.stderr)
+        if since == "HEAD~1":
+            print(f"error: {since} is not in this checkout's history; check out with fetch-depth: 0", file=sys.stderr)
+        else:
+            print(f"error: the push's previous commit is not in this checkout (force-push or shallow clone): {since}; "
+                  "check out with fetch-depth: 0, or after a force-push run ci by hand with --since", file=sys.stderr)
         return 2
-    if env.get("GITHUB_BASE_REF") and "--base" not in extra and _detached():
-        extra = [*extra, "--base", env["GITHUB_BASE_REF"]]
     backend = env.get("DOCKITCHEN_CI_BACKEND")
     saved = os.environ.get("WRITER_BACKEND")
     if backend:

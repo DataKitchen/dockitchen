@@ -2,7 +2,7 @@ name: DocKitchen
 description: Run DocKitchen in a workflow - test the templates, process pending publish requests, or regenerate documents and open a pull request.
 inputs:
   mode:
-    description: "test, publish or ci (ci runs on push and needs full history: checkout with fetch-depth 0; on pull_request it defaults --base to the PR base)"
+    description: "test, publish or ci (ci runs on push, schedule or workflow_dispatch only and needs full history: checkout with fetch-depth 0)"
     required: true
   args:
     description: Extra arguments for the command (for example --base main with ci)

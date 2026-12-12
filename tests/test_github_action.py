@@ -131,6 +131,8 @@ def test_mode_publish_end_to_end(repo, monkeypatch, capsys, tmp_path):   # noqa:
     assert f"out/{D}.md" in git(repo.origin, "show", "--name-only", "--format=", "HEAD")
     text = summary.read_text()
     assert text.startswith("earlier\n") and "| document |" in text and f"| {D} |" in text and "done" in text
+    rel = repo.req.relative_to(repo.root).as_posix()
+    assert f"| {rel} |" in text and str(repo.tmp) not in text          # request paths relative to the workspace
 
 
 def test_publish_summary_failure_exit_code(monkeypatch, tmp_path, capsys):
@@ -190,18 +192,27 @@ def _repo(tmp_path, monkeypatch, detach: bool):
     monkeypatch.chdir(proj)
 
 
-def test_ci_base_defaults_from_github_base_ref_when_detached(recorded, tmp_path, monkeypatch):
+def test_ci_never_takes_a_base_from_github_base_ref(recorded, tmp_path, monkeypatch):
     _repo(tmp_path, monkeypatch, detach=True)
     github_action.main(["ci"], {"GITHUB_BASE_REF": "main"})
-    github_action.main(["ci", "--base", "dev"], {"GITHUB_BASE_REF": "main"})
-    assert recorded[0][0][-2:] == ["--base", "main"]
-    assert recorded[1][0].count("--base") == 1 and recorded[1][0][-1] == "dev"
-
-
-def test_ci_no_base_default_on_a_branch(recorded, tmp_path, monkeypatch):
-    _repo(tmp_path, monkeypatch, detach=False)
-    github_action.main(["ci"], {"GITHUB_BASE_REF": "main"})
     assert "--base" not in recorded[0][0]
+
+
+@pytest.mark.parametrize("event", ["pull_request", "pull_request_target", "release", "issue_comment"])
+def test_ci_refuses_events_other_than_push_schedule_dispatch(recorded, tmp_path, monkeypatch, capsys, event):
+    """On a pull_request the checkout is the merge commit: a ci branch cut from it would carry the pull request's
+    unreviewed changes. ci runs on push, schedule and workflow_dispatch only."""
+    _repo(tmp_path, monkeypatch, detach=False)
+    assert github_action.main(["ci"], {"GITHUB_EVENT_NAME": event}) == 2
+    err = capsys.readouterr().err
+    assert f"not on {event}" in err and len(err.strip().splitlines()) == 1 and recorded == []
+
+
+@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch", None])
+def test_ci_runs_on_push_schedule_dispatch_and_locally(recorded, tmp_path, monkeypatch, event):
+    _repo(tmp_path, monkeypatch, detach=False)
+    assert github_action.main(["ci"], {"GITHUB_EVENT_NAME": event} if event else {}) == 0
+    assert recorded and recorded[0][0][0] == "ci"
 
 
 def test_ci_shallow_history_is_a_clear_error(recorded, tmp_path, monkeypatch, capsys):
@@ -209,7 +220,9 @@ def test_ci_shallow_history_is_a_clear_error(recorded, tmp_path, monkeypatch, ca
     ev = tmp_path / "e.json"
     ev.write_text(json.dumps({"before": "b" * 40}))
     assert github_action.main(["ci"], {"GITHUB_EVENT_PATH": str(ev)}) == 2
-    assert "fetch-depth: 0" in capsys.readouterr().err and recorded == []
+    err = capsys.readouterr().err
+    assert "the push's previous commit is not in this checkout (force-push or shallow clone)" in err
+    assert "fetch-depth: 0" in err and recorded == []
 
 
 def test_publish_summary_has_the_error_column(monkeypatch, tmp_path):
