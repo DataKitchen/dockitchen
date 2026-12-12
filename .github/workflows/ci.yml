@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -36,6 +39,7 @@ jobs:
           ref: main
           ssh-key: ${{ secrets.EXAMPLE_SITE_DEPLOY_KEY }}
           path: example-site
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - name: Replay the example workspace
