@@ -117,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     picks, path = pick(a.doc, a.step, a.model)
     print(f"{len(picks)} points picked -> {path.with_suffix('').as_posix()}.apply.txt")
+    from dockitchen import jsonout
+    jsonout.put(picks=picks, path=f"{path.with_suffix('').as_posix()}.apply.txt")
     return 0
 
 

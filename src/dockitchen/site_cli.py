@@ -28,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-from dockitchen import __version__
+from dockitchen import __version__, jsonout
 from dockitchen.publishers.markdown_html import convert
 
 HERE = Path(__file__).resolve().parent
@@ -314,6 +314,7 @@ def main(argv=None) -> int:
             print(f"not checked {line} (no doc in front matter)")
         for line in r.problems:
             print(f"FAIL {line}")
+        jsonout.put(ok=r.ok, problems=r.problems, unchecked=r.unchecked)
         return 1 if r.problems else 0
     try:
         n = build(Path(a.site) if a.site else base / "site", Path(a.out) if a.out else base / "_site",
@@ -322,6 +323,7 @@ def main(argv=None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"built {n} pages into {a.out or base / '_site'}")
+    jsonout.put(pages=n, out=str(a.out or base / "_site"))
     return 0
 
 

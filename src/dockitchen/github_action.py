@@ -107,7 +107,13 @@ def _publish(argv: list[str], env: Mapping[str, str]) -> int:
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    env = os.environ if env is None else env
+    if argv and argv[0] in MODES:
+        from dockitchen import jsonout
+        jsonout.put(mode=argv[0])          # with --json; its `code` is the envelope's: the mode's exit code
+    return _main(argv, os.environ if env is None else env)
+
+
+def _main(argv: list[str], env: Mapping[str, str]) -> int:
     mode, extra = (argv[0] if argv else ""), argv[1:]
     if mode in ("-h", "--help"):
         print(f"usage: dockitchen github-action {{{'|'.join(MODES)}}} [args passed to the command]")

@@ -1,0 +1,57 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "doctor",
+ "description": "`dockitchen doctor --json`: check the install and the workspace (exit 1 when a check fails). No secret is shown.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 every check passed, 1 one failed"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "checks": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "ok": {
+      "type": "boolean"
+     },
+     "detail": {
+      "type": "string",
+      "description": "the line the check printed"
+     }
+    },
+    "required": [
+     "name",
+     "ok",
+     "detail"
+    ]
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "checks"
+ ]
+}

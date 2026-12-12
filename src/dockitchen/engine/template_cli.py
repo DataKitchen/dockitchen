@@ -26,7 +26,7 @@ from pathlib import Path
 
 import yaml
 
-from dockitchen import gitsync, portable
+from dockitchen import gitsync, jsonout, portable
 from dockitchen.engine import content, heads, lockfile
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root, is_doc
@@ -192,6 +192,7 @@ def cmd_adopt(args) -> int:
     print(f"{args.doc}: {res['mode']} adoption of {res['template']} v{res['version']}"
           + (f" (was {res['from']})" if res.get("from") else ""))
     newly = [s for s in steps if s not in before]
+    jsonout.put(**res, stale=newly, replay_calls=calls)
     if newly:
         print(f"now stale: {', '.join(newly)}; replay costs {calls} model calls "
               f"(`replay {args.doc} seed --stale-only` to see it; nothing ran)")
@@ -349,13 +350,14 @@ def cmd_backfill(args) -> int:
             w.writerows(rows)
         from collections import Counter
         c = Counter(r["template"] for r in rows if r["action"] == "adopt")
+        jsonout.put(csv=str(out), rows=rows)
         print(f"wrote {out}: {sum(c.values())} to adopt ({', '.join(f'{k} {v}' for k, v in sorted(c.items()))}), "
               f"{sum(r['action'] == 'skip' for r in rows)} skip, {sum(r['action'] == 'done' for r in rows)} done")
         return OK
     if not out.exists():
         _bad(f"no {out}: run `template backfill --plan` first")
     from dockitchen.engine.cli import _refresh
-    done = 0
+    done, adopted = 0, []
     with out.open() as f:
         rows = list(csv.DictReader(f))
     for r in rows:
@@ -371,8 +373,10 @@ def cmd_backfill(args) -> int:
         if not args.no_refresh:
             _refresh(r["doc"])
         done += 1
+        adopted.append({"doc": r["doc"], "template": r["template"]})
         print(f"{r['doc']}: {r['template']} (baseline)")
     print(f"adopted {done} documents; nothing newly stale")
+    jsonout.put(csv=str(out), adopted=adopted)
     return OK
 
 
@@ -1204,6 +1208,7 @@ def cmd_apply_edit(args) -> int:
     else:
         out = apply_edit(rec, git=not args.no_git, rebuild=not args.no_rebuild)
     print(json.dumps(out, indent=1))
+    jsonout.put(**out)
     if out.get("commit") and out.get("push_error"):      # sync auto, and the push did not happen
         print("warning: the commit was not pushed; say so on the page", file=sys.stderr)
         return STOPPED
@@ -1235,6 +1240,7 @@ def rebuild_canvases(template: str | None = None, docs: list[str] | None = None)
 
 def cmd_canvases(args) -> int:
     names = rebuild_canvases(args.template, args.docs or None)
+    jsonout.put(docs=names)
     print(f"rebuilt {len(names)} canvases: {', '.join(names)}")
     print("next: republish each canvas (writing/<doc>/flow/index.html with its files.json) and the Library")
     return OK
@@ -1300,6 +1306,7 @@ def cmd_check_shape(args) -> int:
         _bad(f"{step} has no document yet")
     required, checks = shape_for_doc(doc)
     probs = tl.shape_problems(d.render(markers=False), required, checks)
+    jsonout.put(doc=doc, step=step, problems=list(probs))
     if not probs:
         print(f"{doc} {step}: shape ok ({', '.join(required)})")
         return OK
@@ -1323,6 +1330,8 @@ def cmd_diff(args) -> int:
     if vs.get("error"):
         _bad(vs["error"])
     print(f"{args.doc}: {snap.name} v{snap.version} (snapshot) vs v{vs['latest_version']} (today)")
+    jsonout.put(doc=args.doc, template=snap.name, version=snap.version, latest_version=vs["latest_version"],
+                changed=list(vs["changed"]))
     if not vs["changed"]:
         print("no differences")
         return OK
@@ -1359,6 +1368,7 @@ def cmd_upgrade(args) -> int:
     if snap is None:
         _bad(f"{doc} has no template (template adopt first)")
     t = tl.load(snap.name)
+    jsonout.put(doc=doc, template=t["name"], version=t["version"], upgraded=bool(args.yes))
     p = doc_paths(doc)
     seed = p.seed.read_text() if p.seed.exists() else ""
     marked = bool(re.search(r"<!-- template:[a-z0-9-]+@\d+ part:", seed))
@@ -1398,6 +1408,7 @@ def cmd_rule_add(args) -> int:
            "parts": {"rules": list(tl.resolve(args.name).get("rules") or []) + [args.rule]}}
     out = apply_edit(rec, git=not args.no_git, rebuild=not args.no_rebuild)
     print(json.dumps(out, indent=1))
+    jsonout.put(**out)
     return OK
 
 

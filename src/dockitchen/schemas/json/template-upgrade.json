@@ -1,0 +1,53 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "template upgrade",
+ "description": "`dockitchen template upgrade <doc> [--yes] --json`: move a document to the template today.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string"
+  },
+  "template": {
+   "type": "string"
+  },
+  "version": {
+   "type": [
+    "integer",
+    "string"
+   ],
+   "description": "the version it moves to"
+  },
+  "upgraded": {
+   "type": "boolean",
+   "description": "false: the plan only (no --yes)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "template",
+  "version",
+  "upgraded"
+ ]
+}

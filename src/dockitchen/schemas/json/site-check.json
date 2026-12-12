@@ -1,0 +1,56 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "site check",
+ "description": "`dockitchen site check --json`: whether the site's pages match what their documents published (exit 1 when one differs).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 every page matches, 1 one differs"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "ok": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the pages that match"
+  },
+  "problems": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "unchecked": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "pages that name no document"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "ok",
+  "problems",
+  "unchecked"
+ ]
+}

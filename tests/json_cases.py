@@ -220,6 +220,135 @@ CASES.update({
     "delete": lambda f: ["delete", DOC, "--yes", "--json"],
 })
 
+REVIEW = "s002"
+
+
+def add_review(f: Fixture) -> str:
+    """A review step s002 after s001 with a run (one fake review), and a meta-reviewer persona: its id."""
+    add_step(f, REVIEW, after="s001", action="review", reviewers=["editor"])
+    f.responses.write_text(json.dumps(["<text>1. [high] Cut the intro.</text>"]))
+    _must(["run", DOC, REVIEW, "--no-meta"], f.env, f.root)
+    (f.root / "org" / "personas" / "judges").mkdir(exist_ok=True)
+    (f.root / "org" / "personas" / "judges" / "meta-reviewer.md").write_text("a meta-reviewer\n")
+    f.responses.write_text(json.dumps(["## Apply\n1. Cut the intro.\n## Rejected\n"]))
+    return REVIEW
+
+
+def _meta_review_case(f: Fixture) -> list[str]:
+    return ["meta-review", DOC, add_review(f), "--json"]
+
+
+def _repick_case(f: Fixture) -> list[str]:
+    return ["template", "repick", DOC, add_review(f), "--json"]
+
+
+def _apply_edit_case(f: Fixture) -> list[str]:
+    rec = f.root.parent / "edit.json"
+    rec.write_text(json.dumps({"action": "save", "template": "post", "base_version": 1, "by": "pat",
+                               "parts": {"rules": ["Be brief."]}}))
+    return ["template", "apply-edit", "--record", str(rec), "--no-rebuild", "--json"]
+
+
+def _example_remove_case(f: Fixture) -> list[str]:
+    _must(["example", "add", "post", DOC], f.env, f.root)
+    return ["example", "remove", "post", DOC, "--json"]
+
+
+FAKE_PANDOC = """import sys
+out = sys.argv[sys.argv.index("-o") + 1]
+open(out, "wb").write(b"a docx")
+"""
+
+
+def _gdoc_case(f: Fixture) -> list[str]:
+    """pandoc may be missing (CI): a fake one on PATH writes the .docx."""
+    bin_dir = f.root.parent / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    if os.name == "nt":
+        (bin_dir / "pandoc.py").write_text(FAKE_PANDOC)
+        (bin_dir / "pandoc.bat").write_text(f'@"{sys.executable}" "%~dp0pandoc.py" %*\n')
+    else:
+        (bin_dir / "pandoc").write_text(f"#!{sys.executable}\n" + FAKE_PANDOC)
+        (bin_dir / "pandoc").chmod(0o755)
+    f.env["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+    return ["gdoc-export", DOC, "--json"]
+
+
+def _leaks_case(f: Fixture) -> list[str]:
+    words = f.root.parent / "words.txt"
+    words.write_text("z[e]bra\n")
+    (f.root / "notes.md").write_text("# Notes\n\nA zebra here.\n")
+    subprocess.run(["git", "add", "notes.md"], cwd=f.root, check=True, capture_output=True, env={**os.environ, **f.env})
+    return ["leaks", str(f.root), "--words-file", str(words), "--json"]
+
+
+def _site(f: Fixture) -> None:
+    (f.root / "site").mkdir(exist_ok=True)
+    (f.root / "site" / "index.md").write_text("---\ntitle: Home\n---\nHello.\n")
+
+
+def _site_build_case(f: Fixture) -> list[str]:
+    _site(f)
+    return ["site", "build", "--out", str(f.root.parent / "out"), "--json"]
+
+
+def _site_check_case(f: Fixture) -> list[str]:
+    _site(f)
+    return ["site", "check", "--json"]
+
+
+def _commit_case(f: Fixture) -> list[str]:
+    (f.root / "note.md").write_text("a note\n")
+    return ["commit", "-m", "A note", "note.md", "--json"]
+
+
+# every other command (Task 3): each prints the envelope plus its own keys
+CASES.update({
+    "status": lambda f: ["status", DOC, "--json"],
+    "diff": lambda f: ["diff", DOC, "s001", "--json"],
+    "graph": lambda f: ["graph", DOC, "--json"],
+    "locks seed": lambda f: ["locks", "seed", DOC, "--json"],
+    "docs": lambda f: ["docs", "--json"],
+    "template adopt": lambda f: ["template", "adopt", DOC, "post", "--switch", "--json"],
+    "template backfill": lambda f: ["template", "backfill", "--plan", "--csv", str(f.root.parent / "plan.csv"),
+                                    "--json"],
+    "template apply-edit": _apply_edit_case,
+    "template repick": _repick_case,
+    "template diff": lambda f: ["template", "diff", DOC, "--json"],
+    "template upgrade": lambda f: ["template", "upgrade", DOC, "--json"],
+    "template rule": lambda f: ["template", "rule", "add", "post", "Be brief.", "--no-rebuild", "--json"],
+    "check-shape": lambda f: ["check-shape", DOC, "--json"],
+    "canvases": lambda f: ["canvases", "rebuild", "--doc", DOC, "--json"],
+    "migrate": lambda f: ["migrate", "--dry-run", "--json"],
+    "save-template": lambda f: ["save-template", DOC, "post-two", "--json"],
+    "example add": lambda f: ["example", "add", "post", DOC, "--json"],
+    "example remove": _example_remove_case,
+    "ci": lambda f: ["ci", "--since", "HEAD", "--json"],
+    "canvas": lambda f: ["canvas", DOC, "--json"],
+    "library": lambda f: ["library", "--json"],
+    "publish-queue request": lambda f: ["publish-queue", "request", DOC, "blog", "--by", "pat", "--json"],
+    "meta-review": _meta_review_case,
+    "gdoc-export": _gdoc_case,
+    "leaks": _leaks_case,
+    "site build": _site_build_case,
+    "site check": _site_check_case,
+    "site workflow": lambda f: ["site", "workflow", "--json"],
+    "view": lambda f: ["view", DOC, "--json"],
+    "init": lambda f: ["init", str(f.root.parent / "fresh"), "--name", "fresh", "--json"],
+    "clone": lambda f: ["clone", str(f.root), str(f.root.parent / "copy"), "--name", "copy", "--json"],
+    "connect git": lambda f: ["connect", "git", "--path", str(f.root), "--name", "again", "--json"],
+    "connect model": lambda f: ["connect", "model", "--json"],
+    "commit": _commit_case,
+    "org fetch": lambda f: ["org", "fetch", "--json"],
+    "org update": lambda f: ["org", "update", "--json"],
+    "doctor": lambda f: ["doctor", "--json"],
+    "workspace add": lambda f: ["workspace", "add", "other", str(f.root), "--json"],
+    "workspace use": lambda f: ["workspace", "use", "cases", "--json"],
+    "workspace remove": lambda f: ["workspace", "remove", "cases", "--json"],
+    "plugin check": lambda f: ["plugin", "check", "file", "--json"],
+    "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
+})
+
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)
 PUBLISH_FORMS: dict[str, Callable[[Fixture], list[str]]] = {
     "publish step": _publish_step_case,

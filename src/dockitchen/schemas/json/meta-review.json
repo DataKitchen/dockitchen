@@ -1,0 +1,44 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "meta-review",
+ "description": "`dockitchen meta-review <doc> <review-step> --json`: the meta-reviewer picks the review points to apply.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "picks": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "path": {
+   "type": "string",
+   "description": "the .apply.txt file"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "picks",
+  "path"
+ ]
+}

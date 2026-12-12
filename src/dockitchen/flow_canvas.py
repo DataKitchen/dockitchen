@@ -824,6 +824,8 @@ def main(argv: list[str] | None = None) -> int:
     out = build_canvas(ap.parse_args(argv).doc)
     d = json.loads((out / "data.json").read_text())
     print(f"{len(d['nodes'])} boxes, {len(d['edges'])} lines, {d['status']} -> {out}/index.html (+ data.json)")
+    from dockitchen import jsonout
+    jsonout.put(path=str(out / "index.html"))
     return 0
 
 

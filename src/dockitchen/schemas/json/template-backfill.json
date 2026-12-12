@@ -1,0 +1,63 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "template backfill",
+ "description": "`dockitchen template backfill --plan|--apply --json`: plan or apply the templates of documents without one.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "csv": {
+   "type": "string",
+   "description": "the plan's CSV file"
+  },
+  "rows": {
+   "type": "array",
+   "items": {
+    "type": "object"
+   },
+   "description": "--plan: the plan's rows"
+  },
+  "adopted": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "doc": {
+      "type": "string"
+     },
+     "template": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "doc",
+     "template"
+    ]
+   },
+   "description": "--apply: the documents adopted"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "csv"
+ ]
+}

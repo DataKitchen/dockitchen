@@ -1,0 +1,40 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "org fetch",
+ "description": "`dockitchen org fetch --json`: check the pinned commit out into the cache.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "rev": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the pinned commit (null: the pack is inside the workspace)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "rev"
+ ]
+}

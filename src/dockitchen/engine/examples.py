@@ -12,6 +12,7 @@ import json
 import sys
 from typing import Optional
 
+from dockitchen import jsonout
 from dockitchen.engine import ids
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths
@@ -45,7 +46,9 @@ def _edit(name: str, examples: list[str]) -> dict:
     return apply_edit(rec, rebuild=False)      # examples change no document's snapshot: no canvas to rebuild
 
 
-def _report(out: dict) -> int:
+def _report(out: dict, doc: str) -> int:
+    jsonout.put(template=out["template"], doc=doc, version=out["version"], examples=list(out.get("examples") or []),
+                commit=out.get("commit") or "", pushed=bool(out.get("pushed")))
     print(f"{out['template']} v{out['version']}: examples {', '.join(out.get('examples') or []) or 'none'}")
     if out.get("commit"):
         print(f"committed {out['commit']}" + (" and pushed" if out.get("pushed") else ""))
@@ -67,7 +70,7 @@ def cmd_add(args) -> int:
         _bad(f"{doc} is already an example of {name}")
     out = _edit(name, now + [doc])
     out["examples"] = now + [doc]
-    return _report(out)
+    return _report(out, doc)
 
 
 def cmd_remove(args) -> int:
@@ -78,7 +81,7 @@ def cmd_remove(args) -> int:
     rest = [x for x in now if x != doc]
     out = _edit(name, rest)
     out["examples"] = rest
-    return _report(out)
+    return _report(out, doc)
 
 
 def latest_score(doc: str) -> Optional[float]:

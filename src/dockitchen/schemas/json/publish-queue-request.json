@@ -1,0 +1,69 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "publish-queue request",
+ "description": "`dockitchen publish-queue request <doc> <target> --json`: write a pending publish request.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "file": {
+   "type": "string",
+   "description": "the request file, relative to the workspace root"
+  },
+  "doc": {
+   "type": "string"
+  },
+  "target": {
+   "type": "string"
+  },
+  "step": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the step it is pinned to"
+  },
+  "doc_sha": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the pinned step's document hash"
+  },
+  "saved_with": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the dockitchen version that wrote the request"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "file",
+  "doc",
+  "target",
+  "step",
+  "doc_sha",
+  "saved_with"
+ ]
+}

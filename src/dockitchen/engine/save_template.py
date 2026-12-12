@@ -25,6 +25,7 @@ from pathlib import Path
 
 import yaml
 
+from dockitchen import jsonout
 from dockitchen.engine import heads
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths
@@ -285,6 +286,7 @@ def cmd_save_template(args) -> int:
         print("# nothing written; add --yes")
         return OK
     out = _write(plan, note)
+    jsonout.put(template=plan["name"], version=1, commit=out.get("commit") or "", pushed=bool(out.get("pushed")))
     print(text, end="")
     print(f"# saved template {plan['name']} v1 in {tl.templates_root() / plan['name']}; committed {out['commit']}"
           + (" and pushed" if out.get("pushed") else ""))

@@ -18,6 +18,7 @@ FORWARDING = {
     "site": ("site_cli", "build the web site from the site folder (build), check its pages (check) or write its Pages workflow (workflow)"),
     "github-action": ("github_action", "run one DocKitchen GitHub Action mode: test, publish or ci"),
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
+    "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it
@@ -266,12 +267,14 @@ def _plugin(argv: list[str]) -> int:
     c.add_argument("--kind", choices=registry.KINDS, help="only this kind (default: every kind that has the name)")
     args = ap.parse_args(argv)
     problems = contract.check(args.name, args.kind)
+    notes = contract.notes(args.name, args.kind)
     for p in problems:
         print(p)
-    for n in contract.notes(args.name, args.kind):
+    for n in notes:
         print(f"note: {n}")
     if not problems:
         print(f"plugin {args.name}: ok")
+    jsonout.put(name=args.name, problems=list(problems), notes=list(notes))
     return 1 if problems else 0
 
 

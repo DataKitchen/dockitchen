@@ -1,0 +1,42 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "github-action",
+ "description": "`dockitchen github-action <mode> --json`: one GitHub Action mode; `code` is its exit code.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "type": "integer",
+   "minimum": 0,
+   "not": {
+    "const": 2
+   },
+   "description": "the mode's exit code (0 ok); 2 is the error object"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "mode": {
+   "enum": [
+    "test",
+    "publish",
+    "ci"
+   ],
+   "description": "the mode run (left out for --help)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings"
+ ]
+}

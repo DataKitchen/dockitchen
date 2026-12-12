@@ -510,7 +510,12 @@ def main(argv: list[str] | None = None) -> int:
         if not a.target and not a.head:
             ap.error("name a target (or --head with a destination)")
         f = request(a.doc, a.target, settings, a.by, a.step, head=a.head)
-        print(f.relative_to(_root()))
+        rel = f.relative_to(_root())
+        print(rel)
+        from dockitchen import jsonout
+        req = yaml.safe_load(f.read_text()) or {}
+        jsonout.put(file=rel.as_posix(), doc=req.get("doc"), target=req.get("target"), step=req.get("step"),
+                    doc_sha=req.get("doc_sha"), saved_with=req.get("saved_with"))
         return 0
     results = [process_one(p, a.dry_run) for p in pending()]
     print(json.dumps(results))

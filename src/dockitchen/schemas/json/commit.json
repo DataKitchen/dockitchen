@@ -1,0 +1,41 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "commit",
+ "description": "`dockitchen commit -m <msg> <paths> --json`: commit paths in the workspace's repo.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "sha": {
+   "type": "string",
+   "description": "the new commit (full sha)"
+  },
+  "pushed": {
+   "type": "boolean"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "sha",
+  "pushed"
+ ]
+}

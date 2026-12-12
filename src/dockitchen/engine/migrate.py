@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
+from dockitchen import jsonout
 from dockitchen.engine.config import OLD_STATE, STATE, docs_root
 
 MESSAGE = "Migrate to DocKitchen 0.0.6 document format"
@@ -235,6 +236,7 @@ def cmd_migrate(args) -> int:
             print(f"committed {sha[:7]}; not pushed (migrate never pushes)")
         if changed and not in_git:
             print(f"{root} is not in a git repo; nothing committed")
+    jsonout.put(changed=changed, refused=refused, dry_run=bool(args.dry_run))
     if refused:
         print(f"{len(refused)} refused: {', '.join(refused)}", file=sys.stderr)
         return BAD

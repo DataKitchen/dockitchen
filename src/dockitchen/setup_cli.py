@@ -8,7 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from dockitchen import portable, userconfig
+from dockitchen import jsonout, portable, userconfig
 from dockitchen.workspace import FILE, WorkspaceError
 
 SUBCOMMANDS = ("list", "add", "use", "remove")
@@ -61,12 +61,16 @@ def main(argv: list[str]) -> int:
         userconfig.add(a.name, root, remote=_git(root, "remote", "get-url", "origin"),
                        branch=_git(root, "branch", "--show-current"))
         print(f"added workspace '{a.name}': {root}")
+        jsonout.put(name=a.name, path=str(root))
     elif a.cmd == "use":
         userconfig.use(a.name)
         print(f"current workspace: {a.name}")
+        jsonout.put(name=a.name, path=userconfig.load()["workspaces"][a.name].get("path"))
     else:
+        was = (userconfig.load()["workspaces"].get(a.name) or {}).get("path")
         userconfig.remove(a.name)
         print(f"removed '{a.name}' from {userconfig.path()}; no files were deleted")
+        jsonout.put(name=a.name, path=was)
     return 0
 
 
@@ -123,6 +127,7 @@ def _register(name: str, root: Path) -> None:
     userconfig.add(name, root, remote=_git(root, "remote", "get-url", "origin"),
                    branch=_git(root, "branch", "--show-current"))
     print(f"added workspace '{name}': {root}")
+    jsonout.put(root=str(root), name=name)
 
 
 def init(folder: str, name: str | None = None, remote: str | None = None, create: str | None = None) -> Path:
@@ -373,8 +378,8 @@ def commit_cmd(argv: list[str]) -> int:
     except gitsync.SyncError as e:
         raise WorkspaceError(str(e)) from None
     print(f"committed {sha[:7]}")
-    if a.push:
-        gitsync.after_commit(Path(top), sha, explicit=True)
+    pushed = gitsync.after_commit(Path(top), sha, explicit=True) if a.push else False
+    jsonout.put(sha=sha, pushed=pushed)
     return 0
 
 
@@ -417,6 +422,7 @@ def org_cmd(argv: list[str]) -> int:
         raise WorkspaceError(f"{root / FILE} has no org: key; add org: {{name, repo, rev}} to use an org pack")
     if spec.path is not None and a.action in ("fetch", "update"):
         print(f"nothing to fetch: the {spec.name} pack is part of this workspace")
+        jsonout.put(rev=spec.rev)
         return 0
     if a.action == "status":
         try:
@@ -441,11 +447,13 @@ def org_cmd(argv: list[str]) -> int:
     if a.action == "fetch":
         d = orgpack.fetch(spec)
         print(f"org {spec.name} @ {spec.rev[:7]} in {d}")
+        jsonout.put(rev=spec.rev)
         return 0
     new = a.rev or orgpack.remote_main(spec)
     if not orgpack.REV.match(new):
         raise orgpack.OrgError(f"--rev must be a commit sha (7 to 40 hex digits), got {new!r}")
     orgpack.fetch(orgpack.OrgSpec(spec.name, spec.repo, new))       # an unknown rev stops here; the file is unchanged
+    jsonout.put(rev=new)
     if new == spec.rev:
         print(f"org {spec.name} already pins {new[:7]}")
         return 0
@@ -469,12 +477,18 @@ def org_cmd(argv: list[str]) -> int:
 
 
 def doctor_cmd(argv: list[str]) -> int:
-    """`dockitchen doctor`: one line per check (version, workspace, requires, org pack, backends); exit 1 when one fails."""
+    """`dockitchen doctor`: one line per check (version, workspace, requires, org pack, backends); exit 1 when one fails.
+    With --json, `checks: [{name, ok, detail}]` holds each check (a backend that is skipped is not a failure)."""
     from dockitchen import __version__, orgpack, workspace
     argparse.ArgumentParser(prog="dockitchen doctor", description="Check this install and the workspace").parse_args(argv)
     root = workspace.workspace_root()
-    print(f"dockitchen {__version__}")
-    print(f"workspace {root}")
+    checks: list[dict] = []
+
+    def say(name: str, ok: bool, line: str) -> None:
+        print(line)
+        checks.append({"name": name, "ok": ok, "detail": line})
+    say("version", True, f"dockitchen {__version__}")
+    say("workspace", True, f"workspace {root}")
     ok = True
     spec = orgpack.workspace_spec(root)
     try:
@@ -482,39 +496,43 @@ def doctor_cmd(argv: list[str]) -> int:
     except orgpack.OrgError:
         s = None                                    # the org line below says why
     except WorkspaceError as e:
-        print(e)
+        say("workspace file", False, str(e))
+        jsonout.put(checks=checks)
         return 1
     if s is not None:
         rs = workspace.requires_status(s, __version__)
-        print(f"requires {rs['spec']} ok" if rs["ok"] and rs["spec"] else "requires none" if rs["ok"] else rs["message"])
+        say("requires", rs["ok"], f"requires {rs['spec']} ok" if rs["ok"] and rs["spec"] else "requires none"
+            if rs["ok"] else rs["message"])
         ok = ok and rs["ok"]
     if spec is None:
-        print("org none")
+        say("org", True, "org none")
     else:
         out = orgpack.status(spec)
         if out["error"]:
-            print(out["error"])
+            say("org", False, out["error"])
             ok = False
         else:
             overridden = spec.path is not None and out["override"]
             if not overridden:
-                print(f"org {spec.name} in workspace ok" if spec.path is not None
-                      else f"org {spec.name} @ {spec.rev[:7]} ok")
+                say("org", True, f"org {spec.name} in workspace ok" if spec.path is not None
+                    else f"org {spec.name} @ {spec.rev[:7]} ok")
             if out["warning"]:
-                print(out["warning"])
-    ok = _doctor_backends() and ok
+                say("org warning", True, out["warning"])
+    ok = _doctor_backends(checks) and ok
+    jsonout.put(checks=checks)
     return 0 if ok else 1
 
 
-def _doctor_backends() -> bool:
-    """Print the `backends` block. False only when claude-cli failed (too old or broken; a missing claude is skipped)
-    and the writer role uses it; another backend's failed or skipped never changes the exit code (no network call
-    here)."""
+def _doctor_backends(checks: list[dict]) -> bool:
+    """Print the `backends` block (and add a `backend <name>` check per backend). False only when claude-cli failed
+    (too old or broken; a missing claude is skipped) and the writer role uses it; another backend's failed or skipped
+    never changes the exit code (no network call here)."""
     from dockitchen.backends import backend_name_for, check_all, format_check, resolve_model
     rows = check_all()
     print("backends")
     for row in rows:
         print(f"  {format_check(*row)}")
+        checks.append({"name": f"backend {row[0]}", "ok": row[1] != "failed", "detail": format_check(*row)})
     try:
         writer = backend_name_for(resolve_model("writer"))[0]
     except Exception:

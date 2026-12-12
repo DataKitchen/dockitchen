@@ -489,6 +489,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--published", action="store_true", help="record the current build as published (after the Artifact publish)")
     ap.add_argument("--check", action="store_true", help="rebuild only if documents changed; print PENDING if it needs publishing")
     a = ap.parse_args(argv)
+    from dockitchen import jsonout
+    jsonout.put(path=str(_out() / "index.html"))
     if a.published:
         mark_published()
         print("library marked published")

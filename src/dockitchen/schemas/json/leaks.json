@@ -1,0 +1,61 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "leaks",
+ "description": "`dockitchen leaks [<root>] --json`: leak words in a repo's tracked files (exit 1 on a hit). Only the matched text is shown, never the line around it or the words.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 no hit, 1 a hit"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "hits": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "a tracked file, or `commit <sha7> <field>` / `tag <name> <field>`"
+     },
+     "line": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "word": {
+      "type": "string",
+      "description": "the matched text"
+     }
+    },
+    "required": [
+     "path",
+     "line",
+     "word"
+    ]
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "hits"
+ ]
+}

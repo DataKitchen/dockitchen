@@ -1,0 +1,76 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "template apply-edit",
+ "description": "`dockitchen template apply-edit --record <file> --json`: a page's template edit record, written and committed. The keys are the record's result (the human output's JSON).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done, 1 committed but the push failed"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "template": {
+   "type": "string"
+  },
+  "version": {
+   "type": [
+    "integer",
+    "string"
+   ]
+  },
+  "commit": {
+   "type": "string",
+   "description": "the short sha of the commit (empty: not committed)"
+  },
+  "pushed": {
+   "type": "boolean"
+  },
+  "changed": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "files": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "push_error": {
+   "type": "string"
+  },
+  "note": {
+   "type": "string"
+  },
+  "rebuilt": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "switch": {
+   "type": "object"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings"
+ ]
+}

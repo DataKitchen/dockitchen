@@ -1,4 +1,4 @@
-"""Step 2.4, Task 1: every command's `--json` output validates its shipped JSON Schema
+"""Step 2.4, Tasks 1 and 3: every command's `--json` output validates its shipped JSON Schema
 (src/dockitchen/schemas/json/<command>.json, spaces as dashes), and every command has a schema and a case."""
 from __future__ import annotations
 
@@ -86,7 +86,6 @@ def _commands() -> set[str]:
     return out - jsonout.EXCLUDED
 
 
-@pytest.mark.xfail(strict=True, reason="Task 3")
 def test_every_command_has_a_schema_and_a_case():
     schemas = {f.stem for f in SCHEMAS.glob("*.json")} - {"error"}
     commands = _commands()

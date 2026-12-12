@@ -32,8 +32,8 @@ def _match(text: str, words: re.Pattern, allow: list[re.Pattern]) -> str | None:
     return m.group(0)[:100] if m else None
 
 
-def _scan_tree(root, words, allow, skip) -> tuple[list[tuple[str, str]], int, int]:
-    """(hits, binary files skipped, text files scanned)."""
+def _scan_tree(root, words, allow, skip) -> tuple[list[tuple[str, str, int | None, str]], int, int]:
+    """(hits as (path, text, line or None, matched text), binary files skipped, text files scanned)."""
     hits, binary, scanned = [], 0, 0
     for raw in _git(root, "ls-files", "-z").split(b"\0"):
         if not raw:
@@ -42,13 +42,13 @@ def _scan_tree(root, words, allow, skip) -> tuple[list[tuple[str, str]], int, in
         f = root / rel
         m = _match(rel, words, allow)
         if m:
-            hits.append((rel, f"{rel}: (file name) {m}"))
+            hits.append((rel, f"{rel}: (file name) {m}", None, m))
         if rel in skip:
             continue
         if f.is_symlink():
             m = _match(os.readlink(f), words, allow)
             if m:
-                hits.append((rel, f"{rel}: (link target) {m}"))
+                hits.append((rel, f"{rel}: (link target) {m}", None, m))
             continue
         if not f.is_file():
             continue
@@ -63,7 +63,7 @@ def _scan_tree(root, words, allow, skip) -> tuple[list[tuple[str, str]], int, in
         for no, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
             m = _match(line, words, allow)
             if m:
-                hits.append((rel, f"{rel}:{no}: {m}"))
+                hits.append((rel, f"{rel}:{no}: {m}", no, m))
     return hits, binary, scanned
 
 
@@ -71,7 +71,7 @@ def scan_tree(root: Path, words: re.Pattern, allow: list[re.Pattern], skip: set[
     """`<path>:<line>: <match>` per hit in the files git tracks, `<path>: (file name) <match>` for a path and
     `<path>: (link target) <match>` for a symlink (never followed). Files with a NUL byte are skipped; other
     non-UTF-8 text is scanned with replacement characters."""
-    return [h for _, h in _scan_tree(root, words, allow, skip)[0]]
+    return [h[1] for h in _scan_tree(root, words, allow, skip)[0]]
 
 
 def _records(raw: bytes) -> list[list[str]]:
@@ -81,11 +81,11 @@ def _records(raw: bytes) -> list[list[str]]:
 def scan_history(root: Path, words: re.Pattern, allow: list[re.Pattern]) -> list[str]:
     """`commit <sha7> <field>: <match>` per hit in a commit's author, committer or message on every ref, and
     `tag <name> <field>: <match>` for an annotated tag's tagger and message."""
-    return _scan_history(root, words, allow)[0]
+    return [h for h, _, _ in _history_hits(root, words, allow)[0]]
 
 
-def _scan_history(root: Path, words: re.Pattern, allow: list[re.Pattern]) -> tuple[list[str], int]:
-    """(scan_history's hits, commits scanned)."""
+def _history_hits(root: Path, words: re.Pattern, allow: list[re.Pattern]) -> tuple[list[tuple[str, str, str]], int]:
+    """(hits as (text, where: `commit <sha7> <field>` or `tag <name> <field>`, matched text), commits scanned)."""
     out = []
     log = _records(_git(root, "log", "--all", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e"))
     for parts in log:
@@ -95,7 +95,7 @@ def _scan_history(root: Path, words: re.Pattern, allow: list[re.Pattern]) -> tup
             for line in value.split("\n"):
                 m = _match(line, words, allow)
                 if m:
-                    out.append(f"commit {parts[0][:7]} {field}: {m}")
+                    out.append((f"commit {parts[0][:7]} {field}: {m}", f"commit {parts[0][:7]} {field}", m))
     fmt = "%(objecttype)%00%(refname:short)%00%(taggername)%00%(taggeremail)%00%(contents)%x1e"
     for parts in _records(_git(root, "for-each-ref", "refs/tags", f"--format={fmt}")):
         if len(parts) < 5 or parts[0] != "tag":
@@ -104,7 +104,7 @@ def _scan_history(root: Path, words: re.Pattern, allow: list[re.Pattern]) -> tup
             for line in value.split("\n"):
                 m = _match(line, words, allow)
                 if m:
-                    out.append(f"tag {parts[1]} {field}: {m}")
+                    out.append((f"tag {parts[1]} {field}: {m}", f"tag {parts[1]} {field}", m))
     return out, len(log)
 
 
@@ -158,17 +158,21 @@ def main(argv: list[str]) -> int:
         except ValueError:
             pass
         found, binary, scanned = _scan_tree(root, words, allow, skip)
-        commits, n_log = _scan_history(root, words, allow) if a.history else ([], 0)
+        history, n_log = _history_hits(root, words, allow) if a.history else ([], 0)
+        commits = [h for h, _, _ in history]
     except LeaksError as e:
         print(f"leaks: {e}" if str(e) != NO_WORDS else NO_WORDS, file=sys.stderr)
         return 2
-    for _, h in found:
+    from dockitchen import jsonout
+    jsonout.put(hits=[{"path": rel, "line": no, "word": m} for rel, _, no, m in found]
+                + [{"path": where, "line": None, "word": m} for _, where, m in history])
+    for _, h, _, _ in found:
         print(h)
     for h in commits:
         print(h)
     if binary:
         print(f"leaks: skipped {binary} binary files")
-    n_files = len({p for p, _ in found})
+    n_files = len({h[0] for h in found})
     extra = ""
     if a.history:
         n_commits = len({h.split()[1] for h in commits if h.startswith("commit ")})

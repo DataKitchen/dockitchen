@@ -1,0 +1,80 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "docs",
+ "description": "`dockitchen docs --json`: the workspace's documents.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "documents": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "template": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "main": {
+      "type": "string",
+      "description": "the shared version's step"
+     },
+     "current": {
+      "type": "string",
+      "description": "this person's current step"
+     },
+     "published": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "the targets published.json names"
+     },
+     "claimed_by": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "who claimed the document (null: no claim)"
+     }
+    },
+    "required": [
+     "name",
+     "template",
+     "main",
+     "current",
+     "published",
+     "claimed_by"
+    ]
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "documents"
+ ]
+}

@@ -21,7 +21,7 @@ from typing import Optional
 
 import yaml
 
-from dockitchen import gitsync, portable
+from dockitchen import gitsync, jsonout, portable
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root, is_doc
 from dockitchen.engine.graph import SEED
@@ -273,7 +273,9 @@ def _regenerate_and_open(items: list[CiItem], since: str, base: str, branch: str
     if p.returncode != 0:
         msg = " ".join((p.stderr or p.stdout).split())[-300:]
         raise CiError(f"gh pr create failed: {msg}; the branch {branch} is pushed")
-    print(f"pull request: {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else '(gh printed no URL)'}")
+    url = p.stdout.strip().splitlines()[-1] if p.stdout.strip() else None
+    jsonout.put(pr=url)
+    print(f"pull request: {url or '(gh printed no URL)'}")
     return worst
 
 
@@ -283,6 +285,7 @@ def cmd_ci(args) -> int:
         raise BadInput("--pr needs --yes (it regenerates, commits and pushes a branch)")
     try:
         items = plan(args.since)
+        jsonout.put(items=[{"doc": it.doc, "files": list(it.files), "skipped": it.skipped} for it in items], pr=None)
         todo = [it for it in items if not it.skipped]
         if not args.yes:
             if not items:

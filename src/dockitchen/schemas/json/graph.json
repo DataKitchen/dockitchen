@@ -1,0 +1,37 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "graph",
+ "description": "`dockitchen graph <doc> --json`: regenerate graph.md.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "path": {
+   "type": "string",
+   "description": "graph.md"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "path"
+ ]
+}

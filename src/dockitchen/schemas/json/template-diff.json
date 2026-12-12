@@ -1,0 +1,64 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "template diff",
+ "description": "`dockitchen template diff <doc> --json`: a document's template snapshot against the template today.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string"
+  },
+  "template": {
+   "type": "string"
+  },
+  "version": {
+   "type": [
+    "integer",
+    "string"
+   ],
+   "description": "the snapshot's version"
+  },
+  "latest_version": {
+   "type": [
+    "integer",
+    "string"
+   ],
+   "description": "the template's version today"
+  },
+  "changed": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the parts that differ"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "template",
+  "version",
+  "latest_version",
+  "changed"
+ ]
+}

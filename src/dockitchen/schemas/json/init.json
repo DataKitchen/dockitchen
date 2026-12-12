@@ -1,0 +1,40 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "init",
+ "description": "`dockitchen init <folder> --json`: make a new workspace and name it.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "root": {
+   "type": "string"
+  },
+  "name": {
+   "type": "string"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "root",
+  "name"
+ ]
+}

@@ -60,8 +60,11 @@ def main(argv: list[str] | None = None) -> int:
                                              "(prints its path and sha256). Needs pandoc on PATH.")
     ap.add_argument("doc")
     p = export(ap.parse_args(argv).doc)
+    sha = hashlib.sha256(p.read_bytes()).hexdigest()
     print(p)
-    print("sha256:" + hashlib.sha256(p.read_bytes()).hexdigest())
+    print("sha256:" + sha)
+    from dockitchen import jsonout
+    jsonout.put(path=str(p), sha256=sha)
     return 0
 
 

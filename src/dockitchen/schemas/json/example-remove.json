@@ -1,0 +1,59 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "example remove",
+ "description": "`dockitchen example remove <template> <doc> --json`: drop one of the template's examples (a template edit).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "template": {
+   "type": "string"
+  },
+  "doc": {
+   "type": "string"
+  },
+  "version": {
+   "type": [
+    "integer",
+    "string"
+   ]
+  },
+  "examples": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "commit": {
+   "type": "string"
+  },
+  "pushed": {
+   "type": "boolean"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "template",
+  "doc",
+  "version"
+ ]
+}

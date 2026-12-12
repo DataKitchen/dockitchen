@@ -1058,17 +1058,23 @@ def cmd_status(args) -> int:
     doc = args.doc
     steps = list_steps(doc)
     code = OK
+    problems = []
     try:
         g = Graph.from_steps(steps)
     except GraphError as e:
         g = None
         code = BAD
+        problems.append(f"graph error: {e}")
         print(f"graph error: {e}")
     cur = get_current(doc)
+    rows = []
     if g is not None:
         stale, unrep = _stale(doc, g), _unreproducible(g)
         for sid in g.order():
             s = g.steps[sid]
+            ran = store.latest_run(doc, sid) is not None
+            rows.append({"id": sid, "after": s.after, "action": s.action, "scope": s.scope, "target": s.target,
+                         "current": sid == cur, "stale": sid in stale, "unreproducible": sid in unrep, "ran": ran})
             flags = []
             if sid == cur:
                 flags.append("[current]")
@@ -1076,7 +1082,7 @@ def cmd_status(args) -> int:
                 flags.append("[stale]")
             if sid in unrep:
                 flags.append("[unreproducible]")
-            if store.latest_run(doc, sid) is None:
+            if not ran:
                 flags.append("[no run]")
             where = f"{s.scope}:{s.target}" if s.target else s.scope
             print(f"{sid}  after {s.after}  {s.action}  {where}  {' '.join(flags)}".rstrip())
@@ -1092,11 +1098,14 @@ def cmd_status(args) -> int:
         print("tampered build files (do not edit build/ by hand):")
         for p in bad:
             print(f"  {p}")
+        problems += [f"tampered build file: {p}" for p in bad]
     errs = [f"{s.path.name if s.path else s.id}: {e}" for s in steps for e in validate(s)]
     if errs:
         print("validation errors:")
         for e in errs:
             print(f"  {e}")
+        problems += [f"validation error: {e}" for e in errs]
+    jsonout.put(doc=doc, current=cur, main=heads.main(doc), steps=rows, placeholders=open_ph, problems=problems)
     return code
 
 
@@ -1108,12 +1117,13 @@ def cmd_diff(args) -> int:
         f = _run_dir(args.doc, args.a) / "diff.md"
         if not f.exists():
             raise BadInput(f"{args.a} has no diff.md")
-        sys.stdout.write(f.read_text())
-        return OK
-    (ta, na), (tb, nb) = _document_text(args.doc, args.a), _document_text(args.doc, args.b)
-    sys.stdout.write("".join(difflib.unified_diff(ta.splitlines(keepends=True),
-                                                  tb.splitlines(keepends=True),
-                                                  fromfile=na, tofile=nb)))
+        text = f.read_text()
+    else:
+        (ta, na), (tb, nb) = _document_text(args.doc, args.a), _document_text(args.doc, args.b)
+        text = "".join(difflib.unified_diff(ta.splitlines(keepends=True), tb.splitlines(keepends=True),
+                                            fromfile=na, tofile=nb))
+    sys.stdout.write(text)
+    jsonout.put(a=args.a, b=args.b, diff=text)
     return OK
 
 
@@ -1144,7 +1154,9 @@ def cmd_checkout(args) -> int:
 
 
 def cmd_graph(args) -> int:
-    print(_write_graph(args.doc))
+    path = _write_graph(args.doc)
+    print(path)
+    jsonout.put(path=str(path))
     return OK
 
 
@@ -1791,6 +1803,7 @@ def cmd_locks(args) -> int:
     out.write_text(text)
     print(f"wrote {out} from {step_id}; prune it, then run improve")
     sys.stdout.write(text)
+    jsonout.put(path=str(out))
     return OK
 
 
