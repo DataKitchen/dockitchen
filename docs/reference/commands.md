@@ -145,7 +145,9 @@ it (in run-number order, never by file time, so a fresh clone checks the same), 
 --yes` there on the `fake` backend. The fake backend answers each model call with the output that step recorded:
 `output.md`, each reviewer's review and notes for a review, both replies for a judge. Whatever `WRITER_BACKEND` says,
 the replay never calls a model: `claude` is taken off its PATH, there is no Sapling key, and every image backend but
-`none` is refused (a stop, so a difference). A python step still runs its own code. The replay is killed, with
+`none` is refused (a stop, so a difference). A python step still runs its own code. A step marked `reproducible: false` (`add --unreproducible`; a plugin or python step that
+calls the internet) is not run again: the replay keeps its latest recorded run and the steps after it use that output, so the check
+neither fails on it nor calls out. A plugin step that is reproducible is run again, with its recorded input. The replay is killed, with
 everything it started, after 5 minutes. It then compares every step's `document.md` and `prompt.md` with the recorded
 ones (both workspace folders written as `<WS>`) and its `inputs.yaml` as data. Nothing outside the temp copy is
 written: the copy's `state:` is a folder inside it, the Library is not rebuilt, and git sync is off. Because the copy holds only git-tracked files, a `venvs:` folder the workspace keeps untracked is not
@@ -194,6 +196,17 @@ first, as every change does.
 
 Documents not migrated yet still work: every command reads `writer.yaml` when there is no `state.yaml`, and the first
 change it writes moves the state to `state.yaml`.
+
+### `dockitchen add <doc> plugin`
+
+`dockitchen add <doc> plugin --plugin NAME [--set KEY=VALUE]... [--after STEP] [--unreproducible]` adds a step that runs a
+step plugin (see [the plugin API](plugin-api.md)) to the document, as `add <doc> python` adds one that runs a script.
+`NAME` is a step plugin that `dockitchen plugins` lists; an unknown name is refused (exit 2) with the names that exist.
+Each `--set KEY=VALUE` is a parameter for the plugin: a number, `true`, `false`, a JSON array or a JSON object keeps its
+type, anything else is a string. Without `--set` the step records no parameters. `--plugin` belongs to this action only.
+Then `dockitchen run <doc> <step>` runs it; the plugin sees the document, the target and the note, and returns a new
+document. Use `--unreproducible` when the plugin reads something outside the workspace: replay and `check-replay` then
+reuse its last output.
 
 ## Many documents and templates
 
@@ -260,6 +273,98 @@ Documents made before the change keep their snapshot; new ones see the example.
 whose latest `score` step scored at least the examples' best, best first (any scored document when no example has a
 score). It writes nothing and makes no model calls.
 
+## Test and CI
+
+See [test a template](../how-to/test-a-template.md) and [run DocKitchen in CI](../how-to/run-dockitchen-in-ci.md) for
+worked examples.
+
+### `dockitchen test`
+
+`dockitchen test [<template>...] [--all] [--case NAME] [--json] [--report FILE]` checks each template's test cases. A
+case is a folder `templates/<template>/tests/<case>/` (the template's own folder, committed with it) that holds:
+
+- `case.yaml`: `from` (the document), `step`, `template_version` (the template's version when the case was added),
+  `added`, `draft_note` and `checks: {voice}` (the voice check's result then: `ok`, `fail`, or `none`);
+- `inputs.yaml`: the document's inputs, copied byte for byte;
+- `approved.md`: the text of the document's `main` version, with LF line ends on every system;
+- `sources/`: the document's source files, when it had any.
+
+The folder is never copied into a document's template snapshot, shown in the template viewer or the Library, or listed
+as a template, so adding a case changes no document. For each case, with no model call, the check:
+
+1. reads the case files (a folder with no `case.yaml`, or an unreadable file, is one failed case with the reason, and the
+   other cases still run);
+2. loads the template as it is now, and checks the inputs against its input list (`inputs no longer fit <t>: ...`);
+3. assembles the seed (`the seed no longer assembles: ...`);
+4. checks `approved.md` against the template's required shape and `shape.checks` (`approved output: <problem>`);
+5. runs the voice's `check.py` on `approved.md`. It has 120 seconds; a check that runs past that, with everything it
+   started, is the problem `the voice check timed out (<voice>, 120 s)`. A voice check that had already failed when the
+   case was added is noted (`voice check failed when approved (not counted)`) and does not fail the case.
+
+It checks by code, never by comparing words with a model's new text: that is what `--live` is for. When the template's
+version is not the one the case was added with, the result adds a note (`approved with v1, template now v2`).
+
+It prints `<template>/<case>: ok` or `FAIL` with each problem indented under it, then `<n> cases, <m> failed`. A
+template with no cases prints `<template>: no test cases (dockitchen test <template> --add <doc>)`. Exit 0 when every case
+is ok, 1 when any failed, 2 for an unknown template or `--case` or no template named (use `--all`). `--json` prints
+`{cases: [...], failed}`. `--report FILE` appends `## DocKitchen template tests` and a table (`template | case | result |
+problems`) to FILE, which is how the GitHub Action fills the job summary; FILE's folder must exist.
+
+`dockitchen test <template> --add <doc>...` adds a case from each finished document. It prints the case's folder for
+each one it makes. It refuses (`error: ...`, exit 2, and the other documents are still added) a document that was made
+from another template, has no run on `main` (only a seed), has no `recipe/inputs.yaml`, whose approved text fails the
+shape or whose voice check times out, or whose `sources/` holds a symlink (a case copies real files only), and a case
+that exists, unless `--replace` makes it again (the old case stays when the new one fails). `--from-examples` adds a
+case from each of the template's examples. Both take exactly one template.
+
+`dockitchen test <template> --live [--yes]` runs the template as it is now on each case's frozen inputs, with real
+model calls. It works in a temporary copy of the workspace, so no document of yours changes, and it includes template
+files you have not committed, new ones too. For each case it makes the draft (the case's `draft_note` is the instruction)
+and runs the template's review round, then prints the word count of the approved text and the new draft, the shape
+problems and the voice check of the new draft, how many points each reviewer raised by severity, and a diff of the
+draft against `approved.md`. Without `--yes` it makes no call and prints the cost: `live test of <n> cases costs <m>
+model calls; add --yes`. With `--yes` it ends with `<n> cases, <e> errors, <s> with shape problems`; exit 1 when a new
+draft has shape problems or every case errored. `--report FILE` appends the same as Markdown, `--json` as data.
+
+### `dockitchen ci`
+
+`dockitchen ci [--since REF] [--yes] [--pr] [--base BRANCH]` regenerates the documents made from repo files that
+changed. A template input with `type: file` is a path relative to the workspace root. At `dockitchen new`, the path must
+name a UTF-8 file of at most 1 MB inside the workspace (a link out of it is refused); `inputs.yaml` records the path and the
+seed holds the file's text, frozen, so a replay never reads the file again. Inputs of the other types behave as before.
+
+`ci` compares `REF` (default `HEAD~1`) with `HEAD`, finds each document whose file inputs are among the changed files,
+makes its seed again from the document's own template snapshot (never today's template) and the files as they are now,
+and runs `dockitchen replay <doc> seed --stale-only --yes`, so only the steps the new text makes stale run again. A
+document whose file was deleted, moved or lies outside the workspace is listed and skipped, with the reason.
+
+- Without `--yes`, it lists each document, the files that changed and the replay plan, and changes nothing.
+- With `--yes`, it regenerates in place and exits with the worst replay code.
+- With `--yes --pr`, it refuses a working tree with uncommitted or untracked changes (exit 2; ignored files do not count)
+  and then makes a branch `dockitchen-ci/<YYYYmmdd-HHMMSS>`, commits one commit per document
+  (`Regenerate <doc> after a change to <files>`), pushes the branch and opens one pull request with `gh pr create`
+  (`pull request: <url>`). Whatever happens, it checks the branch it started on out again and never pushes that
+  branch. On a detached `HEAD` give `--base`, the pull request's base branch (default: the current branch).
+  `--pr` without `--yes` exits 2. With nothing to regenerate it prints `nothing to regenerate` and exits 0; when every document
+  comes out unchanged it makes no pull request. If `gh` fails, the branch is pushed and the message says so, exit 2.
+  A replay that stops is still committed, and the pull request shows `replay exit <code>`.
+
+### `dockitchen github-action`
+
+`dockitchen github-action {test|publish|ci} [args]` is what the [GitHub Action](../how-to/run-dockitchen-in-ci.md) (the
+repository's `action.yml`) runs. It sets the commit identity of the repo from `DOCKITCHEN_GIT_NAME` and
+`DOCKITCHEN_GIT_EMAIL` (repo-local), and then:
+
+- `test`: `dockitchen test --all --report $GITHUB_STEP_SUMMARY` and your `args`.
+- `publish`: `dockitchen publish --pending --json` and your `args`. It prints one line per request and writes a table
+  (`document`, `target`, `status`, `step`, `path`, `error`) to the job summary.
+- `ci`: `dockitchen ci --since <the push's earlier commit, else HEAD~1> --yes --pr` and your `args`. On a detached `HEAD` with
+  `$GITHUB_BASE_REF` set and no `--base`, it adds `--base $GITHUB_BASE_REF`. A `--since` commit that the checkout lacks
+  stops it with `check out with fetch-depth: 0` (exit 2). `$DOCKITCHEN_CI_BACKEND` sets `WRITER_BACKEND` for the run.
+
+The exit code is the command's; an unknown mode exits 2. Model keys and `GITHUB_TOKEN` reach the commands only through
+the environment, and nothing prints an environment value.
+
 ## Plugins and sites
 
 ### `dockitchen plugins`
@@ -277,6 +382,11 @@ listed under `shadowed:`. `--json` prints `{plugins, shadowed, refused}`. See [t
 network call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A `note:` line says what
 could not be exercised (a destination with no contract settings cannot have its dry run checked); a note is not a
 failure. Without `--kind` it checks every kind that has a plugin of that name.
+
+### `dockitchen publish`
+
+`dockitchen publish <doc> <step>` runs a publish step of a document (an id from `dockitchen status`; any other step is
+refused). `--dry-run` previews it (below). `--pending` publishes the queue and `--to` publishes by hand, both below.
 
 ### `dockitchen publish --dry-run`
 
@@ -299,6 +409,14 @@ with `--json` one JSON list: each item has `file`, `doc`, `target`, `status` and
 published or nothing was pending, 1 when a request failed (the others still ran), 2 when the pull, a commit or the push
 failed (a failed pull publishes nothing; after a failed push the commits are local) or the arguments are wrong.
 
+The push sends the whole branch: it pushes `HEAD` to the upstream, so commits that were already on the branch and not
+yet pushed go out together with the publish commits (for example, the ones a push that was rejected earlier left behind).
+A branch that has diverged from the upstream stops at the pull, before anything is published. The retry uses
+`git pull --rebase --autostash`, so unrelated changes in the tree do not block it, and is refused when the incoming
+commits touch a file with uncommitted changes. The `--json` `commit` is the sha that was pushed, after a rebase too.
+A request the queue refuses (a setting it does not allow, an unknown target) is committed as `failed` and does not stop the
+others, so a daily job does not fail on it for ever.
+
 `dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...] [--dry-run]` does one publish by hand
 with the queue's rules: the destination must run as `server-queue`, `--set` takes only the keys a request may set,
 and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0 done, 1 failed, 2 bad
@@ -313,7 +431,17 @@ page frame is `<site>/_layout.html` with `{{title}}` and `{{content}}`, or a pla
 folder are copied as they are. `--library DIR` copies the Library into `<out>/library`. The output depends only on the
 files, so two builds are byte-identical. It prints `built <n> pages into <out>`. The `website` destination copies a
 document's local images to `<site>/<section>/<slug>/` and links them by name, so they land next to the page's
-`index.html`; an image outside the document folder, or one that is missing, stops the publish.
+`index.html`; an image outside the document folder, or one that is missing, stops the publish. Pages are written with LF line ends and the front matter `title`, `date`, `description` and `doc`. Images written as `![alt](path)` in a paragraph are copied and linked the same way (code spans, indented code and fenced code are left alone; a path with spaces is written `<path>`). A page that belongs to another document is not overwritten unless the settings say `update: true`.
+
+### `dockitchen site check`
+
+`dockitchen site check [--site DIR]` says whether the pages in the site folder (default `site`) still match what their
+documents published. It reads only: it writes neither the site nor `published.json`. A page made by the `website`
+destination names its document in its front matter (`doc`); `check` makes the page again from that document's publish
+step (found in `published.json`) and compares the text and the images beside it. It prints `ok <page>`,
+`not checked <page> (no doc in front matter)` for a page without a `doc` (written by hand, or by an older version), and
+`FAIL <page>: ...` with the first lines of the difference, or the image that is missing, a symlink or changed, or an
+unreadable front matter. Exit 0 when nothing differs, 1 when a page does, 2 with no site folder. Page names are written with `/`.
 
 ### `dockitchen site workflow`
 
@@ -332,6 +460,21 @@ session to republish it and then run `dockitchen library --published`, once per 
 0. It prints nothing when there is no usable workspace: none here, an unknown or missing `--workspace` or
 `$DOCKITCHEN_WORKSPACE`, or a workspace whose `requires` this version does not meet. Only an unknown hook name is an
 error (exit 2).
+
+## Windows
+
+DocKitchen runs on Windows with Python 3.10 or later, and the product's tests run on Windows in CI. Install it as on
+any system (`pip install dockitchen` or `uv tool install dockitchen`); `git` must be on `PATH`, as must `gh` or `glab`
+for the commands that use them.
+
+- The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
+  again once with `PYTHONUTF8=1` and returns that run's exit code. `PYTHONUTF8=0` in the environment keeps the legacy code page.
+  Steps that run your own programs get `PYTHONUTF8=1` too.
+- Recorded documents and prompts are compared byte for byte, so a git checkout that changes line ends would show as a
+  difference. Put a `.gitattributes` file with the line `* -text` at the top of a workspace repo that people use on
+  Windows, so git leaves every file as it is.
+- Programs are found as Windows finds them (a `claude.cmd` or `gh.exe` on `PATH` works), and a program that
+  DocKitchen stops (a timeout, a voice check that hangs) is stopped together with everything it started.
 
 ## Git sync
 

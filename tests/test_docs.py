@@ -54,7 +54,8 @@ EXAMPLE_HOST = "https://git.example.com/"
 
 
 def _console_blocks(text: str) -> list[list[tuple[str, list[str]]]]:
-    """Each ```console block as [(command, [expected output lines])]."""
+    """Each ```console block as [(command, [expected output lines])]. A line `[exit N]` is not output: it says the
+    command exits N (default 0)."""
     blocks = []
     for body in re.findall(r"^```console\n(.*?)^```", text, re.S | re.M):
         steps = []
@@ -65,6 +66,19 @@ def _console_blocks(text: str) -> list[list[tuple[str, list[str]]]]:
                 steps[-1][1].append(line)
         blocks.append(steps)
     return blocks
+
+
+def _exit_marker(expected: list[str]) -> tuple[int, list[str]]:
+    """The exit code a console example expects (its `[exit N]` line, else 0) and the other expected lines."""
+    code = 0
+    rest = []
+    for line in expected:
+        m = re.fullmatch(r"\[exit (\d+)\]", line)
+        if m:
+            code = int(m.group(1))
+        else:
+            rest.append(line)
+    return code, rest
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the examples print POSIX paths; they run on Linux and macOS")
@@ -97,7 +111,8 @@ def test_howto_examples_run(tmp_path):
                     cwd = (cwd / cmd[3:].strip()).resolve()
                     continue
                 p = subprocess.run([portable.exe("bash"), "-c", cmd], cwd=cwd, env=env, capture_output=True, text=True)
-                assert p.returncode == 0, f"{page.name}: `{cmd}` exited {p.returncode}: {p.stdout}{p.stderr}"
+                want_exit, expected = _exit_marker(expected)
+                assert p.returncode == want_exit, f"{page.name}: `{cmd}` exited {p.returncode}, not {want_exit}: {p.stdout}{p.stderr}"
                 got = (p.stdout + p.stderr).splitlines()
                 for want in expected:
                     rx = re.compile(".*".join(re.escape(part) for part in want.split("...")) + r"\Z")
@@ -190,3 +205,37 @@ def test_write_a_step_example_passes_the_contract_check(tmp_path, monkeypatch):
     finally:
         workspace._load.cache_clear()
         registry._reset()
+
+
+# -- Step 2.3 Task 11: test a template, run DocKitchen in CI, the new commands ------------------------------------------
+
+TWO_THREE_PAGES = ["how-to/test-a-template.md", "how-to/run-dockitchen-in-ci.md"]
+STEP_2_3_COMMANDS = ["test", "ci", "publish", "publish --pending", "site check", "github-action", "add <doc> plugin"]
+
+
+def test_two_three_pages_exist():
+    missing = [p for p in TWO_THREE_PAGES if not (DOCS / p).is_file()]
+    assert not missing, f"missing pages: {missing}"
+    if (ROOT / "mkdocs.yml").is_file():
+        nav = (ROOT / "mkdocs.yml").read_text()
+        assert all(p in nav for p in TWO_THREE_PAGES), "mkdocs.yml nav lacks a 2.3 page"
+
+
+def test_two_three_commands_documented():
+    headings = re.findall(r"^### `dockitchen ([^`]+)`", COMMANDS.read_text(), re.M)
+    missing = [c for c in STEP_2_3_COMMANDS if c not in headings]
+    assert not missing, f"commands with no heading in {COMMANDS.name}: {missing}"
+    for name in ("test", "ci", "github-action"):
+        assert name in cli.FORWARDING or name in _engine_commands(), name
+
+
+def test_exit_marker_in_console_examples():
+    steps = _console_blocks("```console\n$ false\n[exit 1]\n$ echo hi\nhi\n```\n")[0]
+    assert steps == [("false", ["[exit 1]"]), ("echo hi", ["hi"])]
+    assert _exit_marker(["[exit 1]"]) == (1, []) and _exit_marker(["hi"]) == (0, ["hi"])
+    import subprocess
+    assert subprocess.run(["bash", "-c", "exit 1"]).returncode == _exit_marker(["[exit 1]"])[0]
+
+
+def test_file_input_type_documented():
+    assert "type: file" in COMMANDS.read_text(), f"{COMMANDS.name} does not name the `type: file` input"
