@@ -3,7 +3,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .content import content_dir, find
+from .content import content_dir, content_dirs, find, listing
 from .store import sha
 
 _KINDS = {"writers": "writer", "reviewers": "reviewer", "illustrators": "illustrator",
@@ -24,6 +24,27 @@ class Persona:
     engine: str = ""
 
 
+def writer_skill(ref: str) -> Path:
+    """The SKILL.md of the writer `writers/<name>`. Each personas layer, workspace first, then the org pack: its
+    personas/writers/<name>/SKILL.md, then the skills/<name>/SKILL.md beside its personas folder (an Agent Skills
+    folder is a voice too). Nothing found: the missing personas path, so errors name it. check.py and references/
+    come from the folder holding the SKILL.md."""
+    name = ref.split("/", 1)[1] if "/" in ref else ref
+    for d in content_dirs("personas"):
+        for p in (d / ref / "SKILL.md", d.parent / "skills" / name / "SKILL.md"):
+            if p.is_file():
+                return p
+    return find("personas", f"{ref}/SKILL.md")
+
+
+def writer_skills() -> dict[str, Path]:
+    """{"writers/<name>": SKILL.md} for every writer voice in any layer, resolved as writer_skill does."""
+    names = {p.parent.name for p in listing("personas", "writers/*/SKILL.md")}
+    for d in content_dirs("personas"):
+        names |= {p.parent.name for p in (d.parent / "skills").glob("*/SKILL.md")}
+    return {f"writers/{n}": writer_skill(f"writers/{n}") for n in sorted(names)}
+
+
 def load_persona(ref: str) -> Persona:
     group = ref.split("/", 1)[0]
     if group not in _KINDS or "/" not in ref:
@@ -31,7 +52,7 @@ def load_persona(ref: str) -> Persona:
     kind = _KINDS[group]
     check_script = None
     if kind == "writer":          # a folder: SKILL.md, references/ and check.py all from the layer holding SKILL.md
-        skill = find("personas", f"{ref}/SKILL.md")
+        skill = writer_skill(ref)
         folder = skill.parent
         if not skill.is_file():
             raise FileNotFoundError(f"persona not found: {skill}")

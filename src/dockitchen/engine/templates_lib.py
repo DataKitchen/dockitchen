@@ -22,6 +22,7 @@ import yaml
 
 from dockitchen.engine.config import doc_paths, docs_root
 from dockitchen.engine.content import content_dir, find, listing, workspace_dir
+from dockitchen.engine.personas import writer_skill, writer_skills
 from dockitchen.engine.pyexec import actions_root
 from dockitchen.engine.store import sha
 
@@ -522,7 +523,7 @@ def validate(t: dict) -> list[str]:
     meta = (t.get("review") or {}).get("meta") or {}
     if meta.get("persona") and not find("personas", f"{meta['persona']}.md").is_file():
         errs.append(f"meta-review persona {meta['persona']!r} not found under writing/personas/")
-    if t.get("voice") and not find("personas", f"{t['voice']}/SKILL.md").is_file():
+    if t.get("voice") and not writer_skill(t["voice"]).is_file():
         errs.append(f"voice {t['voice']!r} not found under writing/personas/")
     try:
         dests = resolve_destinations(t)
@@ -564,7 +565,7 @@ def _loop_branch_problems(st: dict) -> list[str]:
     for v in vs:
         if not v.get("body"):
             errs.append(f"version {v.get('name')!r} needs body: (an instruction file)")
-        if v.get("voice") and not find("personas", f"{v['voice']}/SKILL.md").is_file():
+        if v.get("voice") and not writer_skill(v["voice"]).is_file():
             errs.append(f"version {v.get('name')!r}: voice {v['voice']!r} not found under writing/personas/")
         errs += [f"version {v.get('name')!r}: reviewer {r!r} not found" for r in v.get("panel") or []
                  if _reviewer_missing(r)]
@@ -959,7 +960,7 @@ def reviewer_texts() -> dict[str, dict]:
 
 def voice_choices() -> dict[str, dict]:
     """{"writers/<name>": {label, description, words, sha, text, users}}: every writer persona (a skill folder under
-    writing/personas/writers/), for the voice dropdown and the voice editor. `text` is SKILL.md, the part a page may
+    personas/writers/ or skills/), for the voice dropdown and the voice editor. `text` is SKILL.md, the part a page may
     edit; references/ and check.py are copied by a save as new, never edited from a page."""
     users: dict[str, list[str]] = {}
     for t in list_templates():
@@ -970,12 +971,11 @@ def voice_choices() -> dict[str, dict]:
         except TemplateError:
             continue
     out = {}
-    for f in listing("personas", "writers/*/SKILL.md"):
+    for ref, f in writer_skills().items():
         text = f.read_text()
         m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
         meta = (yaml.safe_load(m.group(1)) or {}) if m else {}
         head = re.search(r"^# (.+)$", text, re.M)
-        ref = f"writers/{f.parent.name}"
         desc = str(meta.get("description") or "")
         out[ref] = {"label": head.group(1).strip() if head else f.parent.name.replace("-", " ").capitalize(),
                     "description": (desc.split(". ")[0].rstrip(".") + ".") if desc else "",

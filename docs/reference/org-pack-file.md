@@ -21,6 +21,15 @@ the pack with `..`, is refused.
 
 Keys this version does not read are kept, unused.
 
+## A `skills/` folder is a writer voice
+
+A pack (or a workspace) may hold `skills/<name>/SKILL.md`, an Agent Skills folder, beside its `personas/` folder. The
+writer ref `writers/<name>` then resolves, layer by layer (workspace first, then the pack), to
+`personas/writers/<name>/SKILL.md`, and otherwise to `skills/<name>/SKILL.md`. So a generic writing skill is also a
+voice: a template says `voice: writers/<name>`, and the voice pickers and the flow canvas list it like any other. The
+voice's hash is the hash of the `SKILL.md` text. `check.py` and `references/true-stories.md` come from the folder
+that holds the `SKILL.md`. When both folders exist in one layer, `personas/` wins.
+
 ## Keys a pack may not set
 
 `venvs` and `site_repo` name paths on one machine. A pack that sets either is refused with an error. Set them in the

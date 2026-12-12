@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent     # the package: flow_canvas.html
 from dockitchen.engine import ids, store  # noqa: E402
 from dockitchen.engine.config import doc_paths, docs_root, state_file_for  # noqa: E402
 from dockitchen.engine.content import find  # noqa: E402
+from dockitchen.engine.personas import writer_skill  # noqa: E402
 from dockitchen.engine.pyexec import actions_root  # noqa: E402
 from dockitchen.workspace import settings as workspace_settings  # noqa: E402
 
@@ -451,7 +452,7 @@ def build(docname: str):
         # writing steps: draft, revise, rewrite, apply-review, edit
         sysp, userp = split_prompt(read(run / "prompt.md"))
         persona_rel = step_persona(st)
-        persona_dir = find("personas", persona_rel) if persona_rel else None
+        persona_dir = (writer_skill(persona_rel).parent if persona_rel.startswith("writers/") else find("personas", persona_rel)) if persona_rel else None
         persona_file = None if not persona_rel else persona_dir if persona_dir.is_file() else next(iter(sorted(persona_dir.glob("*.md"))), None) if persona_dir.is_dir() else None
         base_y = 300
         if prev_out is None:

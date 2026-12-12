@@ -33,6 +33,7 @@ from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root, is_doc
 from dockitchen.engine.content import content_dir
 from dockitchen.engine.graph import SEED
+from dockitchen.engine.personas import writer_skill
 from dockitchen.engine.steps import list_steps
 
 OK, STOPPED, BAD = 0, 1, 2
@@ -795,6 +796,15 @@ def _save_target(kind: str, rel: str) -> Path:
         _bad(str(e))
 
 
+def _save_folder(path: Path) -> Path:
+    """Like _save_target for a folder that already exists (a voice's): refused with the pack text when it is in the pack."""
+    from dockitchen.orgpack import PackFileError
+    try:
+        return content.writable(path)
+    except PackFileError as e:
+        _bad(str(e))
+
+
 def _pack_note(paths) -> str:
     """The commit-and-push note for the paths written into a local pack clone ("" when none were)."""
     return " ".join(content.override_note(p) for p in paths if content.owner(p) == "pack")
@@ -1037,7 +1047,7 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
     if action == "voice_save_as":
         if not tl._NAME.match(name):
             errs.append(f"new voice name {name!r}: lowercase letters, digits and dashes")
-        elif content.find("personas", f"writers/{name}").exists():
+        elif writer_skill(f"writers/{name}").is_file() or content.find("personas", f"writers/{name}").exists():
             errs.append(f"a voice named {name} already exists")
     elif action == "voice_save":
         name = base.split("/", 1)[1] if isinstance(base, str) and "/" in base else ""
@@ -1045,8 +1055,8 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
         errs.append("action must be voice_save or voice_save_as")
     if errs:
         _bad("refused: " + "; ".join(errs))
-    src = content.find("personas", f"writers/{base.split('/', 1)[1]}")
-    dest = _save_target("personas", f"writers/{name}") if action == "voice_save" else root / name
+    src = writer_skill(base).parent                    # a personas/writers/ folder or a skills/ folder
+    dest = _save_folder(src) if action == "voice_save" else root / name
     in_pack = content.owner(dest) == "pack"
     if action == "voice_save" and not rec.get("base_sha"):
         _bad("refused: saving over a voice needs base_sha (the text the page started from)")
