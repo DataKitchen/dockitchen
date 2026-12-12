@@ -260,6 +260,45 @@ Documents made before the change keep their snapshot; new ones see the example.
 whose latest `score` step scored at least the examples' best, best first (any scored document when no example has a
 score). It writes nothing and makes no model calls.
 
+## Plugins and sites
+
+### `dockitchen plugins`
+
+`dockitchen plugins [--json]` lists the backend, step and destination plugins that won, one `<kind> <name> <source>`
+line each (`bundled`, `entry-point:<package>`, `pack:<path>` or `workspace:<path>`). A `shadowed:` block lists plugins
+that lost to a higher one of the same kind and name, and a `refused:` block lists plugins that failed to load, with the
+reason. Precedence: workspace, then pack, then entry point, then bundled. `--json` prints `{plugins, shadowed,
+refused}`. See [the plugin API](plugin-api.md).
+
+### `dockitchen plugin check`
+
+`dockitchen plugin check <name> [--kind backend|step|destination]` runs a plugin against its contract: no model or
+network call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A `note:` line says what
+could not be exercised (a destination with no contract settings cannot have its dry run checked); a note is not a
+failure. Without `--kind` it checks every kind that has a plugin of that name.
+
+### `dockitchen publish --dry-run`
+
+`dockitchen publish <doc> <step> [--dry-run]` runs a publish step. With `--dry-run` it validates the step's settings,
+prints `dry run: <step> with <destination>` and the destination's preview, and writes nothing: no run, no entry in
+`published.json`. A failure (bad settings, a destination that cannot publish) prints `error: publish <step>: <reason>` and exits 2,
+with nothing recorded.
+
+### `dockitchen site build`
+
+`dockitchen site build [--site DIR] [--out DIR] [--library DIR]` renders every `<site>/**/*.md` (default folder `site`
+in the workspace) to `<out>/**/index.html` (default `_site`) and writes `<out>/index.html`: the page `index.md`, if there
+is one, and a list of the other pages, newest first. The front matter keys are `title`, `date` and `description`. The
+page frame is `<site>/_layout.html` with `{{title}}` and `{{content}}`, or a plain built-in one. Other files in the site
+folder are copied as they are. `--library DIR` copies the Library into `<out>/library`. The output depends only on the
+files, so two builds are byte-identical. It prints `built <n> pages into <out>`.
+
+### `dockitchen site workflow`
+
+`dockitchen site workflow [--force]` writes `.github/workflows/pages.yml`, a GitHub Pages deploy that installs this
+DocKitchen version and runs `site build`. An existing file is left as it is unless `--force`. Turn on Pages in the
+repository's settings with the source GitHub Actions.
+
 ## Hooks
 
 ### `dockitchen hook library`

@@ -1,0 +1,181 @@
+# Plugin API
+
+DocKitchen has three kinds of plugin: a **backend** (where model calls go), a **step** (a program that works on a
+document) and a **destination** (where a finished document goes). No stability promise before 1.0: `api_version` is
+the integer `1` for every plugin in this release, and the loader refuses any other value with a message that names the
+plugin and both versions.
+
+Plugins run with your full privileges, like `pip install`. See
+[SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+
+## The registry
+
+A plugin comes from one of four places. When two plugins have the same kind and name, the first of these wins:
+
+1. the workspace's `plugins:` map (source `workspace:<path>`)
+2. the org pack's `plugins:` map (`pack:<path>`)
+3. an installed package, through the `dockitchen.plugins` entry-point group (`entry-point:<package>`)
+4. the code that ships with DocKitchen (`bundled`)
+
+For destinations, a name in the older `publishers:` map wins over the `plugins:` manifests.
+
+A plugin that fails to load (a bad manifest, the wrong `api_version`, an import error) never blocks a valid one of the
+same name further down: the lower one is used and the broken one is listed under `refused:`. If nothing valid is left,
+the error names each refused candidate.
+
+`dockitchen plugins` prints one line per winning plugin (`<kind> <name> <source>`), then `shadowed:` (what lost, and to
+whom) and `refused:` (what failed, and why). `--json` prints `{plugins, shadowed, refused}`.
+
+Python: `dockitchen.plugins.registry` has `API_VERSION`, `find(kind, name)` (raises `PluginError`),
+`all_plugins(kind=None)`, `shadowed()`, `refused()` and `register_bundled(kind, name, obj)`. `Plugin` has `name`, `kind`,
+`api_version`, `source` and `obj`.
+
+## Entry points
+
+A package exposes a plugin in the group `dockitchen.plugins`. The entry point loads a module that defines:
+
+| Name | Value |
+| --- | --- |
+| `KIND` | `"backend"`, `"step"` or `"destination"` |
+| `NAME` | the plugin's name |
+| `API_VERSION` | `1` |
+| `BACKEND`, `STEP` or `DESTINATION` | a backend class, a step manifest dict, or a destination class or object |
+
+```toml
+[project.entry-points."dockitchen.plugins"]
+wiki = "my_package.wiki_destination"
+```
+
+## Manifest
+
+A step or destination plugin in a workspace or pack is a `plugin.yaml` file named in `plugins:`. The fields are
+published as [manifest.schema.json](schemas/manifest.schema.json).
+
+| Field | Kind | Meaning |
+| --- | --- | --- |
+| `api_version` | both | required; the integer `1` |
+| `kind` | both | required; `step` or `destination` |
+| `name` | both | the plugin's name (the `plugins:` key is the name that counts) |
+| `description` | both | one line |
+| `owner` | both | who maintains it |
+| `command` | step | required; the argv, a non-empty list. `"{python}"` is the interpreter running DocKitchen; an entry naming a file in the manifest's folder becomes its path |
+| `files` | step | files, relative to the manifest's folder, hashed with the manifest into the step's `code` input, so a change reruns the step |
+| `secrets` | step | the environment variable names of the only keys the step sees |
+| `timeout` | step | seconds, at least 1; default 600. The step's process group is killed after it, model calls included |
+| `reproducible` | step | `false`: a rerun reuses the prior run unless its inputs changed |
+| `module` | destination | required; a `.py` file, relative to the manifest, that defines `DESTINATION` |
+| `contract_settings` | destination | settings the contract check uses for a dry run |
+
+A plugin step goes stale when its manifest or a listed file changes, and when a file in the document's `sources/`
+folder changes.
+
+## The wire protocol
+
+A step is a subprocess. The messages are one JSON object per line. They are published as
+[step-message.schema.json](schemas/step-message.schema.json); the engine's side is `dockitchen.engine.step_host`.
+
+Engine to step, on stdin:
+
+| `type` | Fields | When |
+| --- | --- | --- |
+| `job` | `api_version`, `document`, `target`, `note`, `params`, `sources`, `secrets`, `run_dir`, `doc_root` | the first line. `document` is the Markdown with its id markers; `note` is the step file's body; `sources` maps a name to the absolute path of each file under the document's `sources/`; `secrets` lists the declared names, set in the environment; `run_dir` is the working directory |
+| `model_result` | `id`, `text` | the answer to a `model` line |
+| `model_error` | `id`, `error` | a `model` line the engine could not serve; the step goes on |
+
+Step to engine, on stdout:
+
+| `type` | Fields | Meaning |
+| --- | --- | --- |
+| `log` | `message` | a line for the run's log |
+| `model` | `id`, `role`, `system`, `user`, optional `model` | a model call; the step then reads its answer from stdin |
+| `asset` | `path` | a file the step wrote, relative to `run_dir` (never absolute, never `..`) |
+| `review` | `findings` | findings in the [findings contract](schemas/findings.schema.json) |
+| `variant` | `name`, `document` | another version, kept as `variants/<name>.md`; `name` is lowercase letters, digits, `_` and `-` |
+| `result` | `document` | the new document text; exactly one `result` or `error` ends the step |
+| `error` | `message` | the step refuses or fails; the step stops with the message |
+
+Anything else on stdout, a message that does not fit its schema, no `result` or `error`, a non-zero exit, a hang past
+the timeout, or any output after the last line stops the step. The engine names the plugin and shows the last 40
+lines of the step's stderr, and commits nothing from the run.
+
+The findings contract is `{reviewer, verdict, findings: [{target, severity, quote, issue, suggestion}]}`.
+
+## `step_api`
+
+`dockitchen.step_api` is the Python helper for the protocol. It uses only the standard library, so a plugin may copy
+the file.
+
+- `run(fn)` reads the job, calls `fn(document_text, ctx)` and sends the result. An exception becomes an `error` and
+  exit 1. `print()` inside `fn` goes to stderr.
+- `StepContext` attributes: `params` (dict), `sources` (name to path), `target`, `note`, `run_dir`, `doc_root`.
+- `ctx.log(message)`
+- `ctx.secret(name)`: a declared secret's value; `KeyError` for one the manifest does not declare, or one that is not set
+- `ctx.model(system, user, role="writer", model=None)`: a model call through the engine, returns the text. Raises
+  `step_api.ModelCallError` when the engine cannot serve it
+- `ctx.add_asset(path)`, `ctx.review(findings)`, `ctx.variant(name, text)`
+- `API_VERSION` is `1`
+
+## Destination
+
+A destination is a class (built with no arguments) or an object. It is not a subclass of anything; it has these
+members (`dockitchen.publishers.Destination`):
+
+| Member | Meaning |
+| --- | --- |
+| `name` | its name |
+| `validate(settings) -> list[str]` | problems with the settings, one sentence each; `[]` when fine. Runs before anything is published |
+| `preview(doc, settings) -> str` | what a publish would do |
+| `publish(doc, settings, dry_run=False) -> PublishResult` | does it. `PublishResult(target, record)`; `record` is stored in `published.json`. A failure raises `ValueError` with the reason: nothing is recorded |
+| `CONTRACT_SETTINGS` | optional dict of settings for the contract check |
+
+`settings` are the publish step's settings plus `doc_root`. The helpers `markdown_of`, `html_of`, `title_of`,
+`slug_of` and `doc_name` in `dockitchen.publishers.base` are for destinations to use. The bundled destinations are
+`file`, `command`, `webhook` and `website`. See [write a destination](../how-to/write-a-destination.md).
+
+## Backend
+
+A backend is registered as a zero-argument callable that returns a backend: a class with a no-argument constructor
+(what an entry point's `BACKEND` is) or a factory function. A backend has:
+
+| Member | Meaning |
+| --- | --- |
+| `name` | its registered name; the provider in `provider:model` |
+| `complete(system, user, model, read_dirs=None) -> Completion` | one call. `model` is the id with the provider prefix removed; `read_dirs` are folders of images the model may look at (a backend that cannot raises `BackendError`) |
+| `check() -> (status, reason)` | optional; `status` is `ok`, `skipped` or `failed`. Makes no network call. Used by `doctor` and `connect model` |
+| `price(model) -> (input, output, cache_read) or None` | optional; USD per million tokens |
+
+`dockitchen.backends.Completion` has `text`, `model`, `input_tokens`, `output_tokens`, `duration_s`, `command` and
+`cost_usd` (`None` when unknown). A failure raises `dockitchen.backends.BackendError(message, stderr="")`; the step
+stops with the message. Keys: `dockitchen.keys.get(name)` (environment, then keychain). See
+[connect a model](../how-to/connect-a-model.md).
+
+## Contract checks
+
+`dockitchen plugin check <name> [--kind backend|step|destination]` and `dockitchen.testing.contract` run a plugin
+against its contract. The checks make no model or network call, and each returns a list of problems (empty: it
+passes), so a third party can use them in its own tests:
+
+```python
+from dockitchen.testing import contract
+
+assert contract.check_step("my-step") == []
+assert contract.check_destination("wiki") == []
+assert contract.check_backend("my-backend") == []
+```
+
+- **backend**: it loads and builds; `check()` returns `(status, reason)`; a bundled backend's `complete()` is also run
+  with canned answers. A `skipped` or `failed` status is the machine's state, not a defect.
+- **step**: it runs once through the step host with a one-paragraph document, no params and a canned model answer. It
+  passes with a `result`, or with an `error` line the step wrote itself (for example "needs params.x"). Junk on stdout,
+  no result, a non-zero exit without a result, or a timeout fail, and so does a step that reads a canary
+  `ANTHROPIC_API_KEY` its manifest does not declare.
+- **destination**: `validate({})` returns a list of strings. With contract settings (a `CONTRACT_SETTINGS` attribute, or
+  `contract_settings` in the manifest), `validate` must accept them and `publish(doc, settings, dry_run=True)` must leave
+  a temporary workspace and working folder unchanged. Without them the dry run is not exercised, and `contract.notes(name)`
+  says so; that is not a failure.
+
+## Schemas
+
+Copies of the published JSON Schemas are in [`schemas/`](schemas/): `manifest.schema.json`,
+`step-message.schema.json`, `findings.schema.json` and `template.schema.json` (the template file). A test keeps them
+equal to the files in the package, `dockitchen/plugins/schemas/` and `dockitchen/engine/template_schema.json`.

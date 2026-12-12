@@ -1,0 +1,91 @@
+# Write a destination
+
+A destination is where a finished document goes. Four ship with DocKitchen: `file` (a file in the workspace),
+`command` (a program that reads the document on stdin), `webhook` (a JSON POST) and `website` (a page in the
+workspace's site folder, built by `dockitchen site build`). Write your own when the document must go somewhere else.
+
+A destination is a class or an object with three methods and a name:
+
+```python
+from dockitchen.publishers import PublishResult
+
+
+class Wiki:
+    name = "wiki"
+    CONTRACT_SETTINGS = {"folder": "wiki"}
+
+    def validate(self, settings: dict) -> list[str]:
+        """Problems with the settings, one sentence each. Run before anything is published. Do not touch anything."""
+        return [] if settings.get("folder") else ["wiki needs folder: a folder in the workspace"]
+
+    def preview(self, doc, settings: dict) -> str:
+        """What a publish would do, as text."""
+        return f"would write {settings['folder']}/page.md"
+
+    def publish(self, doc, settings: dict, dry_run: bool = False) -> PublishResult:
+        problems = self.validate(settings)
+        if problems:
+            raise ValueError("; ".join(problems))
+        if dry_run:
+            return PublishResult(target="(dry run)", record={})
+        ...  # write the page
+        return PublishResult(target="wiki", record={"path": "wiki/page.md"})
+
+
+DESTINATION = Wiki
+```
+
+- `doc` is the document: `doc.render(markers=False)` is its Markdown, `doc.elements` its parts. The helpers in
+  `dockitchen.publishers.base` (`markdown_of`, `html_of`, `title_of`, `slug_of`) cover the common needs.
+- `settings` are the publish step's settings (`--set key=value` on `dockitchen add <doc> publish`), plus `doc_root`, the
+  document's folder.
+- A failure is a `ValueError` with the reason. The publish stops, nothing is recorded in `published.json`, and
+  DocKitchen shows the reason.
+- `dockitchen publish <doc> <step> --dry-run` runs `validate` and prints `preview`; it never calls `publish` and
+  never writes anything. `publish(..., dry_run=True)` must write nothing too: the contract check calls it.
+- The `record` you return is stored in `published.json`; a republish may use it to replace only what this document
+  wrote. Never put a secret in it.
+- Secrets: take the name of a key in a setting (the `webhook` destination's `secret`) and read it with
+  `dockitchen.keys.get(name)`, never the key itself.
+
+## Register it
+
+Put the class in a `.py` file next to a manifest:
+
+```yaml
+name: wiki
+api_version: 1
+kind: destination
+description: Write the document into the team wiki folder.
+module: wiki.py
+contract_settings: {folder: wiki}
+```
+
+`module` is the file, relative to the manifest, that defines `DESTINATION` (a class, or an object). Name the manifest
+in the workspace file:
+
+```yaml
+plugins:
+  wiki: plugins/wiki/plugin.yaml
+```
+
+A package can ship a destination through the `dockitchen.plugins` entry-point group instead: the entry point's module
+defines `KIND = "destination"`, `NAME`, `API_VERSION = 1` and `DESTINATION`. The older `publishers: {name: file.py}`
+map still works (a function `name(doc, settings) -> PublishResult`); a name in that map wins over a `plugins:`
+manifest of the same name.
+
+## Check it
+
+```text
+dockitchen plugin check wiki
+```
+
+The check calls `validate({})` and expects a list of strings. If the destination supplies contract settings (a
+`CONTRACT_SETTINGS` attribute, or `contract_settings` in the manifest), it also calls `validate` with them and runs
+`publish(doc, settings, dry_run=True)` in a temporary workspace with an empty `site/` folder, and fails if anything
+under the temporary folder changed. Without contract settings the dry run cannot be exercised (real settings make a
+destination refuse before it writes), so the command prints a note and does not fail. The check cannot see writes
+outside the temporary folders, so keep a dry run free of side effects.
+
+Then publish a document with it: `dockitchen add <doc> publish --publisher wiki --set folder=wiki`, and
+`dockitchen publish <doc> <step> --dry-run` to see what would happen.

@@ -35,7 +35,7 @@ def test_commands_documented():
     assert not missing, f"commands with no '### `dockitchen <cmd>`' heading in {COMMANDS.name}: {missing}"
     assert len(documented) == len(set(documented)), "a command is documented twice"
     top = {c.split()[0] for c in documented}
-    known = set(cli.FORWARDING) | set(cli.SETUP) | {"workspace", "hook"} | set(_engine_commands())
+    known = set(cli.FORWARDING) | set(cli.SETUP) | {"workspace", "hook", "plugins", "plugin"} | set(_engine_commands())
     assert top <= known, f"headings for commands that do not exist: {sorted(top - known)}"
 
 
@@ -99,3 +99,91 @@ def test_howto_examples_run(tmp_path):
                 for want in expected:
                     rx = re.compile(".*".join(re.escape(part) for part in want.split("...")) + r"\Z")
                     assert any(rx.match(g) for g in got), f"{page.name}: `{cmd}` did not print {want!r}: {got}"
+
+
+# -- Step 2.2b Task 12: plugin how-tos, the API reference, published schemas, SECURITY.md --------------------------------
+
+DOCS = ROOT / "docs"
+PLUGIN_PAGES = ["how-to/write-a-reviewer.md", "how-to/write-a-step.md", "how-to/write-a-destination.md",
+                "how-to/connect-a-model.md", "reference/plugin-api.md"]
+STEP_2_2B_COMMANDS = ["plugins", "plugin check", "connect model", "site build", "site workflow", "publish --dry-run"]
+
+
+def test_plugin_pages_exist():
+    missing = [p for p in PLUGIN_PAGES if not (DOCS / p).is_file()]
+    assert not missing, f"missing pages: {missing}"
+    assert (ROOT / "SECURITY.md").is_file()
+    if (ROOT / "mkdocs.yml").is_file():
+        nav = (ROOT / "mkdocs.yml").read_text()
+        assert all(p in nav for p in PLUGIN_PAGES), "mkdocs.yml nav lacks a plugin page"
+
+
+def test_plugin_commands_documented_and_real():
+    documented = COMMAND.findall(COMMANDS.read_text())
+    missing = [c for c in STEP_2_2B_COMMANDS if c not in documented]
+    assert not missing, f"commands with no heading in {COMMANDS.name}: {missing}"
+    import pytest
+    from dockitchen.site_cli import main as site_main
+    for sub in ("build", "workflow"):          # --help exits 0 only for a real subcommand
+        with pytest.raises(SystemExit) as e:
+            site_main([sub, "--help"])
+        assert e.value.code == 0
+    assert "plugins" in cli._parser().format_help() and "plugin" in cli._parser().format_help()
+
+
+def test_published_schemas_equal_the_packaged_files():
+    import dockitchen
+    pkg = Path(dockitchen.__file__).resolve().parent
+    pairs = {f"{n}.schema.json": pkg / "plugins" / "schemas" / f"{n}.schema.json"
+             for n in ("manifest", "step-message", "findings")}
+    pairs["template.schema.json"] = pkg / "engine" / "template_schema.json"
+    for name, packaged in pairs.items():
+        published = DOCS / "reference" / "schemas" / name
+        assert published.is_file(), f"{name} is not published under docs/reference/schemas/"
+        assert published.read_bytes() == packaged.read_bytes(), f"{name} differs from {packaged}"
+
+
+def test_security_policy_names_the_private_report_route():
+    text = (ROOT / "SECURITY.md").read_text()
+    assert "Report a vulnerability" in text and "DataKitchen/dockitchen" in text
+    assert "sandbox" in text and "full privileges" in text
+    assert "@" not in text, "SECURITY.md must not invent an email address"
+
+
+def _titled_blocks(text: str) -> dict[str, str]:
+    return {m.group(2): m.group(3) for m in re.finditer(r'^```(\w+) title="([^"]+)"\n(.*?)^```', text, re.S | re.M)}
+
+
+def test_write_a_step_example_passes_the_contract_check(tmp_path, monkeypatch):
+    """The two files shown in the how-to are written into a temp workspace as they are and pass check_step; the step
+    also does what the page says (trims trailing spaces, logs the count) when run through the step host."""
+    import yaml
+    from dockitchen import workspace
+    from dockitchen.engine import step_host
+    from dockitchen.plugins import registry
+    from dockitchen.testing import contract
+    files = _titled_blocks((HOWTO / "write-a-step.md").read_text())
+    assert set(files) == {"plugin.yaml", "trim_space.py"}, sorted(files)
+    plugin = tmp_path / "ws" / "plugins" / "trim-space"
+    plugin.mkdir(parents=True)
+    for name, body in files.items():
+        (plugin / name).write_text(body)
+    manifest = yaml.safe_load(files["plugin.yaml"])
+    (tmp_path / "ws" / workspace.FILE).write_text(yaml.safe_dump({"plugins": {manifest["name"]: "plugins/trim-space/plugin.yaml"}}))
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(tmp_path / "ws"))
+    workspace._load.cache_clear()
+    registry._reset()
+    try:
+        assert contract.check_step("trim-space") == []
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        res = step_host.run_plugin_step(
+            registry.find("step", "trim-space").obj,
+            {"document": "# T  \n\nbody \n", "target": None, "note": "", "params": {}, "sources": {},
+             "run_dir": str(run_dir), "doc_root": str(tmp_path)},
+            model_cb=lambda *a: "unused")
+        assert res.ok, res.error
+        assert res.document == "# T\n\nbody\n" and res.logs == ["trimmed 2 line(s)"]
+    finally:
+        workspace._load.cache_clear()
+        registry._reset()

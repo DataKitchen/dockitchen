@@ -1,0 +1,648 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "writing/templates/schema.json",
+  "title": "Writer template (template.yaml)",
+  "description": "One schema for Phase 1 (writing/templates/<name>/template.yaml) and Phase 2 (dockitchen templates/<name>/template.yaml). File paths are relative to the template's own folder, or to writing/templates/ when they start with _shared/. A child template (extends) holds only what it changes; see the merge rules in writer/docs/2026-12-02-writer-templates-plan.md.",
+  "type": "object",
+  "required": [
+    "name",
+    "label",
+    "version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,48}$",
+      "description": "Folder name; flat, no owner prefix."
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Library picker and canvas badge label."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Bumped by every save to this template."
+    },
+    "extends": {
+      "type": "string",
+      "description": "Parent template name. One level only."
+    },
+    "kind": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "site": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "blog",
+            "answer"
+          ]
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "line",
+              "text",
+              "list"
+            ],
+            "default": "line"
+          },
+          "required": {
+            "type": "boolean",
+            "default": false
+          },
+          "default": {
+            "type": "string"
+          },
+          "ends_with": {
+            "type": "string",
+            "description": "The value must end with this text (an answer's question ends in ?)."
+          }
+        }
+      }
+    },
+    "brief": {
+      "type": "string",
+      "description": "Markdown file: the start of the seed. {input_key} placeholders are filled from the inputs."
+    },
+    "include": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Shared rule files added to the seed after the brief."
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Short must/never lines added to the seed."
+    },
+    "voice": {
+      "type": "string",
+      "description": "Writer persona under personas/ (writers/<name>): the workspace's or the org pack's personas/."
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(section:[a-z0-9-]+|title-question)$"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Named checks check-shape runs: faq-last, faq-first-key-points, answer-words, faq-questions."
+        },
+        "guidance": {
+          "type": "string",
+          "description": "Markdown file: how the required shape is written (goes into the seed and the draft prompt)."
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "description": "Steps that run on their own after every document draft, before the review round (Stage 2). A plugin is Python in the template folder (plugins/<file>.py), copied into each document's snapshot. A `loop` step repeats the review round until a target (it replaces the automatic review round); a `branch` step makes 2-4 named versions, and the steps after it run once per version.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "label": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "python",
+              "plugin",
+              "review",
+              "revise",
+              "loop",
+              "branch"
+            ]
+          },
+          "calls": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Model calls (for the cost line); a conditional step counts as if it runs."
+          },
+          "run": {
+            "type": "string",
+            "description": "python: plugins/<file>.py (in the template) or actions/<file>.py (in writer/)"
+          },
+          "venv": {
+            "type": "string",
+            "description": "python: run the plugin in this named interpreter (a name in the workspace's venvs:)"
+          },
+          "plugin": {
+            "type": "string",
+            "description": "plugin: the name of a step plugin (the workspace's or pack's plugins:, an installed entry point, or bundled)"
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "plugin: narrows the secrets the plugin's manifest declares to these names (never widens them)"
+          },
+          "params": {
+            "type": "object",
+            "description": "python and plugin: passed to the step (ctx.params); a child template can override them"
+          },
+          "reviewers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "review: reviewer personas (a name under reviewers/, or illustrators/<name> for a writer of image text)"
+          },
+          "body": {
+            "type": "string",
+            "description": "revise: a Markdown file in the template with the instruction"
+          },
+          "scope": {
+            "enum": [
+              "document",
+              "section",
+              "paragraph"
+            ],
+            "default": "document"
+          },
+          "target": {
+            "type": "string",
+            "description": "a role target: section:<slug> or first-paragraph"
+          },
+          "when": {
+            "type": "string",
+            "description": "missing section:<slug> | has section:<slug> | has images | shape-fails"
+          },
+          "meta": {
+            "type": "boolean",
+            "default": false,
+            "description": "review: run the meta-review after it (normally only the review round does)"
+          },
+          "uses": {
+            "type": "string",
+            "description": "the id of an earlier template step whose output this step reads (images read the section summaries)"
+          },
+          "free_form": {
+            "type": "boolean",
+            "description": "review: the persona's own output format instead of numbered review points (the section summarizer)"
+          },
+          "until": {
+            "type": "string",
+            "description": "loop: the target: ai_score < X, score >= N[:rubric] or no_high_points"
+          },
+          "max_rounds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 3,
+            "description": "loop: most review rounds (hard cap 5)"
+          },
+          "panel": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "loop: reviewer personas (default: the template's review.panel)"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/branch_version"
+            },
+            "description": "branch: 2-4 versions; a child template's versions replace the parent's whole list"
+          },
+          "then": {
+            "oneOf": [
+              {
+                "enum": [
+                  "review",
+                  "none"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "review",
+                      "none",
+                      "loop"
+                    ]
+                  },
+                  "until": {
+                    "type": "string"
+                  },
+                  "max_rounds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  }
+                }
+              }
+            ],
+            "description": "branch: what each version runs after its revise step: review (one review round, the default), none, or {action: loop, until, max_rounds}"
+          },
+          "pick": {
+            "enum": [
+              "human",
+              "judge"
+            ],
+            "description": "branch: judge picks a version by pairwise judging; human (or none) leaves it to the canvas"
+          }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "panel": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reviewer persona names under personas/reviewers/ (the workspace's or the org pack's)."
+        },
+        "meta": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "persona": {
+              "type": "string",
+              "description": "Under personas/ (judges/<name>): the workspace's or the org pack's."
+            },
+            "model": {
+              "type": "string"
+            },
+            "priorities": {
+              "type": "string",
+              "description": "Markdown file added after the persona text."
+            },
+            "max_picks": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "auto": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        }
+      }
+    },
+    "images": {
+      "type": "object",
+      "description": "Image style and params (Stage 1: the style Claude's image step uses)."
+    },
+    "examples": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Stage 2: published document names used as examples in prompts."
+    },
+    "destinations": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "set": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "destination": {
+      "title": "Writer destination (destinations/<name>.yaml: the workspace's or the org pack's)",
+      "type": "object",
+      "required": [
+        "name",
+        "label",
+        "runs",
+        "how"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,48}$"
+        },
+        "label": {
+          "type": "string"
+        },
+        "runs": {
+          "enum": [
+            "server-queue",
+            "claude-session"
+          ]
+        },
+        "how": {
+          "type": "string",
+          "description": "The destination that publishes: a bundled one (file, command, webhook), a plugin destination, or a publisher function the workspace or its pack names."
+        },
+        "settings": {
+          "type": "object"
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "republish": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "image_style": {
+      "title": "Image style (templates/_shared/image-styles/<name>.yaml: the workspace's or the org pack's)",
+      "type": "object",
+      "required": [
+        "name",
+        "label",
+        "hero",
+        "figure"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,48}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "eyebrow": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "hero": {
+          "type": "object",
+          "required": [
+            "layout"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "layout": {
+              "enum": [
+                "split",
+                "full",
+                "title-card",
+                "website-title-card"
+              ]
+            },
+            "illustration": {
+              "enum": [
+                "checklist",
+                "flow",
+                "none"
+              ]
+            },
+            "sizes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "w",
+                  "h"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^hero(-[a-z0-9]+)?$"
+                  },
+                  "w": {
+                    "type": "integer",
+                    "minimum": 200,
+                    "maximum": 4000
+                  },
+                  "h": {
+                    "type": "integer",
+                    "minimum": 200,
+                    "maximum": 4000
+                  },
+                  "format": {
+                    "enum": [
+                      "png",
+                      "jpg"
+                    ]
+                  }
+                }
+              }
+            },
+            "generator": {
+              "enum": [
+                "writer",
+                "website"
+              ],
+              "description": "writer: the Playwright brand generator, layouts and colors from this style; website: the script the workspace names in site_hero_script, run in the website repo"
+            },
+            "motif": {
+              "enum": [
+                "outlier",
+                "weekly",
+                "drop",
+                "layer",
+                "gap",
+                "receipt"
+              ],
+              "description": "website generator: the chart drawn on the title card"
+            }
+          }
+        },
+        "figure": {
+          "type": "object",
+          "required": [
+            "layout"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "layout": {
+              "enum": [
+                "cards",
+                "quote"
+              ]
+            },
+            "w": {
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 4000
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 4000
+            }
+          }
+        },
+        "colors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "primary",
+            "primary_dark",
+            "deep",
+            "soft",
+            "accent",
+            "ink",
+            "mute",
+            "background",
+            "grid"
+          ],
+          "properties": {
+            "primary": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "primary_dark": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "deep": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "soft": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "accent": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "ink": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "mute": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "background": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "grid": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            }
+          }
+        }
+      }
+    },
+    "branch_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "body"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "label": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string",
+          "description": "a Markdown file in the template with the version's instruction (like _shared/cut-jargon.md)"
+        },
+        "voice": {
+          "type": "string",
+          "description": "writers/<name>: the version's writer (default: the template's voice)"
+        },
+        "panel": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the version's reviewers (default: the template's)"
+        },
+        "destination": {
+          "type": "string",
+          "description": "the destination this version is published to"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,135 @@
+# Write a step
+
+A step plugin is a program that DocKitchen runs on a document. It reads the document's text, does its work, and
+returns the new text. It can ask the engine for a model call, report review findings, add files and offer variants.
+Nothing about it is Python-only: the protocol is JSON lines on stdin and stdout, and `dockitchen.step_api` is the
+small helper that speaks it for a Python step. No stability promise before 1.0: `api_version` is the integer `1`.
+
+A step plugin has a manifest (`plugin.yaml`) and the program it runs. This example trims trailing spaces from every
+line and logs how many lines it changed. It makes no model call. The page's test writes the two files below into a
+temporary workspace and runs them through `dockitchen.testing.contract.check_step`, so they are the real ones.
+
+`plugins/trim-space/plugin.yaml`:
+
+```yaml title="plugin.yaml"
+name: trim-space
+api_version: 1
+kind: step
+description: Remove trailing spaces from every line of the document.
+command: ["{python}", "trim_space.py"]
+files: [trim_space.py]
+timeout: 60
+reproducible: true
+```
+
+`plugins/trim-space/trim_space.py`:
+
+```python title="trim_space.py"
+from dockitchen import step_api
+
+
+def trim(doc: str, ctx: step_api.StepContext) -> str:
+    lines = doc.split("\n")
+    out = [line.rstrip() for line in lines]
+    ctx.log(f"trimmed {sum(a != b for a, b in zip(lines, out))} line(s)")
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    step_api.run(trim)
+```
+
+`step_api.run(fn)` reads the job, calls `fn(document_text, ctx)` and sends the result. If `fn` raises, it sends an
+`error` and exits 1. While `fn` runs, `print()` goes to stderr, so a stray print cannot break the protocol; the engine
+keeps the last 40 lines of stderr and shows them when the step fails.
+
+## Register it
+
+Name the manifest in the workspace file (or the org pack's), relative to the file that names it:
+
+```yaml
+plugins:
+  trim-space: plugins/trim-space/plugin.yaml
+```
+
+Check it, with no model or network call:
+
+```text
+dockitchen plugin check trim-space
+```
+
+The check runs the step on a one-paragraph document and passes when it returns a result. A step that answers with a
+protocol `error` of its own (for example "needs params.x" when the check gives it no params) also passes: that is
+correct use of the protocol. Junk on stdout, no result, a non-zero exit without a result, a timeout, or reading a
+secret the manifest does not declare fail. See [the plugin API](../reference/plugin-api.md#contract-checks).
+
+## Use it in a document
+
+Add a step file to the document's `recipe/steps/`, for example `s001-trim.md` after the step it should follow:
+
+```yaml
+---
+id: s001
+after: seed
+action: plugin
+plugin: trim-space
+params: {mode: strict}
+---
+Optional note for the step. The program receives it as `ctx.note`.
+```
+
+`params:` reaches the program as `ctx.params`. `target:` (as for other steps) reaches it as `ctx.target`. The files
+under the document's `sources/` folder reach it as `ctx.sources`, a map from name to absolute path.
+
+Run it like any step: `dockitchen run <doc> <step>`. The run folder records the plugin's name and where it came from
+(`plugin trim-space workspace:<path>`), a hash of the manifest and its `files:` (`code`), the log lines, and any
+findings, variants and files.
+
+## Ask for a model call
+
+A model call goes through the engine, which picks the backend, records the call in `call.md` and owns the keys. The
+step never sees a backend key.
+
+```python
+def polish(doc: str, ctx: step_api.StepContext) -> str:
+    return ctx.model("Fix typos. Return the whole document.", doc, role="writer")
+```
+
+`role` is one of `writer`, `reviewer`, `meta-review`, `design` or `template`; the engine resolves it like any other
+call of that role (see [connect a model](connect-a-model.md)). A plugin's call does not read the document's recorded
+default model, so it follows the role's configured model. `ctx.model(..., model="anthropic:claude-haiku-5-5")` names
+one. A call the engine cannot serve raises `step_api.ModelCallError`.
+
+Other helpers: `ctx.add_asset("out/chart.png")` records a file the step wrote (a path inside the run folder),
+`ctx.review(findings)` reports [findings](write-a-reviewer.md#findings-from-a-step), and `ctx.variant("short", text)`
+keeps another version as `variants/short.md`.
+
+## Secrets
+
+A step sees only the secrets its manifest declares. The manifest is the only place that declares them:
+
+```yaml
+secrets: [PUBLISH_TOKEN]
+```
+
+The engine looks each name up (environment first, then the OS keychain) and sets it in the step's environment;
+`ctx.secret("PUBLISH_TOKEN")` reads it. A step file may add `secrets: [...]` to its front matter, but only to narrow
+the list: a name the manifest does not declare stops the step. A backend key such as `ANTHROPIC_API_KEY` is never in
+the step's environment unless the manifest declares it.
+
+## What the step runs in
+
+The step runs in its run folder, in its own process group, with a minimal environment (`PATH`, `HOME`, `LANG`,
+`TMPDIR`) plus its declared secrets. After `timeout` seconds (default 600, model calls included) the whole group is
+killed. A step that writes junk to stdout, exits non-zero or hangs stops with a message that names the plugin and
+shows the tail of its stderr; nothing from the run is committed. This is not a sandbox: see
+[SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+
+A plugin step goes stale when its manifest or a file in its `files:` list changes, and when a file in the document's
+`sources/` folder changes. `reproducible: false` makes a rerun reuse the prior run unless its inputs changed.
+
+## Not Python
+
+Any program works. Read one JSON line from stdin (the `job`), write JSON lines to stdout, end with exactly one
+`result` or `error`. The messages are in [the plugin API](../reference/plugin-api.md#the-wire-protocol) and the
+[published schema](../reference/schemas/step-message.schema.json). Set `command` to the program's argv.
