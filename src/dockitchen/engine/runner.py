@@ -1185,20 +1185,48 @@ def _call_body(r: _Run, stop: Optional[_Stopped] = None) -> str:
     return "\n".join(head + r.lines) + "\n"
 
 
+CHECK_REPLAY_MARKER = ".dockitchen-check-replay"     # check-replay writes it in its temp copy: the stash path
+
+
 def _restore_kept(doc: str, step_id: str) -> None:
-    """check-replay (engine/replaycheck.py) sets a non-reproducible step's recorded runs aside so that the steps before
-    it, which ran before those runs existed, do not see their ids as used; they come back when the step is reached."""
+    """check-replay (engine/replaycheck.py) sets a non-reproducible step's folder aside so that the steps before it,
+    which ran before its runs existed, do not see their ids as used; the folder comes back whole when the step is
+    reached. Only in a check-replay copy: DOCKITCHEN_CHECK_REPLAY=1, the workspace holds the marker naming the stash,
+    the stash is outside the workspace and the document inside it. Anywhere else this does nothing."""
+    from dockitchen import workspace
     stash = os.environ.get("DOCKITCHEN_CHECK_REPLAY_KEPT")
-    kept = Path(stash) / step_id if stash else None
-    if kept is None or not kept.is_dir():
+    if not stash or os.environ.get("DOCKITCHEN_CHECK_REPLAY") != "1":
         return
+    root = Path(workspace.settings().root).resolve()
+    stash_dir = Path(stash).resolve()
+    marker = root / CHECK_REPLAY_MARKER
+    if not marker.is_file() or marker.read_text().strip() != str(stash_dir) or stash_dir.is_relative_to(root):
+        return
+    kept = stash_dir / step_id
     dest = doc_paths(doc).build / step_id
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "runs").mkdir(exist_ok=True)
-    for run in (kept / "runs").iterdir():
-        shutil.move(str(run), str(dest / "runs" / run.name))
-    shutil.move(str(kept / "latest"), str(dest / "latest"))
+    if not kept.is_dir() or not dest.resolve().is_relative_to(root):
+        return
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(kept), str(dest))
+        return
+    _merge_back(kept, dest)
     shutil.rmtree(kept)
+
+
+def _merge_back(src: Path, dest: Path) -> None:
+    """Move everything in `src` into the existing folder `dest`: folders merge, files replace, and a run folder that is
+    already there is an error (never a run nested in a run)."""
+    for p in src.iterdir():
+        to = dest / p.name
+        if p.is_dir() and to.is_dir():
+            if dest.name == "runs":
+                raise RuntimeError(f"check-replay: run {p.name} of {dest.parent.name} is already in the copy")
+            _merge_back(p, to)
+        else:
+            if to.is_dir():
+                shutil.rmtree(to)
+            shutil.move(str(p), str(to))
 
 
 def run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:

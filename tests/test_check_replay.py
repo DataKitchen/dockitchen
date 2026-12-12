@@ -477,3 +477,79 @@ def test_is_reproducible_follows_step_and_manifest(monkeypatch, tmp_path):
         assert not runner.is_reproducible(Step(id="s1", after="s0", action="plugin", plugin="costly"))
     finally:
         workspace._load.cache_clear()
+
+
+def _plugin_doc(monkeypatch, tmp_path):
+    """DOC with draft -> non-reproducible plugin step -> revise, recorded and committed; returns (root, cli, pid)."""
+    from dockitchen.engine.steps import Step, list_steps, new_step_path, next_step_id, save_step
+    root, cli = _workspace(monkeypatch, tmp_path, Path(__file__).resolve().parent / "fixtures" / "steps_unrep")
+    cli("add", DOC, "draft", "--body", "Draft it.")
+    draft = list_steps(DOC)[-1].id
+    cli("run", DOC, draft, "--no-review", replies=[DRAFT])
+    pid = next_step_id(DOC)
+    save_step(Step(id=pid, after=draft, action="plugin", plugin="costly",
+                   extra={"params": {"marker": str(tmp_path / "marker.txt")}}, path=new_step_path(DOC, pid, "costly")))
+    cli("run", DOC, pid, replies=["A new closing paragraph."])
+    cli("add", DOC, "revise", "--after", pid, "--body", "Tighten it.")
+    cli("run", DOC, list_steps(DOC)[-1].id, replies=[APPLY])
+    return root, cli, pid
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def test_check_replay_puts_a_kept_step_folder_back_byte_for_byte(monkeypatch, tmp_path, capsys):
+    """The kept step's whole folder comes back in the copy: every recorded file (an extra file too) with the same
+    bytes, no run nested in another, and the replayed step's document has the recorded ids."""
+    from dockitchen import workspace
+    from dockitchen.engine import replaycheck
+    from dockitchen.engine.document import Document
+    root, cli, pid = _plugin_doc(monkeypatch, tmp_path)
+    step_dir = root / "docs" / DOC / "build" / pid
+    (step_dir / "notes.txt").write_text("kept with the step\n")
+    _commit(root)
+    recorded = _files(step_dir)
+    latest = (step_dir / "latest").read_text().strip()
+    recorded_ids = Document.parse((step_dir / "runs" / latest / "document.md").read_text()).ids()
+    seen = {}
+    real_compare = replaycheck._compare
+
+    def spy(rec, rep, roots):
+        copy_dir = Path(roots[0]) / "docs" / DOC / "build" / pid
+        seen["files"] = _files(copy_dir)
+        seen["runs"] = sorted(p.name for p in (copy_dir / "runs").iterdir())
+        seen["ids"] = Document.parse(rep[pid]["document.md"]).ids()
+        return real_compare(rec, rep, roots)
+
+    monkeypatch.setattr(replaycheck, "_compare", spy)
+    try:
+        code, out = _check(capsys, DOC)
+    finally:
+        workspace._load.cache_clear()
+    assert code == 0, out
+    for rel, data in recorded.items():
+        if rel != "latest":
+            assert seen["files"].get(rel) == data, rel
+    assert seen["ids"] == recorded_ids
+    assert all(not (n in rel.split("/")[2:]) for rel in seen["files"] for n in seen["runs"] if rel.startswith("runs/"))
+    assert len(seen["runs"]) == len([p for p in (step_dir / "runs").iterdir()]) + 1     # the recorded runs + the reuse
+
+
+def test_check_replay_env_vars_alone_never_touch_a_real_document(monkeypatch, tmp_path):
+    """DOCKITCHEN_CHECK_REPLAY=1 and DOCKITCHEN_CHECK_REPLAY_KEPT leaking into an ordinary run move nothing: the
+    workspace is not a check-replay copy."""
+    root, cli, pid = _plugin_doc(monkeypatch, tmp_path)
+    stash = tmp_path / "kept"
+    fake = stash / pid / "runs" / "99-intruder-261212000000"
+    fake.mkdir(parents=True)
+    (fake / "document.md").write_text("# not this document\n")
+    (stash / pid / "latest").write_text(fake.name)
+    before = _files(stash)
+    monkeypatch.setenv("DOCKITCHEN_CHECK_REPLAY", "1")
+    monkeypatch.setenv("DOCKITCHEN_CHECK_REPLAY_KEPT", str(stash))
+    cli("run", DOC, pid, replies=["Another answer."])
+    step_dir = root / "docs" / DOC / "build" / pid
+    assert not (step_dir / "runs" / fake.name).exists()
+    assert (step_dir / "latest").read_text().strip() != fake.name
+    assert _files(stash) == before

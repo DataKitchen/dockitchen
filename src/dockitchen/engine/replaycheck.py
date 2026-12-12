@@ -390,6 +390,8 @@ def _check_in(ws_root: Path, rel: Path, doc: str, tmp: Path) -> Result:
     user = _run_user(doc_root, plan.steps)
     stash = tmp / "kept"
     trim_runs(doc_root, keep, stash)
+    from dockitchen.engine.runner import CHECK_REPLAY_MARKER
+    (copy / CHECK_REPLAY_MARKER).write_text(str(stash.resolve()))
     kept = _runs(doc_root) | {doc_root / "build" / sd.name / "runs" / r.name
                               for sd in (stash.iterdir() if stash.is_dir() else []) for r in (sd / "runs").iterdir()}
     af = tmp / "answers.json"
