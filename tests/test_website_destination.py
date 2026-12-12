@@ -479,3 +479,28 @@ def test_paragraph_image_outside_the_doc_refused(engine_env, site):
     missing = Document.parse(PARA_BODY.replace("build/s003/runs/1/hero.png", "build/gone.png"))
     with pytest.raises(ValueError, match="is not there"):
         get_publisher("website").publish(missing, settings(engine_env, slug="i"))
+
+
+def test_code_spans_and_indented_code_keep_image_syntax(engine_env, site):
+    text = ("<!-- t -->\n# Code\n\n<!-- p:p1 -->\nWrite `![x](gone.png)` for an image.\n\n<!-- p:p2 -->\n"
+            "Example:\n    ![y](gone2.png)\n\n<!-- p:p3 -->\nText\n```\n![z](gone3.png)\n```\n")
+    r = get_publisher("website").publish(Document.parse(text), settings(engine_env, slug="c"))
+    body = front_and_body(site / "pages" / "c.md")[1]
+    for kept in ("`![x](gone.png)`", "    ![y](gone2.png)", "![z](gone3.png)"):
+        assert kept in body
+    assert "images" not in r.record
+
+
+def test_image_path_with_spaces_in_angle_brackets_is_relinked(engine_env, site):
+    _doc_with_image(engine_env, "build/my img.png")
+    body = "<!-- t -->\n# Sp\n\n<!-- p:p1 -->\nSee ![a](<build/my img.png>) now.\n"
+    get_publisher("website").publish(Document.parse(body), settings(engine_env, slug="sp"))
+    assert (site / "pages" / "sp" / "my img.png").read_bytes() == b"\x89PNG fake"
+    assert "See ![a](<my img.png>) now." in front_and_body(site / "pages" / "sp.md")[1]
+
+
+def test_preview_does_not_promise_a_replace_that_publish_refuses(engine_env, site):
+    d = get_publisher("website")
+    d.publish(Document.parse(BODY), settings(engine_env, slug="p"))
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        d.preview(Document.parse(BODY), other(engine_env, slug="p"))

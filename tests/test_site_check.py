@@ -93,3 +93,20 @@ def test_site_check_page_with_crlf_line_ends_is_ok(published, engine_env, capsys
     published.write_bytes(published.read_bytes().replace(b"\n", b"\r\n"))
     code, out = run_check(engine_env, capsys)
     assert code == 0 and "ok site/answers/my-post.md" in out
+
+
+def test_site_check_refuses_a_doc_that_is_not_a_name(published, engine_env, capsys):
+    published.write_text(published.read_text().replace(f"doc: {DOC}", "doc: ../x"))
+    code, out = run_check(engine_env, capsys)
+    assert code == 1 and "not a document name" in out
+
+
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="symlinks need privileges on Windows")
+def test_site_check_does_not_read_a_symlinked_image(published, engine_env, capsys, tmp_path):
+    img = published.with_suffix("") / "hero.png"
+    img.unlink()
+    elsewhere = tmp_path / "hero.png"
+    elsewhere.write_bytes(b"PNG-1")
+    img.symlink_to(elsewhere)
+    code, out = run_check(engine_env, capsys)
+    assert code == 1 and "hero.png" in out and "symlink" in out

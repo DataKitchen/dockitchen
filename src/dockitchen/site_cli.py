@@ -214,6 +214,8 @@ def _check_page(site: Path, root: Path, src: Path, name: str, front: dict) -> li
     from dockitchen.engine.config import doc_paths
     from dockitchen.publishers import get_publisher
     doc = str(front["doc"])
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", doc):
+        return [f"the doc {doc!r} in the front matter is not a document name (lowercase letters, digits and dashes)"]
     rel_site = src.relative_to(site).as_posix()
     rec = _record_of(doc, {name, rel_site})
     if rec is None:
@@ -242,8 +244,8 @@ def _check_page(site: Path, root: Path, src: Path, name: str, front: dict) -> li
     for source, image in made.images:
         f = folder / image
         shown = f.relative_to(site).as_posix()
-        if not f.is_file():
-            problems.append(f"the image {shown} is missing")
+        if f.is_symlink() or not f.is_file():
+            problems.append(f"the image {shown} is missing (or a symlink)")
         elif f.read_bytes() != source.read_bytes():
             problems.append(f"the image {shown} differs from its source {source.name}")
     return problems

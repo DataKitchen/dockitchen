@@ -30,8 +30,9 @@ from .base import PublishResult, doc_name, slug_of, title_of
 SECTION_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 DESCRIPTION_MAX = 160
 URL_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*:|//|#)")
-FENCE_RE = re.compile(r"```|~~~")
-INLINE_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)((?:\s+[^)]*)?)\)")
+FENCE_RE = re.compile(r"\s*(```|~~~)")
+# a code span (left alone) or an image `![alt](path "title")` / `![alt](<path with spaces>)`
+INLINE_RE = re.compile(r"(?P<code>(`+).*?(?<!`)\2(?!`))|!\[(?P<alt>[^\]]*)\]\((?:<(?P<angle>[^>\n]+)>|(?P<plain>[^)\s<]+))(?P<rest>(?:\s+[^)]*)?)\)")
 _YES, _NO = {"true", "yes", "1"}, {"false", "no", "0", ""}
 
 
@@ -157,11 +158,23 @@ class WebsiteDestination:
                 name = resolve(e.image.path)
                 if name is not None:
                     e = dataclasses.replace(e, image=dataclasses.replace(e.image, path=name))
-            elif e.kind == "paragraph" and not FENCE_RE.match(e.text):
+            elif e.kind == "paragraph":
                 def relink(m):
-                    name = resolve(m.group(2))
-                    return m.group(0) if name is None else f"![{m.group(1)}]({name}{m.group(3)})"
-                e = dataclasses.replace(e, text=INLINE_IMG_RE.sub(relink, e.text))
+                    if m.group("code"):
+                        return m.group(0)
+                    name = resolve(m.group("angle") or m.group("plain"))
+                    if name is None:
+                        return m.group(0)
+                    shown = f"<{name}>" if re.search(r"[\s()]", name) else name
+                    return f"![{m.group('alt')}]({shown}{m.group('rest')})"
+                lines, fenced = [], False
+                for line in e.text.split("\n"):
+                    if FENCE_RE.match(line):
+                        fenced = not fenced
+                    elif not fenced and not line.startswith(("    ", "\t")):
+                        line = INLINE_RE.sub(relink, line)
+                    lines.append(line)
+                e = dataclasses.replace(e, text="\n".join(lines))
             elements.append(e)
         date = datetime.date.fromisoformat(str(settings["date"])) if settings.get("date") is not None \
             else datetime.date.today()
@@ -192,6 +205,8 @@ class WebsiteDestination:
 
     def preview(self, doc, settings: dict) -> str:
         root, target, _, _ = self._plan(doc, settings)
+        if target.exists():
+            self._may_replace(target, target.relative_to(root).as_posix(), settings)
         verb = "replace" if target.exists() else "write"
         return f"would {verb} the page {target.relative_to(root).as_posix()}"
 
