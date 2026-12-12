@@ -262,33 +262,41 @@ def request_env(req: dict) -> dict:
     return env
 
 
+def _json_run(argv: list[str], env: dict) -> tuple[int, dict, str]:
+    """`dockitchen <argv> --json` in the workspace root: (exit code, its JSON object, the error text a failure is
+    reported with: what it wrote on stderr, then the error object's sentence)."""
+    p = subprocess.run(WRITER + [*argv, "--json"], cwd=_root(), capture_output=True, text=True, env=env)
+    try:
+        obj = json.loads(p.stdout)
+    except ValueError:
+        obj = {}
+    obj = obj if isinstance(obj, dict) else {}
+    err = "\n".join(x for x in ((p.stderr or "").strip(), f"error: {obj['error']}" if obj.get("error") else
+                                 (p.stdout or "").strip()) if x)
+    return p.returncode, obj, err
+
+
 def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | None, env: dict, result: dict) -> dict:
     """Add a publish step (after `pinned`, when given) with these settings and run it, as `dockitchen` subprocesses
     in the workspace root. `result` plus status done (step, path, copied, webp_note, overwrote) or failed (error);
-    a publish step that failed is dropped again."""
+    a publish step that failed is dropped again. The new step is `add --json`'s `step`, the publisher's record
+    `publish --json`'s `record`."""
     sets = [x for k, v in settings.items() for x in ("--set", _set_arg(k, v))]
     after = ["--after", pinned] if pinned else []
-    add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
-                         cwd=_root(), capture_output=True, text=True, env=env)
-    step = re.search(rf"[/\\]({STEP_RE})-publish", add.stdout or "")   # sNNN or s<stamp>-<user> (engine/ids.py)
-    if add.returncode != 0 or not step:
-        err = (add.stderr or add.stdout).strip()[-400:]
-        out = {**result, "status": "failed", "error": "could not add the publish step: " + err}
+    code, added, err = _json_run(["add", doc, "publish", "--publisher", publisher, *after, *sets], env)
+    step = added.get("step") if code == 0 else None
+    if not step or not re.fullmatch(STEP_RE, str(step)):    # sNNN or s<stamp>-<user> (engine/ids.py)
+        out = {**result, "status": "failed", "error": "could not add the publish step: " + err[-400:]}
     else:
-        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=_root(), capture_output=True, text=True,
-                             env=env)
-        if pub.returncode != 0:
-            out = {**result, "status": "failed", "step": step.group(1), "error": (pub.stderr or pub.stdout).strip()[-600:]}
+        code, pub, err = _json_run(["publish", doc, step], env)
+        if code != 0:
+            out = {**result, "status": "failed", "step": step, "error": err[-600:]}
             # Drop the step that failed (2026-12-02): left in place it stays `current`, so the next request's step
             # hangs off a step that never ran and fails with "parent sNNN has not run".
-            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=_root(), capture_output=True, text=True, env=env)
+            subprocess.run(WRITER + ["drop", doc, step], cwd=_root(), capture_output=True, text=True, env=env)
         else:
-            rec = {}
-            try:
-                rec = yaml.safe_load(pub.stdout.split("\n", 1)[1]) or {}
-            except (yaml.YAMLError, IndexError):
-                pass
-            out = {**result, "status": "done", "step": step.group(1), "path": rec.get("path"),
+            rec = pub.get("record") if isinstance(pub.get("record"), dict) else {}
+            out = {**result, "status": "done", "step": step, "path": rec.get("path"),
                    "copied": (rec.get("images_copied") or []) + (rec.get("images") or []),
                    "webp_note": rec.get("webp_note"), "overwrote": rec.get("overwrote")}
     return out

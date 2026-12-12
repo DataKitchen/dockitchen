@@ -155,6 +155,77 @@ CASES: dict[str, Callable[[Fixture], list[str]]] = {
     "publish-queue process": lambda f: ["publish-queue", "process", "--dry-run", "--json"],
 }
 
+def _json(argv: list[str], f: Fixture) -> dict:
+    """The JSON object of a command a case runs first (it must exit 0)."""
+    return json.loads(_must([*argv, "--json"], f.env, f.root))
+
+
+def _run_case(f: Fixture) -> list[str]:
+    f.responses.write_text(json.dumps([f"<text>{DRAFT}</text>"]))
+    return ["run", DOC, "s001", "--fresh", "--no-review", "--no-steps", "--json"]
+
+
+def _batch_case(f: Fixture) -> list[str]:
+    rows = f.root.parent / "rows.csv"
+    rows.write_text("doc,title\nbeta,Beta\n")
+    return ["batch", "post", str(rows), "--yes", "--json"]
+
+
+def _with_step(action: str, argv: list[str], **step) -> Callable[[Fixture], list[str]]:
+    """A case on a step s002 after s001 (an edit of p1 unless `step` says otherwise)."""
+    def case(f: Fixture) -> list[str]:
+        add_step(f, "s002", after="s001", action=action, **step)
+        return [*argv, "--json"]
+    return case
+
+
+PAGE = {"name": "page", "label": "Page", "runs": "server-queue", "how": "file",
+        "settings": {"path": "out/{slug}.md"}}       # a queue destination with a bundled publisher (a publish works)
+
+
+def add_page_destination(f: Fixture) -> None:
+    (f.root / "org" / "destinations" / "page.yaml").write_text(yaml.safe_dump(PAGE, sort_keys=False))
+
+
+def _publish_step_case(f: Fixture) -> list[str]:
+    added = _json(["add", DOC, "publish", "--publisher", "file", "--set", "path=out/{slug}.md"], f)
+    return ["publish", DOC, added["step"], "--json"]
+
+
+def _publish_to_case(f: Fixture) -> list[str]:
+    add_page_destination(f)
+    return ["publish", DOC, "--to", "page", "--json"]
+
+
+EDIT = {"scope": "paragraph", "target": "p1", "base": "0" * 64, "body": ""}
+
+# the step-making commands (engine/stepcmd.py STEP_MAKING); `publish` keeps its --pending case above, its other two
+# forms are PUBLISH_FORMS
+CASES.update({
+    "new": lambda f: ["new", "beta", "--template", "post", "--input", "title=Beta", "--json"],
+    "add": lambda f: ["add", DOC, "revise", "--body", "Shorter.", "--json"],
+    "run": _run_case,
+    "replay": lambda f: ["replay", DOC, "s001", "--json"],
+    "improve": lambda f: ["improve", DOC, "s001", "--json"],
+    "loop": lambda f: ["loop", DOC, "s001", "--until", "no_high_points", "--json"],
+    "branch": lambda f: ["branch", DOC, "s001", "--version", "a: Shorter.", "--version", "b: Longer.", "--json"],
+    "again": lambda f: ["again", DOC, "gamma", "--input", "title=Gamma", "--json"],
+    "batch": _batch_case,
+    "checkout": lambda f: ["checkout", DOC, "seed", "--json"],
+    "drop": _with_step("revise", ["drop", DOC, "s002"], persona="writers/house", body="Shorter.\n"),
+    "keep-edit": _with_step("edit", ["keep-edit", DOC, "s002"], **EDIT),
+    "retarget": _with_step("edit", ["retarget", DOC, "s002", "p2"], **EDIT),
+    "edit-to-revise": _with_step("edit", ["edit-to-revise", DOC, "s002", "--body", "Say it shorter."], **EDIT),
+    "prune": lambda f: ["prune", DOC, "s001", "--json"],
+    "delete": lambda f: ["delete", DOC, "--yes", "--json"],
+})
+
+# `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)
+PUBLISH_FORMS: dict[str, Callable[[Fixture], list[str]]] = {
+    "publish step": _publish_step_case,
+    "publish --to": _publish_to_case,
+}
+
 # natives that printed JSON without a flag before 2.4 (and took none): their goldens were recorded without --json
 FLAG_DROPPED = ("publish-queue process",)
 

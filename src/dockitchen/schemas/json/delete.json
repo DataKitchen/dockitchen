@@ -1,0 +1,76 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "delete",
+ "description": "`dockitchen delete <doc> --json`: the plan, or delete a whole document. A deleted document has no step: `step` and `path` are left out.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done, 1 a stop to decide on"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line; the last is the step line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string",
+   "description": "the document the command changed"
+  },
+  "step": {
+   "type": "string",
+   "description": "the document's current step after the command (`seed` before its first step)"
+  },
+  "path": {
+   "type": "string",
+   "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
+  },
+  "calls": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "the model-call count the command printed last"
+  },
+  "stop": {
+   "type": "object",
+   "properties": {
+    "step": {
+     "type": "string"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "detail": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "step",
+    "reason",
+    "detail"
+   ],
+   "description": "the last stop (or notice) the command printed"
+  },
+  "deleted": {
+   "type": "boolean",
+   "description": "true when the document is gone; false for the plan (without --yes), which also links its step"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "deleted"
+ ]
+}

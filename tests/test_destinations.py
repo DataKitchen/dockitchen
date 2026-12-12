@@ -38,10 +38,12 @@ def published(doc=DOC):
 
 
 def record_of(out):
-    """The YAML record after the `published ...` line (other lines, such as a canvas warning, are skipped)."""
+    """The YAML record after the `published ...` line (other lines, such as a canvas warning on stderr and the step
+    line that ends stdout, are skipped)."""
     lines = out.splitlines()
     i = next(n for n, ln in enumerate(lines) if ln.startswith("published "))
-    return yaml.safe_load("\n".join(ln for ln in lines[i + 1:] if not ln.startswith("warning:")))
+    assert sum(ln.startswith("step ") for ln in lines[i + 1:]) == 1
+    return yaml.safe_load("\n".join(ln for ln in lines[i + 1:] if not ln.startswith(("warning:", "step "))))
 
 
 def runs_of(step):

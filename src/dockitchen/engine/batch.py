@@ -18,6 +18,7 @@ from pathlib import Path
 
 import yaml
 
+from dockitchen import jsonout
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths
 
@@ -114,6 +115,7 @@ def cmd_batch(args) -> int:
         print("nothing created; add --yes")
         return OK
     failed = []
+    args.created = []           # the documents `new` made: engine/stepcmd.py links the step when there is one
     for r in plan:
         doc = r["doc"]
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
@@ -122,6 +124,8 @@ def cmd_batch(args) -> int:
             code = cli.main(["new", doc, "--template", args.template, "--inputs-file", fh.name])
         finally:
             Path(fh.name).unlink(missing_ok=True)
+        if code == OK:
+            args.created.append(doc)
         if code == OK and args.draft:
             code = _draft(doc)
         if code == OK:
@@ -130,6 +134,7 @@ def cmd_batch(args) -> int:
             failed.append(doc)
             print(f"{doc}: {'stopped' if code == STOPPED else 'failed'} (exit {code})")
     print(f"{len(plan) - len(failed)} done, {len(failed)} failed" + (f": {', '.join(failed)}" if failed else ""))
+    jsonout.put(created=args.created)
     return STOPPED if failed else OK
 
 

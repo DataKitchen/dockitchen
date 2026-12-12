@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "publish",
- "description": "`dockitchen publish --json`: with --pending, the list of request results (also printed on exit 2, when a pull, commit or push failed); a publish step or --to prints the envelope.",
+ "description": "`dockitchen publish --json`: with --pending, the list of request results (also printed on exit 2, when a pull, commit or push failed); a publish step or --to prints the envelope with the document's step.",
  "oneOf": [
   {
    "type": "array",
@@ -50,27 +50,77 @@
      "enum": [
       0,
       1
-     ]
+     ],
+     "description": "0 done, 1 a stop to decide on"
     },
     "lines": {
      "type": "array",
      "items": {
       "type": "string"
-     }
+     },
+     "description": "the text the command would have printed, one string per line; the last is the step line"
     },
     "warnings": {
      "type": "array",
      "items": {
       "type": "string"
      }
+    },
+    "doc": {
+     "type": "string",
+     "description": "the document the command changed"
+    },
+    "step": {
+     "type": "string",
+     "description": "the document's current step after the command (`seed` before its first step)"
+    },
+    "path": {
+     "type": "string",
+     "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
+    },
+    "calls": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "the model-call count the command printed last"
+    },
+    "stop": {
+     "type": "object",
+     "properties": {
+      "step": {
+       "type": "string"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "detail": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "step",
+      "reason",
+      "detail"
+     ],
+     "description": "the last stop (or notice) the command printed"
+    },
+    "target": {
+     "type": "string",
+     "description": "a publish step: the publisher's target; --to: the destination"
+    },
+    "record": {
+     "type": "object",
+     "description": "a publish step: the publisher's record (path, images and others); --to: the publish's result (process_one's keys: file, doc, target, status, step, path, copied, error and others). Left out for a publish step's --dry-run."
     }
    },
    "required": [
     "code",
     "lines",
-    "warnings"
+    "warnings",
+    "doc",
+    "step",
+    "path"
    ],
-   "description": "the envelope of a shape new in 0.1.0: the exit code, the text the command would have printed, its warnings, its own keys"
+   "description": "the envelope of a shape new in 0.1.0: the exit code, the text the command would have printed, its warnings, its own keys: a publish step (`publish <doc> <step>`) or `publish <doc> [<step>] --to <destination>`; `step` is the document's current step after it"
   }
  ]
 }

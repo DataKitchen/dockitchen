@@ -65,7 +65,8 @@ def test_allowed_request_keys_pass(two, monkeypatch):  # noqa: F811
 
 
 def test_queue_finds_the_new_step_in_a_windows_path(two, monkeypatch):  # noqa: F811
-    """On Windows `add` prints its new step file with backslashes; the queue still finds the step id in it."""
+    """On Windows `add` prints its new step file with backslashes; the queue takes the step id from `add --json`'s
+    `step`, never from the printed path."""
     import subprocess
     monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
     monkeypatch.setattr(pq, "resolve", lambda *a, **k: {"publisher": "fake-publisher", "settings": {}})
@@ -76,10 +77,13 @@ def test_queue_finds_the_new_step_in_a_windows_path(two, monkeypatch):  # noqa: 
 
     def fake_run(argv, **kw):
         cmd = argv[3:]
+        assert cmd[-1] == "--json"
         if cmd[0] == "add":
-            return subprocess.CompletedProcess(argv, 0, f"added C:\\ws\\docs\\{D}\\steps\\s009-publish.md\n", "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps({
+                "code": 0, "lines": [f"C:\\ws\\docs\\{D}\\steps\\s009-publish.md", f"step s009: docs\\{D}\\build\\s009"],
+                "warnings": [], "doc": D, "step": "s009", "path": f"docs\\{D}\\build\\s009"}), "")
         published.append(cmd[2])
-        return subprocess.CompletedProcess(argv, 0, "published\npath: x.md\n", "")
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"code": 0, "record": {"path": "x.md"}}), "")
     monkeypatch.setattr(pq.subprocess, "run", fake_run)
     res = pq.process_one(req)
     assert res["status"] == "done" and res["step"] == "s009" and published == ["s009"], res

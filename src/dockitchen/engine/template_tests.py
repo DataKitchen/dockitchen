@@ -34,6 +34,7 @@ from pathlib import Path
 import yaml
 
 from dockitchen.engine import heads, store
+from dockitchen.engine import ids as _ids
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine import personas
@@ -442,7 +443,32 @@ def _dockitchen(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool, str
                                         LIVE_TIMEOUT)
     if code is None:
         return False, f"did not finish in {LIVE_TIMEOUT} s"
+    lines = out.rstrip("\n").split("\n")
+    if code in (0, 1) and lines and lines[-1].startswith("step ") and ": " in lines[-1]:
+        out = "\n".join(lines[:-1]) + "\n"        # the step line (engine/stepcmd.py) is not part of an error's tail
     return code == 0, out
+
+
+def _dockitchen_json(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool, dict, str]:
+    """(ok, its JSON object, its output) of `python -m dockitchen <argv> --json` against the workspace copy, run from
+    `tmp`: stdout is the object; the output is stderr, then the error object's sentence when it failed."""
+    from dockitchen import portable
+    p = portable.popen_group([sys.executable, "-m", "dockitchen", *argv, "--json"], cwd=tmp, env=_live_env(copy, rel),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        out, err = p.communicate(timeout=LIVE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        portable.kill_group(p)
+        p.communicate()
+        return False, {}, f"did not finish in {LIVE_TIMEOUT} s"
+    try:
+        obj = json.loads(out or "")
+    except ValueError:
+        obj = {}
+    obj = obj if isinstance(obj, dict) else {}
+    text = "\n".join(x for x in ((err or "").strip(), f"error: {obj['error']}" if obj.get("error") else
+                                  (out or "").strip()) if x)
+    return p.returncode == 0, obj, text
 
 
 def _live_copy(template: str, tmp: Path) -> Path:
@@ -504,13 +530,12 @@ def live_case(template: str, case: Path, tmp: Path) -> LiveResult:
             return res
         if (case / "sources").is_dir():
             shutil.copytree(case / "sources", copy / rel / doc / "sources", dirs_exist_ok=True)
-        ok, out = _dockitchen(copy, rel, tmp, "add", doc, "draft", "--scope", "document",
-                              "--body", str(meta.get("draft_note") or ""))
-        added = out.strip().splitlines()[-1] if out.strip() else ""
-        if not ok or not added.endswith("-draft.md"):
+        ok, added, out = _dockitchen_json(copy, rel, tmp, "add", doc, "draft", "--scope", "document",
+                                          "--body", str(meta.get("draft_note") or ""))
+        sid = str(added.get("step") or "")
+        if not ok or not _ids.is_step_id(sid):
             res.error = f"add: {_tail(out)}"
             return res
-        sid = Path(added).name[:-len("-draft.md")]
         ok, out = _dockitchen(copy, rel, tmp, "run", doc, sid, "--no-meta", "--no-steps")
         doc_root = copy / rel / doc
         run = _latest_dir(doc_root, sid)

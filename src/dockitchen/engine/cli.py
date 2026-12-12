@@ -27,7 +27,7 @@ from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps,
 from dockitchen.engine import replay as rp
 from dockitchen.engine import rounds
 from dockitchen.engine import ids as _ids
-from dockitchen.engine import current, heads, lockfile, migrate, store
+from dockitchen.engine import current, heads, lockfile, migrate, stepcmd, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen import jsonout
@@ -282,9 +282,12 @@ def _document_text(doc: str, ref: str) -> tuple[str, str]:
 def _print_stop(stop: Stop) -> None:
     tag = "NOTICE" if stop.reason == "review-changed" else "STOP"
     print(f"{tag} {stop.step_id} {stop.reason}: {stop.detail}")
+    jsonout.put(stop={"step": stop.step_id, "reason": stop.reason, "detail": stop.detail})
 
 
 def _calls(n: int) -> str:
+    """`<n> model call(s)`; under --json the command's `calls` is the last count it printed."""
+    jsonout.put(calls=int(n))
     return f"{n} model call" + ("" if n == 1 else "s")
 
 
@@ -1389,8 +1392,14 @@ def cmd_publish(args) -> int:
         except SystemExit as e:
             raise BadInput(str(e)) from None
         print(_publish_line(r))
+        jsonout.put(target=args.to, record=_jsonable(r))
         return STOPPED if r["status"] == "failed" else OK
     return _publish_step(args)
+
+
+def _jsonable(value):
+    """A publish record as JSON can carry it (a date a publisher put in becomes its text)."""
+    return json.loads(json.dumps(value, default=str))
 
 
 def _publish_pending(args) -> int:
@@ -1453,6 +1462,7 @@ def _publish_step(args) -> int:
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
     sys.stdout.write(yaml.safe_dump(result.record, sort_keys=False))
+    jsonout.put(target=result.target, record=_jsonable(result.record))
     return OK
 
 
@@ -1988,7 +1998,15 @@ def main(argv: Optional[list[str]] = None) -> int:
             _require_doc(args.doc)
             if args.cmd not in NO_ENSURE:
                 current.ensure(args.doc)      # a fresh clone has no working copy: write it before the command reads it
-        return args.fn(args)
+        if args.cmd not in stepcmd.STEP_MAKING:
+            return args.fn(args)
+        stepcmd.before(args.cmd, args)
+        code = BAD
+        try:
+            code = args.fn(args)
+            return code
+        finally:                        # the step line comes last (engine/stepcmd.py)
+            stepcmd.finish(args.cmd, args, code)
     except BadInput as e:
         if jsonout.active():        # --json: jsonout.run makes the error object
             raise

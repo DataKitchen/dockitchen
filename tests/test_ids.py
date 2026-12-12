@@ -3,6 +3,7 @@
 import contextlib
 import datetime as dt
 import io
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -187,9 +188,9 @@ def test_sapling_reuses_the_oldest_prior_review(tmp_path):
 
 
 def test_publish_process_new_ids(doc, tmp_path, monkeypatch):
-    """`publish-queue process` adds the publish step (here with a new id) and finds it in `add`'s output."""
+    """`publish-queue process` adds the publish step (here with a new id) and finds it in `add --json`'s `step`."""
     from dockitchen import publish_queue as pq
-    from dockitchen.engine.cli import main
+    from dockitchen.cli import main
     write_step(doc, "s014", action="draft")
     write_step(doc, "s015", after="s014")
     req = doc_paths(doc).root / "publish_requests" / "20261211-142233-blog.yaml"
@@ -204,14 +205,15 @@ def test_publish_process_new_ids(doc, tmp_path, monkeypatch):
         if argv[:3] != pq.WRITER:
             return real_run(argv, **kw)
         cmd = argv[3:]
-        if cmd[0] == "add":            # the real `add`, in this process: its output names the new step file
+        if cmd[0] == "add":            # the real `add --json`, in this process: its object names the new step
+            assert cmd[-1] == "--json"
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 code = main(cmd)
             return subprocess.CompletedProcess(argv, code, buf.getvalue(), "")
         if cmd[0] == "publish":        # the fake publisher
             published.append(cmd[2])
-            return subprocess.CompletedProcess(argv, 0, "published\npath: x.md\n", "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"code": 0, "record": {"path": "x.md"}}), "")
         raise AssertionError(cmd)
 
     monkeypatch.setattr(pq.subprocess, "run", fake_run)
@@ -313,7 +315,8 @@ def test_publish_process_passes_each_requests_requested_by(doc, tmp_path, monkey
 
     def fake_run(argv, **kw):
         seen.append((argv[3], kw["env"].get("DOCKITCHEN_REQUESTED_BY")))
-        out = "added steps/s261211000000-gil-publish.md\n" if argv[3] == "add" else "published\npath: x.md\n"
+        out = json.dumps({"code": 0, "step": "s261211000000-gil"} if argv[3] == "add" else
+                         {"code": 0, "record": {"path": "x.md"}})
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     monkeypatch.setattr(pq.subprocess, "run", fake_run)
