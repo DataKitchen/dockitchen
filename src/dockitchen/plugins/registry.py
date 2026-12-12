@@ -158,6 +158,8 @@ def _workspace_plugins() -> tuple[list[Plugin], list[PluginError]]:
 
 
 def _candidates() -> tuple[list[Plugin], list[PluginError]]:
+    from dockitchen import steps_bundled
+    steps_bundled.register()                  # the bundled steps (idempotent; a test may clear the registry)
     ws, ws_bad = _workspace_plugins()
     ep, ep_bad = _entry_points()
     plugins = [*ws, *ep, *_bundled.values()]

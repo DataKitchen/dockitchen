@@ -13,7 +13,9 @@ from dockitchen.plugins.registry import API_VERSION, Plugin, PluginError
 
 
 @pytest.fixture(autouse=True)
-def _fresh():
+def _fresh(monkeypatch):
+    from dockitchen import steps_bundled
+    monkeypatch.setattr(steps_bundled, "register", lambda: None)      # these tests count plugins: no bundled steps
     saved = dict(registry._bundled)
     registry._bundled.clear()
     registry._reset()
