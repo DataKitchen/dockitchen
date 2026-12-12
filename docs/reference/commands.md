@@ -428,6 +428,13 @@ with the queue's rules: the destination must run as `server-queue`, `--set` take
 and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0 done, 1 failed, 2 bad
 arguments.
 
+A request records `saved_with: dockitchen <version>`, the version that made it. The queue refuses a request made by a
+newer version than its own with `saved with dockitchen X; upgrade the server to dockitchen X` and marks it `failed`, like
+a request whose document changed: upgrade the server, then request the publish again. A request without `saved_with`
+(made before 0.1.0) publishes as before. A destination file may set `requires_panel: true`: a publish to it (from the
+queue or with `--to`) is refused with `<destination> requires a review round before <step>` unless a document review
+step that has run is the pinned step or one of the steps before it.
+
 ### `dockitchen site build`
 
 `dockitchen site build [--site DIR] [--out DIR] [--library DIR]` renders every `<site>/**/*.md` (default folder `site`

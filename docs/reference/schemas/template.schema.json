@@ -423,6 +423,10 @@
         },
         "description": {
           "type": "string"
+        },
+        "requires_panel": {
+          "type": "boolean",
+          "description": "true: a publish to this destination refuses unless a document review step with a run is on the published step's trail."
         }
       }
     },

@@ -216,11 +216,70 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     out.mkdir(exist_ok=True)
     now = dt.datetime.now().astimezone()
     f = out / f"{now:%Y%m%d-%H%M%S}-{target}.yaml"
+    from dockitchen import __version__
     f.write_text(yaml.safe_dump({"doc": doc, "target": target, **({"head": head} if head else {}),
                                  "settings": settings, "requested_by": by,
-                                 "requested_at": now.isoformat(timespec="seconds"), **pin, "status": "pending"},
+                                 "requested_at": now.isoformat(timespec="seconds"), **pin,
+                                 "saved_with": f"dockitchen {__version__}", "status": "pending"},
                                 sort_keys=False))
     return f
+
+
+_VERSION = re.compile(r"(?:dockitchen\s+)?(\d+)\.(\d+)\.(\d+)(?:[.+\-]?[A-Za-z0-9.+\-]*)?")
+
+
+def version_tuple(text) -> tuple[int, int, int] | None:
+    """(major, minor, patch) of `dockitchen 0.1.0` or `0.1.0` (a pre-release or local suffix, `0.1.0rc1`, counts as
+    its release), compared as numbers (0.0.11 < 0.1.0 < 0.1.10); None for anything else."""
+    if not isinstance(text, str):
+        return None
+    m = _VERSION.fullmatch(text.strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def saved_with_problem(req: dict) -> str | None:
+    """Why this server may not publish a request, judged by its `saved_with` (Design call 12): None when the key is
+    missing (a request made before 0.1.0) or names this version or an older one; the upgrade message when a newer
+    dockitchen made it; a re-request message when it is not a version at all. Never raises."""
+    from dockitchen import __version__
+    saved = req.get("saved_with")
+    if saved is None:
+        return None
+    want = version_tuple(saved)
+    if want is None:
+        return f"saved_with {saved} is not a version; request the publish again"
+    have = version_tuple(__version__)
+    if have is None or want <= have:
+        return None
+    name = "dockitchen " + re.sub(r"^dockitchen\s+", "", saved.strip())
+    return f"saved with {name}; upgrade the server to {name}"
+
+
+def _destination(target: str) -> dict:
+    """The destination file of `target`; {} when the workspace has no such file (a target a caller supplies). A
+    file that exists but does not load raises, as targets() does: never read a broken file as no rules."""
+    from dockitchen.engine import templates_lib as tl
+    return tl.load_destination(target) if target in tl.list_destinations() else {}
+
+
+def panel_problem(doc: str, step: str | None, dest: dict) -> str | None:
+    """With `requires_panel: true` on the destination, a `review` step of scope `document` that has a run must be
+    on `step`'s trail (the step itself or one of its ancestors); else "<target> requires a review round before
+    <step>". None when the destination does not ask for one."""
+    if dest.get("requires_panel") is not True:
+        return None
+    from dockitchen.engine import store
+    from dockitchen.engine.graph import SEED
+    from dockitchen.engine.steps import list_steps
+    by_id = {s.id: s for s in list_steps(doc)}
+    at, seen = step, set()
+    while at and at != SEED and at in by_id and at not in seen:
+        seen.add(at)
+        s = by_id[at]
+        if s.action == "review" and s.scope == "document" and store.latest_run(doc, s.id) is not None:
+            return None
+        at = s.after
+    return f"{dest.get('name') or 'the destination'} requires a review round before {step or SEED}"
 
 
 def pending() -> list[Path]:
@@ -302,9 +361,22 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
     return out
 
 
+def _refuse(path: Path, req: dict, out: dict, dry_run: bool) -> dict:
+    """Mark a request failed with `out`'s error (written unless a dry run) and return `out`."""
+    if not dry_run:
+        req.update({"status": "failed", "error": out["error"],
+                    "processed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")})
+        path.write_text(yaml.safe_dump(req, sort_keys=False))
+    return out
+
+
 def process_one(path: Path, dry_run: bool = False) -> dict:
     req = yaml.safe_load(path.read_text()) or {}
     doc, target = req.get("doc"), req.get("target")
+    problem = saved_with_problem(req)     # before anything else reads it: a newer request may say things we can't
+    if problem:
+        return _refuse(path, req, {"file": str(path), "doc": doc, "target": target, "status": "failed",
+                                   "error": problem}, dry_run)
     if target not in targets():
         return {"file": str(path), "doc": doc, "target": target, "status": "failed", "error": f"unknown target {target!r}"}
     try:
@@ -322,14 +394,12 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     result = {"file": str(path), "doc": doc, "target": target}
     pinned = req.get("step")
     if pinned and req.get("doc_sha") and _doc_hash(doc, pinned) != req["doc_sha"]:
-        out = {**result, "status": "failed", "error": f"the document at {pinned} changed since this request was made; "
-                                                       f"request the publish again"}
-        if dry_run:
-            return out
-        req.update({"status": "failed", "error": out["error"],
-                    "processed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")})
-        path.write_text(yaml.safe_dump(req, sort_keys=False))
-        return out
+        return _refuse(path, req, {**result, "status": "failed",
+                                   "error": f"the document at {pinned} changed since this request was made; "
+                                            f"request the publish again"}, dry_run)
+    problem = panel_problem(doc, pinned, _destination(target))
+    if problem:
+        return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
     if dry_run:
         return {**result, "status": "would-publish", "publisher": publisher, "settings": settings,
                 **({"step": pinned} if pinned else {})}
@@ -360,6 +430,9 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     r = resolve(doc, target, settings, head=head, step=step if head else None)
     pinned = step if step and step != "seed" else None
     result = {"file": None, "doc": doc, "target": target}
+    problem = panel_problem(doc, pinned, _destination(target))
+    if problem:
+        return {**result, "status": "failed", "error": problem}
     if dry_run:
         return {**result, "status": "would-publish", "publisher": r["publisher"], "settings": r["settings"],
                 **({"step": pinned} if pinned else {})}
@@ -510,7 +583,10 @@ def main(argv: list[str] | None = None) -> int:
         if not a.target and not a.head:
             ap.error("name a target (or --head with a destination)")
         f = request(a.doc, a.target, settings, a.by, a.step, head=a.head)
-        rel = f.relative_to(_root())
+        try:        # resolve both sides: one may go through a symlink (macOS /var -> /private/var)
+            rel = f.resolve().relative_to(_root().resolve())
+        except ValueError:
+            rel = f.resolve()       # outside the workspace root: absolute
         print(rel)
         from dockitchen import jsonout
         req = yaml.safe_load(f.read_text()) or {}

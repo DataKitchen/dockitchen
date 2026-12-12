@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 import json_cases
+from dockitchen import __version__
 from test_json_schemas import schema_of
 
 
@@ -91,7 +92,7 @@ def test_publish_queue_request_keys(case_ws):
     assert obj["file"].startswith("docs/alpha/publish_requests/") and obj["file"].endswith("-blog.yaml")
     assert (obj["doc"], obj["target"], obj["step"], obj["doc_sha"]) == \
         ("alpha", "blog", "s001", req["doc_sha"])
-    assert obj["saved_with"] is None                   # Task 4 adds it
+    assert obj["saved_with"] == req["saved_with"] == f"dockitchen {__version__}"
 
 
 @pytest.mark.parametrize("name, keys", [
