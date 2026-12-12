@@ -14,6 +14,7 @@ FORWARDING = {
     "publish-queue": ("publish_queue", "request or process publishes"),
     "meta-review": ("meta_review", "pick the review points to apply"),
     "gdoc-export": ("gdoc_export", "export a document as .docx for Google Docs"),
+    "leaks": ("leaks", "look for leak words in a repo's tracked files (--history: commits too)"),
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
 }
 
@@ -53,7 +54,7 @@ HOOKS = {
 }
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
-NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor"}
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks"}
 
 
 def _check_requires(argv: list[str]) -> None:

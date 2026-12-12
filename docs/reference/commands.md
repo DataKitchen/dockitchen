@@ -91,6 +91,16 @@ when there is nothing to change.
 One line per check: the installed version, the workspace, its `requires`, and `org <name> @ <short rev> ok` (`org <name> in workspace ok` for a pack in the workspace) or why the
 pack does not load. Exit 1 when a check fails.
 
+### `dockitchen leaks`
+
+`dockitchen leaks [ROOT] [--history] [--words-file F] [--allow-file F]` is a gate any repo can run in CI. It looks for
+one regex in the files git tracks (binary files are skipped) and, with `--history`, in every commit's author,
+committer and message. The regex comes from `--words-file` (one regex per line) or `$DOCKITCHEN_LEAK_WORDS`; it is
+never printed. A line of `<root>/.leaks-allow` (or `--allow-file`) is a regex cut out of a line before the match.
+Each hit prints as `path:line: text` (`commit <sha7> <field>: text` for history), then `leaks: <n> hits in <m> files`.
+Exit 0 for none, 1 for hits, 2 for no words (`no leak words: set $DOCKITCHEN_LEAK_WORDS or pass --words-file`) or a
+root that is not a git repo.
+
 ## Documents
 
 ### `dockitchen migrate`

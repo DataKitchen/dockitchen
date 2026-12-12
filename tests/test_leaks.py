@@ -15,6 +15,8 @@ import dockitchen
 SRC = Path(dockitchen.__file__).resolve().parent
 ALLOWLIST = Path(__file__).resolve().parent / "leak_allowlist.txt"
 VENDOR = re.compile(r"datakitchen|dkinternal|Pharma Post|writers/datakitchen|claude-opus-5-5")
+# The product's own name and home, removed from a line before the pattern runs.
+OWN_HOME = re.compile(r"DataKitchen/dockitchen|DataKitchen/example-(site|org)|datakitchen\.github\.io/dockitchen", re.I)
 
 # The pharma audience is the workspace's (audiences, legacy_kinds): no constant or identifier in the package names it.
 PHARMA = re.compile(r"pharma", re.I)
@@ -61,7 +63,7 @@ def hits(src: Path, entries) -> list[str]:
         tree = ast.parse(f.read_text())
         exempt = _exempt_nodes(rel, tree)
         for n in ast.walk(tree):
-            if not (isinstance(n, ast.Constant) and isinstance(n.value, str) and VENDOR.search(n.value)):
+            if not (isinstance(n, ast.Constant) and isinstance(n.value, str) and VENDOR.search(OWN_HOME.sub("", n.value))):
                 continue
             if id(n) in exempt:
                 continue
@@ -154,8 +156,6 @@ ROOT = SRC.parent.parent
 SHIPPED = ["src/dockitchen", "skills", "commands", "docs", ".claude-plugin"]
 ORG_WORDS = re.compile(r"datakitchen|dkinternal|pharma|testgen|dk_brand|nbrx|\bchris\b|bergh", re.I)
 PERSON_WORDS = re.compile(r"\bchris\b|bergh", re.I)      # the product's owner: a person, never named in what ships
-# The product's own name and home, removed from a line before the pattern runs.
-OWN_HOME = re.compile(r"DataKitchen/dockitchen|DataKitchen/example-site|datakitchen\.github\.io/dockitchen", re.I)
 # JSON fields that name the product's owner (the LICENSE/pyproject author line, repeated in the plugin manifests):
 # (file, key path to the string value).
 OWNER_FIELDS = {
@@ -278,3 +278,12 @@ def test_shipped_scan_catches_planted_words(tmp_path):
 def test_shipped_scan_fails_on_a_missing_folder(tmp_path):
     with pytest.raises(AssertionError, match="is gone"):
         shipped_hits(tmp_path, ["docs"])
+
+
+def test_vendor_scan_allows_own_home_url(tmp_path):
+    """The product's own home URLs are cut out before the vendor words run; a writer path is still a hit."""
+    (tmp_path / "a.py").write_text('URL = "https://github.com/DataKitchen/example-site.git"\n'
+                                   'ORG = "https://github.com/DataKitchen/example-org"\n')
+    assert hits(tmp_path, []) == []
+    (tmp_path / "b.py").write_text('X = "writers/datakitchen-x"\n')
+    assert hits(tmp_path, []) == ["b.py:1: 'writers/datakitchen-x'"]
