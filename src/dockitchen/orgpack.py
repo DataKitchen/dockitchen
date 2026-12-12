@@ -29,7 +29,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dockitchen.workspace import (FILE, WorkspaceError, _mapping, _opt_str, _path, _path_map, _paths, _str_map)
+from dockitchen.workspace import (FILE, WorkspaceError, _mapping, _opt_str, _path, _path_map, _paths, _rel_paths,
+                                  _str_map)
 
 PACK_FILE = "dockitchen.org.yaml"
 MARKER = ".dockitchen-checkout"           # written last: a checkout without it is unfinished and never trusted
@@ -40,10 +41,11 @@ REV = re.compile(r"\A[0-9a-f]{7,40}\Z")
 PATH_KEYS = ("actions", "agent_rules", "instructions")
 LIST_KEYS = ("plugin_deps", "plugin_pythonpath")
 MAP_KEYS = ("defaults", "audiences", "legacy_kinds")
-STR_MAP_KEYS = ("publish_labels", "reviewer_labels", "title_words", "include_labels")
+STR_MAP_KEYS = ("publish_labels", "reviewer_labels", "title_words", "include_labels", "publisher_kinds")
 PATH_MAP_KEYS = ("procedures", "publishers", "plugins")
 STR_KEYS = ("site_repo_url", "kind_accent", "site_hero_script", "library_title")
-PACK_KEYS = ("name", *PATH_KEYS, *LIST_KEYS, *MAP_KEYS, *STR_MAP_KEYS, *PATH_MAP_KEYS, *STR_KEYS)
+REL_LIST_KEYS = ("voice_references",)     # relative paths kept as written (not against the pack root)
+PACK_KEYS = ("name", *PATH_KEYS, *LIST_KEYS, *MAP_KEYS, *STR_MAP_KEYS, *PATH_MAP_KEYS, *STR_KEYS, *REL_LIST_KEYS)
 MACHINE_KEYS = ("venvs", "site_repo")
 
 
@@ -84,6 +86,7 @@ class PackSettings:
     reviewer_labels: dict[str, str] = field(default_factory=dict)
     title_words: dict[str, str] = field(default_factory=dict)
     include_labels: dict[str, str] = field(default_factory=dict)
+    publisher_kinds: dict[str, str] = field(default_factory=dict)
     procedures: dict[str, Path] = field(default_factory=dict)
     publishers: dict[str, Path] = field(default_factory=dict)
     plugins: dict[str, Path] = field(default_factory=dict)
@@ -91,6 +94,7 @@ class PackSettings:
     kind_accent: str | None = None
     site_hero_script: str | None = None
     library_title: str | None = None
+    voice_references: tuple[str, ...] = ()
     extra: dict = field(default_factory=dict)     # keys this version does not read
 
 
@@ -314,6 +318,7 @@ def read(name: str, root: Path) -> PackSettings:
             **{k: _str_map(data, k, src) for k in STR_MAP_KEYS},
             **{k: _path_map(root, data, k, src) for k in PATH_MAP_KEYS},
             **{k: _opt_str(data, k, src) for k in STR_KEYS},
+            **{k: _rel_paths(data, k, src) for k in REL_LIST_KEYS},
             extra={k: v for k, v in data.items() if k not in PACK_KEYS})
     except OrgError:
         raise

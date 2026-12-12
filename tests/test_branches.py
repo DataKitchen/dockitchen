@@ -288,7 +288,7 @@ def test_side_steps_do_not_move_heads(doc, picks):
                  path=new_step_path(D, "s061", "score")),
             Step(id="s062", after=ph, action="review", reviewers=["sapling"],
                  path=new_step_path(D, "s062", "review")),
-            Step(id="s064", after=ph, action="publish", publisher="blog_draft", extra={"head": "health"},
+            Step(id="s064", after=ph, action="publish", publisher="site_draft", extra={"head": "health"},
                  path=new_step_path(D, "s064", "publish"))]
     for st in side:
         save_step(st)

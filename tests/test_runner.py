@@ -93,7 +93,7 @@ def test_unrun_parent_raises(doc):
 
 
 def test_publish_is_not_handled_here(doc):
-    add(doc, "s002", after="s001", action="publish", publisher="blog_draft")
+    add(doc, "s002", after="s001", action="publish", publisher="site_draft")
     with pytest.raises(NotImplementedError):
         run_step(doc, "s002", FakeBackend([]))
 

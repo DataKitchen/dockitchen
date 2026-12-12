@@ -75,9 +75,9 @@ def test_workspace_publisher_by_path(tmp_workspace):
 
 def test_unknown_publisher_lists_known(tmp_workspace, acme_pack):
     tmp_workspace(org=acme_pack)
-    with pytest.raises(ValueError, match=r"^unknown publisher: blog_draft; the workspace and its org pack define: "
+    with pytest.raises(ValueError, match=r"^unknown publisher: site_draft; the workspace and its org pack define: "
                                          r"hello, later; installed destinations: "):
-        get_publisher("blog_draft")
+        get_publisher("site_draft")
 
 
 def test_unknown_publisher_none_defined(tmp_workspace):

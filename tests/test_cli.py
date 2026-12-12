@@ -110,7 +110,7 @@ def test_add_edit_computes_base(drafted):
 
 
 def test_add_publish_stores_settings(drafted):
-    code, out = drafted("add", DOC, "publish", "--publisher", "blog_draft",
+    code, out = drafted("add", DOC, "publish", "--publisher", "site_draft",
                         "--set", "slug=demo-post", "--set", "description=A demo.",
                         "--set", "tags=Data Quality,TestGen", "--set", "date=2026-10-20")
     st = step("s002")
@@ -121,7 +121,7 @@ def test_add_publish_stores_settings(drafted):
 
 
 def test_add_bad_set_is_bad_input(drafted):
-    code, out = drafted("add", DOC, "publish", "--publisher", "blog_draft", "--set", "noequals")
+    code, out = drafted("add", DOC, "publish", "--publisher", "site_draft", "--set", "noequals")
     assert code == 2
 
 
@@ -145,7 +145,7 @@ def test_run_stop_exits_1(drafted):
 
 def test_run_unknown_step_and_publish_step_are_bad_input(drafted):
     assert drafted("run", DOC, "s099")[0] == 2
-    drafted("add", DOC, "publish", "--publisher", "blog_draft", "--set", "slug=x",
+    drafted("add", DOC, "publish", "--publisher", "site_draft", "--set", "slug=x",
             "--set", "description=d")
     code, out = drafted("run", DOC, "s002")
     assert code == 2 and "publish" in out
@@ -437,7 +437,7 @@ def test_prune_expect_and_publish_guard(drafted, tmp_path):
                for s in ("s002", "s003"))
     pub.unlink()
     # ...or from a website publish step in the flow, even on a branch the delete would not touch.
-    assert cli("add", DOC, "publish", "--publisher", "blog_draft", "--after", "s002")[0] == 0   # s004
+    assert cli("add", DOC, "publish", "--publisher", "site_draft", "--after", "s002")[0] == 0   # s004
     assert prune_plan(DOC, "s003")["blocked"] == \
         "this document is published to the website (s004); a published document cannot be deleted from"
     code, out = cli("prune", DOC, "s003", "--yes", "--expect", "s003")
@@ -469,11 +469,11 @@ def two_versions(cli):
 
 def publish_head(cli, head, after):
     """A website publish step for `head` after `after`, and its published.json entry (as cmd_publish writes it)."""
-    assert cli("add", DOC, "publish", "--publisher", "blog_draft", "--after", after, "--set", f"head={head}")[0] == 0
+    assert cli("add", DOC, "publish", "--publisher", "site_draft", "--after", after, "--set", f"head={head}")[0] == 0
     sid = get_current(DOC)
     pub = doc_paths(DOC).root / "published.json"
     recs = json.loads(pub.read_text()) if pub.exists() else {}
-    recs[f"blog_draft@{head}"] = {"path": f"/x/sites/main/{head}.md", "slug": head, "step": sid, "head": head}
+    recs[f"site_draft@{head}"] = {"path": f"/x/sites/main/{head}.md", "slug": head, "step": sid, "head": head}
     pub.write_text(json.dumps(recs))
     return sid
 
@@ -484,13 +484,13 @@ def test_old_publish_without_head_locks_all(drafted):
     publish_head(cli, "a", "s004")                                   # a version published with its head...
     pub = doc_paths(DOC).root / "published.json"
     recs = json.loads(pub.read_text())
-    recs["blog_draft:main"] = {"path": "/x/sites/main/old.md", "step": "s001"}     # ...and an old entry without one
+    recs["site_draft:main"] = {"path": "/x/sites/main/old.md", "step": "s001"}     # ...and an old entry without one
     pub.write_text(json.dumps(recs))
     for s in ("s001", "s002", "s003", "s004", "s005"):
         assert prune_plan(DOC, s)["blocked"].startswith("this document is published to the website"), s
     # A website publish step outside every version locks everything too, even with no published.json.
     pub.unlink()
-    assert cli("add", DOC, "publish", "--publisher", "blog_draft", "--after", "s001")[0] == 0     # s006
+    assert cli("add", DOC, "publish", "--publisher", "site_draft", "--after", "s001")[0] == 0     # s006
     assert prune_plan(DOC, "s003")["blocked"].startswith("this document is published to the website")
 
 
@@ -510,7 +510,7 @@ def test_unpublished_version_deletable_when_other_published(drafted):
     # The entry's step is the lock; without one, the head's current step is.
     pub = doc_paths(DOC).root / "published.json"
     recs = json.loads(pub.read_text())
-    del recs["blog_draft@a"]["step"]
+    del recs["site_draft@a"]["step"]
     pub.write_text(json.dumps(recs))
     assert prune_plan(DOC, "s002")["blocked"] == LOCKED_A
 
@@ -581,12 +581,12 @@ def test_drop_refuses_in_a_published_version(drafted):
 def test_drop_refuses_in_a_whole_published_document_but_clears_a_failed_publish_step(drafted):
     cli = drafted
     pub = doc_paths(DOC).root / "published.json"
-    pub.write_text(json.dumps({"blog_draft:main": {"path": "/x/sites/main/demo.md", "step": "s001"}}))
+    pub.write_text(json.dumps({"site_draft:main": {"path": "/x/sites/main/demo.md", "step": "s001"}}))
     assert cli("add", DOC, "revise", "--after", "s001", "--body", "More.")[0] == 0               # s002
     code, out = cli("drop", DOC, "s002")
     assert code == 2 and "a published document cannot be deleted from" in out
     # the server drops a publish step that failed (publish_queue.process_one): it never ran, nothing names it
-    assert cli("add", DOC, "publish", "--publisher", "blog_draft", "--after", "s001")[0] == 0     # s003
+    assert cli("add", DOC, "publish", "--publisher", "site_draft", "--after", "s001")[0] == 0     # s003
     code, out = cli("drop", DOC, "s003")
     assert code == 0, out
 

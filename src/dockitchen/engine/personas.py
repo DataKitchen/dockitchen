@@ -66,9 +66,10 @@ def load_persona(ref: str) -> Persona:
         if not skill.is_file():
             raise FileNotFoundError(f"persona not found: {skill}")
         text = skill.read_text()
-        stories = folder / "references" / "true-stories.md"
-        if stories.is_file():
-            text += "\n\n# references/true-stories.md\n" + stories.read_text()
+        for rel in _voice_references():    # the workspace's reference files, in order; a missing one is skipped
+            ref_file = folder / rel
+            if ref_file.is_file():
+                text += f"\n\n# {rel}\n" + ref_file.read_text()
         check = folder / "check.py"
         check_script = check if check.is_file() else None
     else:
@@ -80,6 +81,13 @@ def load_persona(ref: str) -> Persona:
     return Persona(ref=ref, kind=kind, text=text, hash=sha(text), check_script=check_script,
                    sees_images=head.get("sees-images", "").lower() == "true", engine=head.get("engine", "").lower(),
                    model=head.get("model", ""))
+
+
+def _voice_references() -> tuple[str, ...]:
+    """The workspace's `voice_references`: files in a writer voice's folder appended to its text (none outside one)."""
+    from dockitchen.workspace import current
+    s = current()
+    return s.voice_references if s is not None else ()
 
 
 _HEADER_KEYS = ("sees-images", "engine", "model")

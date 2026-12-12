@@ -130,10 +130,10 @@ def test_published_version(ws, capsys):
     branched()
     (doc_paths(D).root / "published.json").write_text(json.dumps({
         "gdoc@short": {"step": "s005", "head": "short", "at": "2026-12-10T10:00"},
-        "blog_draft@short": {"step": "s005", "head": "short", "at": "2026-12-10T11:00"}}))
+        "site_draft@short": {"step": "s005", "head": "short", "at": "2026-12-10T11:00"}}))
     code, out, _ = run_view(capsys, D)
     line = [ln for ln in out.splitlines() if "s005" in ln][0]
-    assert "published: blog_draft, gdoc" in line
+    assert "published: gdoc, site_draft" in line
     assert "published" not in [ln for ln in out.splitlines() if "s007" in ln][0]
 
 

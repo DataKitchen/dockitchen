@@ -217,6 +217,13 @@ def _published_rows() -> list[dict]:
     return rows
 
 
+def _publisher_kinds() -> dict[str, str]:
+    """The workspace's `publisher_kinds`: a publisher name -> the kind (blog, answer) its publish records show."""
+    from dockitchen.workspace import current
+    s = current()
+    return s.publisher_kinds if s is not None else {}
+
+
 def _row_target(rows: list[dict], kind: str, sites: set[str]) -> str:
     for r in rows:
         w = r["when"]
@@ -227,10 +234,12 @@ def _row_target(rows: list[dict], kind: str, sites: set[str]) -> str:
 
 def _published_kind(doc: str, audience_sites: frozenset = frozenset()) -> tuple[str, str] | None:
     """(template, why) from published.json, the strongest evidence of what a document is, by the workspace's
-    `legacy_kinds.published` rows; None when no row names it. A record's site is its key's `:<site>` or the
-    `/sites/<site>/` of its path; `audience_sites` (the seed's audiences) count as sites too."""
+    `legacy_kinds.published` rows; None when no row names it. A record's kind is its publisher's (`publisher_kinds`),
+    its site its key's `:<site>` or the `/sites/<site>/` of its path; `audience_sites` (the seed's audiences) count
+    as sites too."""
     rows = _published_rows()
-    if not rows:
+    kinds = _publisher_kinds()
+    if not rows or not kinds:
         return None
     f = doc_paths(doc).root / "published.json"
     try:
@@ -240,7 +249,7 @@ def _published_kind(doc: str, audience_sites: frozenset = frozenset()) -> tuple[
     for key, rec in sorted(recs.items(), key=lambda kv: kv[1].get("at", "") if isinstance(kv[1], dict) else "",
                            reverse=True):
         pub, _, site = key.split("@", 1)[0].partition(":")     # a version's publish: <target>@<head>
-        kind = {"blog_draft": "blog", "answer_draft": "answer"}.get(pub)
+        kind = kinds.get(pub)
         if not kind:
             continue
         path = str((rec or {}).get("path", "")) if isinstance(rec, dict) else ""

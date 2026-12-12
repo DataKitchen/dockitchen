@@ -239,10 +239,9 @@ def plugin_deps_hash(step: Step) -> str:
     ws = settings()
     files = [(f.name, f) for f in (*ws.plugin_deps, Path(__file__).with_name("plugin_host.py"))]
     spec = (step.extra.get("params") or {}).get("style_spec") or {}
-    if (spec.get("hero") or {}).get("generator") == "website":
-        rel = ws.site_hero_script
-        hero = Path(rel).name if rel else "generate-blog-hero.mjs"     # the name is hashed, never the path
-        files.append((hero, ws.site_repo / rel if ws.site_repo and rel else None))
+    rel = ws.site_hero_script
+    if rel and (spec.get("hero") or {}).get("generator") == "website":    # no script named: no hero entry
+        files.append((Path(rel).name, ws.site_repo / rel if ws.site_repo else None))  # the name is hashed, not the path
     return sha("".join(f"{n}:{sha(f.read_bytes()) if f is not None and f.is_file() else 'missing'};"
                        for n, f in files))
 

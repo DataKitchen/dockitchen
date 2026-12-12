@@ -27,6 +27,8 @@ relative to the folder that holds it:
     library_title: <text>         # the Library page's title and heading (default: DocKitchen Writing Library)
     kind_accent: <regex>          # document kinds matching it get the pages' accent color
     site_hero_script: <path>      # the website's hero image script, relative to site_repo (hashed into image steps)
+    publisher_kinds: {name: kind} # publisher name -> blog|answer, for the template backfill's published records
+    voice_references: [paths]     # files in a writer voice's folder appended to its text, in order
     org: {name, repo, rev}        # an organization pack: a git repo pinned by commit (orgpack.py)
 
 docs/reference/workspace-file.md documents every key.
@@ -131,6 +133,8 @@ class Settings:
     kind_accent: str | None = None
     library_title: str | None = None              # None: the page's own "DocKitchen Writing Library"
     site_hero_script: str | None = None           # relative to site_repo; a string, never resolved against a root
+    publisher_kinds: dict[str, str] = field(default_factory=dict)  # publisher name -> kind (template_cli backfill)
+    voice_references: tuple[str, ...] = ()        # relative to each writer voice's folder (personas.load_persona)
     org: OrgSpec | None = None
     org_root: Path | None = None                  # the pack's folder: the cache checkout or the local override
 
@@ -151,7 +155,8 @@ class Settings:
                 "org_root": s(self.org_root), "publishers": {k: s(v) for k, v in self.publishers.items()},
                 "plugins": {k: s(v) for k, v in self.plugins.items()},
                 "include_labels": self.include_labels, "kind_accent": self.kind_accent, "library_title": self.library_title,
-                "site_hero_script": self.site_hero_script}
+                "site_hero_script": self.site_hero_script, "publisher_kinds": self.publisher_kinds,
+                "voice_references": list(self.voice_references)}
 
     def layers(self, kind: str) -> tuple[Path, ...]:
         """The folders holding `kind` (templates, personas, destinations), first wins: the workspace's own, then the
@@ -185,7 +190,8 @@ class Settings:
 KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
         "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
-        "publishers", "plugins", "include_labels", "kind_accent", "site_hero_script", "library_title", "org")
+        "publishers", "plugins", "include_labels", "kind_accent", "site_hero_script", "library_title", "org",
+        "publisher_kinds", "voice_references")
 GIT_SYNC = ("manual", "auto")
 CONTENT_KINDS = ("templates", "personas", "destinations")
 
@@ -229,6 +235,21 @@ def _opt_str(data: dict, key: str, src: str = FILE) -> str | None:
     if value is not None and not isinstance(value, str):
         raise WorkspaceError(f"{src}: {key} must be a text, got {value!r}")
     return value
+
+
+def _rel_paths(data: dict, key: str, src: str = FILE) -> tuple[str, ...]:
+    """A list of relative paths kept as written (each is resolved later, against a folder the reader picks); no
+    absolute path and no `..`."""
+    value = data.get(key)
+    if value is None:
+        return ()
+    bad = WorkspaceError(f"{src}: {key} must be a list of relative paths, got {value!r}")
+    if not isinstance(value, list):
+        raise bad
+    for v in value:
+        if not isinstance(v, str) or not v.strip() or v.startswith(("/", "~")) or ".." in Path(v).parts:
+            raise bad
+    return tuple(value)
 
 
 def _path_map(root: Path, data: dict, key: str, src: str = FILE) -> dict[str, Path]:
@@ -289,6 +310,8 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         library_title=one("library_title", _opt_str(data, "library_title")),
         kind_accent=one("kind_accent", _opt_str(data, "kind_accent")),
         site_hero_script=one("site_hero_script", _opt_str(data, "site_hero_script")),
+        publisher_kinds=each("publisher_kinds", _str_map(data, "publisher_kinds")),
+        voice_references=one("voice_references", _rel_paths(data, "voice_references")),
         org=org,
         org_root=None if pack is None else pack.root,
     )

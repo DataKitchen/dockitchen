@@ -18,7 +18,8 @@ LEGACY = {"flags": {"answer": r"/answers/|\banswer page\b"},
 
 @pytest.fixture
 def acme(tmp_workspace):
-    return tmp_workspace(audiences=AUDIENCES, legacy_kinds=LEGACY)
+    return tmp_workspace(audiences=AUDIENCES, legacy_kinds=LEGACY,
+                         publisher_kinds={"site_draft": "blog", "site_answer": "answer"})
 
 
 def _setup(doc, seed="# Seed\n", published=None, current=None):
@@ -37,11 +38,11 @@ def _rec(path="/x/sites/main/src/content/a.md", at="2026-01-01T00:00"):
 
 def test_published_rows(acme, tmp_doc):
     from dockitchen.engine.template_cli import _published_kind
-    cases = [({"blog_draft": _rec()}, "acme-blog"),
-             ({"answer_draft": _rec()}, "acme-answer"),
-             ({"blog_draft:partner": _rec()}, "partner-blog"),
-             ({"answer_draft": _rec("/x/sites/partner/src/a.md")}, "partner-answer"),      # the site from the path
-             ({"blog_draft": _rec(at="1"), "answer_draft": _rec(at="2")}, "acme-answer")]   # newest record wins
+    cases = [({"site_draft": _rec()}, "acme-blog"),
+             ({"site_answer": _rec()}, "acme-answer"),
+             ({"site_draft:partner": _rec()}, "partner-blog"),
+             ({"site_answer": _rec("/x/sites/partner/src/a.md")}, "partner-answer"),      # the site from the path
+             ({"site_draft": _rec(at="1"), "site_answer": _rec(at="2")}, "acme-answer")]   # newest record wins
     for recs, target in cases:
         _setup(tmp_doc, published=recs)
         assert _published_kind(tmp_doc)[0] == target, recs
@@ -51,10 +52,10 @@ def test_published_rows(acme, tmp_doc):
 
 def test_propose_from_published_and_seed(acme, tmp_doc):
     from dockitchen.engine.template_cli import propose
-    _setup(tmp_doc, seed="# P\naudience: partner\n", published={"blog_draft": _rec()})
-    assert propose(tmp_doc) == ("partner-blog", "published as blog_draft, seed says partner")
-    _setup(tmp_doc, published={"blog_draft": _rec()})
-    assert propose(tmp_doc) == ("acme-blog", "published as blog_draft")
+    _setup(tmp_doc, seed="# P\naudience: partner\n", published={"site_draft": _rec()})
+    assert propose(tmp_doc) == ("partner-blog", "published as site_draft, seed says partner")
+    _setup(tmp_doc, published={"site_draft": _rec()})
+    assert propose(tmp_doc) == ("acme-blog", "published as site_draft")
 
 
 def test_propose_from_shape(acme, tmp_doc, monkeypatch):
@@ -94,7 +95,7 @@ def test_no_rules_no_guess(tmp_workspace, tmp_doc, keys):
     from dockitchen.engine import template_cli
     from dockitchen.engine.cli import BadInput
     tmp_workspace(**keys)
-    _setup(tmp_doc, seed="# Why?\naudience: partner\n", published={"blog_draft": _rec(), "answer_draft": _rec()})
+    _setup(tmp_doc, seed="# Why?\naudience: partner\n", published={"site_draft": _rec(), "site_answer": _rec()})
     assert template_cli._published_kind(tmp_doc) is None
     assert template_cli.propose(tmp_doc) is None
     with pytest.raises(BadInput, match="legacy_kinds"):

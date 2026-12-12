@@ -129,9 +129,9 @@ def template_ws(monkeypatch, tmp_path):
 ENGINE_WORKSPACE = {
     "defaults": {"voice": "writers/acme-writer", "meta_review": {"persona": "judges/meta-reviewer",
                                                                  "model": "claude-opus-5-5"}},
-    "publish_labels": {"blog_draft": "Acme blog", "blog_draft:main": "Acme blog", "blog_draft:health": "Health blog",
-                       "answer_draft": "Acme answer", "answer_draft:data-teams": "Acme answer",
-                       "answer_draft:health": "Health answer", "gdoc": "Google Doc"},
+    "publish_labels": {"site_draft": "Acme blog", "site_draft:main": "Acme blog", "site_draft:health": "Health blog",
+                       "site_answer": "Acme answer", "site_answer:data-teams": "Acme answer",
+                       "site_answer:health": "Health answer", "gdoc": "Google Doc"},
     "reviewer_labels": {"skeptical-data-engineer": "engineer", "data-leader-buyer": "buyer", "writing-editor": "editor",
                         "commercial-health-reviewer": "health", "design-reviewer": "design"},
     "title_words": {"dq": "DQ", "ai": "AI", "cli": "CLI", "dbt": "dbt", "vs": "vs", "acme": "Acme"},
@@ -150,9 +150,11 @@ ENGINE_WORKSPACE = {
                  {"when": [], "label": "Blog", "target": "acme-blog"}]},
     "include_labels": {"acme": "Acme house rules", "health": "Health rules", "health-meta": "Health priorities"},
     "kind_accent": "^Health",
+    "publisher_kinds": {"site_draft": "blog", "site_answer": "answer"},
+    "voice_references": ["references/true-stories.md"],
     # website publishers by name (a stub: the tests that need these names only ask whether a step is a site publish)
     "publishers": {n: str(Path(__file__).resolve().parent / "fixtures" / "orgpack" / "publishers" / "site_draft.py")
-                   for n in ("blog_draft", "answer_draft")},
+                   for n in ("site_draft", "site_answer")},
 }
 
 

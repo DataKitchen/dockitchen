@@ -77,7 +77,7 @@ def test_workspace_without_org_unchanged(tmp_workspace):
     assert {k: got[k] for k in old} == old
     new = {k: v for k, v in got.items() if k not in old}
     assert new == {"org": None, "org_root": None, "publishers": {}, "plugins": {}, "include_labels": {}, "kind_accent": None,
-                   "site_hero_script": None, "library_title": None}
+                   "site_hero_script": None, "library_title": None, "publisher_kinds": {}, "voice_references": []}
     assert workspace.settings().layers("templates") == (root / "templates",)
 
 
@@ -93,6 +93,25 @@ def test_pack_keys_fill_workspace(tmp_workspace, pack):
     assert s.include_labels == {"faq": "FAQ"} and s.kind_accent == "#123456"
 
 
+def test_pack_sets_publisher_kinds_and_voice_references(tmp_workspace, pack):
+    """Step 2.2b Task 11: the two keys come from the pack; the workspace's map entries win, its list replaces."""
+    repo, sha = pack(publisher_kinds={"post": "blog", "qa": "answer"}, voice_references=["references/a.md"])
+    tmp_workspace(org=_org(repo, sha))
+    s = workspace.settings()
+    assert s.publisher_kinds == {"post": "blog", "qa": "answer"} and s.voice_references == ("references/a.md",)
+    workspace._load.cache_clear()
+    tmp_workspace(org=_org(repo, sha), publisher_kinds={"qa": "blog"}, voice_references=["b.md"])
+    s = workspace.settings()
+    assert s.publisher_kinds == {"post": "blog", "qa": "blog"} and s.voice_references == ("b.md",)
+
+
+def test_pack_voice_references_must_be_relative(tmp_workspace, pack):
+    repo, sha = pack(voice_references=["../out.md"])
+    tmp_workspace(org=_org(repo, sha))
+    with pytest.raises(orgpack.OrgError, match="voice_references"):
+        workspace.settings()
+
+
 def test_workspace_entry_wins(tmp_workspace, pack):
     repo, sha = pack(title_words={"a": "A", "b": "B"}, kind_accent="#000000", plugin_deps=["actions/brand.py"])
     root = tmp_workspace(org=_org(repo, sha), title_words={"a": "X"}, kind_accent="#ffffff", plugin_deps=["mine.py"])
@@ -104,7 +123,7 @@ def test_workspace_entry_wins(tmp_workspace, pack):
 
 def test_pack_paths_resolve_from_pack_root(tmp_workspace, pack, monkeypatch):
     repo, sha = pack()
-    root = tmp_workspace(org=_org(repo, sha), publishers={"answer_draft": "pubs/answer.py"}).resolve()
+    root = tmp_workspace(org=_org(repo, sha), publishers={"site_answer": "pubs/answer.py"}).resolve()
     (root / "sub").mkdir()
     monkeypatch.chdir(root / "sub")
     s = workspace.settings()
@@ -115,7 +134,7 @@ def test_pack_paths_resolve_from_pack_root(tmp_workspace, pack, monkeypatch):
     assert s.procedures == {"canvas": pr / "docs" / "flow.md"}
     assert s.plugin_deps == (pr / "actions" / "brand.py",)
     assert s.publishers == {"site_draft": pr / "publishers" / "site_draft.py",       # declared by the pack
-                            "answer_draft": root / "pubs" / "answer.py"}             # declared by the workspace
+                            "site_answer": root / "pubs" / "answer.py"}             # declared by the workspace
     assert s.agent_rules.read_text() == "Pack rules.\n"
 
 

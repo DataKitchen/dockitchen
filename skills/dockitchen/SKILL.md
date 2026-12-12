@@ -272,8 +272,8 @@ Rules for every row:
 
 | Canvas action | Kind | The user says | Claude runs | Confirm |
 | --- | --- | --- | --- | --- |
-| Publish (the Publish oval) | `publish` | "publish <doc> as a blog post" | `dockitchen publish-queue request <doc> <target> --set slug=… --set description=…` (git queue); direct route `dockitchen add <doc> publish --publisher blog_draft --set …` then `dockitchen publish <doc> <step>`; gdoc `dockitchen gdoc-export <doc>` + Drive connector | Confirm target, slug and description; run the GEO step first if the shape check fails |
-| Publish one version (a lane's Publish box) | `publish` (record with `head`) | "publish the warm version" | `dockitchen publish-queue request <doc> --head <name> [<target>]`; direct route `dockitchen add <doc> publish --after <head step> --publisher blog_draft --set …` (a publish step inside a version takes that version by itself: the entry is `<target>@<name>`, the slug the version's, only that version is locked; add `--set head=<name> --set slug=<slug>` only to override) then `dockitchen publish <doc> <step>` | As Publish |
+| Publish (the Publish oval) | `publish` | "publish <doc> as a blog post" | `dockitchen publish-queue request <doc> <target> --set slug=… --set description=…` (git queue); direct route `dockitchen add <doc> publish --publisher <publisher> --set …` then `dockitchen publish <doc> <step>`; gdoc `dockitchen gdoc-export <doc>` + Drive connector | Confirm target, slug and description; run the GEO step first if the shape check fails |
+| Publish one version (a lane's Publish box) | `publish` (record with `head`) | "publish the warm version" | `dockitchen publish-queue request <doc> --head <name> [<target>]`; direct route `dockitchen add <doc> publish --after <head step> --publisher <publisher> --set …` (a publish step inside a version takes that version by itself: the entry is `<target>@<name>`, the slug the version's, only that version is locked; add `--set head=<name> --set slug=<slug>` only to override) then `dockitchen publish <doc> <step>` | As Publish |
 | Review this draft | `review` | "have the reviewers look at s005" | `dockitchen add <doc> review --scope document --after <step> --reviewers <panel>`, then `dockitchen run <doc> <new step>` | Reviewers + 2 calls: say it, go |
 | Rebuild with changes (comments, Apply on a point, Your picks switches) | `rebuild` | "p1 is too slow", "apply engineer 2 and buyer 1" | `dockitchen add <doc> revise --scope paragraph --target p1 --body-file <f>` or `dockitchen add <doc> apply-review --from-review <step> --body-file <f>`, then `dockitchen run <doc> <step>`; switches: rewrite the apply step's body, then `dockitchen replay <doc> <apply step> --stale-only` | 1 call per step; replay plan first, go |
 | Inline text edits (typing in the latest draft) | part of `rebuild` | "I fixed p2 by hand: …" | `dockitchen add <doc> edit --scope paragraph --target p2 --body-file <f>` (`title`, `heading`), then `dockitchen run <doc> <step>` | No model call |
@@ -471,11 +471,12 @@ what is there (same slug; `<docs>/<doc>/published.json` remembers each target). 
 "publish <doc> as a blog post".
 
 ```
-dockitchen add <doc> publish --publisher blog_draft --set slug=<slug> --set description="<one line>" --set tags=a,b --set date=2026-10-20
+dockitchen add <doc> publish --publisher <publisher> --set slug=<slug> --set description="<one line>" --set tags=a,b --set date=2026-10-20
 dockitchen publish <doc> <sNNN>
 ```
 
-This writes a draft post into the website repo (`site_repo`). It stops there. In a document with versions, add the
+`<publisher>` is one of the workspace's `publishers` (`dockitchen workspace` lists them). A website publisher
+writes a draft post into the website repo (`site_repo`). It stops there. In a document with versions, add the
 step after the version's head step (`--after <head step>`): DocKitchen then publishes that version under its own slug
 (`heads.<name>.slug` in state.yaml) and records `head: <name>` in published.json, so only that version is locked. You
 need no `--set head=` or `--set slug=` for that; pass them only to override. Never commit or push that repo without

@@ -81,14 +81,14 @@ def test_template_show_names_the_workspace_meta_model(tmp_workspace, capsys):
 
 def test_labels(tmp_workspace):
     from dockitchen import library
-    tmp_workspace(publish_labels={"blog_draft:pharma": "Partner blog"},
+    tmp_workspace(publish_labels={"site_draft:pharma": "Partner blog"},
                   reviewer_labels={"skeptical-data-engineer": "engineer"})
-    assert library.publish_label("blog_draft:pharma") == "Partner blog"
+    assert library.publish_label("site_draft:pharma") == "Partner blog"
     assert library.reviewer_label("skeptical-data-engineer") == "engineer"
     assert library.reviewer_label("design-reviewer") == "design-reviewer"     # unlabelled: its own name
     assert library.publish_label("no-such-target") == "no-such-target"       # no label, no destination: the key
     tmp_workspace()
-    assert library.publish_label("blog_draft:pharma") == "blog_draft:pharma"
+    assert library.publish_label("site_draft:pharma") == "site_draft:pharma"
     assert library.reviewer_label("skeptical-data-engineer") == "skeptical-data-engineer"
     assert not hasattr(library, "TARGETS")
 

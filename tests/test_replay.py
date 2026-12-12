@@ -65,7 +65,7 @@ def test_plan_counts_zero_for_edit_python_image_and_excludes_publish(tmp_doc):
     add(tmp_doc, "s003", after="s002", action="python", run="x.py")
     add(tmp_doc, "s004", after="s003", action="draft", scope="image", target="img:hero")
     add(tmp_doc, "s005", after="s004", action="revise", scope="image", target="img:hero.caption")
-    add(tmp_doc, "s006", after="s005", action="publish", publisher="blog_draft")
+    add(tmp_doc, "s006", after="s005", action="publish", publisher="site_draft")
     add(tmp_doc, "s007", after="s001", action="rewrite", scope="paragraph", target="p2")
     plan = plan_replay(tmp_doc, "seed")
     assert plan == ReplayPlan(["s001", "s002", "s003", "s004", "s005", "s007"], 3)

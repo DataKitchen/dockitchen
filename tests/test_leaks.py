@@ -155,7 +155,8 @@ def test_allowlist_entries_exist():
 # ---- The text scan: everything the product ships (call 8). The allowlist ends empty; a hit is fixed at its source.
 ROOT = SRC.parent.parent
 SHIPPED = ["src/dockitchen", "skills", "commands", "docs", ".claude-plugin"]
-ORG_WORDS = re.compile(r"datakitchen|dkinternal|pharma|testgen|dk_brand|nbrx|\bchris\b|bergh", re.I)
+ORG_WORDS = re.compile(r"datakitchen|dkinternal|pharma|testgen|dk_brand|nbrx|\bchris\b|bergh|datakitchen\.io|"
+                       r"blog_draft|answer_draft|true-stories|generate-blog-hero|context-observability", re.I)
 PERSON_WORDS = re.compile(r"\bchris\b|bergh", re.I)      # the product's owner: a person, never named in what ships
 # JSON fields that name the product's owner (the LICENSE/pyproject author line, repeated in the plugin manifests):
 # (file, key path to the string value).
@@ -206,6 +207,11 @@ def _is_text(f: Path) -> bool:
     return b"\0" not in f.read_bytes()
 
 
+# Files the text scan skips, each with its reason. plugin_host.py's docstring names an old workspace folder; the file
+# can't change by a byte.
+PINNED = {"src/dockitchen/engine/plugin_host.py": "byte-pinned; its hash feeds every recorded image step"}
+
+
 # The one place the product spells the owner's first name: the old value of the loop keyword (now `human`), read forever
 # from old recipes so recorded history replays unchanged. (file, the exact text allowed on a line)
 LEGACY_ALIAS = {("src/dockitchen/engine/branches.py", 'LEGACY_PICKS = {"chris": "human"}')}
@@ -223,6 +229,8 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
             if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
                 continue
             rel = f.relative_to(root).as_posix()
+            if rel in PINNED:
+                continue
             if f.suffix == ".json":
                 out += _json_hits(rel, f.read_text())
                 continue
@@ -288,3 +296,20 @@ def test_vendor_scan_allows_own_home_url(tmp_path):
     assert hits(tmp_path, []) == []
     (tmp_path / "b.py").write_text('X = "writers/datakitchen-x"\n')
     assert hits(tmp_path, []) == ["b.py:1: 'writers/datakitchen-x'"]
+
+
+def test_pinned_exemptions_are_byte_pinned_and_still_needed():
+    """Each skipped file is one tests/test_imports.py pins, and still holds an org word (else drop the exemption)."""
+    pins = (ROOT / "tests" / "test_imports.py").read_text()
+    for rel, reason in PINNED.items():
+        assert reason and Path(rel).name in pins, rel
+        assert ORG_WORDS.search((ROOT / rel).read_text()), f"{rel} is clean now: drop its PINNED entry"
+
+
+def test_shipped_scan_catches_the_website_words(tmp_path):
+    """Step 2.2b Task 11: the publisher names, the voice reference file and the hero script of one organization."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("blog_draft\nanswer_draft\nreferences/true-stories.md\n"
+                                            "scripts/generate-blog-hero.mjs\nsee example.io\n")
+    assert [h.split(": ", 1)[1] for h in shipped_hits(tmp_path, ["docs"])] == [
+        "blog_draft", "answer_draft", "references/true-stories.md", "scripts/generate-blog-hero.mjs"]

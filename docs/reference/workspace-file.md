@@ -162,6 +162,30 @@ and whose `site` (optional) is the record's site, the `/sites/<site>/` of its pa
 The `flags` regexes are case-insensitive. Default: `{}` (every legacy document is a `Document`, and backfill makes no
 guess).
 
+### `publisher_kinds`
+
+A map from a publisher name to the kind its publish records show, `blog` or `answer`: the `kind` a `legacy_kinds`
+`published` row matches. A record whose publisher is not in the map gives no guess.
+
+```yaml
+publisher_kinds: {site_post: blog, site_answer: answer}
+```
+
+Default: `{}` (backfill makes no guess from publish records).
+
+### `voice_references`
+
+A list of files, relative to each writer voice's folder (the folder that holds its `SKILL.md`), appended to the
+voice's text in this order, each after a `# <path>` heading line. A voice without one of the files skips it. The
+files are part of the voice's text, so they are part of its hash: editing one marks the steps that used the voice
+stale.
+
+```yaml
+voice_references: [references/examples.md]
+```
+
+Default: `[]` (the voice is its `SKILL.md` alone).
+
 ### `publish_labels`
 
 A map from a publisher, or `publisher:destination`, to the label the pages show. Default: `{}` (a
@@ -197,9 +221,9 @@ A regular expression: the Library marks a card whose kind matches it with the ac
 
 ### `site_hero_script`
 
-The website's hero image script, a path inside `site_repo` (for example `scripts/generate-blog-hero.mjs`). A template
-image step with the website hero generator hashes the script's file name and bytes, so changing the script marks the step
-stale. A string, never resolved against the workspace or pack root. Default: none (hashed as missing).
+The website's hero image script, a path inside `site_repo` (for example `scripts/hero.mjs`). A template image step
+with the website hero generator hashes the script's file name and bytes, so changing the script marks the step stale.
+A string, never resolved against the workspace or pack root. Default: none (the image step hashes no hero script).
 
 ## Publishers
 

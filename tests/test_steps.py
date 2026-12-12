@@ -103,7 +103,7 @@ def test_validate_required_fields():
 
 def test_extra_keys_round_trip(tmp_doc):
     import datetime
-    s = step(action="publish", publisher="blog_draft", target=None,
+    s = step(action="publish", publisher="site_draft", target=None,
              path=new_step_path(tmp_doc, "s001", "publish"),
              extra={"slug": "my-post", "tags": ["a", "b"], "date": datetime.date(2026, 10, 20)})
     save_step(s)

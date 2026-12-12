@@ -38,6 +38,6 @@ def test_version_publish_key_reads_as_its_target(tmp_path):
     from dockitchen import library
     d = tmp_path / "x"
     d.mkdir()
-    (d / "published.json").write_text(json.dumps({"blog_draft:health@b": {"at": "1", "head": "b"}}))
-    assert library.last_publish(d)["label"] == library.publish_label("blog_draft:health") == "Health blog"
+    (d / "published.json").write_text(json.dumps({"site_draft:health@b": {"at": "1", "head": "b"}}))
+    assert library.last_publish(d)["label"] == library.publish_label("site_draft:health") == "Health blog"
     assert library.web_published(d)

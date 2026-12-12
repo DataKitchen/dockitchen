@@ -513,7 +513,7 @@
                 "writer",
                 "website"
               ],
-              "description": "writer: the Playwright brand generator, layouts and colors from this style; website: the website repo's generate-blog-hero.mjs (navy title card with a chart motif, the blog schema's three sizes)"
+              "description": "writer: the Playwright brand generator, layouts and colors from this style; website: the script the workspace names in site_hero_script, run in the website repo"
             },
             "motif": {
               "enum": [

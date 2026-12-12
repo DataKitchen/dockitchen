@@ -16,7 +16,8 @@ the pack with `..`, is refused.
 | `plugin_deps`, `plugin_pythonpath` | list of paths | As in the workspace file. |
 | `procedures`, `publishers` | map to paths | A name to its file. |
 | `defaults`, `audiences`, `legacy_kinds` | map | As in the workspace file. |
-| `publish_labels`, `reviewer_labels`, `title_words`, `include_labels` | map of text | As in the workspace file. |
+| `publish_labels`, `reviewer_labels`, `title_words`, `include_labels`, `publisher_kinds` | map of text | As in the workspace file. |
+| `voice_references` | list of relative paths | As in the workspace file (relative to each voice's folder). |
 | `site_repo_url`, `kind_accent`, `site_hero_script`, `library_title` | text | As in the workspace file. |
 
 Keys this version does not read are kept, unused.
@@ -31,8 +32,8 @@ first and then the pack's, except that a `path:` pack inside the workspace comes
 `personas/` folder of its own. In each layer it is `personas/writers/<name>/SKILL.md`, and otherwise
 `skills/<name>/SKILL.md`. So a generic writing skill is also a
 voice: a template says `voice: writers/<name>`, and the voice pickers and the flow canvas list it like any other. The
-voice's hash is the hash of the `SKILL.md` text. `check.py` and `references/true-stories.md` come from the folder
-that holds the `SKILL.md`. When both folders exist in one layer, `personas/` wins.
+voice's hash is the hash of the `SKILL.md` text and the [`voice_references`](workspace-file.md#voice_references)
+files appended to it. `check.py` and those files come from the folder that holds the `SKILL.md`. When both folders exist in one layer, `personas/` wins.
 
 ## Keys a pack may not set
 

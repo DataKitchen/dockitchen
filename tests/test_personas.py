@@ -68,3 +68,38 @@ def test_run_check_passes_clean_text():
 
 def test_run_check_without_script():
     assert run_check(load_persona("reviewers/writing-editor"), "x") == (True, "no check script")
+
+
+# ---- Step 2.2b Task 11: a voice's reference files come from the workspace's `voice_references` --------------------
+
+def _house_voice(tmp_workspace, **keys):
+    root = tmp_workspace(**keys)
+    folder = root / "personas" / "writers" / "house"
+    (folder / "references").mkdir(parents=True)
+    (folder / "SKILL.md").write_text("# House voice\n\nWrite plainly.\n")
+    (folder / "references" / "true-stories.md").write_text("Story one.\nStory two.\n")
+    return folder
+
+
+def test_voice_references_text_is_byte_identical(tmp_workspace, monkeypatch):
+    """Replay: with `voice_references: [references/true-stories.md]` the writer text and hash are 2.2a's (the hash
+    pinned from the 2.2a code on these exact bytes)."""
+    monkeypatch.delenv("WRITER_DOCS")
+    _house_voice(tmp_workspace, voice_references=["references/true-stories.md"])
+    p = load_persona("writers/house")
+    assert p.text == "# House voice\n\nWrite plainly.\n\n\n# references/true-stories.md\nStory one.\nStory two.\n"
+    assert p.hash == "4c994b81da02"
+
+
+def test_no_voice_references_no_appended_files(tmp_workspace, monkeypatch):
+    monkeypatch.delenv("WRITER_DOCS")
+    _house_voice(tmp_workspace)
+    assert load_persona("writers/house").text == "# House voice\n\nWrite plainly.\n"
+
+
+def test_voice_references_in_order_missing_skipped(tmp_workspace, monkeypatch):
+    monkeypatch.delenv("WRITER_DOCS")
+    folder = _house_voice(tmp_workspace, voice_references=["notes.md", "gone.md", "references/true-stories.md"])
+    (folder / "notes.md").write_text("N\n")
+    assert load_persona("writers/house").text == ("# House voice\n\nWrite plainly.\n\n\n# notes.md\nN\n"
+                                                   "\n\n# references/true-stories.md\nStory one.\nStory two.\n")
