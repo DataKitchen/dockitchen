@@ -3,6 +3,8 @@ Tmp workspaces only (conftest `template_ws`); the model is the fake backend, and
 from __future__ import annotations
 
 import json
+import sys
+import time
 
 import pytest
 import yaml
@@ -226,3 +228,100 @@ def test_tests_folder_changes_no_snapshot(template_ws, capsys):
     assert (store.latest_run("before", "s001") / "inputs.yaml").read_bytes() == \
         (store.latest_run("after", "s001") / "inputs.yaml").read_bytes()
     assert "post" in tl.list_templates() and tl.load("post")      # the template still loads and lists as before
+
+
+# -- fix round 1 (task-7-review.md) ------------------------------------------------------------------------------------
+
+@pytest.mark.skipif(sys.platform == "win32", reason="making a symlink on Windows needs developer mode or admin rights")
+def test_add_refuses_symlinks_in_sources(template_ws, capsys, tmp_path):
+    drafted(template_ws, capsys, "alpha")
+    drafted(template_ws, capsys, "beta")
+    secret = tmp_path / "outside.txt"
+    secret.write_text("not for the repo\n")
+    src = doc_paths("alpha").root / "sources"
+    (src / "deep").mkdir(parents=True)
+    (src / "notes.md").write_text("a source\n")
+    (src / "deep" / "out").symlink_to(secret)
+    (src / "dangling").symlink_to(tmp_path / "nothing-here")
+    code, out = run(capsys, "test", "post", "--add", "alpha", "beta")
+    assert code == 2, out
+    assert "Traceback" not in out
+    line = next(ln for ln in out.splitlines() if ln.startswith("error: alpha/sources holds symlinks"))
+    assert "sources/dangling" in line and "sources/deep/out" in line
+    assert not case_dir(template_ws, "post", "alpha").exists()
+    assert case_dir(template_ws, "post", "beta").is_dir()          # the next document is still added
+    assert [p.name for p in (template_ws["docs"] / "templates" / "post" / "tests").iterdir()] == ["beta"]
+    assert "not for the repo" not in "".join(p.read_text() for p in case_dir(template_ws, "post", "beta").rglob("*")
+                                             if p.is_file())
+
+
+def test_voice_check_timeout_is_a_failed_check(template_ws, capsys, monkeypatch):
+    from dockitchen.engine import personas
+    check = template_ws["docs"] / "personas" / "writers" / "house" / "check.py"
+    check.write_text("import sys\nsys.exit(0)\n")
+    drafted(template_ws, capsys, "alpha")
+    drafted(template_ws, capsys, "beta")
+    assert run(capsys, "test", "post", "--add", "alpha", "beta")[0] == 0
+    check.write_text("import sys, time\nif 'alpha' in sys.argv[1] or True:\n    time.sleep(60)\n")
+    monkeypatch.setattr(personas, "CHECK_TIMEOUT", 1)
+    ok, report = personas.run_check(personas.load_persona("writers/house"), "text")
+    assert (ok, report) == (False, "check.py timed out after 1 s")
+    start = time.monotonic()
+    code, out = run(capsys, "test", "post")
+    assert time.monotonic() - start < 30
+    assert code == 1 and "Traceback" not in out
+    assert out.count("approved output: the voice check timed out (writers/house, 1 s)") == 2      # both cases ran
+    assert "2 cases, 2 failed" in out
+
+
+def test_broken_cases_are_reported_and_the_others_still_run(template_ws, capsys):
+    for d in ("alpha", "beta", "gamma", "delta"):
+        drafted(template_ws, capsys, d)
+    assert run(capsys, "test", "post", "--add", "alpha", "beta", "gamma", "delta")[0] == 0
+    (case_dir(template_ws, "post", "beta") / "case.yaml").write_text("from: [beta\n")
+    (case_dir(template_ws, "post", "gamma") / "approved.md").unlink()
+    (case_dir(template_ws, "post", "delta") / "approved.md").write_bytes(b"# A title\n\n\xff\xfe broken\n")
+    (case_dir(template_ws, "post", "half")).mkdir()
+    code, out = run(capsys, "test", "post")
+    assert code == 1 and "Traceback" not in out, out
+    assert "post/alpha: ok" in out
+    for case in ("beta", "gamma", "delta", "half"):
+        assert f"post/{case}: FAIL" in out
+    assert "the case's files do not parse" in out and "approved.md is missing" in out
+    assert "case could not be checked: UnicodeDecodeError" in out and "case.yaml is missing" in out
+    assert "5 cases, 4 failed" in out
+    res = tt.check_case("post", case_dir(template_ws, "post", "beta"))
+    assert len(res.problems) == 1 and "\n" not in res.problems[0]
+
+    dest = template_ws["docs"] / "destinations" / "site.yaml"
+    good = dest.read_text()
+    dest.write_text("name: [site\n")          # a destination that does not parse: every case says so, none crashes
+    code, out = run(capsys, "test", "post", "--case", "alpha")
+    assert code == 1 and "Traceback" not in out and "post/alpha: FAIL" in out
+    assert "case could not be checked:" in out
+    dest.write_text(good)
+
+    (template_ws["docs"] / "templates" / "post" / "template.yaml").write_text("name: [post\n")
+    code, out = run(capsys, "test", "post")
+    assert code == 1 and "Traceback" not in out
+    assert out.count("template post does not load") == 1         # alpha reaches the template; the rest stop earlier
+    assert "5 cases, 5 failed" in out
+
+
+def test_replace_keeps_the_old_case_when_the_new_one_fails(template_ws, capsys, monkeypatch):
+    drafted(template_ws, capsys, "alpha")
+    assert run(capsys, "test", "post", "--add", "alpha")[0] == 0
+    before = (case_dir(template_ws, "post", "alpha") / "approved.md").read_bytes()
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(tt.shutil, "copyfile", boom)
+    code, out = run(capsys, "test", "post", "--add", "alpha", "--replace")
+    assert code == 2 and "disk full" in out and "Traceback" not in out
+    assert (case_dir(template_ws, "post", "alpha") / "approved.md").read_bytes() == before
+    assert [p.name for p in (template_ws["docs"] / "templates" / "post" / "tests").iterdir()] == ["alpha"]
+
+
+def test_report_into_a_missing_folder_is_one_line(template_ws, capsys, tmp_path):
+    code, out = run(capsys, "test", "notes", "--report", tmp_path / "no" / "such" / "summary.md")
+    assert code == 2 and "can't write the report" in out and "Traceback" not in out

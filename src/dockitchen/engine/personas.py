@@ -113,12 +113,21 @@ def engine_of(name: str) -> str:
         return ""
 
 
+CHECK_TIMEOUT = 120          # seconds a voice's check.py may run; longer is a failed check, never a hang
+TIMED_OUT = "check.py timed out after"
+
+
 def run_check(persona: Persona, text: str) -> tuple[bool, str]:
+    """(passed, the script's output). A check.py that runs past CHECK_TIMEOUT is killed and fails with the report
+    "check.py timed out after <N> s"."""
     if persona.check_script is None:
         return True, "no check script"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "text.md"
         f.write_text(text)
-        r = subprocess.run([sys.executable, str(persona.check_script), str(f)],
-                           capture_output=True, text=True)
+        try:
+            r = subprocess.run([sys.executable, str(persona.check_script), str(f)],
+                               capture_output=True, text=True, timeout=CHECK_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return False, f"{TIMED_OUT} {CHECK_TIMEOUT} s"
     return r.returncode == 0, r.stdout + r.stderr

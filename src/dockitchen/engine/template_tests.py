@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shutil
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -31,7 +33,7 @@ import yaml
 from dockitchen.engine import heads, store
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths
-from dockitchen.engine.personas import load_persona, run_check
+from dockitchen.engine import personas
 
 CASES_DIR = "tests"
 OK, STOPPED, BAD = 0, 1, 2
@@ -55,11 +57,12 @@ def _cases_root(template: str) -> Path:
 
 
 def cases(template: str) -> list[Path]:
-    """The template's case folders (those holding a case.yaml), by name."""
+    """The template's case folders, by name. A folder with no case.yaml is listed too, so check_case reports it rather
+    than CI skipping it without a word; dot folders (an unfinished `--add`) are not cases."""
     root = _cases_root(template)
     if not root.is_dir():
         return []
-    return sorted(p for p in root.iterdir() if p.is_dir() and (p / "case.yaml").is_file())
+    return sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
 def _shape(t: dict) -> tuple[list[str], list[str]]:
@@ -68,19 +71,33 @@ def _shape(t: dict) -> tuple[list[str], list[str]]:
 
 
 def _voice(t: dict, text: str) -> tuple[str, str]:
-    """("pass" | "fail" | "none", the voice's ref): the template's voice check.py on the text; "none" when the template
-    has no voice, the voice is missing or has no check.py."""
+    """("pass" | "fail" | "timeout" | "none", the voice's ref): the template's voice check.py on the text; "none" when
+    the template has no voice, the voice is missing or has no check.py; "timeout" when check.py ran past
+    personas.CHECK_TIMEOUT."""
     ref = t.get("voice") or ""
     if not ref:
         return "none", ""
     try:
-        persona = load_persona(ref)
+        persona = personas.load_persona(ref)
     except FileNotFoundError:
         return "none", ref
     if persona.check_script is None:
         return "none", ref
-    ok, _ = run_check(persona, text)
+    ok, out = personas.run_check(persona, text)
+    if not ok and out.startswith(personas.TIMED_OUT):
+        return "timeout", ref
     return ("pass" if ok else "fail"), ref
+
+
+def _links(folder: Path) -> list[str]:
+    """Every symlink under `folder` (files and folders), relative, with `/`. Never followed."""
+    out = []
+    for d, dirs, files in os.walk(folder):
+        for n in dirs + files:
+            f = Path(d) / n
+            if f.is_symlink():
+                out.append(f.relative_to(folder).as_posix())
+    return sorted(out)
 
 
 def _draft_note(doc: str) -> str:
@@ -131,21 +148,37 @@ def add_case(template: str, doc: str, *, replace: bool = False) -> Path:
         raise CaseError(f"{doc} {step} does not fit {template}'s shape, so it can't be an approved output: "
                         + "; ".join(probs))
     out = _cases_root(template) / doc
-    if out.exists():
-        if not replace:
-            raise CaseError(f"{template} already has the test case {doc}; add --replace to make it again from "
-                            f"{doc}'s main")
-        shutil.rmtree(out)
-    voice, _ = _voice(t, text)
-    out.mkdir(parents=True)
+    if out.exists() and not replace:
+        raise CaseError(f"{template} already has the test case {doc}; add --replace to make it again from "
+                        f"{doc}'s main")
+    sources = p.root / "sources"
+    if sources.is_symlink():
+        raise CaseError(f"{doc}/sources is a symlink; a test case copies only real files (replace the link with the "
+                        f"files)")
+    links = _links(sources) if sources.is_dir() else []
+    if links:
+        raise CaseError(f"{doc}/sources holds symlinks ({', '.join(f'sources/{x}' for x in links)}); a test case "
+                        f"copies only real files (replace each link with the file)")
+    voice, ref = _voice(t, text)
+    if voice == "timeout":
+        raise CaseError(f"the voice check ({ref}) timed out after {personas.CHECK_TIMEOUT} s on {doc} {step}")
     case = {"from": doc, "step": step, "template_version": int(t["version"]),
             "added": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "draft_note": _draft_note(doc), "checks": {"voice": voice}}
-    (out / "case.yaml").write_bytes(yaml.safe_dump(case, sort_keys=False, allow_unicode=True).encode())
-    shutil.copyfile(inputs_f, out / "inputs.yaml")
-    (out / "approved.md").write_bytes(text.encode())       # bytes: LF on every OS, so a PR diff stays clean
-    if (p.root / "sources").is_dir():
-        shutil.copytree(p.root / "sources", out / "sources")
+    new = out.parent / f".{doc}.new"      # built beside the case, then swapped in: a failure keeps the old case
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir(parents=True)
+    try:
+        (new / "case.yaml").write_bytes(yaml.safe_dump(case, sort_keys=False, allow_unicode=True).encode())
+        shutil.copyfile(inputs_f, new / "inputs.yaml")
+        (new / "approved.md").write_bytes(text.encode())       # bytes: LF on every OS, so a PR diff stays clean
+        if sources.is_dir():
+            shutil.copytree(sources, new / "sources")
+        if out.exists():
+            shutil.rmtree(out)
+        new.rename(out)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
     return out
 
 
@@ -154,27 +187,41 @@ def _load_yaml(f: Path):
 
 
 def check_case(template: str, case: Path) -> CaseResult:
-    """Check one case against the template as it is now, with no model. Never raises: every problem is one line."""
+    """Check one case against the template as it is now, with no model. Never raises: every problem is one line, and
+    anything unforeseen is the problem "case could not be checked: <type>: <message>"."""
     case = Path(case)
     res = CaseResult(template=template, case=case.name, ok=False)
+    try:
+        _check(template, case, res)
+    except Exception as e:      # one broken case must not stop the others (the CI gate reports every case)
+        res.problems.append(f"case could not be checked: {type(e).__name__}: {e}")
+    res.problems = [" ".join(p.split()) for p in res.problems]      # one line each (a YAML error spans several)
+    res.ok = not res.problems
+    return res
+
+
+def _check(template: str, case: Path, res: CaseResult) -> None:
+    if not (case / "case.yaml").is_file():
+        res.problems.append("case.yaml is missing")
+        return
     try:
         meta = _load_yaml(case / "case.yaml")
         given = _load_yaml(case / "inputs.yaml") if (case / "inputs.yaml").is_file() else {}
     except (OSError, yaml.YAMLError) as e:
         res.problems.append(f"the case's files do not parse: {e}")
-        return res
+        return
     if not isinstance(meta, dict) or not isinstance(given, dict):
         res.problems.append("case.yaml and inputs.yaml must each be a mapping")
-        return res
+        return
     if not (case / "approved.md").is_file():
         res.problems.append("approved.md is missing")
-        return res
+        return
     text = (case / "approved.md").read_text()
     try:
         t = tl.resolve(template)
     except tl.TemplateError as e:
         res.problems.append(f"template {template} does not load: {e}")
-        return res
+        return
     then, now = meta.get("template_version"), t.get("version")
     if then is not None and str(then) != str(now):
         res.notes.append(f"approved with v{then}, template now v{now}")
@@ -194,13 +241,13 @@ def check_case(template: str, case: Path) -> CaseResult:
     except tl.TemplateError as e:
         res.problems.append(f"the required shape can't be read: {e}")
     voice, ref = _voice(t, text)
-    if voice == "fail":
+    if voice == "timeout":
+        res.problems.append(f"approved output: the voice check timed out ({ref}, {personas.CHECK_TIMEOUT} s)")
+    elif voice == "fail":
         if (meta.get("checks") or {}).get("voice") == "fail":
             res.notes.append("voice check failed when approved (not counted)")
         else:
             res.problems.append(f"approved output: the voice check now fails ({ref})")
-    res.ok = not res.problems
-    return res
 
 
 # -- the command ------------------------------------------------------------------------------------------------------
@@ -249,6 +296,9 @@ def _add(args, template: str) -> int:
         except CaseError as e:
             print(f"error: {e}")
             refused += 1
+        except Exception as e:      # one document's failure never stops the rest of the list
+            print(f"error: {doc}: {type(e).__name__}: {e}")
+            refused += 1
     return BAD if refused else OK
 
 
@@ -294,7 +344,11 @@ def cmd_test(args) -> int:
     else:
         print(f"{len(results)} cases, {failed} failed")
     if args.report:
-        _report(args.report, results, empty)
+        try:
+            _report(args.report, results, empty)
+        except OSError as e:
+            print(f"error: can't write the report {args.report}: {e}", file=sys.stderr)
+            return BAD
     return STOPPED if failed else OK
 
 
