@@ -2,7 +2,7 @@
 
 Settings: `path` (a template with `{slug}`, relative to the workspace root; a path that leaves the root is refused),
 `format` (`markdown`, the default, or `html`), `slug` (default: from the title). The record is `{path}`, relative to
-the workspace root, so a republish may overwrite only what this document wrote."""
+the workspace root, so a republish may overwrite only what this document wrote. A path through a symlink is refused."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -39,7 +39,8 @@ class FileDestination:
             raise ValueError(f"file needs a workspace to write into: {e}") from None
 
     def _target(self, template: str, slug: str) -> tuple[Path, Path]:
-        """(workspace root, resolved target); ValueError when the target is outside the root."""
+        """(workspace root, resolved target); ValueError when the target is outside the root, or when it or a folder
+        on its way is a symlink (writing through one would change a file this document never wrote)."""
         try:
             rel = template.format(slug=slug)
         except (KeyError, IndexError, ValueError):
@@ -48,6 +49,12 @@ class FileDestination:
         target = (root / rel).resolve()
         if not target.is_relative_to(root) or target == root:
             raise ValueError(f"file path {rel!r} must stay inside the workspace ({root})")
+        here = root
+        for part in Path(rel).parts:
+            here = here / part
+            if here.is_symlink():
+                raise ValueError(f"file path {rel!r} goes through the symlink {here.relative_to(root).as_posix()}; "
+                                 f"the file destination never writes through a symlink")
         return root, target
 
     def preview(self, doc, settings: dict) -> str:

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from .base import PublishResult, html_of, markdown_of, slug_of, title_of
 
@@ -18,6 +18,20 @@ TIMEOUT = 30
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kw):
         return None
+
+
+def shown(url: str) -> str:
+    """The URL as messages show it: scheme, host, port and path; never the user part, the query or the fragment,
+    where Slack- and Discord-style webhooks keep their secret."""
+    u = urlsplit(url)
+    host = u.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    return urlunsplit((u.scheme, host + (f":{port}" if port else ""), u.path, "", ""))
 
 
 class WebhookDestination:
@@ -39,7 +53,7 @@ class WebhookDestination:
         if problems:
             raise ValueError("; ".join(problems))
         auth = f", Authorization from key {settings['secret']}" if settings.get("secret") else ""
-        return f"would POST {{slug, title, markdown, html}} for {slug_of(doc, settings)!r} to {settings['url']}{auth}"
+        return f"would POST {{slug, title, markdown, html}} for {slug_of(doc, settings)!r} to {shown(settings['url'])}{auth}"
 
     def publish(self, doc, settings: dict, dry_run: bool = False) -> PublishResult:
         problems = self.validate(settings)
@@ -62,11 +76,16 @@ class WebhookDestination:
             with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as resp:
                 status = resp.status
         except urllib.error.HTTPError as e:
-            raise ValueError(f"webhook {settings['url']} answered {e.code} {e.reason}") from None
+            raise ValueError(f"webhook {shown(settings['url'])} answered {e.code} {e.reason}") from None
         except (urllib.error.URLError, OSError) as e:
-            raise ValueError(f"webhook {settings['url']} failed: {getattr(e, 'reason', e)}") from None
+            reason = str(getattr(e, "reason", e)).replace(settings["url"], shown(settings["url"]))
+            u = urlsplit(settings["url"])
+            for part in (u.username, u.password, u.query, u.fragment):
+                if part:
+                    reason = reason.replace(part, "***")
+            raise ValueError(f"webhook {shown(settings['url'])} failed: {reason}") from None
         if not 200 <= status < 300:
-            raise ValueError(f"webhook {settings['url']} answered {status}")
+            raise ValueError(f"webhook {shown(settings['url'])} answered {status}")
         return PublishResult(target="webhook", record={"status": status})
 
 

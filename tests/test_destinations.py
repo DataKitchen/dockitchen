@@ -144,6 +144,27 @@ def test_file_path_escape_refused(drafted, engine_env, path):
     assert not (engine_env.parent / "escape").exists()
 
 
+@pytest.mark.parametrize("link", ["file-out", "file-in", "folder-out", "folder-in"])
+def test_file_never_writes_through_a_symlink(drafted, engine_env, tmp_path, link):
+    """T8-4: a symlink at the target, or a folder on its way, is refused, whether it points out of the workspace or at
+    another file inside it; neither file behind it changes."""
+    outside, inside = tmp_path / "outside", engine_env / "keep"
+    for d in (outside, inside):
+        d.mkdir(exist_ok=True)
+        (d / "p.md").write_text("precious\n")
+    (engine_env / "out").mkdir()
+    if link.startswith("file"):
+        (engine_env / "out" / "p.md").symlink_to((outside if link == "file-out" else inside) / "p.md")
+        publish_step("file", path="out/{slug}.md", slug="p")
+    else:
+        (engine_env / "out" / "via").symlink_to(outside if link == "folder-out" else inside)
+        publish_step("file", path="out/via/{slug}.md", slug="p")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and ("symlink" in out or "inside the workspace" in out), out
+    assert (outside / "p.md").read_text() == (inside / "p.md").read_text() == "precious\n"
+    assert not published().exists()
+
+
 def test_file_missing_path_and_bad_format_are_bad_input(drafted):
     publish_step("file")
     code, out = drafted("publish", DOC, "s002")
@@ -307,6 +328,23 @@ def test_webhook_500_leaves_nothing_and_hides_secret(drafted, server, monkeypatc
     code, out = drafted("publish", DOC, "s002")
     assert code == 2 and "500" in out and "s3cret-value" not in out
     assert runs_of("s002") == [] and not published().exists()
+
+
+def test_webhook_error_and_preview_hide_url_userinfo_and_query(drafted, server):
+    """T8-3: a Slack- or Discord-style URL carries its secret in the query or the user part; errors and the dry run
+    show only scheme, host and path."""
+    url, _, state = server
+    state["status"] = 500
+    publish_step("webhook", url=url + "?token=tok-456#frag")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "answered 500" in out and url in out
+    assert "tok-456" not in out and "frag" not in out
+    publish_step("webhook", url=url.replace("http://", "http://user:pw-123@") + "?token=tok-456")
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 0 and url in out and "pw-123" not in out and "tok-456" not in out
+    publish_step("webhook", url="http://user:pw-123@127.0.0.1:9/hook?token=tok-456")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "failed" in out and "pw-123" not in out and "tok-456" not in out
 
 
 def test_webhook_missing_key_and_bad_url(drafted, server, monkeypatch):
