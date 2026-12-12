@@ -183,3 +183,49 @@ def test_kill_group_kills_children_after_the_program_exited():
     finally:
         kill(child)
         proc.stdout.close()
+
+
+def test_windows_ci_job_does_not_set_pythonutf8():
+    """Ruling F1: the Windows job must run the real UTF-8 rerun, as a user's console does; PYTHONUTF8=1 would skip it."""
+    import yaml
+    wf = yaml.safe_load((SRC.parent.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    job = wf["jobs"]["test"]
+    assert any(m["os"].startswith("windows") for m in job["strategy"]["matrix"]["include"])
+    assert "PYTHONUTF8" not in (job.get("env") or {})
+    assert all("PYTHONUTF8" not in (s.get("env") or {}) for s in job["steps"])
+
+
+def test_utf8_rerun_runs_the_real_command_when_the_console_is_not_utf8(monkeypatch, tmp_path, capfd):
+    """Simulated Windows console without UTF-8 mode and PYTHONUTF8 unset: `dockitchen` runs itself again as
+    `python -m dockitchen` with PYTHONUTF8=1 (a real child process), the child does the work (an em dash written and
+    read back as UTF-8), and the parent returns the child's exit code."""
+    import shutil
+    import yaml
+    from dockitchen import cli
+    from dockitchen.workspace import FILE
+    from engine_helpers import PERSONAS
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / FILE).write_text(yaml.safe_dump({"defaults": {"voice": "writers/acme-writer"}}))
+    shutil.copytree(PERSONAS, root / "personas")
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(root))
+    monkeypatch.setenv("DOCKITCHEN_USER", "tester")
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    monkeypatch.delenv("WRITER_DOCS", raising=False)
+    monkeypatch.setattr(portable, "WINDOWS", True)
+    monkeypatch.setattr(portable, "_utf8_mode", lambda: False)
+    real_run = subprocess.run
+    envs = []
+
+    def spy(argv, env=None, **kw):
+        envs.append(env)
+        return real_run(argv, env=env, **kw)
+    monkeypatch.setattr(portable.subprocess, "run", spy)
+    monkeypatch.setattr(cli, "_main", lambda argv: (_ for _ in ()).throw(AssertionError("ran in the parent")))
+    assert cli.main(["new", "notes"]) == 0
+    assert cli.main(["add", "notes", "draft", "--body", "Say it — plainly."]) == 0
+    assert cli.main(["status", "no-such-doc"]) == 2                     # the child's exit code comes back
+    assert len(envs) == 3 and all(e["PYTHONUTF8"] == "1" for e in envs)
+    [step] = (root / "docs" / "notes" / "recipe" / "steps").glob("s*.md")
+    assert "Say it — plainly." in step.read_bytes().decode("utf-8")
+    assert yaml.safe_load(step.read_bytes().decode("utf-8").split("---")[1]) is not None

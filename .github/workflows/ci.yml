@@ -20,8 +20,7 @@ jobs:
           - os: windows-latest
             python: "3.12"
     runs-on: ${{ matrix.os }}
-    env:
-      PYTHONUTF8: "1"
+    # No PYTHONUTF8 here: on Windows, `dockitchen` must run itself again in UTF-8 mode as it does on a user's console.
     defaults:
       run:
         shell: bash

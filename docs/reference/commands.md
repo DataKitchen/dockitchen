@@ -469,13 +469,14 @@ error (exit 2).
 
 ## Windows
 
-DocKitchen runs on Windows with Python 3.10 or later, and the product's tests run on Windows in CI. Install it as on
-any system (`pip install dockitchen` or `uv tool install dockitchen`); `git` must be on `PATH`, as must `gh` or `glab`
-for the commands that use them.
+DocKitchen supports Windows with Python 3.10 or later. In 0.0.11, the GitHub Action and the commands and inputs new in
+that version (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) are not yet verified on a Windows
+runner. Install it as on any system (`pip install dockitchen` or `uv tool install dockitchen`); `git` must be on
+`PATH`, as must `gh` or `glab` for the commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
-  again once with `PYTHONUTF8=1` and returns that run's exit code. `PYTHONUTF8=0` in the environment keeps the legacy code page.
-  Steps that run your own programs get `PYTHONUTF8=1` too.
+  again once with `PYTHONUTF8=1` and returns that run's exit code. `PYTHONUTF8=0` in the environment keeps the legacy
+  code page. Steps that run your own programs get `PYTHONUTF8=1` too.
 - Recorded documents and prompts are compared byte for byte, so a git checkout that changes line ends would show as a
   difference. Put a `.gitattributes` file with the line `* -text` at the top of a workspace repo that people use on
   Windows, so git leaves every file as it is.
