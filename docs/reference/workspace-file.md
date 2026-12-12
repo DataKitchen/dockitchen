@@ -101,6 +101,9 @@ Versions before 0.0.6 do not read this key. A workspace with no `templates/schem
 ships the schema in the package: set `requires: dockitchen>=0.0.9`.
 A workspace that uses `plugins:`, a step `plugin:`, `models:` roles, `publisher_kinds`, `voice_references` or
 `site_hero_script` needs 0.0.10 or later: set `requires: dockitchen>=0.0.10`.
+A workspace that uses `type: file` template inputs, template test cases (`templates/<t>/tests/`), a destination with
+`runs: server-queue` processed by `publish --pending`, or the GitHub Action needs 0.0.11 or later: set
+`requires: dockitchen>=0.0.11`.
 
 ### `upgrade_hint`
 
