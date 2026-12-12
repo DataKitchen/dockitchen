@@ -9,12 +9,17 @@ The workspace file's `git: {sync: manual|auto}` decides (default manual). The fi
 - `after_commit(root, sha)`: with `auto`, pushes, but only when the one commit ahead of the upstream is `sha`. Other
   local commits are never pushed for the user. A rejected push gets one `pull --rebase` and one more push; never
   `--force`. With no upstream it prints `no upstream; not pushed` and does not fail.
+- `pull_ff(root)` and `push_head(root)`: the pull before and the one push after a batch of commits (`dockitchen
+  publish --pending`). Both raise SyncError naming the repo; a rejected push gets one `pull --rebase` and one more
+  push, never `--force`.
 """
 from __future__ import annotations
 
 import os
 import subprocess
 from pathlib import Path
+
+from dockitchen import portable
 
 ENV_REQUESTED_BY = "DOCKITCHEN_REQUESTED_BY"
 NO_UPSTREAM = "no upstream; not pushed"
@@ -26,7 +31,7 @@ class SyncError(RuntimeError):
 
 def _run(root: Path | str, *args: str) -> subprocess.CompletedProcess:
     """git in `root`. Tests wrap this to see every git command gitsync runs."""
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    return subprocess.run([portable.exe("git"), "-C", str(root), *args], capture_output=True, text=True)
 
 
 def _err(p: subprocess.CompletedProcess) -> str:
@@ -127,6 +132,40 @@ def push_own(root: Path | str, sha: str) -> dict:
     if p.returncode != 0:
         return {"pushed": False, "push_error": _err(p)}
     return {"pushed": True}
+
+
+def pull_ff(root: Path | str) -> None:
+    """`git pull --ff-only` (no upstream: nothing to pull, no-op). SyncError naming the repo when it fails: the
+    branch has diverged from the remote, or local changes are in the way."""
+    if _upstream(root) is None:
+        return
+    p = _run(root, "pull", "--ff-only")
+    if p.returncode != 0:
+        raise SyncError(f"pull --ff-only failed in {root}: {_err(p)}; the branch has diverged from its upstream or "
+                        f"local changes are in the way. Resolve it there (git status), then retry")
+
+
+def push_head(root: Path | str) -> str:
+    """Push the current branch to its upstream: `"pushed"`, or NO_UPSTREAM when it has none. A rejected push gets
+    one `pull --rebase` (local changes stashed and put back) and one more push; never `--force`. SyncError naming the
+    repo when that fails too: the commits stay local."""
+    up = _upstream(root)
+    if up is None:
+        return NO_UPSTREAM
+    remote, merge = up
+    p = _run(root, "push", remote, f"HEAD:{merge}")
+    if p.returncode == 0:
+        return "pushed"
+    r = _run(root, "pull", "--rebase", "--autostash")
+    if r.returncode != 0:
+        _run(root, "rebase", "--abort")
+        raise SyncError(f"push to {remote} was rejected and pull --rebase failed in {root}: {_err(r)}; the commits "
+                        f"are local. Resolve it there (git status), then push")
+    p = _run(root, "push", remote, f"HEAD:{merge}")
+    if p.returncode != 0:
+        raise SyncError(f"push to {remote} was rejected twice in {root}: {_err(p)}; the commits are local. Push "
+                        f"them from there (git pull --rebase, then git push)")
+    return "pushed"
 
 
 def after_commit(root: Path | str, sha: str, explicit: bool = False) -> bool:

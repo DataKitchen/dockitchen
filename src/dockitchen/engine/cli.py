@@ -1347,7 +1347,70 @@ def cmd_prune(args) -> int:
     return OK
 
 
+def _publish_args(parser):
+    """`publish` without --pending or --to needs a document and a step: argparse's own message, as before."""
+    def check(args):
+        if not args.pending and not args.to:
+            missing = [n for n in ("doc", "step") if getattr(args, n) is None]
+            if missing:
+                parser.error(f"the following arguments are required: {', '.join(missing)}")
+    return check
+
+
+def _publish_line(r: dict) -> str:
+    if r.get("status") == "done":
+        return f"done {r.get('doc')} -> {r.get('target')}: {r.get('path')}"
+    if r.get("status") == "would-publish":
+        return f"would publish {r.get('doc')} -> {r.get('target')}"
+    return f"failed {r.get('doc')} -> {r.get('target')}: {r.get('error')}"
+
+
 def cmd_publish(args) -> int:
+    """`publish <doc> <step>` runs a publish step; `--pending` publishes the queue (exit 0 all done or nothing pending,
+    1 a request failed, 2 a pull, commit or push failed); `--to` publishes one document by hand."""
+    if args.pending and (args.doc or args.to):
+        raise BadInput("--pending takes no document and no --to: it publishes every pending request")
+    if args.to and not args.doc:
+        raise BadInput("--to needs a document: dockitchen publish <doc> [<step>] --to <destination>")
+    if not args.pending and (args.no_pull or args.no_push):
+        raise BadInput("--no-pull and --no-push go with --pending")
+    if not args.to and args.set:
+        raise BadInput("--set goes with --to")
+    if not args.pending and args.json:
+        raise BadInput("--json goes with --pending")
+    if args.pending:
+        return _publish_pending(args)
+    if args.to:
+        from dockitchen import publish_queue
+        try:
+            r = publish_queue.publish_to(args.doc, args.to, _settings(args.set), step=args.step,
+                                         dry_run=args.dry_run)
+        except SystemExit as e:
+            raise BadInput(str(e)) from None
+        print(_publish_line(r))
+        return STOPPED if r["status"] == "failed" else OK
+    return _publish_step(args)
+
+
+def _publish_pending(args) -> int:
+    from dockitchen import gitsync, publish_queue
+    try:
+        results, error = publish_queue.process_pending(pull=not args.no_pull, push=not args.no_push,
+                                                       dry_run=args.dry_run), None
+    except gitsync.SyncError as e:
+        results, error = getattr(e, "results", []), str(e)
+    if args.json:
+        print(json.dumps(results))
+    else:
+        for r in results:
+            print(_publish_line(r))
+    if error:
+        print(f"error: {error}", file=sys.stderr)
+        return BAD
+    return STOPPED if any(r.get("status") == "failed" for r in results) else OK
+
+
+def _publish_step(args) -> int:
     from dockitchen.publishers import get_publisher
     doc = args.doc
     st = _step(doc, args.step)
@@ -1844,9 +1907,20 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true")
     p.add_argument("--expect", help="comma-separated step ids the caller expects to delete; refuse if they differ")
 
-    p = cmd("publish", cmd_publish, "run a publish step",
-            step_help="the publish step to run (an id from `dockitchen status`); other steps are refused")
-    p.add_argument("--dry-run", action="store_true", help="print what the destination would do; write nothing")
+    p = sub.add_parser("publish", help="run a publish step; publish pending requests (--pending); publish to a "
+                                       "destination (--to)")
+    p.add_argument("doc", nargs="?")
+    p.add_argument("step", nargs="?", help="the publish step to run (an id from `dockitchen status`); other steps are "
+                                           "refused. With --to: the step to publish (default: main's)")
+    p.add_argument("--dry-run", action="store_true", help="print what would be published; write nothing")
+    p.add_argument("--pending", action="store_true",
+                   help="pull, publish each pending request, commit each one, push once")
+    p.add_argument("--no-pull", action="store_true", help="with --pending: do not pull first")
+    p.add_argument("--no-push", action="store_true", help="with --pending: commit, but do not push")
+    p.add_argument("--json", action="store_true", help="with --pending: print the results as one JSON list")
+    p.add_argument("--to", metavar="DESTINATION", help="publish the document to this queue destination by hand")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE", help="with --to: a setting a request may set")
+    p.set_defaults(fn=cmd_publish, check_args=_publish_args(p))
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")
     p.add_argument("target")
@@ -1902,6 +1976,8 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Optional[list[str]] = None) -> int:
     try:
         args = _parser().parse_args(argv)
+        if getattr(args, "check_args", None):
+            args.check_args(args)
     except SystemExit as e:
         return BAD if e.code not in (0, None) else OK
     try:

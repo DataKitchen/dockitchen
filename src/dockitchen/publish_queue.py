@@ -1,17 +1,22 @@
-"""Publish through git (2026-12-01). Writer records where a document should be published as a request file in
-the repo; the Mac server's `dockitchen-publish` minion pulls git every 20 minutes, publishes each pending request into
-the website repo, pushes it, and writes the result back into the same file.
+"""Publish through git (2026-12-01). DocKitchen records where a document should be published as a request file in
+the repo; whatever publishes for the workspace (a server, a GitHub Action, a person) runs `dockitchen publish
+--pending`, which pulls, publishes each pending request, writes the result back into the same file, commits each
+request on its own and pushes once.
 
     # anyone, on their own machine (then commit and push the new file):
     dockitchen publish-queue request <doc> <target> [--set key=value ...]
-    # the server (the minion calls this; --dry-run lists what it would do):
+    # whatever publishes (--dry-run lists what it would do; --no-pull --no-push when it runs git itself):
+    dockitchen publish --pending [--dry-run] [--no-pull] [--no-push] [--json]
+    # the queue alone, without git (prints the results as JSON):
     dockitchen publish-queue process [--dry-run]
+    # one publish by hand, with the queue's rules and no request file or git:
+    dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...]
 
 Targets are the destinations in the workspace's destinations/ folder that run as `server-queue` (Phase 1,
 2026-12-03). Settings resolve destination file -> the document's template (its
 snapshot) -> the request. A request is pinned: it records the step it publishes and a hash of that step's document,
-and the server refuses it if the document changed since. A request file is
-writing/<doc>/publish_requests/<YYYYmmdd-HHMMSS>-<target>.yaml with status pending -> done | failed.
+and the publish refuses it if the document changed since. A request file is
+<docs>/<doc>/publish_requests/<YYYYmmdd-HHMMSS>-<target>.yaml with status pending -> done | failed.
 A publisher may enforce rules of its own (required sections, image rules); a request it refuses fails with that
 reason, and a later request that satisfies them goes through.
 A request may name a version (`--head <name>`, 2026-12-09): it is pinned to that version's step, goes to the
@@ -257,6 +262,38 @@ def request_env(req: dict) -> dict:
     return env
 
 
+def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | None, env: dict, result: dict) -> dict:
+    """Add a publish step (after `pinned`, when given) with these settings and run it, as `dockitchen` subprocesses
+    in the workspace root. `result` plus status done (step, path, copied, webp_note, overwrote) or failed (error);
+    a publish step that failed is dropped again."""
+    sets = [x for k, v in settings.items() for x in ("--set", _set_arg(k, v))]
+    after = ["--after", pinned] if pinned else []
+    add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
+                         cwd=_root(), capture_output=True, text=True, env=env)
+    step = re.search(rf"[/\\]({STEP_RE})-publish", add.stdout or "")   # sNNN or s<stamp>-<user> (engine/ids.py)
+    if add.returncode != 0 or not step:
+        err = (add.stderr or add.stdout).strip()[-400:]
+        out = {**result, "status": "failed", "error": "could not add the publish step: " + err}
+    else:
+        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=_root(), capture_output=True, text=True,
+                             env=env)
+        if pub.returncode != 0:
+            out = {**result, "status": "failed", "step": step.group(1), "error": (pub.stderr or pub.stdout).strip()[-600:]}
+            # Drop the step that failed (2026-12-02): left in place it stays `current`, so the next request's step
+            # hangs off a step that never ran and fails with "parent sNNN has not run".
+            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=_root(), capture_output=True, text=True, env=env)
+        else:
+            rec = {}
+            try:
+                rec = yaml.safe_load(pub.stdout.split("\n", 1)[1]) or {}
+            except (yaml.YAMLError, IndexError):
+                pass
+            out = {**result, "status": "done", "step": step.group(1), "path": rec.get("path"),
+                   "copied": (rec.get("images_copied") or []) + (rec.get("images") or []),
+                   "webp_note": rec.get("webp_note"), "overwrote": rec.get("overwrote")}
+    return out
+
+
 def process_one(path: Path, dry_run: bool = False) -> dict:
     req = yaml.safe_load(path.read_text()) or {}
     doc, target = req.get("doc"), req.get("target")
@@ -288,36 +325,131 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     if dry_run:
         return {**result, "status": "would-publish", "publisher": publisher, "settings": settings,
                 **({"step": pinned} if pinned else {})}
-    sets = [x for k, v in settings.items() for x in ("--set", _set_arg(k, v))]
-    after = ["--after", pinned] if pinned else []
-    env = request_env(req)
-    add = subprocess.run(WRITER + ["add", doc, "publish", "--publisher", publisher, *after, *sets],
-                         cwd=_root(), capture_output=True, text=True, env=env)
-    step = re.search(rf"[/\\]({STEP_RE})-publish", add.stdout or "")   # sNNN or s<stamp>-<user> (engine/ids.py)
-    if add.returncode != 0 or not step:
-        err = (add.stderr or add.stdout).strip()[-400:]
-        out = {**result, "status": "failed", "error": "could not add the publish step: " + err}
-    else:
-        pub = subprocess.run(WRITER + ["publish", doc, step.group(1)], cwd=_root(), capture_output=True, text=True,
-                             env=env)
-        if pub.returncode != 0:
-            out = {**result, "status": "failed", "step": step.group(1), "error": (pub.stderr or pub.stdout).strip()[-600:]}
-            # Drop the step that failed (2026-12-02): left in place it stays `current`, so the next request's step
-            # hangs off a step that never ran and fails with "parent sNNN has not run".
-            subprocess.run(WRITER + ["drop", doc, step.group(1)], cwd=_root(), capture_output=True, text=True, env=env)
-        else:
-            rec = {}
-            try:
-                rec = yaml.safe_load(pub.stdout.split("\n", 1)[1]) or {}
-            except (yaml.YAMLError, IndexError):
-                pass
-            out = {**result, "status": "done", "step": step.group(1), "path": rec.get("path"),
-                   "copied": (rec.get("images_copied") or []) + [], "webp_note": rec.get("webp_note"),
-                   "overwrote": rec.get("overwrote")}
+    out = _add_and_publish(doc, publisher, settings, pinned, request_env(req), result)
     req.update({k: v for k, v in out.items() if k in ("status", "step", "path", "error", "webp_note", "overwrote")})
     req["processed_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     path.write_text(yaml.safe_dump(req, sort_keys=False))
     return out
+
+
+def _now() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def publish_to(doc: str, target: str, settings: dict, step: str | None = None, dry_run: bool = False) -> dict:
+    """One publish by hand (`dockitchen publish <doc> [<step>] --to <target>`): the queue's resolution and its
+    allowed settings (REQUEST_ALLOWED), pinned to `step` (default: `main`'s shown step) the way a request is, with no
+    request file and no git. The result has process_one's keys (`file` is None). SystemExit for a bad target, a
+    setting a request may not set, or a step the document does not have."""
+    if not (docs_root() / doc / "recipe" / "seed.md").exists():
+        raise SystemExit(f"no Writer document {doc!r}")
+    if step and step != "seed":
+        from dockitchen.engine.steps import list_steps
+        if step not in {s.id for s in list_steps(doc)}:
+            raise SystemExit(f"no step {step} in {doc}; name one of its steps or leave it out")
+    head, step = _infer_head(doc, step)
+    step = step or _main_step(doc)
+    r = resolve(doc, target, settings, head=head, step=step if head else None)
+    pinned = step if step and step != "seed" else None
+    result = {"file": None, "doc": doc, "target": target}
+    if dry_run:
+        return {**result, "status": "would-publish", "publisher": r["publisher"], "settings": r["settings"],
+                **({"step": pinned} if pinned else {})}
+    return _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({}), result)
+
+
+def _git_top() -> Path | None:
+    from dockitchen.gitsync import _run
+    p = _run(docs_root(), "rev-parse", "--show-toplevel")
+    return Path(p.stdout.strip()).resolve() if p.returncode == 0 and p.stdout.strip() else None
+
+
+def _commit_paths(top: Path, doc: str, res: dict) -> list[str]:
+    """What a request's commit takes, as `/` paths from the repo top: the document's folder, plus the record's
+    `path` and `copied` files that are inside the repo (relative to the workspace root, as publishers record them)
+    and not ignored. A file in another repo (a separate website checkout, also one nested inside this one) is left
+    to whoever runs that repo."""
+    from dockitchen.gitsync import _run
+    out = [(docs_root() / doc).resolve().relative_to(top).as_posix()]
+    for p in [res.get("path"), *(res.get("copied") or [])]:
+        if not p:
+            continue
+        f = Path(p) if Path(p).is_absolute() else _root() / p
+        try:
+            rel = f.resolve().relative_to(top).as_posix()
+        except ValueError:
+            continue                                    # outside the repo
+        if rel in out or not f.exists() or _run(top, "check-ignore", "-q", "--", rel).returncode == 0:
+            continue
+        own = _run(f.resolve().parent, "rev-parse", "--show-toplevel").stdout.strip()
+        if own and Path(own).resolve() == top:          # not a repo of its own nested inside this one
+            out.append(rel)
+    return out
+
+
+def _fail_request(path: Path, out: dict) -> None:
+    """Write a failure into a request that is still pending (an unknown target, settings the queue refuses), so it
+    is recorded once instead of failing again on every run."""
+    req = yaml.safe_load(path.read_text()) or {}
+    if req.get("status") == "pending":
+        req.update({"status": "failed", "error": out.get("error"), "processed_at": _now()})
+        path.write_text(yaml.safe_dump(req, sort_keys=False))
+
+
+def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = False) -> list[dict]:
+    """`dockitchen publish --pending` (Design call 6): `git pull --ff-only`, then process_one for each pending
+    request, one commit per request (its document's folder and the record's files inside the repo; message `Publish
+    <doc> step <id>, requested by <by>` or `Publish <doc> to <target> failed`, with a `Requested-by:` trailer), then
+    one push (one `pull --rebase` and retry when rejected; never `--force`). Each result is process_one's, plus
+    `commit` (the sha) when one was made. A dry run lists what it would publish and touches neither files nor git.
+    gitsync.SyncError when the pull, a commit or the push fails; its `results` holds what was done before it (after
+    a failed pull: nothing was published)."""
+    from dockitchen import gitsync
+    top = None
+    if not dry_run:
+        top = _git_top()
+        if top is None:
+            raise gitsync.SyncError(f"{docs_root()} is not in a git repo; publish --pending commits each request "
+                                    f"(publish-queue process publishes without git)")
+        if pull:
+            gitsync.pull_ff(top)
+    results: list[dict] = []
+    for path in pending():
+        try:
+            res = process_one(path, dry_run)
+        except SystemExit as e:             # a request the queue refuses fails on its own; the rest still run
+            req = yaml.safe_load(path.read_text()) or {}
+            res = {"file": str(path), "doc": req.get("doc"), "target": req.get("target"), "status": "failed",
+                   "error": str(e)}
+        results.append(res)
+        if dry_run:
+            continue
+        if res["status"] == "failed":
+            _fail_request(path, res)
+        req = yaml.safe_load(path.read_text()) or {}
+        doc = res.get("doc") or req.get("doc")
+        if not doc:
+            continue
+        paths = _commit_paths(top, doc, res)
+        if not gitsync._run(top, "status", "--porcelain", "--", *paths).stdout.strip():
+            continue
+        by = str(req.get("requested_by") or "").strip()
+        if res["status"] == "done":
+            msg = f"Publish {doc} step {res.get('step')}" + (f", requested by {by}" if by else "")
+        else:
+            msg = f"Publish {doc} to {res.get('target')} failed"
+        try:
+            res["commit"] = gitsync.commit(top, paths, msg, requested_by=by)
+        except gitsync.SyncError as e:
+            e.results = results
+            raise
+    if not dry_run and push:
+        try:
+            gitsync.push_head(top)
+        except gitsync.SyncError as e:
+            e.results = results
+            raise
+    return results
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -285,6 +285,25 @@ prints `dry run: <step> with <destination>` and the destination's preview, and w
 `published.json`. A failure (bad settings, a destination that cannot publish) prints `error: publish <step>: <reason>` and exits 2,
 with nothing recorded.
 
+### `dockitchen publish --pending`
+
+`dockitchen publish --pending [--dry-run] [--no-pull] [--no-push] [--json]` publishes the queue: `git pull --ff-only`,
+then each pending request (`<docs>/<doc>/publish_requests/*.yaml`), one commit per request (the document's folder and
+the files the publish wrote that are inside the repo; message `Publish <doc> step <id>, requested by <by>` or
+`Publish <doc> to <target> failed`, with a `Requested-by:` trailer), then one push. A rejected push gets one
+`pull --rebase` and one more push; it never forces. `--no-pull --no-push` is for a server that runs git itself (it
+still commits each request). `--dry-run` lists what it would publish and changes nothing. It prints one line per
+request (`done <doc> -> <target>: <path>`, `failed <doc> -> <target>: <error>`, `would publish <doc> -> <target>`), or
+with `--json` one JSON list: each item has `file`, `doc`, `target`, `status` and, as they apply, `step`, `path`,
+`copied`, `webp_note`, `overwrote`, `error`, plus `commit` (the sha) when one was made. Exit 0 when every request was
+published or nothing was pending, 1 when a request failed (the others still ran), 2 when the pull, a commit or the push
+failed (a failed pull publishes nothing; after a failed push the commits are local) or the arguments are wrong.
+
+`dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...] [--dry-run]` does one publish by hand
+with the queue's rules: the destination must run as `server-queue`, `--set` takes only the keys a request may set,
+and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0 done, 1 failed, 2 bad
+arguments.
+
 ### `dockitchen site build`
 
 `dockitchen site build [--site DIR] [--out DIR] [--library DIR]` renders every `<site>/**/*.md` (default folder `site`
