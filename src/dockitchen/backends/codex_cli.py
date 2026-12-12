@@ -45,7 +45,7 @@ class CodexCLI:
                 raise BackendError("codex not on PATH; install the Codex CLI or pick another backend "
                                    "(dockitchen connect model)") from None
             except OSError as e:
-                raise BackendError(f"could not run codex: {e}", stderr=str(e)) from e
+                raise BackendError(f"could not run codex: {e} (dockitchen connect model)", stderr=str(e)) from e
             try:
                 stdout, stderr = proc.communicate(f"{system}\n\n---\n\n{user}", timeout=TIMEOUT_S)
             except subprocess.TimeoutExpired as e:

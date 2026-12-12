@@ -22,10 +22,10 @@ FORWARDING = {
 SETUP = {
     "init": ("init_cmd", "make a new workspace in an empty folder"),
     "clone": ("clone_cmd", "clone a workspace repo and name it"),
-    "connect": ("connect", "connect git: name, clone or make a workspace, then check fetch and push"),
+    "connect": ("connect", "connect git: name, clone or make a workspace, then check fetch and push; connect model: backends and keys"),
     "commit": ("commit_cmd", "commit paths in the workspace's repo (Requested-by, --push)"),
     "org": ("org_cmd", "the workspace's org pack: status | fetch | update [--rev <sha>]"),
-    "doctor": ("doctor_cmd", "check the install and the workspace: version, requires, org pack"),
+    "doctor": ("doctor_cmd", "check the install and the workspace: version, requires, org pack, model backends"),
 }
 
 

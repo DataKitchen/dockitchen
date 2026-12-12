@@ -12,6 +12,9 @@ class FakeBackend:
         self._responses = list(responses) if not callable(responses) else responses
         self.calls: list[tuple[str, str, str]] = []
 
+    def check(self) -> tuple[str, str]:
+        return "ok", "test backend"
+
     def complete(self, system: str, user: str, model: str, read_dirs=None) -> Completion:
         self.calls.append((system, user, model))
         if callable(self._responses):

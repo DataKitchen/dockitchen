@@ -59,6 +59,18 @@ one step: `--here` and `--path` name an existing workspace (as `workspace add`),
 makes one (as `init`). Then it checks the remote and prints `fetch ok|failed` and `push ok|failed` (a
 `git push --dry-run`), or `no remote`. With no flag it asks on a terminal; elsewhere it lists the flags and exits 2.
 
+### `dockitchen connect model`
+
+`dockitchen connect model [BACKEND] [--key [--key-name VAR]] [--test [--model ID]]` lists every model backend with
+whether it is ready, in the same lines as the `backends` block of `doctor`, and makes no network call. With a backend
+name it prints that one line. `--key` asks for the backend's API key (the input is hidden) and stores it in the OS
+keychain under the service `dockitchen` and the variable's name (`anthropic`: `ANTHROPIC_API_KEY`; `litellm`: `OPENAI_API_KEY`, or
+`--key-name` one of `GEMINI_API_KEY`, `OPENROUTER_API_KEY`). The keychain needs the extra `dockitchen[keyring]`; without it the command says
+`install dockitchen[keyring] or set <NAME> in your environment` and exits 2. A key in the environment always wins
+over the keychain. `--test` makes one real call, which costs a few tokens: `max_tokens` 1 for `anthropic` and `litellm`, a
+one-word prompt for the CLIs. It prints the reply and the token counts, or `<backend> test failed: <reason>` and exit 1. `--model` picks the model
+(default: the writer model when it runs on this backend, else a small one; `litellm` and `codex-cli` need `--model`).
+
 ### `dockitchen commit`
 
 `dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...` commits exactly these paths in the workspace's
@@ -95,7 +107,10 @@ when there is nothing to change.
 ### `dockitchen doctor`
 
 One line per check: the installed version, the workspace, its `requires`, and `org <name> @ <short rev> ok` (`org <name> in workspace ok` for a pack in the workspace) or why the
-pack does not load. Exit 1 when a check fails.
+pack does not load. A `backends` block follows, one line per model backend and no network call: `claude-cli ok (2.1.346)`,
+`litellm skipped: install dockitchen[litellm]` or `claude-cli failed: <reason>`. `claude-cli` fails when `claude` is
+missing or older than 2.1.0. Exit 1 when a check fails; a backend counts only when it is `claude-cli` and the writer role
+runs on it, so a skipped or failed `anthropic`, `litellm` or `codex-cli` never changes the exit code.
 
 ### `dockitchen leaks`
 

@@ -231,11 +231,99 @@ def _ask_connect() -> argparse.Namespace:
     return a
 
 
+MODEL_FLAGS = "dockitchen connect model [BACKEND] [--key [--key-name VAR]] [--test [--model ID]]"
+KEY_NAMES = {"anthropic": "ANTHROPIC_API_KEY", "litellm": "OPENAI_API_KEY"}   # litellm: --key-name picks another
+TEST_MODELS = {"claude-cli": "claude-haiku-5-5", "anthropic": "claude-haiku-5-5", "fake": "fake"}
+
+
+def connect_model(argv: list[str]) -> int:
+    """`dockitchen connect model`: list the backends; with one, store its key (--key) or try it (--test)."""
+    import getpass
+    import sys
+    from dockitchen import keys
+    from dockitchen.backends import BackendError, backend_name_for, check_all, format_check, get_backend, resolve_model
+    ap = argparse.ArgumentParser(
+        prog="dockitchen connect model",
+        description="List the model backends and whether each is ready (no network call). With a BACKEND: --key "
+                    "stores its API key in the OS keychain (needs dockitchen[keyring]); --test makes one real call "
+                    "that costs a few tokens (max_tokens 1 for anthropic and litellm, a one-word prompt for the "
+                    "CLIs) and prints the reply.")
+    ap.add_argument("backend", nargs="?")
+    ap.add_argument("--key", action="store_true", help="ask for the backend's API key and store it in the keychain")
+    ap.add_argument("--key-name", help=f"which key --key stores, one of {', '.join(keys.KNOWN[:-1])} "
+                                       "(litellm: default OPENAI_API_KEY)")
+    ap.add_argument("--test", action="store_true", help="make one call to the backend; costs a few tokens")
+    ap.add_argument("--model", help="the model id --test uses (default: a small one per backend)")
+    a = ap.parse_args(argv)
+    rows = check_all()
+    if a.backend is None:
+        if a.key or a.test:
+            raise WorkspaceError("--key and --test need a backend: " + ", ".join(n for n, _, _ in rows))
+        for name, status, reason in rows:
+            print(format_check(name, status, reason))
+        return 0
+    row = next((r for r in rows if r[0] == a.backend), None)
+    if row is None:
+        raise WorkspaceError(f"unknown backend {a.backend!r}; one of {', '.join(n for n, _, _ in rows)}")
+    if a.key_name and not a.key:
+        raise WorkspaceError("--key-name goes with --key")
+    if not (a.key or a.test):
+        print(format_check(*row))
+        return 0
+    if a.key:
+        secret_names = keys.KNOWN[:-1]                  # the last one is a URL, not a secret
+        if a.backend not in KEY_NAMES:
+            raise WorkspaceError(f"the {a.backend} backend takes no API key")
+        var = a.key_name or KEY_NAMES[a.backend]
+        if var not in secret_names or (a.backend == "anthropic" and var != KEY_NAMES["anthropic"]):
+            raise WorkspaceError(f"the {a.backend} backend takes "
+                                 + (KEY_NAMES["anthropic"] if a.backend == "anthropic" else f"one of {', '.join(secret_names)}"))
+        value = getpass.getpass(f"{var}: ").strip()
+        if not value:
+            raise WorkspaceError("no key entered; nothing stored")
+        try:
+            keys.set(var, value)
+        except keys.KeyStoreMissing as e:
+            raise WorkspaceError(str(e)) from None
+        except Exception as e:
+            raise WorkspaceError(f"the keychain refused {var}: {type(e).__name__}") from None
+        print(f"stored {var} in the OS keychain")
+    if a.test:
+        model = a.model
+        if not model:
+            writer = resolve_model("writer")
+            if backend_name_for(writer)[0] == a.backend:
+                model = backend_name_for(writer)[1]
+            else:
+                model = TEST_MODELS.get(a.backend)
+        if not model:
+            raise WorkspaceError(f"pass --model for the {a.backend} backend")
+        backend = get_backend(a.backend)
+        mod = sys.modules.get(type(backend).__module__)
+        cap = getattr(mod, "MAX_TOKENS", None)
+        if cap is not None:
+            mod.MAX_TOKENS = 1
+        try:
+            c = backend.complete("Answer in one word.", "Say ok.", model)
+        except BackendError as e:
+            print(f"{a.backend} test failed: {e}", file=sys.stderr)
+            return 1
+        finally:
+            if cap is not None:
+                mod.MAX_TOKENS = cap
+        cost = f", ${c.cost_usd:.4f}" if c.cost_usd is not None else ""
+        print(f"{a.backend} test ok: {c.text.strip()[:80]!r} ({c.model}, {c.input_tokens} in / "
+              f"{c.output_tokens} out{cost})")
+    return 0
+
+
 def connect(argv: list[str]) -> int:
     import sys
+    if argv[:1] == ["model"]:
+        return connect_model(argv[1:])
     ap = argparse.ArgumentParser(prog="dockitchen connect", description="Connect a workspace git repo",
                                  epilog=CONNECT_FLAGS, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("kind", choices=["git"])
+    ap.add_argument("kind", choices=["git", "model"], help="git: a workspace repo; model: " + MODEL_FLAGS)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--here", action="store_true")
     g.add_argument("--path")
@@ -380,7 +468,7 @@ def org_cmd(argv: list[str]) -> int:
 
 
 def doctor_cmd(argv: list[str]) -> int:
-    """`dockitchen doctor`: one line per check (version, workspace, requires, org pack); exit 1 when one fails."""
+    """`dockitchen doctor`: one line per check (version, workspace, requires, org pack, backends); exit 1 when one fails."""
     from dockitchen import __version__, orgpack, workspace
     argparse.ArgumentParser(prog="dockitchen doctor", description="Check this install and the workspace").parse_args(argv)
     root = workspace.workspace_root()
@@ -413,4 +501,20 @@ def doctor_cmd(argv: list[str]) -> int:
                       else f"org {spec.name} @ {spec.rev[:7]} ok")
             if out["warning"]:
                 print(out["warning"])
+    ok = _doctor_backends() and ok
     return 0 if ok else 1
+
+
+def _doctor_backends() -> bool:
+    """Print the `backends` block. False only when claude-cli failed and the writer role uses it; another backend's
+    failed or skipped never changes the exit code (no network call here)."""
+    from dockitchen.backends import backend_name_for, check_all, format_check, resolve_model
+    rows = check_all()
+    print("backends")
+    for row in rows:
+        print(f"  {format_check(*row)}")
+    try:
+        writer = backend_name_for(resolve_model("writer"))[0]
+    except Exception:
+        writer = "claude-cli"
+    return not any(name == "claude-cli" == writer and status == "failed" for name, status, _ in rows)

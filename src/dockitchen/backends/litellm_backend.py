@@ -38,7 +38,8 @@ class LiteLLMBackend:
         try:
             import litellm
         except ImportError:
-            raise BackendError(f"the litellm backend needs the package: {NO_PKG}") from None
+            raise BackendError(f"the litellm backend needs the package: {NO_PKG} "
+                               "(or pick another backend: dockitchen connect model)") from None
         keys.export_known()
         start = time.monotonic()
         try:

@@ -2,7 +2,10 @@
 
 The user config names your workspaces and says which one `dockitchen` uses when you are not inside one. It lives at
 `$XDG_CONFIG_HOME/dockitchen/config.yaml`, else `~/.config/dockitchen/config.yaml`. It belongs to you, not to a
-workspace, and it holds no secrets.
+workspace, and it holds no secrets. API keys come from the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `OPENROUTER_API_KEY`), then from the OS keychain (service `dockitchen`, user name the variable's
+name) when `dockitchen[keyring]` is installed; `dockitchen connect model <backend> --key` stores one there. A key
+never goes in a workspace, a template or a document.
 
 ```yaml
 current: docs-team

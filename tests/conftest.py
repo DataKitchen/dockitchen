@@ -272,3 +272,10 @@ def picks(monkeypatch):
 
     monkeypatch.setattr(meta_review, "pick", pick)
     return state
+
+
+@pytest.fixture(autouse=True)
+def _no_real_keychain(monkeypatch):
+    """A test never reads or writes the real OS keychain: `import keyring` fails unless a test injects a fake."""
+    import sys
+    monkeypatch.setitem(sys.modules, "keyring", None)

@@ -51,7 +51,8 @@ class AnthropicBackend:
         try:
             import anthropic
         except ImportError:
-            raise BackendError(f"the anthropic backend needs the SDK: {NO_SDK}") from None
+            raise BackendError(f"the anthropic backend needs the SDK: {NO_SDK} "
+                               "(or pick another backend: dockitchen connect model)") from None
         key = keys.get("ANTHROPIC_API_KEY")
         if not key:
             raise BackendError(f"{NO_KEY}: set ANTHROPIC_API_KEY or run `dockitchen connect model anthropic`")

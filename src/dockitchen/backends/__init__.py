@@ -153,6 +153,36 @@ def backend_for(model: str) -> tuple[Backend, str]:
     return get_backend(name), model_id
 
 
+def check_backend(plugin) -> tuple[str, str]:
+    """(status, reason) for a registered backend: its check(), without a network call. A backend with no check is ok;
+    one that cannot be built (a missing extra, a bad config) is failed with the reason."""
+    import inspect
+    obj = plugin.obj
+    try:
+        fn = obj.check if inspect.isfunction(obj) and hasattr(obj, "check") else obj().check
+    except AttributeError:
+        return "ok", "no check"
+    except Exception as e:
+        return "failed", f"{type(e).__name__}: {e}"
+    try:
+        status, reason = fn()
+    except Exception as e:
+        return "failed", f"{type(e).__name__}: {e}"
+    return status, reason
+
+
+def check_all() -> list[tuple[str, str, str]]:
+    """(name, status, reason) for every registered backend, by name."""
+    from dockitchen.plugins import registry
+    _register()
+    return [(p.name, *check_backend(p)) for p in registry.all_plugins("backend")]
+
+
+def format_check(name: str, status: str, reason: str) -> str:
+    """`claude-cli ok (2.1.346)`, `litellm skipped: install dockitchen[litellm]`, `claude-cli failed: ...`."""
+    return f"{name} ok ({reason})" if status == "ok" else f"{name} {status}: {reason}"
+
+
 def _claude_cli():
     from .claude_cli import ClaudeCLI
     return ClaudeCLI()
@@ -165,6 +195,9 @@ def _fake():
         raise ValueError("fake backend needs WRITER_FAKE_RESPONSES (a JSON list file)")
     with open(path, encoding="utf-8") as f:
         return FakeBackend(json.load(f))
+
+
+_fake.check = lambda: ("ok", "test backend")        # doctor asks without building one (that needs the env var)
 
 
 def _anthropic():

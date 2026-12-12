@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import tempfile
 
@@ -8,10 +10,29 @@ from . import BackendError, Completion
 
 TIMEOUT_S = 600
 SETTING_SOURCES = ""
+MIN_CLAUDE = (2, 1, 0)
+NOT_FOUND = "claude not on PATH; install Claude Code or pick another backend (dockitchen connect model)"
 
 
 class ClaudeCLI:
     name = "claude-cli"
+
+    def check(self) -> tuple[str, str]:
+        """`claude --version` prints `2.1.346 (Claude Code)`; failed when claude is missing or older than MIN_CLAUDE."""
+        need = ".".join(map(str, MIN_CLAUDE))
+        if shutil.which("claude") is None:
+            return "failed", NOT_FOUND
+        try:
+            proc = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return "failed", f"claude --version: {e}"
+        m = re.match(r"\s*(\d+(?:\.\d+)*)", proc.stdout)
+        if proc.returncode != 0 or not m:
+            return "failed", f"claude --version gave {proc.stdout.strip()[:80] or proc.stderr.strip()[:80]!r}"
+        version = m.group(1)
+        if tuple(int(x) for x in version.split(".")) < MIN_CLAUDE:
+            return "failed", f"claude {version} is older than {need}; update Claude Code"
+        return "ok", version
 
     def complete(self, system: str, user: str, model: str,
                  read_dirs: list[str] | None = None) -> Completion:
@@ -32,7 +53,8 @@ class ClaudeCLI:
         except subprocess.TimeoutExpired as e:
             raise BackendError(f"claude -p timed out after {TIMEOUT_S}s") from e
         except OSError as e:
-            raise BackendError(f"could not run claude: {e}", stderr=str(e)) from e
+            raise BackendError(f"could not run claude: {e}; install Claude Code or pick another backend "
+                               "(dockitchen connect model)", stderr=str(e)) from e
         if proc.returncode != 0:
             text = proc.stderr or proc.stdout
             raise BackendError(f"claude -p failed (exit {proc.returncode}): {text.strip()}",
