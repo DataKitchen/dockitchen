@@ -104,3 +104,48 @@ def test_packaged_schema_takes_a_file_input():
     assert tl.check_schema(ok, sch) == []
     bad = {**ok, "inputs": [{"key": "source", "label": "Source", "type": "folder"}]}
     assert tl.check_schema(bad, sch)
+
+
+def test_non_utf8_file_input_refused_in_one_sentence(template_ws, capsys):
+    add_spec_template(template_ws)
+    (template_ws["root"] / "blob.bin").write_bytes(b"\xff\xfe\x00 not text")
+    with pytest.raises(tl.TemplateError, match=r"^source: blob.bin is not UTF-8 text$"):
+        tl.check_inputs(tl.load("spec"), {"title": "x", "source": "blob.bin"})
+    with pytest.raises(tl.TemplateError, match=r"^blob.bin is not UTF-8 text$"):
+        tl.read_input_file("blob.bin")
+    code, out = run(capsys, "new", "doc3", "--template", "spec", "--input", "title=x", "--input", "source=blob.bin")
+    assert code == 2 and "source: blob.bin is not UTF-8 text" in out and "Traceback" not in out
+
+
+def test_unreadable_file_input_refused_in_one_sentence(template_ws, monkeypatch, capsys):
+    add_spec_template(template_ws)
+    (template_ws["root"] / "locked.md").write_text("text\n")
+    real = tl.Path.read_bytes
+
+    def deny(self):
+        if self.name == "locked.md":
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+    monkeypatch.setattr(tl.Path, "read_bytes", deny)
+    with pytest.raises(tl.TemplateError, match=r"^source: locked.md can't be read \(PermissionError\)$"):
+        tl.check_inputs(tl.load("spec"), {"title": "x", "source": "locked.md"})
+    code, out = run(capsys, "new", "doc4", "--template", "spec", "--input", "title=x", "--input", "source=locked.md")
+    assert code == 2 and "can't be read (PermissionError)" in out and "Traceback" not in out
+
+
+def test_large_file_input_refused(template_ws, capsys):
+    add_spec_template(template_ws)
+    (template_ws["root"] / "big.md").write_text("x" * (tl.MAX_INPUT_FILE_BYTES + 1))
+    (template_ws["root"] / "ok.md").write_text("x" * tl.MAX_INPUT_FILE_BYTES)
+    assert tl.MAX_INPUT_FILE_BYTES == 1_000_000
+    msg = f"source: big.md is {tl.MAX_INPUT_FILE_BYTES + 1} bytes; a file input holds at most 1000000"
+    with pytest.raises(tl.TemplateError, match=f"^{msg}$"):
+        tl.check_inputs(tl.load("spec"), {"title": "x", "source": "big.md"})
+    assert tl.check_inputs(tl.load("spec"), {"title": "x", "source": "ok.md"})["source"] == "ok.md"
+    code, out = run(capsys, "new", "doc5", "--template", "spec", "--input", "title=x", "--input", "source=big.md")
+    assert code == 2 and msg in out
+
+
+def test_crlf_file_input_reads_as_lf(template_ws):
+    (template_ws["root"] / "win.md").write_bytes("café — one\r\ntwo\r\n".encode())
+    assert tl.read_input_file("win.md") == "café — one\ntwo\n"

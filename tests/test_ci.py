@@ -252,3 +252,83 @@ def test_ci_pr_gh_failure_is_reported_and_the_base_checked_out(ci_ws, origin, mo
     assert git(ci_ws["root"], "rev-parse", "--abbrev-ref", "HEAD") == "main"
     assert len(git(origin, "branch", "--list", "dockitchen-ci/*").split()) == 1
     assert status(ci_ws["root"]) == ""
+
+
+def _regenerate_then(exc):
+    """A regenerate that writes the new seed and one new run file, then raises `exc` (as a Ctrl-C or a crash during
+    the replay would)."""
+    def regen(doc):
+        doc_paths(doc).seed.write_text(ci.new_seed(doc))
+        (doc_paths(doc).build / "s001" / "runs" / "partial").mkdir(parents=True)
+        (doc_paths(doc).build / "s001" / "runs" / "partial" / "document.md").write_text("half\n")
+        raise exc
+    return regen
+
+
+@pytest.mark.parametrize("exc, code, line", [(KeyboardInterrupt(), 130, "stopped; back on main"),
+                                             (RuntimeError("replay blew up"), 2, "RuntimeError: replay blew up")])
+def test_ci_pr_interrupted_or_crashed_returns_to_the_base(ci_ws, origin, fake_gh, monkeypatch, capsys,
+                                                          exc, code, line):
+    change_source(ci_ws)
+    seed = doc_paths("api").seed.read_bytes()
+    main_sha = git(ci_ws["root"], "rev-parse", "main")
+    monkeypatch.setattr(ci, "regenerate", _regenerate_then(exc))
+    got, out = run(capsys, "ci", "--yes", "--pr")
+    assert got == code and line in out
+    assert git(ci_ws["root"], "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert git(ci_ws["root"], "rev-parse", "HEAD") == main_sha
+    assert status(ci_ws["root"]) == ""
+    assert doc_paths("api").seed.read_bytes() == seed
+    assert git(ci_ws["root"], "branch", "--list", "dockitchen-ci/*") == ""      # nothing was pushed: no branch kept
+    assert git(origin, "branch", "--list", "dockitchen-ci/*") == "" and not fake_gh.exists()
+
+
+def test_ci_yes_ctrl_c_is_one_line(ci_ws, monkeypatch, capsys):
+    change_source(ci_ws)
+
+    def stop(doc):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(ci, "regenerate", stop)
+    code, out = run(capsys, "ci", "--yes")
+    assert code == 130 and "stopped" in out and "Traceback" not in out
+
+
+def test_ci_pr_detached_head_needs_base_then_returns_to_the_sha(ci_ws, origin, fake_gh, capsys):
+    change_source(ci_ws)
+    sha = git(ci_ws["root"], "rev-parse", "HEAD")
+    git(ci_ws["root"], "checkout", "-q", "--detach")
+    code, out = run(capsys, "ci", "--yes", "--pr")
+    assert code == 2 and "detached" in out and "--base" in out
+    assert git(ci_ws["root"], "branch", "--list", "dockitchen-ci/*") == ""
+    ci_ws["responses"].write_text(json.dumps([f"<text>{NEW_DRAFT}</text>"]))
+    code, out = run(capsys, "ci", "--yes", "--pr", "--base", "main")
+    assert code == 0, out
+    argv = json.loads(fake_gh.read_text())["argv"]
+    assert argv[argv.index("--base") + 1] == "main"
+    assert git(ci_ws["root"], "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"      # still detached, at the same sha
+    assert git(ci_ws["root"], "rev-parse", "HEAD") == sha and status(ci_ws["root"]) == ""
+    branch = git(origin, "branch", "--list", "dockitchen-ci/*").split()[0]
+    assert git(origin, "rev-parse", f"{branch}~1") == sha
+
+
+def test_ci_pr_commits_tracked_files_the_replay_changes_outside_the_document(ci_ws, origin, fake_gh, monkeypatch,
+                                                                             capsys):
+    """Whatever else a regeneration changes in the workspace goes into that document's commit, so the base branch is
+    clean afterwards and the next `ci --pr` is not refused."""
+    root = ci_ws["root"]
+    (root / "docs" / "ledger.md").write_text("api: 1\n")
+    commit_all(root, "a tracked file beside the documents")
+    change_source(ci_ws)
+
+    def regen(doc):
+        doc_paths(doc).seed.write_text(ci.new_seed(doc))
+        (root / "docs" / "ledger.md").write_text("api: 2\n")
+        (root / "docs" / "new-index.md").write_text("api\n")
+        return 0
+    monkeypatch.setattr(ci, "regenerate", regen)
+    code, out = run(capsys, "ci", "--yes", "--pr")
+    assert code == 0, out
+    branch = git(origin, "branch", "--list", "dockitchen-ci/*").split()[0]
+    files = git(origin, "show", "--name-only", "--format=", branch).splitlines()
+    assert set(files) == {"docs/api/recipe/seed.md", "docs/ledger.md", "docs/new-index.md"}
+    assert status(root) == "" and git(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"

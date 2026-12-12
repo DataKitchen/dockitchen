@@ -614,14 +614,20 @@ def check_inputs(t: dict, given: dict) -> dict:
             v = str(v or "").strip()
         if i.get("required") and not v:
             errs.append(f"{k} ({i['label']}) is required")
-        if v and i.get("type") == "file" and _input_file(v) is None:
-            errs.append(f"{k}: {v} is not a file in the workspace")
+        if v and i.get("type") == "file":
+            try:
+                read_input_file(v, k)
+            except TemplateError as e:
+                errs.append(str(e))
         if v and i.get("ends_with") and not str(v).endswith(i["ends_with"]):
             errs.append(f"{k} must end with {i['ends_with']!r}")
         out[k] = v
     if errs:
         raise TemplateError("; ".join(errs))
     return out
+
+
+MAX_INPUT_FILE_BYTES = 1_000_000     # a file input's text goes into the seed and every prompt: 1 MB at most
 
 
 def _input_file(rel: str) -> Optional[Path]:
@@ -635,12 +641,26 @@ def _input_file(rel: str) -> Optional[Path]:
     return f if f.is_relative_to(root) and f.is_file() else None
 
 
-def read_input_file(rel: str) -> str:
-    """The text of the workspace file a `type: file` input names; TemplateError when it is not one."""
+def read_input_file(rel: str, key: Optional[str] = None) -> str:
+    """The text of the workspace file a `type: file` input names. TemplateError, in one sentence naming the input (when
+    `key` is given) and the path, when it is not a file in the workspace, is over MAX_INPUT_FILE_BYTES, can't be read
+    or is not UTF-8 text."""
+    who = f"{key}: {rel}" if key else rel
     f = _input_file(rel)
     if f is None:
-        raise TemplateError(f"{rel} is not a file in the workspace")
-    return f.read_text()
+        raise TemplateError(f"{who} is not a file in the workspace")
+    try:
+        size = f.stat().st_size
+        if size > MAX_INPUT_FILE_BYTES:
+            raise TemplateError(f"{who} is {size} bytes; a file input holds at most {MAX_INPUT_FILE_BYTES}")
+        data = f.read_bytes()
+    except OSError as e:
+        raise TemplateError(f"{who} can't be read ({type(e).__name__})") from None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise TemplateError(f"{who} is not UTF-8 text") from None
+    return text.replace("\r\n", "\n").replace("\r", "\n")     # as read_text does: the same seed on every OS
 
 
 def _file_keys(t: Optional[dict]) -> set:
@@ -657,7 +677,7 @@ def fill(text: str, inputs: dict, t: Optional[dict] = None) -> str:
         if v is None:
             return m.group(0)
         if m.group(1) in files and v:
-            return read_input_file(v).rstrip()
+            return read_input_file(v, m.group(1)).rstrip()
         return ", ".join(v) if isinstance(v, list) else str(v)
     return re.sub(r"\{([a-z][a-z0-9_]*)\}", sub, text)
 
@@ -693,7 +713,7 @@ def assemble_seed(t: dict, inputs: dict, files: Optional[dict] = None) -> str:
         elif i.get("type") == "text":
             lines += [f"{i['label']}:", "", v, ""]
         elif i.get("type") == "file":
-            lines += [f"{i['label']} ({v}):", "", read_input_file(v).rstrip(), ""]
+            lines += [f"{i['label']} ({v}):", "", read_input_file(v, i["key"]).rstrip(), ""]
         else:
             lines += [f"{i['label']}: {v}", ""]
     if len(lines) > 3:

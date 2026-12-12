@@ -27,6 +27,7 @@ from dockitchen.engine.config import doc_paths, docs_root, is_doc
 from dockitchen.engine.graph import SEED
 
 BRANCH_PREFIX = "dockitchen-ci/"
+INTERRUPTED = 130       # Ctrl-C: the shell's code for SIGINT
 
 
 class CiError(Exception):
@@ -91,8 +92,12 @@ def _skip_reason(path: str) -> Optional[str]:
     norm = posixpath.normpath(path)
     if posixpath.isabs(norm) or norm == ".." or norm.startswith("../"):
         return f"{path} is outside the workspace"
-    if tl._input_file(path) is None:
+    if not os.path.lexists(_root() / norm):
         return f"{path} no longer exists (deleted or moved); update recipe/inputs.yaml or make the document again"
+    try:
+        tl.read_input_file(path)
+    except tl.TemplateError as e:
+        return str(e)
     return None
 
 
@@ -160,13 +165,6 @@ def _dirty(*paths: str) -> list[str]:
             if ln.strip()]
 
 
-def _current_branch() -> str:
-    b = _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    if b == "HEAD":
-        raise CiError("HEAD is detached: check a branch out or name the base with --base")
-    return b
-
-
 def _doc_rel(doc: str) -> str:
     return Path(os.path.relpath(doc_paths(doc).root.resolve(), _root())).as_posix()
 
@@ -183,58 +181,94 @@ def _report(results: list[tuple[CiItem, Optional[int], Optional[str]]], since: s
     return "\n".join(lines) + "\n"
 
 
+def _changed_here() -> list[str]:
+    """Every file changed, added or deleted under the workspace root, relative to it (ignored files excluded)."""
+    out = _git("ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z").stdout
+    return sorted({n for n in out.split("\0") if n})
+
+
+def _go_back(start: str, detached: bool, branch: str, pushed: bool) -> None:
+    """Put the checkout back as it was before `ci --pr`: drop whatever the run left uncommitted (the tree was clean at
+    the start, so all of it is the run's), check the starting branch (or detached sha) out, and delete the ci branch
+    when nothing was pushed. Never raises: a failure here must not hide the one that brought us here."""
+    try:
+        if _dirty():
+            _git("reset", "-q", "--hard")
+            _git("clean", "-fdq")
+        _git("checkout", "-q", *(("--detach", start) if detached else (start,)))
+        if not pushed:
+            _git("branch", "-q", "-D", branch)
+    except Exception as e:  # noqa: BLE001 - reported, the original error stays the one raised
+        print(f"warning: could not return to {start} ({e}); the run left you on {branch} (git status)")
+
+
+@dataclass
+class _PrRun:
+    """What the branch phase of `ci --pr` has done so far: (item, replay exit code, commit sha) per document, and
+    whether the branch is on origin."""
+    results: list = field(default_factory=list)
+    pushed: bool = False
+
+
 def _open_pr(items: list[CiItem], since: str, base: Optional[str]) -> int:
     if _dirty():
         raise CiError("the working tree has uncommitted changes; commit or stash them first (ci --pr commits only "
                       "what it regenerates)")
-    start = _current_branch()
-    base = base or start
+    name = _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    detached = name == "HEAD"
+    if detached and not base:
+        raise CiError("HEAD is detached: name the pull request's base branch with --base")
+    start = _git("rev-parse", "HEAD").stdout.strip() if detached else name
     branch = BRANCH_PREFIX + dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     _git("checkout", "-q", "-b", branch)
-    results, worst, keep_branch = [], 0, True
+    run = _PrRun()
     try:
-        for it in items:
-            if it.skipped:
-                results.append((it, None, None))
-                continue
-            code = regenerate(it.doc)
-            worst = max(worst, code)
-            rel = _doc_rel(it.doc)
-            sha = None
-            if _dirty(rel):
-                try:
-                    sha = gitsync.commit(_root(), [rel], f"Regenerate {it.doc} after a change to {', '.join(it.files)}")
-                except gitsync.SyncError as e:
-                    raise CiError(str(e))
-            results.append((it, code, sha))
-        if not any(sha for _, _, sha in results):
-            print("nothing to commit: the regenerated documents are unchanged; no branch, no pull request")
-            keep_branch = False
-            return worst
-        _git("push", "-q", "-u", "origin", branch)
-        n = sum(1 for _, _, sha in results if sha)
-        fd, body = tempfile.mkstemp(prefix="dockitchen-ci-", suffix=".md")
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write(_report(results, since))
-            p = subprocess.run([portable.exe("gh"), "pr", "create", "--base", base, "--head", branch,
-                                "--title", f"DocKitchen: regenerate {n} document(s)", "--body-file", body],
-                               cwd=_root(), capture_output=True, text=True)
-        finally:
-            os.unlink(body)
-        if p.returncode != 0:
-            msg = " ".join((p.stderr or p.stdout).split())[-300:]
-            raise CiError(f"gh pr create failed: {msg}; the branch {branch} is pushed")
-        print(f"pull request: {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else '(gh printed no URL)'}")
+        return _regenerate_and_open(items, since, base or name, branch, run)
+    except KeyboardInterrupt:
+        print(f"stopped; back on {start}")
+        return INTERRUPTED
+    finally:      # every way out, Ctrl-C and crashes included, ends on the starting branch (or sha)
+        _go_back(start, detached, branch, run.pushed)
+
+
+def _regenerate_and_open(items: list[CiItem], since: str, base: str, branch: str, run: _PrRun) -> int:
+    """On the ci branch: regenerate and commit each document, push the branch, open the pull request."""
+    worst = 0
+    for it in items:
+        if it.skipped:
+            run.results.append((it, None, None))
+            continue
+        code = regenerate(it.doc)
+        worst = max(worst, code)
+        sha = None
+        changed = _changed_here()
+        if changed:      # the document's folder, plus anything else the replay changed in the workspace
+            try:
+                sha = gitsync.commit(_root(), sorted({_doc_rel(it.doc), *changed}),
+                                     f"Regenerate {it.doc} after a change to {', '.join(it.files)}")
+            except gitsync.SyncError as e:
+                raise CiError(str(e))
+        run.results.append((it, code, sha))
+    n = sum(1 for _, _, sha in run.results if sha)
+    if not n:
+        print("nothing to commit: the regenerated documents are unchanged; no branch, no pull request")
         return worst
+    _git("push", "-q", "-u", "origin", branch)
+    run.pushed = True
+    fd, body = tempfile.mkstemp(prefix="dockitchen-ci-", suffix=".md")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(_report(run.results, since))
+        p = subprocess.run([portable.exe("gh"), "pr", "create", "--base", base, "--head", branch,
+                            "--title", f"DocKitchen: regenerate {n} document(s)", "--body-file", body],
+                           cwd=_root(), capture_output=True, text=True)
     finally:
-        todo = [_doc_rel(it.doc) for it in items if not it.skipped]
-        if _dirty(*todo):     # a failure part-way left a document uncommitted: stay on the branch, not the base
-            print(f"left on {branch}: it has uncommitted changes (git status)")
-        else:
-            gitsync._run(_root(), "checkout", "-q", start)
-            if not keep_branch:
-                gitsync._run(_root(), "branch", "-q", "-D", branch)
+        os.unlink(body)
+    if p.returncode != 0:
+        msg = " ".join((p.stderr or p.stdout).split())[-300:]
+        raise CiError(f"gh pr create failed: {msg}; the branch {branch} is pushed")
+    print(f"pull request: {p.stdout.strip().splitlines()[-1] if p.stdout.strip() else '(gh printed no URL)'}")
+    return worst
 
 
 def cmd_ci(args) -> int:
@@ -264,6 +298,9 @@ def cmd_ci(args) -> int:
             print(f"regenerate {it.doc}: {', '.join(it.files)} changed")
             worst = max(worst, regenerate(it.doc))
         return worst
+    except KeyboardInterrupt:
+        print("stopped")
+        return INTERRUPTED
     except (CiError, tl.TemplateError) as e:
         raise BadInput(str(e))
 
