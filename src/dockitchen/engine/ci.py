@@ -190,15 +190,20 @@ def _changed_here() -> list[str]:
 
 def _go_back(start: str, detached: bool, branch: str, pushed: bool) -> None:
     """Put the checkout back as it was before `ci --pr`: drop whatever the run left uncommitted (the tree was clean at
-    the start, so all of it is the run's), check the starting branch (or detached sha) out, and delete the ci branch
-    when nothing was pushed. Never raises: a failure here must not hide the one that brought us here."""
+    the start, so all of it is the run's) and check the starting branch (or detached sha) out. The ci branch is
+    deleted only when it holds no commit; regenerated commits that were not pushed (a failed push, Ctrl-C) are model
+    calls already paid for, so the branch is kept and named. Never raises: a failure here must not hide the one that
+    brought us here."""
     try:
         if _dirty():
             _git("reset", "-q", "--hard")
             _git("clean", "-fdq")
         _git("checkout", "-q", *(("--detach", start) if detached else (start,)))
-        if not pushed:
+        ahead = int(_git("rev-list", "--count", f"{start}..{branch}").stdout.strip() or 0)
+        if not ahead:
             _git("branch", "-q", "-D", branch)
+        elif not pushed:
+            print(f"your regenerated documents are on branch {branch} (not pushed)")
     except Exception as e:  # noqa: BLE001 - reported, the original error stays the one raised
         print(f"warning: could not return to {start} ({e}); the run left you on {branch} (git status)")
 

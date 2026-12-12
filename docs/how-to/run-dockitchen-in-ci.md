@@ -218,7 +218,8 @@ jobs:
   `GITHUB_TOKEN` to open a pull request, turn on "Allow GitHub Actions to create and approve pull requests" in the
   repository's Actions settings.
 - `ci` refuses a working tree with uncommitted or untracked files and returns to the branch it started on on every
-  exit, so keep the `.dockitchen-action/` line in `.gitignore`.
+  exit, so keep the `.dockitchen-action/` line in `.gitignore`. When the push fails, the regenerated commits stay on
+  the local `dockitchen-ci/...` branch, and `ci` prints its name.
 - On a `pull_request` event the checkout is detached; the action adds `--base <the pull request's base>` so `ci`
   knows where the pull request goes. Outside the action, give `--base` yourself on a detached `HEAD`.
 

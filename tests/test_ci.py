@@ -345,3 +345,21 @@ def test_ci_pr_refuses_untracked_files_hidden_by_git_config(ci_ws, origin, fake_
     assert code == 2 and "uncommitted changes" in out
     assert (root / "draft-in-progress.md").read_text() == "mine\n"
     assert git(root, "branch", "--list", "dockitchen-ci/*") == ""
+
+
+def test_ci_pr_push_failure_keeps_the_branch_with_its_commits(ci_ws, origin, fake_gh, tmp_path, capsys):
+    """The push fails after a document was regenerated and committed: the commits (paid model calls) stay on the ci
+    branch, which is kept and named; the starting branch is checked out again."""
+    change_source(ci_ws)
+    main_sha = git(ci_ws["root"], "rev-parse", "main")
+    git(ci_ws["root"], "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    ci_ws["responses"].write_text(json.dumps([f"<text>{NEW_DRAFT}</text>"]))
+    code, out = run(capsys, "ci", "--yes", "--pr")
+    assert code == 2, out
+    [branch] = git(ci_ws["root"], "branch", "--list", "--format=%(refname:short)", "dockitchen-ci/*").split()
+    assert f"your regenerated documents are on branch {branch}" in out
+    assert git(ci_ws["root"], "log", "--format=%s", f"main..{branch}").splitlines() == [
+        "Regenerate api after a change to notes/api.md"]
+    assert git(ci_ws["root"], "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert git(ci_ws["root"], "rev-parse", "main") == main_sha
+    assert status(ci_ws["root"]) == "" and not fake_gh.exists()

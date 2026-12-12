@@ -344,9 +344,11 @@ document whose file was deleted, moved or lies outside the workspace is listed a
   and then makes a branch `dockitchen-ci/<YYYYmmdd-HHMMSS>`, commits one commit per document
   (`Regenerate <doc> after a change to <files>`), pushes the branch and opens one pull request with `gh pr create`
   (`pull request: <url>`). Whatever happens, it checks the branch it started on out again and never pushes that
-  branch. On a detached `HEAD` give `--base`, the pull request's base branch (default: the current branch).
-  `--pr` without `--yes` exits 2. With nothing to regenerate it prints `nothing to regenerate` and exits 0; when every document
-  comes out unchanged it makes no pull request. If `gh` fails, the branch is pushed and the message says so, exit 2.
+  branch. If the push fails or the run is stopped after a commit, the `dockitchen-ci/...` branch is kept with the
+  commits and named (`your regenerated documents are on branch <name>`); it is deleted only when it has no commit. On a
+  detached `HEAD` give `--base`, the pull request's base branch (default: the current branch). `--pr` without `--yes`
+  exits 2. With nothing to regenerate it prints `nothing to regenerate` and exits 0; when every document comes out
+  unchanged it makes no pull request. If `gh` fails, the branch is pushed and the message says so, exit 2.
   A replay that stops is still committed, and the pull request shows `replay exit <code>`.
 
 ### `dockitchen github-action`
