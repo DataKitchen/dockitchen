@@ -160,8 +160,9 @@ def _print_plan(items: list[CiItem]) -> None:
 
 
 def _dirty(*paths: str) -> list[str]:
-    """`git status --porcelain` lines: the whole tree, or only under `paths`."""
-    return [ln for ln in _git("status", "--porcelain", *(("--", *paths) if paths else ())).stdout.splitlines()
+    """`git status --porcelain` lines: the whole tree, or only under `paths`. Untracked files always count, whatever
+    the user's status.showUntrackedFiles says (the cleanup after a run deletes untracked files)."""
+    return [ln for ln in _git("status", "--porcelain", "--untracked-files=all", *(("--", *paths) if paths else ())).stdout.splitlines()
             if ln.strip()]
 
 

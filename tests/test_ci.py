@@ -332,3 +332,16 @@ def test_ci_pr_commits_tracked_files_the_replay_changes_outside_the_document(ci_
     files = git(origin, "show", "--name-only", "--format=", branch).splitlines()
     assert set(files) == {"docs/api/recipe/seed.md", "docs/ledger.md", "docs/new-index.md"}
     assert status(root) == "" and git(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+def test_ci_pr_refuses_untracked_files_hidden_by_git_config(ci_ws, origin, fake_gh, capsys):
+    """status.showUntrackedFiles=no must not hide the user's untracked files from the clean-tree check, or the
+    cleanup after the run would delete them."""
+    root = ci_ws["root"]
+    git(root, "config", "status.showUntrackedFiles", "no")
+    change_source(ci_ws)
+    (root / "draft-in-progress.md").write_text("mine\n")
+    code, out = run(capsys, "ci", "--yes", "--pr")
+    assert code == 2 and "uncommitted changes" in out
+    assert (root / "draft-in-progress.md").read_text() == "mine\n"
+    assert git(root, "branch", "--list", "dockitchen-ci/*") == ""
