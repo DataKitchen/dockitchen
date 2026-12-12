@@ -279,3 +279,21 @@ def _no_real_keychain(monkeypatch):
     """A test never reads or writes the real OS keychain: `import keyring` fails unless a test injects a fake."""
     import sys
     monkeypatch.setitem(sys.modules, "keyring", None)
+
+
+@pytest.fixture(autouse=True)
+def _fake_cli_tools(monkeypatch, tmp_path_factory):
+    """A test never runs a real `claude` or `codex`: fake ones are first on PATH (git, uv and the rest still resolve).
+    They answer --version and fail loudly for anything else. A test needing them missing or old sets PATH itself."""
+    import os
+    import stat
+    import sys
+    bindir = tmp_path_factory.mktemp("fakebin")
+    for name, version in (("claude", "2.1.346 (Claude Code)"), ("codex", "codex-cli 9.9.9")):
+        exe = bindir / name
+        exe.write_text(f"#!{sys.executable}\nimport sys\n"
+                       f"if sys.argv[1:] == ['--version']:\n    print({version!r})\n    sys.exit(0)\n"
+                       f"sys.stderr.write('real {name} must not run in tests: ' + ' '.join(sys.argv[1:]))\n"
+                       "sys.exit(99)\n")
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
