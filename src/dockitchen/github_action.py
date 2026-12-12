@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 
 MODES = ("test", "publish", "ci")
 ZERO_SHA = "0" * 40
-COLUMNS = ("file", "doc", "target", "status", "step", "path")
+COLUMNS = ("file", "doc", "target", "status", "step", "path", "error")
 
 
 def _set_git_identity(env: Mapping[str, str]) -> None:
@@ -34,6 +34,19 @@ def _before(env: Mapping[str, str]) -> str:
     except (KeyError, OSError, ValueError, AttributeError):
         return "HEAD~1"
     return before if isinstance(before, str) and before.strip("0") else "HEAD~1"
+
+
+def _has_commit(ref: str) -> bool:
+    """False only when git is there, we are in a repo, and it does not know the ref (a shallow checkout)."""
+    try:
+        p = subprocess.run(["git", "rev-parse", "--verify", "-q", ref + "^{commit}"], capture_output=True)
+    except OSError:
+        return True
+    return p.returncode == 0 or subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True).returncode != 0
+
+
+def _detached() -> bool:
+    return subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], capture_output=True).returncode != 0
 
 
 def _summary(env: Mapping[str, str], text: str) -> None:
@@ -56,8 +69,12 @@ def _table(results: list[dict]) -> str:
 def _publish(argv: list[str], env: Mapping[str, str]) -> int:
     from dockitchen import cli
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        code = cli.main(["publish", "--pending", "--json", *argv]) or 0
+    try:
+        with contextlib.redirect_stdout(buf):
+            code = cli.main(["publish", "--pending", "--json", *argv]) or 0
+    except BaseException:
+        sys.stdout.write(buf.getvalue())              # keep what the command printed before it failed
+        raise
     lines = buf.getvalue().splitlines()
     results: list[dict] = []
     for i in range(len(lines) - 1, -1, -1):           # the JSON is the last line; anything else is shown as is
@@ -96,12 +113,18 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         return cli.main(["test", "--all", *report, *extra]) or 0
     if mode == "publish":
         return _publish(extra, env)
+    since = _before(env)
+    if not _has_commit(since):
+        print(f"error: {since} is not in this checkout's history; check out with fetch-depth: 0", file=sys.stderr)
+        return 2
+    if env.get("GITHUB_BASE_REF") and "--base" not in extra and _detached():
+        extra = [*extra, "--base", env["GITHUB_BASE_REF"]]
     backend = env.get("DOCKITCHEN_CI_BACKEND")
     saved = os.environ.get("WRITER_BACKEND")
     if backend:
         os.environ["WRITER_BACKEND"] = backend
     try:
-        return cli.main(["ci", "--since", _before(env), "--yes", "--pr", *extra]) or 0
+        return cli.main(["ci", "--since", since, "--yes", "--pr", *extra]) or 0
     finally:
         if backend:
             if saved is None:

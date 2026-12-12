@@ -40,10 +40,11 @@ def test_action_yml_is_composite_bash_from_action_path():
     assert steps[0]["uses"] == "astral-sh/setup-uv@v6"
     runs = [s for s in steps if "run" in s]
     assert all(s["shell"] == "bash" for s in runs)
-    assert any("github.action_path" in s["run"] and "uv tool install --force" in s["run"] for s in runs)
+    assert any("GITHUB_ACTION_PATH" in s["run"] and "uv tool install --force" in s["run"] for s in runs)
     call = runs[-1]
-    assert call["run"].strip() == 'dockitchen github-action "${{ inputs.mode }}" ${{ inputs.args }}'
-    assert call["env"] == {"DOCKITCHEN_GIT_NAME": "${{ inputs.git-name }}",
+    assert call["run"].strip().splitlines() == ["set -f", 'dockitchen github-action "$DOCKITCHEN_MODE" $DOCKITCHEN_ARGS']
+    assert all("${{" not in s["run"] for s in runs), "an input is interpolated into a script (injection)"
+    assert call["env"] == {"DOCKITCHEN_MODE": "${{ inputs.mode }}", "DOCKITCHEN_ARGS": "${{ inputs.args }}","DOCKITCHEN_GIT_NAME": "${{ inputs.git-name }}",
                            "DOCKITCHEN_GIT_EMAIL": "${{ inputs.git-email }}",
                            "DOCKITCHEN_CI_BACKEND": "${{ inputs.backend }}"}
 
@@ -69,7 +70,8 @@ def test_mode_test_without_summary(recorded):
     assert recorded[0][0] == ["test", "--all", "post"]
 
 
-def test_mode_ci_since_from_event(recorded, tmp_path):
+def test_mode_ci_since_from_event(recorded, tmp_path, monkeypatch):
+    monkeypatch.setattr(github_action, "_has_commit", lambda ref: True)
     ev = tmp_path / "event.json"
     ev.write_text(json.dumps({"before": "a" * 40}))
     env = {"GITHUB_EVENT_PATH": str(ev), "DOCKITCHEN_CI_BACKEND": "fake"}
@@ -172,3 +174,45 @@ def test_secrets_never_printed(recorded, tmp_path, capsys, monkeypatch):
     out = capsys.readouterr()
     assert "canary" not in out.out + out.err + (summary.read_text() if summary.exists() else "")
     assert "canary" not in json.dumps(recorded)
+
+
+def _repo(tmp_path, monkeypatch, detach: bool):
+    proj = tmp_path / "p"
+    proj.mkdir()
+    for cmd in (["init", "-q", "-b", "main"], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q",
+                                                "--allow-empty", "-m", "one"],
+                ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "two"]):
+        subprocess.run(["git", *cmd], cwd=proj, check=True)
+    if detach:
+        subprocess.run(["git", "checkout", "-q", "--detach"], cwd=proj, check=True)
+    monkeypatch.chdir(proj)
+
+
+def test_ci_base_defaults_from_github_base_ref_when_detached(recorded, tmp_path, monkeypatch):
+    _repo(tmp_path, monkeypatch, detach=True)
+    github_action.main(["ci"], {"GITHUB_BASE_REF": "main"})
+    github_action.main(["ci", "--base", "dev"], {"GITHUB_BASE_REF": "main"})
+    assert recorded[0][0][-2:] == ["--base", "main"]
+    assert recorded[1][0].count("--base") == 1 and recorded[1][0][-1] == "dev"
+
+
+def test_ci_no_base_default_on_a_branch(recorded, tmp_path, monkeypatch):
+    _repo(tmp_path, monkeypatch, detach=False)
+    github_action.main(["ci"], {"GITHUB_BASE_REF": "main"})
+    assert "--base" not in recorded[0][0]
+
+
+def test_ci_shallow_history_is_a_clear_error(recorded, tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch, detach=False)
+    ev = tmp_path / "e.json"
+    ev.write_text(json.dumps({"before": "b" * 40}))
+    assert github_action.main(["ci"], {"GITHUB_EVENT_PATH": str(ev)}) == 2
+    assert "fetch-depth: 0" in capsys.readouterr().err and recorded == []
+
+
+def test_publish_summary_has_the_error_column(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "main", lambda argv: print(json.dumps(
+        [{"doc": "d", "status": "failed", "error": "boom"}])) or 1)
+    summary = tmp_path / "s.md"
+    github_action.main(["publish"], {"GITHUB_STEP_SUMMARY": str(summary)})
+    assert "| error |" in summary.read_text() and "boom" in summary.read_text()

@@ -2,7 +2,7 @@ name: DocKitchen
 description: Run DocKitchen in a workflow - test the templates, process pending publish requests, or regenerate documents and open a pull request.
 inputs:
   mode:
-    description: "test, publish or ci"
+    description: "test, publish or ci (ci runs on push and needs full history: checkout with fetch-depth 0; on pull_request it defaults --base to the PR base)"
     required: true
   args:
     description: Extra arguments for the command (for example --base main with ci)
@@ -20,11 +20,15 @@ runs:
   using: composite
   steps:
     - uses: astral-sh/setup-uv@v6
-    - run: uv tool install --force "${{ github.action_path }}"
+    - run: uv tool install --force "$GITHUB_ACTION_PATH"
       shell: bash
-    - run: dockitchen github-action "${{ inputs.mode }}" ${{ inputs.args }}
+    - run: |
+        set -f
+        dockitchen github-action "$DOCKITCHEN_MODE" $DOCKITCHEN_ARGS
       shell: bash
       env:
+        DOCKITCHEN_MODE: ${{ inputs.mode }}
+        DOCKITCHEN_ARGS: ${{ inputs.args }}
         DOCKITCHEN_GIT_NAME: ${{ inputs.git-name }}
         DOCKITCHEN_GIT_EMAIL: ${{ inputs.git-email }}
         DOCKITCHEN_CI_BACKEND: ${{ inputs.backend }}
