@@ -22,6 +22,7 @@ relative to the folder that holds it:
     procedures: {name: path}      # procedure files the pages and messages name: canvas, library, geo
     git: {sync: manual|auto}      # default manual
     publishers: {name: path}      # publisher modules by name
+    plugins: {name: path}         # plugin manifests (plugin.yaml) by name (plugins/registry.py)
     include_labels: {...}         # include file stem -> label; the first entry is the house-rules include
     library_title: <text>         # the Library page's title and heading (default: DocKitchen Writing Library)
     kind_accent: <regex>          # document kinds matching it get the pages' accent color
@@ -124,6 +125,8 @@ class Settings:
     git: dict = field(default_factory=lambda: {"sync": "manual"})
     extra: dict = field(default_factory=dict)     # keys this version does not read
     publishers: dict[str, Path] = field(default_factory=dict)
+    plugins: dict[str, Path] = field(default_factory=dict)       # workspace and pack merged, workspace wins
+    pack_plugins: dict[str, Path] = field(default_factory=dict)  # the pack's own, so the registry can tell the two apart
     include_labels: dict[str, str] = field(default_factory=dict)
     kind_accent: str | None = None
     library_title: str | None = None              # None: the page's own "DocKitchen Writing Library"
@@ -146,6 +149,7 @@ class Settings:
                 "org": None if self.org is None else {"name": self.org.name, "repo": self.org.repo,
                                                       "rev": self.org.rev, "path": self.org.rel},
                 "org_root": s(self.org_root), "publishers": {k: s(v) for k, v in self.publishers.items()},
+                "plugins": {k: s(v) for k, v in self.plugins.items()},
                 "include_labels": self.include_labels, "kind_accent": self.kind_accent, "library_title": self.library_title,
                 "site_hero_script": self.site_hero_script}
 
@@ -181,7 +185,7 @@ class Settings:
 KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpath", "venvs", "agent_rules",
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
         "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
-        "publishers", "include_labels", "kind_accent", "site_hero_script", "library_title", "org")
+        "publishers", "plugins", "include_labels", "kind_accent", "site_hero_script", "library_title", "org")
 GIT_SYNC = ("manual", "auto")
 CONTENT_KINDS = ("templates", "personas", "destinations")
 
@@ -279,6 +283,8 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         git=_git(data),
         extra={k: v for k, v in data.items() if k not in KEYS},
         publishers=each("publishers", _path_map(root, data, "publishers")),
+        plugins=each("plugins", _path_map(root, data, "plugins")),
+        pack_plugins={} if pack is None else dict(pack.plugins),
         include_labels=each("include_labels", _str_map(data, "include_labels")),
         library_title=one("library_title", _opt_str(data, "library_title")),
         kind_accent=one("kind_accent", _opt_str(data, "kind_accent")),

@@ -41,7 +41,7 @@ PATH_KEYS = ("actions", "agent_rules", "instructions")
 LIST_KEYS = ("plugin_deps", "plugin_pythonpath")
 MAP_KEYS = ("defaults", "audiences", "legacy_kinds")
 STR_MAP_KEYS = ("publish_labels", "reviewer_labels", "title_words", "include_labels")
-PATH_MAP_KEYS = ("procedures", "publishers")
+PATH_MAP_KEYS = ("procedures", "publishers", "plugins")
 STR_KEYS = ("site_repo_url", "kind_accent", "site_hero_script", "library_title")
 PACK_KEYS = ("name", *PATH_KEYS, *LIST_KEYS, *MAP_KEYS, *STR_MAP_KEYS, *PATH_MAP_KEYS, *STR_KEYS)
 MACHINE_KEYS = ("venvs", "site_repo")
@@ -86,6 +86,7 @@ class PackSettings:
     include_labels: dict[str, str] = field(default_factory=dict)
     procedures: dict[str, Path] = field(default_factory=dict)
     publishers: dict[str, Path] = field(default_factory=dict)
+    plugins: dict[str, Path] = field(default_factory=dict)
     site_repo_url: str | None = None
     kind_accent: str | None = None
     site_hero_script: str | None = None

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dockitchen/plugins/findings.schema.json",
+  "title": "DocKitchen findings: what an engine review returns",
+  "type": "object",
+  "required": ["reviewer", "verdict", "findings"],
+  "properties": {
+    "reviewer": {"type": "string"},
+    "verdict": {"type": "string"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "severity", "quote", "issue", "suggestion"],
+        "properties": {
+          "target": {"type": "string"},
+          "severity": {"type": "string"},
+          "quote": {"type": "string"},
+          "issue": {"type": "string"},
+          "suggestion": {"type": "string"}
+        }
+      }
+    }
+  }
+}

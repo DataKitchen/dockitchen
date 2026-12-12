@@ -41,6 +41,7 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_parser(choice.dest, help=choice.help)
     for name, (_, help) in {**FORWARDING, **SETUP}.items():
         sub.add_parser(name, help=help)
+    sub.add_parser("plugins", help="list the backend, step and destination plugins and where each came from ([--json])")
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
     sub.add_parser("hook", help="run a Claude Code hook: " + ", ".join(HOOKS) + " (exits 0; silent without a usable workspace)")
     return ap
@@ -189,12 +190,41 @@ def first_run_offer() -> int | None:
     return 0
 
 
+def _plugins(argv: list[str]) -> int:
+    """`dockitchen plugins [--json]`: one `kind name source` line per plugin that won, then what it shadowed."""
+    import json
+    from dockitchen.plugins import registry
+    ap = argparse.ArgumentParser(prog="dockitchen plugins", description="List the plugins and where each came from.")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    won, lost, bad = registry.all_plugins(), registry.shadowed(), registry.refused()
+    if args.json:
+        row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version}  # noqa: E731
+        print(json.dumps({"plugins": [row(p) for p in won],
+                          "shadowed": [{**row(w), "shadows": row(l)} for w, l in lost],
+                          "refused": [{"name": e.name, "reason": e.reason} for e in bad]}, indent=2))
+        return 0
+    for p in won:
+        print(f"{p.kind} {p.name} {p.source}")
+    if lost:
+        print("shadowed:")
+        for w, l in lost:
+            print(f"  {l.kind} {l.name} {l.source} (shadowed by {w.source})")
+    if bad:
+        print("refused:")
+        for e in bad:
+            print(f"  {e.name}: {e.reason}")
+    return 0
+
+
 def _main(argv: list[str] | None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     _check_requires(argv)
     if argv and argv[0] == "workspace":
         from dockitchen import workspace
         return workspace.main(argv[1:])
+    if argv and argv[0] == "plugins":
+        return _plugins(argv[1:])
     if argv and argv[0] in SETUP:
         from dockitchen import setup_cli
         return getattr(setup_cli, SETUP[argv[0]][0])(argv[1:]) or 0

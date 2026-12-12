@@ -208,6 +208,13 @@ stale. A string, never resolved against the workspace or pack root. Default: non
 A map from a publisher name to the Python file that implements it, relative to the file that names it (the workspace
 root, or the org pack's root). Default: `{}`.
 
+### `plugins`
+
+A map from a plugin name to its `plugin.yaml` manifest, relative to the file that names it (the workspace root, or the
+org pack's root). The manifest declares `api_version` (the integer `1`) and `kind`. A workspace entry beats a pack
+entry of the same name, which beats an installed entry point, which beats the bundled plugin. `dockitchen plugins`
+shows which one won. Default: `{}`.
+
 ## Org pack
 
 ### `org`

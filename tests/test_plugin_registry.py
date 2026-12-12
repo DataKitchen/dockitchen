@@ -1,0 +1,148 @@
+"""The plugin registry (Step 2.2b Task 1): bundled, entry-point, pack and workspace plugins, api_version, precedence."""
+import importlib.metadata
+import json
+import types
+
+import pytest
+import yaml
+
+from dockitchen import cli, workspace
+from dockitchen.engine import templates_lib
+from dockitchen.plugins import registry
+from dockitchen.plugins.registry import API_VERSION, Plugin, PluginError
+
+
+@pytest.fixture(autouse=True)
+def _fresh():
+    saved = dict(registry._bundled)
+    registry._bundled.clear()
+    registry._reset()
+    workspace._load.cache_clear()
+    yield
+    registry._bundled.clear()
+    registry._bundled.update(saved)
+    registry._reset()
+    workspace._load.cache_clear()
+
+
+class _EP:
+    def __init__(self, module, dist="acme-plugins", name="x"):
+        self.name, self._module = name, module
+        self.dist = types.SimpleNamespace(name=dist)
+
+    def load(self):
+        return self._module
+
+
+def _entry_points(monkeypatch, *eps):
+    def fake(**kw):
+        assert kw.get("group") == "dockitchen.plugins"
+        return list(eps)
+    monkeypatch.setattr(importlib.metadata, "entry_points", fake)
+    registry._reset()
+
+
+def _module(kind="step", name="shout", api_version=1, **extra):
+    attr = {"backend": "BACKEND", "step": "STEP", "destination": "DESTINATION"}[kind]
+    return types.SimpleNamespace(KIND=kind, NAME=name, API_VERSION=api_version, **{attr: extra.get("obj", {"from": "ep"})})
+
+
+def _manifest(path, **kw):
+    data = {"api_version": 1, "kind": "step", "name": "shout", **kw}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({k: v for k, v in data.items() if v is not None}))
+    return path
+
+
+def test_bundled_found():
+    marker = object()
+    registry.register_bundled("backend", "demo", marker)
+    p = registry.find("backend", "demo")
+    assert isinstance(p, Plugin) and (p.name, p.kind, p.api_version, p.source, p.obj) == (
+        "demo", "backend", API_VERSION, "bundled", marker)
+    assert API_VERSION == 1
+
+
+def test_entry_point_loaded(monkeypatch):
+    _entry_points(monkeypatch, _EP(_module("step", "shout", obj={"timeout": 5})))
+    p = registry.find("step", "shout")
+    assert p.source == "entry-point:acme-plugins" and p.obj == {"timeout": 5} and p.api_version == 1
+
+
+def test_entry_points_read_once(monkeypatch):
+    calls = []
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda **kw: calls.append(kw) or [])
+    registry.all_plugins()
+    registry.all_plugins()
+    assert len(calls) == 1
+
+
+def test_api_version_mismatch_refused(monkeypatch):
+    _entry_points(monkeypatch, _EP(_module("step", "old", api_version=7)))
+    with pytest.raises(PluginError) as e:
+        registry.find("step", "old")
+    msg = str(e.value)
+    assert "old" in msg and "1" in msg and "7" in msg
+
+
+def test_precedence_workspace_pack_entry_bundled(tmp_workspace, monkeypatch):
+    registry.register_bundled("step", "shout", {"from": "bundled"})
+    assert registry.find("step", "shout").source == "bundled"
+    _entry_points(monkeypatch, _EP(_module("step", "shout", obj={"from": "entry"})))
+    assert registry.find("step", "shout").obj == {"from": "entry"}          # entry point beats bundled
+    root = tmp_workspace(org={"name": "acme", "path": "org/acme"}).resolve()
+    pack = root / "org" / "acme"
+    _manifest(pack / "plugins" / "shout" / "plugin.yaml", description="pack")
+    (pack / "dockitchen.org.yaml").write_text(yaml.safe_dump({"plugins": {"shout": "plugins/shout/plugin.yaml"}}))
+    workspace._load.cache_clear()
+    won = registry.find("step", "shout")                                     # pack beats entry point
+    assert won.source == f"pack:{pack / 'plugins' / 'shout' / 'plugin.yaml'}"
+    assert won.obj["description"] == "pack" and won.obj["_path"] == str(pack / "plugins" / "shout" / "plugin.yaml")
+    _manifest(root / "mine" / "plugin.yaml", description="workspace")
+    (root / workspace.FILE).write_text(yaml.safe_dump(
+        {"org": {"name": "acme", "path": "org/acme"}, "plugins": {"shout": "mine/plugin.yaml"}}))
+    workspace._load.cache_clear()
+    won = registry.find("step", "shout")                                     # workspace beats pack
+    assert won.source == f"workspace:{root / 'mine' / 'plugin.yaml'}" and won.obj["description"] == "workspace"
+    assert [(w.source.split(":")[0], l.source.split(":")[0]) for w, l in registry.shadowed()] == [
+        ("workspace", "pack"), ("workspace", "entry-point"), ("workspace", "bundled")]
+    assert [p.source.split(":")[0] for p in registry.all_plugins("step")] == ["workspace"]
+
+
+def test_unknown_name_lists_known():
+    registry.register_bundled("backend", "alpha", object())
+    registry.register_bundled("backend", "beta", object())
+    with pytest.raises(PluginError) as e:
+        registry.find("backend", "gamma")
+    assert "gamma" in str(e.value) and "alpha" in str(e.value) and "beta" in str(e.value)
+
+
+def test_plugins_command_shows_source_and_shadowed(monkeypatch, capsys):
+    registry.register_bundled("step", "shout", {"from": "bundled"})
+    registry.register_bundled("backend", "fake", object())
+    _entry_points(monkeypatch, _EP(_module("step", "shout")))
+    assert cli.main(["plugins"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "backend fake bundled" in out
+    assert "step shout entry-point:acme-plugins" in out
+    assert "shadowed:" in out
+    assert any("step shout bundled" in line and "entry-point:acme-plugins" in line for line in out)
+    assert cli.main(["plugins", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert {"kind": "step", "name": "shout", "source": "entry-point:acme-plugins",
+            "api_version": 1} in data["plugins"]
+    assert data["shadowed"][0]["name"] == "shout"
+
+
+def test_manifest_schema_rejects_missing_api_version(tmp_workspace):
+    root = tmp_workspace(plugins={"shout": "plugin.yaml"})
+    (root / "plugin.yaml").write_text(yaml.safe_dump({"kind": "step", "name": "shout"}))
+    workspace._load.cache_clear()
+    registry._reset()
+    with pytest.raises(PluginError) as e:
+        registry.find("step", "shout")
+    assert "api_version" in str(e.value)
+    sch = json.loads((registry.SCHEMAS / "manifest.schema.json").read_text())
+    assert templates_lib.check_schema({"kind": "step"}, sch, "manifest") == ["manifest: missing api_version"]
+    assert templates_lib.check_schema({"api_version": 1, "kind": "step"}, sch, "manifest") == []
+    json.loads((registry.SCHEMAS / "findings.schema.json").read_text())
