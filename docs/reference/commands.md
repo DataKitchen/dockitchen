@@ -120,20 +120,23 @@ copy without `.git`, `.env` and the state folder) to a temp folder, removes each
 it (in run-number order, never by file time, so a fresh clone checks the same), and runs `dockitchen replay <doc> seed
 --yes` there on the `fake` backend. The fake backend answers each model call with the output that step recorded:
 `output.md`, each reviewer's review and notes for a review, both replies for a judge. Whatever `WRITER_BACKEND` says,
-the replay never calls a model, and it stops after 5 minutes. It then compares every step's `document.md` and
-`prompt.md` with the recorded ones (both workspace folders written as `<WS>`) and its `inputs.yaml` as data. The
-workspace itself is never written.
+the replay never calls a model: `claude` is taken off its PATH, there is no Sapling key, and every image backend but
+`none` is refused (a stop, so a difference). A python step still runs its own code. The replay is killed, with
+everything it started, after 5 minutes. It then compares every step's `document.md` and `prompt.md` with the recorded
+ones (both workspace folders written as `<WS>`) and its `inputs.yaml` as data. Nothing outside the temp copy is
+written: the copy's `state:` is a folder inside it, the Library is not rebuilt, and git sync is off.
 
 It prints `<doc>: ok (<steps> steps, <answers> recorded answers)`, `<doc>: brief only, nothing to replay`, or
 `<doc>: <n> differences` followed by one line per difference (`<doc> <step> prompt.md differs:` with a diff under it,
 `<doc> <step> inputs.yaml differs on: <keys>`, `<doc> <step> did not run in the replay`, `<doc> replay exited 1:` with
 the replay's last lines), then `<n> documents, <k> differ`. A replay that wants more model answers than were recorded
-stops (`fake backend ran out of responses`): a difference. `--json` prints `{documents: [{doc, status, steps, answers,
+stops (`fake backend ran out of responses`): a difference. Recorded answers the replay never asked for are one too
+(`<doc> <k> recorded answers were not used`). `--json` prints `{documents: [{doc, status, steps, answers,
 problems}], differ}`.
 
 Exit 0 when every document matches, 1 when any differs, 2 for a document that does not exist or is not tracked in git,
 or a `docs:` folder outside the workspace. A product change that changes the prompts makes the check fail on purpose:
-record the documents again.
+record the documents again (the command says so when a prompt, document or input hash differs).
 
 ## Documents
 

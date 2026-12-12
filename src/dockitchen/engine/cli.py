@@ -182,6 +182,8 @@ def _write_canvas(doc: str) -> None:
     try:    # the DocKitchen Library page lists every document; rebuild its list too (procedures.library)
         from dockitchen import library
         from dockitchen.engine.config import docs_root
+        if os.environ.get("DOCKITCHEN_CHECK_REPLAY"):     # a check-replay copy never touches the Library
+            return
         if Path(docs_root()).resolve() == library.DOCS.resolve():   # not for tests or a WRITER_DOCS sandbox
             library.build()
     except Exception as e:

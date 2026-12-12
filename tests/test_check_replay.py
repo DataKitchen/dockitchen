@@ -52,7 +52,7 @@ def recorded(monkeypatch, tmp_path):
     monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(root))
     monkeypatch.setenv("WRITER_BACKEND", "fake")
     monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
-    monkeypatch.setenv("DOCKITCHEN_USER", "chris")
+    monkeypatch.setenv("DOCKITCHEN_USER", "tester")
     workspace._load.cache_clear()
 
     def cli(*args, replies=()):
@@ -213,3 +213,86 @@ def test_trim_runs_by_run_number_for_every_step(tmp_path):
     assert [p.name for p in (build / "s002" / "runs").iterdir()] == ["001"]
     assert not (build / "s002" / "latest").exists()
     assert not (build / "s009" / "latest").exists() and not any((build / "s009" / "runs").iterdir())
+
+
+def _tree(folder):
+    return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def test_check_replay_never_writes_an_outside_state_folder(recorded, capsys, tmp_path):
+    """A workspace whose `state:` is an absolute folder outside it: the replay writes neither the Library nor its
+    PENDING marker there (nor anything else)."""
+    from dockitchen import workspace
+    state = tmp_path / "outside-state"
+    state.mkdir()
+    (state / "flow_canvases.json").write_text(json.dumps({DOC: "https://example.com/canvas"}))
+    f = recorded / workspace.FILE
+    data = yaml.safe_load(f.read_text())
+    data["state"] = str(state)
+    f.write_text(yaml.safe_dump(data))
+    _git(recorded, "commit", "-q", "-am", "state outside")
+    workspace._load.cache_clear()
+    before = _tree(state)
+    code, out = _check(capsys, DOC)
+    assert code == 0, out
+    assert _tree(state) == before
+
+
+def test_check_replay_reports_unused_answers(recorded, capsys, monkeypatch):
+    from dockitchen.engine import replaycheck
+    real = replaycheck.recorded_answers
+    monkeypatch.setattr(replaycheck, "recorded_answers", lambda *a: real(*a) + ["<text>spare</text>"])
+    code, out = _check(capsys, DOC)
+    assert code == 1, out
+    assert "1 recorded answers were not used" in out
+    assert "record.sh" not in out
+
+
+def test_check_replay_hint_only_for_real_differences(recorded, capsys):
+    f = recorded / "personas" / "reviewers" / "writing-editor.md"
+    f.write_text(f.read_text() + "\nOne more rule.\n")
+    code, out = _check(capsys, DOC)
+    assert code == 1
+    assert "record.sh" in out
+
+
+def test_image_backend_refused_in_check_replay(monkeypatch):
+    """Under check-replay only the `none` image backend runs: any other name is refused (a stop, so a reported
+    difference), never a paid call."""
+    from dockitchen.backends.images import NoImageBackend, get_image_backend
+    monkeypatch.setenv("DOCKITCHEN_CHECK_REPLAY", "1")
+    with pytest.raises(NoImageBackend, match="check-replay"):
+        get_image_backend("paid-images")
+    assert get_image_backend("none") is not None
+
+
+def test_replay_env_is_fake_only(tmp_path, monkeypatch):
+    from dockitchen.engine import replaycheck
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude").write_text("#!/bin/sh\n")
+    (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("WRITER_DOCS", str(tmp_path))
+    env = replaycheck._replay_env(tmp_path / "copy", tmp_path / "a.json", "tester")
+    assert env["DOCKITCHEN_CHECK_REPLAY"] == "1" and env["WRITER_BACKEND"] == "fake"
+    assert "WRITER_DOCS" not in env
+    assert shutil.which("claude", path=env["PATH"]) is None
+
+
+def test_replay_timeout_kills_the_process_group(tmp_path, monkeypatch):
+    from dockitchen.engine import replaycheck
+    pidfile = tmp_path / "child.pid"
+    script = f"import os, subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); open({str(pidfile)!r}, 'w').write(str(p.pid)); time.sleep(60)"
+    code, out = replaycheck._run_replay([replaycheck.sys.executable, "-c", script], tmp_path, dict(os.environ), 2)
+    assert code is None
+    child = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the replay's child process outlived the timeout")

@@ -11,8 +11,11 @@ How `check` works on one document:
    clone resets them) are removed, and `latest` names the newest run left that finished, or is deleted. Each step then
    sees the history it saw when it was recorded (a second draft sees the first).
 3. `dockitchen replay <doc> seed --yes` runs in the copy as a subprocess, on the fake backend only
-   (WRITER_BACKEND=fake whatever the caller's environment says; no Sapling key), with a timeout. A model call beyond
-   the recorded answers stops the step: a difference, never a real call.
+   (WRITER_BACKEND=fake whatever the caller's environment says; no Sapling key, no `claude` on PATH), with a timeout
+   that kills its whole process group. A model call beyond the recorded answers stops the step: a difference, never a
+   real call; answers left over are a difference too. The copy's `state:` is a folder inside it and
+   DOCKITCHEN_CHECK_REPLAY=1 skips the Library and refuses every image backend but `none`, so nothing is written
+   outside the copy. A python step still runs its own code.
 4. `document.md` and `prompt.md` of every step are compared, with both workspace roots written `<WS>`, and
    `inputs.yaml` as data.
 
@@ -27,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -251,14 +255,65 @@ def _run_user(doc_root: Path, plan_steps: list[str]) -> Optional[str]:
 
 
 def _replay_env(copy: Path, answers: Path, user: Optional[str]) -> dict:
+    """The fake backend only: no $WRITER_DOCS, no Sapling key, no `claude` on PATH, and DOCKITCHEN_CHECK_REPLAY=1 (the
+    replay then skips the Library and refuses every image backend but `none`)."""
     env = dict(os.environ)
     for k in ("WRITER_DOCS", "SAPLING_API_KEY"):
         env.pop(k, None)
+    path = [d for d in env.get("PATH", "").split(os.pathsep)
+            if d and not (Path(d) / "claude").exists()]
     env.update({"DOCKITCHEN_WORKSPACE": str(copy), "WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(answers),
-                "WRITER_TEMPLATE_STEPS": "0"})
+                "WRITER_TEMPLATE_STEPS": "0", "DOCKITCHEN_CHECK_REPLAY": "1", "PATH": os.pathsep.join(path)})
     if user:
         env["DOCKITCHEN_USER"] = user
     return env
+
+
+# The replay's launcher: `python -m` and `python -c` put the current folder (the copy) first on sys.path, so a file in
+# the copy could shadow a module. This drops it before dockitchen is imported (-P needs Python 3.11).
+LAUNCHER = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
+            "from dockitchen.cli import main; sys.exit(main())")
+STATE_IN_COPY = ".check-replay-state"
+
+
+def _contain(copy: Path) -> None:
+    """The copy's workspace file: `state:` in a folder inside the copy (an absolute or `~` state folder would be the
+    real one) and `git.sync: manual` (the replay never pulls or pushes)."""
+    from dockitchen import workspace
+    f = copy / workspace.FILE
+    data = (yaml.safe_load(f.read_text()) if f.is_file() else None) or {}
+    data["state"] = STATE_IN_COPY
+    git = data.get("git") if isinstance(data.get("git"), dict) else {}
+    data["git"] = {**git, "sync": "manual"}
+    f.write_text(yaml.safe_dump(data, sort_keys=False))
+
+
+def _run_replay(cmd: list[str], cwd: Path, env: dict, timeout: float) -> tuple[Optional[int], str]:
+    """(exit code, output) of the replay; (None, output so far) when it ran past `timeout`. It runs in its own
+    process group, and on a timeout the whole group is killed, so nothing it started outlives the check."""
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        return p.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGKILL)
+        out, _ = p.communicate()
+        return None, out or ""
+
+
+_CALL_LINE = re.compile(r"^call \d+: backend ", re.M)
+
+
+def _runs(doc_root: Path) -> set[Path]:
+    build = doc_root / "build"
+    return {r for r in build.glob("*/runs/*") if r.is_dir()} if build.is_dir() else set()
+
+
+def _calls_made(runs) -> int:
+    """Model calls answered in these runs: each answered call writes a `call <n>: backend` line in call.md."""
+    return sum(len(_CALL_LINE.findall((r / "call.md").read_text())) for r in runs if (r / "call.md").is_file())
 
 
 def _docs_rel(ws_root: Path) -> Path:
@@ -274,45 +329,56 @@ def _docs_rel(ws_root: Path) -> Path:
 def check(ws_root: Path, doc: str) -> Result:
     """Replay `doc` of the workspace at ws_root on its recorded answers, in a temp copy; what differs."""
     from dockitchen import workspace
-    from dockitchen.engine import replay as rp
     from dockitchen.engine.config import is_doc
-    from dockitchen.engine.graph import SEED
-    from dockitchen.engine.steps import list_steps
     ws_root = Path(ws_root).resolve()
     rel = _docs_rel(ws_root)
     if not is_doc(ws_root / rel / doc):
         raise CheckError(f"no document {doc} in {ws_root / rel}; run `dockitchen check-replay` with no name to check "
                          "every document")
-    with tempfile.TemporaryDirectory(prefix="dockitchen-check-replay-") as tmp:
-        copy = Path(tmp) / "ws"
-        copy_workspace(ws_root, copy, workspace.settings(ws_root).state)
-        doc_root = copy / rel / doc
-        if not doc_root.is_dir():
-            raise CheckError(f"{doc} is not tracked in git; commit it, then run check-replay again")
+    try:
+        with tempfile.TemporaryDirectory(prefix="dockitchen-check-replay-") as tmp:
+            return _check_in(ws_root, rel, doc, Path(tmp))
+    finally:
         workspace._load.cache_clear()
-        with _in_workspace(copy):
-            plan = rp.plan_replay(doc, SEED)
-            if not plan.steps:
-                return Result(doc, "brief-only")
-            steps = {s.id: s for s in list_steps(doc)}
-            answers = recorded_answers(doc_root, plan.steps, steps)
-        recorded = _snapshot(doc_root, plan.steps)
-        user = _run_user(doc_root, plan.steps)
-        trim_runs(doc_root)
-        af = Path(tmp) / "answers.json"
-        af.write_text(json.dumps(answers))
-        problems = []
-        try:
-            r = subprocess.run([sys.executable, "-m", "dockitchen", "replay", doc, SEED, "--yes"], cwd=copy,
-                               env=_replay_env(copy, af, user), capture_output=True, text=True, timeout=TIMEOUT,
-                               stdin=subprocess.DEVNULL)
-            if r.returncode != 0:
-                tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-12:])
-                problems.append(f"replay exited {r.returncode}:\n{_norm(tail, [copy, ws_root])}")
-        except subprocess.TimeoutExpired:
-            problems.append(f"replay did not finish in {TIMEOUT} s")
-        problems += _compare(recorded, _snapshot(doc_root, plan.steps), [copy, ws_root])
-        workspace._load.cache_clear()
+
+
+def _check_in(ws_root: Path, rel: Path, doc: str, tmp: Path) -> Result:
+    """check() inside the temp folder `tmp`."""
+    from dockitchen import workspace
+    from dockitchen.engine import replay as rp
+    from dockitchen.engine.graph import SEED
+    from dockitchen.engine.steps import list_steps
+    copy = tmp / "ws"
+    copy_workspace(ws_root, copy, workspace.settings(ws_root).state)
+    _contain(copy)
+    doc_root = copy / rel / doc
+    if not doc_root.is_dir():
+        raise CheckError(f"{doc} is not tracked in git; commit it, then run check-replay again")
+    workspace._load.cache_clear()
+    with _in_workspace(copy):
+        plan = rp.plan_replay(doc, SEED)
+        if not plan.steps:
+            return Result(doc, "brief-only")
+        steps = {s.id: s for s in list_steps(doc)}
+        answers = recorded_answers(doc_root, plan.steps, steps)
+    recorded = _snapshot(doc_root, plan.steps)
+    user = _run_user(doc_root, plan.steps)
+    trim_runs(doc_root)
+    kept = _runs(doc_root)
+    af = tmp / "answers.json"
+    af.write_text(json.dumps(answers))
+    problems = []
+    code, output = _run_replay([sys.executable, "-c", LAUNCHER, "replay", doc, SEED, "--yes"], copy,
+                               _replay_env(copy, af, user), TIMEOUT)
+    if code is None:
+        problems.append(f"replay did not finish in {TIMEOUT} s")
+    elif code != 0:
+        tail = "\n".join(output.strip().splitlines()[-12:])
+        problems.append(f"replay exited {code}:\n{_norm(tail, [copy, ws_root])}")
+    problems += _compare(recorded, _snapshot(doc_root, plan.steps), [copy, ws_root])
+    unused = len(answers) - _calls_made(_runs(doc_root) - kept)
+    if unused > 0:
+        problems.append(f"{unused} recorded answers were not used")
     return Result(doc, "differs" if problems else "ok", len(plan.steps), len(answers), problems)
 
 
@@ -340,6 +406,12 @@ def _print(res: Result) -> None:
                 print(f"    {line}")
 
 
+def _is_drift(problem: str) -> bool:
+    """A difference a new recording fixes (a prompt, document or input hash moved), not a replay that broke."""
+    head = problem.split("\n", 1)[0]
+    return head.endswith((" document.md differs:", " prompt.md differs:")) or " inputs.yaml differs on:" in head
+
+
 def cmd_check_replay(args) -> int:
     from dockitchen import workspace
     from dockitchen.engine.cli import BadInput
@@ -359,7 +431,7 @@ def cmd_check_replay(args) -> int:
         print(json.dumps({"documents": [asdict(r) for r in results], "differ": differ}, indent=1))
     else:
         print(f"{len(results)} documents, {differ} differ")
-        if differ:
+        if any(_is_drift(p) for r in results for p in r.problems):
             print("if a product change moved the prompts on purpose, record the documents again (record.sh)",
                   file=sys.stderr)
     return DIFFERS if differ else OK
