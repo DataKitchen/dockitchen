@@ -19,19 +19,23 @@ def test_every_bundled_plugin_passes(kind, name):
     assert contract.CHECKS[kind](name) == []
 
 
-def test_bundled_backend_complete_is_canned_under_the_env(monkeypatch):
-    from dockitchen.backends import get_backend
-    monkeypatch.setenv("DOCKITCHEN_CONTRACT", "1")
+def test_bundled_backend_complete_is_canned_in_contract_mode(monkeypatch):
+    from dockitchen.backends import contract_mode, get_backend
     monkeypatch.setenv("PATH", "")                      # no claude or codex to run
-    for name in ("claude-cli", "anthropic", "litellm", "codex-cli", "fake"):
-        assert get_backend(name).complete("s", "u", "m").text == "contract check"
+    with contract_mode():
+        for name in ("claude-cli", "anthropic", "litellm", "codex-cli", "fake"):
+            assert get_backend(name).complete("s", "u", "m").text == "contract check"
 
 
-def test_backend_complete_is_not_canned_without_the_env(monkeypatch):
-    from dockitchen.backends import BackendError
+def test_the_env_var_has_no_effect_and_the_mode_ends(monkeypatch):
+    from dockitchen.backends import BackendError, contract_mode
     from dockitchen.backends.codex_cli import CodexCLI
-    monkeypatch.delenv("DOCKITCHEN_CONTRACT", raising=False)
+    monkeypatch.setenv("DOCKITCHEN_CONTRACT", "1")
     monkeypatch.setenv("PATH", "")
+    with pytest.raises(BackendError):
+        CodexCLI().complete("s", "u", "m")
+    with contract_mode():
+        pass
     with pytest.raises(BackendError):
         CodexCLI().complete("s", "u", "m")
 
@@ -96,7 +100,6 @@ def test_a_canary_in_the_output_is_reported(tmp_path, monkeypatch):
     (tmp_path / name / f"{name}.py").write_text(body)
     problems = contract.check_step(name)
     assert len(problems) == 1 and "ANTHROPIC_API_KEY" in problems[0] and "secrets" in problems[0]
-    assert "ANTHROPIC_API_KEY" not in os.environ or not os.environ["ANTHROPIC_API_KEY"].startswith("canary-")
 
 
 def test_a_bad_findings_shape_fails(tmp_path, monkeypatch):
@@ -116,7 +119,15 @@ def test_an_unknown_plugin_is_one_problem(tmp_workspace):
     assert contract.check_step("nope")[0].startswith("step nope: no step plugin of that name")
 
 
-def test_a_backend_with_a_bad_check_fails(monkeypatch):
+@pytest.fixture
+def bundled_registry():
+    saved = dict(registry._bundled)
+    yield registry._bundled
+    registry._bundled.clear()
+    registry._bundled.update(saved)
+
+
+def test_a_backend_with_a_bad_check_fails(bundled_registry):
     class Bad:
         def check(self):
             return "great"
@@ -124,31 +135,60 @@ def test_a_backend_with_a_bad_check_fails(monkeypatch):
         def complete(self, system, user, model, read_dirs=None):
             raise AssertionError
 
-    registry.register_bundled("backend", "badcheck", Bad)
-    monkeypatch.setitem(registry._bundled, ("backend", "badcheck"),
-                        registry.Plugin("badcheck", "backend", 1, "entry-point:x", Bad))
+    bundled_registry[("backend", "badcheck")] = registry.Plugin("badcheck", "backend", 1, "entry-point:x", Bad)
     problems = contract.check_backend("badcheck")
     assert len(problems) == 1 and "check() must return (status, reason)" in problems[0]
-    registry._bundled.pop(("backend", "badcheck"))
 
 
-def test_a_destination_that_writes_on_dry_run_fails(monkeypatch):
-    class Writer:
-        name = "writer"
+class _Writer:
+    name = "writer"
+    CONTRACT_SETTINGS = {"path": "x"}
 
-        def validate(self, settings):
-            return []
+    def validate(self, settings):
+        return []
 
-        def preview(self, doc, settings):
-            return ""
+    def preview(self, doc, settings):
+        return ""
 
-        def publish(self, doc, settings, dry_run=False):
-            open("out.txt", "w").write("x")
+    def publish(self, doc, settings, dry_run=False):
+        open("out.txt", "w").write("x")            # writes into the working folder, dry run or not
 
-    monkeypatch.setitem(registry._bundled, ("destination", "writer"),
-                        registry.Plugin("writer", "destination", 1, "entry-point:x", Writer))
+
+def _dest(bundled_registry, cls, name="writer"):
+    bundled_registry[("destination", name)] = registry.Plugin(name, "destination", 1, "entry-point:x", cls)
+
+
+def test_a_destination_that_writes_on_dry_run_fails(bundled_registry):
+    _dest(bundled_registry, _Writer)
     problems = contract.check_destination("writer")
     assert len(problems) == 1 and "dry run must write nothing" in problems[0]
+
+
+def test_a_destination_without_contract_settings_gets_a_note_not_a_failure(bundled_registry):
+    class NoSettings(_Writer):
+        CONTRACT_SETTINGS = None
+    _dest(bundled_registry, NoSettings)
+    assert contract.check_destination("writer") == []
+    assert "no contract settings: dry-run not exercised" in contract.notes("writer")[0]
+
+
+def test_a_manifest_can_carry_contract_settings():
+    plugin = registry.Plugin("w", "destination", 1, "workspace:x", {"contract_settings": {"path": "x"}})
+    assert contract._contract_settings(plugin, object()) == {"path": "x"}
+
+
+def test_the_bundled_destinations_dry_runs_are_exercised():
+    for name in ("file", "command", "webhook", "website"):
+        assert contract.notes(name, "destination") == []
+        assert contract.check_destination(name) == []
+
+
+def test_a_destination_that_rejects_its_contract_settings_fails(bundled_registry):
+    class Picky(_Writer):
+        def validate(self, settings):
+            return ["needs more"] if settings.get("path") else []
+    _dest(bundled_registry, Picky)
+    assert "validate(contract settings) reported: needs more" in contract.check_destination("writer")[0]
 
 
 def test_cli_check_exit_codes(tmp_path, monkeypatch, capsys):

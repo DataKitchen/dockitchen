@@ -22,6 +22,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class WebhookDestination:
     name = "webhook"
+    CONTRACT_SETTINGS = {"url": "http://127.0.0.1:9/contract"}
 
     def validate(self, settings: dict) -> list[str]:
         problems = []

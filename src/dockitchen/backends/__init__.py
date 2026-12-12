@@ -27,6 +27,7 @@ A backend that knows the call's cost sets Completion.cost_usd; call.md then reco
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -65,13 +66,25 @@ class Backend(Protocol):
                  read_dirs: list[str] | None = None) -> Completion: ...
 
 
-CONTRACT_ENV = "DOCKITCHEN_CONTRACT"
+_contract_mode = False
+
+
+@contextlib.contextmanager
+def contract_mode():
+    """Inside this block the bundled backends (and `fake`) answer with a canned Completion and touch no network or
+    CLI. Only dockitchen.testing.contract enters it; it is an in-process flag, not an environment variable, so a
+    user's environment can never fake a real run."""
+    global _contract_mode
+    old, _contract_mode = _contract_mode, True
+    try:
+        yield
+    finally:
+        _contract_mode = old
 
 
 def contract_completion(model: str) -> Completion | None:
-    """A canned Completion when $DOCKITCHEN_CONTRACT is 1, else None. The bundled backends call this first in
-    `complete()`, so the plugin contract checks (dockitchen.testing.contract) never reach a network or a CLI."""
-    if os.environ.get(CONTRACT_ENV) != "1":
+    """A canned Completion inside `contract_mode()`, else None. The bundled backends call this first in `complete()`."""
+    if not _contract_mode:
         return None
     return Completion(text="contract check", model=model, input_tokens=0, output_tokens=0, duration_s=0,
                       command=["contract"])
@@ -210,7 +223,7 @@ def _claude_cli():
 def _fake():
     from .fake import FakeBackend
     path = os.environ.get("WRITER_FAKE_RESPONSES")
-    if not path and os.environ.get(CONTRACT_ENV) == "1":
+    if not path and _contract_mode:
         return FakeBackend(lambda system, user, model: "contract check")
     if not path:
         raise ValueError("fake backend needs WRITER_FAKE_RESPONSES (a JSON list file)")

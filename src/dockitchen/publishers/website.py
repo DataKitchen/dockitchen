@@ -54,6 +54,7 @@ def describe(doc) -> str:
 
 class WebsiteDestination:
     name = "website"
+    CONTRACT_SETTINGS = {"section": "pages"}
 
     def validate(self, settings: dict) -> list[str]:
         problems = []

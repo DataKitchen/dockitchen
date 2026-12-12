@@ -233,6 +233,8 @@ def _plugin(argv: list[str]) -> int:
     problems = contract.check(args.name, args.kind)
     for p in problems:
         print(p)
+    for n in contract.notes(args.name, args.kind):
+        print(f"note: {n}")
     if not problems:
         print(f"plugin {args.name}: ok")
     return 1 if problems else 0

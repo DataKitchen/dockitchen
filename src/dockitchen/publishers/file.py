@@ -14,6 +14,7 @@ FORMATS = ("markdown", "html")
 
 class FileDestination:
     name = "file"
+    CONTRACT_SETTINGS = {"path": "out/{slug}.md"}
 
     def validate(self, settings: dict) -> list[str]:
         problems = []

@@ -9,13 +9,19 @@ network call:
 
 - backend: the plugin loads, builds and `check()` returns `(status, reason)` with status ok, skipped or failed (a
   failed or skipped status is the machine's state, not a defect). A bundled backend, and `fake`, also run `complete()`
-  with `DOCKITCHEN_CONTRACT=1`, which makes them return a canned Completion without a network call or a CLI.
+  inside `dockitchen.backends.contract_mode()` (an in-process flag only this module sets), which makes them return a
+  canned Completion without a network call or a CLI.
 - step: runs through the step host with a one-paragraph document, empty params and a model callback that returns a
   canned string; expects a `result` (or an `error` line the step wrote itself, such as "needs params.x"; junk on
   stdout, no result, a non-zero exit without one, or a timeout fail), and that nothing the step sent contains a canary `ANTHROPIC_API_KEY` set in this
   process's environment (a step sees only the secrets its manifest declares).
-- destination: `validate({})` returns a list of strings; `publish(doc, {}, dry_run=True)` leaves a temporary
-  workspace folder exactly as it was (a ValueError is a declared refusal and is fine).
+- destination: `validate({})` returns a list of strings. A destination that supplies contract settings (a
+  `CONTRACT_SETTINGS` dict on its class or object, or a `contract_settings` key in its manifest) is also checked
+  with them: `validate(settings)` must return no problems, and `publish(doc, settings, dry_run=True)`, run in a
+  temporary workspace (with an empty `site/` folder) and a separate temporary working folder, must leave everything
+  under their common temporary parent exactly as it was. A destination with no contract settings cannot have its
+  dry run exercised (real settings make it refuse before it writes anything); `notes()` says so, and it is not a
+  failure. The check cannot see writes outside that temporary parent.
 """
 from __future__ import annotations
 
@@ -81,16 +87,15 @@ def check_backend(name: str) -> list[str]:
                 problems.append(f"backend {name}: check() must return (status, reason) with status one of "
                                 f"{', '.join(STATUSES)}, got {res!r}")
     if plugin.source == "bundled":
-        with _env(DOCKITCHEN_CONTRACT="1"):
-            try:
-                backend = plugin.obj()
-                done = backend.complete("system", "user", "contract-model")
-            except Exception as e:  # noqa: BLE001
-                problems.append(f"backend {name}: complete() under DOCKITCHEN_CONTRACT=1 raised "
-                                f"{type(e).__name__}: {e}")
-            else:
-                if not isinstance(done, Completion) or not isinstance(done.text, str):
-                    problems.append(f"backend {name}: complete() must return a Completion with text, got {done!r}")
+        from dockitchen.backends import contract_mode
+        try:
+            with contract_mode():
+                done = plugin.obj().complete("system", "user", "contract-model")
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"backend {name}: complete() in contract mode raised {type(e).__name__}: {e}")
+        else:
+            if not isinstance(done, Completion) or not isinstance(done.text, str):
+                problems.append(f"backend {name}: complete() must return a Completion with text, got {done!r}")
     elif not callable(getattr(backend, "complete", None)):
         problems.append(f"backend {name}: it has no complete(system, user, model, read_dirs=None)")
     return problems
@@ -142,10 +147,38 @@ def check_step(name: str) -> list[str]:
     return problems
 
 
+def _contract_settings(plugin, dest) -> dict | None:
+    for holder in (dest, plugin.obj):
+        found = holder.get("contract_settings") if isinstance(holder, dict) else getattr(holder, "CONTRACT_SETTINGS", None)
+        if isinstance(found, dict):
+            return found
+    return None
+
+
+def notes(name: str, kind: str | None = None) -> list[str]:
+    """What the checks could not exercise (not failures): a destination with no contract settings."""
+    out = []
+    for k in [kind] if kind else registry.KINDS:
+        if k == "destination":
+            plugin, _ = _find("destination", name)
+            if plugin is None:
+                continue
+            from dockitchen.publishers import _from_plugin
+            try:
+                dest = _from_plugin(plugin)
+            except Exception:  # noqa: BLE001 - check_destination reports it
+                continue
+            if _contract_settings(plugin, dest) is None:
+                out.append(f"destination {name}: no contract settings: dry-run not exercised (add CONTRACT_SETTINGS "
+                           f"to the destination or contract_settings to its manifest)")
+    return out
+
+
 def check_destination(name: str) -> list[str]:
     plugin, problems = _find("destination", name)
     if plugin is None:
         return problems
+    from dockitchen import workspace
     from dockitchen.engine.document import Document
     from dockitchen.publishers import _from_plugin
     try:
@@ -159,22 +192,35 @@ def check_destination(name: str) -> list[str]:
     else:
         if not isinstance(found, list) or not all(isinstance(x, str) for x in found):
             problems.append(f"destination {name}: validate({{}}) must return a list of strings, got {found!r}")
+    given = _contract_settings(plugin, dest)
+    if given is None:
+        return problems
     with tempfile.TemporaryDirectory(prefix="dockitchen-contract-") as tmp:
-        root = Path(tmp)
-        before = _tree(root)
+        base = Path(tmp)
+        ws, cwd = base / "ws", base / "cwd"
+        for d in (ws, cwd, ws / "site"):
+            d.mkdir(parents=True, exist_ok=True)
+        (ws / workspace.FILE).write_text("")
+        settings = {**given, "doc_root": str(ws)}
         old = os.getcwd()
-        os.chdir(root)
-        try:
-            dest.publish(Document.parse(DOCUMENT), {"doc_root": str(root)}, dry_run=True)
-        except ValueError:
-            pass            # a declared refusal (settings {} lack what it needs); the tree check still applies
-        except Exception as e:  # noqa: BLE001
-            problems.append(f"destination {name}: publish(dry_run=True) raised {type(e).__name__}: {e}")
-        finally:
-            os.chdir(old)
-        if _tree(root) != before:
-            problems.append(f"destination {name}: publish(dry_run=True) wrote to the workspace; a dry run must "
-                            f"write nothing")
+        with _env(DOCKITCHEN_WORKSPACE=str(ws)):
+            workspace._load.cache_clear()
+            before = _tree(base)
+            os.chdir(cwd)
+            try:
+                bad = dest.validate(settings)
+                if bad:
+                    problems.append(f"destination {name}: validate(contract settings) reported: {'; '.join(map(str, bad))}")
+                else:
+                    dest.publish(Document.parse(DOCUMENT), settings, dry_run=True)
+            except Exception as e:  # noqa: BLE001
+                problems.append(f"destination {name}: publish(contract settings, dry_run=True) raised "
+                                f"{type(e).__name__}: {e}")
+            finally:
+                os.chdir(old)
+            if _tree(base) != before:
+                problems.append(f"destination {name}: publish(dry_run=True) wrote files; a dry run must write nothing")
+        workspace._load.cache_clear()
     return problems
 
 

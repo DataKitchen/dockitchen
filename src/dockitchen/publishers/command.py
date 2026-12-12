@@ -21,6 +21,7 @@ def _tail(text: str, n: int) -> str:
 
 class CommandDestination:
     name = "command"
+    CONTRACT_SETTINGS = {"argv": ["true"]}
 
     def validate(self, settings: dict) -> list[str]:
         argv = settings.get("argv")
