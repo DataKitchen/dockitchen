@@ -138,6 +138,10 @@ def main(argv: list[str] | None = None) -> int:
     import os
     from dockitchen import workspace
     argv = sys.argv[1:] if argv is None else list(argv)
+    from dockitchen import portable
+    code = portable.utf8_rerun(argv)
+    if code is not None:
+        return code
     if _is_hook(argv):
         return _hook(argv)
     saved = os.environ.get(workspace.ENV)

@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 from subprocess import CompletedProcess
 
 import pytest
@@ -30,7 +31,7 @@ def test_claude_cli_builds_command_and_parses_json(monkeypatch):
             "modelUsage": {"claude-sonnet-5-5": {}}, "duration_ms": 1200}
     seen = _patch(monkeypatch, lambda cmd: CompletedProcess(cmd, 0, json.dumps(body), ""))
     c = ClaudeCLI().complete("SYS", "USER", "claude-sonnet-5-5")
-    assert seen["cmd"][:2] == ["claude", "-p"] and "--no-session-persistence" in seen["cmd"]
+    assert Path(seen["cmd"][0]).stem == "claude" and seen["cmd"][1] == "-p" and "--no-session-persistence" in seen["cmd"]
     assert seen["cmd"][seen["cmd"].index("--system-prompt") + 1] == "SYS"
     assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "" and seen["input"] == "USER"
     assert "--strict-mcp-config" in seen["cmd"] and "--disable-slash-commands" in seen["cmd"]

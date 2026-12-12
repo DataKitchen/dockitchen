@@ -32,7 +32,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -42,6 +41,7 @@ from typing import Literal, Optional
 
 import yaml
 
+from dockitchen import portable
 from dockitchen.engine import ids
 
 OK, DIFFERS, BAD = 0, 1, 2
@@ -300,14 +300,13 @@ def _contain(copy: Path) -> None:
 def _run_replay(cmd: list[str], cwd: Path, env: dict, timeout: float) -> tuple[Optional[int], str]:
     """(exit code, output) of the replay; (None, output so far) when it ran past `timeout`. It runs in its own
     process group, and on a timeout the whole group is killed, so nothing it started outlives the check."""
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    p = portable.popen_group(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True)
     try:
         out, _ = p.communicate(timeout=timeout)
         return p.returncode, out or ""
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(p.pid, signal.SIGKILL)
+        portable.kill_group(p)
         out, _ = p.communicate()
         return None, out or ""
 

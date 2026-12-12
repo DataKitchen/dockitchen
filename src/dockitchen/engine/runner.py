@@ -17,6 +17,7 @@ from typing import Literal, Optional
 
 import yaml
 
+from dockitchen import portable
 from dockitchen.backends import BackendError, Completion
 from dockitchen.backends.images import NoImageBackend, get_image_backend
 from dockitchen.engine import ids
@@ -893,16 +894,14 @@ def _python_in_venv(r: _Run, path: Path, ctx: Ctx) -> Document:
                                "note": st.body, "params": ctx.params, "run_dir": str(r.run_dir),
                                "doc_root": str(ctx.doc_root)}))
     import os
-    import signal
     env = {**os.environ, "WRITER_DOCS": str(docs_root()),
            "PYTHONPATH": os.pathsep.join(str(p) for p in ws.plugin_pythonpath)}
-    proc = subprocess.Popen([str(py), str(Path(__file__).with_name("plugin_host.py")), str(job), str(res)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
-                            env=env)
+    proc = portable.popen_group([str(py), str(Path(__file__).with_name("plugin_host.py")), str(job), str(res)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
     try:
         stdout, stderr = proc.communicate(timeout=600)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)      # the plugin's Chromium and node children too
+        portable.kill_group(proc)      # the plugin's Chromium and node children too
         proc.communicate()
         raise _Stopped("python-error", f"{st.run}: timed out after 10 minutes")
     try:

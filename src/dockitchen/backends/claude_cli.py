@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 
+from dockitchen import portable
+
 from . import BackendError, Completion, contract_completion
 
 TIMEOUT_S = 600
@@ -24,7 +26,7 @@ class ClaudeCLI:
         if shutil.which("claude") is None:
             return "skipped", NOT_FOUND
         try:
-            proc = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=30)
+            proc = subprocess.run([portable.exe("claude"), "--version"], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as e:
             return "failed", f"claude --version: {e}"
         m = re.match(r"\s*(\d+(?:\.\d+)*)", proc.stdout)
@@ -44,7 +46,7 @@ class ClaudeCLI:
         # No tools by default. A design review gets Read only, scoped to the image
         # folders it was handed, so it can look at the pictures and nothing else.
         tools = ["--tools", "Read", "--allowedTools", "Read"] if read_dirs else ["--tools", ""]
-        cmd = ["claude", "-p", "--model", model, "--system-prompt", system,
+        cmd = [portable.exe("claude"), "-p", "--model", model, "--system-prompt", system,
                "--output-format", "json", "--no-session-persistence", *tools,
                "--strict-mcp-config", "--disable-slash-commands",
                "--setting-sources", SETTING_SOURCES]

@@ -1,13 +1,13 @@
 """The `codex-cli` backend: `codex exec` in a fresh temp dir. Flags are from the Codex CLI docs."""
 from __future__ import annotations
 
-import os
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+
+from dockitchen import portable
 
 from . import BackendError, Completion, contract_completion
 
@@ -21,7 +21,7 @@ class CodexCLI:
         if shutil.which("codex") is None:
             return "skipped", "codex not on PATH"
         try:
-            proc = subprocess.run(["codex", "--version"], capture_output=True, text=True, timeout=30)
+            proc = subprocess.run([portable.exe("codex"), "--version"], capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as e:
             return "failed", f"codex --version: {e}"
         if proc.returncode != 0:
@@ -42,8 +42,8 @@ class CodexCLI:
             cmd = ["codex", "exec", "--model", model, "--sandbox", "read-only", "--skip-git-repo-check",
                    "--output-last-message", str(last), "-"]
             try:
-                proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, text=True, cwd=cwd, start_new_session=True)
+                proc = portable.popen_group(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True, cwd=cwd)
             except FileNotFoundError:
                 raise BackendError("codex not on PATH; install the Codex CLI or pick another backend "
                                    "(dockitchen connect model)") from None
@@ -53,13 +53,7 @@ class CodexCLI:
                 stdout, stderr = proc.communicate(f"{system}\n\n---\n\n{user}", timeout=TIMEOUT_S)
             except subprocess.TimeoutExpired as e:
                 # Kill the whole group: codex's own children would otherwise keep the pipes open.
-                if hasattr(os, "killpg"):
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except OSError:
-                        proc.kill()
-                else:
-                    proc.kill()
+                portable.kill_group(proc)
                 proc.communicate()
                 raise BackendError(f"codex exec timed out after {TIMEOUT_S}s") from e
             proc = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)

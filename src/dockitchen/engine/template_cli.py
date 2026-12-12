@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import contextlib
 import csv
-import fcntl
 import json
 import re
 import shutil
@@ -27,7 +26,7 @@ from pathlib import Path
 
 import yaml
 
-from dockitchen import gitsync
+from dockitchen import gitsync, portable
 from dockitchen.engine import content, heads, lockfile
 from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root, is_doc
@@ -390,13 +389,8 @@ PAGE_SETTINGS = {"author", "draft", "default_tags", "folder", "title"}
 
 @contextlib.contextmanager
 def templates_lock():
-    f = tl.templates_root() / ".lock"
-    with f.open("w") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    with portable.file_lock(tl.templates_root() / ".lock"):
+        yield
 
 
 def _git_top() -> Path:

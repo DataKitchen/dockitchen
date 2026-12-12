@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from dockitchen import portable
+
 DEFAULT_TIMEOUT = 600
 STDERR_LINES = 40
 ENV_KEEP = ("PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT")
@@ -120,24 +122,15 @@ def minimal_env(secrets: list[str]) -> dict[str, str]:
         value = keys.get(name)
         if value:
             env[name] = value
+    if portable.WINDOWS:
+        env["PYTHONUTF8"] = "1"        # a Python step reads and writes UTF-8 whatever the console code page
     return env
 
 
 def _kill(proc: subprocess.Popen) -> None:
     """Kill the step and its children: its whole process group where there are process groups (also after the step
     itself has exited, so nothing it started outlives it), else the process."""
-    if hasattr(os, "killpg"):
-        import signal
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-            return
-        except (ProcessLookupError, PermissionError, OSError):
-            pass            # the group is gone already
-    if proc.poll() is None:
-        try:
-            proc.kill()
-        except OSError:
-            pass
+    portable.kill_group(proc)
 
 
 def _drain(stream, sink) -> None:
@@ -184,11 +177,9 @@ def run_plugin_step(manifest: dict, job: dict, *, model_cb: ModelCallback,
         res.error = "the manifest has no command"
         return res
     job_line = json.dumps({"type": "job", "api_version": API_VERSION, **job, "secrets": secrets}) + "\n"
-    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
-             else {"start_new_session": True})
     try:
-        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", cwd=str(run_dir), env=minimal_env(secrets), **group)
+        proc = portable.popen_group(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", cwd=str(run_dir), env=minimal_env(secrets))
     except OSError as e:
         res.error = f"could not start {argv[0]}: {e}"
         return res

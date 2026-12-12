@@ -1,4 +1,5 @@
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -118,6 +119,6 @@ def run_check(persona: Persona, text: str) -> tuple[bool, str]:
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "text.md"
         f.write_text(text)
-        r = subprocess.run(["python3", str(persona.check_script), str(f)],
+        r = subprocess.run([sys.executable, str(persona.check_script), str(f)],
                            capture_output=True, text=True)
     return r.returncode == 0, r.stdout + r.stderr

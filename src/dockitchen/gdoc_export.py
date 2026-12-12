@@ -18,6 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from dockitchen import portable  # noqa: E402
 from dockitchen.engine.config import doc_paths  # noqa: E402
 
 
@@ -39,7 +40,7 @@ def export(doc: str) -> Path:
     out.parent.mkdir(exist_ok=True)
     src = out.with_suffix(".md")
     src.write_text(clean_markdown(heads.main_text(doc)))      # the shared version, never a person's current.md
-    subprocess.run(["pandoc", str(src), "-f", "markdown", "-t", "docx", "-o", str(out), f"--resource-path={root}"],
+    subprocess.run([portable.exe("pandoc"), str(src), "-f", "markdown", "-t", "docx", "-o", str(out), f"--resource-path={root}"],
                    check=True, cwd=root)
     return out
 
