@@ -52,3 +52,9 @@ jobs:
       - name: Replay the example workspace
         working-directory: example-site
         run: uv run --project "$GITHUB_WORKSPACE" dockitchen check-replay
+      - name: Run the example's template tests
+        working-directory: example-site
+        run: uv run --project "$GITHUB_WORKSPACE" dockitchen test --all
+      - name: Check the example's site pages against their documents
+        working-directory: example-site
+        run: uv run --project "$GITHUB_WORKSPACE" dockitchen site check
