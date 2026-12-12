@@ -13,7 +13,9 @@ MAX_TOKENS = 16000
 NO_PKG = "install dockitchen[litellm]"
 
 
-# litellm's provider prefix -> the variable that holds its key; a model with no prefix is OpenAI's, as in litellm.
+# litellm's provider prefix -> the variable that holds its key. A model with no prefix (or an unknown one) gets no key
+# from DocKitchen: litellm then uses its own lookup (its environment and config), so no keychain key is ever sent to a
+# provider DocKitchen only guessed.
 PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY",
                  "anthropic": "ANTHROPIC_API_KEY"}
 
@@ -21,8 +23,8 @@ PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "openro
 def _key_args(model: str) -> dict[str, str]:
     """`api_key=` (or `api_base=` for ollama) for this call, from keys.get: the environment, then the keychain. Passed
     per call and never written to os.environ, so no child process inherits a keychain key. {} when there is none
-    (litellm then looks the key up itself)."""
-    provider = model.split("/", 1)[0] if "/" in model else "openai"
+    (litellm then looks the key up itself), and always {} for a model with no provider prefix."""
+    provider = model.split("/", 1)[0] if "/" in model else None
     if provider == "ollama":
         base = keys.get("OLLAMA_API_BASE")
         return {"api_base": base} if base else {}

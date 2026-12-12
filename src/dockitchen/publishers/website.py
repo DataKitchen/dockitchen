@@ -139,7 +139,14 @@ class WebsiteDestination:
             raise ValueError("website needs a document with a title")
         root, site = self._site(settings)
         slug = slug_of(doc, settings)
-        return root, site / settings.get("section", "pages") / f"{slug}.md", slug, self._images(doc, settings)
+        target = site / settings.get("section", "pages") / f"{slug}.md"
+        images = self._images(doc, settings)
+        folder = target.with_suffix("")
+        for p in (target.parent, target, folder, *(folder / name for _, _, name in images)):
+            if p.is_symlink():
+                raise ValueError(f"website: {p.relative_to(root).as_posix()} is a symlink; the website destination "
+                                 f"never writes through one")
+        return root, target, slug, images
 
     def preview(self, doc, settings: dict) -> str:
         root, target, _, _ = self._plan(doc, settings)

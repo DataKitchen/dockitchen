@@ -41,7 +41,8 @@ variable: `OPENAI_API_KEY` (the default), `GEMINI_API_KEY` or `OPENROUTER_API_KE
 
 Keys never go in a workspace, a template or a document. DocKitchen looks a key up in the environment first, then in
 the keychain, so a variable you export always wins. For `litellm`, DocKitchen passes the key the model's provider needs
-with that one call (`api_key=`; `api_base=` from `OLLAMA_API_BASE` for `ollama/...`). It never writes a keychain key
+with that one call (`api_key=`; `api_base=` from `OLLAMA_API_BASE` for `ollama/...`). A model with no provider prefix
+(`gpt-5` rather than `openai/gpt-5`) gets no key from DocKitchen: LiteLLM uses its own lookup. It never writes a keychain key
 into the environment, so no program DocKitchen starts inherits one: not `claude -p` (which would switch from your
 subscription login to API billing), not `codex exec`, not a step. A step plugin never sees a backend key: a manifest
 that declares one in `secrets:` is refused.

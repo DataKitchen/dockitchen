@@ -141,7 +141,6 @@ def test_error_redacts_a_keychain_key(monkeypatch, keychain):
 
 
 @pytest.mark.parametrize("model, var, kwarg", [
-    ("gpt-5", "OPENAI_API_KEY", "api_key"),
     ("openai/gpt-5", "OPENAI_API_KEY", "api_key"),
     ("gemini/gemini-3", "GEMINI_API_KEY", "api_key"),
     ("openrouter/x/y", "OPENROUTER_API_KEY", "api_key"),
@@ -154,3 +153,11 @@ def test_key_for_each_provider(monkeypatch, keychain, model, var, kwarg):
     calls = _use(monkeypatch)
     get_backend("litellm").complete("s", "u", model)
     assert calls[0][kwarg] == "v-" + var
+
+
+def test_a_model_with_no_provider_prefix_gets_no_guessed_key(monkeypatch, keychain):
+    """Re-review 3: `gpt-5` names no provider, so no keychain key is guessed for it; litellm uses its own lookup."""
+    calls = _use(monkeypatch)
+    get_backend("litellm").complete("s", "u", "gpt-5")
+    get_backend("litellm").complete("s", "u", "mystery/model")
+    assert "api_key" not in calls[0] and "api_key" not in calls[1] and CANARY not in repr(calls)

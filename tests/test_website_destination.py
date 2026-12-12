@@ -381,3 +381,31 @@ def test_two_images_with_one_name_both_survive(engine_env, site):
     assert r.record["images"] == ["site/pages/pictures/hero.png", "site/pages/pictures/2-hero.png"]
     assert (site / "pages" / "pictures" / "2-hero.png").read_bytes() == b"2"
     assert "![Two](2-hero.png)" in front_and_body(site / "pages" / "pictures.md")[1]
+
+
+@pytest.mark.parametrize("where", ["section", "page", "image-folder", "image"])
+def test_publish_refuses_a_symlink_inside_the_site(engine_env, site, tmp_path, where):
+    """Re-review 4: the section folder, the page, the image folder or a copied image being a symlink is refused, so
+    a publish never writes through one (to another file, inside or outside the workspace)."""
+    _doc_with_image(engine_env)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "hero.png").write_bytes(b"precious")
+    (elsewhere / "pictures.md").write_text("precious\n")
+    if where == "section":
+        (site / "pages").symlink_to(elsewhere)
+    else:
+        (site / "pages").mkdir()
+        if where == "page":
+            (site / "pages" / "pictures.md").symlink_to(elsewhere / "pictures.md")
+        elif where == "image-folder":
+            (site / "pages" / "pictures").symlink_to(elsewhere)
+        else:
+            (site / "pages" / "pictures").mkdir()
+            (site / "pages" / "pictures" / "hero.png").symlink_to(elsewhere / "hero.png")
+    for call in ("preview", "publish"):
+        kw = {"update": "true"}
+        with pytest.raises(ValueError, match="symlink"):
+            getattr(get_publisher("website"), call)(Document.parse(IMG_BODY), settings(engine_env, **kw))
+    assert (elsewhere / "hero.png").read_bytes() == b"precious"
+    assert (elsewhere / "pictures.md").read_text() == "precious\n"

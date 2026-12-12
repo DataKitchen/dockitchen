@@ -401,3 +401,70 @@ def test_dry_run_of_legacy_publisher_calls_nothing(drafted, engine_env):
     publish_step("legacy")
     code, out = drafted("publish", DOC, "s002", "--dry-run")
     assert code == 0 and runs_of("s002") == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_command_kills_its_group_on_any_exception(engine_env, tmp_path, monkeypatch):
+    """Re-review 1: an interrupt (here KeyboardInterrupt from communicate) kills the program's whole group too."""
+    import subprocess
+    import time
+    from dockitchen.engine.document import Document
+    pidfile = tmp_path / "child.pid"
+    script = tmp_path / "spawn.py"
+    script.write_text("import subprocess, sys, time\n"
+                      "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+                      " stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                      f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+                      "time.sleep(60)\n")
+    real = subprocess.Popen.communicate
+    first = []
+
+    def interrupted(self, *a, **kw):
+        if not first:
+            first.append(1)
+            deadline = time.monotonic() + 10
+            while not pidfile.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        get_publisher("command").publish(Document.parse("# T\n\nText.\n"), {"argv": [sys.executable, str(script)]})
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not _alive(pid)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_command_kill_gives_up_reading_an_escaped_child(engine_env, tmp_path, monkeypatch):
+    """Re-review 2: a grandchild that left the group (setsid) and holds stdout cannot hang the publish after the
+    kill: the read after it has a short limit."""
+    import time
+    from dockitchen.engine.document import Document
+    from dockitchen.publishers import command
+    monkeypatch.setattr(command, "TIMEOUT", 1)
+    monkeypatch.setattr(command, "REAP_TIMEOUT", 1, raising=False)
+    pidfile = tmp_path / "escaped.pid"
+    script = tmp_path / "escape.py"
+    script.write_text("import subprocess, sys, time\n"
+                      "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],"
+                      " start_new_session=True)\n"
+                      f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+                      "time.sleep(60)\n")
+    start = time.monotonic()
+    try:
+        with pytest.raises(ValueError, match="did not finish"):
+            get_publisher("command").publish(Document.parse("# T\n\nText.\n"),
+                                             {"argv": [sys.executable, str(script)]})
+        assert time.monotonic() - start < 15
+    finally:
+        import os
+        import signal
+        if pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass

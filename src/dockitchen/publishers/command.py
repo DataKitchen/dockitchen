@@ -14,6 +14,7 @@ from pathlib import Path
 from .base import PublishResult, doc_name, markdown_of, slug_of
 
 TIMEOUT = 300
+REAP_TIMEOUT = 5      # seconds to read what is left after a kill; a child that escaped the group may hold the pipes
 ENV_KEEP = ("PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT")
 
 
@@ -30,7 +31,19 @@ def _kill(proc: subprocess.Popen, group: bool) -> None:
             proc.kill()
     except OSError:
         proc.kill()
-    proc.communicate()
+    try:
+        proc.communicate(timeout=REAP_TIMEOUT)
+    except subprocess.TimeoutExpired:      # an escaped child (setsid) still holds stdout: stop reading, close the pipes
+        for s in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if s:
+                    s.close()
+            except (OSError, ValueError):
+                pass
+        try:
+            proc.wait(timeout=REAP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 class CommandDestination:
@@ -72,6 +85,9 @@ class CommandDestination:
         except subprocess.TimeoutExpired:
             _kill(proc, group)
             raise ValueError(f"{argv[0]} did not finish in {TIMEOUT} s and was stopped") from None
+        except BaseException:     # an interrupt or any other error: nothing the program started outlives the publish
+            _kill(proc, group)
+            raise
         proc = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
         if proc.returncode != 0:
             raise ValueError(f"{argv[0]} exited {proc.returncode}: {_tail(proc.stderr, 20) or '(no stderr)'}")
