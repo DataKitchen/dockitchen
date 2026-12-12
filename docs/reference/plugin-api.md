@@ -17,7 +17,8 @@ A plugin comes from one of four places. When two plugins have the same kind and 
 3. an installed package, through the `dockitchen.plugins` entry-point group (`entry-point:<package>`)
 4. the code that ships with DocKitchen (`bundled`)
 
-For destinations, a name in the older `publishers:` map wins over the `plugins:` manifests.
+For destinations, a name in the older `publishers:` map wins over the `plugins:` manifests; `dockitchen plugins` lists
+it as `destination <name> publishers:<path>` and the plugin it beats as shadowed.
 
 A plugin that fails to load (a bad manifest, the wrong `api_version`, an import error) never blocks a valid one of the
 same name further down: the lower one is used and the broken one is listed under `refused:`. If nothing valid is left,

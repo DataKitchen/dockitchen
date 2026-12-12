@@ -202,3 +202,23 @@ def test_refusal_of_other_kind_does_not_block(monkeypatch):
     assert registry.find("backend", "shout").source == "bundled"
     with pytest.raises(PluginError, match="7"):
         registry.find("step", "shout")
+
+
+def test_plugins_command_shows_a_publishers_map_entry_winning(tmp_workspace, capsys):
+    """I5 (Review Focus 1): a `publishers:` map entry wins at publish time (Ruling T8a), so `dockitchen plugins` shows
+    it as the destination and the same-named registry plugin as shadowed by it; a map-only name is listed too."""
+    root = tmp_workspace(publishers={"file": "pub.py", "blog": "pub.py"})
+    (root / "pub.py").write_text("def file(doc, text, settings):\n    pass\n\ndef blog(doc, text, settings):\n    pass\n")
+    registry.register_bundled("destination", "file", object())
+    registry.register_bundled("destination", "webhook", object())
+    workspace._load.cache_clear()
+    pub = f"publishers:{root.resolve() / 'pub.py'}"
+    assert cli.main(["plugins"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert f"destination file {pub}" in out and f"destination blog {pub}" in out
+    assert "destination webhook bundled" in out and "destination file bundled" not in out
+    assert f"  destination file bundled (shadowed by {pub})" in out
+    assert cli.main(["plugins", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert {"kind": "destination", "name": "file", "source": pub, "api_version": API_VERSION} in data["plugins"]
+    assert [(s["source"], s["shadows"]["source"]) for s in data["shadowed"]] == [(pub, "bundled")]

@@ -192,14 +192,38 @@ def first_run_offer() -> int | None:
     return 0
 
 
+def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:
+    """A `publishers:` map entry (workspace or pack) wins over every destination plugin of its name at publish time
+    (publishers.get_publisher, Ruling T8a): list it as `publishers:<path>` and the registry's winner as shadowed."""
+    from dockitchen.plugins import registry
+    from dockitchen.workspace import current
+    s = current()
+    legacy = {name: registry.Plugin(name, "destination", registry.API_VERSION, f"publishers:{path}", None)
+              for name, path in (s.publishers if s is not None else {}).items()}
+    if not legacy:
+        return won, lost
+    out, extra = [], []
+    for p in won:
+        if p.kind == "destination" and p.name in legacy:
+            extra.append((legacy[p.name], p))
+            out.append(legacy.pop(p.name))
+        else:
+            out.append(p)
+    out += legacy.values()
+    out.sort(key=lambda p: (p.kind, p.name))
+    return out, [*extra, *lost]
+
+
 def _plugins(argv: list[str]) -> int:
-    """`dockitchen plugins [--json]`: one `kind name source` line per plugin that won, then what it shadowed."""
+    """`dockitchen plugins [--json]`: one `kind name source` line per plugin that won (a `publishers:` map entry wins
+    over a destination plugin of its name), then what it shadowed."""
     import json
     from dockitchen.plugins import registry
     ap = argparse.ArgumentParser(prog="dockitchen plugins", description="List the plugins and where each came from.")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    won, lost, bad = registry.all_plugins(), registry.shadowed(), registry.refused()
+    won, lost = _with_publishers_map(registry.all_plugins(), registry.shadowed())
+    bad = registry.refused()
     if args.json:
         row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version}  # noqa: E731
         print(json.dumps({"plugins": [row(p) for p in won],

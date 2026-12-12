@@ -267,8 +267,9 @@ score). It writes nothing and makes no model calls.
 `dockitchen plugins [--json]` lists the backend, step and destination plugins that won, one `<kind> <name> <source>`
 line each (`bundled`, `entry-point:<package>`, `pack:<path>` or `workspace:<path>`). A `shadowed:` block lists plugins
 that lost to a higher one of the same kind and name, and a `refused:` block lists plugins that failed to load, with the
-reason. Precedence: workspace, then pack, then entry point, then bundled. `--json` prints `{plugins, shadowed,
-refused}`. See [the plugin API](plugin-api.md).
+reason. Precedence: workspace, then pack, then entry point, then bundled. A destination named in the older
+`publishers:` map wins over all of them and is listed with the source `publishers:<path>`; the plugin it beats is
+listed under `shadowed:`. `--json` prints `{plugins, shadowed, refused}`. See [the plugin API](plugin-api.md).
 
 ### `dockitchen plugin check`
 
