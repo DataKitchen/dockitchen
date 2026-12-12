@@ -1,5 +1,6 @@
 """dockitchen leaks: a gate any repo can run in CI. One regex (never printed) is looked for in the git-tracked text
-files and, with --history, in every commit's author, committer and message."""
+files and file names and, with --history, in every commit's and annotated tag's author, tagger and message. A hit
+prints only the matched text, never the line around it."""
 import argparse
 import os
 import re
@@ -9,62 +10,115 @@ from pathlib import Path
 
 NO_WORDS = "no leak words: set $DOCKITCHEN_LEAK_WORDS or pass --words-file"
 FIELDS = ("author", "author-email", "committer", "committer-email", "message")
+TAG_FIELDS = ("tagger", "tagger-email", "message")
+
+
+class LeaksError(Exception):
+    """A usage or git problem: one sentence with the next step, exit 2."""
 
 
 def _git(root: Path, *args: str) -> bytes:
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True).stdout
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True).stdout
+    except (subprocess.CalledProcessError, OSError) as e:
+        raise LeaksError(f"git {args[0]} failed in {root}: check that it is a healthy git repository.") from e
 
 
-def _hit(line: str, words: re.Pattern, allow: list[re.Pattern]) -> bool:
+def _match(text: str, words: re.Pattern, allow: list[re.Pattern]) -> str | None:
+    """The matched text, after the allow patterns are cut out; None for no match."""
     for a in allow:
-        line = a.sub("", line)
-    return bool(words.search(line))
+        text = a.sub("", text)
+    m = words.search(text)
+    return m.group(0)[:100] if m else None
 
 
-def scan_tree(root: Path, words: re.Pattern, allow: list[re.Pattern]) -> list[str]:
-    """`<path>:<line>: <text>` for each hit in the files git tracks. Binary files (a NUL, or not UTF-8) are skipped."""
-    out = []
-    for rel in _git(root, "ls-files", "-z").decode().split("\0"):
+def _scan_tree(root, words, allow, skip) -> tuple[list[tuple[str, str]], int]:
+    hits, binary = [], 0
+    for raw in _git(root, "ls-files", "-z").split(b"\0"):
+        if not raw:
+            continue
+        rel = os.fsdecode(raw)
         f = root / rel
-        if not rel or not f.is_file():
+        m = _match(rel, words, allow)
+        if m:
+            hits.append((rel, f"{rel}: (file name) {m}"))
+        if rel in skip:
+            continue
+        if f.is_symlink():
+            m = _match(os.readlink(f), words, allow)
+            if m:
+                hits.append((rel, f"{rel}: (link target) {m}"))
+            continue
+        if not f.is_file():
             continue
         try:
             data = f.read_bytes()
-            text = data.decode("utf-8")
-        except (UnicodeDecodeError, OSError):
+        except OSError:
             continue
         if b"\0" in data:
+            binary += 1
             continue
-        for no, line in enumerate(text.splitlines(), 1):
-            if _hit(line, words, allow):
-                out.append(f"{rel}:{no}: {line.strip()[:100]}")
-    return out
+        for no, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+            m = _match(line, words, allow)
+            if m:
+                hits.append((rel, f"{rel}:{no}: {m}"))
+    return hits, binary
+
+
+def scan_tree(root: Path, words: re.Pattern, allow: list[re.Pattern], skip: set[str] = frozenset()) -> list[str]:
+    """`<path>:<line>: <match>` per hit in the files git tracks, `<path>: (file name) <match>` for a path and
+    `<path>: (link target) <match>` for a symlink (never followed). Files with a NUL byte are skipped; other
+    non-UTF-8 text is scanned with replacement characters."""
+    return [h for _, h in _scan_tree(root, words, allow, skip)[0]]
+
+
+def _records(raw: bytes) -> list[list[str]]:
+    return [rec.strip("\n").split("\0") for rec in raw.decode("utf-8", "replace").split("\x1e") if rec.strip("\n")]
 
 
 def scan_history(root: Path, words: re.Pattern, allow: list[re.Pattern]) -> list[str]:
-    """`commit <sha7> <field>: <text>` for each hit in a commit's author, committer or message, on every ref."""
-    raw = _git(root, "log", "--all", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e").decode("utf-8", "replace")
+    """`commit <sha7> <field>: <match>` per hit in a commit's author, committer or message on every ref, and
+    `tag <name> <field>: <match>` for an annotated tag's tagger and message."""
     out = []
-    for rec in raw.split("\x1e"):
-        parts = rec.strip("\n").split("\0", 5)
+    for parts in _records(_git(root, "log", "--all", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e")):
         if len(parts) < 6:
             continue
-        sha, values = parts[0], parts[1:]
-        for field, value in zip(FIELDS, values):
-            for line in value.splitlines() or [value]:
-                if _hit(line, words, allow):
-                    out.append(f"commit {sha[:7]} {field}: {line.strip()[:100]}")
+        for field, value in zip(FIELDS, parts[1:6]):
+            for line in value.split("\n"):
+                m = _match(line, words, allow)
+                if m:
+                    out.append(f"commit {parts[0][:7]} {field}: {m}")
+    fmt = "%(objecttype)%00%(refname:short)%00%(taggername)%00%(taggeremail)%00%(contents)%x1e"
+    for parts in _records(_git(root, "for-each-ref", "refs/tags", f"--format={fmt}")):
+        if len(parts) < 5 or parts[0] != "tag":
+            continue
+        for field, value in zip(TAG_FIELDS, parts[2:5]):
+            for line in value.split("\n"):
+                m = _match(line, words, allow)
+                if m:
+                    out.append(f"tag {parts[1]} {field}: {m}")
     return out
 
 
-def _patterns(lines: list[str]) -> list[re.Pattern]:
-    return [re.compile(ln, re.I) for ln in (x.strip() for x in lines) if ln and not ln.startswith("#")]
+def _lines(path: Path) -> list[tuple[int, str]]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise LeaksError(f"cannot read {path} as UTF-8 text ({type(e).__name__}): fix the file and run again.") from e
+    return [(n, ln.strip()) for n, ln in enumerate(text.splitlines(), 1) if ln.strip() and not ln.strip().startswith("#")]
+
+
+def _compile(src: str, where: str) -> re.Pattern:
+    try:
+        return re.compile(src, re.I)
+    except re.error as e:
+        raise LeaksError(f"{where} is not a valid regex: fix that line and run again.") from e
 
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="dockitchen leaks", description="Look for leak words in a git repo's tracked files.")
     ap.add_argument("root", nargs="?", default=".", help="the git repo to scan (default: the current folder)")
-    ap.add_argument("--history", action="store_true", help="also scan every commit's author, committer and message")
+    ap.add_argument("--history", action="store_true", help="also scan every commit and annotated tag")
     ap.add_argument("--words-file", help="a file with one regex per line (default: $DOCKITCHEN_LEAK_WORDS)")
     ap.add_argument("--allow-file", help="a file with one regex per line, cut out of a line before the match "
                                          "(default: <root>/.leaks-allow when it exists)")
@@ -72,32 +126,45 @@ def main(argv: list[str]) -> int:
     root = Path(a.root)
     try:
         if a.words_file:
-            source = Path(a.words_file).read_text().splitlines()
+            lines = _lines(Path(a.words_file))
         else:
-            source = os.environ.get("DOCKITCHEN_LEAK_WORDS", "").split("\n")
-        pats = [p.pattern for p in _patterns(source)]
-        words = re.compile("|".join(pats), re.I) if pats else None
+            lines = [(i, ln.strip()) for i, ln in enumerate(os.environ.get("DOCKITCHEN_LEAK_WORDS", "").split("\n"), 1)
+                     if ln.strip() and not ln.strip().startswith("#")]
+        if not lines:
+            raise LeaksError(NO_WORDS)
+        words = _compile("|".join(f"(?:{ln})" for _, ln in lines), "a words line")
+        if words.search(""):
+            raise LeaksError("the leak words match everything: make each line specific and run again.")
         allow_path = Path(a.allow_file) if a.allow_file else root / ".leaks-allow"
-        allow = _patterns(allow_path.read_text().splitlines()) if allow_path.is_file() else []
-    except OSError as e:
-        print(f"leaks: cannot read {e.filename}: check the path and run again.", file=sys.stderr)
-        return 2
-    except re.error:
-        print("leaks: a words or allow line is not a valid regex: fix that line and run again.", file=sys.stderr)
-        return 2
-    if words is None:
-        print(NO_WORDS, file=sys.stderr)
-        return 2
-    try:
+        allow = []
+        if allow_path.is_file():
+            for n, ln in _lines(allow_path):
+                p = _compile(ln, f"allow pattern on line {n}")
+                if p.search("") or p.fullmatch("\x01"):
+                    raise LeaksError(f"allow pattern on line {n} matches everything; make it specific.")
+                allow.append(p)
         _git(root, "rev-parse", "--git-dir")
-    except (subprocess.CalledProcessError, OSError):
-        print(f"leaks: {root} is not a git repository: pass the repo's folder as ROOT.", file=sys.stderr)
+        skip = set()
+        try:
+            skip.add(allow_path.resolve().relative_to(root.resolve()).as_posix())
+        except ValueError:
+            pass
+        found, binary = _scan_tree(root, words, allow, skip)
+        commits = scan_history(root, words, allow) if a.history else []
+    except LeaksError as e:
+        print(f"leaks: {e}" if str(e) != NO_WORDS else NO_WORDS, file=sys.stderr)
         return 2
-    hits = scan_tree(root, words, allow)
-    commits = scan_history(root, words, allow) if a.history else []
-    for h in hits + commits:
+    for _, h in found:
         print(h)
-    files = len({h.split(":", 1)[0] for h in hits})
-    extra = f" (+ {len({h.split()[1] for h in commits})} commits)" if a.history else ""
-    print(f"leaks: {len(hits)} hits in {files} files{extra}")
-    return 1 if hits or commits else 0
+    for h in commits:
+        print(h)
+    if binary:
+        print(f"leaks: skipped {binary} binary files")
+    n_files = len({p for p, _ in found})
+    extra = ""
+    if a.history:
+        n_commits = len({h.split()[1] for h in commits if h.startswith("commit ")})
+        n_tags = len({h.split()[1] for h in commits if h.startswith("tag ")})
+        extra = f" (+ {n_commits} commits" + (f", {n_tags} tags" if n_tags else "") + ")"
+    print(f"leaks: {len(found)} hits in {n_files} files{extra}")
+    return 1 if found or commits else 0

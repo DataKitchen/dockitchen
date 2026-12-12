@@ -93,13 +93,47 @@ pack does not load. Exit 1 when a check fails.
 
 ### `dockitchen leaks`
 
-`dockitchen leaks [ROOT] [--history] [--words-file F] [--allow-file F]` is a gate any repo can run in CI. It looks for
-one regex in the files git tracks (binary files are skipped) and, with `--history`, in every commit's author,
-committer and message. The regex comes from `--words-file` (one regex per line) or `$DOCKITCHEN_LEAK_WORDS`; it is
-never printed. A line of `<root>/.leaks-allow` (or `--allow-file`) is a regex cut out of a line before the match.
-Each hit prints as `path:line: text` (`commit <sha7> <field>: text` for history), then `leaks: <n> hits in <m> files`.
-Exit 0 for none, 1 for hits, 2 for no words (`no leak words: set $DOCKITCHEN_LEAK_WORDS or pass --words-file`) or a
-root that is not a git repo.
+`dockitchen leaks [ROOT] [--history] [--words-file F] [--allow-file F]` is a gate any repo can run in CI. It looks
+for one regex in the files git tracks (their text, their names, and a symlink's own target text, never the file it
+points to) and, with `--history`, in every commit's author, committer and message and every annotated tag's tagger and
+message. Files with a NUL byte are skipped and counted (`leaks: skipped N binary files`); other non-UTF-8 text is
+scanned.
+
+The regex comes from `--words-file` or `$DOCKITCHEN_LEAK_WORDS`: one regex per line, blank lines and `#` lines
+ignored, the lines joined as alternatives. It is never printed, and a hit prints only the matched text:
+`path:line: match` (`path: (file name) match`, `path: (link target) match`, `commit <sha7> <field>: match`,
+`tag <name> <field>: match`), then `leaks: <n> hits in <m> files`.
+
+A line of `<root>/.leaks-allow` (or `--allow-file`, same format; the file itself is not scanned) is a regex cut out of
+a line before the match.
+
+Exit 0 for no hits and 1 for hits. Exit 2, with a one-line message, for: no words, words that match the empty string,
+an allow pattern that matches everything (such as `.*`), a words or allow file that is unreadable or not UTF-8, an
+invalid regex, a root that is not a git repository, or a failing git command.
+
+### `dockitchen check-replay`
+
+`dockitchen check-replay [<doc>...] [--json]` replays every recorded step of a document with no model, so a repo's
+document history can be checked in CI with no model key and no `claude` on PATH. With no `<doc>`, it checks every
+document in the workspace. For each one it copies the workspace's tracked files (`git ls-files`; outside git, a plain
+copy without `.git`, `.env` and the state folder) to a temp folder, removes each step's latest run and the runs after
+it (in run-number order, never by file time, so a fresh clone checks the same), and runs `dockitchen replay <doc> seed
+--yes` there on the `fake` backend. The fake backend answers each model call with the output that step recorded:
+`output.md`, each reviewer's review and notes for a review, both replies for a judge. Whatever `WRITER_BACKEND` says,
+the replay never calls a model, and it stops after 5 minutes. It then compares every step's `document.md` and
+`prompt.md` with the recorded ones (both workspace folders written as `<WS>`) and its `inputs.yaml` as data. The
+workspace itself is never written.
+
+It prints `<doc>: ok (<steps> steps, <answers> recorded answers)`, `<doc>: brief only, nothing to replay`, or
+`<doc>: <n> differences` followed by one line per difference (`<doc> <step> prompt.md differs:` with a diff under it,
+`<doc> <step> inputs.yaml differs on: <keys>`, `<doc> <step> did not run in the replay`, `<doc> replay exited 1:` with
+the replay's last lines), then `<n> documents, <k> differ`. A replay that wants more model answers than were recorded
+stops (`fake backend ran out of responses`): a difference. `--json` prints `{documents: [{doc, status, steps, answers,
+problems}], differ}`.
+
+Exit 0 when every document matches, 1 when any differs, 2 for a document that does not exist or is not tracked in git,
+or a `docs:` folder outside the workspace. A product change that changes the prompts makes the check fail on purpose:
+record the documents again.
 
 ## Documents
 
