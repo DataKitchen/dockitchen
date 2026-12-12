@@ -1,7 +1,13 @@
-"""Pluggable publishers: the final step of a document build.
+"""Pluggable publishers (destinations): the final step of a document build.
 
-The product ships no publisher. The workspace or its org pack names each one: `publishers: {name: path}`, the path
-to a Python file that defines a function `name(doc, settings) -> PublishResult` (Step 2.2a Task 5).
+A destination implements `base.Destination` (`validate`, `preview`, `publish`). Three ship with the product: `file`,
+`command` and `webhook` (bundled, registered with the plugin registry). The workspace or its org pack can add more:
+`publishers: {name: path}` names a Python file that defines a function `name(doc, settings) -> PublishResult` (kept as
+it was; it is wrapped in `LegacyFunction`), and a `plugins:` manifest with `kind: destination` and `module:` names a
+file that defines `DESTINATION`, a class or an object with the interface. An installed package can expose
+`DESTINATION` through the `dockitchen.plugins` entry-point group.
+
+Lookup in `get_publisher(name)`: the `publishers:` map first, then the registry (workspace, pack, entry points, bundled).
 
 Loading: every publisher file in one folder becomes a module of one synthetic package made for that folder, so a
 publisher imports its neighbours with ordinary relative imports (`from ._site import helper`, at load time or inside
@@ -13,15 +19,13 @@ import hashlib
 import importlib.util
 import sys
 import types
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
+from .base import Destination, LegacyFunction, PublishResult
 
-@dataclass
-class PublishResult:
-    target: str
-    record: dict = field(default_factory=dict)
+__all__ = ["Destination", "LegacyFunction", "PublishResult", "get_publisher", "register"]
+
+NAMES = ("file", "command", "webhook")
 
 
 def _package_for(folder: Path) -> str:
@@ -55,15 +59,52 @@ def _load(path: Path) -> types.ModuleType:
     return mod
 
 
-def get_publisher(name: str) -> Callable:
-    """The publisher `name`: the function `name` in the file the workspace or its org pack names for it."""
+def register() -> None:
+    """Add the bundled destinations to the plugin registry (idempotent; the registry calls it)."""
+    from dockitchen.plugins import registry
+    for name in NAMES:
+        if ("destination", name) not in registry._bundled:
+            mod = importlib.import_module(f"{__name__}.{name}")
+            registry.register_bundled("destination", name, mod.DESTINATION())
+
+
+def _from_plugin(plugin) -> Destination:
+    obj = plugin.obj
+    if isinstance(obj, dict):                # a `plugins:` manifest: `module` is a file next to it
+        module = obj.get("module")
+        manifest = Path(obj.get("_path", ""))
+        path = manifest.parent / str(module)
+        try:
+            obj = getattr(_load(path), "DESTINATION")
+        except AttributeError:
+            raise ValueError(f"destination {plugin.name}: {path} defines no DESTINATION") from None
+    if isinstance(obj, type):
+        obj = obj()
+    for attr in ("validate", "preview", "publish"):
+        if not callable(getattr(obj, attr, None)):
+            raise ValueError(f"destination {plugin.name} ({plugin.source}) has no {attr}()")
+    return obj
+
+
+def get_publisher(name: str) -> Destination:
+    """The destination `name`: a function `name` in the file the `publishers:` map names for it (wrapped, so it
+    publishes as it always did), else the registry's destination of that name (a `plugins:` manifest, an entry point,
+    or a bundled one). ValueError when there is none."""
+    from dockitchen.plugins import registry
     from dockitchen.workspace import current
     s = current()
     known = dict(s.publishers) if s is not None else {}
-    if name not in known:
+    if name in known:
+        fn = getattr(_load(known[name]), name, None)
+        if not callable(fn):
+            raise ValueError(f"publisher {name}: {known[name]} defines no function {name}")
+        return LegacyFunction(fn, name)
+    try:
+        return _from_plugin(registry.find("destination", name))
+    except registry.PluginError as e:
+        if any(r.name == name and r.kind in ("destination", None) for r in registry.refused()):
+            raise ValueError(str(e)) from None
+        installed = [p.name for p in registry.all_plugins("destination")]
         raise ValueError(f"unknown publisher: {name}; the workspace and its org pack define: "
-                         f"{', '.join(sorted(known)) or '(none)'}")
-    fn = getattr(_load(known[name]), name, None)
-    if not callable(fn):
-        raise ValueError(f"publisher {name}: {known[name]} defines no function {name}")
-    return fn
+                         f"{', '.join(sorted(known)) or '(none)'}; installed destinations: "
+                         f"{', '.join(installed) or '(none)'}") from None

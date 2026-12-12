@@ -76,18 +76,19 @@ def test_workspace_publisher_by_path(tmp_workspace):
 def test_unknown_publisher_lists_known(tmp_workspace, acme_pack):
     tmp_workspace(org=acme_pack)
     with pytest.raises(ValueError, match=r"^unknown publisher: blog_draft; the workspace and its org pack define: "
-                                         r"hello, later$"):
+                                         r"hello, later; installed destinations: "):
         get_publisher("blog_draft")
 
 
 def test_unknown_publisher_none_defined(tmp_workspace):
     tmp_workspace()
-    with pytest.raises(ValueError, match=r"^unknown publisher: x; the workspace and its org pack define: \(none\)$"):
+    with pytest.raises(ValueError, match=r"^unknown publisher: x; the workspace and its org pack define: \(none\); installed destinations: "):
         get_publisher("x")
 
 
 def test_no_publishers_in_product():
     folder = Path(dockitchen.__file__).resolve().parent / "publishers"
-    assert sorted(p.name for p in folder.iterdir() if p.name != "__pycache__") == ["__init__.py"]
+    assert sorted(p.name for p in folder.iterdir() if p.name != "__pycache__") == [
+        "__init__.py", "base.py", "command.py", "file.py", "webhook.py"]       # the generic destinations only
     import dockitchen.publishers as pubs
     assert not hasattr(pubs, "require_site_repo") and not hasattr(pubs, "published_by_this_doc")

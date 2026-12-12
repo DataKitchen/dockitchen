@@ -1,0 +1,329 @@
+"""Destinations (Step 2.2b Task 8): the interface, the bundled file / command / webhook, lookup order, dry run."""
+import json
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+import yaml
+
+from dockitchen import workspace
+from dockitchen.engine.config import doc_paths
+from dockitchen.engine.store import latest_run
+from dockitchen.plugins import registry
+from dockitchen.publishers import PublishResult, get_publisher
+from dockitchen.publishers.base import Destination, LegacyFunction
+from engine_helpers import DOC, FIRST, add
+
+pytestmark = pytest.mark.usefixtures("engine_env")
+
+
+@pytest.fixture
+def drafted(cli):
+    assert cli("new", DOC)[0] == 0
+    doc_paths(DOC).seed.write_text("Notes.\n")
+    assert cli("add", DOC, "draft", "--body", "Draft it.")[0] == 0
+    code, out = cli("run", DOC, "s001", responses_list=[FIRST])
+    assert code == 0, out
+    return cli
+
+
+def publish_step(publisher, **extra):
+    add(DOC, "s002", after="s001", action="publish", publisher=publisher, extra=extra)
+
+
+def published(doc=DOC):
+    return doc_paths(doc).root / "published.json"
+
+
+def record_of(out):
+    """The YAML record after the `published ...` line (other lines, such as a canvas warning, are skipped)."""
+    lines = out.splitlines()
+    i = next(n for n, ln in enumerate(lines) if ln.startswith("published "))
+    return yaml.safe_load("\n".join(ln for ln in lines[i + 1:] if not ln.startswith("warning:")))
+
+
+def runs_of(step):
+    d = doc_paths(DOC).build / step / "runs"
+    return sorted(d.iterdir()) if d.is_dir() else []
+
+
+# -- lookup ---------------------------------------------------------------------------------------------------------
+
+def test_bundled_destinations_are_registered_and_satisfy_the_interface():
+    for name in ("file", "command", "webhook"):
+        p = registry.find("destination", name)
+        assert p.source == "bundled"
+        assert get_publisher(name).name == name
+        assert isinstance(get_publisher(name), Destination)
+
+
+def test_legacy_pack_function_wins_by_name(engine_env, tmp_path):
+    pub = engine_env / "pubs"
+    pub.mkdir()
+    (pub / "file.py").write_text("from dockitchen.publishers import PublishResult\n\n\n"
+                                 "def file(doc, settings):\n    return PublishResult('mine', {'x': 1})\n")
+    ws = yaml.safe_load((engine_env / workspace.FILE).read_text())
+    ws["publishers"]["file"] = "pubs/file.py"
+    (engine_env / workspace.FILE).write_text(yaml.safe_dump(ws))
+    workspace._load.cache_clear()
+    d = get_publisher("file")
+    assert isinstance(d, LegacyFunction)
+    assert d.publish(None, {}).record == {"x": 1}
+    assert d.validate({}) == []
+
+
+def test_legacy_function_dry_run_does_not_call_it():
+    def boom(doc, settings):
+        raise AssertionError("called")
+    r = LegacyFunction(boom).publish(None, {}, dry_run=True)
+    assert r == PublishResult(target="(dry run)", record={})
+
+
+def test_destination_plugin_from_manifest_beats_bundled(engine_env):
+    (engine_env / "plug").mkdir()
+    (engine_env / "plug" / "plugin.yaml").write_text(
+        "api_version: 1\nkind: destination\nmodule: mine.py\n")
+    (engine_env / "plug" / "mine.py").write_text(
+        "from dockitchen.publishers import PublishResult\n\n\nclass Mine:\n    name = 'file'\n"
+        "    def validate(self, settings): return []\n"
+        "    def preview(self, doc, settings): return 'mine'\n"
+        "    def publish(self, doc, settings, dry_run=False): return PublishResult('mine', {})\n\n\n"
+        "DESTINATION = Mine\n")
+    ws = yaml.safe_load((engine_env / workspace.FILE).read_text())
+    ws["plugins"] = {"file": "plug/plugin.yaml"}
+    (engine_env / workspace.FILE).write_text(yaml.safe_dump(ws))
+    workspace._load.cache_clear()
+    assert get_publisher("file").preview(None, {}) == "mine"
+    assert registry.find("destination", "file").source.startswith("workspace:")
+
+
+def test_manifest_without_module_is_refused(engine_env):
+    (engine_env / "plug").mkdir()
+    (engine_env / "plug" / "plugin.yaml").write_text("api_version: 1\nkind: destination\n")
+    ws = yaml.safe_load((engine_env / workspace.FILE).read_text())
+    ws["plugins"] = {"nomod": "plug/plugin.yaml"}
+    (engine_env / workspace.FILE).write_text(yaml.safe_dump(ws))
+    workspace._load.cache_clear()
+    with pytest.raises(ValueError, match="module"):
+        get_publisher("nomod")
+
+
+def test_unknown_publisher_names_known():
+    with pytest.raises(ValueError, match=r"unknown publisher: nope; .*file"):
+        get_publisher("nope")
+
+
+# -- file -----------------------------------------------------------------------------------------------------------
+
+def test_file_writes_markdown_and_records_published_json(drafted, engine_env):
+    publish_step("file", path="out/{slug}.md", slug="my-post")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 0, out
+    target = engine_env / "out" / "my-post.md"
+    assert "# Title" in target.read_text() and "<!--" not in target.read_text()
+    assert any(ln.startswith("published s002 with file; run dir: ") for ln in out.splitlines())
+    assert record_of(out) == {"path": "out/my-post.md"}
+    assert json.loads(published().read_text())["file"]["path"] == "out/my-post.md"
+    assert latest_run(DOC, "s002") is not None
+
+
+def test_file_html_format(drafted, engine_env):
+    publish_step("file", path="out/{slug}.html", slug="p", format="html")
+    assert drafted("publish", DOC, "s002")[0] == 0
+    html = (engine_env / "out" / "p.html").read_text()
+    assert "<h1>Title</h1>" in html and "<p>One.</p>" in html
+
+
+@pytest.mark.parametrize("path", ["../escape/{slug}.md", "/tmp/abs-{slug}.md", "out/../../x.md"])
+def test_file_path_escape_refused(drafted, engine_env, path):
+    publish_step("file", path=path, slug="s")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "inside the workspace" in out
+    assert not published().exists() and runs_of("s002") == []
+    assert not (engine_env.parent / "escape").exists()
+
+
+def test_file_missing_path_and_bad_format_are_bad_input(drafted):
+    publish_step("file")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "path" in out
+    publish_step("file", path="a.md", format="pdf")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "format" in out
+    assert runs_of("s002") == [] and not published().exists()
+
+
+# -- command --------------------------------------------------------------------------------------------------------
+
+def test_command_gets_document_on_stdin_and_env(drafted, tmp_path):
+    script = tmp_path / "sink.py"
+    out_file = tmp_path / "got.json"
+    script.write_text("import json, os, sys\n"
+                      f"json.dump({{'doc': os.environ['DOCKITCHEN_DOC'], 'slug': os.environ['DOCKITCHEN_SLUG'],"
+                      f" 'stdin': sys.stdin.read(), 'secret': os.environ.get('SECRET_THING')}}, open({str(out_file)!r}, 'w'))\n"
+                      "print('one')\nprint('two')\n")
+    publish_step("command", argv=[sys.executable, str(script)], slug="cmd-slug")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 0, out
+    got = json.loads(out_file.read_text())
+    assert got["doc"] == DOC and got["slug"] == "cmd-slug" and "# Title" in got["stdin"]
+    assert record_of(out) == {"exit": 0, "stdout": "one\ntwo"}
+    assert not published().exists()      # no path in the record
+
+
+def test_command_env_is_minimal(drafted, tmp_path, monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "hunter2")
+    script = tmp_path / "env.py"
+    script.write_text("import os\nprint(sorted(os.environ))\n")
+    publish_step("command", argv=[sys.executable, str(script)])
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 0 and "SOME_API_KEY" not in out and "DOCKITCHEN_DOC" in out
+
+
+def test_command_stdout_keeps_last_20_lines(drafted, tmp_path):
+    script = tmp_path / "many.py"
+    script.write_text("for i in range(50): print(i)\n")
+    publish_step("command", argv=[sys.executable, str(script)])
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 0
+    rec = record_of(out)
+    assert rec["stdout"].splitlines() == [str(i) for i in range(30, 50)]
+
+
+def test_command_failure_leaves_nothing(drafted, tmp_path):
+    script = tmp_path / "bad.py"
+    script.write_text("import sys\nprint('boom happened', file=sys.stderr)\nsys.exit(3)\n")
+    publish_step("command", argv=[sys.executable, str(script)])
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "boom happened" in out and "3" in out
+    assert runs_of("s002") == [] and not published().exists()
+
+
+def test_command_missing_program_and_bad_argv(drafted):
+    publish_step("command", argv=["/no/such/program-xyz"])
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "program-xyz" in out
+    publish_step("command", argv="echo hi")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "argv" in out
+    assert runs_of("s002") == []
+
+
+def test_command_runs_without_a_shell(drafted, tmp_path):
+    marker = tmp_path / "pwned"
+    publish_step("command", argv=["echo", f"x; touch {marker}"])
+    assert drafted("publish", DOC, "s002")[0] == 0
+    assert not marker.exists()
+
+
+# -- webhook --------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def server():
+    seen = []
+    state = {"status": 200}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append({"auth": self.headers.get("Authorization"), "ctype": self.headers.get("Content-Type"),
+                         "body": json.loads(body)})
+            self.send_response(state["status"])
+            self.end_headers()
+            self.wfile.write(b"nope")
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/hook", seen, state
+    srv.shutdown()
+
+
+def test_webhook_posts_json_with_bearer(drafted, server, monkeypatch):
+    url, seen, _ = server
+    monkeypatch.setenv("HOOK_TOKEN", "s3cret-value")
+    publish_step("webhook", url=url, secret="HOOK_TOKEN", slug="w")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 0, out
+    assert seen[0]["auth"] == "Bearer s3cret-value" and seen[0]["ctype"] == "application/json"
+    assert set(seen[0]["body"]) == {"slug", "title", "markdown", "html"}
+    assert seen[0]["body"]["slug"] == "w" and seen[0]["body"]["title"] == "Title"
+    assert record_of(out) == {"status": 200}
+    assert "s3cret-value" not in out
+    assert not published().exists()
+
+
+def test_webhook_without_secret_sends_no_auth(drafted, server):
+    url, seen, _ = server
+    publish_step("webhook", url=url)
+    assert drafted("publish", DOC, "s002")[0] == 0
+    assert seen[0]["auth"] is None
+
+
+def test_webhook_500_leaves_nothing_and_hides_secret(drafted, server, monkeypatch):
+    url, seen, state = server
+    state["status"] = 500
+    monkeypatch.setenv("HOOK_TOKEN", "s3cret-value")
+    publish_step("webhook", url=url, secret="HOOK_TOKEN")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "500" in out and "s3cret-value" not in out
+    assert runs_of("s002") == [] and not published().exists()
+
+
+def test_webhook_missing_key_and_bad_url(drafted, server, monkeypatch):
+    url, seen, _ = server
+    monkeypatch.delenv("NOT_SET_KEY", raising=False)
+    publish_step("webhook", url=url, secret="NOT_SET_KEY")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "NOT_SET_KEY" in out and seen == []
+    publish_step("webhook", url="ftp://x/y")
+    code, out = drafted("publish", DOC, "s002")
+    assert code == 2 and "url" in out
+    publish_step("webhook", url="http://127.0.0.1:1/none")      # refused connection
+    assert drafted("publish", DOC, "s002")[0] == 2
+    assert runs_of("s002") == []
+
+
+# -- dry run --------------------------------------------------------------------------------------------------------
+
+def test_dry_run_writes_nothing(drafted, engine_env, tmp_path):
+    publish_step("file", path="out/{slug}.md", slug="dry")
+    before = sorted(p for p in doc_paths(DOC).root.rglob("*"))
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 0, out
+    assert "out/dry.md" in out and not out.startswith("published")
+    assert not (engine_env / "out").exists() and not published().exists() and runs_of("s002") == []
+    assert sorted(p for p in doc_paths(DOC).root.rglob("*")) == before
+
+
+def test_dry_run_command_and_webhook_do_not_run(drafted, tmp_path, server):
+    url, seen, _ = server
+    marker = tmp_path / "ran"
+    publish_step("command", argv=["touch", str(marker)])
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 0 and "touch" in out and not marker.exists()
+    publish_step("webhook", url=url)
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 0 and url in out and seen == []
+
+
+def test_dry_run_still_validates(drafted):
+    publish_step("file", path="../x.md", slug="s")
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 2
+
+
+def test_dry_run_of_legacy_publisher_calls_nothing(drafted, engine_env):
+    pub = engine_env / "pubs"
+    pub.mkdir()
+    (pub / "legacy.py").write_text("def legacy(doc, settings):\n    raise AssertionError('called')\n")
+    ws = yaml.safe_load((engine_env / workspace.FILE).read_text())
+    ws["publishers"]["legacy"] = "pubs/legacy.py"
+    (engine_env / workspace.FILE).write_text(yaml.safe_dump(ws))
+    workspace._load.cache_clear()
+    publish_step("legacy")
+    code, out = drafted("publish", DOC, "s002", "--dry-run")
+    assert code == 0 and runs_of("s002") == []

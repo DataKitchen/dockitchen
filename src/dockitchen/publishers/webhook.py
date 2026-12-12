@@ -1,0 +1,72 @@
+"""The `webhook` destination: POST the document as JSON to a URL.
+
+Settings: `url` (http or https), `secret` (the name of an environment or keychain key; its value goes in
+`Authorization: Bearer ...` and is never printed), `slug`. The body is `{slug, title, markdown, html}`. A 2xx answer
+is success and the record is `{status}`; anything else fails with the reason."""
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
+
+from .base import PublishResult, html_of, markdown_of, slug_of, title_of
+
+TIMEOUT = 30
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kw):
+        return None
+
+
+class WebhookDestination:
+    name = "webhook"
+
+    def validate(self, settings: dict) -> list[str]:
+        problems = []
+        url = settings.get("url")
+        if not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
+            problems.append("webhook needs url: an http or https address")
+        secret = settings.get("secret")
+        if secret is not None and (not isinstance(secret, str) or not secret):
+            problems.append("webhook secret must be the name of a key (an environment variable or keychain entry)")
+        return problems
+
+    def preview(self, doc, settings: dict) -> str:
+        problems = self.validate(settings)
+        if problems:
+            raise ValueError("; ".join(problems))
+        auth = f", Authorization from key {settings['secret']}" if settings.get("secret") else ""
+        return f"would POST {{slug, title, markdown, html}} for {slug_of(doc, settings)!r} to {settings['url']}{auth}"
+
+    def publish(self, doc, settings: dict, dry_run: bool = False) -> PublishResult:
+        problems = self.validate(settings)
+        if problems:
+            raise ValueError("; ".join(problems))
+        if dry_run:
+            return PublishResult(target="(dry run)", record={})
+        headers = {"Content-Type": "application/json"}
+        name = settings.get("secret")
+        if name:
+            from dockitchen import keys
+            value = keys.get(name)
+            if not value:
+                raise ValueError(f"webhook secret {name} is not set (environment variable or keychain entry)")
+            headers["Authorization"] = f"Bearer {value}"
+        body = json.dumps({"slug": slug_of(doc, settings), "title": title_of(doc), "markdown": markdown_of(doc),
+                           "html": html_of(doc)}).encode()
+        req = urllib.request.Request(settings["url"], data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as resp:
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            raise ValueError(f"webhook {settings['url']} answered {e.code} {e.reason}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise ValueError(f"webhook {settings['url']} failed: {getattr(e, 'reason', e)}") from None
+        if not 200 <= status < 300:
+            raise ValueError(f"webhook {settings['url']} answered {status}")
+        return PublishResult(target="webhook", record={"status": status})
+
+
+DESTINATION = WebhookDestination

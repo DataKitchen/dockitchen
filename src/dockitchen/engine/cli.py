@@ -1317,7 +1317,15 @@ def cmd_publish(args) -> int:
         # Image paths in a document are relative to its folder; a publisher that
         # copies images needs to know where that is.
         settings.setdefault("doc_root", str(doc_paths(doc).root))
-        result = get_publisher(st.publisher)(parent, settings)
+        dest = get_publisher(st.publisher)
+        problems = dest.validate(settings)
+        if problems:
+            raise ValueError("; ".join(problems))
+        if getattr(args, "dry_run", False):       # nothing is written: no run, no published.json
+            print(f"dry run: {st.id} with {st.publisher}")
+            print(dest.preview(parent, settings))
+            return OK
+        result = dest.publish(parent, settings)
     except (FileExistsError, ValueError) as e:
         raise BadInput(f"publish {st.id}: {e}")
     run = store.new_run(doc, st.id)
@@ -1790,8 +1798,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true")
     p.add_argument("--expect", help="comma-separated step ids the caller expects to delete; refuse if they differ")
 
-    cmd("publish", cmd_publish, "run a publish step",
-        step_help="the publish step to run (an id from `dockitchen status`); other steps are refused")
+    p = cmd("publish", cmd_publish, "run a publish step",
+            step_help="the publish step to run (an id from `dockitchen status`); other steps are refused")
+    p.add_argument("--dry-run", action="store_true", help="print what the destination would do; write nothing")
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")
     p.add_argument("target")

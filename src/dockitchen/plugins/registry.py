@@ -115,6 +115,14 @@ def step_manifest_problems(data: dict) -> list[str]:
     return []
 
 
+def destination_manifest_problems(data: dict) -> list[str]:
+    """What a `kind: destination` manifest lacks beyond the schema: `module`, a .py file next to the manifest."""
+    mod = data.get("module")
+    if not isinstance(mod, str) or not mod.endswith(".py"):
+        return ["a destination needs module: a .py file (relative to the manifest) that defines DESTINATION"]
+    return []
+
+
 def _load_manifest(name: str, path: Path, source: str) -> Plugin:
     from dockitchen.engine.templates_lib import check_schema
     try:
@@ -127,6 +135,8 @@ def _load_manifest(name: str, path: Path, source: str) -> Plugin:
     errs = check_schema(data, _manifest_schema(), "manifest")
     if not errs and data["kind"] == "step":
         errs = step_manifest_problems(data)
+    elif not errs and data["kind"] == "destination":
+        errs = destination_manifest_problems(data)
     if errs:
         raise PluginError(name, f"{path}: " + "; ".join(errs), kind, f"{source}:{path}")
     try:
@@ -158,7 +168,8 @@ def _workspace_plugins() -> tuple[list[Plugin], list[PluginError]]:
 
 
 def _candidates() -> tuple[list[Plugin], list[PluginError]]:
-    from dockitchen import steps_bundled
+    from dockitchen import publishers, steps_bundled
+    publishers.register()                     # the bundled destinations (idempotent)
     steps_bundled.register()                  # the bundled steps (idempotent; a test may clear the registry)
     ws, ws_bad = _workspace_plugins()
     ep, ep_bad = _entry_points()

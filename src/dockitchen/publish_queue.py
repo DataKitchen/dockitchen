@@ -7,13 +7,13 @@ the website repo, pushes it, and writes the result back into the same file.
     # the server (the minion calls this; --dry-run lists what it would do):
     dockitchen publish-queue process [--dry-run]
 
-Targets are the destinations in writing/destinations/ that run as `server-queue` (the website's blog and answer
-destinations; Phase 1, 2026-12-03). Settings resolve destination file -> the document's template (its
+Targets are the destinations in the workspace's destinations/ folder that run as `server-queue` (Phase 1,
+2026-12-03). Settings resolve destination file -> the document's template (its
 snapshot) -> the request. A request is pinned: it records the step it publishes and a hash of that step's document,
 and the server refuses it if the document changed since. A request file is
 writing/<doc>/publish_requests/<YYYYmmdd-HHMMSS>-<target>.yaml with status pending -> done | failed.
-The publishers enforce the SEO/GEO and image rules (docs/geo-step.md); a request for a post without Key points
-and an FAQ fails with that reason, and the next request after the GEO step goes through.
+A publisher may enforce rules of its own (required sections, image rules); a request it refuses fails with that
+reason, and a later request that satisfies them goes through.
 A request may name a version (`--head <name>`, 2026-12-09): it is pinned to that version's step, goes to the
 version's destination unless a target is named, takes the version's slug, and the publish writes `head` into
 published.json, so the delete lock covers only that version and the steps before its branch.

@@ -16,6 +16,7 @@
                 "description": "step: the env var names of the only keys the step sees"},
     "command": {"type": "array", "items": {"type": "string", "minLength": 1},
                 "description": "step (required): the argv; \"{python}\" is the engine's interpreter, an entry naming a file in the manifest's folder resolves to it"},
+    "module": {"type": "string", "description": "destination (required): a .py file, relative to the manifest, that defines DESTINATION (a class or an object with validate, preview and publish)"},
     "files": {"type": "array", "items": {"type": "string"},
               "description": "step: files (relative to the manifest's folder) hashed with the manifest into the step's code input"},
     "reproducible": {"type": "boolean", "description": "step: false reuses the prior run unless its inputs changed"}
