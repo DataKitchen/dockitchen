@@ -220,7 +220,14 @@ def step_inputs(doc: str, step_id: str) -> dict[str, str]:
         out[f"uses:{step.extra['uses']}"] = _reviews_hash(doc, str(step.extra["uses"]))
     if step.action == "python" and str(step.run or "").startswith("template:"):
         out["deps"] = plugin_deps_hash(step)
+    if step.action == "plugin":      # plugin steps only: no new key for any other action
+        out["sources"] = sources_hash(doc)
     return out
+
+
+def sources_hash(doc: str) -> str:
+    """A plugin step's `sources` input: every file under the document's sources/ folder, by name and bytes."""
+    return sha("".join(f"{name}:{sha(Path(path).read_bytes())};" for name, path in _doc_sources(doc).items()))
 
 
 def plugin_deps_hash(step: Step) -> str:
@@ -810,14 +817,15 @@ def _edit(r: _Run) -> Document:
 
 
 def _reuse_prior(r: _Run, fresh: bool, reproducible: bool) -> Optional[Document]:
-    """A non-reproducible step's prior run, when its parent, code and step file are unchanged (and not --fresh)."""
+    """A non-reproducible step's prior run, when its parent, code and step file (and a plugin step's sources) are
+    unchanged, and not --fresh. Only plugin steps have a `sources` input, so a python step compares as before."""
     st = r.step
     prev = latest_run(r.doc, st.id)
     if not reproducible and prev is not None and not fresh:
         inputs = prev / "inputs.yaml"
         recorded = (yaml.safe_load(inputs.read_text()) or {}) if inputs.exists() else {}
         now = step_inputs(r.doc, st.id)
-        changed = [k for k in ("parent", "code", "step") if recorded.get(k) != now.get(k)]
+        changed = [k for k in ("parent", "code", "step", "sources") if recorded.get(k) != now.get(k)]
         if not changed:
             # Generated files stay in the reused run; document.md references them root-relative.
             r.lines.append(f"reused run {prev.name} (reproducible: false)")
@@ -949,8 +957,10 @@ def _doc_sources(doc: str) -> dict[str, str]:
 
 def _plugin(r: _Run, backend, fresh: bool) -> Document:
     """Run a step plugin as a subprocess (engine/step_host.py). Its model lines go through _call like any model call
-    of the engine: the role's model (resolve_model(role, the line's model or the step's model:)), a `call N:` block in
-    call.md, a BackendError stops the step. The step sees the secrets its manifest and its step file declare."""
+    of the engine: a `call N:` block in call.md, and a BackendError stops the step. The model is resolve_model(role,
+    the line's model or the step's model:); unlike a writing call, the document's state `default_model` is not read,
+    so a plugin's call follows the role's configured default. The step sees the secrets its manifest declares; a step
+    file's `secrets:` may narrow that list (a name the manifest does not declare stops the step), never widen it."""
     from dockitchen.backends import ROLES, resolve_model
     from dockitchen.engine import step_host
     st = r.step
@@ -962,7 +972,15 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
     if reused is not None:
         return reused
     r.lines.append(f"code {step_host.code_hash(manifest)}")
-    secrets = list(dict.fromkeys([*(manifest.get("secrets") or []), *(st.extra.get("secrets") or [])]))
+    secrets = [str(x) for x in manifest.get("secrets") or []]
+    if st.extra.get("secrets") is not None:
+        wanted = [str(x) for x in st.extra.get("secrets") or []]
+        extra = [x for x in wanted if x not in secrets]
+        if extra:
+            raise _Stopped("python-error", f"plugin {st.plugin}: the step's secrets: names {', '.join(extra)}, which "
+                                           f"the plugin's manifest does not declare (a step may only narrow "
+                                           f"{', '.join(secrets) or 'its empty list'})")
+        secrets = [x for x in secrets if x in wanted]
 
     def model_cb(role: str, system: str, user: str, model: Optional[str]) -> str:
         if role not in ROLES:

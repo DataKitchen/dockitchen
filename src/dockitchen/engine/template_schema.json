@@ -186,7 +186,7 @@
             "items": {
               "type": "string"
             },
-            "description": "plugin: env var names of keys the step sees, besides those its manifest declares"
+            "description": "plugin: narrows the secrets the plugin's manifest declares to these names (never widens them)"
           },
           "params": {
             "type": "object",

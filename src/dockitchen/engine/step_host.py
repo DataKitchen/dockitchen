@@ -15,9 +15,13 @@ A step manifest (plugin.yaml, an entry point's STEP dict or a bundled dict):
     command: ["{python}", "shout.py"]   # "{python}" is this interpreter; an entry that names a file in the
                                         # manifest's folder resolves to it
     files: [shout.py]                   # hashed with the manifest into the step's `code` input
-    secrets: [SHOUT_TOKEN]              # the only keys the step sees, as env vars
-    timeout: 600                        # seconds; the process group is killed after it
+    secrets: [SHOUT_TOKEN]              # the only keys the step sees, as env vars (a step file may narrow them)
+    timeout: 600                        # seconds, model callbacks included; the process group is killed after it
     reproducible: true                  # false: a rerun reuses the prior run unless its inputs changed
+
+A dict manifest (an entry point's STEP, a bundled step) has no folder unless it carries `_path` (the path of a file
+whose folder relative entries resolve against): give its `command` and `files` entries as absolute paths or module
+invocations (`["{python}", "-m", "pkg.step"]`).
 
 The step runs in its run folder with a minimal environment (PATH, HOME, LANG, TMPDIR, SYSTEMROOT on Windows) plus its
 declared secrets (keys.get), in its own session / process group. This is not a sandbox: a plugin runs with the user's
@@ -120,17 +124,20 @@ def minimal_env(secrets: list[str]) -> dict[str, str]:
 
 
 def _kill(proc: subprocess.Popen) -> None:
-    """Kill the step and its children: its process group where there are process groups, else the process."""
-    if proc.poll() is not None:
-        return
-    try:
-        if hasattr(os, "killpg"):
-            import signal
+    """Kill the step and its children: its whole process group where there are process groups (also after the step
+    itself has exited, so nothing it started outlives it), else the process."""
+    if hasattr(os, "killpg"):
+        import signal
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
-        else:
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass            # the group is gone already
+    if proc.poll() is None:
+        try:
             proc.kill()
-    except (ProcessLookupError, PermissionError, OSError):
-        proc.kill()
+        except OSError:
+            pass
 
 
 def _drain(stream, sink) -> None:
@@ -193,45 +200,51 @@ def run_plugin_step(manifest: dict, job: dict, *, model_cb: ModelCallback,
     err_thread.start()
     deadline = time.monotonic() + limit
 
-    write_lock = threading.Lock()
+    # Every stdin write (the job, each model answer) goes through one writer thread, so a step that stops reading
+    # stdin can never block the loop below, which is the only place the timeout is enforced. None closes stdin.
+    outbox: queue.Queue = queue.Queue()
 
-    def send_line(line: str) -> None:
-        with write_lock:
+    def writer() -> None:
+        while True:
+            item = outbox.get()
             try:
-                proc.stdin.write(line)
+                if item is None:
+                    proc.stdin.close()
+                    return
+                proc.stdin.write(item)
                 proc.stdin.flush()
             except (BrokenPipeError, OSError, ValueError):
-                pass        # the step has gone (or never read its job); its exit is reported below
+                return      # the step has gone (or closed stdin); its exit is reported by the loop
 
     def send(msg: dict) -> None:
-        send_line(json.dumps(msg) + "\n")
+        outbox.put(json.dumps(msg) + "\n")
 
     def close_stdin() -> None:
-        with write_lock:
-            try:
-                proc.stdin.close()
-            except (BrokenPipeError, OSError, ValueError):
-                pass
+        outbox.put(None)
 
     def fail(why: str) -> None:
         res.error = why
         _kill(proc)
 
     try:
-        # In a thread: a step that never reads a large job must not block the timeout.
-        threading.Thread(target=send_line, args=(job_line,), daemon=True).start()
+        threading.Thread(target=writer, daemon=True).start()
+        outbox.put(job_line)
         n = 0
         done = False             # a result or error line arrived
         while True:
-            left = deadline - time.monotonic()
+            left = deadline - time.monotonic()     # checked after every message, so a model callback counts too
             if left <= 0:
                 fail(f"timed out after {limit:g} s")
                 break
             try:
-                line = lines.get(timeout=left)
+                line = lines.get(timeout=min(left, 0.2) if done else left)
             except queue.Empty:
-                fail(f"timed out after {limit:g} s")
-                break
+                if not done:
+                    fail(f"timed out after {limit:g} s")
+                    break
+                if proc.poll() is not None:        # it exited after its result; a child may still hold stdout
+                    break
+                continue
             if line is None:                       # stdout closed
                 break
             n += 1
@@ -285,8 +298,7 @@ def run_plugin_step(manifest: dict, job: dict, *, model_cb: ModelCallback,
         _kill(proc)
         raise
     finally:
-        if proc.poll() is None:
-            _kill(proc)
+        _kill(proc)              # the step's whole group, so nothing it started outlives it
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:

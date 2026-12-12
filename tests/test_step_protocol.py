@@ -293,3 +293,82 @@ def test_a_step_that_never_reads_a_large_job_still_times_out(tmp_path):
     t0 = time.monotonic()
     res = step_host.run_plugin_step(manifest, _job(tmp_path, document="x" * 2_000_000), model_cb=lambda *a: "")
     assert time.monotonic() - t0 < 10 and "timed out after 1 s" in res.error
+
+
+@posix_only
+def test_a_step_that_never_reads_a_large_model_answer_still_times_out(tmp_path):
+    import time
+    script = tmp_path / "busy.py"
+    script.write_text("import json, sys, time\nsys.stdin.readline()\n"
+                      "print(json.dumps({'type': 'model', 'id': 1, 'role': 'writer', 'system': 's', 'user': 'u'}),"
+                      " flush=True)\ntime.sleep(60)\n")
+    manifest = {"name": "busy", "api_version": 1, "kind": "step", "command": ["{python}", str(script)], "timeout": 2}
+    t0 = time.monotonic()
+    res = step_host.run_plugin_step(manifest, _job(tmp_path), model_cb=lambda *a: "y" * 2_000_000)
+    assert time.monotonic() - t0 < 8 and "timed out after 2 s" in res.error
+
+
+@posix_only
+def test_a_child_holding_stdout_does_not_spoil_a_result(tmp_path):
+    import time
+    script = tmp_path / "parent.py"
+    script.write_text("import json, subprocess, sys\nsys.stdin.readline()\n"
+                      "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                      "print(json.dumps({'type': 'result', 'document': 'done'}), flush=True)\n")
+    manifest = {"name": "parent", "api_version": 1, "kind": "step", "command": ["{python}", str(script)],
+                "timeout": 10}
+    t0 = time.monotonic()
+    res = step_host.run_plugin_step(manifest, _job(tmp_path), model_cb=lambda *a: "")
+    assert res.ok and res.document == "done", res.error
+    assert time.monotonic() - t0 < 5
+
+
+def test_step_secrets_narrow_the_manifest(doc, echo, monkeypatch):
+    monkeypatch.setenv("ECHO_TOKEN", "e-123")
+    monkeypatch.setenv("OTHER_TOKEN", "o-456")
+    _set(echo, secrets=["ECHO_TOKEN", "OTHER_TOKEN"])
+    add(doc, "s002", after="s001", action="plugin", plugin="echo",
+        extra={"params": {"mode": "secrets"}, "secrets": ["ECHO_TOKEN"]})
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    call = (r.run_dir / "call.md").read_text()
+    assert "ECHO_TOKEN=e-123" in call and "OTHER_TOKEN=unset" in call
+
+
+def test_step_secrets_never_widen_the_manifest(doc, echo, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-never")
+    add(doc, "s002", after="s001", action="plugin", plugin="echo",
+        extra={"params": {"mode": "secrets"}, "secrets": ["ECHO_TOKEN", "ANTHROPIC_API_KEY"]})
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is not None and r.stop.reason == "python-error"
+    assert "ANTHROPIC_API_KEY" in r.stop.detail and "does not declare" in r.stop.detail
+    assert latest_run(doc, "s002") is None
+
+
+def test_a_source_change_makes_a_plugin_step_stale(doc, echo):
+    from dockitchen.engine.config import doc_paths
+    src = doc_paths(doc).root / "sources"
+    src.mkdir()
+    (src / "data.csv").write_text("a,b\n")
+    _plugin_step(doc)
+    r = run_step(doc, "s002", FakeBackend(["hi"]))
+    assert r.stop is None
+    recorded = yaml.safe_load((r.run_dir / "inputs.yaml").read_text())
+    assert "sources" in recorded and step_inputs(doc, "s002") == recorded
+    (src / "data.csv").write_text("a,b\n1,2\n")
+    assert step_inputs(doc, "s002")["sources"] != recorded["sources"]
+    assert "sources" not in step_inputs(doc, "s001")          # other actions get no new key
+
+
+def test_non_reproducible_step_reruns_after_a_source_change(doc, echo):
+    from dockitchen.engine.config import doc_paths
+    src = doc_paths(doc).root / "sources"
+    src.mkdir()
+    (src / "data.csv").write_text("a,b\n")
+    _set(echo, reproducible=False)
+    _plugin_step(doc)
+    assert run_step(doc, "s002", FakeBackend(["hi"])).stop is None
+    (src / "data.csv").write_text("a,b\n1,2\n")
+    again = run_step(doc, "s002", FakeBackend(["again"]))
+    assert again.stop is None and again.calls == 1
+    assert "sources changed, re-ran" in (again.run_dir / "call.md").read_text()
