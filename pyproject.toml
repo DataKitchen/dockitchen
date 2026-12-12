@@ -6,6 +6,12 @@ requires-python = ">=3.10"
 license = "Apache-2.0"
 dependencies = ["pyyaml"]
 
+[project.optional-dependencies]
+anthropic = ["anthropic>=1.0"]
+keyring = ["keyring>=25"]
+litellm = ["litellm>=1.50"]
+all = ["anthropic>=1.0", "keyring>=25", "litellm>=1.50"]
+
 [project.scripts]
 dockitchen = "dockitchen.cli:main"
 

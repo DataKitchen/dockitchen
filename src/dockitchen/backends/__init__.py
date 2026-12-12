@@ -167,10 +167,15 @@ def _fake():
         return FakeBackend(json.load(f))
 
 
+def _anthropic():
+    from .anthropic_api import AnthropicBackend
+    return AnthropicBackend()
+
+
 def _register() -> None:
     """Register the bundled backends (idempotent; a test may clear the registry)."""
     from dockitchen.plugins import registry
-    for name, factory in (("claude-cli", _claude_cli), ("fake", _fake)):
+    for name, factory in (("claude-cli", _claude_cli), ("anthropic", _anthropic), ("fake", _fake)):
         if ("backend", name) not in registry._bundled:
             registry.register_bundled("backend", name, factory)
 

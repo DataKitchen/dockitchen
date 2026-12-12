@@ -21,8 +21,9 @@ OWN_HOME = re.compile(r"DataKitchen/dockitchen|DataKitchen/example-(site|org)|da
 # The pharma audience is the workspace's (audiences, legacy_kinds): no constant or identifier in the package names it.
 PHARMA = re.compile(r"pharma", re.I)
 
-# Not vendor values: the engine's judge model is a model id, and the canvas shows model ids by display name.
-MODEL_IDS = {("engine/runner.py", "JUDGE_MODEL"), ("flow_canvas.py", "model_name")}
+# Not vendor values: the engine's judge model is a model id, the canvas shows model ids by display name, and the
+# price table is keyed by model id.
+MODEL_IDS = {("engine/runner.py", "JUDGE_MODEL"), ("flow_canvas.py", "model_name"), ("backends/prices.py", "PRICES")}
 
 
 def allowlist(text: str | None = None) -> list[tuple[str, int | None, int | None]]:
