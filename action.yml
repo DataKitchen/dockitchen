@@ -1,0 +1,30 @@
+name: DocKitchen
+description: Run DocKitchen in a workflow - test the templates, process pending publish requests, or regenerate documents and open a pull request.
+inputs:
+  mode:
+    description: "test, publish or ci"
+    required: true
+  args:
+    description: Extra arguments for the command (for example --base main with ci)
+    default: ""
+  git-name:
+    description: Name for the commits the action makes
+    default: DocKitchen
+  git-email:
+    description: Email for the commits the action makes
+    default: dockitchen@users.noreply.github.com
+  backend:
+    description: Model backend for ci (sets WRITER_BACKEND); empty keeps the workspace default
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    - run: uv tool install --force "${{ github.action_path }}"
+      shell: bash
+    - run: dockitchen github-action "${{ inputs.mode }}" ${{ inputs.args }}
+      shell: bash
+      env:
+        DOCKITCHEN_GIT_NAME: ${{ inputs.git-name }}
+        DOCKITCHEN_GIT_EMAIL: ${{ inputs.git-email }}
+        DOCKITCHEN_CI_BACKEND: ${{ inputs.backend }}

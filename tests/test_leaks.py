@@ -154,7 +154,7 @@ def test_allowlist_entries_exist():
 
 # ---- The text scan: everything the product ships (call 8). The allowlist ends empty; a hit is fixed at its source.
 ROOT = SRC.parent.parent
-SHIPPED = ["src/dockitchen", "skills", "commands", "docs", ".claude-plugin"]
+SHIPPED = ["src/dockitchen", "skills", "commands", "docs", ".claude-plugin", "action.yml"]
 ORG_WORDS = re.compile(r"datakitchen|dkinternal|pharma|testgen|dk_brand|nbrx|\bchris\b|bergh|datakitchen\.io|"
                        r"blog_draft|answer_draft|true-stories|generate-blog-hero|context-observability", re.I)
 PERSON_WORDS = re.compile(r"\bchris\b|bergh", re.I)      # the product's owner: a person, never named in what ships
@@ -224,8 +224,9 @@ def _allowed_alias(rel: str, line: str) -> bool:
 def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
     out = []
     for folder in folders:
-        assert (root / folder).is_dir(), f"{folder} is gone: the scan would shrink (update SHIPPED if it was renamed)"
-        for f in sorted((root / folder).rglob("*")):
+        assert (root / folder).exists(), f"{folder} is gone: the scan would shrink (update SHIPPED if it was renamed)"
+        top = root / folder
+        for f in sorted(top.rglob("*")) if top.is_dir() else [top]:
             if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
                 continue
             rel = f.relative_to(root).as_posix()
