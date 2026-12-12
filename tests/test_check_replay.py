@@ -1,0 +1,215 @@
+"""`dockitchen check-replay` (0.0.9, Task 6): every recorded step of a document replayed on the `fake` backend with the
+outputs it recorded; prompts, documents and input hashes must match. No model key and no `claude` are needed."""
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+import yaml
+
+from engine_helpers import PERSONAS
+
+DOC = "acme-profiling"
+DRAFT = ("<text># Profile a table in ten minutes\n\n## Intro\n\n"
+         "Your partner's CSV arrived at 4pm, and it was broken.\n\n"
+         "Point the profiler at the file and read the report.</text>\nChange report: first draft.")
+REVIEWS = ["<text>\n1. [high] \"CSV arrived\" never says when it was caught.\n</text>\nOne point.",
+           "<text>\n1. [medium] \"broken\" needs the cost to the team.\n</text>",
+           "<text>\n1. [low] \"read the report\" could be sharper.\n</text>"]
+META = ("## Apply\n\n1. [high] \"CSV arrived\" never says when it was caught.\n\n"
+        "## Rejected\n\n2. [low] style only.\n")
+APPLY = ("<text># Profile a table in ten minutes\n\n## Intro\n\n"
+         "Your partner's CSV arrived at 4pm, and it was broken; the profiler caught it at 4:05.\n\n"
+         "Point the profiler at the file and read the report.</text>\nApplied the point.")
+PANEL = ["skeptical-data-engineer", "data-leader-buyer", "writing-editor"]
+
+
+def _git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def recorded(monkeypatch, tmp_path):
+    """A git workspace (acme personas) with DOC recorded on the fake backend: a draft, one review round with three
+    reviewers, the meta-review and its apply step. All of it is committed. Returns the workspace root."""
+    from dockitchen import workspace
+    from dockitchen.engine.cli import main
+    from dockitchen.engine.steps import list_steps
+    (Path(os.environ["HOME"]) / ".gitconfig").write_text(
+        "[user]\n\tname = Test Person\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / workspace.FILE).write_text(yaml.safe_dump({"defaults": {
+        "voice": "writers/acme-writer",
+        "meta_review": {"persona": "judges/meta-reviewer", "model": "claude-opus-5-5"}}}))
+    shutil.copytree(PERSONAS, root / "personas")
+    (root / "docs").mkdir()
+    (root / ".gitignore").write_text(".dockitchen/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n")
+    responses = tmp_path / "responses.json"
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(root))
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
+    monkeypatch.setenv("DOCKITCHEN_USER", "chris")
+    workspace._load.cache_clear()
+
+    def cli(*args, replies=()):
+        responses.write_text(json.dumps(list(replies)))
+        assert main(list(args)) == 0, args
+
+    cli("new", DOC)
+    (root / "docs" / DOC / "recipe" / "seed.md").write_text("Notes: a partner's CSV arrives broken. Profile it.\n")
+    cli("add", DOC, "draft", "--body", "Draft it.")
+    draft = list_steps(DOC)[-1].id
+    cli("run", DOC, draft, "--no-review", replies=[DRAFT])
+    cli("add", DOC, "review", "--after", draft, "--reviewers", ",".join(PANEL), "--slug", "review")
+    review = [s.id for s in list_steps(DOC) if s.action == "review"][0]
+    cli("run", DOC, review, replies=[*REVIEWS, META, APPLY])
+    assert [s.action for s in list_steps(DOC)] == ["draft", "review", "apply-review"]
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "record")
+    workspace._load.cache_clear()
+    yield root
+    workspace._load.cache_clear()
+
+
+def _check(capsys, *args):
+    from dockitchen.engine.cli import main
+    capsys.readouterr()
+    code = main(["check-replay", *args])
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def _review_id(root):
+    return next(p.name for p in (root / "docs" / DOC / "build").iterdir()
+                if any((r / "reviews").is_dir() for r in (p / "runs").iterdir()))
+
+
+def test_check_replay_clean_doc_ok(recorded, capsys):
+    code, out = _check(capsys)
+    assert code == 0, out
+    assert f"{DOC}: ok (3 steps, 5 recorded answers)" in out
+    assert "1 documents, 0 differ" in out
+
+
+def test_check_replay_reports_prompt_change(recorded, capsys):
+    f = recorded / "personas" / "reviewers" / "writing-editor.md"
+    text = f.read_text()
+    words = text.split()
+    f.write_text(text.replace(words[-1], words[-1] + "x", 1))
+    code, out = _check(capsys, DOC)
+    assert code == 1, out
+    assert f"{_review_id(recorded)} prompt.md differs" in out
+    assert f"{DOC}: " in out and "differences" in out
+    assert "1 documents, 1 differ" in out
+
+
+def test_check_replay_ignores_mtimes(recorded, capsys):
+    t = time.time() - 86400
+    for dirpath, _, files in os.walk(recorded):
+        for name in files:
+            os.utime(os.path.join(dirpath, name), (t, t))
+    code, out = _check(capsys, DOC)
+    assert code == 0, out
+    assert "ok (" in out
+
+
+def test_check_replay_never_calls_real_backend(recorded, capsys, monkeypatch, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "claude-was-called"
+    claude = bin_dir / "claude"
+    claude.write_text(f"#!/bin/sh\ntouch {marker}\necho '<text>called</text>'\n")
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("WRITER_BACKEND", "claude_cli")
+    monkeypatch.delenv("WRITER_FAKE_RESPONSES", raising=False)
+    code, out = _check(capsys, DOC)
+    assert code == 0, out
+    assert "ok (" in out
+    assert not marker.exists()
+
+
+def test_check_replay_out_of_answers_is_a_difference(recorded, capsys, monkeypatch):
+    from dockitchen.engine import replaycheck
+    monkeypatch.setattr(replaycheck, "TIMEOUT", 120)
+    build = recorded / "docs" / DOC / "build" / _review_id(recorded)
+    run = build / "runs" / (build / "latest").read_text().strip()
+    (run / "reviews" / "writing-editor.md").unlink()
+    start = time.monotonic()
+    code, out = _check(capsys, DOC)
+    assert time.monotonic() - start < 120
+    assert code == 1, out
+    assert "differences" in out
+    assert "ran out of responses" in out
+
+
+def test_check_replay_brief_only_doc(recorded, capsys, monkeypatch):
+    from dockitchen.engine.cli import main
+    assert main(["new", "notes-only"]) == 0
+    _git(recorded, "add", "-A")
+    _git(recorded, "commit", "-q", "-m", "a brief")
+    code, out = _check(capsys, "notes-only")
+    assert code == 0, out
+    assert "notes-only: brief only, nothing to replay" in out
+
+
+def test_check_replay_leaves_workspace_untouched(recorded, capsys):
+    assert _git(recorded, "status", "--porcelain") == ""
+    code, out = _check(capsys)
+    assert code == 0, out
+    assert _git(recorded, "status", "--porcelain") == ""
+
+
+def test_check_replay_unknown_doc_is_bad_input(recorded, capsys):
+    code, out = _check(capsys, "no-such-doc")
+    assert code == 2
+    assert "no-such-doc" in out
+
+
+def test_check_replay_json(recorded, capsys):
+    code, out = _check(capsys, "--json")
+    assert code == 0, out
+    data = json.loads(out)
+    assert data["differ"] == 0
+    assert data["documents"][0] == {"doc": DOC, "status": "ok", "steps": 3, "answers": 5, "problems": []}
+
+
+def test_recorded_answers_review_format(recorded, monkeypatch):
+    """A review step gives one answer per reviewer: its review in <text>, then its notes from notes.md."""
+    from dockitchen.engine import replaycheck
+    from dockitchen.engine import replay as rp
+    from dockitchen.engine.graph import SEED
+    from dockitchen.engine.steps import list_steps
+    plan = rp.plan_replay(DOC, SEED)
+    steps = {s.id: s for s in list_steps(DOC)}
+    answers = replaycheck.recorded_answers(recorded / "docs" / DOC, plan.steps, steps)
+    assert len(answers) == 5
+    assert answers[0].startswith("<text># Profile a table")
+    assert answers[1].startswith("<text>\n1. [high]") and answers[1].endswith("One point.")
+    assert answers[2] == "<text>\n1. [medium] \"broken\" needs the cost to the team.\n</text>"
+
+
+def test_trim_runs_by_run_number_for_every_step(tmp_path):
+    """Run order is the run number (10 after 9), never names or mtimes; publish and deleted steps are trimmed too."""
+    from dockitchen.engine import replaycheck
+    build = tmp_path / "doc" / "build"
+    for sid, runs, latest in (("s001", ["9-ana-261211000000", "10-ana-261211000001", "11-ana-261211000002"],
+                               "10-ana-261211000001"),
+                              ("s002", ["001", "002"], "002"),
+                              ("s009", ["001"], "001")):
+        for r in runs:
+            (build / sid / "runs" / r).mkdir(parents=True)
+            (build / sid / "runs" / r / "inputs.yaml").write_text("{}\n")
+        (build / sid / "latest").write_text(latest)
+    (build / "s002" / "runs" / "001" / "inputs.yaml").unlink()     # a run that stopped: kept, never `latest`
+    replaycheck.trim_runs(tmp_path / "doc")
+    assert sorted(p.name for p in (build / "s001" / "runs").iterdir()) == ["9-ana-261211000000"]
+    assert (build / "s001" / "latest").read_text() == "9-ana-261211000000"
+    assert [p.name for p in (build / "s002" / "runs").iterdir()] == ["001"]
+    assert not (build / "s002" / "latest").exists()
+    assert not (build / "s009" / "latest").exists() and not any((build / "s009" / "runs").iterdir())

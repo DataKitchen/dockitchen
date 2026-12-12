@@ -1818,10 +1818,11 @@ def _parser() -> argparse.ArgumentParser:
     from dockitchen.engine import template_cli
     template_cli.add_parsers(sub)
     migrate.add_parser(sub)
-    from dockitchen.engine import batch, examples, save_template
+    from dockitchen.engine import batch, examples, replaycheck, save_template
     batch.add_parser(sub)
     save_template.add_parser(sub)
     examples.add_parser(sub)
+    replaycheck.add_parser(sub)
     return ap
 
 
