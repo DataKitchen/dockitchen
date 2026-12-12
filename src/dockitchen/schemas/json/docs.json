@@ -38,12 +38,18 @@
       ]
      },
      "main": {
-      "type": "string",
-      "description": "the shared version's step"
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "the shared version's step (null: unreadable)"
      },
      "current": {
-      "type": "string",
-      "description": "this person's current step"
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "this person's current step (null: unreadable)"
      },
      "published": {
       "type": "array",
@@ -58,6 +64,10 @@
        "null"
       ],
       "description": "who claimed the document (null: no claim)"
+     },
+     "error": {
+      "type": "string",
+      "description": "why a field is null: a file of the document could not be read"
      }
     },
     "required": [

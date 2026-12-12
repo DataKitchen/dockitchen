@@ -100,11 +100,21 @@ def warn(text: str) -> None:
         _state["warnings"].append(text)
 
 
+_URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I)
+
+
+def scrub(text: str) -> str:
+    """Every URL in `text` as messages show one (publishers/webhook.shown): no user part, query or fragment, where
+    a token can sit."""
+    from dockitchen.publishers.webhook import shown
+    return _URL.sub(lambda m: shown(m.group(0)) or m.group(0).split("://", 1)[0] + "://", text)
+
+
 def error_message(text: str, command: str) -> str:
-    """The error object's sentence: the first line of `text`, whitespace collapsed, at most MAX_ERROR characters;
-    `<command> failed` when there is no text."""
+    """The error object's sentence: the first line of `text`, whitespace collapsed, URLs scrubbed, at most MAX_ERROR
+    characters; `<command> failed` when there is no text."""
     first = next((ln for ln in str(text).splitlines() if ln.strip()), "")
-    msg = re.sub(r"\s+", " ", first).strip()
+    msg = scrub(re.sub(r"\s+", " ", first).strip())
     if not msg:
         return f"{command or 'dockitchen'} failed"
     return msg if len(msg) <= MAX_ERROR else msg[:MAX_ERROR - 1].rstrip() + "…"
@@ -126,12 +136,41 @@ def _usage_error(self: argparse.ArgumentParser, message: str):
     raise UsageError(message)
 
 
+class _Tee:
+    """sys.stderr while a command runs: what Python code writes still goes to stderr, and is kept, so a command that
+    says why it failed on stderr and returns 2 gives that reason to the error object."""
+
+    def __init__(self, real):
+        self._real, self.text = real, []
+
+    def write(self, s: str) -> int:
+        self.text.append(s)
+        return self._real.write(s)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
 def _last_error_line(text: str) -> str:
-    """The last `error: ...` line a command printed (the engine prints its bad-input line that way)."""
-    for ln in reversed(text.splitlines()):
+    """The last `error: ...` line a command printed (the engine prints its bad-input line that way), else the last
+    `<word> error: ...` line (status's `graph error: ...`), whole."""
+    lines = text.splitlines()
+    for ln in reversed(lines):
         if ln.startswith("error: "):
             return ln[len("error: "):]
+    for ln in reversed(lines):
+        if re.match(r"\w+ error: ", ln):
+            return ln
     return ""
+
+
+def _returned_2_reason(err: str, out: str) -> str:
+    """Why a command that returned 2 without raising failed: the last line it wrote to stderr (not a warning), its
+    `error:` prefix taken off; else its stdout's error line; else its last stdout line; "" for none."""
+    for ln in reversed(err.splitlines()):
+        if ln.strip() and not ln.startswith("warning: "):
+            return ln[len("error: "):] if ln.startswith("error: ") else ln
+    return _last_error_line(out) or next((ln for ln in reversed(out.splitlines()) if ln.strip()), "")
 
 
 def _refusal(e: Exception) -> bool:
@@ -154,6 +193,8 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
     os.dup2(2, 1)
     buf = _Capture()
     sys.stdout = buf
+    err_out = sys.stderr
+    tee = sys.stderr = _Tee(err_out)
     saved_error = argparse.ArgumentParser.error
     argparse.ArgumentParser.error = _usage_error
     outer = _state                          # a command that runs another in process under --json (github-action)
@@ -180,6 +221,7 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
         argparse.ArgumentParser.error = saved_error
         _state = outer
         sys.stdout = out
+        sys.stderr = err_out
         sys.stderr.flush()
         os.dup2(saved_fd, 1)
         os.close(saved_fd)
@@ -196,7 +238,8 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
         if error:                           # so is the whole error, which the object shortens to one sentence
             sys.stderr.write(f"error: {error}" if str(error).endswith("\n") else f"error: {error}\n")
         sys.stderr.flush()
-        obj = {"error": error_message(error if error else _last_error_line(text), name), "code": 2}
+        obj = {"error": error_message(error if error else _returned_2_reason("".join(tee.text), text), name),
+               "code": 2}
     else:
         obj = {"code": code, "lines": text.splitlines(), "warnings": list(state["warnings"]),
                **{k: v for k, v in state["fields"].items() if k not in ("code", "lines", "warnings")}}

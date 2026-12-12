@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "github-action",
- "description": "`dockitchen github-action <mode> --json`: one GitHub Action mode; `code` is its exit code.",
+ "description": "`dockitchen github-action <mode> --json`: one GitHub Action mode; `code` is its exit code. (`github-action --help --json` is the envelope with the usage in `lines` and no `mode`; it is not this shape.)",
  "type": "object",
  "properties": {
   "code": {
@@ -31,12 +31,13 @@
     "publish",
     "ci"
    ],
-   "description": "the mode run (left out for --help)"
+   "description": "the mode run"
   }
  },
  "required": [
   "code",
   "lines",
-  "warnings"
+  "warnings",
+  "mode"
  ]
 }

@@ -188,10 +188,10 @@ def clone(url: str, folder: str | None = None, name: str | None = None) -> Path:
         raise WorkspaceError(f"could not clone the example workspace: {_tail(p)}. It is private until DocKitchen "
                              "goes public; ask for access, or start your own with dockitchen init <folder>")
     if p.returncode != 0:
-        raise WorkspaceError(f"git clone failed: {_tail(p)}")
+        raise WorkspaceError(f"git clone failed: {jsonout.scrub(_tail(p))}")
     if not (root / FILE).is_file():
         raise WorkspaceError(f"cloned, but {root} has no {FILE}; not added")
-    print(f"cloned {url} into {root}")
+    print(f"cloned {jsonout.scrub(url)} into {root}")
     _register(name, root)
     return root
 

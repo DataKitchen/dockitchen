@@ -4,6 +4,7 @@ anything else (a child process, a traceback, argparse's usage) goes to stderr.""
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -192,3 +193,52 @@ def test_error_schema(case_ws):
                  ["--workspace", "nowhere-at-all", "status", "--json"]):
         code, out, _ = json_cases.run_json(argv)
         jsonschema.validate(error_object(code, out), schema)
+
+
+def test_returned_2_error_names_the_cause(case_ws, tmp_path, monkeypatch):
+    """A command that says why on stderr (or prints `<x> error: ...`) and returns 2 without raising: the error object
+    carries that reason, not `<command> failed` (Task 3 review)."""
+    code, out, _ = json_cases.run_json(["site", "check", "--site", str(tmp_path / "nope"), "--json"])
+    assert error_object(code, out)["error"].startswith("no site folder at ")
+    monkeypatch.delenv("DOCKITCHEN_LEAK_WORDS", raising=False)
+    code, out, _ = json_cases.run_json(["leaks", str(case_ws.root), "--json"])
+    assert error_object(code, out)["error"] == "no leak words: set $DOCKITCHEN_LEAK_WORDS or pass --words-file"
+    json_cases.add_step(case_ws, "s002", after="s999", action="revise", persona="writers/house", body="x\n")
+    code, out, _ = json_cases.run_json(["status", json_cases.DOC, "--json"])
+    assert error_object(code, out)["error"].startswith("graph error: ")
+    assert "names no step" in error_object(code, out)["error"]
+
+
+def test_returned_2_reason_order(capsys):
+    def fn(argv):
+        print("a line")
+        print("warning: later", file=sys.stderr)        # a warning is not the reason
+        print("error: the real reason", file=sys.stderr)
+        print("warning: after it", file=sys.stderr)
+        return 2
+    assert jsonout.run(["site", "check"], fn) == 2
+    assert json.loads(capsys.readouterr().out) == {"error": "the real reason", "code": 2}
+
+    def quiet(argv):
+        print("the last thing it said")
+        return 2
+    jsonout.run(["view", "x"], quiet)
+    assert json.loads(capsys.readouterr().out)["error"] == "the last thing it said"
+    jsonout.run(["view", "x"], lambda argv: 2)
+    assert json.loads(capsys.readouterr().out)["error"] == "view failed"
+
+
+CANARY = "tok-canary-5f3a9c"
+
+
+def test_error_sentence_scrubs_urls(capsys):
+    """A URL in the reason loses its user part, query and fragment (publishers/webhook.shown), where tokens sit."""
+    def fn(argv):
+        print(f"error: push to https://bot:{CANARY}@git.example.com/a/b.git?token={CANARY}#{CANARY} failed",
+              file=sys.stderr)
+        return 2
+    jsonout.run(["commit"], fn)
+    obj = json.loads(capsys.readouterr().out)
+    assert obj == {"error": "push to https://git.example.com/a/b.git failed", "code": 2}
+    assert CANARY not in json.dumps(obj)
+    assert CANARY not in jsonout.error_message(f"x https://h/p?k={CANARY}", "c")

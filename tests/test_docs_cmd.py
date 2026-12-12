@@ -141,3 +141,20 @@ def test_secrets_never_in_json(case_ws, argv):
     json.loads(out)
     assert CANARY not in out and CANARY not in err
     assert CANARY[-8:] not in out + err
+
+
+def test_docs_lists_a_broken_document_with_a_warning(case_ws):
+    for name in ("beta", "gamma"):
+        assert json_cases.run_json(["new", name], case_ws.env, case_ws.root)[0] == 0
+    (case_ws.docs / "beta" / "heads.yaml").write_text("main: [unclosed\n")
+    code, out, err = json_cases.run_json(["docs", "--json"], case_ws.env, case_ws.root)
+    assert code == 0, out + err
+    obj = json.loads(out)
+    jsonschema.validate(obj, schema_of("docs"))
+    rows = {r["name"]: r for r in obj["documents"]}
+    assert set(rows) == {"alpha", "beta", "gamma"}
+    assert rows["alpha"]["main"] == "s001" and rows["gamma"]["main"] == "seed" and "error" not in rows["alpha"]
+    assert rows["beta"]["main"] is None and "ParserError" in rows["beta"]["error"]
+    assert len(obj["warnings"]) == 1 and obj["warnings"][0].startswith("beta: cannot read its main: ")
+    code, out, err = json_cases.run_json(["docs"], case_ws.env, case_ws.root)
+    assert code == 0 and len(out.splitlines()) == 3 and "warning: beta: cannot read" in err

@@ -1368,7 +1368,6 @@ def cmd_upgrade(args) -> int:
     if snap is None:
         _bad(f"{doc} has no template (template adopt first)")
     t = tl.load(snap.name)
-    jsonout.put(doc=doc, template=t["name"], version=t["version"], upgraded=bool(args.yes))
     p = doc_paths(doc)
     seed = p.seed.read_text() if p.seed.exists() else ""
     marked = bool(re.search(r"<!-- template:[a-z0-9-]+@\d+ part:", seed))
@@ -1385,6 +1384,7 @@ def cmd_upgrade(args) -> int:
         elif snap.legacy:
             print("the seed is left alone (it has no template part markers); new document drafts get the template's shape")
         print("nothing changed; rerun with --yes, then `replay <doc> seed --stale-only` shows the replay cost")
+        jsonout.put(doc=doc, template=t["name"], version=t["version"], upgraded=False)
         return OK
     before = set(_replay_cost(doc)[0])
     tl.write_snapshot(doc, t, legacy=False,
@@ -1396,6 +1396,7 @@ def cmd_upgrade(args) -> int:
     steps, calls = _replay_cost(doc)
     _refresh(doc)
     print(f"{doc}: now on {t['name']} v{t['version']}")
+    jsonout.put(doc=doc, template=t["name"], version=t["version"], upgraded=True)
     newly = [s for s in steps if s not in before]
     print(f"stale now: {', '.join(newly) or 'nothing new'}; replay costs {calls} model calls "
           f"(`replay {doc} seed --stale-only --yes`); publishing stays a separate request")

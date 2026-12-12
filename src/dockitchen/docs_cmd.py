@@ -4,7 +4,9 @@
 
 `main` is the shared version's step, `current` this person's; `published` the targets the document's published.json
 names (a version's publish, `<target>@<version>`, counts as its target). Read-only: nothing is written, not even a
-missing current.md. With --json: `documents: [{name, template, main, current, published, claimed_by}]`.
+missing current.md. A document whose files cannot be read is still listed, with what could be read, and a warning
+(its row's `error` says why). With --json: `documents: [{name, template, main, current, published, claimed_by
+[, error]}]`.
 """
 from __future__ import annotations
 
@@ -24,24 +26,41 @@ def _template(doc: str) -> str | None:
 
 def _published(doc: str) -> list[str]:
     from dockitchen.engine.cli import _published_json
-    return sorted({str(k).split("@", 1)[0] for k in _published_json(doc)})
+    recs = _published_json(doc)
+    return sorted({str(k).split("@", 1)[0] for k in recs}) if isinstance(recs, dict) else []
+
+
+def _row(doc: str) -> dict:
+    """The document's row; a file that cannot be read leaves its field null and says why in `error` (and a warning)."""
+    from dockitchen.engine import heads
+    from dockitchen.engine.steps import get_current
+    row = {"name": doc, "template": _template(doc), "main": None, "current": None, "published": _published(doc),
+           "claimed_by": None}
+    for key, read in (("main", heads.main), ("current", get_current)):
+        try:
+            row[key] = read(doc)
+        except Exception as e:  # noqa: BLE001 - one broken document must not hide the others
+            if "error" not in row:
+                row["error"] = f"{key}: {type(e).__name__}: {' '.join(str(e).split())}"
+                jsonout.warn(f"{doc}: cannot read its {row['error']}")
+    return row
 
 
 def documents() -> list[dict]:
     """One row per document in the documents folder, by name."""
-    from dockitchen.engine import heads
-    from dockitchen.engine.steps import get_current
     from dockitchen.engine.template_cli import _docs
-    return [{"name": doc, "template": _template(doc), "main": heads.main(doc), "current": get_current(doc),
-             "published": _published(doc), "claimed_by": None} for doc in _docs()]
+    return [_row(doc) for doc in _docs()]
 
 
 def line(row: dict) -> str:
-    out = f"{row['name']}  {row['template'] or '(no template)'}  main {row['main']}  current {row['current']}"
+    out = (f"{row['name']}  {row['template'] or '(no template)'}  main {row['main'] or '?'}  "
+           f"current {row['current'] or '?'}")
     if row["published"]:
         out += f"  published {', '.join(row['published'])}"
     if row["claimed_by"]:
         out += f"  claimed by {row['claimed_by']}"
+    if row.get("error"):
+        out += "  (unreadable: see the warning)"
     return out
 
 
