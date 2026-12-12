@@ -25,6 +25,7 @@ import difflib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
@@ -395,11 +396,21 @@ class LiveResult:
     error: str | None = None
 
 
+def _review_panel(t: dict) -> list[str]:
+    """The reviewers a live run's review round uses: what `cli.review_panel` gives a document made from the template
+    (its panel; with none, every prose reviewer less the other audiences' reviewers)."""
+    panel = list((t.get("review") or {}).get("panel") or [])
+    if panel:
+        return panel
+    from dockitchen import audiences
+    from dockitchen.engine.improve import default_reviewers
+    return audiences.filter_panel(default_reviewers(), audiences.for_kind(t.get("kind") or {}))
+
+
 def live_calls(template: str) -> int:
-    """Model calls of one live case: the draft + one per model reviewer of the template's panel (no meta-review, no
-    template steps)."""
-    panel = list((tl.resolve(template).get("review") or {}).get("panel") or [])
-    return 1 + tl._model_count(panel)
+    """Model calls of one live case: the draft + one per model reviewer of the panel the run will use (no
+    meta-review, no template steps)."""
+    return 1 + tl._model_count(_review_panel(tl.resolve(template)))
 
 
 def _latest_dir(doc_root: Path, sid: str) -> Path | None:
@@ -434,7 +445,7 @@ def _dockitchen(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool, str
     return code == 0, out
 
 
-def _live_copy(tmp: Path) -> Path:
+def _live_copy(template: str, tmp: Path) -> Path:
     """The temp copy of the workspace inside `tmp` (made on first use, with its state and git sync contained)."""
     from dockitchen import workspace
     from dockitchen.engine import replaycheck
@@ -443,7 +454,29 @@ def _live_copy(tmp: Path) -> Path:
         root = workspace.settings().root.resolve()
         replaycheck.copy_workspace(root, copy, workspace.settings(root).state)
         replaycheck._contain(copy)
+        _copy_untracked(template, copy)
     return copy
+
+
+def _copy_untracked(template: str, copy: Path) -> None:
+    """The template folder's untracked, non-ignored files into the same place in the copy (copy_workspace copies only
+    what git tracks, so a new brief or include not yet added would otherwise test the old template)."""
+    from dockitchen import workspace
+    root = workspace.settings().root.resolve()
+    folder = (tl.templates_root() / template).resolve()
+    try:
+        rel = folder.relative_to(root)
+    except ValueError:
+        return          # a template outside the workspace is not in the copy: it is read where it is
+    r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard", "--",
+                        rel.as_posix()], capture_output=True, timeout=60)
+    if r.returncode != 0:
+        return
+    for name in (n for n in r.stdout.decode().split("\0") if n):
+        src = root / name
+        if src.is_file() and not src.is_symlink() and not name.startswith(f"{rel.as_posix()}/{CASES_DIR}/"):
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, copy / name)
 
 
 def live_case(template: str, case: Path, tmp: Path) -> LiveResult:
@@ -462,7 +495,7 @@ def live_case(template: str, case: Path, tmp: Path) -> LiveResult:
         t = tl.resolve(template)
         root = workspace.settings().root.resolve()
         rel = replaycheck._docs_rel(root)
-        copy = _live_copy(tmp)
+        copy = _live_copy(template, tmp)
         doc = f"t-{case.name}"
         ok, out = _dockitchen(copy, rel, tmp, "new", doc, "--template", template, "--inputs-file",
                               str((case / "inputs.yaml").resolve()))

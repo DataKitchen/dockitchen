@@ -125,3 +125,30 @@ def test_live_runs_the_changed_template(template_ws, capsys):
     assert code == 0, out
     data = json.loads(out[out.index("{"):])
     assert data["live"][0]["case"] == "alpha" and data["live"][0]["error"] is None
+
+
+def test_live_uses_untracked_new_template_files(template_ws, capsys, tmp_path):
+    with_case(template_ws, capsys)
+    f = template_ws["docs"] / "templates" / "post" / "brief2.md"
+    f.write_text("# {title}\n\nUNTRACKED-MARKER for {audience}.\n")        # new, never `git add`ed
+    edit_template(template_ws, brief=lambda v: "brief2.md")
+    answers(template_ws, f"<text>{NEW}</text>", f"<text>\n{REVIEW}\n</text>")
+    r = tt.live_case("post", tt.cases("post")[0], tmp_path)
+    assert r.error is None
+    found = [p for p in (tmp_path / "ws").rglob("*.md") if "UNTRACKED-MARKER" in p.read_text()]
+    assert any(p.name == "prompt.md" for p in found), found       # the draft's prompt holds the new brief
+
+
+def test_live_cost_matches_calls_for_a_template_without_a_panel(template_ws, capsys, tmp_path):
+    from dockitchen.engine import replaycheck
+    (template_ws["docs"] / "personas" / "reviewers" / "critic.md").write_text("a critic\n")
+    with_case(template_ws, capsys)
+    edit_template(template_ws, review=lambda v: {})
+    subprocess.run(["git", "add", "-A"], cwd=template_ws["root"], check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "no panel"], cwd=template_ws["root"], check=True, capture_output=True)
+    answers(template_ws, f"<text>{NEW}</text>", f"<text>\n{REVIEW}\n</text>", f"<text>\n{REVIEW}\n</text>")
+    code, out = run(capsys, "test", "post", "--live")
+    assert "costs 3 model calls" in out, out
+    r = tt.live_case("post", tt.cases("post")[0], tmp_path)
+    assert r.error is None and sorted(r.points) == ["critic", "editor"]
+    assert replaycheck._calls_made(replaycheck._runs(tmp_path / "ws" / "docs" / "t-alpha")) == 3
