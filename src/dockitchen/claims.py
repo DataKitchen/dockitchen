@@ -10,7 +10,9 @@ A step-making command on a document someone else holds an unexpired claim on war
 engine/stepcmd.before) and runs as usual; with the global `--respect-claims` (or `DOCKITCHEN_RESPECT_CLAIMS=1`, which
 child processes inherit) it refuses with exit 2 before writing anything. The check reads only the local `.claims/`
 folder: no network. Expired claims are ignored there and listed as expired by `dockitchen claims`. Who is compared
-after identity.normalize, as comments derive their author. Claims are never read into a prompt or a step's inputs.
+after identity.normalize, as comments derive their author: `identity.user()` is the first word of git's user.name, so
+two people named alike are one claimant unless each sets $DOCKITCHEN_USER. Claims are never read into a prompt or a
+step's inputs.
 """
 from __future__ import annotations
 
@@ -177,21 +179,44 @@ def _pull(top: Optional[Path]) -> None:
 
 
 def _theirs_changed(top: Path, rel: str) -> bool:
-    """Did the upstream change `rel` since it and HEAD parted? (push_own's pull --rebase has fetched it.)"""
-    if gitsync._run(top, "rev-parse", "-q", "--verify", "@{u}").returncode != 0:
+    """Did the upstream change `rel` since it and HEAD parted? It fetches first: push_own's pull --rebase does not
+    fetch when other changes are in the way."""
+    up = gitsync._upstream(top)
+    if up is None:
         return False
+    gitsync._run(top, "fetch", "-q", up[0])
     return gitsync._run(top, "diff", "--quiet", "HEAD...@{u}", "--", rel).returncode == 1
 
 
-def _take_back(top: Path, sha: str) -> None:
-    """Undo our own unpushed claim commit (it changed only the claim file), so `git pull` fast-forwards."""
-    if gitsync._run(top, "rev-parse", "HEAD").stdout.strip() == sha:
-        gitsync._run(top, "reset", "-q", "--keep", f"{sha}~1")
+def _take_back(top: Path, sha: str, rel: str) -> bool:
+    """Undo our own unpushed claim commit (it changed only the claim file), so `git pull` fast-forwards: the branch
+    moves back one commit and only the claim path is put back as it was there, in the index and on disk. Every other
+    staged or unstaged change stays as it is. False (nothing undone) when HEAD is no longer `sha` or git refuses."""
+    if gitsync._run(top, "rev-parse", "HEAD").stdout.strip() != sha:
+        return False
+    parent = f"{sha}~1"
+    if gitsync._run(top, "reset", "-q", "--soft", parent).returncode != 0:
+        return False
+    gitsync._run(top, "reset", "-q", parent, "--", rel)        # the claim path's index entry as in the parent
+    if gitsync._run(top, "cat-file", "-e", f"{parent}:{rel}").returncode == 0:
+        gitsync._run(top, "checkout", parent, "--", rel)
+    else:
+        (top / rel).unlink(missing_ok=True)
+    return True
 
 
-def _record(doc: str, message: str, verb: str) -> Optional[str]:
+def _put_back(p: Path, old: Optional[bytes]) -> None:
+    """The claim file as it was before this command (`old` None: there was none)."""
+    if old is None:
+        p.unlink(missing_ok=True)
+    else:
+        p.write_bytes(old)
+
+
+def _record(doc: str, message: str, verb: str, old: Optional[bytes]) -> Optional[str]:
     """Commit the claim file (written or removed) alone, then push with git.sync auto. The sha, or None when the
-    workspace is not in a git repo or nothing changed (said in one line)."""
+    workspace is not in a git repo or nothing changed (said in one line). When the commit fails the file is put back
+    as it was (`old`), so no claim is left that nobody else can see."""
     root = _root()
     p = path(doc)
     top = _top(root)
@@ -205,6 +230,7 @@ def _record(doc: str, message: str, verb: str) -> Optional[str]:
     try:
         sha = gitsync.commit(top, [rel], message)
     except gitsync.SyncError as e:
+        _put_back(p, old)
         raise _bad(str(e)) from None
     print(f"committed {sha[:7]}")
     if gitsync.sync_mode(top) != "auto":
@@ -214,10 +240,13 @@ def _record(doc: str, message: str, verb: str) -> Optional[str]:
         print(f"pushed {sha[:7]}")
         return sha
     if _theirs_changed(top, rel):
-        _take_back(top, sha)
-        raise ClaimError(f"{verb} not pushed: someone else changed {DIR}/{doc}.yaml; git pull, then dockitchen claims")
+        if _take_back(top, sha, rel):
+            raise ClaimError(f"{verb} not pushed: someone else changed {DIR}/{doc}.yaml; git pull, then dockitchen "
+                             f"claims")
+        raise ClaimError(f"{verb} not pushed: someone else changed {DIR}/{doc}.yaml, and the {verb} commit {sha[:7]} "
+                         f"is still local; resolve it in {top} (git status), then dockitchen claims")
     print(out["push_error"])
-    return sha
+    return gitsync._run(top, "rev-parse", "HEAD").stdout.strip() or sha     # a rebase may have rewritten it
 
 
 def _require_doc(doc: str) -> None:
@@ -253,11 +282,12 @@ def _claim(doc: str, note: str = "", hours: float = DEFAULT_HOURS, force: bool =
     c = Claim(doc=doc, who=me, since=old.since if mine else now.isoformat(), note=note or (old.note if mine else ""),
               expires=expires)
     p = path(doc)
+    before = p.read_bytes() if p.is_file() else None
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump(c.to_dict(), sort_keys=False, allow_unicode=True), encoding="utf-8")
     print(f"claimed {doc} until {c.expires}" + (f" (taken over from {old.who})" if old is not None and not mine
                                                 and not old.expired(now) else ""))
-    return c, _record(doc, f"Claim {doc} ({me})", "claim")
+    return c, _record(doc, f"Claim {doc} ({me})", "claim", before)
 
 
 def claim(doc: str, note: str = "", hours: float = DEFAULT_HOURS, force: bool = False) -> Claim:
@@ -279,9 +309,10 @@ def _unclaim(doc: str, force: bool = False) -> Optional[str]:
         old = None
     if old is not None and not old.expired() and old.who != me and not force:
         raise _Held(_says(old))
+    before = p.read_bytes()
     p.unlink()
     print(f"unclaimed {doc}")
-    return _record(doc, f"Unclaim {doc} ({me})", "unclaim")
+    return _record(doc, f"Unclaim {doc} ({me})", "unclaim", before)
 
 
 def unclaim(doc: str, force: bool = False) -> None:

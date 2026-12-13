@@ -308,13 +308,14 @@ def test_claim_round_trip_two_clones(ws, tmp_path):
                    f"Claim {DOC} (pat)", f".claims/{DOC}.yaml"]
 
 
-def test_concurrent_claims_second_push_fails_cleanly(ws, tmp_path, monkeypatch, capfd):
-    """A and B claim the same document before either pulls: B's pull finds nothing new, A pushes first, and B's push
-    is rejected. B exits 2 with the message, no rebase is left in progress, and B's claim commit is taken back so
-    `git pull` fast-forwards to A's claim."""
+def _lose_race(ws, tmp_path, monkeypatch, capfd, setup=None) -> tuple[Path, dict, str, str]:
+    """A and B claim the same document before either pulls: B's pull finds nothing new, then A claims and pushes
+    first, and B's push is rejected. `setup(b)` runs in B first. (B, B's env, B's HEAD before, B's stdout.)"""
     from dockitchen import cli as top
     from dockitchen import gitsync
     a, b, env_b = _clone_pair(ws, tmp_path)
+    if setup is not None:
+        setup(b)
     for k, v in env_b.items():
         monkeypatch.setenv(k, v)
     monkeypatch.chdir(b)
@@ -328,11 +329,77 @@ def test_concurrent_claims_second_push_fails_cleanly(ws, tmp_path, monkeypatch, 
     b_head = git(b, "rev-parse", "HEAD")
     capfd.readouterr()
     assert top.main(["claim", DOC, "--json"]) == 2
-    out = capfd.readouterr().out
-    assert json.loads(out) == {"error": f"claim not pushed: someone else changed .claims/{DOC}.yaml; git pull, "
-                                        f"then dockitchen claims", "code": 2}
+    return b, env_b, b_head, capfd.readouterr().out
+
+
+LOST = {"error": f"claim not pushed: someone else changed .claims/{DOC}.yaml; git pull, then dockitchen claims",
+        "code": 2}
+
+
+def test_concurrent_claims_second_push_fails_cleanly(ws, tmp_path, monkeypatch, capfd):
+    """B exits 2 with the message, no rebase is left in progress, and B's claim commit is taken back so `git pull`
+    fast-forwards to A's claim."""
+    b, env_b, b_head, out = _lose_race(ws, tmp_path, monkeypatch, capfd)
+    assert json.loads(out) == LOST
     assert not (b / ".git" / "rebase-merge").exists() and not (b / ".git" / "rebase-apply").exists()
     assert git(b, "rev-parse", "HEAD") == b_head and git(b, "status", "--porcelain") == ""
     git(b, "pull", "-q", "--ff-only")
     code, out, err = json_cases.run_json(["claims", "--json"], env_b, b)
     assert [(r["doc"], r["who"]) for r in json.loads(out)["claims"]] == [(DOC, "pat")]
+
+
+def test_lost_race_keeps_other_staged_work(ws, tmp_path, monkeypatch, capfd):
+    """Taking B's claim commit back touches only the claim path: a staged new file, and a file with a staged version
+    and a different working version (git add -p), stay byte for byte as they were, in the index and on disk."""
+    def setup(b):
+        (b / "staged.txt").write_text("staged only\n")
+        git(b, "add", "staged.txt")
+        (b / "part.txt").write_text("v1\n")
+        git(b, "add", "part.txt")
+        git(b, "commit", "-qm", "part")
+        git(b, "push", "-q")
+        (b / "part.txt").write_text("v2 staged\n")
+        git(b, "add", "part.txt")
+        (b / "part.txt").write_text("v3 working\n")
+        setup.cached, setup.work = git(b, "diff", "--cached", "--binary"), git(b, "diff", "--binary")
+        setup.status = git(b, "status", "--porcelain")
+    b, env_b, b_head, out = _lose_race(ws, tmp_path, monkeypatch, capfd, setup)
+    assert json.loads(out) == LOST
+    assert git(b, "rev-parse", "HEAD") == b_head
+    assert git(b, "diff", "--cached", "--binary") == setup.cached and git(b, "diff", "--binary") == setup.work
+    assert git(b, "status", "--porcelain") == setup.status
+    assert (b / "part.txt").read_text() == "v3 working\n" and not (b / ".claims" / f"{DOC}.yaml").exists()
+    git(b, "pull", "-q", "--ff-only")
+    assert (b / ".claims" / f"{DOC}.yaml").read_bytes() == claim_file(ws).read_bytes()      # the winner's claim
+    assert git(b, "diff", "--cached", "--binary") == setup.cached and git(b, "diff", "--binary") == setup.work
+
+
+def test_lost_race_commit_not_ours_left_and_said(ws, tmp_path, monkeypatch, capfd):
+    """When the claim commit cannot be taken back (HEAD moved, git refused), it stays and the message says so."""
+    monkeypatch.setattr(claims, "_take_back", lambda *a: False)
+    b, env_b, b_head, out = _lose_race(ws, tmp_path, monkeypatch, capfd)
+    err = json.loads(out)
+    assert err["code"] == 2 and "is still local" in err["error"] and ".claims/alpha.yaml" in err["error"]
+    assert git(b, "rev-parse", "HEAD~1").strip() == b_head.strip()
+
+
+def test_failed_commit_puts_the_claim_file_back(ws, monkeypatch):
+    """A commit that fails (a refusing pre-commit hook) leaves no claim file nobody else can see; a refresh that
+    fails leaves the old file as it was."""
+    hook = ws.root / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(BadInput, match="git commit failed"):
+        claims.claim(DOC)
+    assert not claim_file(ws).exists()
+    hook.unlink()
+    claims.claim(DOC, note="First.")
+    kept = claim_file(ws).read_bytes()
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(BadInput):
+        claims.claim(DOC, note="Second.")
+    assert claim_file(ws).read_bytes() == kept
+    with pytest.raises(BadInput):
+        claims.unclaim(DOC)
+    assert claim_file(ws).read_bytes() == kept
