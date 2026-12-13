@@ -308,3 +308,31 @@ def test_not_in_a_git_repo(tmp_doc, capsys):
     c = comments.add(tmp_doc, "Hi.")
     assert "not in a git repo; not committed" in capsys.readouterr().out
     assert comments.get(tmp_doc, c.id).body == "Hi." and c.step == "seed"
+
+
+def _refusing_hook(root: Path) -> Path:
+    hook = root / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    return hook
+
+
+def test_failed_commit_leaves_no_comment_file(ws):
+    """A commit that fails (a pre-commit hook refuses) puts the file back as it was: add and reply leave no file,
+    resolve leaves the open comment's bytes; the tree stays clean and a retry gets the same id, not a -2."""
+    top = comments.add(DOC, "First.")
+    before = comment_file(ws, top.id).read_bytes()
+    hook = _refusing_hook(ws.root)
+    code, out, _ = cli(ws, "comment", "add", DOC, "--body", "hi @sam", "--json")
+    assert code == 2 and json.loads(out)["code"] == 2
+    code, _, _ = cli(ws, "comment", "reply", DOC, top.id, "--body", "Reply.", "--json")
+    assert code == 2
+    code, _, _ = cli(ws, "comment", "resolve", DOC, top.id, "--json")
+    assert code == 2
+    assert comment_file(ws, top.id).read_bytes() == before
+    assert sorted(p.name for p in (ws.docs / DOC / "comments").iterdir()) == [f"{top.id}.yaml"]
+    assert git(ws.root, "status", "--porcelain") == ""
+    hook.unlink()
+    c = comments.resolve(DOC, top.id)
+    assert c.status == "resolved" and git(ws.root, "status", "--porcelain") == ""

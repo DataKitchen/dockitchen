@@ -316,22 +316,33 @@ def _pull(doc: str) -> None:
         raise _bad(str(e)) from None
 
 
+def _put_back(p: Path, old: Optional[bytes]) -> None:
+    """The comment file as it was before this command (`old` None: there was none)."""
+    if old is None:
+        p.unlink(missing_ok=True)
+    else:
+        p.write_bytes(old)
+
+
 def save(doc: str, c: Comment, message: str, *, pulled: bool = False) -> Optional[str]:
-    """Write the comment's file (saying `comment <id> on <doc> (<step>)`) and commit exactly it (pulling first and pushing after with git.sync auto); the new
-    commit's sha, or None when the document is not in a git repo (said in one line)."""
+    """Write the comment's file (saying `comment <id> on <doc> (<step>)`) and commit exactly it (pulling first and
+    pushing after with git.sync auto); the new commit's sha, or None when the document is not in a git repo (said in
+    one line). When the commit fails the file is put back as it was, and the command fails."""
     top = _top(doc)
     if top is not None and not pulled:
         _pull(doc)
     p = path(doc, c.id)
     p.parent.mkdir(parents=True, exist_ok=True)
+    old = p.read_bytes() if p.is_file() else None
     p.write_text(dumps(c), encoding="utf-8")
     print(f"comment {c.id} on {doc} ({c.step})")
     if top is None:
         print(f"{_doc_root(doc)} is not in a git repo; not committed")
         return None
     try:
-        sha = gitsync.commit(top, [str(p.resolve().relative_to(top))], message)
+        sha = gitsync.commit(top, [(p.parent.resolve() / p.name).relative_to(top).as_posix()], message)
     except gitsync.SyncError as e:
+        _put_back(p, old)       # no file left behind that the next step command would refuse on
         raise _bad(str(e)) from None
     print(f"committed {sha[:7]}")
     gitsync.after_commit(top, sha, mode=_mode(doc))
