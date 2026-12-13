@@ -87,6 +87,8 @@ def _voice(t: dict, text: str) -> tuple[str, str]:
         return "none", ref
     if persona.check_script is None:
         return "none", ref
+    from dockitchen import trust        # Step 2.5 Task 8: the voice's check.py runs only once approved
+    trust.require(trust.voice_check_items(persona.check_script))
     ok, out = personas.run_check(persona, text)
     if not ok and out.startswith(personas.TIMED_OUT):
         return "timeout", ref

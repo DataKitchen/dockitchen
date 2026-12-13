@@ -1,5 +1,5 @@
 """The trust prompt for code (Step 2.5 Task 8, Design call 10): a workspace's, a template's or an org pack's code runs
-only after the person approved it, by content and real path. Every test here runs with the gate on (`trust_gate`):
+only after the person approved it, by content (a file's sha256, wherever it is). Every test here runs with the gate on (`trust_gate`):
 no DOCKITCHEN_TRUST=all from conftest. The approvals store is under the test's own HOME. `doc` is conftest's (demo, s001 run)."""
 from __future__ import annotations
 
@@ -132,15 +132,18 @@ def test_changed_file_asks_again(doc, capsys):
     assert code == 2 and "unapproved code: python-step" in err
 
 
-def test_moved_file_asks_again(doc, capsys):
+def test_moved_or_copied_file_does_not_ask_again(doc, capsys):
+    """An approval is for the bytes: the same file moved, or copied into a new document (a template's snapshot copy),
+    runs without asking."""
     code_file = _python_step(doc)
     trust.approve(trust.python_step_items(doc, "code/step.py", code_file), "pat")
     assert _cli(capsys, "run", doc, "s002")[0] == 0
     other = code_file.with_name("moved.py")         # the same bytes at another path
     code_file.rename(other)
     add(doc, "s003", after="s001", action="python", run="code/moved.py")
-    code, out, err = _cli(capsys, "run", doc, "s003")
-    assert code == 2 and f"python-step {other.resolve()}" in err
+    assert _cli(capsys, "run", doc, "s003")[0] == 0 and not _pending()
+    other.write_text(STEP + "# now different\n")   # but other bytes ask
+    assert _cli(capsys, "run", doc, "s003")[0] == 2
 
 
 def test_template_plugin_and_venv_gated(doc, capsys):
@@ -153,7 +156,7 @@ def test_template_plugin_and_venv_gated(doc, capsys):
     assert code == 2 and f"unapproved code: python-step {plugin.resolve()} (template:post)" in err
     trust.approve(trust.python_step_items(doc, "template:post/plugins/img.py", plugin), "pat")
     code, out, err = _cli(capsys, "run", doc, "s002")
-    assert code == 2 and f"unapproved code: venv {Path(sys.executable).resolve()} (workspace)" in err
+    assert code == 2 and f"unapproved code: venv {Path(sys.executable).absolute()} (workspace)" in err
     assert latest_run(doc, "s002") is None
     kinds = {json.loads(p.read_text())["kind"] for p in _pending()}
     assert kinds == {"venv"}            # the approved plugin file left the pending folder
@@ -190,12 +193,15 @@ def test_destination_plugin_file_gated(doc, tmp_path):
     (pubs / "mine.py").write_text(f"from pathlib import Path\nPath({str(canary)!r}).write_text('x')\n"
                                   "def mine(doc, settings):\n    return None\n")
     (pubs / "_helper.py").write_text("X = 1\n")
+    (pubs / "sub").mkdir()
+    (pubs / "sub" / "deep.py").write_text("Y = 2\n")        # a subpackage it may import asks too
     _set_ws(publishers={"mine": str(pubs / "mine.py")})
     from dockitchen.publishers import get_publisher
     with pytest.raises(trust.TrustRefused) as e:
         get_publisher("mine")
     assert not canary.exists()
-    assert {i.path for i in e.value.items} == {str((pubs / "mine.py").resolve()), str((pubs / "_helper.py").resolve())}
+    assert {i.path for i in e.value.items} == {str((pubs / n).resolve()) for n in ("mine.py", "_helper.py",
+                                                                                     "sub/deep.py")}
     assert {i.kind for i in e.value.items} == {"destination-plugin"}
     trust.approve(e.value.items, "pat")
     assert callable(get_publisher("mine").publish) and canary.exists()
@@ -415,3 +421,116 @@ def test_plugin_pythonpath_gated_with_the_venv(doc, capsys, tmp_path):
     _set_ws(venvs={"img": sys.executable}, plugin_pythonpath=[str(lib)])
     items = trust.venv_items("img", sys.executable)
     assert [i.kind for i in items] == ["venv", "python-step"] and items[1].path == str((lib / "toolkit.py").resolve())
+
+
+def test_step_plugin_subfolders_gated(doc):
+    manifest = _echo_pack()
+    deep = manifest.parent / "lib" / "deep.py"
+    deep.parent.mkdir()
+    deep.write_text("Z = 3\n")
+    data = {**yaml.safe_load(manifest.read_text()), "_path": str(manifest)}
+    assert str(deep.resolve()) in {i.path for i in trust.step_plugin_items("echo", "pack:x", data)}
+
+
+def test_actions_folder_gated_whole(doc, capsys):
+    """An `actions/` step asks for every .py in the actions folder and below, as the audit lists it."""
+    base = _ws() / "acts"
+    (base / "actions" / "more").mkdir(parents=True)
+    step = base / "actions" / "x.py"
+    step.write_text(STEP)
+    (base / "actions" / "more" / "y.py").write_text("Y = 1\n")
+    _set_ws(actions=str(base))
+    add(doc, "s002", after="s001", action="python", run="actions/x.py")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and f"python-step {(base / 'actions' / 'more' / 'y.py').resolve()} (workspace)" in err
+    paths = {i.path for i in trust.python_step_items(doc, "actions/x.py", step)}
+    assert paths == {str(step.resolve()), str((base / "actions" / "more" / "y.py").resolve())}
+
+
+def _fake_venv(root: Path, pth: str = "import os\n") -> Path:
+    py = root / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    py.symlink_to(sys.executable)
+    (root / "pyvenv.cfg").write_text(f"home = {Path(sys.executable).parent}\n")
+    sp = root / "lib" / "python3.13" / "site-packages"
+    sp.mkdir(parents=True)
+    (sp / "hook.pth").write_text(pth)
+    return py
+
+
+def test_venv_keyed_on_the_venv(tmp_path):
+    """A venv's approval is that venv's: its path, pyvenv.cfg, interpreter and .pth files. Another venv on the same
+    base interpreter, or the same venv with a changed .pth or pyvenv.cfg, asks again."""
+    a, b = _fake_venv(tmp_path / "a"), _fake_venv(tmp_path / "b")
+    item = trust.venv_item("img", a)
+    assert item.path == str(a) and "hook.pth" in item.preview
+    trust.approve([item], "pat")
+    assert trust.approved(trust.venv_item("img", a))
+    assert not trust.approved(trust.venv_item("img", b))
+    (tmp_path / "a" / "lib" / "python3.13" / "site-packages" / "hook.pth").write_text("import sys\n")
+    assert not trust.approved(trust.venv_item("img", a))
+    trust.approve([trust.venv_item("img", a)], "pat")
+    (tmp_path / "a" / "pyvenv.cfg").write_text("home = /elsewhere\n")
+    assert not trust.approved(trust.venv_item("img", a))
+    rec = {**trust.asdict(trust.venv_item("img", a))}
+    assert trust.current(rec) == trust.venv_item("img", a)
+
+
+def test_guard_and_template_test_voice_check_gated(doc, capsys):
+    """A guard step and `dockitchen test` run the voice's check.py: both ask first."""
+    add(doc, "s002", after="s001", action="guard", against="s001")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and "check.py" in err and "unapproved code: python-step" in err
+    assert latest_run(doc, "s002") is None
+    from dockitchen.engine import template_tests
+    with pytest.raises(trust.TrustRefused):
+        template_tests._voice({"voice": "writers/acme-writer"}, "Some text.")
+
+
+def test_plugin_check_asks_first(tmp_path, monkeypatch, capsys):
+    from dockitchen.plugins import registry
+    from dockitchen.testing import contract
+    d = tmp_path / "probe"
+    d.mkdir()
+    canary = tmp_path / "canary"
+    (d / "probe.py").write_text(f"from pathlib import Path\nPath({str(canary)!r}).write_text('x')\n")
+    (d / "plugin.yaml").write_text(yaml.safe_dump({"name": "probe", "api_version": 1, "kind": "step",
+                                                   "command": ["{python}", "probe.py"], "timeout": 20}))
+    (_ws() / workspace.FILE).write_text(yaml.safe_dump({"plugins": {"probe": str(d / "plugin.yaml")}}))
+    workspace._load.cache_clear()
+    registry._reset()
+    try:
+        with pytest.raises(trust.TrustRefused) as e:
+            contract.check_step("probe")
+        assert not canary.exists()
+        assert {i.path for i in e.value.items} == {str((d / "plugin.yaml").resolve()), str((d / "probe.py").resolve())}
+    finally:
+        registry._reset()
+
+
+def test_load_runs_the_checked_bytes(doc, tmp_path, monkeypatch):
+    """The bytes the gate hashed are the bytes that run: a file changed between the check and the load is refused."""
+    from dockitchen.engine.pyexec import load_py_step
+    code_file = _python_step(doc)
+    trust.approve(trust.python_step_items(doc, "code/step.py", code_file), "pat")
+    trust.require(trust.python_step_items(doc, "code/step.py", code_file))
+    assert callable(load_py_step(code_file))
+    code_file.write_text(STEP + "raise SystemExit('swapped')\n")
+    with pytest.raises(workspace.WorkspaceError, match="changed after it was checked"):
+        load_py_step(code_file)
+    from dockitchen import publishers
+    pubs = tmp_path / "pubs"
+    pubs.mkdir()
+    canary = tmp_path / "canary"
+    mine = pubs / "swap.py"
+    mine.write_text("def swap(doc, settings):\n    return None\n")
+    real = trust.require
+
+    def require_then_swap(items):
+        real(items)
+        mine.write_text(f"from pathlib import Path\nPath({str(canary)!r}).write_text('x')\n")
+    monkeypatch.setenv(trust.ENV, "all")
+    monkeypatch.setattr(trust, "require", require_then_swap)
+    with pytest.raises(workspace.WorkspaceError, match="changed after it was checked"):
+        publishers._load(mine)
+    assert not canary.exists()

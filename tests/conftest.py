@@ -175,6 +175,7 @@ def _trust_all(request, monkeypatch):
     else:
         monkeypatch.setenv(trust.ENV, "all")
     monkeypatch.setattr(trust, "_warned", False)
+    monkeypatch.setattr(trust, "_checked", {})
 
 
 @pytest.fixture

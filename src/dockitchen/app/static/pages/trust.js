@@ -39,7 +39,8 @@
 
   function render(items) {
     shown = items;
-    dlg.querySelector('#trust-h').textContent = 'This document runs code from ' + sources(items);
+    dlg.querySelector('#trust-h').textContent = items.length ? 'This document runs code from ' + sources(items)
+      : 'Nothing waits for approval';
     var list = dlg.querySelector('.items');
     list.replaceChildren();
     items.forEach(function (it) {
@@ -92,8 +93,10 @@
       DK.emit('trust-approved', r);
     }, function (e) {
       setBusy(false);
-      if (e && e.status === 409 && e.sha256) {         // the file changed: show it as it is now
-        load(true).then(function () { error('The file changed; look again.'); });
+      if (e && e.status === 409 && e.sha256) {         // the file changed: show what is still pending as it is now
+        load(true).then(function (n) {
+          error(n ? 'The file changed; look again.' : 'The file changed. Run the document again to see the new code.');
+        });
         return;
       }
       error((e && e.error) || 'Could not approve it.');
@@ -103,12 +106,18 @@
   function load(keepOpen) {
     return DK.api('/api/trust/pending').then(function (r) {
       var items = (r && r.pending ? r.pending : []).filter(function (it) { return !dismissed[it.sha256]; });
-      if (!items.length) { if (!keepOpen && !busy) close(); return; }
-      if (busy) return;
+      if (!items.length) {
+        if (keepOpen && dlg && dlg.open) { render([]); dlg.querySelector('#trust-go').disabled = true; }
+        else if (!busy) close();
+        return 0;
+      }
+      if (busy) return items.length;
       if (!dlg) build();
       render(items);
+      dlg.querySelector('#trust-go').disabled = false;
       if (!dlg.open) dlg.showModal();
-      if (!keepOpen) dlg.querySelector('#trust-go').focus();
+      if (!keepOpen) dlg.querySelector('#trust-no').focus();     // the safe choice has the focus
+      return items.length;
     }, function () { /* the app is gone: nothing to ask */ });
   }
 

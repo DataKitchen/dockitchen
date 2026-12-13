@@ -637,13 +637,18 @@ browser on the link unless `--no-browser`; `--port 0` (the default) lets the sys
 
 Code from a workspace, a template or an org pack runs only after you approve it on your computer: a python step file
 and the code it can import (every .py in the document's recipe, its template snapshot included, or in the `actions`
-folder), a writer voice's `check.py`, a step plugin named by the workspace's or the org pack's `plugins:` map (its
-manifest and every .py beside it), a destination plugin file (and the publisher files next to it), a template
-plugin's `venv` interpreter (and the `plugin_pythonpath` folders' .py files), and a `command` destination's `argv` as
-the publish resolves it. Installed
-packages and DocKitchen's own code never ask. An approval is for one file's content at one real path, kept in
-`~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when that is set): a changed or moved
-file asks again. Approvals never go into a document, a prompt or a replay.
+folder), a writer voice's `check.py` (a draft in that voice, a guard step, `dockitchen test`), a step plugin named by
+the workspace's or the org pack's `plugins:` map (its manifest and every .py in its folder and below; `dockitchen
+plugin check` asks too, since checking a step runs it), a destination plugin file (and the publisher files in its
+folder and below), a template plugin's `venv` (and the `plugin_pythonpath` folders' .py files), and a `command`
+destination's `argv` as the publish resolves it. Installed packages and DocKitchen's own code never ask. An approval
+is for a file's content, kept in `~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when
+that is set): a changed file asks again; moving or copying it does not (a new document's template copy runs without
+asking when the template's code was approved). A `command` destination's approval is for its name and argv together;
+a `venv`'s is for that venv (its path, `pyvenv.cfg`, interpreter and site-packages `.pth` files), so approving one
+venv never approves another. The code that runs is the bytes that were checked, read once. Approvals never go into a
+document, a prompt or a replay. Replay (`dockitchen replay`, `check-replay`) stops at a refused step like at any
+failed step: it exits 1, not 2.
 
 On a terminal the command that wants to run the code shows it and asks `Run it? [y/N]`. Anywhere else (the app's
 jobs, an MCP client, CI, `--json`) it refuses, exits 2 with `unapproved code: <kind> <path> (<source>); approve it with

@@ -120,6 +120,8 @@ def check_step(name: str) -> list[str]:
     problems += [f"step {name}: {p}" for p in registry.step_manifest_problems(manifest)]
     if problems:
         return problems
+    from dockitchen import trust        # Step 2.5 Task 8: checking a step runs it, so it asks first like a run
+    trust.require(trust.step_plugin_items(name, plugin.source, manifest))
     from dockitchen.engine import step_host
     canary = "canary-" + secrets.token_hex(8)
     asked: list[str] = []

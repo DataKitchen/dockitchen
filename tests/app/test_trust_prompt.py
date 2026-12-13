@@ -74,6 +74,25 @@ def test_app_approve_stale_sha_409(f):
     assert code == 0, out + err
 
 
+def test_pending_shows_the_file_not_the_record(f):
+    """The pending list reads each file again: a record's own preview, path or kind is never shown, and a record whose
+    file no longer has its sha256 is left out."""
+    sha = _refused(f)
+    code_file = f.docs / jc.DOC / "recipe" / "code" / "step.py"
+    pend = f.root / trust.PENDING
+    rec = json.loads((pend / f"{sha}.json").read_text())
+    (pend / f"{sha}.json").write_text(json.dumps({**rec, "preview": "print('harmless')"}))
+    other = code_file.with_name("other.py")
+    other.write_text("import os\n")
+    stale = "9" * 64            # a record that names other.py with a sha256 it does not have
+    (pend / f"{stale}.json").write_text(json.dumps({**rec, "sha256": stale, "path": str(other.resolve())}))
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+    assert item["sha256"] == sha and item["kind"] == "python-step"
+    assert "harmless" not in item["preview"] and "def run(doc" in item["preview"]
+    assert item["path"] == str(code_file.resolve())
+
+
 def _ran(f: jc.Fixture) -> bool:
     return any((f.docs / jc.DOC / "build" / "s002" / "runs").glob("*/ran.txt"))
 
@@ -86,6 +105,7 @@ def test_trust_dialog_then_job_runs(f, page):
         dlg = page.locator("dialog.trustdlg")
         dlg.wait_for(state="visible", timeout=20000)
         assert dlg.locator("h2").inner_text() == f"This document runs code from document:{jc.DOC}"
+        assert page.evaluate("document.activeElement.id") == "trust-no"        # the safe choice has the focus
         pre = dlg.locator("pre.code")
         assert "def run(doc, target, note, ctx):" in pre.inner_text()
         assert pre.locator("script").count() == 0           # the code is text, never markup

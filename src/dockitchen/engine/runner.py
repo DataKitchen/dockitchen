@@ -569,6 +569,7 @@ def _guard(r: _Run) -> Document:
     if incumbent is None:
         raise RuntimeError(f"against step {st.against} has not run")
     persona = _personas(r)[0]
+    _trusted(r, lambda trust: trust.voice_check_items(persona.check_script))      # the guard runs its check.py
     locks = load_locks(r.doc)
     cand_step = next((s for s in list_steps(r.doc) if s.id == st.after), None)
     points = [cand_step.body] if cand_step and cand_step.body.strip() else []

@@ -2,21 +2,27 @@
 person approved it, by its content.
 
 Code that asks first, as `dockitchen audit` lists it: a python step file and what it can import (every .py in the
-document's recipe, its template snapshot included, or in the `actions` folder), a writer voice's `check.py` (asked
-before the model call), a step plugin named by the workspace's or the org pack's `plugins:` map (its manifest, every
-.py beside it and the files it names), a destination plugin file (and the publisher files next to it, which it may
+document's recipe, its template snapshot included, or in the whole `actions` folder, subfolders included), a writer
+voice's `check.py` (a draft asks before the model call; a guard step and `dockitchen test` ask too), a step plugin
+named by the workspace's or the org pack's `plugins:` map (its manifest, every .py in its folder and below and the
+files it names; `dockitchen plugin check` asks too), a destination plugin file (and the publisher files next to it, which it may
 import), a template plugin's `venv` interpreter (and the `plugin_pythonpath` folders' .py files), and a `command`
 destination's argv as the publish resolves it. Installed packages (entry points) and DocKitchen's own
 bundled code are trusted by install and never ask.
 
-An approval is per content and place: the file's sha256 plus its real path, kept in the user's
-`<config dir>/dockitchen/trust.yaml`:
+An approval is per content: a file's sha256, wherever the file is (a template's snapshot copy in a new document
+asks no more than the template did). It is kept in the user's `<config dir>/dockitchen/trust.yaml`:
 
     approved:
-      <sha256>: {path, paths: [every approved real path], kind, source, approved_at, by}
+      <sha256>: {path, paths: [the real paths it was approved at], kind, source, approved_at, by}
 
-A changed file (a new sha256) or a moved one (a path not in `paths`) asks again. A `command` destination's sha256 is
-that of the canonical JSON `{"argv": [...], "destination": <name>}`.
+A changed file (a new sha256) asks again; moving or copying it does not. Two items key on more than bytes: a
+`command` destination's sha256 is that of the canonical JSON `{"argv": [...], "destination": <name>}`, and a `venv`'s
+is that of the venv's path, its `pyvenv.cfg`, its interpreter's bytes and its site-packages `.pth` files (approving
+one venv never approves another).
+
+The code that runs is the bytes the gate hashed: `checked_bytes(path)` reads a file once for the loader and refuses
+when it no longer has the sha256 the gate let run.
 
 `require(items)` is the gate the engine calls before it loads or runs such code:
 - every item approved (or bundled): return;
@@ -59,6 +65,7 @@ KINDS = ("python-step", "step-plugin", "backend-plugin", "destination-plugin", "
 FLAG = "--trust-all"
 
 _warned = False
+_checked: dict[str, str] = {}      # real path -> the sha256 the gate let run (checked_bytes runs those bytes only)
 
 
 @dataclass(frozen=True)
@@ -177,16 +184,18 @@ def python_step_items(doc: str, run: str, path) -> list[CodeItem]:
     if is_bundled(path) or not Path(path).is_file():     # a missing file: the step says so when it loads it
         return []
     path = Path(path).resolve()
+    from dockitchen.engine.config import doc_paths
+    recipe = doc_paths(doc).recipe.resolve()
+    folder = recipe if _inside(path, recipe) else path.parent
     if run.startswith("template:"):
         parts = Path(run.split(":", 1)[1]).parts
         source = f"template:{parts[0] if parts else '?'}"
     elif Path(run).parts[:1] == ("actions",):
         source = source_of(path)
+        from dockitchen.engine.pyexec import actions_root
+        folder = Path(actions_root()) / "actions"       # the whole actions folder, as the audit lists it
     else:
         source = f"document:{doc}"
-    from dockitchen.engine.config import doc_paths
-    recipe = doc_paths(doc).recipe.resolve()
-    folder = recipe if _inside(path, recipe) else path.parent
     others = [p for p in _py_files(folder) if p.resolve() != path]
     return [item_for_file("python-step", path, source, name=run),
             *(item_for_file("python-step", p, source) for p in others)]
@@ -199,9 +208,30 @@ def voice_check_items(script) -> list[CodeItem]:
     return [item_for_file("python-step", script, source_of(script), name="check.py")]
 
 
+def _sha_file(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def venv_item(name: str, python) -> CodeItem:
-    """A template plugin's interpreter from the workspace's `venvs:` map (a pack never sets venvs)."""
-    return item_for_file("venv", python, "workspace", name=name)
+    """A template plugin's interpreter from the workspace's `venvs:` map (a pack never sets venvs). Its sha256 covers
+    the venv's place and what decides what runs there: the interpreter path as named (not resolved: two venvs share
+    one base binary), the resolved binary's bytes, `pyvenv.cfg`, and every site-packages `.pth` file (they run code at
+    start). FileNotFoundError when the interpreter is not there."""
+    py = Path(python).expanduser().absolute()
+    binary = py.resolve()
+    venv = py.parent.parent
+    cfg = venv / "pyvenv.cfg"
+    pth = sorted({p for pat in ("lib/python*/site-packages/*.pth", "Lib/site-packages/*.pth") for p in venv.glob(pat)
+                  if p.is_file()}) if cfg.is_file() else []
+    parts = {"path": str(py), "interpreter": _sha_file(binary),
+             "pyvenv.cfg": _sha_file(cfg) if cfg.is_file() else "",
+             "pth": {p.relative_to(venv).as_posix(): _sha_file(p) for p in pth}}
+    sha = hashlib.sha256(json.dumps(parts, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    lines = [f"interpreter {binary}"]
+    if cfg.is_file():
+        lines += [f"{cfg}:", *cfg.read_text(encoding="utf-8", errors="replace").splitlines()[:PREVIEW_LINES]]
+    lines += [f".pth {p.relative_to(venv).as_posix()}" for p in pth]
+    return CodeItem("venv", name, str(py), "workspace", sha, "\n".join(lines))
 
 
 def venv_items(name: str, python) -> list[CodeItem]:
@@ -237,7 +267,7 @@ def step_plugin_items(name: str, registry_source: str, manifest: dict) -> list[C
     if source is None or not path:
         return []
     folder = Path(path).resolve().parent
-    files = [Path(path), *sorted(folder.glob("*.py"))]       # every .py beside the manifest, as the audit lists
+    files = [Path(path), *_py_files(folder)]       # every .py in its folder and below, as the audit lists
     for arg in [*(manifest.get("command") or []), *(manifest.get("files") or [])]:
         p = Path(str(arg))
         p = p if p.is_absolute() else folder / p
@@ -247,12 +277,12 @@ def step_plugin_items(name: str, registry_source: str, manifest: dict) -> list[C
 
 
 def destination_file_items(path) -> list[CodeItem]:
-    """A destination plugin file and every other .py file in its folder (it may import them)."""
+    """A destination plugin file and every other .py file in its folder and below (it may import them)."""
     path = Path(path).resolve()
     if is_bundled(path):
         return []
     source = source_of(path)
-    files = [path] + sorted(p for p in path.parent.glob("*.py") if p.resolve() != path and p.is_file())
+    files = [path] + [p for p in _py_files(path.parent) if p.resolve() != path]
     return [item_for_file("destination-plugin", f, source) for f in files]
 
 
@@ -328,9 +358,11 @@ def _approvals() -> list[dict]:
 
 
 def approved(item: CodeItem) -> bool:
+    """By sha256 alone: the same bytes are the same approval wherever they are (a venv's and a command's sha256
+    already hold their place and name)."""
     if item.source == "bundled" or item.source.startswith("entry-point:"):
         return True
-    return any(item.path in _paths(a[item.sha256]) for a in _approvals() if item.sha256 in a)
+    return any(item.sha256 in a for a in _approvals())
 
 
 def _save(entries: dict) -> None:
@@ -446,6 +478,8 @@ def current(rec: dict) -> CodeItem | None:
         return item_for_command(str(rec.get("name")), [str(a) for a in argv], str(rec.get("source")),
                                 str(rec.get("path")))
     try:
+        if rec.get("kind") == "venv":
+            return venv_item(str(rec.get("name")), str(rec.get("path")))
         return item_for_file(str(rec.get("kind")), str(rec.get("path")), str(rec.get("source")),
                              name=str(rec.get("name") or "") or None)
     except OSError:
@@ -499,11 +533,30 @@ def _unique(items) -> list[CodeItem]:
     return out
 
 
+def _remember(items: list[CodeItem]) -> None:
+    for i in items:
+        if i.kind not in ("command-destination", "venv"):
+            _checked[i.path] = i.sha256
+
+
+def checked_bytes(path) -> bytes:
+    """The bytes to run for `path`, read once: when the gate let a sha256 run at that path and the file now holds
+    other bytes (it changed between the check and the load), refuse rather than run what nobody looked at."""
+    real = Path(path).resolve()
+    data = real.read_bytes()
+    want = _checked.get(str(real))
+    if want is not None and hashlib.sha256(data).hexdigest() != want:
+        raise WorkspaceError(f"unapproved code: {real} changed after it was checked; run it again to be asked")
+    return data
+
+
 def require(items) -> None:
     """Return when every item may run; else ask on a terminal, or refuse (TrustRefused) and record it as pending."""
     global _warned
-    todo = _unique(i for i in ([items] if isinstance(items, CodeItem) else items) if not approved(i))
+    items = [items] if isinstance(items, CodeItem) else list(items)
+    todo = _unique(i for i in items if not approved(i))
     if not todo:
+        _remember(items)
         return
     mode = (os.environ.get(ENV) or "").strip().lower()
     if mode == "all":
@@ -511,11 +564,13 @@ def require(items) -> None:
             _warned = True
             print(f"warning: {ENV}=all: code nobody approved runs without asking ({todo[0].line()})",
                   file=sys.stderr, flush=True)
+        _remember(items)
         return
     if mode != "refuse" and _interactive():
         if _ask(todo, "Run it? [y/N] "):
             from dockitchen import identity
             approve(todo, identity.user())
+            _remember(items)
             return
         raise TrustRefused(todo)
     argv = {}
@@ -575,7 +630,18 @@ def _audit_items(file: Path) -> tuple[list[CodeItem], list[dict]]:
             continue
         kind, path, source = str(e.get("kind") or ""), str(e.get("path") or ""), str(e.get("source") or "workspace")
         name = str(e.get("name") or "") or None
+        want = str(e.get("sha256") or "")
         try:
+            if kind == "venv":       # the audit hashes the interpreter's bytes; the approval is the whole venv's
+                s = _settings()
+                py = s.venvs.get(name or "") if s is not None else None
+                if py is None:
+                    raise ValueError("no venv by that name in this workspace")
+                if want and _sha_file(Path(py).resolve()) != want:
+                    refused.append({"path": path, "reason": "it changed since the audit; run dockitchen audit again"})
+                    continue
+                items.append(venv_item(str(name), py))
+                continue
             if kind == "command-destination" and source.startswith("document:"):
                 st = _command_step(source.split(":", 1)[1], [], path=path)
                 if st is None:
@@ -598,7 +664,6 @@ def _audit_items(file: Path) -> tuple[list[CodeItem], list[dict]]:
         except (OSError, ValueError, yaml.YAMLError) as err:
             refused.append({"path": path, "reason": f"cannot read it: {err}"})
             continue
-        want = str(e.get("sha256") or "")
         mine = next((i for i in got if i.path == str(Path(path).resolve())), got[0] if got else None)
         if want and mine is not None and mine.sha256 != want:
             refused.append({"path": path, "reason": "it changed since the audit; run dockitchen audit again"})

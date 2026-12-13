@@ -3,7 +3,8 @@
     GET  /api/trust/pending     {pending: [{sha256, kind, name, path, source, preview, asked_at, job}]}
     POST /api/trust/approve     {sha256: [<sha256>, ...], job?: <id>} -> {approved: [<sha256>...], job: <id>|null}
 
-`pending` is what this workspace refused (`.dockitchen/trust/pending/`), each with the failed job that asked for it
+`pending` is what this workspace refused (`.dockitchen/trust/pending/`), each shown as it is on disk now (kind, path,
+preview read again; a record whose file is gone or changed since is left out: the next run asks again), each with the failed job that asked for it
 when there is one (the job whose worker ran the refused command, else the newest failed job that ended after it was
 asked and whose error says `unapproved code`). Approving takes only items that are pending now, each with the sha256
 it was recorded with: a file that changed since gets 409 "the file changed; look again" and nothing is approved. The
@@ -61,7 +62,9 @@ def pending(req: Request) -> dict:
         failed = _failed_jobs(root) if recs else []
         out = []
         for rec in recs:
-            item = trust.item_of(rec)
+            item = trust.current(rec)       # what is on disk now, never the record's own words
+            if item is None or item.sha256 != rec.get("sha256"):
+                continue                    # gone or changed since it was asked for: the next run asks again
             out.append({"sha256": item.sha256, "kind": item.kind, "name": item.name, "path": item.path,
                         "source": item.source, "preview": item.preview, "asked_at": rec.get("asked_at"),
                         "job": _job_for(root, rec, failed)})

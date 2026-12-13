@@ -53,8 +53,8 @@ def _load(path: Path) -> types.ModuleType:
     spec = importlib.util.spec_from_file_location(modname, path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[modname] = mod
-    try:
-        spec.loader.exec_module(mod)
+    try:        # the bytes the gate hashed, read once
+        exec(compile(trust.checked_bytes(path), str(path), "exec"), mod.__dict__)  # noqa: S102 - approved code
     except BaseException:
         sys.modules.pop(modname, None)
         raise

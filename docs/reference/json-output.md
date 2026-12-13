@@ -138,6 +138,9 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `template show` | `template-show.json` | `name`, `label`, `description`, `version`, `extends`, `template`, `files`, `sources`, `destinations`, `calls`, `documents` |
 | `template upgrade` | `template-upgrade.json` | `doc`, `template`, `version`, `upgraded` |
 | `test` | `test.json` | `cases`, `failed`; with `--live`, `live` instead |
+| `trust approve` | `trust-approve.json` | `approved` (each `sha256`, `kind`, `name`, `source`, `path`), `refused` (each `path`, `reason`) |
+| `trust forget` | `trust-forget.json` | `forgot` |
+| `trust list` | `trust-list.json` | `items`: `sha256`, `kind`, `name`, `source`, `path`, `status` (`approved` or `pending`) |
 | `unclaim` | `unclaim.json` | `doc`, `commit`, `pushed` |
 | `view` | `view.json` | (none) |
 | `workspace add` | `workspace-add.json` | `name`, `path` |
