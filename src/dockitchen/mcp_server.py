@@ -19,6 +19,7 @@ from typing import TextIO
 
 from dockitchen import __version__, jobs, mcp_tools
 
+MAX_LINE = 4 * 1024 * 1024     # bytes in one message line; a longer line is refused (-32700) and skipped
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 INSTRUCTIONS = (
@@ -110,6 +111,34 @@ def _answer(line: str, ctx: Context) -> dict | None:
                      f"internal error: {type(e).__name__}")
 
 
+def _lines(stdin):
+    """The lines of `stdin` as text, read as bytes (its `buffer` when it has one) and decoded one by one: a line that
+    is not UTF-8 or is longer than MAX_LINE gives an error string (`_BAD`) instead, and the next line is read."""
+    raw = getattr(stdin, "buffer", stdin)
+    while True:
+        line = raw.readline(MAX_LINE + 1)
+        if not line:
+            return
+        if len(line) > MAX_LINE and not line.endswith(b"\n" if isinstance(line, bytes) else "\n"):
+            while True:                     # skip the rest of the long line
+                rest = raw.readline(MAX_LINE)
+                if not rest or rest.endswith(b"\n" if isinstance(rest, bytes) else "\n"):
+                    break
+            yield _BAD(f"a line is longer than {MAX_LINE} bytes")
+            continue
+        if isinstance(line, bytes):
+            try:
+                line = line.decode("utf-8")
+            except UnicodeDecodeError:
+                yield _BAD("a line is not UTF-8")
+                continue
+        yield line
+
+
+class _BAD(str):
+    """A line that could not be read: the reason."""
+
+
 def serve(stdin: TextIO, stdout: TextIO, ctx: Context | None = None) -> int:
     """Answer one JSON message per line of `stdin` on `stdout` until EOF (then 0). Anything else this process prints
     while it serves goes to stderr."""
@@ -117,17 +146,18 @@ def serve(stdin: TextIO, stdout: TextIO, ctx: Context | None = None) -> int:
     saved = sys.stdout
     sys.stdout = sys.stderr
     try:
-        while True:
-            line = stdin.readline()
-            if not line:
-                return 0
+        for line in _lines(stdin):
             jobs.reap()
-            if not line.strip():
+            if isinstance(line, _BAD):
+                answer = _fail(None, PARSE_ERROR, f"parse error: {line}")
+            elif not line.strip():
                 continue
-            answer = _answer(line, ctx)
+            else:
+                answer = _answer(line, ctx)
             if answer is not None:
                 stdout.write(json.dumps(answer) + "\n")
                 stdout.flush()
+        return 0
     finally:
         sys.stdout = saved
 
@@ -149,9 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     ctx = _context()
     if ctx.root is None:
         _log(f"no workspace ({ctx.error}); every tool will say so")
-    for stream in (sys.stdin, sys.stdout):
-        try:
-            stream.reconfigure(encoding="utf-8", newline="\n" if stream is sys.stdout else None)
-        except (AttributeError, ValueError):
-            pass
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    except (AttributeError, ValueError):
+        pass
     return serve(sys.stdin, sys.stdout, ctx)

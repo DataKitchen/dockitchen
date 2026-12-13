@@ -233,9 +233,8 @@ def test_flag_like_argument_refused(client, ws):
             ("status", {"doc": "alpha", "extra": 1}, "unknown key 'extra'"),
             ("status", {}, "missing doc"),
             ("claim", {"doc": "alpha", "note": "see {step}"}, "arguments.note"),
-            ("branch", {"doc": "alpha", "step": "s001", "yes": True,
-                        "versions": [{"name": "a", "instruction": "use {file:body.md}"}]},
-             "arguments.versions[0].instruction")]:
+            ("comment_add", {"doc": "alpha", "body": "b", "quote": "use {file:body.md}"}, "arguments.quote"),
+            ("request_publish", {"doc": "alpha", "settings": {"slug": "{step}"}}, "arguments.settings.slug")]:
         r = client.tool(name, **args)
         assert r["isError"] is True, (name, r)
         assert field in r["structuredContent"]["error"], (name, r)
@@ -339,3 +338,94 @@ def test_handle_in_process():
     r = mcp_server.handle({"jsonrpc": "2.0", "id": "a", "method": "tools/call",
                            "params": {"name": "claims", "arguments": {}}}, ctx)
     assert r["result"]["isError"] and r["result"]["structuredContent"]["error"] == "no workspace: none here"
+
+
+# --- fix round 1 ---
+
+def test_bad_bytes_and_long_lines_are_parse_errors(client):
+    """A line that is not UTF-8, or longer than MAX_LINE: -32700 with id null, and the server keeps serving."""
+    client.n = 0
+    stream = client.proc.stdin.buffer
+    client.proc.stdin.flush()
+    stream.write(b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n{"x": "\xff"}\n'
+                 b'{"jsonrpc": "2.0", "id": 2, "method": "ping"}\n')
+    stream.write(b"[" * (mcp_server.MAX_LINE + 10) + b"\n" + b'{"jsonrpc": "2.0", "id": 3, "method": "ping"}\n')
+    stream.flush()
+    answers = [client.read() for _ in range(5)]
+    assert answers[0] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert answers[1]["id"] is None and answers[1]["error"]["code"] == -32700 and "UTF-8" in answers[1]["error"]["message"]
+    assert answers[2] == {"jsonrpc": "2.0", "id": 2, "result": {}}
+    assert answers[3]["id"] is None and answers[3]["error"]["code"] == -32700 and "longer" in answers[3]["error"]["message"]
+    assert answers[4] == {"jsonrpc": "2.0", "id": 3, "result": {}}
+    assert client.close() == (0, "")
+
+
+def test_branch_instructions_never_reach_argv(client, ws):
+    """A version's instruction (free text) goes through --versions-file: never in job.json, the log or argv."""
+    secret = "Open with the customer's $(quote) {step}: CANARY-INSTRUCTION"
+    versions = [{"name": "short", "instruction": secret}, {"name": "long", "instruction": "Make it longer."}]
+    plan = client.tool("branch", doc="alpha", step="s001", versions=versions, then="none", yes=False)
+    assert plan["isError"] is False, plan
+    assert any(ln.startswith("version short:") for ln in plan["structuredContent"]["lines"])
+    assert any(ln.startswith("version long:") for ln in plan["structuredContent"]["lines"])
+    ws.responses.write_text(json.dumps([f"<text>{DRAFT}</text>"] * 4))
+    r = client.tool("branch", doc="alpha", step="s001", versions=versions, then="none", yes=True)
+    assert r["isError"] is False, r
+    job = r["structuredContent"]["job"]
+    client.wait(job)
+    d = ws.root / jobs.DIR / job
+    for name in ("job.json", "log.txt"):
+        assert "CANARY-INSTRUCTION" not in (d / name).read_text(), name
+    calls = json.loads((d / "job.json").read_text())["calls"]
+    assert calls == [["branch", "alpha", "s001", "--versions-file={file:versions.yaml}", "--then=none", "--yes"]]
+    assert yaml.safe_load((d / "files" / "versions.yaml").read_text())["short"] == secret
+    dup = client.tool("branch", doc="alpha", step="s001", versions=versions[:1] * 2, yes=False)
+    assert dup["isError"] and "arguments.versions" in dup["structuredContent"]["error"]
+
+
+def test_versions_file_matches_version(ws, tmp_path):
+    """`branch --versions-file` plans the same versions as `--version`."""
+    f = tmp_path / "v.yaml"
+    f.write_text(yaml.safe_dump({"a": "Shorter: cut it.", "b": "Longer."}))
+    by_file = json.loads(json_cases._must(["branch", "alpha", "s001", "--versions-file", str(f), "--then", "none",
+                                           "--json"], ws.env, ws.root))
+    by_flag = json.loads(json_cases._must(["branch", "alpha", "s001", "--version", "a: Shorter: cut it.",
+                                           "--version", "b: Longer.", "--then", "none", "--json"], ws.env, ws.root))
+    assert by_file["lines"] == by_flag["lines"]
+    f.write_text("- not a mapping\n")
+    code, out, _ = json_cases.run_json(["branch", "alpha", "s001", "--versions-file", str(f), "--json"], ws.env, ws.root)
+    assert code == 2 and "versions-file" in json.loads(out)["error"]
+
+
+def test_unicode_tricks_refused_before_anything_is_written(client, ws):
+    before = tree(ws.root)
+    client.n += 1
+    client.send('{"jsonrpc": "2.0", "id": %d, "method": "tools/call", "params": {"name": "draft", "arguments": '
+                '{"doc": "alpha", "instruction": "bad \\ud800 text"}}}' % client.n)
+    r = client.read()["result"]
+    assert r["isError"] and "arguments.instruction" in r["structuredContent"]["error"]
+    r = client.tool("run_step", doc="alpha", step="s٣٣٣")      # Arabic-Indic digits are not [0-9]
+    assert r["isError"] and "arguments.step" in r["structuredContent"]["error"]
+    r = client.tool("request_publish", doc="alpha", settings={"slug": "x" * (mcp_tools.SETTING_MAX + 1)})
+    assert r["isError"] and "arguments.settings.slug" in r["structuredContent"]["error"]
+    assert tree(ws.root) == before
+    assert not (ws.root / jobs.DIR).exists()
+
+
+def test_pick_version_waits_for_a_live_job(client, ws):
+    """pick_version on a document a job is working on is refused, naming the job."""
+    from dockitchen import portable
+    job_id = jobs.new_id()
+    d = jobs.ensure_dir(ws.root) / job_id
+    d.mkdir()
+    (d / "job.json").write_text(json.dumps({"id": job_id, "tool": "draft", "doc": "alpha", "calls": [["status"]],
+                                            "status": "running", "pid": None, "locked": True,
+                                            "started_at": "2026-12-13T10:00:00+00:00", "workspace": str(ws.root)}))
+    held = portable.hold_lock(d / jobs.ALIVE)
+    try:
+        r = client.tool("pick_version", doc="alpha", version="s001")
+        assert r["isError"] and r["structuredContent"]["error"].startswith(f"job {job_id} is still running on alpha")
+        assert client.tool("status", doc="alpha")["isError"] is False       # reading is fine
+    finally:
+        held.close()
+    assert client.tool("pick_version", doc="alpha", version="s001")["isError"] is False

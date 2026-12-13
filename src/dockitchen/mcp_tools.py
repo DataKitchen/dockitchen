@@ -38,12 +38,13 @@ from dockitchen import jobs, portable
 from dockitchen.engine.ids import STEP_RE
 from dockitchen.engine.templates_lib import check_schema
 
+SETTING_MAX = 4000  # characters in one publish setting's value
 TIMEOUT = 600       # seconds a synchronous tool may run
 STATE = ".dockitchen/mcp"   # under the workspace root: a sync tool's files while it runs (ignores itself)
 
 # Design call 5's patterns
 DOC = r"^[a-z0-9][a-z0-9-]*$"
-STEP = rf"^(?:{STEP_RE}|seed)$"
+STEP = rf"^(?:{STEP_RE.replace(chr(92) + 'd', '[0-9]')}|seed)$"     # ASCII digits only (\d is any Unicode digit)
 VERSION = r"^[a-z0-9][a-z0-9-]{0,39}$"
 COMMENT = r"^c[0-9]{8}-[0-9]{6}-[a-z0-9]{1,16}(-[0-9]+)?$"
 NAME = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"          # a reviewer, a person
@@ -128,9 +129,18 @@ def _new_files(a: dict) -> dict[str, str]:
 
 
 def _branch(a: dict) -> list[list[str]]:
-    versions = [f"--version={v['name']}: {v['instruction']}" for v in a.get("versions") or []]
+    names = [v["name"] for v in a.get("versions") or []]
+    if len(set(names)) != len(names):
+        raise ArgError("arguments.versions: each version needs its own name")
+    versions = ["--versions-file={file:versions.yaml}"] if names else []
     return [["branch", a["doc"], a["step"], *versions, *_opt("then", a.get("then")), *_opt("pick", a.get("pick")),
              *_flag("resume", a.get("resume")), *_flag("yes", a["yes"])]]
+
+
+def _branch_files(a: dict) -> dict[str, str]:
+    """The versions' instructions (free text) as `--versions-file`'s YAML mapping: name -> instruction."""
+    versions = {v["name"]: v["instruction"] for v in a.get("versions") or []}
+    return {"versions.yaml": yaml.safe_dump(versions, allow_unicode=True, sort_keys=False)} if versions else {}
 
 
 def _loop(a: dict) -> list[list[str]]:
@@ -143,6 +153,8 @@ def _request(a: dict) -> list[list[str]]:
     for k, v in settings.items():
         if not re.search(KEY.replace("$", r"\Z"), k) or not isinstance(v, str):
             raise ArgError(f"arguments.settings.{k}: needs a key of lowercase letters, digits and _, and a text value")
+        if len(v) > SETTING_MAX:
+            raise ArgError(f"arguments.settings.{k}: at most {SETTING_MAX} characters")
     sets = [f"--set={k}={v}" for k, v in settings.items()]
     return [["publish-queue", "request", a["doc"], *([a["target"]] if a.get("target") else []),
              *_opt("step", a.get("step")), *sets]]
@@ -221,7 +233,7 @@ _TOOLS = [
                "pick": {"type": "string", "enum": ["human", "judge"], "description": "who picks the version"},
                "resume": _bool("finish a branch from this step that stopped"), "yes": A_YES},
               ("doc", "step", "yes")),
-         _branch, job=True, read_only=False),
+         _branch, job=True, read_only=False, files=_branch_files, in_files=("versions",)),
     Tool("loop", "Review and revise from a step until a condition holds. yes: false shows the plan; yes: true runs "
          "it as a background job.",
          _obj({"doc": A_DOC, "step": A_STEP, "until": _s(UNTIL, "ai_score<X, score>=N[:rubric] or no_high_points"),
@@ -244,7 +256,7 @@ _TOOLS = [
          _obj({"doc": A_DOC, "target": _s(DOC, "the destination (default: the template's)"),
                "step": _s(STEP, "the step to publish (default: main's)"),
                "settings": {"type": "object", "description": "settings such as slug, description, tags (key -> "
-                            "text)", "additionalProperties": {"type": "string", "maxLength": 4000}}}, ("doc",)),
+                            "text)", "additionalProperties": {"type": "string", "maxLength": SETTING_MAX}}}, ("doc",)),
          _request, job=False, read_only=False),
     Tool("comment_add", "Comment on a document (or a request: someone is asked to act).",
          _obj({"doc": A_DOC, "body": _text("the comment"), "step": _s(STEP, "the step it is about"),
@@ -288,6 +300,7 @@ _TOOLS = [
 ]
 
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
+WAIT_FOR_JOBS = ("pick_version", "new_document")    # sync tools that would change what a running job works on
 
 
 def listing() -> list[dict]:
@@ -318,6 +331,11 @@ def check(tool: Tool, arguments) -> None:
     errs = check_schema(arguments, tool.input_schema, "arguments")
     if errs:
         raise ArgError("; ".join(errs))
+    for where, text in _strings(arguments, "arguments"):
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ArgError(f"{where}: not valid Unicode text (a lone surrogate)") from None
     for key, value in arguments.items():
         if key in tool.in_files:
             continue
@@ -410,6 +428,12 @@ def call(name: str, arguments: dict, root: Path) -> dict:
     except ArgError as e:
         return result(_error(str(e)))
     root = Path(root)
+    doc = arguments.get("doc")
+    if name in WAIT_FOR_JOBS and doc and (root / jobs.DIR).is_dir():
+        live = jobs._live_on(root / jobs.DIR, doc)
+        if live:
+            return result(_error(f"job {live} is still running on {doc}: wait until job_status says it is done, "
+                                 f"then {name} again"))
     if tool.job and arguments.get("yes", True):
         try:
             started = jobs.start(root, name, arguments.get("doc"), calls, files)

@@ -1691,6 +1691,22 @@ def _branch_versions(version_args, sets):
     return versions
 
 
+def _version_args(args) -> list[str]:
+    """The `name: instruction` of every --version, then of every entry of --versions-file (a YAML mapping of
+    name -> instruction: free text that never passes through argv)."""
+    out = list(args.version or [])
+    if getattr(args, "versions_file", None):
+        try:
+            data = yaml.safe_load(Path(args.versions_file).read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as e:
+            raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}")
+        if not isinstance(data, dict) or not data or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
+            raise BadInput("--versions-file must hold a YAML mapping of version name -> instruction")
+        out += [f"{k}: {v}" for k, v in data.items()]
+    return out
+
+
 def _pick_arg(value: str) -> str:
     """`--pick` value: the old name of `human` is accepted and mapped (engine.branches.LEGACY_PICKS), never shown."""
     from dockitchen.engine import branches
@@ -1703,6 +1719,8 @@ def _branch_cmd(args) -> str:
     parts = ["branch", args.doc, args.step]
     for v in args.version or []:
         parts += ["--version", v]
+    if getattr(args, "versions_file", None):
+        parts += ["--versions-file", args.versions_file]
     for x in args.version_set or []:
         parts += ["--version-set", x]
     for flag, val in (("--then", args.then), ("--pick", args.pick)):
@@ -1745,9 +1763,10 @@ def _cmd_branch_resume_template(args) -> int:
 def cmd_branch(args) -> int:
     from dockitchen.engine.branches import plan_branch, run_branch, unfinished
     doc = args.doc
-    if args.resume and not args.version:
+    version_args = _version_args(args)
+    if args.resume and not version_args:
         return _cmd_branch_resume_template(args)
-    versions = _branch_versions(args.version, args.version_set)
+    versions = _branch_versions(version_args, args.version_set)
     then = _parse_then(args.then)
     try:
         plan = plan_branch(doc, args.step, versions, then, args.pick, resume=args.resume)
@@ -1981,6 +2000,8 @@ def _parser() -> argparse.ArgumentParser:
 
     p = cmd("branch", cmd_branch, "make named versions from a step")
     p.add_argument("--version", action="append", metavar='"name: instruction"')
+    p.add_argument("--versions-file", metavar="FILE",
+                   help="a YAML mapping of version name -> instruction (as --version, read from a file)")
     p.add_argument("--version-set", action="append", metavar="name.key=value",
                    help="key: label, voice, panel (comma list) or destination")
     p.add_argument("--then", help="review (default), none, loop:<until>[:<rounds>]")

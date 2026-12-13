@@ -498,18 +498,21 @@ with that command's exit code. With `--json` it prints that command's JSON objec
 
 `dockitchen mcp` serves the workspace's documents to an MCP client (an AI agent or an editor) on stdin and stdout:
 JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
-plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`).
+plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`), so the
+`dockitchen` command must be on your PATH: install it with `uv tool install git+https://github.com/DataKitchen/dockitchen`. A line that is not UTF-8
+or is longer than 4 MiB gets a parse error (-32700), and the server goes on.
 
 Its tools run `dockitchen` commands with `--json` and answer their JSON object (`isError` when it holds `error`):
 `workspace`, `list_documents`, `status`, `list_templates`, `show_template`, `diff`, `new_document`, `pick_version`,
 `request_publish`, `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `claim`, `unclaim`, `claims`,
 `job_status` and `job_result` answer at once. `draft`, `run_step`, `review` and `apply_points` start a background job
 and answer its id; `branch`, `loop` and `replay` do so with `yes: true`, and with `yes: false` answer the plan. A
-`review` without `reviewers` uses the document's panel.
+`review` without `reviewers` uses the document's panel. `pick_version` and `new_document` wait for a job running on
+the document: they are refused, naming the job, until it has finished.
 
 Arguments are data. Names (document, template, step, version, comment id, target, reviewer) must match their
-patterns, so none can start with `-`; free text (an instruction, review points, a comment body, template inputs) goes
-to the command through a file. A note, a quote, a publish setting or a branch version's instruction may not hold
+patterns, so none can start with `-`; free text (an instruction, review points, a comment body, template inputs, a
+branch version's instruction) goes to the command through a file. A note, a quote or a publish setting may not hold
 `{step}` or `{file:...}`. Outside any workspace the server still starts and lists its tools; each tool answers
 `no workspace: <why>`.
 
