@@ -23,7 +23,7 @@ FORWARDING = {
     "job": ("jobs", "background jobs: list | status <id> | result <id>"),
     "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),
     "app": ("app.command", "open the local web app on 127.0.0.1 (prints its link)"),
-    # 2.5 Task 6: sync
+    "sync": ("sync_cmd", "pull (fast-forward only) and push the workspace's repo: --pull, --push"),
 
 
     # 2.5 Task 8: trust

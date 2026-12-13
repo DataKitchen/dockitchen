@@ -1,0 +1,213 @@
+/* Settings (Step 2.5, Task 6): the mockup's renderSettings. Reviewers, voices and image styles are read-only lists
+   from the org pack; the only edits are the writer and judge models (saved to dockitchen.workspace.yaml) and the
+   Pull and Push buttons. Everything from the workspace reaches the page through DK.el (textContent), never as HTML. */
+(function () {
+  'use strict';
+  var el = DK.el;
+
+  function clock() {
+    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function clockOf(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function modelLabel(id) {            // claude-sonnet-5-5 -> Claude Sonnet 5.5; anything else as it is
+    var m = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
+    return m ? 'Claude ' + m[1].charAt(0).toUpperCase() + m[1].slice(1) + ' ' + m[2] + '.' + m[3] : id;
+  }
+  function words(n) { return n.toLocaleString('en-US') + ' words'; }
+
+  var gitLine = null;                 // the git status line, so a save can refresh it
+  var Q = { n: 0 };                   // the draw counter: a late answer to an old draw is dropped
+
+  function render(main) {
+    var ticket = ++Q.n;
+    main.append(header());
+    var holder = el('div', 'sgrid');
+    holder.append(el('p', 'sub', 'Loading settings…'));
+    main.append(holder);
+    DK.api('/api/settings').then(function (s) {
+      if (ticket !== Q.n) return;
+      holder.replaceChildren();
+      draw(holder, s);
+    }, function (e) {
+      if (ticket !== Q.n) return;
+      holder.replaceChildren(DK.emptyState('Settings could not be read', e.error || 'Reload the page to try again.'));
+    });
+  }
+
+  function header() {
+    var ph = el('div', 'ph'), h = el('div');
+    h.append(el('h1', null, 'Settings'),
+      el('p', null, 'Saved to dockitchen.workspace.yaml in this workspace. Reviewers, voices and image styles come from the org pack.'));
+    ph.append(h);
+    return ph;
+  }
+
+  function section(grid, title, rows, foot) {
+    var p = el('section', 'panel');
+    p.append(el('h2', null, title));
+    rows.forEach(function (r) { p.append(r); });
+    if (foot) p.append(foot);
+    grid.append(p);
+    return p;
+  }
+  function srow(label, help, vals) {
+    var r = el('div', 'srow'), l = el('div', 'lab', label);
+    if (help) l.append(el('small', null, help));
+    var v = el('div', 'val');
+    vals.forEach(function (x) { v.append(typeof x === 'string' ? el('span', null, x) : x); });
+    r.append(l, v);
+    return r;
+  }
+  function empty(title, text) {
+    var e = el('div', 'empty');
+    e.append(el('b', null, title), el('span', null, text));
+    return e;
+  }
+
+  function draw(grid, s) {
+    // Reviewers
+    if (s.reviewers.length) {
+      var t = el('table'), hr = el('tr');
+      hr.append(el('th', null, 'Reviewer'), el('th', null, 'Reads as'), el('th', 'hide-sm', 'Used by'));
+      var th = el('thead'); th.append(hr); t.append(th);
+      var tb = el('tbody');
+      s.reviewers.forEach(function (r) {
+        var tr = el('tr');
+        tr.append(el('td', null, r.label), el('td', 'sub', r.who), el('td', 'hide-sm sub', r.used_by || 'No template yet'));
+        tb.append(tr);
+      });
+      t.append(tb);
+      var w = el('div', 'tablewrap'); w.append(t);
+      section(grid, 'Reviewers', [w]);
+    } else {
+      section(grid, 'Reviewers', [empty('No reviewers yet', 'Add one to the org pack to review documents with it.')]);
+    }
+    // Voices
+    section(grid, 'Voices', s.voices.length ? s.voices.map(function (v, i) {
+      var note = v.note ? v.note + ' ' : '';
+      return srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']);
+    }) : [empty('No voices yet', 'Add one to the org pack to write documents in it.')]);
+    // Image styles
+    section(grid, 'Image styles', s.image_styles.length ? s.image_styles.map(function (st) {
+      return srow(st.label, st.used_by ? 'Used by ' + st.used_by : null, [st.note || '']);
+    }) : [empty('No image styles yet', 'Add one to the org pack to use images in documents.')]);
+    // Connections
+    var gitRow = gitBlock(s.git);
+    var models = modelsBlock(s.models);
+    var access = el('div', 'val-lines');
+    (s.access.length ? s.access : ['No model backend is installed.']).forEach(function (ln) { access.append(el('span', 'mono', ln)); });
+    section(grid, 'Connections', [
+      srow('Git', 'Where documents are saved', gitRow.nodes),
+      srow('Models', 'Used by every template unless it names its own', models.nodes),
+      srow('Model access', null, [access])
+    ], models.foot);
+  }
+
+  // ---- Git: the status line, Pull and Push ----
+  function gitBlock(git) {
+    var where;
+    if (git.state === 'not a git repo') where = 'Not a git repo';
+    else if (!git.remote) where = 'No remote · ' + git.branch + ' · ' + git.state;
+    else where = git.remote + ' · ' + git.branch + ' · ' + git.state;
+    var line = el('span', 'mono', where); line.id = 'git-where'; gitLine = line;
+    var btns = el('div', 'inline');
+    var pull = el('button', 'btn sm', 'Pull'), push = el('button', 'btn sm', 'Push');
+    pull.type = push.type = 'button'; pull.id = 'git-pull'; push.id = 'git-push';
+    var msg = el('span', 'sub'); msg.id = 'git-msg';
+    msg.setAttribute('role', 'status');
+    var err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert');
+    var none = !git.remote;
+    if (none) {
+      pull.disabled = push.disabled = true;
+      msg.textContent = git.state === 'not a git repo' ? 'This workspace is not in a git repo.' : 'This workspace has no git remote. Connect one with dockitchen connect git.';
+    } else {
+      msg.textContent = git.last_pull ? 'Last pulled at ' + clockOf(git.last_pull) : 'Not pulled yet';
+    }
+    var target = git.remote ? git.remote + '/' + git.branch : '';
+    function run(which, button) {
+      err.hidden = true;
+      pull.disabled = push.disabled = true;
+      msg.textContent = which === 'pull' ? 'Pulling…' : 'Pushing…';
+      DK.api('/api/settings/git/' + which, { method: 'POST', body: {} }).then(function (r) {
+        var n = which === 'pull' ? r.pulled : r.pushed;
+        if (which === 'pull') msg.textContent = n ? 'Pulled ' + DK.plural(n, 'commit') + ' at ' + clock() : 'Up to date with ' + target + ' at ' + clock();
+        else msg.textContent = n ? 'Pushed ' + DK.plural(n, 'commit') + ' at ' + clock() : 'Nothing to push. Commits are made when a step finishes.';
+        pull.disabled = push.disabled = false;
+        refreshLine(line);
+      }, function (e) {
+        msg.textContent = which === 'pull' ? 'Pull failed' : 'Push failed';
+        err.textContent = e.error || 'The command failed.';
+        err.hidden = false;
+        pull.disabled = push.disabled = false;
+        button.focus();
+      });
+    }
+    pull.onclick = function () { run('pull', pull); };
+    push.onclick = function () { run('push', push); };
+    btns.append(pull, push, msg);
+    return { nodes: [line, btns, err] };
+  }
+  function refreshLine(line) {
+    DK.api('/api/settings').then(function (s) {
+      var g = s.git;
+      line.textContent = g.state === 'not a git repo' ? 'Not a git repo' : (g.remote || 'No remote') + ' · ' + g.branch + ' · ' + g.state;
+    }, function () { /* the line stays as it was */ });
+  }
+
+  // ---- Models: two selects and the save bar ----
+  function modelsBlock(m) {
+    var saved = { writer: m.writer, judge: m.judge };
+    function select(id, value) {
+      var sel = el('select'); sel.id = id;
+      m.choices.forEach(function (c) {
+        var o = el('option', null, modelLabel(c)); o.value = c; if (c === value) o.selected = true; sel.append(o);
+      });
+      return sel;
+    }
+    var wl = el('label', 'field'), jl = el('label', 'field');
+    var ws = select('set-writer', m.writer), js = select('set-judge', m.judge);
+    wl.append(el('span', null, 'Writer model'), ws);
+    jl.append(el('span', null, 'Judge model'), el('small', null, 'The meta-reviewer and the AI score'), js);
+    var foot = el('div', 'savebar'), msg = el('span', 'sub', 'No changes'), save = el('button', 'btn pri', 'Save changes');
+    save.type = 'button'; save.disabled = true; save.id = 'set-save'; msg.id = 'set-msg';
+    msg.setAttribute('role', 'status');
+    var err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert');
+    function dirty() {
+      var ch = ws.value !== saved.writer || js.value !== saved.judge;
+      save.disabled = !ch;
+      msg.textContent = ch ? 'Unsaved changes' : 'No changes';
+      err.hidden = true;
+    }
+    ws.onchange = dirty; js.onchange = dirty;
+    save.onclick = function () {
+      var body = {};
+      if (ws.value !== saved.writer) body.writer = ws.value;
+      if (js.value !== saved.judge) body.judge = js.value;
+      save.disabled = true; err.hidden = true; msg.textContent = 'Saving…';
+      DK.api('/api/settings/models', { method: 'POST', body: body }).then(function (r) {
+        saved = { writer: r.models.writer, judge: r.models.judge };
+        ws.value = saved.writer; js.value = saved.judge;
+        msg.textContent = 'Saved to dockitchen.workspace.yaml at ' + clock();
+        if (gitLine) refreshLine(gitLine);
+      }, function (e) {
+        err.textContent = e.error || 'The models could not be saved.'; err.hidden = false;
+        msg.textContent = 'Unsaved changes'; save.disabled = false;
+      });
+    };
+    foot.append(msg, save);
+    var fnode = el('div'); fnode.append(foot, err);
+    return { nodes: [wl, jl], foot: fnode };
+  }
+
+  DK.page('settings', {
+    match: /^\/settings\/?$/, tab: 'settings', live: false,
+    title: function () { return 'Settings'; },
+    render: render
+  });
+})();
