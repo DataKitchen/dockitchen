@@ -62,3 +62,29 @@ change's own commit after it. It never pushes other local commits and never forc
 command that makes steps commits its document's folder and pushes it too (see
 [Git sync](../reference/commands.md#git-sync)); a session that runs `dockitchen commit` afterwards gets `nothing to
 commit` and carries on.
+
+## Tell a channel about requests and publishes
+
+Add `notify:` to the workspace file to send a message when someone asks for a review, mentions someone with `@name`
+in a comment, or a document is published or fails to publish:
+
+```yaml
+notify:
+  - on: [request, mention, publish, publish_failed]
+    kind: slack           # a Slack incoming webhook: the body is {"text": "..."}
+    secret: SLACK_HOOK    # the name of the key that holds the webhook URL
+  - on: [publish_failed]
+    kind: webhook         # any receiver: the body is the JSON payload
+    secret: OPS_HOOK
+```
+
+The URL never goes in the workspace file: a Slack webhook URL holds its token. Put it in an environment variable or
+the keychain under the name `secret:` gives (`url:` in a rule is refused). Messages name a rule by its secret's name
+and never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` (`id`, `kind`, `body`,
+`assignees`, `mentions`) or `publish` (`target`, `path`, `error`). For email, point a webhook rule at a service that
+turns a webhook into mail.
+
+A send that fails (a missing key, an error answer, no answer within 10 seconds) is a warning: the command's exit
+code and a publish request's recorded result stay the same. A dry run sends nothing, `publish --pending` sends one
+message per request, and `DOCKITCHEN_NOTIFY=off` turns sending off. Nothing about notifications goes into a step's
+inputs.

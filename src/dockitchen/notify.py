@@ -1,0 +1,228 @@
+"""Notifications (Step 2.4, Design call 10): tell a Slack channel or a webhook about requests, mentions and publishes.
+
+The workspace file lists the rules:
+
+    notify:
+      - on: [request, mention, publish, publish_failed]
+        kind: slack            # an incoming webhook: the body is {"text": ...}
+        secret: SLACK_HOOK     # the URL is this key's value (keys.get: the environment, then the keychain)
+      - on: [publish_failed]
+        kind: webhook          # any receiver: the body is the payload below
+        secret: OPS_HOOK
+
+The URL lives only in the named secret, never in the workspace file: a Slack webhook keeps its token in the URL's
+path. Messages name a rule by its secret's name and never show the URL or any part of it.
+
+The payload: `{event, doc, step, by, text, comment?: {id, kind, body, assignees, mentions}, publish?: {target, path,
+error}}`. Sending never raises, never runs inside a recorded step, and never changes a command's exit code or a
+request's recorded result: a failed send is a warning. `DOCKITCHEN_NOTIFY=off` turns sending off (publish --pending
+sets it for its subprocesses, so a publish notifies once). Nothing here is read into a prompt or a step's inputs.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Optional
+from urllib.parse import unquote, urlsplit
+
+from dockitchen.workspace import FILE, WorkspaceError
+
+EVENTS = ("request", "mention", "publish", "publish_failed")
+KINDS = ("slack", "webhook")
+TIMEOUT = 10
+ENV_OFF = "DOCKITCHEN_NOTIFY"
+URL_KEYS = ("url", "webhook", "webhook_url")
+MAX_QUOTE = 200
+MAX_ERROR = 300
+_NO_URL = "notify: put the URL in a secret (secret: <name>), never in the workspace file"
+
+
+@dataclass(frozen=True)
+class Rule:
+    on: tuple[str, ...]
+    kind: str
+    secret: str
+
+
+def _rule(n: int, item) -> Rule:
+    where = f"{FILE}: notify entry {n}"
+    if not isinstance(item, dict):
+        raise WorkspaceError(f"{where} must be a mapping of on, kind and secret")
+    if any(k in item for k in URL_KEYS):
+        raise WorkspaceError(_NO_URL)
+    on = item.get("on")
+    on = [on] if isinstance(on, str) else on
+    if not isinstance(on, list) or not on or not all(isinstance(e, str) for e in on):
+        raise WorkspaceError(f"{where}: on must list events, some of {', '.join(EVENTS)}")
+    bad = [e for e in on if e not in EVENTS]
+    if bad:
+        raise WorkspaceError(f"{where}: unknown event {bad[0]!r}; one of {', '.join(EVENTS)}")
+    kind = item.get("kind")
+    if kind not in KINDS:
+        raise WorkspaceError(f"{where}: kind must be {' or '.join(KINDS)}")
+    secret = item.get("secret")
+    if not isinstance(secret, str) or not secret.strip():
+        raise WorkspaceError(f"{where} needs secret: the name of the key that holds the URL")
+    if "://" in secret or "/" in secret or "?" in secret:   # the URL itself where its name belongs; never echoed
+        raise WorkspaceError(_NO_URL)
+    return Rule(on=tuple(dict.fromkeys(on)), kind=kind, secret=secret.strip())
+
+
+def rules_from(value) -> tuple[Rule, ...]:
+    """The workspace file's `notify:` as rules (() when absent). WorkspaceError for anything else than a list of
+    `{on, kind, secret}`, an unknown event or kind, a missing secret, or a URL in the file. No message shows a value
+    that could be the URL."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise WorkspaceError(f"{FILE}: notify must be a list of {{on, kind, secret}} entries")
+    return tuple(_rule(n, item) for n, item in enumerate(value, 1))
+
+
+# -- messages -------------------------------------------------------------------------------------------------------
+
+def _one_line(text, limit: int) -> str:
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= limit else s[:limit]
+
+
+def text_for(event: str, payload: dict) -> str:
+    """The one-line message of `event`."""
+    doc, step, by = payload.get("doc"), payload.get("step"), payload.get("by") or "someone"
+    c = payload.get("comment") or {}
+    p = payload.get("publish") or {}
+    if event == "request":
+        who = ", ".join(c.get("assignees") or []) or "someone"
+        return f"DocKitchen: {by} asked {who} for a review of {doc} ({step}): {_one_line(c.get('body'), MAX_QUOTE)}"
+    if event == "mention":
+        who = ", ".join(c.get("mentions") or []) or "someone"
+        return f"DocKitchen: {by} mentioned {who} on {doc} ({step}): {_one_line(c.get('body'), MAX_QUOTE)}"
+    if event == "publish":
+        where = f": {p['path']}" if p.get("path") else ""
+        return f"DocKitchen: published {doc} ({step}) to {p.get('target')}{where}"
+    if event == "publish_failed":
+        from dockitchen.jsonout import scrub
+        return f"DocKitchen: publishing {doc} to {p.get('target')} failed: {scrub(_one_line(p.get('error'), MAX_ERROR))}"
+    raise ValueError(f"unknown event {event!r}")
+
+
+def payload(event: str, doc: str, step: Optional[str], by: Optional[str], *, comment: Optional[dict] = None,
+            publish: Optional[dict] = None) -> dict:
+    """The event's payload, its `text` filled in."""
+    out = {"event": event, "doc": doc, "step": step, "by": by}
+    extra = {}
+    if comment is not None:
+        extra["comment"] = {k: comment.get(k) for k in ("id", "kind", "body", "assignees", "mentions")}
+    if publish is not None:
+        extra["publish"] = {k: publish.get(k) for k in ("target", "path", "error")}
+    out["text"] = text_for(event, {**out, **extra})
+    return {**out, **extra}
+
+
+# -- sending --------------------------------------------------------------------------------------------------------
+
+def off() -> bool:
+    return (os.environ.get(ENV_OFF) or "").strip().lower() == "off"
+
+
+def _rules() -> tuple[Rule, ...]:
+    from dockitchen import workspace
+    s = workspace.current()
+    return s.notify if s is not None else ()
+
+
+def _slack_text(text: str) -> str:
+    """Slack reads `<...>` as links and mentions (`<!channel>`): a comment's words stay words."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _hidden(text: str, url: str) -> str:
+    """`text` with no part of `url` that could carry a secret: the webhook publisher's sanitizer, then the URL as
+    shown (which keeps the path, where Slack keeps its token) and the path itself as `***`."""
+    from dockitchen.publishers.webhook import shown
+    u = urlsplit(url)
+    for part in (url, shown(url), u.path, unquote(u.path), u.query, unquote(u.query), u.username, u.password,
+                 u.fragment):
+        if part and part != "/" and len(part) > 1:
+            text = text.replace(part, "***")
+    return text
+
+
+def _reason(err: BaseException, url: str) -> str:
+    """Why a send failed, with no part of the URL in it (`type(err).__name__` alone when even that cannot be
+    worked out, such as for a URL urllib cannot split)."""
+    from dockitchen.publishers.webhook import safe_reason
+    try:
+        if isinstance(err, urllib.error.HTTPError):
+            return f"answered {err.code}"
+        if isinstance(err, (urllib.error.URLError, OSError)):
+            return _hidden(safe_reason(err, url), url) or type(err).__name__
+        if isinstance(err, ValueError):
+            return _hidden(str(err), url) or type(err).__name__
+        return _hidden(f"{type(err).__name__}: {err}", url)
+    except Exception:  # noqa: BLE001
+        return type(err).__name__
+
+
+def _post(url: str, body: dict) -> None:
+    from dockitchen.publishers.webhook import _NoRedirect
+    if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
+        raise ValueError("the secret's value is not an http or https address")
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+                                 method="POST")
+    with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as resp:
+        status = resp.status
+    if not 200 <= status < 300:
+        raise ValueError(f"answered {status}")
+
+
+def send(event: str, payload: dict) -> list[str]:
+    """Send `event` to every rule whose `on` has it; the failures, each also a warning. Never raises."""
+    failures: list[str] = []
+    try:
+        if off():
+            return failures
+        rules = [r for r in _rules() if event in r.on]
+    except Exception as e:  # noqa: BLE001 - a notification never stops a command
+        rules = []
+        failures.append(f"notifications not sent: {type(e).__name__}")
+    from dockitchen import jsonout, keys
+    if not rules:
+        for f in failures:
+            jsonout.warn(f)
+        return failures
+    text = payload.get("text") or text_for(event, payload)
+    for r in rules:
+        url = None
+        try:
+            url = keys.get(r.secret)
+            if not url:
+                raise LookupError(f"secret {r.secret} is not set (environment variable or keychain entry)")
+            _post(url, {"text": _slack_text(text)} if r.kind == "slack" else {**payload, "text": text})
+        except Exception as e:  # noqa: BLE001 - a failed send is a warning, whatever it was
+            why = str(e) if isinstance(e, LookupError) else _reason(e, url or "")
+            msg = f"notification {r.kind} (secret {r.secret}) failed: {why}"
+            failures.append(msg)
+            jsonout.warn(msg)
+    return failures
+
+
+def comment_events(doc: str, c) -> list[str]:
+    """After a comment is saved: `request` for a request, `mention` when the body names someone with @."""
+    out: list[str] = []
+    body = c.to_dict()
+    if c.kind == "request":
+        out += send("request", payload("request", doc, c.step, c.author, comment=body))
+    if c.mentions:
+        out += send("mention", payload("mention", doc, c.step, c.author, comment=body))
+    return out
+
+
+def publish_event(doc: str, step: Optional[str], by: Optional[str], target: Optional[str], *,
+                  path: Optional[str] = None, error: Optional[str] = None) -> list[str]:
+    """After a publish: `publish` when it worked, `publish_failed` (with the error) when it did not."""
+    event = "publish_failed" if error else "publish"
+    return send(event, payload(event, doc, step, by, publish={"target": target, "path": path, "error": error}))

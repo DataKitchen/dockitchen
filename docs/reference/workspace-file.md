@@ -292,3 +292,13 @@ stops and names `dockitchen org fetch`; nothing runs on the product's defaults. 
 How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pulling and pushing to you;
 `{sync: auto}` pulls (`--ff-only`) before a change and pushes the one commit it just made, never other local commits.
 See [Git sync](commands.md#git-sync).
+
+### `notify`
+
+A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <name>}`. `on` names the events:
+`request` (a comment with assignees), `mention` (a comment naming someone with `@name`), `publish` and
+`publish_failed`. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
+payload. The URL comes only from the key `secret` names (an environment variable or keychain entry); a `url`,
+`webhook` or `webhook_url` key, or a URL as the secret's name, is refused. Messages name a rule by its secret and
+never show the URL. A failed send is a warning; `DOCKITCHEN_NOTIFY=off` turns sending off. `workspace --json` does not
+list the rules. See [Tell a channel about requests and publishes](../how-to/workspaces.md#tell-a-channel-about-requests-and-publishes).

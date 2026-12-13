@@ -21,6 +21,8 @@ relative to the folder that holds it:
     site_repo_url: <url>          # the website repo's clone URL
     procedures: {name: path}      # procedure files the pages and messages name: canvas, library, geo
     git: {sync: manual|auto}      # default manual
+    notify: [{on: [request, mention, publish, publish_failed], kind: slack|webhook, secret: NAME}]
+                                  # the URL only in the named secret (notify.py)
     publishers: {name: path}      # publisher modules by name
     plugins: {name: path}         # plugin manifests (plugin.yaml) by name (plugins/registry.py)
     include_labels: {...}         # include file stem -> label; the first entry is the house-rules include
@@ -141,6 +143,7 @@ class Settings:
     voice_references: tuple[str, ...] = ()        # relative to each writer voice's folder (personas.load_persona)
     org: OrgSpec | None = None
     org_root: Path | None = None                  # the pack's folder: the cache checkout or the local override
+    notify: tuple = ()                            # notify.Rule per `notify:` entry; never in as_json (Design call 10)
 
     def as_json(self) -> dict:
         s = lambda p: None if p is None else str(p)  # noqa: E731
@@ -195,7 +198,7 @@ KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpa
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
         "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
         "publishers", "plugins", "include_labels", "kind_accent", "site_hero_script", "library_title", "org",
-        "publisher_kinds", "voice_references")
+        "publisher_kinds", "voice_references", "notify")
 GIT_SYNC = ("manual", "auto")
 CONTENT_KINDS = ("templates", "personas", "destinations")
 
@@ -268,6 +271,11 @@ def _git(data: dict) -> dict:
     return git
 
 
+def _notify(data: dict) -> tuple:
+    from dockitchen import notify
+    return notify.rules_from(data.get("notify"))
+
+
 def _from_mapping(root: Path, data: dict) -> Settings:
     pack, org = None, None
     if data.get("org") is not None:
@@ -318,6 +326,7 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         voice_references=one("voice_references", _rel_paths(data, "voice_references")),
         org=org,
         org_root=None if pack is None else pack.root,
+        notify=_notify(data),
     )
 
 

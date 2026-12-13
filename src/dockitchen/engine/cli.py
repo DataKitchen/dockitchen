@@ -1459,6 +1459,9 @@ def _publish_step(args) -> int:
             return OK
         result = dest.publish(parent, settings)
     except (FileExistsError, ValueError) as e:
+        if not getattr(args, "dry_run", False):
+            from dockitchen import identity, notify
+            notify.publish_event(doc, st.id, identity.user(), st.publisher, error=str(e))
         raise BadInput(f"publish {st.id}: {e}")
     run = store.new_run(doc, st.id)
     (run / "document.md").write_text(parent.render())
@@ -1480,6 +1483,8 @@ def _publish_step(args) -> int:
     rec = result.record
     args.publish_record = {"path": rec.get("path"),     # auto-sync commits these too (engine/stepcmd.own_paths)
                            "copied": list(rec.get("images_copied") or []) + list(rec.get("images") or [])}
+    from dockitchen import identity, notify     # off in publish --pending's subprocesses: the caller notifies once
+    notify.publish_event(doc, st.id, identity.user(), st.publisher, path=rec.get("path"))
     return OK
 
 

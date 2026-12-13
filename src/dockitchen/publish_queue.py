@@ -343,6 +343,8 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
     in the workspace root. `result` plus status done (step, path, copied, webp_note, overwrote) or failed (error);
     a publish step that failed is dropped again. The new step is `add --json`'s `step`, the publisher's record
     `publish --json`'s `record`."""
+    from dockitchen.notify import ENV_OFF
+    env = {**env, ENV_OFF: "off"}       # the publish subprocess never notifies: the caller does, once (Design call 10)
     sets = [x for k, v in settings.items() for x in ("--set", _set_arg(k, v))]
     after = ["--after", pinned] if pinned else []
     code, added, err = _json_run(["add", doc, "publish", "--publisher", publisher, *after, *sets], env)
@@ -439,7 +441,19 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     if dry_run:
         return {**result, "status": "would-publish", "publisher": r["publisher"], "settings": r["settings"],
                 **({"step": pinned} if pinned else {})}
-    return _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({}), result)
+    out = _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({}), result)
+    _notify(out, None)
+    return out
+
+
+def _notify(res: dict, by: str | None) -> None:
+    """The publish or publish_failed notification of one result (never a dry run's)."""
+    if res.get("status") not in ("done", "failed"):
+        return
+    from dockitchen import identity, notify
+    error = None if res["status"] == "done" else str(res.get("error") or "failed")
+    notify.publish_event(str(res.get("doc")), res.get("step"), by or identity.user(), res.get("target"),
+                         path=res.get("path"), error=error)
 
 
 def _git_top() -> Path | None:
@@ -516,6 +530,7 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
         if res["status"] == "failed":
             _fail_request(path, res)
         req = yaml.safe_load(path.read_text()) or {}
+        _notify(res, str(req.get("requested_by") or "").strip() or None)
         doc = res.get("doc") or req.get("doc")
         if not doc:
             continue
@@ -630,7 +645,12 @@ def main(argv: list[str] | None = None) -> int:
         if sync is not None:
             _commit_request(sync, f, req)
         return 0
-    results = [process_one(p, a.dry_run) for p in pending()]
+    results = []
+    for p in pending():
+        req = yaml.safe_load(p.read_text()) or {}
+        results.append(process_one(p, a.dry_run))
+        if not a.dry_run:
+            _notify(results[-1], str(req.get("requested_by") or "").strip() or None)
     print(json.dumps(results))
     return 0
 

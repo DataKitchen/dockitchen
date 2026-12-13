@@ -78,7 +78,8 @@ def test_new_keys_parse_and_default(tmp_path):
     assert s.git == {"sync": "auto"} and s.extra == {"later": 1}
     j = s.as_json()
     assert j["procedures"] == {"canvas": str(other.resolve() / "p/c.md")} and j["git"] == {"sync": "auto"}
-    assert set(KEYS) <= set(j)
+    assert set(KEYS) - {"notify"} <= set(j)
+    assert "notify" not in j and s.notify == ()      # the rules are never shown (Step 2.4 Design call 10)
 
 
 @pytest.mark.parametrize("text,match", [

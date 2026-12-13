@@ -34,6 +34,17 @@ def shown(url: str) -> str:
     return urlunsplit((u.scheme, host + (f":{port}" if port else ""), u.path, "", ""))
 
 
+def safe_reason(err: BaseException, url: str) -> str:
+    """Why a POST to `url` failed, as messages may show it: the error's reason with the URL as shown() shows it and
+    its user part, password, query and fragment as `***`."""
+    reason = str(getattr(err, "reason", err)).replace(url, shown(url))
+    u = urlsplit(url)
+    for part in (u.username, u.password, u.query, u.fragment):
+        if part:
+            reason = reason.replace(part, "***")
+    return reason
+
+
 class WebhookDestination:
     name = "webhook"
     CONTRACT_SETTINGS = {"url": "http://127.0.0.1:9/contract"}
@@ -78,12 +89,7 @@ class WebhookDestination:
         except urllib.error.HTTPError as e:
             raise ValueError(f"webhook {shown(settings['url'])} answered {e.code} {e.reason}") from None
         except (urllib.error.URLError, OSError) as e:
-            reason = str(getattr(e, "reason", e)).replace(settings["url"], shown(settings["url"]))
-            u = urlsplit(settings["url"])
-            for part in (u.username, u.password, u.query, u.fragment):
-                if part:
-                    reason = reason.replace(part, "***")
-            raise ValueError(f"webhook {shown(settings['url'])} failed: {reason}") from None
+            raise ValueError(f"webhook {shown(settings['url'])} failed: {safe_reason(e, settings['url'])}") from None
         if not 200 <= status < 300:
             raise ValueError(f"webhook {shown(settings['url'])} answered {status}")
         return PublishResult(target="webhook", record={"status": status})

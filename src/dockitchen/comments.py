@@ -346,7 +346,10 @@ def _add(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
 
 def _add_pulled(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
     c = _build(doc, body, **kw)
-    return c, save(doc, c, message(doc, c, "reply" if c.thread_parent else "add"), pulled=True)
+    sha = save(doc, c, message(doc, c, "reply" if c.thread_parent else "add"), pulled=True)
+    from dockitchen import notify
+    notify.comment_events(doc, c)       # after the file is saved and committed; a failed send is a warning
+    return c, sha
 
 
 def add(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = None, target: Optional[str] = None,
