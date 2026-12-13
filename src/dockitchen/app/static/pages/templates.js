@@ -177,7 +177,7 @@
     return s + 'Cost: ' + t.calls_text + '. Progress shows in Jobs.';
   }
 
-  function formPanel(t, prefill) {
+  function formPanel(t, prefill, like) {
     var fp = el('section', 'panel'), h = el('h2', null, 'Start a document');
     h.id = 'tf-h';
     fp.setAttribute('aria-labelledby', 'tf-h');
@@ -243,7 +243,10 @@
       }
       busy = true;
       brief.disabled = go.disabled = true;
-      DK.api('/api/templates/' + encodeURIComponent(t.name) + '/start', { method: 'POST', body: { inputs: inputs, draft: draft } })
+      // "Make another like this" (?like=<doc>): the same form starts `again <doc> <new>`, so what the form does not
+      // name is copied from <doc>
+      var url = like ? '/api/docs/' + encodeURIComponent(like) + '/again' : '/api/templates/' + encodeURIComponent(t.name) + '/start';
+      DK.api(url, { method: 'POST', body: { inputs: inputs, draft: draft } })
         .then(function (r) { DK.go('/docs/' + encodeURIComponent(r.doc)); },
           function (e) {
             busy = false;
@@ -284,7 +287,7 @@
       left.append(listPanel(templates, name));
       if (t && !t.error) detailPanels(t).forEach(function (p) { left.append(p); });
       else if (t && t.error) left.append(DK.emptyState("Can't read this template", t.error));
-      grid.append(left, formPanel(t, prefill));
+      grid.append(left, formPanel(t, prefill, res[1] || keep ? like : null));
       main.replaceChildren(header(t, name), grid);
       main.dataset.templatesDrawn = name || '';
     });
