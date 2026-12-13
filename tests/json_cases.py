@@ -398,7 +398,15 @@ CASES.update({
                        ["sync", "--pull", "--json"]][1],
 
 
-    # 2.5 Task 7
+    # 2.5 Task 7: a lost job (its worker gone mid-job, written by hand) is cancelled; nothing of it is left to drop
+    "job cancel": lambda f: ["job", "cancel", subprocess.run(
+        [sys.executable, "-c", "import json, sys\nfrom pathlib import Path\nfrom dockitchen import jobs\n"
+         "root = Path(sys.argv[1]); job = jobs.new_id(); d = jobs.ensure_dir(root) / job; d.mkdir()\n"
+         "(d / 'log.txt').write_text('')\n"
+         "(d / 'job.json').write_text(json.dumps({'id': job, 'tool': 'draft', 'doc': 'alpha', 'calls': [['status', "
+         "'alpha']], 'status': 'running', 'pid': None, 'started_at': '2026-12-13T10:00:00+00:00', 'workspace': "
+         "str(root), 'locked': True}))\nprint(job)", str(f.root)],
+        cwd=f.root, check=True, capture_output=True, text=True, env={**os.environ, **f.env}).stdout.strip(), "--json"],
 
 
     # 2.5 Task 8

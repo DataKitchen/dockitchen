@@ -1,0 +1,4 @@
+/* Jobs (Step 2.5, Task 7). The panel, its rows and the progress bar are app.css (the mockup's lines 159-171); this
+   only keeps a long or unbroken document title or error inside the panel. */
+.ac .job .l1 .jt { min-width: 0; overflow-wrap: anywhere; }
+.ac .job .l3 > span { min-width: 0; overflow-wrap: anywhere; }

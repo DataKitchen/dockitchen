@@ -1,0 +1,51 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "job cancel",
+ "description": "`dockitchen job cancel <id> --json`: stop a running (or lost) job; the steps it added whose run did not finish are dropped.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "a step that could not be dropped, and why"
+  },
+  "job": {
+   "type": "string",
+   "pattern": "^j[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$",
+   "description": "the job's id"
+  },
+  "status": {
+   "const": "cancelled"
+  },
+  "dropped": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the steps dropped, newest first"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "job",
+  "status",
+  "dropped"
+ ]
+}
