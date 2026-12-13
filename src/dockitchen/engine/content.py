@@ -75,7 +75,8 @@ def content_dirs(kind: Kind) -> tuple[Path, ...]:
 
     No $WRITER_DOCS: the workspace's own folder, then the org pack's (Settings.layers).
     $WRITER_DOCS naming the workspace's own documents root (the template-plugin host, runner.py): the sandbox's
-    folder, then the workspace's, then the pack's, without repeats.
+    folder, then the workspace's, then the pack's, without repeats; with no such folder there, the layers as without
+    $WRITER_DOCS (so content_dir and the first of these agree).
     Any other $WRITER_DOCS (a test sandbox) is exclusive, as before layers: only $WRITER_DOCS/<kind>. A sandbox with no
     templates/ or destinations/ folder of its own reads the workspace's layers for that kind (templates_root did)."""
     _check(kind)
@@ -87,6 +88,8 @@ def content_dirs(kind: Kind) -> tuple[Path, ...]:
     if s is None:
         return (sandbox,)
     if Path(env).resolve() == Path(s.docs).resolve():
+        if not sandbox.is_dir():        # no such folder there: the layers in the order without $WRITER_DOCS
+            return s.layers(kind)
         return (sandbox, *[d for d in s.layers(kind) if d.resolve() != sandbox.resolve()])
     if kind != "personas" and not sandbox.is_dir():
         return s.layers(kind)

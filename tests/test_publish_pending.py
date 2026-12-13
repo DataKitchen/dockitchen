@@ -438,3 +438,23 @@ def test_pending_without_an_upstream_refuses_before_publishing(repo, capsys, how
     code, out, err = cli(capsys, "publish", "--pending", "--no-push")
     assert code == 0, out + err
     assert status(repo.req) == "done"
+
+
+def test_rejected_push_json_keeps_the_list_last(repo, capsys, monkeypatch):
+    """Review P6: under --json a push rejected twice still exits 2 with the results list as stdout's last line (the
+    server reads it), and the error on stderr, not as an error object."""
+    other = competitor(repo, "other")
+    real = gitsync._run
+    raced = [0]
+
+    def spy(root, *args):
+        if args and args[0] == "push" and raced[0] < 2:
+            raced[0] += 1
+            push_from(other, raced[0])
+        return real(root, *args)
+    monkeypatch.setattr(gitsync, "_run", spy)
+    code, out, err = cli(capsys, "publish", "--pending", "--json")
+    assert code == 2, out + err
+    results = json.loads(out.strip().splitlines()[-1])
+    assert isinstance(results, list) and results[0]["status"] == "done"
+    assert any(ln.startswith("error: ") and "the commits are local" in ln for ln in err.splitlines())

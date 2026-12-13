@@ -338,6 +338,11 @@ def test_commit_nothing_to_commit_exits_0(capsys, ws):
     code, out, err = call(capsys, ws, "commit", "-m", "after the command", "docs/demo", "--json")
     obj = json.loads(out)
     assert code == 0 and obj["sha"] is None and obj["pushed"] is False and obj["lines"] == ["nothing to commit"]
+    assert obj["commit"] is None                 # Review M4: the key the other commands use, beside sha
+    (ws["docs"] / "demo" / "notes.txt").write_text("mine\n")
+    code, out, err = call(capsys, ws, "commit", "-m", "notes", "docs/demo/notes.txt", "--json")
+    obj = json.loads(out)
+    assert code == 0 and obj["sha"] == obj["commit"] == head(ws["root"])
     code, out, err = call(capsys, ws, "commit", "-m", "a typo", "docs/no-such-thing")
     assert code == 2                             # a path that is not there is still an error
 
@@ -611,3 +616,93 @@ def test_library_thumbnail_rebuilds_never_block_the_pull(capsys, lib_ws, tmp_pat
     assert subjects(ws["origin"], 2) == ["DocKitchen: add demo (step s003)", "Republish the Library thumbnails"]
     assert all(f.startswith("docs/demo/") for f in files_of(ws["origin"]))
     assert (thumbs / "demo.jpg").read_bytes() == b"\xff\xd8 rebuilt by A"
+
+
+def test_step_commit_leaves_comments_alone(capsys, ws):
+    """Review I2: a comment file not yet committed (another command is writing it) neither stops a step command nor
+    goes into its commit; `delete` still takes the comments' removal."""
+    drafted(capsys, ws)
+    folder = ws["docs"] / "demo" / "comments"
+    folder.mkdir()
+    (folder / "c20261213-120000-pat.yaml").write_text("kind: comment\nid: c20261213-120000-pat\n")
+    code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", responses=[f"<text>{DRAFT}</text>"])
+    assert code == 0, out + err
+    files = files_of(ws["origin"])
+    assert files and not [f for f in files if "/comments/" in f], files
+    assert git(ws["root"], "status", "--porcelain") == "?? docs/demo/comments/\n"
+    git(ws["root"], "add", "docs/demo/comments")
+    git(ws["root"], "commit", "-qm", "comment")
+    code, out, err = call(capsys, ws, "delete", "demo", "--yes")
+    assert code == 0, out + err
+    assert "docs/demo/comments/c20261213-120000-pat.yaml" in files_of(ws["root"], "HEAD")
+    assert git(ws["root"], "status", "--porcelain") == ""
+
+
+def test_sync_lock_is_reentrant_and_lent_to_children(ws, tmp_path):
+    """gitsync.lock: a process that holds it goes straight back in, and so does a process it starts; another process
+    waits for it."""
+    import os
+    import sys
+    lock_file = Path(git(ws["root"], "rev-parse", "--absolute-git-dir").strip()) / gitsync.LOCK_FILE
+    probe = ("import sys; from pathlib import Path; from dockitchen import gitsync\n"
+             "with gitsync.lock(Path(sys.argv[1])): print('in')\n")
+    with gitsync.lock(ws["root"]):
+        with gitsync.lock(ws["root"]):
+            assert lock_file.is_file()
+        child = subprocess.run([sys.executable, "-c", probe, str(ws["root"])], capture_output=True, text=True,
+                               timeout=30)
+        assert child.stdout == "in\n", child.stderr
+        env = {k: v for k, v in os.environ.items() if k != gitsync.ENV_LOCK}
+        with pytest.raises(subprocess.TimeoutExpired):
+            subprocess.run([sys.executable, "-c", probe, str(ws["root"])], capture_output=True, text=True,
+                           timeout=3, env=env)
+    assert gitsync.ENV_LOCK not in os.environ
+    with gitsync.lock(tmp_path):        # outside git: holds nothing
+        pass
+
+
+def test_git_errors_are_scrubbed():
+    """Review M5: git's message (a remote URL with a token in it) loses its secret parts before it reaches a
+    warning, an MCP result or a job log."""
+    p = subprocess.CompletedProcess([], 128, "", "fatal: unable to access 'https://user:tok3nSECRET@git.example/r.git"
+                                                 "?token=tok3nSECRET': 403\nhint: retry\n")
+    msg = gitsync._err(p)
+    assert "tok3nSECRET" not in msg and "git.example" in msg and "hint" not in msg
+
+
+def test_symlinked_thumbnail_is_not_a_generated_file(capsys, lib_ws, tmp_path):
+    """Review P19: a thumbnail that is a symlink is never put back to HEAD for the person: it is not the engine's."""
+    from dockitchen import library
+    thumbs = lib_ws["root"] / "state" / "library" / "thumbs"
+    thumbs.mkdir(exist_ok=True)
+    target = tmp_path / "elsewhere.jpg"
+    target.write_bytes(b"\xff\xd8 mine")
+    try:
+        (thumbs / "link.jpg").symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks need extra rights here (Windows)")
+    (thumbs / "real.jpg").write_bytes(b"\xff\xd8 real")
+    names = [p.name for p in library.generated()]
+    assert "real.jpg" in names and "link.jpg" not in names
+
+
+def test_commit_of_an_ignored_path_says_so(capsys, ws):
+    """Review P20: committing a path git ignores names it."""
+    (ws["root"] / ".gitignore").write_text("scratch/\n")
+    (ws["root"] / "scratch").mkdir()
+    (ws["root"] / "scratch" / "x.txt").write_text("x\n")
+    code, out, err = call(capsys, ws, "commit", "-m", "x", "scratch/x.txt", "--json")
+    assert code == 2 and json.loads(out)["error"] == "scratch/x.txt is ignored by git; not committed"
+
+
+def test_failed_step_commit_warns_the_next_will_refuse(capsys, ws):
+    """Review P20: a step commit that fails says the next step command on the document refuses until it is done."""
+    drafted(capsys, ws)
+    hook = ws["root"] / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", "--json",
+                          responses=[f"<text>{DRAFT}</text>"])
+    assert code == 0, out + err
+    assert any("the next step command on demo will refuse until these are committed" in w
+               for w in json.loads(out)["warnings"])

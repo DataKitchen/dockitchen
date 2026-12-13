@@ -19,7 +19,8 @@ from typing import TextIO
 
 from dockitchen import __version__, jobs, mcp_tools
 
-MAX_LINE = 4 * 1024 * 1024     # bytes in one message line; a longer line is refused (-32700) and skipped
+MAX_LINE = 4 * 1024 * 1024     # bytes in one message line before its newline (the newline not counted); a longer
+                               # line is refused (-32700) and skipped
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 INSTRUCTIONS = (

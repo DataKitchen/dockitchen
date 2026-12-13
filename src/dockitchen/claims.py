@@ -54,8 +54,16 @@ def _now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
 
 
+TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})?$")
+
+
 def _time(value: str) -> dt.datetime:
-    t = dt.datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    """A claim's time, read the same on every Python (3.10's fromisoformat takes less than 3.11's): only
+    `YYYY-MM-DDTHH:MM:SS[.ffffff](+HH:MM|Z)`; ValueError for anything else."""
+    text = str(value).strip()
+    if not TIME_RE.match(text):
+        raise ValueError(f"not a time: {text[:40]!r}")
+    t = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
     return t if t.tzinfo is not None else t.replace(tzinfo=dt.timezone.utc)
 
 
@@ -275,6 +283,11 @@ def _claim(doc: str, note: str = "", hours: float = DEFAULT_HOURS, force: bool =
     note = " ".join((note or "").split())
     if len(note) > MAX_NOTE:
         raise _bad(f"the note has {len(note)} characters; at most {MAX_NOTE}")
+    with gitsync.lock(_top(_root())):      # from the pull to the push (gitsync.lock): never across a model run
+        return _claim_locked(doc, note, hours, force)
+
+
+def _claim_locked(doc: str, note: str, hours: float, force: bool) -> tuple[Claim, Optional[str]]:
     _pull(_top(_root()))
     me = identity.user()
     now = _now()
@@ -305,6 +318,11 @@ def claim(doc: str, note: str = "", hours: float = DEFAULT_HOURS, force: bool = 
 
 def _unclaim(doc: str, force: bool = False) -> Optional[str]:
     _check_doc(doc)
+    with gitsync.lock(_top(_root())):
+        return _unclaim_locked(doc, force)
+
+
+def _unclaim_locked(doc: str, force: bool) -> Optional[str]:
     _pull(_top(_root()))
     p = path(doc)
     if not p.is_file():
