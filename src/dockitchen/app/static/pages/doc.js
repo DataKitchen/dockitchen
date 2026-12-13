@@ -17,16 +17,21 @@
   'use strict';
   var DK = window.DK, el = DK.el;
   var S = null;           // the open document: {doc, step, state, frame, canvas, changes, host, ...}
-  var READS = { 'comment.list': true, claims: true };
+  function isRead(name) { return name === 'comment.list' || name === 'claims'; }   // allowed on a read-only document
 
   function enc(s) { return encodeURIComponent(s); }
+  // a registered action: an own property that is a function (never one inherited, like `constructor`)
+  function handler(name) {
+    var A = DK.hostActions;
+    return typeof name === 'string' && Object.prototype.hasOwnProperty.call(A, name) && typeof A[name] === 'function' ? A[name] : null;
+  }
   function canvasOf(st) { return st && st.canvas; }
 
   function can(st, name) {
-    if (!st || !st.state || st.state.key === 'broken' || typeof DK.hostActions[name] !== 'function') return false;
-    if (/^comment\./.test(name) && !st.state.comments_enabled && !READS[name]) return false;
-    if (/^(claim|unclaim|claims)$/.test(name) && !st.state.claims_enabled && !READS[name]) return false;
-    return !st.state.read_only || !!READS[name];
+    if (!st || !st.state || st.state.key === 'broken' || !handler(name)) return false;
+    if (/^comment\./.test(name) && !st.state.comments_enabled && !isRead(name)) return false;
+    if (/^(claim|unclaim|claims)$/.test(name) && !st.state.claims_enabled && !isRead(name)) return false;
+    return !st.state.read_only || !!isRead(name);
   }
 
   function makeHost(st) {
@@ -40,7 +45,7 @@
       can: function (name) { return can(st, name); },
       act: function (name, payload) {
         if (!can(st, name)) return Promise.reject({ error: 'This build of the app cannot do that.' });
-        var fn = DK.hostActions[name];
+        var fn = handler(name);
         return Promise.resolve().then(function () {
           return fn(Object.assign({}, payload || {}), { doc: st.doc, state: st.state, canvas: st.canvas });
         }).then(function (r) { return r && typeof r === 'object' ? r : {}; });
@@ -76,7 +81,7 @@
 
   function actionFor(st) {
     var s = st.state, a = s && s.action;
-    if (!a || s.read_only || typeof DK.hostActions[a.key] !== 'function') return null;
+    if (!a || s.read_only || !handler(a.key)) return null;
     var run = function () { var cv = canvasOf(st); if (cv) cv.send(a.key); else st.host.act(a.key, {}).catch(function () {}); };
     if (a.key !== 'rebuild') return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
     var c = (st.changes && st.changes.counts) || null;

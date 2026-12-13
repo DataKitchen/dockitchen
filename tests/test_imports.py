@@ -44,8 +44,10 @@ SRC = PKG.parent
 # In Step 2.5 Task 4 (2026-12-13) flow_canvas.html gets an app mode, used only when the app serves it with
 # <html data-host="app">: a host bridge (window.__DK_HOST__ / window.DKCanvas), actions through HOST.act, slots, the
 # meta and colour key in the bottom bar. Served as a file or on claude.ai it runs exactly as before (page behaviour only).
+# Follow-up (2026-12-13): a draft box not written yet (a brief-only document's plan, from flow_canvas.build) is drawn
+# light with the draft's colour; CVL has no inherited names (page behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "63454b99cf1ab1c8a1e8f025591b03011ae1b91989a9a5b7e3005e037a4f0f9e",
+    "flow_canvas.html": "c5b689c823b4f808d02ed6e5f5e14d54ae981c9f7ac5a61fd39fe6b55a21993b",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
     "template_viewer.html": "eb550b031667e36cd5b9ae34365ed4e6d44cf76e85f788d52d6802b4dbeb605c",   # 2026-12-11: a pack base template's source label "(pack)"

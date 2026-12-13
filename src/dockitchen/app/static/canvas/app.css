@@ -135,6 +135,9 @@
 [data-host="app"] .insp .swtoggle .knob { background: var(--line-strong); }
 [data-host="app"] .insp .swtoggle input:checked + .knob { background: var(--brand); }
 [data-host="app"] .insp .swtoggle input:focus-visible + .knob { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a switch that cannot change (read only, no Rebuild in this app, a box gone stale) looks it */
+[data-host="app"] .insp .swtoggle input:disabled + .knob { opacity: .55; cursor: not-allowed; }
+[data-host="app"] .insp .swtoggle:has(input:disabled), [data-host="app"] .insp .swtoggle input:disabled { cursor: not-allowed; }
 [data-host="app"] .insp .swmain { min-width: 0; display: grid; gap: 4px; font-size: 14px; line-height: 1.5; }
 [data-host="app"] .insp .swstate { font: 600 11px var(--mono); color: var(--muted); margin-left: auto; }
 [data-host="app"] .insp .swrow.changed .swstate { color: var(--amber); }

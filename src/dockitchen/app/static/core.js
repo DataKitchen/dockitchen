@@ -143,7 +143,7 @@
   };
 
   // ---------- canvas bridge targets (Task 4) ----------
-  var hostActions = {};
+  var hostActions = Object.create(null);    // no inherited names: hostActions.constructor is no action
   function hostAction(name, fn) { hostActions[name] = fn; }
 
   // ---------- theme ----------

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import json_cases as jc
 from dockitchen.library import page_html
 
 from .browser import open_app
@@ -67,9 +68,11 @@ def _page_source(which: str) -> str:
 def served(app_ws, tmp_path_factory):
     """Each document's flow/data.json beside a canvas page built the way `dockitchen canvas` builds it, over HTTP."""
     site = tmp_path_factory.mktemp("canvassite")
-    for doc in ("draft-ready", "two-versions"):
+    for doc in ("draft-ready", "two-versions", "waiting-picks"):
         d = site / doc
         d.mkdir()
+        code, out, err = jc.run_json(["canvas", doc], app_ws.env, app_ws.root)      # fresh: after the meta-review
+        assert code == 0, err
         (d / "data.json").write_bytes((app_ws.docs / doc / "flow" / "data.json").read_bytes())
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
     handler.log_message = lambda *a, **k: None
@@ -129,6 +132,59 @@ def test_claude_mode_unchanged(page, served, which):
     page.locator(".confirm button.pri, dialog button.pri, .cfbox button.pri").filter(has_text="Pick").first.click()
     w = _writes(page, "pickreq")[0]
     assert (w["coll"], w["op"], w["keys"]) == EXPECTED["pick"]
+
+
+def _more_writes(page, served, which: str, review_step: str) -> list[tuple]:
+    """A hand edit, a publish request and a delete-steps request on the draft; a point switched on the picks."""
+    _open(page, served, which, "draft-ready")
+    blk = page.locator("#ibody .blk.ed").first
+    blk.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" More.")
+    page.locator("#ititle").click()                                     # leaving the paragraph saves the edit
+    _writes(page, "edits")
+    page.locator("#insp button", has_text="Close").click()
+    page.locator('.card[data-id="publish"]').click()
+    page.locator("#ibody .pub .btn.pri.big").click()
+    page.locator("text=Yes, publish").click()
+    _writes(page, "publish")
+    got = page.evaluate("window.__writes")
+    page.goto("about:blank")                                         # a request in flight disables the others: a new load
+    _open(page, served, which, "draft-ready")
+    page.locator("#insp button", has_text="Close").click()
+    page.locator('.card[data-id="s001-step"] .dots, .card[data-id="s001-call"] .dots').first.click(force=True)
+    page.locator("button[role=menuitem]", has_text="Delete s001").click()
+    page.locator("button.danger", has_text="Delete").click()
+    _writes(page, "prunereq")
+    got += page.evaluate("window.__writes")
+    page.goto("about:blank")
+    _open(page, served, which, "waiting-picks")
+    if not page.is_visible('#insp .swrow'):            # 0.1.0 opened the draft: go to the picks
+        page.locator("#insp button", has_text="Close").click()
+        page.locator(f'.card[data-id="{review_step}-pick"]').click()
+    page.locator("#insp .swrow input[type=checkbox]").first.click(force=True)
+    _writes(page, "metapicks")
+    got += page.evaluate("window.__writes")
+    return [(w["coll"], w["op"], tuple(w["keys"])) for w in got
+            if w["coll"] in ("edits", "publish", "prunereq", "metapicks")]
+
+
+def test_claude_mode_edits_publish_prune_metapicks_unchanged(page, served, app_ws):
+    now = _more_writes(page, served, "current", app_ws.review_step)
+    colls = [c for c, _, _ in now]
+    for c in ("edits", "publish", "prunereq", "metapicks"):
+        assert c in colls, (c, now)
+    old_page = page.context.new_page()
+    old_page.dk_allowed = page.dk_allowed
+    try:
+        _page_source("v0.1.0")
+    except pytest.skip.Exception:
+        return
+    then = _more_writes(old_page, served, "v0.1.0", app_ws.review_step)
+    old_page.close()
+    # first write of each collection: the same operation and the same fields as 0.1.0
+    first = lambda ws: {c: (op, keys) for c, op, keys in reversed(ws)}   # noqa: E731
+    assert first(now) == first(then), (now, then)
 
 
 def test_app_mode_hides_own_header_theme_instructions(page, proc):

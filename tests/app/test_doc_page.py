@@ -98,6 +98,23 @@ def test_picks_state_opens_pick_box_and_action_matches(page, proc, app_ws):
     assert re.fullmatch(r"editor \d+", sent["picks"]["points"][0])
 
 
+def test_disabled_switches_look_disabled(page, proc, app_ws):
+    open_doc(page, proc, f"/docs/{app_ws.docs_by_state['waiting-picks']}")
+    clear_actions(page)                                   # no Rebuild: the picks cannot change here
+    rerender(page)
+    f = canvas(page)
+    sw = f.locator("#insp .swrow input[type=checkbox]").first
+    assert sw.is_disabled()
+    knob = f.evaluate("() => { const i = document.querySelector('#insp .swrow input'); const k = getComputedStyle(i.nextElementSibling);"
+                      " return [k.opacity, getComputedStyle(i).cursor]; }")
+    assert knob == ["0.55", "not-allowed"]
+    page.evaluate("() => DK.hostAction('rebuild', () => ({}))")
+    rerender(page)
+    f = canvas(page)
+    on = f.evaluate("() => { const i = document.querySelector('#insp .swrow input'); return [i.disabled, getComputedStyle(i.nextElementSibling).opacity]; }")
+    assert on == [False, "1"]
+
+
 def test_brief_opens_diagram_action_write_first_draft(page, proc, app_ws):
     d = app_ws.docs_by_state["brief-only"]
     open_doc(page, proc, f"/docs/{d}")
@@ -106,7 +123,11 @@ def test_brief_opens_diagram_action_write_first_draft(page, proc, app_ws):
     rerender(page)
     f = canvas(page)
     assert not f.is_visible("#insp.open") and current(f)["node"] is None
-    assert f.text_content("#loading") == "Nothing has run yet. Write the first draft and it shows here."
+    # the plan, like the mockup: the inputs, the first draft not run, the template's steps, Publish
+    ids = f.eval_on_selector_all(".card", "(c) => c.map((x) => x.dataset.id)")
+    assert {"seed-brief", "seed-persona", "first-call", "first-out", "publish"} <= set(ids), ids
+    assert "not run" in f.text_content('.card[data-id="first-out"]').lower()
+    assert f.locator(".card.pending").count() >= 2
     b = bar(page)
     assert b["status"] == "Brief only" and b["rb"] == "Write the first draft" and b["pub"] is None
     page.click("#c-rb")
@@ -166,15 +187,22 @@ def test_unregistered_actions_hidden(page, proc, app_ws):
     clear_actions(page)
     rerender(page)
     f = canvas(page)
-    assert f.locator(".overall textarea, .revbar, .cbtn, .lanebtn, .scis, .stepdot, .mkrule").count() == 0
+    assert f.locator(".card").count() > 0 and f.locator(".card .dots").count() == 0     # no step menu (loop, branch, prune)
+    assert f.locator(".overall textarea, .revbar, .cbtn, .lanebtn, .scis, .mkrule").count() == 0
     assert f.evaluate("() => ['comment.add', 'review', 'pick', 'publish', 'rebuild', 'prune'].every((n) => !__DK_HOST__.can(n))")
+    # names an object has by inheritance are no actions
+    assert f.evaluate("() => ['constructor', 'toString', '__proto__', 'hasOwnProperty'].every((n) => !__DK_HOST__.can(n))")
+    assert page.evaluate("() => DK.hostActions.constructor === undefined && Object.getPrototypeOf(DK.hostActions) === null")
     b = bar(page)
     assert b["rb"] is None and b["pub"] is None
     # one registered: only its control comes back
     page.evaluate("() => DK.hostAction('pick', () => ({}))")
     rerender(page)
     f = canvas(page)
-    assert f.locator(".lanebtn").count() >= 1 and f.locator(".overall textarea, .revbar").count() == 0
+    assert f.locator(".lanebtn").count() >= 1 and f.locator(".overall textarea, .revbar, .card .dots").count() == 0
+    page.evaluate("() => DK.hostAction('prune', () => ({}))")      # a step-menu action: the menu buttons come back
+    rerender(page)
+    assert canvas(page).locator(".card .dots").count() > 0
 
 
 def test_doc_event_reloads_without_navigation(page, proc, app_ws):

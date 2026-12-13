@@ -198,6 +198,9 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .card:hover { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent), var(--shadow); }
 .card.sel { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow); }
 .card.pending { border-style: dashed; opacity: .9; background-image: repeating-linear-gradient(45deg, transparent 0 10px, color-mix(in srgb, var(--amber) 10%, transparent) 10px 20px); }
+/* a draft not written yet (a brief-only document's plan, 2026-12-13): the draft's colour, light */
+.card.k-doc.pending { background: var(--surface); border-color: var(--brand); }
+.card.k-doc.pending .hd { background: var(--accent-soft); } .card.k-doc.pending .hd h3, .card.k-doc.pending .hd .sum { color: var(--fg); } .card.k-doc.pending .hd .kind { color: var(--brand); }
 .card.k-doc.latest { box-shadow: 0 0 0 6px var(--sage), 0 0 0 9px var(--brand), var(--shadow); }
 .pill.latest { background: var(--sage); color: var(--brand-ink); }
 /* Collapsed history: the middle steps fold into one dashed card between the inputs and the latest steps */
@@ -603,7 +606,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const claudeHost = { mode: 'claude', readOnly: false, openOn: null };   // claude.ai: the page's store, as before
   let HOST = APP ? null : claudeHost;          // app mode: window.__DK_HOST__, read at start-up (after host.js ran)
   const hostCan = (name) => !!(APP && HOST && HOST.can && HOST.can(name));
-  const CVL = {};                              // DKCanvas listeners: panel-open, panel-close, data, changes
+  const CVL = Object.create(null);                              // DKCanvas listeners: panel-open, panel-close, data, changes
   const cvEmit = (type, data) => (CVL[type] || []).slice().forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } });
 
   // ---- tiny, safe markdown: every string goes in through textContent ----
