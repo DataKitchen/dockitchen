@@ -67,7 +67,7 @@ def main(argv: list[str]) -> int:
         if "fast-forward" in msg or "diverge" in msg:       # git's own text carries paths and progress lines
             msg = ("pull stopped: this branch has diverged from its upstream, so it cannot be fast-forwarded; "
                    "nothing was merged. Resolve it in git (git pull --rebase), then retry")
-        raise WorkspaceError(msg) from None
+        raise WorkspaceError(jsonout.scrub(msg)) from None
     ahead, behind = _drift(root)
     jsonout.put(branch=branch, pulled=pulled, pushed=pushed, ahead=ahead, behind=behind)
     return 0

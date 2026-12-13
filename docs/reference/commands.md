@@ -96,7 +96,9 @@ under `defaults.models` in `dockitchen.workspace.yaml` as text and leaves every 
 was. `ROLE` is one of `writer`, `reviewer`, `meta-review`, `design`, `template`, or `judge` (the same as `meta-review`,
 the judge model's role). It prints `defaults.models.<role>: <model>`. When `defaults.models` is not a plain block
 mapping (a `{...}` flow mapping, or an empty key) it exits 2 with `edit defaults.models in dockitchen.workspace.yaml
-by hand`. It does not commit the file, and a `models:` role in your user config still wins over it.
+by hand`. Under `git.sync: auto` it pulls first, commits only that file (`DocKitchen: set <role> model`) and pushes, as the other
+commands do; it refuses when the file already has uncommitted changes. With `git.sync: manual` it only writes the file.
+`--json` adds `commit` (the sha, or null). A `models:` role in your user config still wins over it.
 
 ### `dockitchen commit`
 

@@ -217,6 +217,28 @@ def test_settings_save_then_saved_line(page, own):
     assert "Claude Sonnet 5.5" in labels and "Claude Opus 5.5" in labels
 
 
+def test_save_under_auto_sync_leaves_the_git_line_clean(page, _chromium, tmp_path):
+    fx = make_ws(tmp_path)
+    data = yaml.safe_load((fx.root / FILE).read_text())
+    data["git"] = {"sync": "auto"}
+    (fx.root / FILE).write_text(yaml.safe_dump(data))
+    git(fx.root, "commit", "-qam", "auto", env=fx.env)
+    git(fx.root, "push", "-q", env=fx.env)
+    proc = own_server(fx)
+    try:
+        open_app(page, proc, "/settings")
+        assert visible_text(page, "#git-where") == "origin · main · clean"
+        page.select_option("#set-writer", "claude-haiku-5-5")
+        page.click("#set-save")
+        page.wait_for_function("() => /^Saved to /.test(document.querySelector('#set-msg').textContent)")
+        page.wait_for_function("() => document.querySelector('#git-where').textContent === 'origin · main · clean'")
+        assert git(fx.root, "log", "-1", "--format=%s", env=fx.env) == "DocKitchen: set writer model"
+        assert git(fx.root, "status", "--porcelain", env=fx.env) == ""
+        assert git(tmp_path / "origin.git", "log", "-1", "--format=%s", "main") == "DocKitchen: set writer model"
+    finally:
+        proc.stop()
+
+
 def test_settings_save_error_is_shown(page, own):
     fx, proc = own
     (fx.root / FILE).write_text("defaults: {models: {writer: a}}\n")
@@ -366,6 +388,7 @@ def test_like_mockup_shots(page, proc, width):
 @pytest.mark.parametrize("width", [1440, 760, 390])
 def test_instructions_like_mockup_shots(page, proc, width):
     open_app(page, proc, "/instructions")
+    page.wait_for_selector(".prose h2")             # the real page, never the "not installed" stub
     mock = mockup_page(page, "instructions", width)
     set_viewport(page, width)
     page.wait_for_timeout(100)

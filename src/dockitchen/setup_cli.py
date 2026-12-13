@@ -396,16 +396,37 @@ def set_role(argv_value: str) -> str:
         raise WorkspaceError(f"--set-role takes ROLE=MODEL, ROLE one of {', '.join([*ROLES, *SET_ROLE_ALIASES])}")
     if not MODEL_ID.match(model):
         raise WorkspaceError(f"{model!r} is not a model id (letters, digits and . _ : / @ + - only)")
-    f = workspace.workspace_root() / FILE
+    from dockitchen import gitsync
+    root = workspace.workspace_root()
+    f = root / FILE
+    mode = gitsync.sync_mode(root)
+    top = _git(root, "rev-parse", "--show-toplevel")
+    top = Path(top).resolve() if top else None
+    rel = f.resolve().relative_to(top).as_posix() if top else None
     try:
-        raw = f.read_bytes()
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as e:
-        raise WorkspaceError(f"{f}: {e}") from None
-    new = set_role_text(text, key, model)
-    if new != text:
-        f.write_bytes(new.encode("utf-8"))
-    return f"defaults.models.{key}: {model}"
+        if mode == "auto" and top is not None:
+            if gitsync._run(top, "status", "--porcelain", "--", rel).stdout.strip():
+                raise WorkspaceError(f"{FILE} has uncommitted changes; commit them first, then set the role")
+            gitsync.before_change(top, mode=mode)
+        try:
+            text = f.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise WorkspaceError(f"{f}: {e}") from None
+        new = set_role_text(text, key, model)
+        sha = None
+        if new != text:
+            f.write_bytes(new.encode("utf-8"))
+            if mode == "auto" and top is not None:
+                sha = gitsync.commit(top, [rel], f"DocKitchen: set {key} model")
+    except gitsync.SyncError as e:
+        raise WorkspaceError(str(e)) from None
+    line = f"defaults.models.{key}: {model}"
+    print(line)
+    jsonout.put(commit=sha)
+    if sha:
+        print(f"committed {sha[:7]}")
+        gitsync.after_commit(top, sha, mode=mode)
+    return line
 
 
 def connect_model(argv: list[str]) -> int:
@@ -433,7 +454,7 @@ def connect_model(argv: list[str]) -> int:
     if a.set_role is not None:
         if a.backend or a.key or a.test or a.key_name or a.model:
             raise WorkspaceError("--set-role goes alone: dockitchen connect model --set-role ROLE=MODEL")
-        print(set_role(a.set_role))
+        set_role(a.set_role)
         return 0
     names = backend_names()
     if a.backend is None:

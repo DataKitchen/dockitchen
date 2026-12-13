@@ -105,3 +105,58 @@ def test_set_role_goes_alone_and_json(ws, capsys):
     assert main(["connect", "model", "--set-role", "writer=claude-sonnet-5-5", "--json"]) == 0
     import json
     assert json.loads(capsys.readouterr().out)["lines"] == ["defaults.models.writer: claude-sonnet-5-5"]
+
+
+def _repo(ws_file, tmp_path, mode):
+    import subprocess
+    root = ws_file.parent
+    ws_file.write_text(f"git:\n  sync: {mode}\n" + BASE.replace("org:\n  name: acme\n  path: org\n", ""))
+    run = lambda *a, cwd=root: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    run("init", "-q", "-b", "main")
+    run("-c", "user.name=T", "-c", "user.email=t@e.x", "add", "-A")
+    run("-c", "user.name=T", "-c", "user.email=t@e.x", "commit", "-qm", "start")
+    origin = tmp_path / "o.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    run("remote", "add", "origin", str(origin))
+    run("push", "-q", "-u", "origin", "main")
+    return run, origin
+
+
+def test_set_role_auto_commits_and_pushes_only_the_file(ws, capsys, tmp_path, monkeypatch):
+    f = ws("")
+    for k in ("NAME", "EMAIL"):
+        monkeypatch.setenv(f"GIT_AUTHOR_{k}", "t@e.x" if k == "EMAIL" else "T")
+        monkeypatch.setenv(f"GIT_COMMITTER_{k}", "t@e.x" if k == "EMAIL" else "T")
+    monkeypatch.delenv("DOCKITCHEN_SYNC", raising=False)
+    run, origin = _repo(f, tmp_path, "auto")
+    (f.parent / "other.txt").write_text("untracked\n")
+    capsys.readouterr()
+    assert main(["connect", "model", "--set-role", "writer=claude-sonnet-5-5", "--json"]) == 0
+    import json
+    out = json.loads(capsys.readouterr().out)
+    assert out["commit"] and out["pushed"] is True
+    assert run("log", "-1", "--format=%s") == "DocKitchen: set writer model"
+    assert run("show", "--name-only", "--format=", "HEAD") == FILE
+    assert run("status", "--porcelain") == "?? other.txt"
+    assert run("rev-parse", "HEAD") == run("--git-dir", str(origin), "rev-parse", "main", cwd=f.parent)
+
+
+def test_set_role_auto_refuses_a_dirty_file(ws, capsys, tmp_path, monkeypatch):
+    f = ws("")
+    monkeypatch.delenv("DOCKITCHEN_SYNC", raising=False)
+    _repo(f, tmp_path, "auto")
+    f.write_text(f.read_text() + "# edit\n")
+    code, out, err = run(capsys, "--set-role", "writer=a")
+    assert code == 2 and "uncommitted changes" in err
+
+
+def test_set_role_manual_only_writes(ws, capsys, tmp_path, monkeypatch):
+    import json
+    f = ws("")
+    monkeypatch.delenv("DOCKITCHEN_SYNC", raising=False)
+    run, _ = _repo(f, tmp_path, "manual")
+    head = run("rev-parse", "HEAD")
+    capsys.readouterr()
+    assert main(["connect", "model", "--set-role", "writer=claude-sonnet-5-5", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["commit"] is None
+    assert run("rev-parse", "HEAD") == head and run("status", "--porcelain", "--", FILE).endswith(FILE)

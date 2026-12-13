@@ -21,6 +21,7 @@
   }
   function words(n) { return n.toLocaleString('en-US') + ' words'; }
 
+  var gitLine = null;                 // the git status line, so a save can refresh it
   var Q = { n: 0 };                   // the draw counter: a late answer to an old draw is dropped
 
   function render(main) {
@@ -114,7 +115,7 @@
     if (git.state === 'not a git repo') where = 'Not a git repo';
     else if (!git.remote) where = 'No remote · ' + git.branch + ' · ' + git.state;
     else where = git.remote + ' · ' + git.branch + ' · ' + git.state;
-    var line = el('span', 'mono', where); line.id = 'git-where';
+    var line = el('span', 'mono', where); line.id = 'git-where'; gitLine = line;
     var btns = el('div', 'inline');
     var pull = el('button', 'btn sm', 'Pull'), push = el('button', 'btn sm', 'Push');
     pull.type = push.type = 'button'; pull.id = 'git-pull'; push.id = 'git-push';
@@ -193,6 +194,7 @@
         saved = { writer: r.models.writer, judge: r.models.judge };
         ws.value = saved.writer; js.value = saved.judge;
         msg.textContent = 'Saved to dockitchen.workspace.yaml at ' + clock();
+        if (gitLine) refreshLine(gitLine);
       }, function (e) {
         err.textContent = e.error || 'The models could not be saved.'; err.hidden = false;
         msg.textContent = 'Unsaved changes'; save.disabled = false;
