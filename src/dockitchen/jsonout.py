@@ -182,15 +182,33 @@ def _refusal(e: Exception) -> bool:
     return isinstance(e, (BadInput, WorkspaceError, gitsync.SyncError))
 
 
+def _point_fd1_at_stderr():
+    """Point descriptor 1 at stderr; the saved descriptor to put back, or None when that cannot be done (no
+    descriptor 1 or 2, a sandbox that refuses dup): then the command runs without the redirect."""
+    saved_fd = None
+    try:
+        saved_fd = os.dup(1)
+        os.dup2(2, 1)
+        return saved_fd
+    except OSError:
+        if saved_fd is not None:
+            try:
+                os.close(saved_fd)
+            except OSError:
+                pass
+        return None
+
+
 def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
-    """Run `fn(argv)` under --json and print its one JSON object; return its exit code."""
+    """Run `fn(argv)` under --json and print its one JSON object; return its exit code. It swaps the process's
+    sys.stdout, sys.stderr, argparse's error hook and descriptor 1 for the command's duration: call it from the main
+    thread only, never from threads (two at once would capture each other's output)."""
     global _state
     name, native = command_name(argv), _native(argv)
     out = sys.stdout
     out.flush()
     sys.stderr.flush()
-    saved_fd = os.dup(1)
-    os.dup2(2, 1)
+    saved_fd = _point_fd1_at_stderr()
     buf = _Capture()
     sys.stdout = buf
     err_out = sys.stderr
@@ -211,8 +229,14 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
                 code = e.code or 0
             else:
                 error = str(e.code)
+        except KeyboardInterrupt:
+            error = "interrupted"
         except Exception as e:  # noqa: BLE001 - a refusal is one line; a crash adds its traceback on stderr
-            if _refusal(e):
+            try:
+                refused = _refusal(e)
+            except Exception:  # noqa: BLE001 - deciding failed (an import that breaks): a crash, object still printed
+                refused = False
+            if refused:
                 error = str(e)
             else:
                 traceback.print_exc()
@@ -223,8 +247,9 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
         sys.stdout = out
         sys.stderr = err_out
         sys.stderr.flush()
-        os.dup2(saved_fd, 1)
-        os.close(saved_fd)
+        if saved_fd is not None:
+            os.dup2(saved_fd, 1)
+            os.close(saved_fd)
     text = buf.getvalue()
     if error is not None:
         code = 2

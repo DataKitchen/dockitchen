@@ -338,6 +338,11 @@ def test_commit_nothing_to_commit_exits_0(capsys, ws):
     code, out, err = call(capsys, ws, "commit", "-m", "after the command", "docs/demo", "--json")
     obj = json.loads(out)
     assert code == 0 and obj["sha"] is None and obj["pushed"] is False and obj["lines"] == ["nothing to commit"]
+    assert obj["commit"] is None                 # Review M4: the key the other commands use, beside sha
+    (ws["docs"] / "demo" / "notes.txt").write_text("mine\n")
+    code, out, err = call(capsys, ws, "commit", "-m", "notes", "docs/demo/notes.txt", "--json")
+    obj = json.loads(out)
+    assert code == 0 and obj["sha"] == obj["commit"] == head(ws["root"])
     code, out, err = call(capsys, ws, "commit", "-m", "a typo", "docs/no-such-thing")
     assert code == 2                             # a path that is not there is still an error
 
@@ -654,3 +659,12 @@ def test_sync_lock_is_reentrant_and_lent_to_children(ws, tmp_path):
     assert gitsync.ENV_LOCK not in os.environ
     with gitsync.lock(tmp_path):        # outside git: holds nothing
         pass
+
+
+def test_git_errors_are_scrubbed():
+    """Review M5: git's message (a remote URL with a token in it) loses its secret parts before it reaches a
+    warning, an MCP result or a job log."""
+    p = subprocess.CompletedProcess([], 128, "", "fatal: unable to access 'https://user:tok3nSECRET@git.example/r.git"
+                                                 "?token=tok3nSECRET': 403\nhint: retry\n")
+    msg = gitsync._err(p)
+    assert "tok3nSECRET" not in msg and "git.example" in msg and "hint" not in msg

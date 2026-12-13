@@ -51,9 +51,11 @@ def _run(root: Path | str, *args: str) -> subprocess.CompletedProcess:
 
 
 def _err(p: subprocess.CompletedProcess) -> str:
-    """git's message on one line: hints dropped, the last 300 characters."""
+    """git's message on one line: hints dropped, the last 300 characters, secrets scrubbed (a remote URL may carry a
+    token, and this text reaches warnings, MCP results and job logs)."""
+    from dockitchen import jsonout
     lines = [ln.strip() for ln in (p.stderr or p.stdout).splitlines() if ln.strip() and not ln.startswith("hint:")]
-    return " ".join(lines)[-300:]
+    return jsonout.scrub(" ".join(lines))[-300:]
 
 
 @contextlib.contextmanager
