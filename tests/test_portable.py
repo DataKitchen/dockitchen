@@ -89,7 +89,7 @@ def test_utf8_rerun_only_on_windows_without_utf8_mode(monkeypatch):
         return subprocess.CompletedProcess(argv, 7)
     monkeypatch.setattr(portable.subprocess, "run", fake_run)
     assert portable.utf8_rerun(["doctor", "--x"]) == 7
-    assert seen["argv"] == [sys.executable, "-m", "dockitchen", "doctor", "--x"]
+    assert seen["argv"] == [sys.executable, "-c", portable.LAUNCHER, "doctor", "--x"]     # never -m: see LAUNCHER
     assert seen["env"]["PYTHONUTF8"] == "1"
 
 

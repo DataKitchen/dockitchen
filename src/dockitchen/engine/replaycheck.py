@@ -294,10 +294,8 @@ def _replay_env(copy: Path, answers: Path, user: Optional[str], kept: Optional[P
     return env
 
 
-# The replay's launcher: `python -m` and `python -c` put the current folder (the copy) first on sys.path, so a file in
-# the copy could shadow a module. This drops it before dockitchen is imported (-P needs Python 3.11).
-LAUNCHER = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
-            "from dockitchen.cli import main; sys.exit(main())")
+# The replay's launcher: never imports from the current folder (the copy). See portable.LAUNCHER.
+LAUNCHER = portable.LAUNCHER
 STATE_IN_COPY = ".check-replay-state"
 
 

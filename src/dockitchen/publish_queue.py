@@ -36,9 +36,10 @@ from pathlib import Path
 
 import yaml
 
+from dockitchen import portable
 from dockitchen.engine.ids import STEP_RE
 
-WRITER = [sys.executable, "-m", "dockitchen"]
+WRITER = portable.dockitchen_cmd()
 
 
 def _root() -> Path:

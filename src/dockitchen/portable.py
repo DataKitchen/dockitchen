@@ -15,6 +15,20 @@ from pathlib import Path
 WINDOWS = sys.platform == "win32"
 
 
+# `python -m` and `python -c` put the current folder first on sys.path. A launch with the workspace (or a copy of it)
+# as the current folder would then import a `yaml.py` or `dockitchen/` planted there instead of the installed one.
+# This drops it before anything is imported (-P / PYTHONSAFEPATH need Python 3.11).
+_LAUNCH = "import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; from {mod} import {fn}; sys.exit({fn}())"
+LAUNCHER = _LAUNCH.format(mod="dockitchen.cli", fn="main")
+
+
+def dockitchen_cmd(*argv: str, module: str = "dockitchen.cli", fn: str = "main") -> list[str]:
+    """argv for `python -m dockitchen <argv>` (or another `module`'s `fn()`) that never imports from the current
+    folder: use it for every dockitchen this process starts."""
+    code = LAUNCHER if (module, fn) == ("dockitchen.cli", "main") else _LAUNCH.format(mod=module, fn=fn)
+    return [sys.executable, "-c", code, *argv]
+
+
 def exe(name: str) -> str:
     """The full path of a program on PATH (Windows needs it for `claude.cmd`), else the name unchanged."""
     return shutil.which(name) or name
@@ -171,7 +185,7 @@ def utf8_rerun(argv: list[str]) -> int | None:
     code; None when no rerun is needed (not Windows, already UTF-8, or PYTHONUTF8=0 asks for the legacy code page)."""
     if not WINDOWS or _utf8_mode() or os.environ.get("PYTHONUTF8") == "0":
         return None
-    return subprocess.run([sys.executable, "-m", "dockitchen", *argv], env={**os.environ, "PYTHONUTF8": "1"}).returncode
+    return subprocess.run(dockitchen_cmd(*argv), env={**os.environ, "PYTHONUTF8": "1"}).returncode
 
 
 _STILL_ACTIVE = 259     # GetExitCodeProcess's code for a process that has not exited
