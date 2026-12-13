@@ -1,0 +1,5 @@
+/* Templates page: what the mockup's inline styles did, plus the comments group (Task 5). */
+.ac .form .frow { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ac .tcomments { display: grid; gap: 12px; }
+.ac .tcgroup { display: grid; gap: 4px; min-width: 0; }
+.ac .tcgroup ul.plain { font-size: 13.5px; overflow-wrap: anywhere; }
