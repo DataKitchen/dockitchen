@@ -88,7 +88,9 @@ def closed_port_url() -> str:
 # -- the workspace --------------------------------------------------------------------------------------------------
 
 def git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+    """git in a case workspace, as its user (json_cases.build puts $HOME, with a .gitconfig, beside the workspace)."""
+    env = {**os.environ, "HOME": str(root.parent / "home"), "USERPROFILE": str(root.parent / "home")}
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True, env=env).stdout
 
 
 def set_notify(f, rules) -> None:
