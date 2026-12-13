@@ -46,11 +46,13 @@ SRC = PKG.parent
 # meta and colour key in the bottom bar. Served as a file or on claude.ai it runs exactly as before (page behaviour only).
 # Follow-up (2026-12-13): a draft box not written yet (a brief-only document's plan, from flow_canvas.build) is drawn
 # light with the draft's colour; CVL has no inherited names (page behaviour only).
+# 2026-12-13 (Step 2.5 Task 12): a destination with `runs: local` is worded as published from this machine (flow_canvas.html's
+# Publish box help and confirm line, template_viewer.html's destination help), not as the git publish queue (page text only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "c5b689c823b4f808d02ed6e5f5e14d54ae981c9f7ac5a61fd39fe6b55a21993b",
+    "flow_canvas.html": "ab187ec07a850a27307704f248f73d4428098e37ff0ee8887bd56cff96f82f65",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
-    "template_viewer.html": "eb550b031667e36cd5b9ae34365ed4e6d44cf76e85f788d52d6802b4dbeb605c",   # 2026-12-11: a pack base template's source label "(pack)"
+    "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-11: a pack base template's source label "(pack)"
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

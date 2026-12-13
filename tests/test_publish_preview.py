@@ -47,3 +47,17 @@ def test_cut_at_the_last_whitespace_including_a_newline():
 def test_names_with_underscores_are_not_mangled():
     r = preview.linkedin("Call __init__ and snake_case_name, then _this_ and __that is bold__ and **bold**.")
     assert r["text"] == "Call __init__ and snake_case_name, then this and that is bold and bold."
+
+
+def test_local_destination_wording_in_the_pages():
+    """`runs: local` is worded as published from this machine; the queue wording stays for the queue only."""
+    from pathlib import Path
+    import dockitchen
+    pkg = Path(dockitchen.__file__).parent
+    canvas = (pkg / "flow_canvas.html").read_text(encoding="utf-8")
+    viewer = (pkg / "template_viewer.html").read_text(encoding="utf-8")
+    for text in (canvas, viewer):
+        assert "Publishes when you press Publish in the app." in text
+    assert "d.runs === 'local' ? 'Publishes when you press Publish in the app.' : 'Published through the git publish queue" in canvas
+    assert "runs === 'local' ? ' It publishes right away from this machine.' : ' It goes live on the website" in canvas
+    assert "d.runs === 'local' ? 'Publishes when you press Publish in the app.' : plainDesc" in viewer
