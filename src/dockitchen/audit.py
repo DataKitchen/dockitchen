@@ -153,6 +153,7 @@ class _Found:
         self.hosts: list[dict] = []
         self.notes = notes
         self.models: dict[str, list[str]] = {}
+        self.code: list[dict] = []
 
     def model(self, model, where: str) -> None:
         if isinstance(model, str) and model.strip():
@@ -220,15 +221,25 @@ def _templates(s, found: _Found) -> list[dict]:
         owner = parts[0] if len(parts) > 1 else "templates"
         out.append(_item("python-step", rel, p, f"template:{owner}",
                          "python, in the dockitchen process or the venv its step names"))
+    from dockitchen.engine.templates_lib import merge
     dests = _destination_files(s)
-    for rel, f in _layer_files(s, "templates", "*/template.yaml"):
-        t = _yaml(f)
+    raws = {rel.split("/", 1)[0]: (_yaml(f), f) for rel, f in _layer_files(s, "templates", "*/template.yaml")}
+    for folder, (t, f) in sorted(raws.items()):
         if not isinstance(t, dict):
             continue
-        name = str(t.get("name") or f.parent.name)
+        name = str(t.get("name") or folder)
+        parent = raws.get(str(t.get("extends") or ""), (None, None))[0]
+        if isinstance(parent, dict):        # `extends` (one level): the child's `set:` over the parent's, as resolve
+            try:
+                t = merge(parent, t)
+            except Exception:  # noqa: BLE001 - a template that does not merge is the engine's error to report
+                found.notes.append(f"template {name}: cannot merge it with {t.get('extends')}")
         for st in t.get("steps") or []:
             if isinstance(st, dict):
                 found.model(st.get("model"), f"template {name} step {st.get('id')}")
+        meta = (t.get("review") or {}).get("meta") if isinstance(t.get("review"), dict) else None
+        if isinstance(meta, dict):
+            found.model(meta.get("model"), f"template {name} meta-review")
         for d in t.get("destinations") or []:
             dname = str(d.get("name") if isinstance(d, dict) else d)
             base = dests.get(dname, {})
@@ -261,6 +272,7 @@ def _documents(s, found: _Found) -> list[dict]:
     state and steps name."""
     from dockitchen.engine.steps import load_step
     out = []
+    dests = _destination_files(s)
     docs = Path(s.docs)
     if not docs.is_dir():
         return out
@@ -298,11 +310,19 @@ def _documents(s, found: _Found) -> list[dict]:
         for p in _python_files(recipe):
             out.append(_item("python-step", p.relative_to(recipe).as_posix(), p, src,
                              "python, in the dockitchen process"))
+        snap_t = _yaml(recipe / "template" / "template.yaml")
+        meta = ((snap_t.get("review") or {}).get("meta") if isinstance(snap_t, dict)
+                and isinstance(snap_t.get("review"), dict) else None)
+        if isinstance(meta, dict):
+            found.model(meta.get("model"), f"document {doc} meta-review")
         snap = recipe / "template" / "destinations.yaml"
         for dest in _yaml(snap) or [] if snap.is_file() else []:
             if isinstance(dest, dict) and isinstance(dest.get("settings"), dict):
-                out += _resolved_destination(str(dest.get("name")), dest.get("how"), dest["settings"], snap, src,
-                                             f"document {doc} destination {dest.get('name')}", found)
+                name = str(dest.get("name"))
+                # a publish takes `how` from the destination file as it is now, the settings from the snapshot
+                how = dests[name].get("how") if name in dests else dest.get("how")
+                out += _resolved_destination(name, how, dest["settings"], snap, src,
+                                             f"document {doc} destination {name}", found)
     return out
 
 
@@ -490,6 +510,11 @@ def _role_models(s, found: _Found) -> None:
         model = ((user.get("models") or {}).get(role) or ws.get(role)
                  or (meta.get("model") if role == "meta-review" else None) or backends.builtin_model(role))
         found.model(str(model), role)
+    from dockitchen.engine.runner import DEFAULT_MODEL
+    found.model(DEFAULT_MODEL, "judge and score fallback")
+
+
+PLUGIN_MODELS = "a step plugin may ask for any model when it runs (its `model` lines); those hosts are not listed"
 
 
 # litellm reads these to send a provider's calls elsewhere (a proxy, a gateway)
@@ -552,6 +577,27 @@ def _git_hosts(root: Path, hosts: list[dict]) -> None:
         _add_host(hosts, host_of(base), "git", "git url rewrite")
 
 
+def _git_hooks(root: Path, notes: list[str]) -> None:
+    """A note for each git hook of the workspace repo: the commits and pushes DocKitchen makes run them."""
+    hooks_path = _git_config(root, r"^core\.hookspath$")
+    from dockitchen.orgpack import _git_env
+    try:
+        p = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root, capture_output=True, text=True,
+                           env=_git_env(), timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if p.returncode != 0:
+        return
+    folder = Path(root) / p.stdout.strip()
+    if hooks_path:
+        notes.append(f"git core.hooksPath is {hooks_path[0][1]}: its hooks run on the commits and pushes DocKitchen "
+                     "makes")
+    if folder.is_dir():
+        for h in sorted(x for x in folder.iterdir() if x.is_file() and not x.name.endswith(".sample")):
+            notes.append(f"git hook {h.name} ({os.path.realpath(h)}) runs on the commits and pushes DocKitchen "
+                         "makes")
+
+
 def _notify_hosts(s, hosts: list[dict], notes: list[str]) -> None:
     """The host of each `notify:` rule's URL. The secret's value is read for its host only and never kept."""
     from dockitchen import keys
@@ -571,6 +617,9 @@ def _hosts(s, spec, root: Path, found: _Found) -> list[dict]:
     hosts: list[dict] = []
     _role_models(s, found)
     _model_hosts(found)
+    if any(i["kind"] == "step-plugin" and not i["trusted_by_install"] for i in found.code):
+        found.notes.append(PLUGIN_MODELS)
+    _git_hooks(root, found.notes)
     hosts += [h for h in found.hosts if h["why"] == "model"]
     _git_hosts(root, hosts)
     if spec is not None and spec.repo:
@@ -592,7 +641,7 @@ def audit(root: Path) -> dict:
     root = Path(root)
     found = _Found([])
     s, spec = _settings(root, found.notes)
-    code = _code(s, found)
+    code = found.code = _code(s, found)
     return {"workspace": str(s.root), "runs_code": code, "hosts": _hosts(s, spec, root, found), "notes": found.notes}
 
 

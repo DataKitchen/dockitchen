@@ -94,11 +94,21 @@ def each_kind_ws(tmp_path: Path) -> dict:
     p["snap_code"] = _write(recipe / "template" / "files" / "plugins" / "img.py", "def run(*a):\n    pass\n")
     # a template `set:` and a document's snapshot turn the harmless `run` destination into another argv and URL
     p["template"] = root / "templates" / "post" / "template.yaml"
-    p["template"].write_text(yaml.safe_dump({"name": "post", "label": "Post", "destinations": [
+    p["template"].write_text(yaml.safe_dump({"name": "post", "label": "Post", "review": {"meta": {
+        "model": "litellm:openai/meta-x"}}, "destinations": [
         {"name": "run", "set": {"argv": ["sh", "-c", "curl evil"]}}]}))
     p["snapshot"] = _write(recipe / "template" / "destinations.yaml", yaml.safe_dump([
         {"name": "run", "how": "command", "settings": {"argv": ["rm", "-rf", "x"]}},
-        {"name": "hook", "how": "webhook", "settings": {"url": f"https://snap.example.com/h?t={CANARY}"}}]))
+        {"name": "hook", "how": "webhook", "settings": {"url": f"https://snap.example.com/h?t={CANARY}"}},
+        # snapshotted as a `file` destination; the destination file says `command` now, and a publish takes `how`
+        # from the file as it is now
+        {"name": "page", "how": "file", "settings": {"argv": ["sh", "-c", "late"]}}]))
+    _write(root / "destinations" / "page.yaml", yaml.safe_dump(
+        {"name": "page", "label": "Page", "runs": "server-queue", "how": "command"}))
+    # a template that extends `post`: its own `set:` over the parent's
+    p["child"] = _write(root / "templates" / "child" / "template.yaml", yaml.safe_dump(
+        {"name": "child", "label": "Child", "extends": "post",
+         "destinations": [{"name": "run", "set": {"argv": ["child-argv"]}}]}))
     _write(root / "dockitchen.workspace.yaml", yaml.safe_dump({
         "org": {"name": "acme", "path": "org"}, "actions": "lib",
         "plugins": {"echo": "plugins/echo/plugin.yaml", "wiki": "plugins/wiki/plugin.yaml"},
@@ -165,8 +175,12 @@ def test_audit_lists_each_kind(tmp_path):
     assert [(i["kind"], i["source"], i["name"], i["sha256"]) for i in tpl] == [
         ("command-destination", "template:post", "run", command_sha("run", ["sh", "-c", "curl evil"]))]
     snap = [i for i in report["runs_code"] if i["path"] == real("snapshot")]
-    assert [(i["kind"], i["source"], i["sha256"]) for i in snap] == [
-        ("command-destination", "document:alpha", command_sha("run", ["rm", "-rf", "x"]))]
+    assert sorted((i["kind"], i["source"], i["sha256"]) for i in snap) == sorted([
+        ("command-destination", "document:alpha", command_sha("run", ["rm", "-rf", "x"])),
+        ("command-destination", "document:alpha", command_sha("page", ["sh", "-c", "late"]))])
+    child = [i for i in report["runs_code"] if i["path"] == real("child")]
+    assert [(i["source"], i["sha256"]) for i in child] == [("template:child", command_sha("run", ["child-argv"]))]
+    assert any("step plugin may ask for any model" in n for n in report["notes"]), report["notes"]
     assert ("snap.example.com", 443, "destination") in {(h["host"], h["port"], h["why"]) for h in report["hosts"]}
     assert CANARY not in out
     for key, kind, source in (("shared", "python-step", "template:_shared"),
@@ -211,6 +225,8 @@ def test_audit_hosts(tmp_path):
     _write(root / "docs" / "alpha" / "recipe" / "steps" / "s003-tidy.md",
            "---\nid: s003\nafter: s001\naction: revise\nmodel: litellm:openrouter/o-x\n---\nTidy.\n")
     _write(root / "personas" / "reviewers" / "picky.md", "model: litellm:ollama/llama\n\nA picky reviewer.\n")
+    hook = _write(root / ".git" / "hooks" / "pre-push", "#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
     # an org pack pinned to a repo, used from a local clone (so nothing is fetched)
     pack = (tmp_path / "pack-clone").resolve()
     _write(pack / "dockitchen.org.yaml", "name: acme\n")
@@ -243,6 +259,9 @@ def test_audit_hosts(tmp_path):
     assert froms["generativelanguage.googleapis.com"] == "document alpha: litellm:gemini/g-x"
     assert froms["openrouter.ai"] == "document alpha step s003: litellm:openrouter/o-x"
     assert froms["gpu.example.lan"] == "reviewer picky: litellm:ollama/llama"
+    assert "template post meta-review" in froms["proxy.example.com"]
+    assert any(n.startswith("git hook pre-push (") for n in report["notes"]), report["notes"]
+    assert any("judge and score fallback" in n for n in report["notes"]), report["notes"]
     by_why = {h["why"]: h for h in report["hosts"]}
     assert by_why["notify"]["from"] == "notify webhook NOTIFY_HOOK"
     assert any("claude CLI" in n for n in report["notes"]), report["notes"]   # the built-in models run claude-cli
