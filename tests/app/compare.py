@@ -82,7 +82,9 @@ def assert_chrome_like_mockup(app, mock, width: int) -> None:
     align_samples(app, mock)
     set_viewport(app, width)
     set_viewport(mock, width)
-    for p in (app, mock):
+    for p in (app, mock):      # the resize event and the fold run after the viewport changes: wait for both, loaded or not
+        p.wait_for_function("(w) => window.innerWidth === w", arg=width)
+        p.wait_for_function("(w) => document.querySelector('.top').classList.contains('folded') === (w <= 960)", arg=width)
         p.wait_for_timeout(50)
     parts = [(".top", "top bar"), (".brand", "brand"), (".ws", "workspace label"), ("#jobsbtn", "Jobs button"),
              ("#c-theme", "theme button")]
