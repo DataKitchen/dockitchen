@@ -5,7 +5,10 @@
      "Rebuild with these changes?" with the list and "About N model calls.", "Pick the <Label> version?".
    - rebuild owns the top bar's label: "Rebuild (N changes)", or on a review waiting for picks "Rebuild (N picks,
      M changes)", from the canvas's unsent changes (the `label` hook doc.js asks the action for).
-   - review, loop and branch run after the canvas's own dialogs; prune after its own preview and confirm.
+   - review runs after the canvas's own confirm; prune after its own preview and confirm (yes: true); loop and branch
+     after their canvas dialogs and then this confirm, which shows the CLI's plan ceiling (the plan runs first).
+   - picks on a review whose points are already applied: the server refuses (409; no CLI command rewrites an apply
+     step's list), and static/canvas/picks.js greys those switches.
    - comment.add / reply / resolve / list, claim, unclaim and claims for the text panel (static/canvas/comments.js).
    A job started here refreshes Jobs at once; when it finishes (the `jobs` event, DK.jobs) the document refreshes in
    place (DK.emit('doc')). A handler resolves {cancelled: true} when the person cancels, and rejects {error}. */
@@ -179,25 +182,38 @@
     return post(ctx.doc, 'review', { step: p.step }).then(function (r) { started(ctx.doc, r); return {}; }, failed(ctx.doc));
   });
 
-  function planned(name, done) {
+  // loop and branch: the CLI's plan first (without --yes), its ceiling in the confirm, then the job
+  function planned(name) {
     return function (p, ctx) {
       var body = name === 'loop'
-        ? { step: p.step, until: p.until, max_rounds: p.max_rounds, panel: p.panel, yes: true }
-        : { step: p.step, then: p.then || null, pick: p.pick || null, yes: true,
-            versions: (p.versions || []).map(function (v) { return { name: v.name, instruction: v.instruction, voice: v.voice || null, destination: v.destination || null }; }) };
-      return post(ctx.doc, name, body).then(function (r) {
-        if (!r.job) throw { error: (r.lines || []).slice(-1)[0] || 'It did not start.' };
-        started(ctx.doc, r);
-        return { message: done(r.ceiling) };
-      }, failed(ctx.doc));
+        ? { step: p.step, until: p.until, max_rounds: p.max_rounds, panel: p.panel }
+        : { step: p.step, then: p.then || null, pick: p.pick || null,
+            versions: (p.versions || []).map(function (v) { return { name: v.name, label: v.label || null, instruction: v.instruction, voice: v.voice || null, destination: v.destination || null }; }) };
+      var fail = failed(ctx.doc);
+      return post(ctx.doc, name, Object.assign({}, body, { yes: false })).then(function (plan) {
+        if (plan.stopped || typeof plan.ceiling !== 'number') throw { error: (plan.lines || []).slice(-1)[0] || 'The plan did not work out.' };
+        var items = name === 'loop'
+          ? ['From ' + p.step + ', until ' + p.until + (p.max_rounds ? ', at most ' + DK.plural(p.max_rounds, 'round') : '') + '.']
+          : body.versions.map(function (v) { var t = String(v.instruction || ''); return [v.label || v.name, t.length > 120 ? t.slice(0, 120) + '…' : t]; });
+        return confirmBox({ title: name === 'loop' ? 'Run the loop?' : 'Write these versions?', items: items,
+          cost: 'Up to ' + DK.plural(plan.ceiling, 'model call') + '.', note: 'Nothing runs past it. Progress is in Jobs.',
+          go: name === 'loop' ? 'Run the loop' : 'Run the branch' });
+      }, fail).then(function (ok) {
+        if (!ok) return { cancelled: true };
+        return post(ctx.doc, name, Object.assign({}, body, { yes: true })).then(function (r) {
+          if (!r.job) throw { error: (r.lines || []).slice(-1)[0] || 'It did not start.' };
+          started(ctx.doc, r);
+          return { message: (name === 'loop' ? 'The loop is running' : 'The versions are being written') + upTo(r.ceiling) + '. Progress is in Jobs.' };
+        }, fail);
+      });
     };
   }
   function upTo(n) { return typeof n === 'number' ? ', up to ' + DK.plural(n, 'model call') : ''; }
-  DK.hostAction('loop', planned('loop', function (n) { return 'The loop is running' + upTo(n) + '. Progress is in Jobs.'; }));
-  DK.hostAction('branch', planned('branch', function (n) { return 'The versions are being written' + upTo(n) + '. Progress is in Jobs.'; }));
+  DK.hostAction('loop', planned('loop'));
+  DK.hostAction('branch', planned('branch'));
 
   DK.hostAction('prune', function (p, ctx) {
-    return post(ctx.doc, 'prune', { step: p.step }).then(function () { refreshDoc(ctx.doc); return {}; }, failed(ctx.doc));
+    return post(ctx.doc, 'prune', { step: p.step, yes: true }).then(function () { refreshDoc(ctx.doc); return {}; }, failed(ctx.doc));
   });
 
   // ---- comments and claims (the text panel) ----

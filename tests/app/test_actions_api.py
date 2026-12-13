@@ -14,14 +14,20 @@ from dockitchen import jobs
 from dockitchen.app import bridge
 
 from .http import post, running
-from .workspace import _drafted, build_app_ws
+from .workspace import _answers, _drafted, _js, build_app_ws
 
 
 @pytest.fixture(scope="module")
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionsapi"))
-    for doc in ("prunable", "textdoc", "commented"):
+    for doc in ("prunable", "textdoc", "commented", "stopper"):
         _drafted(f, doc)
+    _drafted(f, "applied")                       # a review whose points an apply-review step already applied
+    review = _js(f, "add", "applied", "review", "--reviewers", "editor")["step"]
+    _answers(f, "<text>1. [high] Cut the intro.</text>")
+    _js(f, "run", "applied", review, "--no-meta")
+    _js(f, "add", "applied", "apply-review", f"--from-review={review}", "--body", "Cut the intro.")
+    f.applied_review = review
     _drafted(f, "newer")
     lock = f.docs / "newer" / "recipe" / "lock.yaml"
     data = yaml.safe_load(lock.read_text()) if lock.is_file() else {}
@@ -49,7 +55,8 @@ class Recorder:
     def __init__(self):
         self.jobs: list[dict] = []
 
-    def __call__(self, root, tool, doc, calls, files=None, estimate_calls=None):
+    def __call__(self, root, tool, doc, calls, files=None, estimate_calls=None, stop_on=2):
+        assert stop_on == 1, "a job from the app stops at its first stop"
         self.jobs.append({"tool": tool, "doc": doc, "calls": calls, "files": dict(files or {}),
                           "estimate": estimate_calls})
         return {"job": "j20261213-120000-abcdef", "status": "running", "doc": doc, "estimate_calls": estimate_calls}
@@ -111,9 +118,54 @@ def test_rebuild_edits_and_comments(ws, app, started):
         ["run", doc, "{step}"],
         ["add", doc, "revise", "--scope=document", "--after={step}", "--body-file={file:comments.md}"],
         ["run", doc, "{step}"],
-        ["comment", "resolve", doc, c["id"]]]
+        ["comment", "resolve", doc, c["id"]]]          # resolved right after the revise has run
     assert job["files"]["edit-1.md"] == "First hand edit." and job["files"]["edit-2.md"] == "Second hand edit."
     assert '1. On p1 ("Some words."): Say who it is for.' in job["files"]["comments.md"]
+
+
+def test_rebuild_edits_on_two_drafts(ws, app, started):
+    """Edits chain only on the same draft: an edit on another draft goes after that draft."""
+    doc = "commented"
+    _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
+        {"step": "s001", "target": "p1", "text": "a"}, {"step": "s001", "target": "p2", "text": "b"},
+        {"step": "s002", "target": "p1", "text": "c"}, {"step": "s002", "target": "p2", "text": "d"}]}))
+    (job,) = started.jobs
+    afters = [next(a for a in c if a.startswith("--after=")) for c in job["calls"] if c[:3] == ["add", doc, "edit"]]
+    assert afters == ["--after=s001", "--after={step}", "--after=s002", "--after={step}"]
+    assert job["estimate"] is None                      # hand edits only: no model call
+
+
+def test_rebuild_with_comments_and_picks_order(ws, app, started):
+    doc, review = ws.docs_by_state["waiting-picks"], ws.review_step
+    c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Tighter.", "step": "s001"}))["comment"]
+    _ok(post(app, f"/api/docs/{doc}/rebuild", {"comments": [c["id"]], "picks": {"review": review, "points": ["editor 1"]}}))
+    (job,) = started.jobs
+    assert [x[:3] for x in job["calls"]] == [["add", doc, "revise"], ["run", doc, "{step}"], ["comment", "resolve", doc],
+                                             ["add", doc, "apply-review"], ["run", doc, "{step}"]]
+    assert "--after={step}" in job["calls"][3] and job["estimate"] == 2
+    _ok(post(app, f"/api/docs/{doc}/comment.resolve", {"id": c["id"]}))
+
+
+def test_picks_on_applied_review_refused(ws, app, started):
+    """No CLI command rewrites an apply step's list: picks on an applied review are refused, never a second apply."""
+    r = post(app, "/api/docs/applied/rebuild", {"picks": {"review": ws.applied_review, "points": ["editor 1"]}})
+    assert r.status == 409 and r.json()["error"] == "This review's picks are already applied; ask Claude to change them."
+    assert not started.jobs
+
+
+def test_rebuild_stops_at_a_stop(ws, app):
+    """A revise that stops (the fake backend has no answer) ends the job: its comment stays open, code 1."""
+    doc = "stopper"
+    ws.responses.write_text("[]")
+    c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Shorter.", "step": "s001"}))["comment"]
+    out = _ok(post(app, f"/api/docs/{doc}/rebuild", {"comments": [c["id"]]}))
+    deadline = time.time() + 120
+    while jobs.status(out["job"], ws.root)["status"] == "running" and time.time() < deadline:
+        time.sleep(0.3)
+    st = jobs.status(out["job"], ws.root)
+    assert st["status"] == "done" and st["code"] == 1, st
+    listed = {x["id"]: x for x in _ok(post(app, f"/api/docs/{doc}/comment.list"))["comments"]}
+    assert listed[c["id"]]["status"] == "open"
 
 
 def test_rebuild_picks(ws, app, started):
@@ -137,12 +189,12 @@ def test_review(ws, app, started):
     (job,) = started.jobs
     assert job["tool"] == "review"
     assert job["calls"] == [["add", doc, "review", "--scope=document", "--after=s001"], ["run", doc, "{step}"]]
-    assert job["estimate"] == out["estimate_calls"] == len(review_panel(doc)) + 1
+    assert job["estimate"] == out["estimate_calls"] == len(review_panel(doc)) + 2       # + the meta-review and apply
 
 
 def test_branch_plan_then_job(ws, app, started):
     doc = ws.docs_by_state["draft-ready"]
-    body = {"step": "s001", "versions": [{"name": "short", "instruction": "Shorter: cut it to half."},
+    body = {"step": "s001", "versions": [{"name": "short", "label": "Short cut", "instruction": "Shorter: cut it to half."},
                                          {"name": "warm", "instruction": "Warmer, with a story."}],
             "then": "none", "yes": False}
     plan = _ok(post(app, f"/api/docs/{doc}/branch", body))
@@ -151,8 +203,30 @@ def test_branch_plan_then_job(ws, app, started):
     (job,) = started.jobs
     assert job["tool"] == "branch" and job["estimate"] == out["estimate_calls"] == plan["ceiling"]
     assert job["calls"] == [["branch", doc, "s001", "--versions-file={file:versions.yaml}", "--then=none", "--yes"]]
-    assert yaml.safe_load(job["files"]["versions.yaml"]) == {"short": "Shorter: cut it to half.",
-                                                            "warm": "Warmer, with a story."}
+    assert yaml.safe_load(job["files"]["versions.yaml"]) == {
+        "short": {"instruction": "Shorter: cut it to half.", "label": "Short cut"}, "warm": "Warmer, with a story."}
+    assert any("version short: Short cut" in line for line in plan["lines"]), plan["lines"]
+
+
+def test_versions_file_forms(ws, tmp_path):
+    """`--versions-file` takes name -> instruction, or name -> {instruction, label}: a plain string gives the same plan
+    either way, and a label shows in it."""
+    import json_cases as jc
+    doc = ws.docs_by_state["draft-ready"]
+
+    def plan(data):
+        f = tmp_path / f"v{len(list(tmp_path.iterdir()))}.yaml"
+        f.write_text(yaml.safe_dump(data))
+        code, out, err = jc.run_json(["branch", doc, "s001", f"--versions-file={f}", "--then=none", "--json"], ws.env, ws.root)
+        assert code == 0, (out, err)
+        return json.loads(out)["lines"]
+    plain = plan({"a": "Shorter.", "b": "Longer."})
+    assert plain == plan({"a": {"instruction": "Shorter."}, "b": {"instruction": "Longer."}})
+    labelled = plan({"a": {"instruction": "Shorter.", "label": "The short one"}, "b": "Longer."})
+    assert any(line.startswith("version a: The short one;") for line in labelled), labelled
+    (tmp_path / "bad.yaml").write_text(yaml.safe_dump({"a": {"label": "no instruction"}}))
+    code, out, _ = jc.run_json(["branch", doc, "s001", f"--versions-file={tmp_path / 'bad.yaml'}", "--json"], ws.env, ws.root)
+    assert code == 2 and "{instruction, label}" in json.loads(out)["error"]
 
 
 def test_loop_plan_then_job(ws, app, started, monkeypatch):
@@ -171,7 +245,10 @@ def test_loop_plan_then_job(ws, app, started, monkeypatch):
 
 
 def test_prune_previews_first(ws, app, cli):
-    out = _ok(post(app, "/api/docs/prunable/prune", {"step": "s001"}))
+    out = _ok(post(app, "/api/docs/prunable/prune", {"step": "s001"}))          # no yes: the preview only
+    assert cli == [["prune", "prunable", "s001"]] and out["deleted"] is False
+    cli.clear()
+    out = _ok(post(app, "/api/docs/prunable/prune", {"step": "s001", "yes": True}))
     assert cli == [["prune", "prunable", "s001"], ["prune", "prunable", "s001", "--yes"]]
     assert any("would delete" in line for line in out["preview"]) and out["deleted"] is True
     from dockitchen.engine.steps import list_steps
@@ -225,6 +302,10 @@ def test_second_job_refused_409(ws, app):
         assert r.status == 409 and r.json() == {"error": f"job {d.name} is still running on {doc}", "job": d.name}
         r = post(app, f"/api/docs/{doc}/rebuild", {"edits": [{"step": "s001", "target": "p1", "text": "x"}]})
         assert r.status == 409 and r.json()["job"] == d.name
+        for path, body in (("prune", {"step": "s001", "yes": True}), ("prune", {"step": "s001"}),
+                           ("pick", {"version": "s001"})):        # a prune or a pick would change the steps under it
+            r = post(app, f"/api/docs/{doc}/{path}", body)
+            assert r.status == 409 and r.json() == {"error": f"job {d.name} is still running on {doc}", "job": d.name}
     finally:
         import shutil
         shutil.rmtree(d)

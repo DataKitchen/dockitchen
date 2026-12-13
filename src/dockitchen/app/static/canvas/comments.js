@@ -1,8 +1,9 @@
 /* The text panel's claim line and comment threads (Step 2.5, Task 10), inside the canvas frame in the app.
 
    panel-top:      "<who> is working on this until HH:MM" with Unclaim (your own claim), or Claim when no one is.
-   panel-comments: the threads on the open box's step: author, time, the body (as text), the replies, then Reply,
-                   Resolve and each DKCanvas.commentActions button.
+   panel-comments: the threads on the open box's step. The canvas's own inline note is the comment (its author, time
+                   and body); a thread here shows only what it is on ("On p3"), the replies, then Reply, Resolve
+                   and each DKCanvas.commentActions button.
    Everything goes through the host (window.__DK_HOST__.act: claims, claim, unclaim, comment.reply, comment.resolve);
    the comments are the list the canvas last asked the host for (the app's `comments` event). Workspace text only ever
    goes in through textContent. This file runs before host.js, so the host is read when it is needed. */
@@ -28,6 +29,10 @@
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
   function btn(text, cls, run) { var b = el('button', 'btn sm' + (cls ? ' ' + cls : ''), text); b.type = 'button'; b.onclick = run; return b; }
 
+  // DKCanvas.commentActions has no list to read, so this file wraps `add` to learn the buttons. Canvas scripts are
+  // injected sorted by file name and run in that order: a static/canvas/*.js whose name sorts before "comments.js"
+  // registers before the wrap and its button shows only on the canvas's inline notes, not on these threads. Name such
+  // a file after "comments.js" (or register from DOMContentLoaded, which runs after every deferred script).
   var add0 = cv.commentActions.add;
   cv.commentActions.add = function (a) {
     if (a && a.label && typeof a.run === 'function') { extra.push(a); draw(); }
@@ -102,12 +107,9 @@
     var done = c.status === 'resolved';
     var d = el('div', 'cm dkthread' + (done ? ' done' : ''));
     d.dataset.id = c.id;
-    d.append(el('div', 'who', who(c.author) + ' · ' + when(c.created_at) + (done ? ' · resolved' : '')));
-    if (c.target || c.anchor_quote) {
-      var q = String(c.anchor_quote || '');
-      d.append(el('div', 'dkon', 'On ' + (q ? '“' + (q.length > 80 ? q.slice(0, 80) + '…' : q) + '” in ' : '') + (c.target || 'the whole text')));
-    }
-    d.append(el('p', null, String(c.body || '')));
+    // the comment itself is the canvas's inline note: here only what it is on, then the replies and the buttons
+    d.setAttribute('aria-label', 'Comment by ' + who(c.author) + ', ' + when(c.created_at));
+    d.append(el('div', 'who', 'On ' + (c.target || 'the whole text') + ' · ' + who(c.author) + (done ? ' · resolved' : '')));
     list.filter(function (r) { return r.thread_parent === c.id; })
       .sort(function (a, b) { return String(a.created_at || '').localeCompare(String(b.created_at || '')); })
       .forEach(function (r) {

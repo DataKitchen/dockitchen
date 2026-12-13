@@ -5,7 +5,8 @@ can start one, return at once, and poll it. `dockitchen job list | status <id> |
 A job is a list of CLI calls run one after another, each as `python -m dockitchen --json <call>` in the workspace.
 Before a call runs, `{step}` in its arguments becomes the `step` the call before put in its JSON object, and
 `{file:<name>}` the path of a file the job was started with (free text: a body with newlines, quotes or `$(...)` is
-written to a file and never passes through argv quoting or a shell). The job stops after a call that exits 2.
+written to a file and never passes through argv quoting or a shell). The job stops after a call that exits 2 (a job
+started with `stop_on=1` also after a call that exits 1, a stop: its later calls must not run on top of it).
 Substitution applies to every argument of a call, so a caller must never put user text in an argument: text that
 happens to contain `{step}` or `{file:x}` would be changed. User text goes in a file (MCP tools: Design call 5).
 
@@ -218,8 +219,9 @@ def _check_calls(calls) -> list[list[str]]:
 
 
 def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
-          estimate_calls: int | None = None) -> dict:
-    """Write a job and start its worker: `{job, status, doc, estimate_calls}`. JobError when a live job already has
+          estimate_calls: int | None = None, stop_on: int = 2) -> dict:
+    """Write a job and start its worker (`stop_on`: the exit code from which the job runs no further call, 1 or 2):
+    `{job, status, doc, estimate_calls}`. JobError when a live job already has
     `doc`, or the calls or file names are malformed."""
     root = Path(root).resolve()
     calls = _check_calls(calls)
@@ -243,7 +245,7 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
         (d / "log.txt").write_text("", encoding="utf-8")
         job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": "running", "pid": None,
                "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
-               "start_head": _head(root, doc)}
+               "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {})}
         _write(d / "job.json", job)
         env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root), PROGRESS_ENV: "1"}
         try:
@@ -323,7 +325,7 @@ def run(job_id: str, root: Path | None = None) -> int:
     step = path = None
     with (d / "log.txt").open("a", encoding="utf-8") as log:
         try:
-            step, path, code, obj = _calls(d, root, calls, log, alive, job.get("doc"))
+            step, path, code, obj = _calls(d, root, calls, log, alive, job.get("doc"), job.get("stop_on") == 1)
         except Exception as e:  # noqa: BLE001 - the job must end failed, not stay running
             obj, code = {"error": f"the job's worker failed: {type(e).__name__}: {e}", "code": 2}, 2
             log.write(f"--- {obj['error']}\n")
@@ -339,7 +341,8 @@ def run(job_id: str, root: Path | None = None) -> int:
     return code
 
 
-def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None) -> tuple:
+def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None,
+           stop_at_1: bool = False) -> tuple:
     """Run the calls in order, logging to `log`: (step, path, last exit code, last object). Before each call the
     document's steps are noted in job.json; after it, the steps it added join `added_steps`."""
     step, path, code, obj = None, None, 0, {"error": "the job ran no call", "code": 2}
@@ -373,7 +376,7 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         log.flush()
         _update(d, step=step, path=path, added_steps=added, ran_steps=ran, steps_before_call=None,
                 call_started_at=None)
-        if code == 2:
+        if code == 2 or (stop_at_1 and code == 1):
             break
     return step, path, code, obj
 

@@ -77,17 +77,33 @@ def confirm(f) -> dict:
                focus: document.activeElement && document.activeElement.id }; }""")
 
 
-def wait_done(page, doc: str, timeout: float = 90) -> dict:
-    """The document's job has finished, and the page shows the state it left."""
+JOB_POST = re.compile(r"/api/docs/[^/]+/(draft|rebuild|review|branch|loop)$")
+
+
+def start_job(page, where, selector: str) -> str:
+    """Click `selector` in `where` (the page or the canvas frame) and wait for the POST that starts the job: its id."""
+    def starts(r):
+        return r.request.method == "POST" and JOB_POST.search(r.url) and '"yes":false' not in (r.request.post_data or "")
+    with page.expect_response(starts, timeout=30000) as resp:
+        where.click(selector)
+    out = resp.value.json()
+    assert resp.value.status == 200 and out.get("job"), out
+    return out["job"]
+
+
+def wait_done(page, doc: str, job: str, timeout: float = 90) -> dict:
+    """Job `job` (started on `doc`) has finished, and the page knows it."""
     deadline = time.time() + timeout
     while True:
-        s = state(page, doc)
-        if s["key"] != "running":
+        rows = page.evaluate("() => DK.api('/api/jobs').then((r) => r.jobs)")
+        row = next((r for r in rows if r.get("job") == job), None)
+        assert row is not None, f"job {job} is not listed"
+        if row["status"] != "running":
             break
         assert time.time() < deadline, f"the job on {doc} did not finish"
         time.sleep(0.4)
     page.wait_for_function("() => !(DK.jobs && DK.jobs.running && DK.jobs.running(%s))" % json.dumps(doc), timeout=30000)
-    return s
+    return state(page, doc)
 
 
 def agree(page, doc: str) -> dict:
@@ -121,8 +137,7 @@ def test_write_first_draft_from_top_bar(page, bproc, bws):
     assert f.locator("#c-confirm").count() == 0 and state(page, doc)["key"] == "brief"
     page.click("#c-rb")
     confirm(f)
-    f.click("#c-cfgo")
-    s = wait_done(page, doc)
+    s = wait_done(page, doc, start_job(page, f, "#c-cfgo"))
     assert s["key"] == "draft" and s["last_step"]
     agree(page, doc)
 
@@ -144,8 +159,7 @@ def test_edit_then_rebuild_n_changes(page, bproc, bws):
     assert c["title"] == "Rebuild with these changes?" and c["go"] == "Rebuild now"
     assert any(i.endswith(": 1 hand edit (no model call)") for i in c["items"]), c
     assert c["cost"].startswith("No model calls") and c["note"][-1] == NOTE
-    f.click("#c-cfgo")
-    s = wait_done(page, doc)
+    s = wait_done(page, doc, start_job(page, f, "#c-cfgo"))
     assert s["last_step"]["id"] != "s001"
     agree(page, doc)
     f = canvas(page)
@@ -172,10 +186,16 @@ def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
     answers(bws, DRAFT)
     page.click("#c-rb")
     confirm(f)
-    f.click("#c-cfgo")
-    s = wait_done(page, doc)
+    s = wait_done(page, doc, start_job(page, f, "#c-cfgo"))
     assert s["key"] != "picks"
     agree(page, doc)
+    # the review's picks are applied now: its switches are greyed, with the line that says why
+    f = canvas(page)
+    f.focus('.card[data-id$="-pick"]')                              # the open panel covers the card: use the keyboard
+    page.keyboard.press("Enter")
+    f.wait_for_selector("#insp .dkapplied")
+    assert f.text_content("#insp .dkapplied") == "This review's picks are already applied; ask Claude to change them."
+    assert f.evaluate("() => [...document.querySelectorAll('#insp .swtoggle input')].every((i) => i.disabled)")
 
 
 # ---------- review ----------
@@ -187,8 +207,7 @@ def test_review_from_text_panel(page, bproc, bws):
     n = int(re.match(r"\d+", f.text_content(".revbar .revtxt span")).group(0))
     answers(bws, *([REVIEW] * n), META, DRAFT)
     f.click(".revbar button.btn.pri")
-    f.click("text=Yes, run reviews")
-    s = wait_done(page, doc)
+    s = wait_done(page, doc, start_job(page, f, "text=Yes, run reviews"))
     assert s["key"] == "draft" and s["last_step"]["id"] != "s001"
     agree(page, doc)
     f = canvas(page)
@@ -201,11 +220,20 @@ def test_branch_then_pick_version(page, bproc, bws):
     doc = "branch-me"
     f = open_doc(page, bproc, f"/docs/{doc}")
     answers(bws, DRAFT, DRAFT)
-    r = f.evaluate("""() => window.__DK_HOST__.act('branch', { step: 's001', then: 'none', pick: '', ceiling: 2,
-      versions: [{ name: 'short', label: 'Short', instruction: 'Shorter.' }, { name: 'long', label: 'Long', instruction: 'Longer.' }] })""")
-    assert re.fullmatch(r"The versions are being written, up to \d+ model calls\. Progress is in Jobs\.", r["message"])
-    s = wait_done(page, doc)
-    assert s["key"] == "versions" and {v["name"] for v in s["versions"]} == {"short", "long"}
+    # what the canvas's Branch dialog sends (the dialog is the canvas's own); the app then asks with the CLI's ceiling
+    f.evaluate("""() => { window.__res = null; window.__DK_HOST__.act('branch', { step: 's001', then: 'none', pick: '', ceiling: 99,
+      versions: [{ name: 'short', label: 'Short cut', instruction: 'Shorter.' }, { name: 'long', label: 'Long form', instruction: 'Longer.' }] })
+      .then((r) => { window.__res = r; }); }""")
+    c = confirm(f)
+    assert c["title"] == "Write these versions?" and c["go"] == "Run the branch"
+    assert c["items"] == ["Short cut: Shorter.", "Long form: Longer."]
+    ceiling = int(re.fullmatch(r"Up to (\d+) model calls\.", c["cost"]).group(1))
+    assert ceiling != 99                                         # the CLI's plan, not the canvas's own count
+    job = start_job(page, f, "#c-cfgo")
+    f.wait_for_function("() => window.__res !== null")
+    assert f.evaluate("() => window.__res.message") == f"The versions are being written, up to {ceiling} model calls. Progress is in Jobs."
+    s = wait_done(page, doc, job)
+    assert s["key"] == "versions" and {v["name"]: v["label"] for v in s["versions"]} == {"short": "Short cut", "long": "Long form"}
     agree(page, doc)
     f = canvas(page)
     other = next(v for v in s["versions"] if not v["picked"])
@@ -231,9 +259,12 @@ def test_comment_add_reply_resolve_in_panel(page, bproc, bws):
     f.click("button.pcm")
     f.fill(".cform textarea", "Make it shorter.")
     f.click(".cform button[type=submit]")
-    f.wait_for_selector(".dkthreads .dkthread:has-text('Make it shorter.')")
+    # the canvas's inline note is the comment; the thread below shows what it is on, the replies and the buttons
+    f.wait_for_selector("#insp .cm:not(.dkthread) p:has-text('Make it shorter.')")
+    f.wait_for_selector(".dkthreads .dkthread")
     assert f.text_content(".dkthreads h3") == "Comments on this step (1 open)"
-    assert f.text_content(".dkthread .who").startswith("You · ")
+    assert f.text_content(".dkthread .who") == "On p1 · You"
+    assert "Make it shorter." not in f.text_content(".dkthread")
     page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (1 change)'")
     f.click(".dkthread button:has-text('Reply')")
     f.fill(".dkrform textarea", "Shorter how?")
@@ -267,9 +298,10 @@ def test_hostile_comment_text(page, bproc, bws):
     set_viewport(page, 390)
     f = open_doc(page, bproc, "/docs/hostile")
     f.wait_for_selector(".dkthreads .dkthread")
-    body = f.text_content(".dkthread p")
+    body = f.text_content("#insp .cm:not(.dkthread) p")         # the canvas's inline note shows the body
     assert body.startswith('<img src=x onerror="parent.__pwned=1"><script>') and "שלום עולם 🚀" in body
-    assert f.locator(".dkthreads img, .dkthreads script").count() == 0
+    assert f.locator(".dkthreads img, .dkthreads script, #insp .cm img, #insp .cm script").count() == 0
+    assert f.locator(".dkthread > p").count() == 0                # not shown twice
     page.wait_for_timeout(300)
     assert page.evaluate("() => window.__pwned === undefined") and f.evaluate("() => window.__pwned === undefined")
     assert f.evaluate("() => { const b = document.getElementById('ibody'); return b.scrollWidth <= b.clientWidth + 1; }")
@@ -286,15 +318,13 @@ def test_status_panel_action_agree_after_each(page, bproc, bws):
     answers(bws, DRAFT)                                              # 1. the first draft
     page.click("#c-rb")
     confirm(f)
-    f.click("#c-cfgo")
-    wait_done(page, doc)
+    wait_done(page, doc, start_job(page, f, "#c-cfgo"))
     assert agree(page, doc)["key"] == "draft"
     f = canvas(page)                                                 # 2. a review and its picks applied
     n = int(re.match(r"\d+", f.text_content(".revbar .revtxt span")).group(0))
     answers(bws, *([REVIEW] * n), META, DRAFT)
     f.click(".revbar button.btn.pri")
-    f.click("text=Yes, run reviews")
-    wait_done(page, doc)
+    wait_done(page, doc, start_job(page, f, "text=Yes, run reviews"))
     assert agree(page, doc)["key"] == "draft"
     f = canvas(page)                                                 # 3. a hand edit, rebuilt
     f.locator("#insp p.blk.ed").first.click()
@@ -304,8 +334,7 @@ def test_status_panel_action_agree_after_each(page, bproc, bws):
     page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (1 change)'")
     page.click("#c-rb")
     confirm(f)
-    f.click("#c-cfgo")
-    wait_done(page, doc)
+    wait_done(page, doc, start_job(page, f, "#c-cfgo"))
     assert agree(page, doc)["key"] == "draft"
     # a second job while one runs is refused, and the bar says to wait
     d = bws.root / ".dockitchen" / "jobs" / "j20261213-235959-0f0f0f"

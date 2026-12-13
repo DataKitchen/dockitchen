@@ -100,8 +100,30 @@ def _flat(text: str) -> str:
 
 
 def _job(tool: str, doc: str, calls: list[list[str]], files: dict[str, str] | None, estimate: int | None) -> dict:
-    job = bridge.start_job(tool, doc, calls, files or {}, estimate if estimate else None)
+    """Start the job; a call that stops (exit 1) ends it, so nothing runs on top of a stop and its code shows it."""
+    job = bridge.start_job(tool, doc, calls, files or {}, estimate if estimate else None, stop_on=1)
     return {"job": job["job"], "status": job["status"], "doc": doc, "estimate_calls": job["estimate_calls"]}
+
+
+def _no_live_job(doc: str) -> None:
+    """409 while a job runs on `doc` (as starting a second job is refused): a prune or a pick would change the steps
+    under it."""
+    from dockitchen import jobs
+    folder = bridge.root() / jobs.DIR
+    live = jobs._live_on(folder, doc) if folder.is_dir() else None
+    if live:
+        raise ApiError(409, f"job {live} is still running on {doc}", job=live)
+
+
+def _applied(doc: str, review: str) -> bool:
+    """Has an apply-review step already applied `review`'s points (the meta-reviewer's, or a person's picks)?"""
+    from dockitchen.engine.steps import list_steps
+    with bridge.reads():
+        return any(s.action == "apply-review" and (s.from_review == review or (s.extra or {}).get("meta_review") == review)
+                   for s in list_steps(doc))
+
+
+APPLIED = "This review's picks are already applied; ask Claude to change them."
 
 
 def _ceiling(obj: dict) -> int | None:
@@ -184,29 +206,35 @@ def rebuild(req: Request) -> dict:
         chosen = [_ident("point", p, POINT) for p in picks["points"]]
         if not chosen:
             raise ApiError(400, "Switch on at least one point first.")
+        if _applied(doc, review):       # no CLI command rewrites an apply step's list: never a second apply on top
+            raise ApiError(409, APPLIED)
     if not edits and not ids and picks is None:
         raise ApiError(400, "Nothing to rebuild: edit the text, comment or switch a point first.")
 
     calls: list[list[str]] = []
     files: dict[str, str] = {}
     model_steps = 0
+    previous = None
     for n, e in enumerate(edits, 1):
         step, target = _ident("step", e.get("step")), _ident("target", e.get("target"), ELEMENT)
         files[f"edit-{n}.md"] = _text("an edit", e.get("text"))
-        after = f"--after={step}" if n == 1 else "--after={step}"        # later edits follow the one before
+        # an edit on the same draft as the one before follows it (the step that one made); else it goes on its own draft
+        after = "--after={step}" if step == previous else f"--after={step}"
+        previous = step
         calls += [["add", doc, "edit", "--scope=paragraph", f"--target={target}", after,
                    f"--body-file={{file:edit-{n}.md}}"], ["run", doc, "{step}"]]
     if ids:
         files["comments.md"] = _comments_text(doc, ids)
         calls += [["add", doc, "revise", "--scope=document", *(["--after={step}"] if calls else []),
                    "--body-file={file:comments.md}"], ["run", doc, "{step}"]]
+        calls += [["comment", "resolve", doc, cid] for cid in ids]      # done once the revise has run
         model_steps += 1
     if picks is not None:
         files["points.md"] = _points_text(doc, review, chosen)
+        # after a revise, {step} is still its step: `comment resolve` puts no step in its object
         calls += [["add", doc, "apply-review", f"--from-review={review}", *(["--after={step}"] if calls else []),
                    "--body-file={file:points.md}"], ["run", doc, "{step}"]]
         model_steps += 1
-    calls += [["comment", "resolve", doc, cid] for cid in ids]          # the comments the rebuild used are done
     return _job("rebuild", doc, calls, files, model_steps)
 
 
@@ -220,8 +248,9 @@ def review(req: Request) -> dict:
             reviewers = len(review_panel(doc))
         except Exception:  # noqa: BLE001 - the estimate only; the command says what is wrong
             reviewers = 0
+    # the reviewers, the meta-reviewer, then its picks applied as a new version
     return _job("review", doc, [["add", doc, "review", "--scope=document", f"--after={step}"],
-                                ["run", doc, "{step}"]], None, reviewers + 1)
+                                ["run", doc, "{step}"]], None, reviewers + 2)
 
 
 def _planned(doc: str, tool: str, call: list[str], files: dict[str, str], yes) -> dict:
@@ -238,7 +267,8 @@ def _planned(doc: str, tool: str, call: list[str], files: dict[str, str], yes) -
 
 @route("POST", "/api/docs/{doc}/branch")
 def branch(req: Request) -> dict:
-    """`{step, versions: [{name, instruction, voice?, destination?}], then?, pick?, yes}`."""
+    """`{step, versions: [{name, instruction, label?, voice?, destination?}], then?, pick?, yes}`. The instructions
+    and labels go in `--versions-file` (`name: {instruction, label}`)."""
     doc, b = _doc(req), _body(req)
     step = _ident("step", b.get("step"))
     versions = b.get("versions")
@@ -251,7 +281,9 @@ def branch(req: Request) -> dict:
         if name in texts:
             raise ApiError(400, f"two versions are named {name}")
         names.append(name)
-        texts[name] = _text(f"the instruction of {name}", v.get("instruction"), INSTRUCTION_MAX)
+        text = _text(f"the instruction of {name}", v.get("instruction"), INSTRUCTION_MAX)
+        label = _flat(v.get("label") or "") if isinstance(v.get("label"), str) else ""
+        texts[name] = {"instruction": text, "label": label[:120]} if label else text
         for key in ("voice", "destination"):
             if v.get(key):
                 sets.append(f"--version-set={name}.{key}={_ident(key, v[key], PERSONA)}")
@@ -290,11 +322,14 @@ def loop(req: Request) -> dict:
 
 @route("POST", "/api/docs/{doc}/prune")
 def prune(req: Request) -> dict:
-    """`{step, yes?}`: the preview (what would be deleted), then, unless `yes` is false, the delete."""
+    """`{step, yes}`: the preview (what would be deleted); with `yes: true`, then the delete."""
     doc, b = _doc(req), _body(req)
     step = _ident("step", b.get("step"))
+    if not isinstance(b.get("yes", False), bool):
+        raise ApiError(400, "yes must be true or false")
+    _no_live_job(doc)
     preview = bridge.run_cli(["prune", doc, step])
-    if b.get("yes", True) is not True:
+    if b.get("yes") is not True:
         return {"preview": preview.get("lines") or [], "deleted": False}
     done = bridge.run_cli(["prune", doc, step, "--yes"])
     return {"preview": preview.get("lines") or [], "deleted": True, "lines": done.get("lines") or [],
@@ -305,6 +340,7 @@ def prune(req: Request) -> dict:
 def pick(req: Request) -> dict:
     doc, b = _doc(req), _body(req)
     version = _ident("version", b.get("version"))
+    _no_live_job(doc)
     out = bridge.run_cli(["checkout", doc, version])
     return {"version": version, "step": out.get("step"), "lines": out.get("lines") or []}
 
