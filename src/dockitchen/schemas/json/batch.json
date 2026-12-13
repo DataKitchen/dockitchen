@@ -74,6 +74,14 @@
     "type": "string"
    },
    "description": "the rows' documents that failed or stopped (left out for the plan, without --yes)"
+  },
+  "commit": {
+   "type": "string",
+   "description": "git.sync auto: the commit of the command's own paths (full sha); left out when nothing was committed"
+  },
+  "pushed": {
+   "type": "boolean",
+   "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
   }
  },
  "required": [

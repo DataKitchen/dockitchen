@@ -359,7 +359,8 @@ def connect(argv: list[str]) -> int:
 
 
 def commit_cmd(argv: list[str]) -> int:
-    """`dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...`."""
+    """`dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...`. Nothing changed under the paths:
+    `nothing to commit`, exit 0 (a step-making command under git.sync auto has committed them already)."""
     from dockitchen import gitsync
     from dockitchen.workspace import workspace_root
     ap = argparse.ArgumentParser(prog="dockitchen commit", description="Commit these paths in the workspace's repo")
@@ -374,6 +375,11 @@ def commit_cmd(argv: list[str]) -> int:
         raise WorkspaceError(f"{ws} is not in a git repo; run git init there or dockitchen connect git")
     paths = [Path(p).expanduser().resolve() for p in a.paths]
     try:
+        known = all(p.exists() or gitsync._run(top, "ls-files", "--", str(p)).stdout.strip() for p in paths)
+        if known and not gitsync.changed(Path(top), paths):   # e.g. a command under git.sync auto committed them
+            print("nothing to commit")
+            jsonout.put(sha=None, pushed=False)
+            return 0
         sha = gitsync.commit(Path(top), paths, a.message, requested_by=a.requested_by)
     except gitsync.SyncError as e:
         raise WorkspaceError(str(e)) from None

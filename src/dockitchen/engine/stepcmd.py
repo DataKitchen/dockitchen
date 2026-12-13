@@ -3,8 +3,16 @@ with one line `step <id>: <folder>`, the document's current step after the comma
 workspace root (`<docs>/<doc>/build/<id>`, `<docs>/<doc>/recipe` for seed; absolute when the documents folder is
 outside the root). Under `--json` the object carries `doc`, `step` and `path` instead of a link.
 
-engine/cli.main calls `before` and `finish` around the command for every name in STEP_MAKING. A command run inside
-another one in the same process (batch runs new, add and run) prints no line of its own: only the outermost does.
+engine/cli.main calls `before` and `finish` around the command for every name in STEP_MAKING, and `after` between the
+command and `finish`. A command run inside another one in the same process (batch runs new, add and run) prints no
+line of its own and does not sync: only the outermost does.
+
+Auto-sync (Design call 9): when the documents' `git.sync` is `auto` (gitsync.sync_mode of their folder, so a documents
+folder outside the workspace stays manual; $DOCKITCHEN_SYNC=manual forces manual), the outermost command refuses to
+start when its own paths have uncommitted changes, pulls (gitsync.before_change) before anything else, and on exit 0
+or 1 commits only its own paths (`own_paths`: the documents' folders, plus a publish record's files inside the repo)
+and pushes them (gitsync.after_commit). Never `git add -A` on the tree, never `--force`. `publish --pending` commits
+each request itself and is left alone.
 """
 from __future__ import annotations
 
@@ -26,6 +34,7 @@ STEP_MAKING: dict[str, Callable[[argparse.Namespace], list[str]]] = {
 }
 
 _depth = 0      # step-making commands running in this process (an in-process chain: batch -> new/add/run)
+_sync: tuple[Path, str] | None = None     # (git top, sync mode) of the outermost command when it syncs (auto)
 
 
 def step_folder(doc: str, step: str) -> str:
@@ -48,7 +57,8 @@ _warned: set[str] = set()     # claim warnings given in this in-process chain (s
 
 
 def before(cmd: str, args: argparse.Namespace) -> None:
-    """Before a step-making command writes anything: for each document it changes, a claim someone else holds
+    """Before a step-making command writes anything: for the outermost one under auto-sync, the refusal of its own
+    dirty paths and the pull (`_start_sync`); then, for each document it changes, a claim someone else holds
     (claims.check, the local `.claims/` folder only) is a warning, or with `--respect-claims`
     ($DOCKITCHEN_RESPECT_CLAIMS) BadInput, exit 2. A command run inside another one checks its own documents too
     (batch's are known only then)."""
@@ -56,6 +66,7 @@ def before(cmd: str, args: argparse.Namespace) -> None:
     from dockitchen import claims
     if _depth == 0:
         _warned.clear()
+        _start_sync(cmd, args)
     for doc in STEP_MAKING[cmd](args):
         msg = claims.check(doc) if doc else None
         if msg is None:
@@ -67,6 +78,124 @@ def before(cmd: str, args: argparse.Namespace) -> None:
             _warned.add(msg)
             jsonout.warn(msg)
     _depth += 1
+
+
+def _docs_folder() -> Path:
+    from dockitchen.engine.config import docs_root
+    return Path(docs_root())
+
+
+def _git_top(folder: Path) -> Path | None:
+    """The git top of `folder` (or of its nearest existing parent), resolved; None outside any git repo."""
+    from dockitchen import gitsync
+    d = folder
+    while not d.is_dir() and d != d.parent:
+        d = d.parent
+    p = gitsync._run(d, "rev-parse", "--show-toplevel")
+    return Path(p.stdout.strip()).resolve() if p.returncode == 0 and p.stdout.strip() else None
+
+
+def _syncs(cmd: str, args: argparse.Namespace) -> bool:
+    """`publish --pending` commits and pushes each request itself (publish_queue.process_pending)."""
+    return not (cmd == "publish" and getattr(args, "pending", False))
+
+
+def own_paths(cmd: str, args: argparse.Namespace, docs: list[str]) -> list[Path]:
+    """What the command may commit: each document's folder, plus, after a publish (`publish <doc> <step>` or
+    `--to`), the record's `path` and copied files that are inside the documents' repo, not ignored and not in a repo
+    of their own (publish_queue._commit_paths). Absolute paths."""
+    from dockitchen.engine.config import doc_paths
+    out = [doc_paths(d).root.resolve() for d in docs if d]
+    rec = getattr(args, "publish_record", None)
+    if cmd == "publish" and isinstance(rec, dict) and len(docs) == 1:
+        top = _git_top(_docs_folder())
+        if top is not None:
+            from dockitchen import publish_queue
+            for rel in publish_queue._commit_paths(top, docs[0], rec):
+                f = (top / rel).resolve()
+                if f not in out:
+                    out.append(f)
+    return out
+
+
+def _rel(top: Path, paths: list[Path]) -> list[str]:
+    out = []
+    for f in paths:
+        try:
+            out.append(f.resolve().relative_to(top).as_posix())
+        except ValueError:
+            continue                    # outside the repo: someone else's to commit
+    return out
+
+
+def _start_sync(cmd: str, args: argparse.Namespace) -> None:
+    """The outermost command under auto-sync: refuse (BadInput, nothing run) when its own paths already have
+    uncommitted changes, then pull. Sets `_sync` for `after`; manual, nested or outside git: `_sync` stays None."""
+    global _sync
+    from dockitchen import gitsync
+    _sync = None
+    if not _syncs(cmd, args):
+        return
+    folder = _docs_folder()
+    if gitsync.sync_mode(folder) != "auto":
+        return
+    top = _git_top(folder)
+    if top is None:
+        return
+    from dockitchen.engine.cli import BadInput
+    own = _rel(top, own_paths(cmd, args, STEP_MAKING[cmd](args)))
+    dirty = gitsync.changed(top, own)
+    if dirty:
+        shown = ", ".join(dirty[:5]) + (f" and {len(dirty) - 5} more" if len(dirty) > 5 else "")
+        raise BadInput(f"{shown} have uncommitted changes; commit them (dockitchen commit) or set git.sync: manual")
+    try:
+        gitsync.before_change(top, mode="auto")
+    except gitsync.SyncError as e:
+        raise BadInput(str(e)) from None
+    _sync = (top, "auto")
+
+
+def after(cmd: str, args: argparse.Namespace, code: int) -> None:
+    """After the outermost step-making command, before `finish`, under auto-sync: on exit 0 or 1 commit its own paths
+    when they changed (`DocKitchen: <cmd> <doc> (step <step>)`) and push; on exit 2 say `not committed (the command
+    failed)` on stderr. A commit that fails is a warning (the paths are left uncommitted and unstaged), never a
+    change of the command's exit code."""
+    global _sync
+    if _depth != 1 or _sync is None:
+        return
+    top, mode = _sync
+    _sync = None
+    import sys
+    from dockitchen import gitsync
+    if code not in (0, 1):
+        print("not committed (the command failed)", file=sys.stderr)
+        return
+    docs = [d for d in STEP_MAKING[cmd](args) if d]
+    own = _rel(top, own_paths(cmd, args, docs))
+    try:
+        if not gitsync.changed(top, own):
+            return
+        sha = gitsync.commit(top, own, _message(cmd, docs))
+    except gitsync.SyncError as e:
+        jsonout.warn(f"not committed: {e}")
+        return
+    print(f"committed {sha[:7]}")
+    jsonout.put(commit=sha)
+    gitsync.after_commit(top, sha, mode=mode)
+
+
+def _message(cmd: str, docs: list[str]) -> str:
+    if len(docs) != 1:
+        return f"DocKitchen: {cmd} {', '.join(docs)}"
+    doc = docs[0]
+    from dockitchen.engine.config import doc_paths
+    if not doc_paths(doc).state_file.exists():
+        return f"DocKitchen: {cmd} {doc}"
+    from dockitchen.engine.steps import get_current
+    try:
+        return f"DocKitchen: {cmd} {doc} (step {get_current(doc)})"
+    except Exception:  # noqa: BLE001 - a state file that no longer reads: the message goes without the step
+        return f"DocKitchen: {cmd} {doc}"
 
 
 def finish(cmd: str, args: argparse.Namespace, code: int) -> None:

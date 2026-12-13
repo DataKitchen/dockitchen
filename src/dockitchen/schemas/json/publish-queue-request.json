@@ -53,6 +53,14 @@
     "null"
    ],
    "description": "the dockitchen version that wrote the request"
+  },
+  "commit": {
+   "type": "string",
+   "description": "git.sync auto: the commit of the command's own paths (full sha); left out when nothing was committed"
+  },
+  "pushed": {
+   "type": "boolean",
+   "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
   }
  },
  "required": [

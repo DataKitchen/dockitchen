@@ -64,6 +64,14 @@
   "deleted": {
    "type": "boolean",
    "description": "true when the document is gone; false for the plan (without --yes), which also links its step"
+  },
+  "commit": {
+   "type": "string",
+   "description": "git.sync auto: the commit of the command's own paths (full sha); left out when nothing was committed"
+  },
+  "pushed": {
+   "type": "boolean",
+   "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
   }
  },
  "required": [

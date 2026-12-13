@@ -76,7 +76,8 @@ one-word prompt for the CLIs. It prints the reply and the token counts, or `<bac
 `dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...` commits exactly these paths in the workspace's
 repo with your git identity. When `--requested-by` or `$DOCKITCHEN_REQUESTED_BY` is set, the message ends with a
 `Requested-by: <v>` line (the flag wins). `--push` pushes the commit, but only when it is the one commit ahead of the
-upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`.
+upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`. When nothing under the
+paths has changed (a command under `git.sync: auto` committed them already) it prints `nothing to commit` and exits 0.
 
 ## Org pack and checks
 
@@ -502,3 +503,21 @@ or chat changes a template, reviewer, voice or image style:
   prints `no upstream; not pushed`.
 
 The commit uses your own git identity (`git config user.name` and `user.email`).
+
+With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`,
+`drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish <doc> <step>`,
+`publish <doc> --to <destination>`) and `publish-queue request` commit and push themselves:
+
+- Before the command runs: when its document's folder already has uncommitted changes it stops with `<paths> have
+  uncommitted changes; commit them (dockitchen commit) or set git.sync: manual` (exit 2, nothing run); otherwise it
+  pulls (`git pull --ff-only`).
+- On exit 0 or 1 it commits only its own paths (the document's folder; for a publish also the published files inside
+  the repo; for `publish-queue request` the request file) as `DocKitchen: <command> <doc> (step <id>)` and pushes
+  that commit as above. Other changes in the tree, staged or not, are left alone. On exit 2 it commits nothing and
+  says `not committed (the command failed)`.
+- `--json` adds `commit` (the sha) and `pushed`; a push that did not happen is also in `warnings`.
+- The mode is the workspace file's at or above the document's folder, so documents outside the workspace
+  (`WRITER_DOCS` in a temporary folder) stay manual. `DOCKITCHEN_SYNC=manual` in the environment forces manual; DocKitchen
+  sets it for the `dockitchen` processes it starts itself (`publish --pending`'s add and publish, `ci`'s replay,
+  `test --live`, `check-replay`), and a command run inside another (`batch` runs `new`, `add` and `run`) leaves the
+  commit to the outer one. `publish --pending` keeps its own one commit per request.

@@ -277,7 +277,7 @@ _MODEL_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROU
 def _replay_env(copy: Path, answers: Path, user: Optional[str], kept: Optional[Path] = None) -> dict:
     """The fake backend only: no $WRITER_DOCS, no Sapling or model API key, no `claude` or `codex` on PATH, and
     DOCKITCHEN_CHECK_REPLAY=1 (the replay then skips the Library, refuses every image backend but `none` and ignores the
-    user config's `models:` and `backend:`)."""
+    user config's `models:` and `backend:`), and DOCKITCHEN_SYNC=manual (the copy never commits or pushes)."""
     env = dict(os.environ)
     for k in ("WRITER_DOCS", "SAPLING_API_KEY", *_MODEL_KEYS):
         env.pop(k, None)
@@ -285,7 +285,8 @@ def _replay_env(copy: Path, answers: Path, user: Optional[str], kept: Optional[P
     path = [d for d in env.get("PATH", "").split(os.pathsep)
             if d and not any((Path(d) / (cmd + ext)).exists() for cmd in ("claude", "codex") for ext in exts)]
     env.update({"DOCKITCHEN_WORKSPACE": str(copy), "WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(answers),
-                "WRITER_TEMPLATE_STEPS": "0", "DOCKITCHEN_CHECK_REPLAY": "1", "PATH": os.pathsep.join(path)})
+                "WRITER_TEMPLATE_STEPS": "0", "DOCKITCHEN_CHECK_REPLAY": "1", "PATH": os.pathsep.join(path),
+                "DOCKITCHEN_SYNC": "manual"})
     if user:
         env["DOCKITCHEN_USER"] = user
     if kept is not None:

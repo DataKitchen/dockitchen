@@ -9,6 +9,10 @@ The workspace file's `git: {sync: manual|auto}` decides (default manual). The fi
 - `after_commit(root, sha)`: with `auto`, pushes, but only when the one commit ahead of the upstream is `sha`. Other
   local commits are never pushed for the user. A rejected push gets one `pull --rebase` and one more push; never
   `--force`. With no upstream it prints `no upstream; not pushed` and does not fail.
+- `DOCKITCHEN_SYNC=manual` in the environment makes the mode manual whatever the workspace file says: it is set for
+  every `dockitchen` process another one starts (publish --pending's add/publish/drop, `ci`'s replay, `test --live`),
+  so only the outermost command syncs.
+- `changed(root, paths)`: the paths among these with uncommitted changes (staged, unstaged or untracked).
 - `pull_ff(root)` and `push_head(root)`: the pull before and the one push after a batch of commits (`dockitchen
   publish --pending`). Both raise SyncError naming the repo; a rejected push gets one `pull --rebase` and one more
   push, never `--force`.
@@ -22,6 +26,7 @@ from pathlib import Path
 from dockitchen import portable
 
 ENV_REQUESTED_BY = "DOCKITCHEN_REQUESTED_BY"
+ENV_SYNC = "DOCKITCHEN_SYNC"        # `manual` forces manual (nested dockitchen processes)
 NO_UPSTREAM = "no upstream; not pushed"
 
 
@@ -41,7 +46,10 @@ def _err(p: subprocess.CompletedProcess) -> str:
 
 
 def sync_mode(root: Path | str) -> str:
-    """`manual` or `auto`: the `git.sync` of the nearest workspace file at or above `root` (manual when none)."""
+    """`manual` or `auto`: the `git.sync` of the nearest workspace file at or above `root` (manual when none, or when
+    $DOCKITCHEN_SYNC is `manual`). Pass a document's folder to get that document's mode (Design call 9)."""
+    if os.environ.get(ENV_SYNC, "").strip().lower() == "manual":
+        return "manual"
     import yaml
     from dockitchen.workspace import FILE, WorkspaceError, _git
     start = Path(root).resolve()
@@ -56,9 +64,31 @@ def sync_mode(root: Path | str) -> str:
     return "manual"
 
 
-def before_change(root: Path | str) -> None:
-    """With sync `auto`, bring the checkout up to date (`pull --ff-only`) before writing; SyncError when it fails."""
-    if sync_mode(root) != "auto" or _upstream(root) is None:     # no upstream: nothing to pull from
+def changed(root: Path | str, paths: list) -> list[str]:
+    """The paths among `paths` (and under them) with uncommitted changes, as git names them from `root`: staged,
+    unstaged or untracked, ignored files left out. [] when none."""
+    if not paths:
+        return []
+    p = _run(root, "status", "--porcelain", "-z", "--untracked-files=all", "--", *[str(x) for x in paths])
+    if p.returncode != 0:
+        raise SyncError(f"git status failed: {_err(p)}")
+    out, parts = [], p.stdout.split("\0")
+    i = 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        out.append(entry[3:])
+        if entry[0] in "RC":        # a rename or copy: the next field is its old name
+            i += 1
+    return out
+
+
+def before_change(root: Path | str, mode: str | None = None) -> None:
+    """With sync `auto` (`mode`, else sync_mode(root)), bring the checkout up to date (`pull --ff-only`) before
+    writing; SyncError when it fails."""
+    if (mode or sync_mode(root)) != "auto" or _upstream(root) is None:     # no upstream: nothing to pull from
         return
     p = _run(root, "pull", "--ff-only")
     if p.returncode != 0:
@@ -84,17 +114,43 @@ def commit(root: Path | str, paths: list, message: str, requested_by: str | None
         other = sorted(f for f in staged if f and f not in mine and not any(f.startswith(m + "/") for m in mine))
         if other:
             raise SyncError(f"other changes are staged ({', '.join(other[:5])}); commit or unstage them, then retry")
+    staged = _index(root, rels) if rels else None
     if rels:
         a = _run(root, "add", "-A", "--", *rels)
         if a.returncode != 0:
+            _restore_index(root, rels, staged)
             raise SyncError(f"git add failed: {_err(a)}")
     if gone:
         c = _run(root, "commit", "-m", message)
     else:
         c = _run(root, "commit", "-m", message, "--", *rels)
-    if c.returncode != 0:
+    if c.returncode != 0:          # e.g. a pre-commit hook refused it: our paths are staged as they were before
+        if rels:
+            _restore_index(root, rels, staged)
         raise SyncError(f"git commit failed: {_err(c)}")
     return _run(root, "rev-parse", "HEAD").stdout.strip()
+
+
+def _index(root, rels: list[str]) -> list[str] | None:
+    """The index entries under `rels` (`git ls-files -s` lines), or None when git cannot list them."""
+    p = _run(root, "ls-files", "-s", "-z", "--", *rels)
+    return [e for e in p.stdout.split("\0") if e] if p.returncode == 0 else None
+
+
+def _restore_index(root, rels: list[str], entries: list[str] | None) -> None:
+    """Put the index entries under `rels` back as `entries` (from _index before `git add`): a failed commit leaves
+    nothing of ours staged that was not staged before. The working tree is not touched."""
+    if entries is None:
+        return
+    now = _index(root, rels) or []
+    before = {e.split("\t", 1)[1] for e in entries}
+    for e in now:
+        name = e.split("\t", 1)[1]
+        if name not in before:
+            _run(root, "update-index", "--force-remove", "--", name)
+    if entries:
+        subprocess.run([portable.exe("git"), "-C", str(root), "update-index", "-z", "--index-info"],
+                       input="\0".join(entries) + "\0", capture_output=True, text=True)
 
 
 def _upstream(root) -> tuple[str, str] | None:
@@ -192,11 +248,27 @@ def push_head(root: Path | str) -> str:
     return "pushed"
 
 
-def after_commit(root: Path | str, sha: str, explicit: bool = False) -> bool:
-    """After `commit`: push it when sync is `auto` (or `explicit`, for `dockitchen commit --push`). Prints one line
-    when it does not push; returns whether it pushed."""
-    if not explicit and sync_mode(root) != "auto":
+def after_commit(root: Path | str, sha: str, explicit: bool = False, mode: str | None = None) -> bool:
+    """After `commit`: push it when sync is `auto` (`mode`, else sync_mode(root)) or `explicit` (`dockitchen commit
+    --push`). Prints `pushed <sha7>` or the reason it did not push (under --json also a warning); puts `pushed`;
+    returns whether it pushed."""
+    from dockitchen import jsonout
+    if not explicit and (mode or sync_mode(root)) != "auto":
+        jsonout.put(pushed=False)
         return False
     out = push_own(root, sha)
-    print(f"pushed {sha[:7]}" if out["pushed"] else out["push_error"])
+    said(out)
+    if out["pushed"]:
+        print(f"pushed {sha[:7]}")
+    jsonout.put(pushed=out["pushed"])
     return out["pushed"]
+
+
+def said(out: dict) -> None:
+    """push_own's reason for not pushing: one line, and under --json a warning too (the command still exits 0)."""
+    from dockitchen import jsonout
+    if out["pushed"]:
+        return
+    print(out["push_error"])
+    if jsonout.active():
+        jsonout.warn(out["push_error"])

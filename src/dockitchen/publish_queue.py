@@ -311,10 +311,13 @@ def _defaults(doc: str, settings: dict, step: str | None = None) -> dict:
 def request_env(req: dict) -> dict:
     """The environment a request's publish runs in: who asked (the record's `requested_by`) becomes
     $DOCKITCHEN_REQUESTED_BY, so the publish step's `by:` names them (one process run handles many requests, so the
-    caller cannot set it). A record without one keeps the caller's value."""
+    caller cannot set it). A record without one keeps the caller's value. $DOCKITCHEN_SYNC is `manual`: only the
+    outer command commits."""
     import os
     from dockitchen.gitsync import ENV_REQUESTED_BY
+    from dockitchen.gitsync import ENV_SYNC
     env = dict(os.environ)
+    env[ENV_SYNC] = "manual"        # the add/publish/drop subprocesses never sync: the caller commits (Design call 9)
     who = str(req.get("requested_by") or "").strip()
     if who:
         env[ENV_REQUESTED_BY] = who
@@ -565,6 +568,37 @@ def _remap_commits(top: Path, before: list[tuple[str, str]], results: list[dict]
             r["commit"] = new[r["commit"]]
 
 
+def _request_sync(doc: str) -> Path | None:
+    """Under `git.sync: auto` (the document folder's mode, gitsync.sync_mode): pull, then return the git top the
+    request's file is committed in. None under manual or outside git: the request is written and nothing else."""
+    from dockitchen import gitsync
+    folder = docs_root() / doc
+    if gitsync.sync_mode(folder) != "auto":
+        return None
+    top = _git_top()
+    if top is None:
+        return None
+    try:
+        gitsync.before_change(top, mode="auto")
+    except gitsync.SyncError as e:
+        raise SystemExit(str(e)) from None
+    return top
+
+
+def _commit_request(top: Path, f: Path, req: dict) -> None:
+    """Commit the request file alone and push it (auto). A commit that fails is a warning: the request is written."""
+    from dockitchen import gitsync, jsonout
+    rel = f.resolve().relative_to(top).as_posix()
+    try:
+        sha = gitsync.commit(top, [rel], f"DocKitchen: publish-queue request {req.get('doc')} to {req.get('target')}")
+    except gitsync.SyncError as e:
+        jsonout.warn(f"not committed: {e}")
+        return
+    print(f"committed {sha[:7]}")
+    jsonout.put(commit=sha)
+    gitsync.after_commit(top, sha, mode="auto")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -582,6 +616,7 @@ def main(argv: list[str] | None = None) -> int:
             settings[k] = v.split(",") if k == "tags" else v
         if not a.target and not a.head:
             ap.error("name a target (or --head with a destination)")
+        sync = _request_sync(a.doc)
         f = request(a.doc, a.target, settings, a.by, a.step, head=a.head)
         try:        # resolve both sides: one may go through a symlink (macOS /var -> /private/var)
             rel = f.resolve().relative_to(_root().resolve())
@@ -592,6 +627,8 @@ def main(argv: list[str] | None = None) -> int:
         req = yaml.safe_load(f.read_text()) or {}
         jsonout.put(file=rel.as_posix(), doc=req.get("doc"), target=req.get("target"), step=req.get("step"),
                     doc_sha=req.get("doc_sha"), saved_with=req.get("saved_with"))
+        if sync is not None:
+            _commit_request(sync, f, req)
         return 0
     results = [process_one(p, a.dry_run) for p in pending()]
     print(json.dumps(results))

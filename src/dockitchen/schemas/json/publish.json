@@ -110,6 +110,14 @@
     "record": {
      "type": "object",
      "description": "a publish step: the publisher's record (path, images and others); --to: the publish's result (process_one's keys: file, doc, target, status, step, path, copied, error and others). Left out for a publish step's --dry-run."
+    },
+    "commit": {
+     "type": "string",
+     "description": "git.sync auto: the commit of the command's own paths (full sha); left out when nothing was committed"
+    },
+    "pushed": {
+     "type": "boolean",
+     "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
     }
    },
    "required": [

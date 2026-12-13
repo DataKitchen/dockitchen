@@ -32,6 +32,10 @@
     "null"
    ],
    "description": "the commit that recorded it (full sha; null: not in a git repo, or nothing changed)"
+  },
+  "pushed": {
+   "type": "boolean",
+   "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
   }
  },
  "required": [

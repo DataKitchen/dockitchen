@@ -24,8 +24,11 @@
    }
   },
   "sha": {
-   "type": "string",
-   "description": "the new commit (full sha)"
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the new commit (full sha); null: nothing to commit"
   },
   "pushed": {
    "type": "boolean"

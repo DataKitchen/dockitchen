@@ -131,10 +131,12 @@ def _replay_argv(doc: str) -> list[str]:
 
 def regenerate(doc: str) -> int:
     """Write the rebuilt seed to recipe/seed.md, then `dockitchen replay <doc> seed --stale-only --yes` in its own
-    process (its output goes to this one's); its exit code."""
+    process (its output goes to this one's; $DOCKITCHEN_SYNC=manual, so it never commits); its exit code."""
     doc_paths(doc).seed.write_text(new_seed(doc))
     sys.stdout.flush()
-    return subprocess.run(_replay_argv(doc), cwd=_root(), stdin=subprocess.DEVNULL).returncode
+    from dockitchen.gitsync import ENV_SYNC
+    env = {**os.environ, ENV_SYNC: "manual"}       # the replay never commits: `ci` makes its own branch and commit
+    return subprocess.run(_replay_argv(doc), cwd=_root(), stdin=subprocess.DEVNULL, env=env).returncode
 
 
 # -- the command ----------------------------------------------------------------------------------------------------

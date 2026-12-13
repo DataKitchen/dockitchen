@@ -286,26 +286,28 @@ def test_claim_round_trip_two_clones(ws, tmp_path):
     made = json.loads(out)
     assert f"pushed {made['commit'][:7]}" in made["lines"]
     assert git(a, "status", "--porcelain") == ""
-    # B: until Task 7 makes a step-making command pull first under sync auto, B pulls by hand
-    git(b, "pull", "-q")
+    # B: a step-making command under sync auto pulls first (so it sees A's claim), then commits and pushes itself
     code, out, err = json_cases.run_json([*STEP, "--json"], env_b, b)
     assert code == 0, out + err
     assert json.loads(out)["warnings"] == [f"{DOC} is claimed by pat until {made['claim']['expires']}: On it."]
+    assert json.loads(out)["pushed"] is True and git(b, "status", "--porcelain") == ""
     code, out, err = json_cases.run_json(["claims"], env_b, b)
     assert out.startswith(f"{DOC}  pat  since ")
     # A gives it up; B pulls and claims it without --force
     code, out, err = cli(ws, "unclaim", DOC)
     assert code == 0 and "pushed " in out, out + err
-    git(b, "checkout", "-q", "--", ".")           # B's add left a working-tree change; set it aside for the pull
-    git(b, "clean", "-qfd", "docs")
     code, out, err = json_cases.run_json(["claim", DOC, "--json"], env_b, b)
     assert code == 0, out + err
     assert json.loads(out)["claim"]["who"] == "sam" and any(ln.startswith("pushed ") for ln in json.loads(out)["lines"])
     git(a, "pull", "-q")
     assert claims.get(DOC).who == "sam"
-    log = [ln for ln in git(a, "log", "-3", "--name-only", "--format=%s").splitlines() if ln]
-    assert log == [f"Claim {DOC} (sam)", f".claims/{DOC}.yaml", f"Unclaim {DOC} (pat)", f".claims/{DOC}.yaml",
-                   f"Claim {DOC} (pat)", f".claims/{DOC}.yaml"]
+    log = [ln for ln in git(a, "log", "-4", "--name-only", "--format=%s").splitlines() if ln]
+    added = next(ln for ln in log if ln.startswith(f"DocKitchen: add {DOC} (step "))
+    files = log[log.index(added) + 1:log.index(f"Claim {DOC} (pat)")]
+    assert files and all(f.startswith(f"docs/{DOC}/") for f in files)
+    assert [ln for ln in log if not ln.startswith("docs/")] == [
+        f"Claim {DOC} (sam)", f".claims/{DOC}.yaml", f"Unclaim {DOC} (pat)", f".claims/{DOC}.yaml", added,
+        f"Claim {DOC} (pat)", f".claims/{DOC}.yaml"]
 
 
 def _lose_race(ws, tmp_path, monkeypatch, capfd, setup=None) -> tuple[Path, dict, str, str]:
@@ -321,8 +323,8 @@ def _lose_race(ws, tmp_path, monkeypatch, capfd, setup=None) -> tuple[Path, dict
     monkeypatch.chdir(b)
     pulled = gitsync.before_change
 
-    def race(root):
-        pulled(root)                                    # B is up to date ...
+    def race(root, **kw):
+        pulled(root, **kw)                                    # B is up to date ...
         code, out, err = cli(ws, "claim", DOC)          # ... then A claims and pushes first
         assert code == 0 and "pushed " in out, out + err
     monkeypatch.setattr(gitsync, "before_change", race)

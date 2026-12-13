@@ -1406,6 +1406,7 @@ def cmd_publish(args) -> int:
             raise BadInput(str(e)) from None
         print(_publish_line(r))
         jsonout.put(target=args.to, record=_jsonable(r))
+        args.publish_record = r         # auto-sync commits its files inside the repo too (engine/stepcmd.own_paths)
         return STOPPED if r["status"] == "failed" else OK
     return _publish_step(args)
 
@@ -1476,6 +1477,9 @@ def _publish_step(args) -> int:
     print(f"published {st.id} with {result.target}; run dir: {run}")
     sys.stdout.write(yaml.safe_dump(result.record, sort_keys=False))
     jsonout.put(target=result.target, record=_jsonable(result.record))
+    rec = result.record
+    args.publish_record = {"path": rec.get("path"),     # auto-sync commits these too (engine/stepcmd.own_paths)
+                           "copied": list(rec.get("images_copied") or []) + list(rec.get("images") or [])}
     return OK
 
 
@@ -2043,9 +2047,12 @@ def _main(argv: Optional[list[str]]) -> int:
                     current.ensure(args.doc)  # a fresh clone has no working copy: write it before the command reads it
             code = args.fn(args)
             return code
-        finally:                        # the step line comes last (engine/stepcmd.py)
+        finally:                        # auto-sync's commit, then the step line last (engine/stepcmd.py)
             if stepping:
-                stepcmd.finish(args.cmd, args, code)
+                try:
+                    stepcmd.after(args.cmd, args, code)
+                finally:
+                    stepcmd.finish(args.cmd, args, code)
     except BadInput as e:
         if _raise_for_json():       # --json: jsonout.run makes the error object
             raise

@@ -169,11 +169,16 @@ def _top(root: Path) -> Optional[Path]:
     return Path(p.stdout.strip()).resolve() if p.returncode == 0 and p.stdout.strip() else None
 
 
+def _mode() -> str:
+    """The claims' sync mode: the workspace file's at or above the workspace root (Design call 9)."""
+    return gitsync.sync_mode(_root())
+
+
 def _pull(top: Optional[Path]) -> None:
     if top is None:
         return
     try:
-        gitsync.before_change(top)
+        gitsync.before_change(top, mode=_mode())
     except gitsync.SyncError as e:
         raise _bad(str(e)) from None
 
@@ -233,9 +238,11 @@ def _record(doc: str, message: str, verb: str, old: Optional[bytes]) -> Optional
         _put_back(p, old)
         raise _bad(str(e)) from None
     print(f"committed {sha[:7]}")
-    if gitsync.sync_mode(top) != "auto":
+    if _mode() != "auto":
+        jsonout.put(pushed=False)
         return sha
     out = gitsync.push_own(top, sha)
+    jsonout.put(pushed=out["pushed"])
     if out["pushed"]:
         print(f"pushed {sha[:7]}")
         return sha
@@ -245,7 +252,7 @@ def _record(doc: str, message: str, verb: str, old: Optional[bytes]) -> Optional
                              f"claims")
         raise ClaimError(f"{verb} not pushed: someone else changed {DIR}/{doc}.yaml, and the {verb} commit {sha[:7]} "
                          f"is still local; resolve it in {top} (git status), then dockitchen claims")
-    print(out["push_error"])
+    gitsync.said(out)
     return gitsync._run(top, "rev-parse", "HEAD").stdout.strip() or sha     # a rebase may have rewritten it
 
 

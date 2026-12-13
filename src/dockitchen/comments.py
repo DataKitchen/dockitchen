@@ -300,13 +300,18 @@ def _top(doc: str) -> Optional[Path]:
     return Path(p.stdout.strip()).resolve() if p.returncode == 0 and p.stdout.strip() else None
 
 
+def _mode(doc: str) -> str:
+    """The document's sync mode: the workspace file's at or above its folder (Design call 9)."""
+    return gitsync.sync_mode(_doc_root(doc))
+
+
 def _pull(doc: str) -> None:
     """With git.sync auto, pull before reading or writing (BadInput when it fails)."""
     top = _top(doc)
     if top is None:
         return
     try:
-        gitsync.before_change(top)
+        gitsync.before_change(top, mode=_mode(doc))
     except gitsync.SyncError as e:
         raise _bad(str(e)) from None
 
@@ -329,7 +334,7 @@ def save(doc: str, c: Comment, message: str, *, pulled: bool = False) -> Optiona
     except gitsync.SyncError as e:
         raise _bad(str(e)) from None
     print(f"committed {sha[:7]}")
-    gitsync.after_commit(top, sha)
+    gitsync.after_commit(top, sha, mode=_mode(doc))
     return sha
 
 
