@@ -103,6 +103,13 @@ def gone(pid: int, timeout: float = 10) -> bool:
 
 
 def _zombie(pid: int) -> bool:
+    stat = Path(f"/proc/{pid}/stat")
+    if Path("/proc/self/stat").is_file():          # Linux, also where there is no `ps`
+        try:
+            text = stat.read_text()
+        except OSError:
+            return True
+        return text[text.rfind(")") + 2:].split()[0] in ("Z", "X")
     out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
     return not out or out.startswith("Z")
 
