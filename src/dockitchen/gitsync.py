@@ -7,8 +7,11 @@ The workspace file's `git: {sync: manual|auto}` decides (default manual). The fi
 - `commit(root, paths, message)`: commits exactly these paths with the user's own git identity. When
   `$DOCKITCHEN_REQUESTED_BY` is set (or `requested_by` is given), the message ends with `Requested-by: <value>`.
 - `after_commit(root, sha)`: with `auto`, pushes, but only when the one commit ahead of the upstream is `sha`. Other
-  local commits are never pushed for the user. A rejected push gets one `pull --rebase` and one more push; never
+  local commits are never pushed for the user. A rejected push gets a fetch, one `pull --rebase --autostash` (refused
+  when the incoming commits change a file with uncommitted changes, or anything is staged) and one more push; never
   `--force`. With no upstream it prints `no upstream; not pushed` and does not fail.
+- `drop_generated(root)`: the engine's generated Library files go back to HEAD before a pull (and, for those the
+  incoming commits change, before that rebase); the next step command rebuilds them.
 - `DOCKITCHEN_SYNC=manual` in the environment makes the mode manual whatever the workspace file says: it is set for
   every `dockitchen` process another one starts (publish --pending's add/publish/drop, `ci`'s replay, `test --live`),
   so only the outermost command syncs.
@@ -85,11 +88,49 @@ def changed(root: Path | str, paths: list) -> list[str]:
     return out
 
 
+def _generated(root) -> list[str]:
+    """The engine's generated files (library.generated: the Library page, its data.json and files.json) that are
+    tracked in `root`'s repo, as paths from its top. [] outside a workspace or when there are none."""
+    try:
+        from dockitchen import library
+        paths = library.generated()
+    except Exception:  # noqa: BLE001 - no workspace, no Library: nothing generated to put back
+        return []
+    top = _run(root, "rev-parse", "--show-toplevel").stdout.strip()
+    if not top:
+        return []
+    out = []
+    for f in paths:
+        try:
+            rel = Path(f).resolve().relative_to(Path(top).resolve()).as_posix()
+        except ValueError:
+            continue
+        if _run(root, "ls-files", "--error-unmatch", "--", rel).returncode == 0:
+            out.append(rel)
+    return out
+
+
+def drop_generated(root: Path | str, only: set[str] | None = None) -> list[str]:
+    """Put the engine's generated files (_generated) that have local changes back to HEAD, so they never block a
+    pull or a rebase: the next step command writes them again. `only`: just these (the ones the incoming commits
+    change). Never touches any other file. The paths put back."""
+    out = []
+    for rel in _generated(root):
+        if only is not None and rel not in only:
+            continue
+        if _run(root, "diff", "--quiet", "HEAD", "--", rel).returncode != 0:
+            if _run(root, "checkout", "HEAD", "--", rel).returncode == 0:
+                out.append(rel)
+    return out
+
+
 def before_change(root: Path | str, mode: str | None = None) -> None:
     """With sync `auto` (`mode`, else sync_mode(root)), bring the checkout up to date (`pull --ff-only`) before
-    writing; SyncError when it fails."""
+    writing; SyncError when it fails. The engine's generated Library files are put back to HEAD first
+    (drop_generated): the command rebuilds them, and a stale local copy must not block the pull."""
     if (mode or sync_mode(root)) != "auto" or _upstream(root) is None:     # no upstream: nothing to pull from
         return
+    drop_generated(root)
     p = _run(root, "pull", "--ff-only")
     if p.returncode != 0:
         raise SyncError(f"pull failed: {_err(p)}; resolve it in {root} (git status), then retry")
@@ -180,14 +221,50 @@ def push_own(root: Path | str, sha: str) -> dict:
         return {"pushed": False, "push_error": f"not pushed: {others} other commits are waiting; push them yourself"}
     p = _run(root, "push", remote, f"HEAD:{merge}")
     if p.returncode != 0:                          # rejected: someone pushed first. Rebase once, push once more.
-        if _run(root, "pull", "--rebase").returncode != 0:
-            _run(root, "rebase", "--abort")
-            return {"pushed": False, "push_error": f"push rejected and pull --rebase failed: {_err(p)}; "
-                                                   f"resolve it in {root} (git status), then push"}
+        problem = _rebase_for_retry(root, remote)
+        if problem:
+            return {"pushed": False, "push_error": problem}
         p = _run(root, "push", remote, f"HEAD:{merge}")
     if p.returncode != 0:
-        return {"pushed": False, "push_error": _err(p)}
+        return {"pushed": False, "push_error": f"push rejected twice: {_err(p)}; the commit is local. Push it from "
+                                               f"{root} (git pull --rebase --autostash, then git push)"}
     return {"pushed": True}
+
+
+def _rebase_for_retry(root, remote: str) -> str | None:
+    """After a rejected push: fetch, put back generated files the incoming commits change (drop_generated), then
+    `pull --rebase --autostash`, so other uncommitted changes (the Library a step rebuilt, a person's own edits)
+    neither stop the rebase nor get lost. It refuses before rebasing when the incoming commits change a file that
+    has uncommitted changes here, or when anything is staged (autostash would unstage it). Never `--force`. None when the branch is rebased; else why not (the commit stays
+    local, the working tree as it was)."""
+    f = _run(root, "fetch", remote)
+    if f.returncode != 0:
+        return f"push rejected and fetch failed: {_err(f)}; the commit is local. Resolve it in {root}, then push"
+    incoming = set(_lines(_run(root, "diff", "--name-only", "HEAD...@{u}")))
+    drop_generated(root, only=incoming)
+    clash = sorted(set(_lines(_run(root, "diff", "--name-only", "HEAD"))) & incoming)
+    if clash:
+        return (f"push rejected, and the new commits there change files that have uncommitted changes in {root} "
+                f"({', '.join(clash[:5])}); nothing was rebased and the commit is local. Commit or set those changes "
+                f"aside, then git pull --rebase and git push")
+    staged = _lines(_run(root, "diff", "--cached", "--name-only"))
+    if staged:          # --autostash would put them back unstaged: leave the person's staging exactly as it is
+        return (f"push rejected, and other changes are staged in {root} ({', '.join(staged[:5])}); nothing was "
+                f"rebased and the commit is local. Commit or unstage them, then git pull --rebase and git push")
+    stash = _run(root, "rev-parse", "-q", "--verify", "refs/stash").stdout.strip()
+    r = _run(root, "pull", "--rebase", "--autostash")
+    if r.returncode != 0:
+        _run(root, "rebase", "--abort")
+        return (f"push rejected and pull --rebase failed: {_err(r)}; the commit is local. Resolve it in {root} "
+                f"(git status), then push")
+    unmerged = _lines(_run(root, "diff", "--name-only", "--diff-filter=U"))
+    left = _run(root, "rev-parse", "-q", "--verify", "refs/stash").stdout.strip()
+    if unmerged or left != stash:
+        where = f" ({', '.join(unmerged[:5])} now have conflicts)" if unmerged else ""
+        kept = f"; they are kept in the stash entry {left[:12]} (git stash list)" if left and left != stash else ""
+        return (f"push rejected; after pull --rebase in {root} the uncommitted changes could not be put back{where}"
+                f"{kept}. Nothing was pushed and the commit is local. Resolve the conflicts, then push")
+    return None
 
 
 def pull_ff(root: Path | str) -> None:

@@ -508,9 +508,16 @@ With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `imp
 `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish <doc> <step>`,
 `publish <doc> --to <destination>`) and `publish-queue request` commit and push themselves:
 
-- Before the command runs: when its document's folder already has uncommitted changes it stops with `<paths> have
-  uncommitted changes; commit them (dockitchen commit) or set git.sync: manual` (exit 2, nothing run); otherwise it
-  pulls (`git pull --ff-only`).
+- Before the command runs: when its document's folder already has uncommitted files it stops with `<files> are not
+  committed; commit them (dockitchen commit -m "<msg>" <folder>) or remove them if they are junk` (exit 2, nothing
+  run); otherwise it pulls (`git pull --ff-only`).
+- The Library files the engine rebuilds after every step command (`<state>/library/data.json`, `files.json` and
+  `index.html`) are never committed by these commands. A local copy of them that would stop a pull is put back to the
+  committed version first; the command writes them again.
+- When the push is rejected (someone pushed during the command), it fetches, rebases once with
+  `git pull --rebase --autostash` and pushes again; your other uncommitted changes stay as they were. It does not
+  rebase, and leaves the commit local with a warning, when the new commits change a file you have uncommitted changes
+  to, or when something is staged.
 - On exit 0 or 1 it commits only its own paths (the document's folder; for a publish also the published files inside
   the repo; for `publish-queue request` the request file) as `DocKitchen: <command> <doc> (step <id>)` and pushes
   that commit as above. Other changes in the tree, staged or not, are left alone. On exit 2 it commits nothing and

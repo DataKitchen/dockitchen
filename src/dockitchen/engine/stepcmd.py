@@ -100,15 +100,15 @@ def _syncs(cmd: str, args: argparse.Namespace) -> bool:
     return not (cmd == "publish" and getattr(args, "pending", False))
 
 
-def own_paths(cmd: str, args: argparse.Namespace, docs: list[str]) -> list[Path]:
+def own_paths(cmd: str, args: argparse.Namespace, docs: list[str], top: Path | None = None) -> list[Path]:
     """What the command may commit: each document's folder, plus, after a publish (`publish <doc> <step>` or
     `--to`), the record's `path` and copied files that are inside the documents' repo, not ignored and not in a repo
-    of their own (publish_queue._commit_paths). Absolute paths."""
+    of their own (publish_queue._commit_paths, in `top`: the documents' git top unless given). Absolute paths."""
     from dockitchen.engine.config import doc_paths
     out = [doc_paths(d).root.resolve() for d in docs if d]
     rec = getattr(args, "publish_record", None)
     if cmd == "publish" and isinstance(rec, dict) and len(docs) == 1:
-        top = _git_top(_docs_folder())
+        top = top or _git_top(_docs_folder())
         if top is not None:
             from dockitchen import publish_queue
             for rel in publish_queue._commit_paths(top, docs[0], rec):
@@ -143,16 +143,37 @@ def _start_sync(cmd: str, args: argparse.Namespace) -> None:
     if top is None:
         return
     from dockitchen.engine.cli import BadInput
-    own = _rel(top, own_paths(cmd, args, STEP_MAKING[cmd](args)))
-    dirty = gitsync.changed(top, own)
+    own = own_paths(cmd, args, STEP_MAKING[cmd](args), top)
+    dirty = gitsync.changed(top, _rel(top, own))
     if dirty:
-        shown = ", ".join(dirty[:5]) + (f" and {len(dirty) - 5} more" if len(dirty) > 5 else "")
-        raise BadInput(f"{shown} have uncommitted changes; commit them (dockitchen commit) or set git.sync: manual")
+        raise BadInput(_dirty_message(dirty, own, top))
     try:
         gitsync.before_change(top, mode="auto")
     except gitsync.SyncError as e:
         raise BadInput(str(e)) from None
     _sync = (top, "auto")
+
+
+def _dirty_message(dirty: list[str], own: list[Path], top: Path) -> str:
+    """`<files> are not committed; commit them (dockitchen commit -m "<msg>" <folders>) or remove them if they are
+    junk`: up to 5 files named; the folders as paths from the current folder when they are below it, else absolute."""
+    one = len(dirty) == 1
+    shown = ", ".join(dirty[:5]) + (f" and {len(dirty) - 5} more" if len(dirty) > 5 else "")
+    folders = []
+    for f in own:
+        try:
+            rel = f.resolve().relative_to(top)
+        except ValueError:
+            continue
+        if any(d == rel.as_posix() or d.startswith(rel.as_posix() + "/") for d in dirty):
+            try:
+                shown_f = f.resolve().relative_to(Path.cwd().resolve()).as_posix() or "."
+            except ValueError:
+                shown_f = f.resolve().as_posix()
+            folders.append(shown_f)
+    it, they = ("it", "is") if one else ("them", "are")
+    return (f"{shown} {they} not committed; commit {it} (dockitchen commit -m \"<msg>\" {' '.join(folders)}) or "
+            f"remove {it} if {'it is' if one else 'they are'} junk")
 
 
 def after(cmd: str, args: argparse.Namespace, code: int) -> None:
@@ -171,7 +192,7 @@ def after(cmd: str, args: argparse.Namespace, code: int) -> None:
         print("not committed (the command failed)", file=sys.stderr)
         return
     docs = [d for d in STEP_MAKING[cmd](args) if d]
-    own = _rel(top, own_paths(cmd, args, docs))
+    own = _rel(top, own_paths(cmd, args, docs, top))
     try:
         if not gitsync.changed(top, own):
             return
@@ -181,7 +202,10 @@ def after(cmd: str, args: argparse.Namespace, code: int) -> None:
         return
     print(f"committed {sha[:7]}")
     jsonout.put(commit=sha)
-    gitsync.after_commit(top, sha, mode=mode)
+    if gitsync.after_commit(top, sha, mode=mode):       # a rejected push rebased it: say the commit that landed
+        landed = gitsync._run(top, "rev-parse", "HEAD").stdout.strip()
+        if landed and landed != sha:
+            jsonout.put(commit=landed)
 
 
 def _message(cmd: str, docs: list[str]) -> str:

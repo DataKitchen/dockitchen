@@ -163,14 +163,14 @@ def test_auto_refuses_dirty_own_paths(capsys, ws):
     files = sorted(p for p in s002.rglob("*"))
     code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", responses=[f"<text>{DRAFT}</text>"])
     assert code == 2
-    assert ("error: docs/demo/notes.txt have uncommitted changes; commit them (dockitchen commit) or set git.sync: "
-            "manual") in out
+    assert ('error: docs/demo/notes.txt is not committed; commit it (dockitchen commit -m "<msg>" docs/demo) or '
+            'remove it if it is junk') in out
     assert head(ws["root"]) == before and sorted(p for p in s002.rglob("*")) == files     # nothing ran
     assert json.loads(ws["responses"].read_text()) == [f"<text>{DRAFT}</text>"]          # no model call
     assert not [ln for ln in out.splitlines() if ln.startswith("step ")]
     # --json: the error object
     code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", "--json")
-    assert code == 2 and json.loads(out)["error"].startswith("docs/demo/notes.txt have uncommitted changes")
+    assert code == 2 and json.loads(out)["error"].startswith("docs/demo/notes.txt is not committed")
 
 
 def test_auto_pulls_first(capsys, ws, tmp_path, monkeypatch):
@@ -226,7 +226,7 @@ def test_auto_never_force(capsys, ws, tmp_path, monkeypatch):
     monkeypatch.setattr(gitsync, "before_change", race)
     code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", responses=[f"<text>{DRAFT}</text>"])
     assert code == 0, out + err
-    assert ("pull", "--rebase") in seen and "pushed " in out
+    assert ("pull", "--rebase", "--autostash") in seen and "pushed " in out
     for args in seen:
         assert not {"--force", "-f", "--force-with-lease", "--force-if-includes"} & set(args), args
         assert not any(a.startswith("--force-with-lease") or a.startswith("+") for a in args if args[0] == "push")
@@ -451,3 +451,139 @@ def test_delete_commits_the_removal(capsys, ws):
     assert code == 0, out + err
     assert subjects(ws["origin"])[0] == "DocKitchen: delete demo"
     assert not git(ws["root"], "ls-files", "--", "docs/demo") and git(ws["root"], "status", "--porcelain") == ""
+
+
+def test_rejected_push_with_dirty_tracked_file_lands_and_keeps_it(capsys, ws, tmp_path, monkeypatch):
+    """Review Focus 2's combination, the normal state of a shared workspace: an unrelated tracked file has local
+    changes, and the remote moves during the command. The push is rejected, rebased with --autostash, pushed; the
+    dirty file keeps its content; the next command pulls and runs."""
+    drafted(capsys, ws)
+    root = ws["root"]
+    (root / "notes.md").write_text("v1\n")
+    git(root, "add", "notes.md")
+    git(root, "commit", "-qm", "notes")
+    git(root, "push", "-q")
+    (root / "notes.md").write_text("my edit, not committed\n")
+    b = clone(ws, tmp_path)
+    pulled = gitsync.before_change
+
+    def race(r, **kw):
+        pulled(r, **kw)
+        (b / "late.md").write_text("pushed after our pull\n")
+        git(b, "add", "late.md")
+        git(b, "commit", "-qm", "late change")
+        git(b, "push", "-q")
+    monkeypatch.setattr(gitsync, "before_change", race)
+    code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", "--json",
+                          responses=[f"<text>{DRAFT}</text>"])
+    assert code == 0, out + err
+    obj = json.loads(out)
+    assert obj["pushed"] is True and obj["warnings"] == [], obj
+    assert subjects(ws["origin"], 2) == ["DocKitchen: run demo (step s002)", "late change"]
+    assert obj["commit"] == git(ws["origin"], "rev-parse", "main").strip() == head(root)     # the rebased commit
+    assert (root / "notes.md").read_text() == "my edit, not committed\n"
+    assert git(root, "status", "--porcelain") == " M notes.md\n"
+    assert not git(root, "stash", "list")
+    monkeypatch.setattr(gitsync, "before_change", pulled)
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "Again.")      # the next command works
+    assert code == 0, out + err
+    assert subjects(ws["origin"])[0] == "DocKitchen: add demo (step s003)"
+
+
+def test_rejected_push_with_staged_work_keeps_it_staged(capsys, ws, tmp_path, monkeypatch):
+    """Something staged by hand: no autostash (it would unstage it). The commit stays local, the reason is a
+    warning, and the staging is exactly as it was."""
+    drafted(capsys, ws)
+    root = ws["root"]
+    (root / "staged.md").write_text("staged by hand\n")
+    git(root, "add", "staged.md")
+    b = clone(ws, tmp_path)
+    pulled = gitsync.before_change
+
+    def race(r, **kw):
+        pulled(r, **kw)
+        (b / "late.md").write_text("late\n")
+        git(b, "add", "late.md")
+        git(b, "commit", "-qm", "late change")
+        git(b, "push", "-q")
+    monkeypatch.setattr(gitsync, "before_change", race)
+    code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", "--json",
+                          responses=[f"<text>{DRAFT}</text>"])
+    assert code == 0, out + err
+    obj = json.loads(out)
+    assert obj["pushed"] is False and "other changes are staged" in obj["warnings"][0] and "staged.md" in obj["warnings"][0]
+    assert git(root, "status", "--porcelain") == "A  staged.md\n"
+
+
+@pytest.fixture
+def lib_ws(ws, capsys):
+    """ws whose Library (`state: state`) is tracked, as DataKitchen's is: demo drafted, the Library built and
+    committed."""
+    root = ws["root"]
+    (root / "dockitchen.workspace.yaml").write_text(yaml.safe_dump({"git": {"sync": "auto"}, "state": "state"}))
+    git(root, "commit", "-qam", "state folder")
+    git(root, "push", "-q")
+    drafted(capsys, ws)
+    lib = root / "state" / "library"
+    assert (lib / "data.json").is_file(), "the step commands build the Library here"
+    git(root, "add", "state")
+    git(root, "commit", "-qm", "Library")
+    git(root, "push", "-q")
+    return ws
+
+
+def test_library_rebuilds_never_block_the_pull(capsys, lib_ws, tmp_path):
+    """Two clones both rebuild the Library. A commits and pushes a Library rebuild; B's own copy is dirty; B's next
+    step command pulls (its stale Library put back first), runs, and commits only its document's folder."""
+    ws = lib_ws
+    b = ws["root"]                               # B: this checkout
+    data = b / "state" / "library" / "data.json"
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "Rebuilds the Library.")
+    assert code == 0, out + err
+    assert git(b, "status", "--porcelain", "--", "state")          # B's Library copy is dirty, never auto-committed
+    assert all(f.startswith("docs/demo/") for f in files_of(ws["origin"]))
+    a = clone(ws, tmp_path, "a")                  # A: someone else's clone commits a Library rebuild
+    (a / "state" / "library" / "data.json").write_text('{"docs": [], "rebuilt": "by A"}\n')
+    git(a, "commit", "-qam", "Republish the Library")
+    git(a, "push", "-q")
+    before = data.read_text()
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "Next one.")
+    assert code == 0, out + err
+    assert subjects(ws["origin"], 2) == ["DocKitchen: add demo (step s004)", "Republish the Library"]
+    assert all(f.startswith("docs/demo/") for f in files_of(ws["origin"]))
+    assert json.loads(data.read_text()) != {"docs": [], "rebuilt": "by A"} and data.read_text() != ""   # rebuilt
+    assert before                                 # (B's stale copy was put back, then the command rebuilt it)
+    assert git(b, "status", "--porcelain", "--", ":!state") == ""
+
+
+def test_library_rebuild_upstream_during_the_command(capsys, lib_ws, tmp_path, monkeypatch):
+    """The Library is committed upstream while B's command runs (B's copy dirty): the rejected push puts B's
+    generated copy back, rebases and pushes."""
+    ws = lib_ws
+    a = clone(ws, tmp_path, "a")
+    pulled = gitsync.before_change
+
+    def race(r, **kw):
+        pulled(r, **kw)
+        (a / "state" / "library" / "data.json").write_text('{"docs": [], "rebuilt": "by A"}\n')
+        git(a, "commit", "-qam", "Republish the Library")
+        git(a, "push", "-q")
+    monkeypatch.setattr(gitsync, "before_change", race)
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "During a republish.", "--json")
+    assert code == 0, out + err
+    assert json.loads(out)["pushed"] is True
+    assert subjects(ws["origin"], 2) == ["DocKitchen: add demo (step s003)", "Republish the Library"]
+    assert git(ws["root"], "status", "--porcelain", "--", ":!state") == ""
+
+
+def test_refusal_names_files_and_folders(capsys, ws):
+    drafted(capsys, ws)
+    for i in range(7):
+        (ws["docs"] / "demo" / f"junk{i}.txt").write_text("x\n")
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "No.", "--json")
+    assert code == 2
+    msg = json.loads(out)["error"]
+    assert msg.startswith("docs/demo/junk0.txt, docs/demo/junk1.txt, docs/demo/junk2.txt, docs/demo/junk3.txt, "
+                          "docs/demo/junk4.txt and 2 more are not committed; commit them (dockitchen commit -m "
+                          '"<msg>" docs/demo) or remove them if they are junk'), msg
+    assert "manual" not in msg

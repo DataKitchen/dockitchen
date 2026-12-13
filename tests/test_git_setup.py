@@ -273,7 +273,7 @@ def test_push_rejected_rebases_once_never_forces(tmp_path, remote, monkeypatch):
     monkeypatch.setattr(gitsync, "_run", spy)
     assert gitsync.after_commit(work, sha) is True                    # rejected, rebased, pushed
     assert remote_subjects(remote)[:2] == ["Add a", "other"]
-    assert [c for c in calls if c[0] == "pull"] == [("pull", "--rebase")]
+    assert [c for c in calls if c[0] == "pull"] == [("pull", "--rebase", "--autostash")]
     assert len([c for c in calls if c[0] == "push"]) == 2
     assert not any(a.startswith("--force") or a == "-f" or a.startswith("+") for c in calls for a in c)
 

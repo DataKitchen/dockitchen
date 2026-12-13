@@ -48,6 +48,17 @@ def _out() -> Path:
     return workspace_settings().state / "library"
 
 
+GENERATED = ("data.json", "files.json", "index.html")     # rewritten by every step command (build)
+
+
+def generated() -> list[Path]:
+    """The Library files the engine rewrites after every step command (`build`): `<state>/library/data.json`,
+    `files.json` and `index.html`. gitsync puts them back to HEAD when they would block a pull, since the next
+    command writes them again."""
+    out = _out()
+    return [out / n for n in GENERATED]
+
+
 _OUT_FILES = {"PENDING": "PENDING",          # local: the built page differs from the last one published (gitignored)
               "PUBLISHED": "published.sha",  # local: signature of the last published build (gitignored)
               "DELETED": "deleted.json"}     # committed: documents removed since they were listed (cards hidden)
