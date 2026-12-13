@@ -1,7 +1,20 @@
 # Commands
 
-`dockitchen [--workspace <name|path>] <command> ...`. `--workspace` works with every command and may stand anywhere
-on the line; see [the user config](user-config.md) for how a workspace is chosen.
+`dockitchen [--workspace <name|path>] [--json] [--respect-claims] <command> ...`. `--workspace` works with every
+command and may stand anywhere on the line; see [the user config](user-config.md) for how a workspace is chosen.
+
+- `--json` works with every command (not `hook`, `mcp` or `job run`) and may stand anywhere before `--`. Stdout is
+  then one JSON object: the command's own, or `{"error": "...", "code": 2}` when it fails. See
+  [`--json` output](json-output.md) for each command's keys and schema file.
+- `--respect-claims` (or `DOCKITCHEN_RESPECT_CLAIMS=1`, which child processes inherit) makes a command that makes
+  steps refuse, with exit 2 and before it writes anything, when someone else has claimed the document. Without it
+  the command only warns. See [`dockitchen claim`](#dockitchen-claim).
+- **The step line.** A command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`,
+  `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish` of a step or
+  `--to`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
+  the command and `<folder>` its folder, relative to the workspace root (`<docs>/<doc>/build/<id>`;
+  `<docs>/<doc>/recipe` for `seed`), or absolute when the documents folder is outside the root. With `--json` the
+  same are the keys `doc`, `step` and `path`.
 
 ## Workspaces
 
@@ -215,6 +228,73 @@ type, anything else is a string. Without `--set` the step records no parameters.
 Then `dockitchen run <doc> <step>` runs it; the plugin sees the document, the target and the note, and returns a new
 document. Use `--unreproducible` when the plugin reads something outside the workspace: replay and `check-replay` then
 reuse its last output.
+
+### `dockitchen docs`
+
+`dockitchen docs [--json]` lists the workspace's documents, one line each: `<doc>  <template>  main <step>  current
+<step>`, then `  published <targets>` and `  claimed by <who>` when they apply. `--json` puts `documents`, each with
+`name`, `template`, `main`, `current`, `published` and `claimed_by`. The `list_documents` MCP tool runs it.
+
+### `dockitchen add <doc> review`
+
+`dockitchen add <doc> review [--scope document] [--reviewers a,b]` adds a review step. Without `--reviewers` it uses the
+document's panel (the template's), the same panel the review after a draft uses.
+
+### `dockitchen branch`
+
+`dockitchen branch <doc> <step> [--version "name: instruction"]... [--versions-file FILE] [--version-set
+name.key=value] [--then review|none|loop:<until>[:<rounds>]] [--pick human|judge] [--resume] [--yes]` tries several
+versions from one step. `--versions-file FILE` reads the versions from a YAML file, a mapping of version name to its
+instruction, so an instruction with quotes, a `$` or several lines needs no escaping; use it in place of `--version`
+(the MCP `branch` tool does). Without `--yes` it shows the plan and the model-call count and changes nothing.
+
+### `dockitchen comment add`
+
+`dockitchen comment add <doc> (--body TEXT | --body-file FILE) [--step ID] [--target ID] [--quote TEXT] [--request
+--assign NAME ... [--due YYYY-MM-DD]]` leaves a comment on a document and commits its file,
+`<docs>/<doc>/comments/<id>.yaml`. `--step` defaults to the step `main` shows; `--target` is an element id such as
+`p3`; `--quote` (at most 500 characters) is the words it is about. With `--request` the comment asks someone to act
+(`--assign`, repeatable, is then required). `@name` in the body mentions a person. It prints
+`comment <id> on <doc> (<step>)`; `--json` puts `comment` (the file's keys) and `commit`. See
+[comment and claim](../how-to/comment-and-claim.md).
+
+### `dockitchen comment list`
+
+`dockitchen comment list [<doc>] [--all | --resolved] [--assigned-to NAME] [--requests] [--json]` prints one line per
+comment: `<id>  <doc>  <step>  <kind>  <status>  <author>: <first 60 characters of the text>`. Open comments only, unless `--all` or
+`--resolved`. `no open comments` when there are none. `--json` puts `comments`.
+
+### `dockitchen comment reply`
+
+`dockitchen comment reply <doc> <id> (--body TEXT | --body-file FILE)` adds a comment to a thread (its `thread_parent`
+is `<id>`) and commits it.
+
+### `dockitchen comment resolve`
+
+`dockitchen comment resolve <doc> <id> [--note TEXT]` marks a comment resolved (`resolved_by`, `resolved_at` and
+the note are added to its file) and commits it.
+
+Comment commands always commit their one file, in both `git.sync` modes. Under `auto` they pull first and push after.
+A comment is never read into a prompt, a template snapshot or a step's inputs.
+
+### `dockitchen claim`
+
+`dockitchen claim <doc> [--note TEXT] [--hours N] [--force]` says you are working on a document. It writes
+`.claims/<doc>.yaml` at the workspace root (`who`, `since`, `note`, `expires`; 24 hours unless `--hours`) and commits
+it. A document someone else has claimed (and not let expire) is refused (exit 2) unless `--force` takes it over.
+A claim never blocks a command by itself: a command that makes steps on a document claimed by someone else prints
+`warning: <doc> is claimed by <who> until <time>: <note>` and runs. With `--respect-claims` it stops with exit 2 instead.
+`--json` puts `claim`, `commit` and `pushed`.
+
+### `dockitchen unclaim`
+
+`dockitchen unclaim <doc> [--force]` removes your claim and commits that. Another person's claim needs `--force`; a
+document with no claim exits 2.
+
+### `dockitchen claims`
+
+`dockitchen claims [--json]` lists every claim that has not expired, one line each: `<doc>  <who>  since <time>
+until <time>  <note>`; `no claims` when there are none. `--json` puts `claims`.
 
 ## Many documents and templates
 
@@ -482,6 +562,7 @@ the first.
 
 Jobs live in `.dockitchen/jobs/<id>/` under the workspace root (`job.json`, `log.txt`, `result.json`, `files/`). The
 folder holds a `.gitignore` of `*`, so git never shows or commits it, whatever the workspace's own `.gitignore` says.
+Keep the workspace on a local disk: a network or synced folder can break the lock that keeps a job's files safe.
 
 ### `dockitchen job list`
 
@@ -503,10 +584,14 @@ with that command's exit code. With `--json` it prints that command's JSON objec
 
 ### `dockitchen mcp`
 
+See [Using it from AI tools](../how-to/use-it-from-ai-tools.md) for the client configuration of Claude Desktop, Codex
+CLI, Cursor, VS Code and Gemini CLI, and the [MCP tools reference](mcp-tools.md) for every tool's arguments.
+
 `dockitchen mcp` serves the workspace's documents to an MCP client (an AI agent or an editor) on stdin and stdout:
 JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
 plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`), so the
-`dockitchen` command must be on your PATH: install it with `uv tool install git+https://github.com/DataKitchen/dockitchen`. A line that is not UTF-8
+`dockitchen` command must be on the PATH that the client sees: install it with `uv tool install git+https://github.com/DataKitchen/dockitchen`.
+`dockitchen --workspace <name> mcp` serves a named workspace from any folder, for a client that has no working folder. A line that is not UTF-8
 or is longer than 4 MiB gets a parse error (-32700), and the server goes on.
 
 Its tools run `dockitchen` commands with `--json` and answer their JSON object (`isError` when it holds `error`):
@@ -566,7 +651,8 @@ The commit uses your own git identity (`git config user.name` and `user.email`).
 
 With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`,
 `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish <doc> <step>`,
-`publish <doc> --to <destination>`) and `publish-queue request` commit and push themselves:
+`publish <doc> --to <destination>`), `publish-queue request`, `comment add|reply|resolve` and `claim|unclaim` commit and push
+themselves (a comment or a claim commits in both modes; under `manual` it does not push):
 
 - Before the command runs: when its document's folder already has uncommitted files it stops with `<files> are not
   committed; commit them (dockitchen commit -m "<msg>" <folder>) or remove them if they are junk` (exit 2, nothing

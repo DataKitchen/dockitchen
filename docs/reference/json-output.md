@@ -1,0 +1,149 @@
+# `--json` output
+
+Every command takes `--json`. With it, stdout holds one JSON object and nothing else. Use it from a script, a CI job
+or an AI agent: you read keys, not lines of text.
+
+```console
+$ dockitchen init notes
+created workspace .../notes
+added workspace 'notes': .../notes
+$ cd notes
+$ dockitchen docs --json
+{"code": 0, "lines": ["no documents yet: dockitchen new <doc> --template <name>"], "warnings": [], "documents": []}
+$ dockitchen status nope --json
+{"error": "no document 'nope' under .../notes/docs (run `new nope`)", "code": 2}
+[exit 2]
+```
+
+## The shapes
+
+A command that printed JSON before 0.1.0 prints the same bytes now. These are `workspace`, `workspace list`,
+`plugins`, `org status`, `template list`, `template show`, `check-replay`, `test`, `example suggest`,
+`publish --pending` and `publish-queue process`. Their keys are in the table below, like every other command's.
+
+Every other command prints this envelope:
+
+| Key | Holds |
+| --- | --- |
+| `code` | the exit code: 0 done, 1 a stop to decide on |
+| `lines` | the text the command would have printed, one string per line |
+| `warnings` | what it warned about, one string each |
+| (its own keys) | in the table below |
+
+When a command fails (exit 2), it prints the error object instead, and exits 2:
+
+```json
+{"error": "install is claimed by ana until 2026-12-14T15:27:09+00:00: rewriting the intro; see dockitchen claims", "code": 2}
+```
+
+The object has exactly these two keys. `error` is one sentence; stderr holds the whole text. `code` is the exit code.
+
+Anything a child process writes (git, a step, a plugin) goes to stderr, so stdout stays one object. `--json` may stand
+anywhere before `--`. Three commands have no `--json`: `hook` (it must stay silent), `mcp` (stdout is the protocol)
+and `job run` (the worker of a background job).
+
+## Step-making commands
+
+`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`, `drop`, `keep-edit`, `retarget`,
+`edit-to-revise`, `prune`, `delete`, `again`, `batch` and `publish` (of a step or `--to`) make steps. `publish-queue request` is synced to git like them but is not one of them. Each ends, with or
+without `--json`, with one line:
+
+```
+step <id>: <folder>
+```
+
+`<id>` is the document's current step after the command. `<folder>` is the step's folder relative to the workspace
+root (`<docs>/<doc>/build/<id>`; `<docs>/<doc>/recipe` for `seed`), or absolute when the documents folder is outside
+the root. The line is printed on exit 0 and 1. With `--json` the same facts are the keys `doc`, `step` and `path`.
+When `git.sync` is `auto`, `commit` (the sha) and `pushed` are there too. A push that did not happen is also in
+`warnings`.
+
+## Every command's keys
+
+Each shape has a JSON Schema file in the package, `src/dockitchen/schemas/json/<file>`; the file `error.json` is the
+error object's. The table lists the keys each command adds to the envelope (a native shape has no envelope).
+
+| Command | Schema file | Keys |
+| --- | --- | --- |
+| `add` | `add.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `batch` | `batch.json` | `doc`, `step`, `path`, `calls`, `stop`, `created`, `failed`, `commit`, `pushed` |
+| `branch` | `branch.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `canvas` | `canvas.json` | `path` |
+| `canvases` | `canvases.json` | `docs` |
+| `check-replay` | `check-replay.json` | `documents`, `differ` |
+| `check-shape` | `check-shape.json` | `doc`, `step`, `problems` |
+| `checkout` | `checkout.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `ci` | `ci.json` | `items`, `pr` |
+| `claim` | `claim.json` | `claim`, `commit`, `pushed` |
+| `claims` | `claims.json` | `claims` |
+| `clone` | `clone.json` | `root`, `name` |
+| `comment add` | `comment-add.json` | `comment`, `commit`, `pushed` |
+| `comment list` | `comment-list.json` | `comments` |
+| `comment reply` | `comment-reply.json` | `comment`, `commit`, `pushed` |
+| `comment resolve` | `comment-resolve.json` | `comment`, `commit`, `pushed` |
+| `commit` | `commit.json` | `sha`, `pushed` |
+| `connect git` | `connect-git.json` | `root`, `name` |
+| `connect model` | `connect-model.json` | (none) |
+| `delete` | `delete.json` | `doc`, `step`, `path`, `calls`, `stop`, `deleted`, `commit`, `pushed` |
+| `diff` | `diff.json` | `a`, `b`, `diff` |
+| `docs` | `docs.json` | `documents` |
+| `doctor` | `doctor.json` | `checks` |
+| `drop` | `drop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `edit-to-revise` | `edit-to-revise.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `example add` | `example-add.json` | `template`, `doc`, `version`, `examples`, `commit`, `pushed` |
+| `example remove` | `example-remove.json` | `template`, `doc`, `version`, `examples`, `commit`, `pushed` |
+| `example suggest` | `example-suggest.json` | `best`, `since`, `docs` |
+| `gdoc-export` | `gdoc-export.json` | `path`, `sha256` |
+| `github-action` | `github-action.json` | `mode` |
+| `graph` | `graph.json` | `path` |
+| `improve` | `improve.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `init` | `init.json` | `root`, `name` |
+| `job list` | `job-list.json` | `jobs` |
+| `job result` | `job-result.json` | `doc`, `step`, `path`, `job`, `tool`, `status`, `started_at`, `finished_at`, `elapsed_s`, `progress`, `job_code` |
+| `job status` | `job-status.json` | `job`, `tool`, `doc`, `status`, `started_at`, `finished_at`, `elapsed_s`, `step`, `path`, `progress`, `job_code` |
+| `keep-edit` | `keep-edit.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `leaks` | `leaks.json` | `hits` |
+| `library` | `library.json` | `path` |
+| `locks seed` | `locks-seed.json` | `path` |
+| `loop` | `loop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `meta-review` | `meta-review.json` | `picks`, `path` |
+| `migrate` | `migrate.json` | `changed`, `refused`, `dry_run` |
+| `new` | `new.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `org fetch` | `org-fetch.json` | `rev` |
+| `org status` | `org-status.json` | `name`, `repo`, `rev`, `path`, `root`, `override`, `head`, `warning`, `error`, `shadowed` |
+| `org update` | `org-update.json` | `rev` |
+| `plugin check` | `plugin-check.json` | `name`, `problems`, `notes` |
+| `plugins` | `plugins.json` | `plugins`, `shadowed`, `refused` |
+| `prune` | `prune.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `publish-queue process` | `publish-queue-process.json` | a list: `file`, `doc`, `target`, `status`, and more as they apply |
+| `publish-queue request` | `publish-queue-request.json` | `file`, `doc`, `target`, `step`, `doc_sha`, `saved_with`, `commit`, `pushed` |
+| `publish` | `publish.json` | `file`, `doc`, `target`, `status`, `step`, `path`, `calls`, `stop`, `record`, `commit`, `pushed` |
+| `replay` | `replay.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `retarget` | `retarget.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `run` | `run.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `save-template` | `save-template.json` | `template`, `version`, `commit`, `pushed` |
+| `site build` | `site-build.json` | `pages`, `out` |
+| `site check` | `site-check.json` | `ok`, `problems`, `unchecked` |
+| `site workflow` | `site-workflow.json` | (none) |
+| `status` | `status.json` | `doc`, `current`, `main`, `steps`, `placeholders`, `problems` |
+| `template adopt` | `template-adopt.json` | `doc`, `template`, `version`, `mode`, `from`, `stale`, `replay_calls` |
+| `template apply-edit` | `template-apply-edit.json` | `template`, `version`, `commit`, `pushed`, `changed`, `files`, `push_error`, `note`, `rebuilt`, `switch` |
+| `template backfill` | `template-backfill.json` | `csv`, `rows`, `adopted` |
+| `template diff` | `template-diff.json` | `doc`, `template`, `version`, `latest_version`, `changed` |
+| `template list` | `template-list.json` | a list of rows: `name`, `label`, `version`, `extends`, `description`, `calls`, `destinations`, `documents` (a row that failed to load: `name`, `error`) |
+| `template repick` | `template-repick.json` | (none) |
+| `template rule` | `template-rule.json` | `template`, `version`, `commit`, `pushed`, `changed`, `files`, `push_error`, `note`, `rebuilt`, `switch` |
+| `template show` | `template-show.json` | `name`, `label`, `description`, `version`, `extends`, `template`, `files`, `sources`, `destinations`, `calls`, `documents` |
+| `template upgrade` | `template-upgrade.json` | `doc`, `template`, `version`, `upgraded` |
+| `test` | `test.json` | `cases`, `failed`; with `--live`, `live` instead |
+| `unclaim` | `unclaim.json` | `doc`, `commit`, `pushed` |
+| `view` | `view.json` | (none) |
+| `workspace add` | `workspace-add.json` | `name`, `path` |
+| `workspace list` | `workspace-list.json` | `config`, `current`, `workspaces` |
+| `workspace remove` | `workspace-remove.json` | `name`, `path` |
+| `workspace use` | `workspace-use.json` | `name`, `path` |
+| `workspace` | `workspace.json` | `version`, `root`, `docs`, `state`, `requires`, `git`, `org`, `org_root` |
+
+`tests/test_json_schemas.py` runs every command with `--json` on the fake model and checks its output against its
+schema file, so the files and the commands cannot drift apart.

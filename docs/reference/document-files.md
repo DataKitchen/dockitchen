@@ -11,6 +11,8 @@ A document is a folder in the workspace's `docs` folder. From DocKitchen 0.0.6 i
 | `recipe/locks.yaml` | the facts a revision must keep (below) | `locks seed`, or by hand |
 | `build/<step>/runs/<run>/` | every run of every step: the document, the call, the input hashes | `run`, `replay` |
 | `state.yaml` | the document's settings: `default_model`, `judge_model`, `auto_review`, `auto_meta` | `new`, or by hand |
+| `comments/<id>.yaml` | one comment or request (below) | `comment add`, `reply`, `resolve` |
+| `publish_requests/<id>.yaml` | one pinned publish request (below) | `publish-queue request`, `publish --pending` |
 | `heads.yaml` | the shared version `main` and the named versions (`heads`); below | every command that adds or runs a step, `checkout <version>`, `branch`, `prune`, `drop` |
 | `.state/<user>.yaml` | one person's own pointer: the step they checked out (`current`) and the hash of their `current.md`; never shared | `checkout`, and every command that writes `current.md` |
 | `current.md`, `current.html`, `current.files.json`, `graph.md` | your working copy: your current version's document, as a page, its images, and the step graph; never committed (below) | every command on the document; any command rebuilds a missing one |
@@ -94,6 +96,56 @@ current_md_sha: 3f1c0a9b2e7d
   `dockitchen migrate` does it for every document (`split_heads_and_user_state`): `current` becomes `main` (the latest
   step when there is none), `heads` move, `current_md_sha` goes to the migrating person's `.state/<user>.yaml`, and
   `last_step_id` is dropped. Every other key stays in `state.yaml`.
+
+## `comments/<id>.yaml`
+
+A comment and a request (a comment that asks someone to act) are one file type, one file each, in a folder of their
+own, never under `recipe/`, `build/` or `steps/`. The id is `c<yyyymmdd>-<HHMMSS>-<user>`, with `-<n>` when two share
+a second. The keys, in this order:
+
+```yaml
+kind: request              # comment | request
+id: c20261213-152709-bob
+author: bob
+step: seed                 # the step it is about
+target: p3                 # an element id; optional
+anchor_quote: some words   # optional
+status: resolved           # open | resolved
+assignees: [ana]
+mentions: []               # the @names in the body
+thread_parent: c20261213-150000-ana   # a reply only; optional
+due: '2026-12-20'          # a request; optional
+created_at: '2026-12-13T15:27:09+00:00'
+body: Which systems does this cover?
+resolved_by: ana           # the next three only once resolved
+resolved_at: '2026-12-13T15:27:16+00:00'
+note: Linux and macOS
+```
+
+No step reads a comment: it is never part of a prompt, a template snapshot or a step's inputs, so adding, replying to
+or resolving one never makes a step stale. A `comment` command commits its one file.
+
+## `.claims/<doc>.yaml`
+
+Not in the document's folder: `.claims/` is at the workspace root, with one file per claimed document, committed.
+
+```yaml
+who: ana
+since: '2026-12-13T15:27:09+00:00'
+note: rewriting the intro
+expires: '2026-12-14T15:27:09+00:00'
+```
+
+A claim that has passed `expires` no longer counts. No step reads it. See [`dockitchen claim`](commands.md#dockitchen-claim).
+
+## `publish_requests/<id>.yaml`
+
+A request for the publish server (`dockitchen publish-queue request`), pinned to a step. Besides the keys the server
+reads (`doc`, `target`, `settings`, `requested_by`, `requested_at`, `step` and `doc_sha` for the pin, `status`, and
+its result after it is processed), a request holds `saved_with: dockitchen <version>`, the version that made it. A server older than that version marks the request
+`failed` and says to upgrade; a request without the key (made before 0.1.0) publishes as before. A destination file
+with `requires_panel: true` is published to only when a document review step that has run is on the pinned step's
+trail. See [`dockitchen publish --pending`](commands.md#dockitchen-publish---pending).
 
 ## `recipe/lock.yaml`
 

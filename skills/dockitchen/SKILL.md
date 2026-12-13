@@ -58,6 +58,18 @@ three documents in chat: `dockitchen status <doc>` on each, what each one shows 
 - Show `diff.md` after revise, rewrite, and apply-review.
 - Feedback from reviewers is never applied on your own. The user picks the points.
 - Never edit anything under `build/`. Edit recipe files only, through `add` or by hand in `recipe/`.
+- Every command that makes a step ends with a line `step <id>: <folder>`. Show that line to the user, and read the
+  step's files in that folder.
+- Put `--json` on any command to read its result as one JSON object on stdout (`{"error": ..., "code": ...}` when it
+  fails, with the same exit code). Read keys, not lines of text. `dockitchen docs --json` lists the documents.
+- When the DocKitchen MCP tools are loaded (`list_documents`, `draft`, `review`, `job_status` ...), use them in place
+  of the commands. A tool that makes steps starts a background job and returns its id: call `job_status` until it
+  is not `running`, then `job_result`. `branch`, `loop` and `replay` answer their plan with `yes: false`; show it
+  and call again with `yes: true` only after the user's OK.
+- Look at `dockitchen claims` before you change a document. If someone else has claimed it, tell the user and
+  ask before going on, or run with `--respect-claims` so the command refuses.
+- Under `git.sync: auto` the commands that make steps, comment or claim commit and push their own files; do not commit
+  them again (`dockitchen commit` then says `nothing to commit`).
 
 ## Start a document
 
@@ -163,6 +175,13 @@ Steps default to `--after` the current step. Use `status <doc>` to see ids and t
 | "Redo p3 fresh" | `dockitchen add <doc> rewrite --scope paragraph --target p3` (add `--body` for a short instruction) |
 | "Have the reviewers look at the intro" | `dockitchen add <doc> review --scope section --target h:intro --reviewers <a>,<b>,<c>` |
 | "Apply engineer 2 and buyer 1" | see Reviews below |
+| "Have the reviewers look at it" (the whole document) | `dockitchen add <doc> review --scope document` (the document's panel; add `--reviewers <a>,<b>` for fewer), then `dockitchen run <doc> <step>` |
+| "Comment on p3: ..." / "leave a note for Ana" | `dockitchen comment add <doc> --target p3 --body "<their words>"` (`--body-file` for quotes or several lines); it commits its own file |
+| "Ask Ana to check this" / "request a review from Ana" | `dockitchen comment add <doc> --request --assign ana --body "<what to check>"` (`--due YYYY-MM-DD`) |
+| "What comments are open?" / "what does Ana need to do?" | `dockitchen comment list [<doc>] [--assigned-to ana] [--requests]` (`--all` adds the resolved ones) |
+| "Reply to that comment" / "resolve it" | `dockitchen comment reply <doc> <id> --body "..."` / `dockitchen comment resolve <doc> <id> [--note "..."]` |
+| "I'm working on <doc>" / "claim it" | `dockitchen claim <doc> [--note "..."] [--hours N]`; `dockitchen claims` lists them. Someone else's claim needs the user's OK and `--force` |
+| "I'm done with <doc>" / "let it go" | `dockitchen unclaim <doc>` |
 | "I fixed p2 by hand: <text>" | `dockitchen add <doc> edit --scope paragraph --target p2 --body "<the edited text>"` |
 | "Go back to s001 and try..." | `dockitchen add <doc> revise ... --after s001`. The graph branches there and current moves to the new step. |
 | "Switch to s004" | `dockitchen checkout <doc> s004` |

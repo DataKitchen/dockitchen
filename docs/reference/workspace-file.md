@@ -291,7 +291,8 @@ stops and names `dockitchen org fetch`; nothing runs on the product's defaults. 
 
 How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pulling and pushing to you;
 `{sync: auto}` pulls (`--ff-only`) before a change and pushes the one commit it just made, never other local commits.
-See [Git sync](commands.md#git-sync).
+With `auto`, every command that makes steps, `comment add|reply|resolve` and `claim|unclaim` do this themselves: they
+commit only their own files, so a session no longer commits after them. See [Git sync](commands.md#git-sync).
 
 ### `notify`
 
@@ -300,5 +301,5 @@ A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <na
 `publish_failed`. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
 payload. The URL comes only from the key `secret` names (an environment variable or keychain entry); a `url`,
 `webhook` or `webhook_url` key, or a URL as the secret's name, is refused. Messages name a rule by its secret and
-never show the URL. A failed send is a warning; `DOCKITCHEN_NOTIFY=off` turns sending off. `workspace --json` does not
+never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` or `publish`; `publish.target` is the publisher's name for a publish step run by hand and the destination's name for a queued publish. A failed send is a warning; `DOCKITCHEN_NOTIFY=off` turns sending off. `workspace --json` does not
 list the rules. See [Tell a channel about requests and publishes](../how-to/workspaces.md#tell-a-channel-about-requests-and-publishes).

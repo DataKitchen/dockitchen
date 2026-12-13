@@ -239,3 +239,81 @@ def test_exit_marker_in_console_examples():
 
 def test_file_input_type_documented():
     assert "type: file" in COMMANDS.read_text(), f"{COMMANDS.name} does not name the `type: file` input"
+
+
+# -- Step 2.4 Task 12: AI tools, comment and claim, the MCP and --json references ---------------------------------------
+
+TWO_FOUR_PAGES = ["how-to/use-it-from-ai-tools.md", "how-to/comment-and-claim.md", "reference/mcp-tools.md",
+                  "reference/json-output.md"]
+STEP_2_4_COMMANDS = ["docs", "branch", "comment add", "comment list", "comment reply", "comment resolve", "claim",
+                     "unclaim", "claims", "job list", "job status", "job result", "mcp", "add <doc> review"]
+
+
+def test_two_four_pages_exist():
+    missing = [p for p in TWO_FOUR_PAGES if not (DOCS / p).is_file()]
+    assert not missing, f"missing pages: {missing}"
+    if (ROOT / "mkdocs.yml").is_file():
+        nav = (ROOT / "mkdocs.yml").read_text()
+        assert all(p in nav for p in TWO_FOUR_PAGES), "mkdocs.yml nav lacks a 2.4 page"
+
+
+def test_two_four_commands_documented():
+    headings = re.findall(r"^### `dockitchen ([^`]+)`", COMMANDS.read_text(), re.M)
+    missing = [c for c in STEP_2_4_COMMANDS if c not in headings]
+    assert not missing, f"commands with no heading in {COMMANDS.name}: {missing}"
+    text = COMMANDS.read_text()
+    for word in ("--respect-claims", "step <id>: <folder>", "--versions-file", "--agent-files", "nothing to commit"):
+        assert word in text, f"{COMMANDS.name} does not mention {word}"
+
+
+def test_mcp_reference_lists_every_tool():
+    from dockitchen import mcp_tools
+    text = (DOCS / "reference" / "mcp-tools.md").read_text()
+    rows = {m.group(1) for m in re.finditer(r"^\| `([a-z_]+)` \|", text, re.M)}
+    assert rows == set(mcp_tools.TOOLS), f"missing {sorted(set(mcp_tools.TOOLS) - rows)}, unknown {sorted(rows - set(mcp_tools.TOOLS))}"
+    for tool in mcp_tools.TOOLS.values():
+        row = next(line for line in text.splitlines() if line.startswith(f"| `{tool.name}` |"))
+        for arg in tool.input_schema["properties"]:
+            assert f"`{arg}`" in row, f"{tool.name}: the argument {arg} is not in its row"
+
+
+def test_json_reference_lists_every_schema():
+    import dockitchen
+    schemas = sorted(p.name for p in (Path(dockitchen.__file__).resolve().parent / "schemas" / "json").glob("*.json"))
+    text = (DOCS / "reference" / "json-output.md").read_text()
+    missing = [n for n in schemas if f"`{n}`" not in text]
+    assert not missing, f"schema files not listed in json-output.md: {missing}"
+
+
+def test_ai_tool_snippets_parse():
+    import json
+    text = (HOWTO / "use-it-from-ai-tools.md").read_text()
+    blocks = re.findall(r"^```(json|toml)\n(.*?)^```", text, re.S | re.M)
+    assert [k for k, _ in blocks].count("json") == 4, "Claude Desktop, Cursor, VS Code and Gemini CLI have a JSON snippet"
+    for kind, body in blocks:
+        if kind == "json":
+            server = json.loads(body)
+            entry = (server.get("mcpServers") or server.get("servers"))["dockitchen"]
+            assert entry["command"] == "dockitchen" and entry["args"][-1] == "mcp", body
+        else:
+            try:
+                import tomllib
+            except ImportError:       # Python 3.10
+                continue
+            entry = tomllib.loads(body)["mcp_servers"]["dockitchen"]
+            assert entry["command"] == "dockitchen" and entry["args"][-1] == "mcp", body
+    vscode = next(json.loads(b) for k, b in blocks if k == "json" and '"stdio"' in b)
+    assert vscode["mcpServers"]["dockitchen"]["type"] == "stdio"
+    desktop = json.loads(blocks[0][1])
+    assert desktop["mcpServers"]["dockitchen"]["args"][:1] == ["--workspace"], "Claude Desktop has no working folder"
+
+
+def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():
+    import dockitchen
+    skill = ROOT / "skills" / "dockitchen" / "SKILL.md"
+    packaged = Path(dockitchen.__file__).resolve().parent / "data" / "agents" / "SKILL.md"
+    assert skill.read_bytes() == packaged.read_bytes()
+    text = skill.read_text()
+    for word in ("comment add", "comment resolve", "dockitchen claim", "dockitchen unclaim", "step <id>: <folder>",
+                 "--json", "job_status"):
+        assert word in text, f"the skill does not mention {word}"
