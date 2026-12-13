@@ -36,6 +36,10 @@
    "type": "string",
    "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
   },
+  "url": {
+   "type": "string",
+   "description": "while `dockitchen app` runs on the workspace: the step's page in the app (`http://127.0.0.1:<port>/docs/<doc>/steps/<step>`), also printed as the line `open: <url>` before the step line; left out when no app runs"
+  },
   "calls": {
    "type": "integer",
    "minimum": 0,
