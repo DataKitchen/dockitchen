@@ -248,7 +248,7 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
         env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root), PROGRESS_ENV: "1"}
         try:
             proc = portable.popen_group(portable.dockitchen_cmd("job", "run", job_id), cwd=root,
-                                        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        env=portable.dockitchen_env(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
         except OSError as e:
             _write(d / "job.json", {**job, "status": "failed", "code": 2, "finished_at": _now()})
@@ -360,7 +360,7 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         log.write(f"--- call {n}/{len(calls)}: dockitchen {' '.join(argv)}\n")
         log.flush()
         lend = {} if portable.WINDOWS else {"pass_fds": (alive.fileno(),)}     # the call keeps the job alive
-        p = subprocess.run(portable.dockitchen_cmd("--json", *argv), cwd=root,
+        p = subprocess.run(portable.dockitchen_cmd("--json", *argv), cwd=root, env=portable.dockitchen_env(),
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
                            text=True, encoding="utf-8", errors="replace", **lend)
         code = p.returncode
@@ -722,7 +722,8 @@ def _drop(root: Path, doc: str, step: str) -> str | None:
     cancel holds through $DOCKITCHEN_GIT_LOCK); its error, else None."""
     env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
     env.pop(PROGRESS_ENV, None)
-    p = subprocess.run(portable.dockitchen_cmd("--json", "drop", doc, step), cwd=root, env=env,
+    p = subprocess.run(portable.dockitchen_cmd("--json", "drop", doc, step), cwd=root,
+                       env=portable.dockitchen_env(env),
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if p.returncode in (0, 1):
         return None

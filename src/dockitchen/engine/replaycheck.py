@@ -397,7 +397,7 @@ def _check_in(ws_root: Path, rel: Path, doc: str, tmp: Path) -> Result:
     af.write_text(json.dumps(answers))
     problems = []
     code, output = _run_replay([sys.executable, "-c", LAUNCHER, "replay", doc, SEED, "--yes"], copy,
-                               _replay_env(copy, af, user, stash), TIMEOUT)
+                               portable.dockitchen_env(_replay_env(copy, af, user, stash)), TIMEOUT)
     if code is None:
         problems.append(f"replay did not finish in {TIMEOUT} s")
     elif code != 0:

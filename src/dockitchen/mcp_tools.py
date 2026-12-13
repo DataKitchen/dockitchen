@@ -368,7 +368,7 @@ def _env(root: Path) -> dict:
     env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
     if portable.WINDOWS:
         env["PYTHONUTF8"] = "1"     # no re-run of the CLI with its argv (portable.utf8_rerun)
-    return env
+    return portable.dockitchen_env(env)
 
 
 def _object(stdout: str, code: int) -> dict:

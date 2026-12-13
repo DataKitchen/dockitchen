@@ -426,11 +426,11 @@ def _live_env(copy: Path, rel: Path) -> dict:
     """The environment of every command: the copy as the workspace and its documents folder as $WRITER_DOCS (never
     the real one's), DOCKITCHEN_USER=test, the panel's review round on (the draft's review is what a live test reports),
     DOCKITCHEN_SYNC=manual (a copy never commits or pushes)."""
-    from dockitchen import workspace
+    from dockitchen import portable, workspace
     env = dict(os.environ)
     env.update({workspace.ENV: str(copy), "WRITER_DOCS": str(copy / rel), "DOCKITCHEN_USER": "test",
                 "WRITER_AUTO_REVIEW": "1", "DOCKITCHEN_SYNC": "manual"})
-    return env
+    return portable.dockitchen_env(env)
 
 
 def _tail(out: str) -> str:
