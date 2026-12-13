@@ -48,11 +48,13 @@ def _load(path: Path) -> types.ModuleType:
     mod = sys.modules.get(modname)
     if mod is not None and Path(getattr(mod, "__file__", "") or "") == path:
         return mod
+    from dockitchen import trust        # Step 2.5 Task 8: a workspace's or pack's publisher file asks first
+    trust.require(trust.destination_file_items(path))
     spec = importlib.util.spec_from_file_location(modname, path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[modname] = mod
-    try:
-        spec.loader.exec_module(mod)
+    try:        # the bytes the gate hashed, read once
+        exec(compile(trust.checked_bytes(path), str(path), "exec"), mod.__dict__)  # noqa: S102 - approved code
     except BaseException:
         sys.modules.pop(modname, None)
         raise

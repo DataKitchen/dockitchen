@@ -678,7 +678,52 @@ browser on the link unless `--no-browser`; `--port 0` (the default) lets the sys
 ## Security
 
 
-<!-- 2.5 Task 8 -->
+### `dockitchen trust list`
+
+Code from a workspace, a template or an org pack runs only after you approve it on your computer: a python step file
+and the code it can import (every .py in the document's recipe, its template snapshot included, or in the `actions`
+folder), a writer voice's `check.py` (a draft in that voice, a guard step, `dockitchen test`), a step plugin named by
+the workspace's or the org pack's `plugins:` map (its manifest and every .py in its folder and below; `dockitchen
+plugin check` asks too, since checking a step runs it), a destination plugin file (and the publisher files in its
+folder and below), a template plugin's `venv` (and the `plugin_pythonpath` folders' .py files), and a `command`
+destination's `argv` as the publish resolves it. Installed packages and DocKitchen's own code never ask. An approval
+is for a file's content, kept in `~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when
+that is set): a changed file asks again; moving or copying it does not (a new document's template copy runs without
+asking when the template's code was approved). A `command` destination's approval is for its name and argv together;
+a `venv`'s is for that venv (its path, `pyvenv.cfg`, interpreter, and the site-packages files that run at start:
+`.pth`, `sitecustomize.py`, `usercustomize.py`), so approving one venv never approves another. A venv is trusted as a
+whole install: a module changed inside it does not ask again. An approval is of one kind (a file, a command, a venv):
+a file's never approves a command or a venv with the same sha256. The code that runs is the bytes that were checked, read once. Approvals never go into a
+document, a prompt or a replay. Replay (`dockitchen replay`, `check-replay`) stops at a refused step like at any
+failed step: it exits 1, not 2.
+
+On a terminal the command that wants to run the code shows it and asks `Run it? [y/N]`. Anywhere else (the app's
+jobs, an MCP client, CI, `--json`) it refuses, exits 2 with `unapproved code: <kind> <path> (<source>); approve it with
+dockitchen trust approve <path>, or in the app`, and records the item in `.dockitchen/trust/pending/`. The app then
+shows "This document runs code from <source>" with the code's first lines; "Run it" approves it and starts the job
+again.
+
+`dockitchen trust list [--pending] [--json]` prints one line per approved file and per pending item:
+`<sha12>  <kind>  <source>  <path>  approved|pending`. `--pending` lists only what this workspace refused and nobody
+approved since. `--json` puts `items`, each `{sha256, kind, name, source, path, status}`.
+
+### `dockitchen trust approve`
+
+`dockitchen trust approve <path>... | --pending | --from-audit <file> [--yes] [--json]` shows each item (kind, source,
+path, sha and its first 40 lines) and approves it as it is now. `--pending` takes everything this workspace refused
+whose file is unchanged since; `--from-audit` takes the `runs_code` list of `dockitchen audit --json`, refusing an
+entry whose file changed since the audit. Without `--yes` it asks on a terminal and exits 2 anywhere else. `--json`
+puts `approved` (the items) and `refused` (`{path, reason}`).
+
+### `dockitchen trust forget`
+
+`dockitchen trust forget <sha> [--json]` forgets an approval (the sha256, or its first 12 characters as `trust list`
+shows them): the next run asks again. `--json` puts `forgot`.
+
+The global `--trust-all` (or `DOCKITCHEN_TRUST=all`) runs every piece of code without asking for this run and its
+child commands, with one warning on stderr: for CI and other non-interactive runs of a workspace you trust.
+`DOCKITCHEN_TRUST=refuse` never asks, also on a terminal. `DOCKITCHEN_TRUST_FILE=<path>` adds approvals from another
+file in the same format (read only).
 
 
 ### `dockitchen audit`
