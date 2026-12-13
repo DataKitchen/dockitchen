@@ -411,6 +411,7 @@ li.blk.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--
 .insp .ih .row { display: flex; gap: 10px; align-items: start; flex-wrap: wrap; }
 @media (max-width: 640px) { .insp .ih h2 { flex: 1 1 100%; } .insp .x { padding: 4px 8px; font-size: 13px; } }
 .insp h2 { margin: 0; font: 600 18px/1.25 var(--display); flex: 1; min-width: 0; }
+#ititle:focus:not(:focus-visible) { outline: none; }   /* no ring when a click, not the keyboard, moved focus here */
 .insp .x { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 8px; padding: 4px 10px; cursor: pointer; font: inherit; }
 .insp .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
 .insp .tabs button { border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 12px; font: 500 12.5px var(--body); cursor: pointer; }
@@ -1608,7 +1609,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 
   // ---- inspector ----
   const insp = document.getElementById('insp');
-  function open(n) {
+  function open(n, quiet) {   // quiet: opened by the page itself (first load, live refresh), so focus stays put
     document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
     const c = document.querySelector(`.card[data-id="${CSS.escape(n.id)}"]`); if (c) c.classList.add('sel');
     document.getElementById('ititle').textContent = n.title;
@@ -1622,7 +1623,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     document.getElementById('inext').onclick = () => { if (di < drafts.length - 1) open(drafts[di + 1]); };
     const tabs = document.getElementById('itabs'); tabs.replaceChildren();
     (n.tabs || []).forEach((t, i) => { const b = el('button', null, t.label); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'ibody'); b.onclick = () => show(n, i); tabs.append(b); });
-    show(n, 0); insp.classList.add('open'); insp.inert = false; document.getElementById('ititle').focus({ preventScroll: true });
+    show(n, 0); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
   }
   let cur = null;   // {n, i}
   const key = (n) => n.id + '@' + (n.run || '');
@@ -2428,14 +2429,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function startView() {
     const sid = linkedStep(), n = (sid && stepNode(sid)) || picksBox() || currentText();
-    if (n) open(n);
+    if (n) open(n, true);
   }
 
   function reloadData() {
     return fetch('data.json?v=' + Date.now()).then((r) => r.json()).then((d) => {
       D = d; world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
       initCollapsed(); initLoops(); const keep = cur && cur.n.id; build(); badges(); statusChip(); stepStrip(); storyPanel();
-      if (keep) { const n = D.nodes.find((x) => x.id === keep); if (n) open(n); }
+      if (keep) { const n = D.nodes.find((x) => x.id === keep); if (n) open(n, true); }
     }).catch(() => {});
   }
 

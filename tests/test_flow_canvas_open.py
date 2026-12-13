@@ -54,9 +54,11 @@ def opens_on(nodes, search="", hash_="", data=None):
         f"const location = {{ search: {json.dumps(search)}, hash: {json.dumps(hash_)} }};",
         f"const D = {json.dumps(data if data is not None else {'nodes': nodes})};",
         _const("STEP_RE"), _const("stepOf"), _const("STEP_LIKE"),
-        "let opened = null; const open = (n) => { opened = n.id; };",
+        "let opened = null, focused = false;",
+        "const document = { getElementById: (i) => ({ focus: () => { if (i === 'ititle') focused = true; } }) };",
+        "const open = (n, quiet) => { opened = n.id; if (!quiet) document.getElementById('ititle').focus(); };",
         _fn("linkedStep"), _fn("stepNode"), _fn("currentText"), _fn("picksBox"), _fn("startView"),
-        "startView(); console.log(JSON.stringify(opened));",
+        "startView(); console.log(JSON.stringify(focused ? 'FOCUSED ' + opened : opened));",
     ])
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout
     return json.loads(out)
@@ -149,3 +151,14 @@ def test_waiting_for_picks_opens_the_meta_reviewers_switches(waiting):
 def test_up_to_date_has_no_picks_box():
     d = {"nodes": DRAFTS, "status": "Up to date", "picks": f"{S1}-model"}     # a stale field is not read
     assert opens_on(None, data=d) == f"{S2}-out"
+
+
+def test_opening_on_load_does_not_move_focus():
+    """startView() and a live refresh open the panel quietly: no focus ring on the title. A click or the keyboard
+    still focuses it (open(n) without `quiet`)."""
+    assert opens_on(DRAFTS) == f"{S2}-out"                 # the harness reports "FOCUSED <id>" when the title got focus
+    body = _fn("open")
+    assert "if (!quiet) document.getElementById('ititle').focus(" in body
+    assert "open(n, true)" in _fn("startView") and "open(n, true)" in _fn("reloadData")
+    assert "#ititle:focus:not(:focus-visible) { outline: none; }" in PAGE
+    assert "if (!moved) open(n); });" in PAGE                 # a card click focuses the title as before
