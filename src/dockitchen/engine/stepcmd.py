@@ -10,8 +10,9 @@ line of its own and does not sync: only the outermost does.
 Auto-sync (Design call 9): when the documents' `git.sync` is `auto` (gitsync.sync_mode of their folder, so a documents
 folder outside the workspace stays manual; $DOCKITCHEN_SYNC=manual forces manual), the outermost command refuses to
 start when its own paths have uncommitted changes, pulls (gitsync.before_change) before anything else, and on exit 0
-or 1 commits only its own paths (`own_paths`: the documents' folders, plus a publish record's files inside the repo)
-and pushes them (gitsync.after_commit). Never `git add -A` on the tree, never `--force`. `publish --pending` commits
+or 1 commits only its own paths (`own_paths`: the documents' folders, less their `comments/` folders, plus a publish
+record's files inside the repo) and pushes them (gitsync.after_commit). The check and pull, and the commit and push,
+each hold the clone's sync lock (gitsync.lock); the command's run in between does not. Never `git add -A` on the tree, never `--force`. `publish --pending` commits
 each request itself and is left alone.
 """
 from __future__ import annotations
@@ -128,6 +129,20 @@ def _rel(top: Path, paths: list[Path]) -> list[str]:
     return out
 
 
+def _specs(cmd: str, top: Path, own: list[Path], docs: list[str]) -> list[str]:
+    """The pathspecs a step command checks and commits: its own paths (_rel), less each document's `comments/`
+    folder (a comment commits itself; a step commit must not sweep one up or refuse on one), except for `delete`,
+    whose commit takes the comments' removal with the rest of the document."""
+    out = _rel(top, own)
+    if cmd == "delete":
+        return out
+    from dockitchen.comments import DIR
+    from dockitchen.engine.config import doc_paths
+    for rel in _rel(top, [doc_paths(d).root / DIR for d in docs if d]):
+        out.append(f":(exclude){rel}")
+    return out
+
+
 def _start_sync(cmd: str, args: argparse.Namespace) -> None:
     """The outermost command under auto-sync: refuse (BadInput, nothing run) when its own paths already have
     uncommitted changes, then pull. Sets `_sync` for `after`; manual, nested or outside git: `_sync` stays None."""
@@ -143,14 +158,16 @@ def _start_sync(cmd: str, args: argparse.Namespace) -> None:
     if top is None:
         return
     from dockitchen.engine.cli import BadInput
-    own = own_paths(cmd, args, STEP_MAKING[cmd](args), top)
-    dirty = gitsync.changed(top, _rel(top, own))
-    if dirty:
-        raise BadInput(_dirty_message(dirty, own, top))
-    try:
-        gitsync.before_change(top, mode="auto")
-    except gitsync.SyncError as e:
-        raise BadInput(str(e)) from None
+    docs = STEP_MAKING[cmd](args)
+    own = own_paths(cmd, args, docs, top)
+    with gitsync.lock(top):         # the check and the pull only: the lock is never held across the command's run
+        dirty = gitsync.changed(top, _specs(cmd, top, own, docs))
+        if dirty:
+            raise BadInput(_dirty_message(dirty, own, top))
+        try:
+            gitsync.before_change(top, mode="auto")
+        except gitsync.SyncError as e:
+            raise BadInput(str(e)) from None
     _sync = (top, "auto")
 
 
@@ -192,20 +209,22 @@ def after(cmd: str, args: argparse.Namespace, code: int) -> None:
         print("not committed (the command failed)", file=sys.stderr)
         return
     docs = [d for d in STEP_MAKING[cmd](args) if d]
-    own = _rel(top, own_paths(cmd, args, docs, top))
-    try:
-        if not gitsync.changed(top, own):
+    own = _specs(cmd, top, own_paths(cmd, args, docs, top), docs)
+    with gitsync.lock(top):
+        try:
+            if not gitsync.changed(top, own):
+                return
+            sha = gitsync.commit(top, own, _message(cmd, docs))
+        except gitsync.SyncError as e:
+            jsonout.warn(f"not committed: {e}; the next step command on {', '.join(docs)} will refuse until these "
+                         f"are committed (dockitchen commit)")
             return
-        sha = gitsync.commit(top, own, _message(cmd, docs))
-    except gitsync.SyncError as e:
-        jsonout.warn(f"not committed: {e}")
-        return
-    print(f"committed {sha[:7]}")
-    jsonout.put(commit=sha)
-    if gitsync.after_commit(top, sha, mode=mode):       # a rejected push rebased it: say the commit that landed
-        landed = gitsync._run(top, "rev-parse", "HEAD").stdout.strip()
-        if landed and landed != sha:
-            jsonout.put(commit=landed)
+        print(f"committed {sha[:7]}")
+        jsonout.put(commit=sha)
+        if gitsync.after_commit(top, sha, mode=mode):       # a rejected push rebased it: say the commit that landed
+            landed = gitsync._run(top, "rev-parse", "HEAD").stdout.strip()
+            if landed and landed != sha:
+                jsonout.put(commit=landed)
 
 
 def _message(cmd: str, docs: list[str]) -> str:

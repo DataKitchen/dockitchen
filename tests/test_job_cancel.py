@@ -11,6 +11,8 @@ import json
 import os
 import signal
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -242,3 +244,105 @@ def test_cancel_under_autosync_commits_drop(ws, blocking, tmp_path):
     assert added[0] not in git(origin, "ls-tree", "-r", "--name-only", "main", "--", "docs")
     assert not git(ws.root, "status", "--porcelain", "--", "docs")
     assert steps(ws) == before
+
+
+def test_cancel_never_kills_by_a_bare_pid(ws):
+    """A job's recorded pid may be another program's after a restart (here: an unrelated session leader). Whatever the
+    job says (running and young, running and old, lost), cancel kills nothing whose `.alive` lock is not held."""
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
+    try:
+        for status, started, locked in (("running", jobs._now(), False), ("running", "2026-12-13T10:00:00+00:00", False),
+                                        ("running", "2026-12-13T10:00:00+00:00", True), ("lost", jobs._now(), True)):
+            job_id = jobs.new_id()
+            while (ws.root / jobs.DIR / job_id).exists():
+                job_id = jobs.new_id()
+            d = jobs.ensure_dir(ws.root) / job_id
+            d.mkdir()
+            (d / "log.txt").write_text("")
+            (d / "job.json").write_text(json.dumps({
+                "id": job_id, "tool": "draft", "doc": "alpha", "calls": [["status", "alpha"]], "status": status,
+                "pid": other.pid, "started_at": started, "workspace": str(ws.root), "locked": locked}))
+            assert jobs.cancel(job_id, ws.root)["status"] == "cancelled"
+            assert other.poll() is None, (status, started, locked)
+    finally:
+        other.kill()
+        other.wait()
+
+
+HOLD = """import sys, time
+from pathlib import Path
+from dockitchen import gitsync
+with gitsync.lock(Path(sys.argv[1])):
+    print("held", flush=True)
+    while not Path(sys.argv[2]).exists():
+        time.sleep(0.05)
+"""
+
+
+def _auto_sync(ws, tmp_path) -> Path:
+    (ws.root / ".gitignore").write_text("docs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n")
+    wsfile = ws.root / "dockitchen.workspace.yaml"
+    wsfile.write_text(yaml.safe_dump({**yaml.safe_load(wsfile.read_text()), "git": {"sync": "auto"}}))
+    git(ws.root, "commit", "-qam", "auto")
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    git(ws.root, "remote", "add", "origin", str(origin))
+    git(ws.root, "push", "-q", "-u", "origin", "main")
+    return origin
+
+
+def test_cancel_waits_for_the_git_sync_lock(ws, blocking, tmp_path):
+    """While a commit, pull or push holds the clone's sync lock, cancel kills nothing; it goes on once the lock is
+    free, and its drops run under that lock."""
+    _auto_sync(ws, tmp_path)
+    before = steps(ws)
+    job, call, helper = blocked_job(ws, blocking)
+    release = tmp_path / "let-go"
+    holder = subprocess.Popen([sys.executable, "-c", HOLD, str(ws.root), str(release)], stdout=subprocess.PIPE,
+                              text=True, env={**os.environ, **ws.env})
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        out: dict = {}
+        t = threading.Thread(target=lambda: out.update(jobs.cancel(job, ws.root)))
+        t.start()
+        time.sleep(1.5)
+        assert t.is_alive() and not gone(call, timeout=0.1)       # waiting: nothing killed yet
+        assert jobs.status(job, ws.root)["status"] == "cancelled"  # but marked, so nothing new starts
+        release.write_text("go")
+        t.join(60)
+        assert out["dropped"] and gone(call) and gone(helper)
+    finally:
+        release.write_text("go")
+        holder.wait(10)
+    assert steps(ws) == before
+
+
+def test_cancel_warns_and_goes_on_when_the_sync_lock_stays_held(ws, blocking, tmp_path, monkeypatch, capsys):
+    _auto_sync(ws, tmp_path)
+    job, call, helper = blocked_job(ws, blocking)
+    release = tmp_path / "let-go"
+    holder = subprocess.Popen([sys.executable, "-c", HOLD, str(ws.root), str(release)], stdout=subprocess.PIPE,
+                              text=True, env={**os.environ, **ws.env})
+    monkeypatch.setattr(jobs, "SYNC_WAIT", 0.5)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        t = threading.Thread(target=lambda: jobs.cancel(job, ws.root))
+        t.start()
+        assert gone(call, timeout=30) and gone(helper)               # stopped after the wait, lock or not
+        release.write_text("go")                                      # the drop then takes the lock itself
+        t.join(60)
+    finally:
+        release.write_text("go")
+        holder.wait(10)
+    assert "check git status" in capsys.readouterr().err
+
+
+def test_cancel_pushes_the_jobs_unpushed_commits(ws, blocking, tmp_path):
+    """A kill may land after a job's commit and before its push: cancel leaves origin with every commit the job
+    made (and its own drop)."""
+    origin = _auto_sync(ws, tmp_path)
+    job, call, helper = blocked_job(ws, blocking)
+    git(ws.root, "commit", "-q", "--allow-empty", "-m", "DocKitchen: a commit the kill kept from its push")
+    assert jobs.cancel(job, ws.root)["dropped"]
+    assert git(ws.root, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+    assert "a commit the kill kept" in git(origin, "log", "--format=%s", "main")

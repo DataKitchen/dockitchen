@@ -137,6 +137,13 @@
    },
    "description": "the steps its calls added, in order"
   },
+  "ran_steps": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the steps whose run finished during the job"
+  },
   "dropped": {
    "type": "array",
    "items": {

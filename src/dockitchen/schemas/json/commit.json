@@ -30,6 +30,13 @@
    ],
    "description": "the new commit (full sha); null: nothing to commit"
   },
+  "commit": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the same as sha: the key the other commands use for their commit"
+  },
   "pushed": {
    "type": "boolean"
   }

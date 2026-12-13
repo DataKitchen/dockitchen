@@ -212,7 +212,7 @@ def test_status_progress_tail(ws):
     assert st["status"] == "running" and st["progress"] == [f"line {i}" for i in range(4, 9)]
     assert set(st) == {"job", "tool", "doc", "status", "code", "started_at", "finished_at", "elapsed_s", "step",
                        "path", "progress",
-                       "done_calls", "estimate_calls", "percent", "left_s", "label", "added_steps"}   # 2.5 Task 7
+                       "done_calls", "estimate_calls", "percent", "left_s", "label", "added_steps", "ran_steps"}   # 2.5 Task 7
     assert st["job"] == job_id and st["finished_at"] is None and st["elapsed_s"] >= 0
     assert jobs.result(job_id, ws.root) == {**st, "elapsed_s": jobs.result(job_id, ws.root)["elapsed_s"]}
 
@@ -381,6 +381,7 @@ def test_new_job_counts_as_alive_before_its_worker_locks(ws):
 
 SLOW_CALL = """import os, sys, time
 if os.environ.get("JOBS_TEST_SLOW") and sys.argv[1:2] == ["--json"]:     # a job's call, not its worker
+    open(os.environ["JOBS_TEST_STARTED"], "w").close()                    # says it started
     release = os.environ["JOBS_TEST_RELEASE"]                             # runs until the test releases it
     deadline = time.monotonic() + 120
     while not os.path.exists(release) and time.monotonic() < deadline:
@@ -397,14 +398,16 @@ def test_worker_lends_its_lock_to_the_call(ws, tmp_path, monkeypatch):
     hook.mkdir()
     (hook / "sitecustomize.py").write_text(SLOW_CALL)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(hook), os.environ.get("PYTHONPATH")])))
-    release = tmp_path / "release"
+    release, began = tmp_path / "release", tmp_path / "started"
     monkeypatch.setenv("JOBS_TEST_SLOW", "1")
     monkeypatch.setenv("JOBS_TEST_RELEASE", str(release))
+    monkeypatch.setenv("JOBS_TEST_STARTED", str(began))
     started = jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
     d = ws.root / jobs.DIR / started["job"]
     end = time.monotonic() + 30
-    while "--- call 1/1" not in (d / "log.txt").read_text() and time.monotonic() < end:
+    while not began.exists() and time.monotonic() < end:      # the call itself runs (not just its log line)
         time.sleep(0.05)
+    assert began.exists(), "the job's call did not start within 30 s"
     proc = jobs._procs[started["job"]]
     try:
         os.kill(proc.pid, 9)                # the worker only; its call goes on until released
@@ -449,3 +452,85 @@ def test_result_exits_with_the_jobs_code(ws):
     (d / "result.json").write_text(json.dumps({"code": 1, "lines": ["stopped"], "warnings": []}))
     code, out, err = json_cases.run_json(["job", "result", job_id, "--json"], ws.env, ws.root)
     assert code == 1 and json.loads(out) == {"code": 1, "lines": ["stopped"], "warnings": []}
+
+
+HELD_AFTER_RUN = """import os, sys, time
+if os.environ.get("SYNC_TEST_RELEASE") and sys.argv[1:2] == ["--json"]:    # a job's call: hold it before its commit
+    from dockitchen.engine import stepcmd
+    _after = stepcmd.after
+
+    def after(*a, **k):
+        open(os.environ["SYNC_TEST_HELD"], "w").close()
+        deadline = time.monotonic() + 120
+        while not os.path.exists(os.environ["SYNC_TEST_RELEASE"]) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return _after(*a, **k)
+    stepcmd.after = after
+"""
+
+
+def test_comment_while_a_jobs_step_runs(ws, tmp_path, monkeypatch):
+    """Review I2: a comment added while a job's step command runs (after its run, before its commit) neither waits
+    for the step (the sync lock is not held across the run) nor lands in the step's commit: the comment's commit holds
+    only its file, the step's commit no comments/ path."""
+    from dockitchen import comments
+    wf = ws.root / "dockitchen.workspace.yaml"
+    wf.write_text(wf.read_text() + "git: {sync: auto}\n")
+    git(ws.root, "commit", "-qam", "auto")
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(HELD_AFTER_RUN)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(hook), os.environ.get("PYTHONPATH")])))
+    held, release = tmp_path / "held", tmp_path / "release"
+    monkeypatch.setenv("SYNC_TEST_HELD", str(held))
+    monkeypatch.setenv("SYNC_TEST_RELEASE", str(release))
+    started = jobs.start(ws.root, "add_step", "alpha", [["add", "alpha", "review", "--scope", "document"]])
+    try:
+        end = time.monotonic() + 60
+        while not held.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert held.exists(), (ws.root / jobs.DIR / started["job"] / "log.txt").read_text()
+        monkeypatch.delenv("SYNC_TEST_RELEASE")
+        c = comments.add("alpha", "While the step runs.")
+        assert git(ws.root, "show", "--name-only", "--format=", "HEAD").split() == [
+            f"docs/alpha/comments/{c.id}.yaml"]
+    finally:
+        release.write_text("go")
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "done", st
+    assert git(ws.root, "log", "-1", "--format=%s").startswith("DocKitchen: add alpha")
+    files = git(ws.root, "show", "--name-only", "--format=", "HEAD").split()
+    assert files and all(f.startswith("docs/alpha/") and "/comments/" not in f for f in files), files
+    assert git(ws.root, "status", "--porcelain") == ""
+
+
+def test_worker_of_a_lost_job_runs_nothing(ws):
+    """Review P26: a job marked lost before its worker got going is left as it is: the worker runs no call and
+    writes nothing."""
+    job_id = fake_job(ws.root, "alpha", None, status="lost", locked=False)
+    d = ws.root / jobs.DIR / job_id
+    before = (d / "job.json").read_bytes()
+    assert jobs.run(job_id, ws.root) == 2
+    assert (d / "job.json").read_bytes() == before
+    assert not (d / "result.json").exists() and (d / "log.txt").read_text() == ""
+
+
+def test_write_retries_a_windows_sharing_violation(tmp_path, monkeypatch):
+    """Review P25: on Windows a replace refused for a moment (another process has job.json open) is tried again."""
+    calls = []
+    real = os.replace
+
+    def flaky(a, b):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("in use")
+        return real(a, b)
+    monkeypatch.setattr(jobs.os, "replace", flaky)
+    monkeypatch.setattr(jobs.portable, "WINDOWS", True)
+    jobs._write(tmp_path / "job.json", {"a": 1})
+    assert len(calls) == 3 and json.loads((tmp_path / "job.json").read_text()) == {"a": 1}
+    monkeypatch.setattr(jobs.portable, "WINDOWS", False)
+    calls.clear()
+    with pytest.raises(PermissionError):
+        jobs._write(tmp_path / "job.json", {"a": 2})
+    assert len(calls) == 1

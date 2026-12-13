@@ -243,7 +243,11 @@ def _state(doc: str, live_jobs: list[dict] | None, step: str | None) -> DocState
     if main != heads.SEED and main in by_id:
         row = next((r for r in data.get("timeline") or [] if r.get("step") == main), None)
         lab = (data.get("labels") or {}).get(main)
-        last_step = {"id": main, "label": row["label"] if row else (f"Step {lab}" if lab else main)}
+        text = row["label"] if row else (f"Step {lab}" if lab else main)
+        lanes = [n for n, h in hs.items() if str(h.get("step") or "") == main]     # the version(s) this step is the head of
+        if lanes:
+            text += f" ({_label(hs, next((n for n in lanes if n == _picked_head(hs, main)), lanes[0]))})"
+        last_step = {"id": main, "label": text}
 
     published = None
     changed = False

@@ -426,3 +426,13 @@ def test_like_mockup_shots(page, jproc, jws, width):
     assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
     a_shot, m_shot = shot_pair("jobs-panel", page, mock, width)
     assert a_shot.stat().st_size > 1000 and m_shot.stat().st_size > 1000
+
+
+def test_cancelled_copy_says_what_was_kept(env):
+    def detail(**extra):
+        job = hand_job(env.root, "cancelled", tool="rebuild", **extra)
+        return next(j for j in api.listing(env.root) if j["job"] == job)["detail"]
+    assert detail(added_steps=["s2"], dropped=["s2"]) == "Stopped. Nothing was saved."
+    assert detail(ran_steps=["s001"], dropped=[]) == "Stopped. Kept what finished: s001."
+    assert detail(added_steps=["s2", "s3"], ran_steps=["s2"], dropped=["s3"]) == "Stopped. Kept what finished: s2."
+    assert detail() == "Stopping. Removing the steps it had not finished."

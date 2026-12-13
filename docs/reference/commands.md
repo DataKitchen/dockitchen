@@ -593,17 +593,20 @@ with that command's exit code. With `--json` it prints that command's JSON objec
 
 ### `dockitchen job cancel`
 
-`dockitchen job cancel <id> [--json]` stops a running job. It marks the job `cancelled`, stops its process and every
-process it started (a model backend's or a plugin's too), removes the half-written run folders of the command it cut
-off, and drops each step the job added whose run did not finish, newest first, so the document is as it was before
-the job, apart from the steps whose run finished. Each drop is its own command: under `git.sync: auto` it is its own
-commit. A step that cannot be dropped is named in a warning. A job that has finished cannot be cancelled (exit 2); a
-`lost` job can, which drops what it left half done. `--json` puts `job`, `status` (`cancelled`) and `dropped`.
+`dockitchen job cancel <id> [--json]` stops a running job. It marks the job `cancelled`, then waits (at most 60
+seconds) for a git commit, pull or push in progress to finish, so it never cuts one off. It stops the job's process
+and every process it started (a model backend's or a plugin's too), removes the half-written run folders of the
+command it cut off, and drops each step the job added whose run did not finish, newest first, so the document is as
+it was before the job, apart from the steps whose run finished. Each drop is its own command: under `git.sync: auto`
+it is its own commit, and commits the job made but had not pushed are pushed. A step that cannot be dropped is named
+in a warning. A job that has finished cannot be cancelled (exit 2); a `lost` job can: nothing is stopped (its process
+is gone), and what it left half done is dropped. `--json` puts `job`, `status` (`cancelled`) and `dropped`.
 
 While a job runs, each model call writes `dockitchen-progress: call done <seconds>` to its log. `job status` counts
 those lines: `done_calls`, `estimate_calls` (what its starter expected), `percent` (at most 95 until it is done, 100
 then), `left_s` (seconds left: the calls left times this job's seconds per call, else the mean of the last 20 finished
-jobs, else 30, less the time since the last call; at least 1), `label` and `added_steps`.
+jobs, else 30, less the time since the last call; at least 1), `label`, `added_steps` and `ran_steps` (the
+steps whose run finished during the job).
 
 ### `dockitchen mcp`
 
@@ -613,9 +616,10 @@ CLI, Cursor, VS Code and Gemini CLI, and the [MCP tools reference](mcp-tools.md)
 `dockitchen mcp` serves the workspace's documents to an MCP client (an AI agent or an editor) on stdin and stdout:
 JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
 plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`), so the
-`dockitchen` command must be on the PATH that the client sees: install it with `uv tool install git+https://github.com/DataKitchen/dockitchen`.
+`dockitchen` command must be on the PATH that the client sees: install it with
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.1.1` (after `gh auth setup-git` while the repo is private).
 `dockitchen --workspace <name> mcp` serves a named workspace from any folder, for a client that has no working folder. A line that is not UTF-8
-or is longer than 4 MiB gets a parse error (-32700), and the server goes on.
+or is longer than 4 MiB (its newline not counted) gets a parse error (-32700), and the server goes on.
 
 Its tools run `dockitchen` commands with `--json` and answer their JSON object (`isError` when it holds `error`):
 `workspace`, `list_documents`, `status`, `list_templates`, `show_template`, `diff`, `review_points`, `new_document`, `pick_version`,
@@ -663,10 +667,13 @@ error (exit 2).
 
 ## Windows
 
-DocKitchen supports Windows with Python 3.10 or later. In 0.0.11, the GitHub Action and the commands and inputs new in
-that version (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) are not yet verified on a Windows
-runner. Install it as on any system (`pip install dockitchen` or `uv tool install dockitchen`); `git` must be on
-`PATH`, as must `gh` or `glab` for the commands that use them.
+DocKitchen supports Windows with Python 3.10 or later. In 0.1.0, the GitHub Action, the commands and inputs new in
+0.0.11 (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) and the MCP server's background jobs are not
+yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
+macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
+retried for half a second). Install it as on any system (`gh auth setup-git`, then
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.1.1`); `git` must be on `PATH`, as must `gh` or `glab` for the
+commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
   again once with `PYTHONUTF8=1` and returns that run's exit code. `PYTHONUTF8=0` in the environment keeps the legacy

@@ -109,6 +109,14 @@ def test_start_job_names_only_files_it_was_given():
         with pytest.raises(ApiError) as e:
             bridge.start_job("comment", jc.DOC, [call], {"body.md": "text"})
         assert e.value.status == 400
+    with pytest.raises(ApiError) as e:  # {step} in a later call is fine, a missing file there is not
+        bridge.start_job("draft", jc.DOC, [["add", jc.DOC], ["run", jc.DOC, "--x={file:nope}"]])
+    assert e.value.status == 400
+
+
+def test_start_job_allows_step_after_the_first_call(f):
+    started = bridge.start_job("draft", jc.DOC, [["status", jc.DOC], ["status", jc.DOC, "{step}"]])
+    assert started["job"]
 
 
 def test_check():

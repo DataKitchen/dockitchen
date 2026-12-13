@@ -405,3 +405,16 @@ def test_failed_commit_puts_the_claim_file_back(ws, monkeypatch):
     with pytest.raises(BadInput):
         claims.unclaim(DOC)
     assert claim_file(ws).read_bytes() == kept
+
+
+@pytest.mark.parametrize("text, ok", [("2026-12-13T10:00:00+00:00", True), ("2026-12-13T10:00:00Z", True),
+                                      ("2026-12-13T10:00:00.123456-05:00", True), ("2026-12-13T10:00:00", True),
+                                      ("2026-12-13", False), ("20261213T100000", False), ("2026-12-13 10:00:00", False),
+                                      ("2026-12-13T10:00+00:00", False), ("soon", False)])
+def test_claim_times_read_the_same_on_every_python(text, ok):
+    """Review P18: only YYYY-MM-DDTHH:MM:SS[.f](+HH:MM|Z) is a claim time (3.11's fromisoformat takes more)."""
+    if ok:
+        assert claims._time(text).tzinfo is not None
+    else:
+        with pytest.raises(ValueError):
+            claims._time(text)

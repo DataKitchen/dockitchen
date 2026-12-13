@@ -104,6 +104,9 @@ A workspace that uses `plugins:`, a step `plugin:`, `models:` roles, `publisher_
 A workspace that uses `type: file` template inputs, template test cases (`templates/<t>/tests/`), a destination with
 `runs: server-queue` processed by `publish --pending`, or the GitHub Action needs 0.0.11 or later: set
 `requires: dockitchen>=0.0.11`.
+A workspace that uses comments (`dockitchen comment`), claims, `notify:` or `git: {sync: auto}` for step commands
+needs 0.1.0 or later: set `requires: dockitchen>=0.1.0`. On 0.0.11 `notify:` is kept as an unknown key and does
+nothing, and step commands do not commit themselves.
 
 ### `upgrade_hint`
 
@@ -292,7 +295,9 @@ stops and names `dockitchen org fetch`; nothing runs on the product's defaults. 
 How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pulling and pushing to you;
 `{sync: auto}` pulls (`--ff-only`) before a change and pushes the one commit it just made, never other local commits.
 With `auto`, every command that makes steps, `comment add|reply|resolve` and `claim|unclaim` do this themselves: they
-commit only their own files, so a session no longer commits after them. See [Git sync](commands.md#git-sync).
+commit only their own files, so a session no longer commits after them. A push that is rejected while other work
+is staged in the checkout is not retried: the commit stays local until you push it. See
+[Git sync](commands.md#git-sync).
 
 ### `notify`
 

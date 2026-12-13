@@ -26,7 +26,7 @@ DONE_TEXT = {"draft": "First draft written. Open the document to read it.",
              "rebuild": "Rebuilt. Open the document to see the new text.",
              "apply_points": "Your picks are applied. Open the document to see the new text."}
 NOTHING_SAVED = "Stopped. Nothing was saved."
-KEPT = "Stopped. The steps that finished are kept."
+KEPT = "Stopped. Kept what finished: {steps}."
 STOPPING = "Stopping. Removing the steps it had not finished."
 LOST = "Stopped before it finished: its process ended (the machine restarted, or it was killed)."
 
@@ -65,7 +65,11 @@ def detail(st: dict, root: Path) -> str:
         if "dropped" not in st:         # the cancel is still dropping
             return STOPPING
         dropped = set(st.get("dropped") or [])
-        return KEPT if [a for a in st.get("added_steps") or [] if a not in dropped] else NOTHING_SAVED
+        kept = [a for a in (st.get("added_steps") or []) + (st.get("ran_steps") or []) if a not in dropped]
+        kept = list(dict.fromkeys(kept))
+        if not kept:
+            return NOTHING_SAVED
+        return KEPT.format(steps=", ".join(kept))
     if s == "failed":
         err = _error_of(st["job"], root)
         return f"Stopped with an error: {err}" if err else "Stopped with an error."

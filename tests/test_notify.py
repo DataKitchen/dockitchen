@@ -239,6 +239,16 @@ def test_publish_done_and_failed_notify(ws, hook):
     assert body["event"] == "publish_failed" and body["step"] == bad and body["publish"]["path"] is None
     assert body["text"].startswith("DocKitchen: publishing alpha to webhook failed: webhook ")
     assert TOKEN_QUERY not in json.dumps(body)
+    # any other failure notifies too, and the command fails as it did (Review M6)
+    code, out, err = run(ws, "add", DOC, "publish", "--publisher", "file", "--set", "path=out/{slug}-dir.md",
+                         "--after", step, "--json", env=env)
+    assert code == 0, out + err
+    odd = json.loads(out)["step"]
+    (ws.root / "out" / "a-title-dir.md").mkdir(parents=True)      # a folder where the file goes: an OSError
+    code, out, err = run(ws, "publish", DOC, odd, env=env)
+    assert code == 2 and "IsADirectoryError" in out + err, out + err
+    body = hook.bodies()[-1]
+    assert body["event"] == "publish_failed" and body["step"] == odd and body["publish"]["target"] == "file"
     # a dry run sends nothing
     n = len(hook.seen)
     assert run(ws, "publish", DOC, bad, "--dry-run", env=env)[0] == 0
@@ -400,8 +410,13 @@ def test_publish_failed_error_is_scrubbed():
     p = notify.payload("publish_failed", "demo", "s002", "ana", publish={
         "target": "hook", "error": f"POST https://u:{TOKEN_QUERY}@h.example/x?token={TOKEN_QUERY}#f answered 500"})
     assert TOKEN_QUERY not in json.dumps(p)
-    assert p["publish"]["error"] == "POST https://h.example/x answered 500"
-    assert p["text"] == "DocKitchen: publishing demo to hook failed: POST https://h.example/x answered 500"
+    assert p["publish"]["error"] == "POST https://h.example/*** answered 500"
+    assert p["text"] == "DocKitchen: publishing demo to hook failed: POST https://h.example/*** answered 500"
+    # a URL without its scheme keeps its host only (Slack keeps its token in the path)
+    p = notify.payload("publish_failed", "demo", "s002", "ana", publish={
+        "target": "hook", "error": f"cannot reach hooks.example.test/services/T0/B0/{TOKEN_PATH} now"})
+    assert TOKEN_PATH not in json.dumps(p)
+    assert p["publish"]["error"] == "cannot reach hooks.example.test/*** now"
 
 
 def test_url_never_printed(ws, hook):
@@ -480,6 +495,30 @@ def test_unknown_event_refused(ws):
     assert notify.rules_from(None) == ()
     assert notify.rules_from([{"on": "publish", "kind": "webhook", "secret": "H"}]) == \
         (notify.Rule(on=("publish",), kind="webhook", secret="H"),)
+
+
+def test_odd_keys_events_and_secret_names_are_not_echoed():
+    """Review P21, P23, P24: an unknown key or event is named only when it is a plain lower-case word; a secret that
+    is not a key's name (a token pasted in) is refused without being shown; a rule that holds itself is refused."""
+    for rule, msg in (({"on": ["request"], "kind": "slack", "secret": "X", TOKEN_PATH: 1}, "unknown key \\(not shown\\)"),
+                      ({"on": ["request", TOKEN_PATH], "kind": "slack", "secret": "X"}, "unknown event \\(not shown\\)"),
+                      ({"on": ["request"], "kind": "slack", "secret": "xoxb-" + TOKEN_PATH}, "secret must be the name"),
+                      ({"on": ["request"], "kind": "slack", "secret": "ghp_" + TOKEN_PATH}, "secret must be the name"),
+                      ({"on": ["request"], "kind": "slack", "secret": "sk-abc"}, "secret must be the name"),
+                      ({"on": ["request"], "kind": "slack", "secret": "has space"}, "secret must be the name"),
+                      ({"on": ["request"], "kind": "slack", "secret": "X" * 65}, "secret must be the name")):
+        with pytest.raises(workspace.WorkspaceError, match=msg) as e:
+            notify.rules_from([rule])
+        assert TOKEN_PATH not in str(e.value) and "has space" not in str(e.value)
+    assert notify.rules_from([{"on": ["request"], "kind": "slack", "secret": "SLACK_HOOK.v-2"}])[0].secret == \
+        "SLACK_HOOK.v-2"
+    loop: dict = {"on": ["request"], "kind": "slack", "secret": "X"}
+    loop["on"] = [loop]
+    with pytest.raises(workspace.WorkspaceError, match="not plain data"):
+        notify.rules_from([loop])
+    looped = yaml.safe_load("notify:\n  - &a\n    on: [request]\n    kind: slack\n    secret: X\n    more: *a\n")
+    with pytest.raises(workspace.WorkspaceError, match="not plain data"):
+        notify.rules_from(looped["notify"])
 
 
 def test_missing_secret_is_a_warning(ws, hook):

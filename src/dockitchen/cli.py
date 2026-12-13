@@ -20,7 +20,7 @@ FORWARDING = {
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
     "review-points": ("review_points", "list a review step's numbered points (who, number, severity, picked)"),
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
-    "job": ("jobs", "background jobs: list | status <id> | result <id>"),
+    "job": ("jobs", "background jobs: list | status <id> | result <id> | cancel <id>"),
     "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),
     "app": ("app.command", "open the local web app on 127.0.0.1 (prints its link)"),
     # 2.5 Task 6: sync

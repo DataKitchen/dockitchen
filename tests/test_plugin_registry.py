@@ -193,7 +193,8 @@ def test_entry_point_missing_kind_attribute_refused(monkeypatch):
     _entry_points(monkeypatch, _EP(mod))
     with pytest.raises(PluginError, match="STEP"):
         registry.find("step", "shout")
-    assert registry.all_plugins() == []
+    assert registry.all_plugins("step") == []
+    assert {p.kind for p in registry.all_plugins()} == {"backend"}     # the bundled backends are always listed (P1)
 
 
 def test_refusal_of_other_kind_does_not_block(monkeypatch):
