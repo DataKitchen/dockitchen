@@ -591,6 +591,21 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   let D = null, scale = 1, tx = 40, ty = 60, bounds = { x0: 0, y0: 0, x1: 1, y1: 1 }, sel = null;
   const el = (t, c, txt) => { const n = document.createElement(t); if (c) n.className = c; if (txt != null) n.textContent = txt; return n; };
 
+  // ---- The host (Step 2.5, Task 4) ----
+  // On claude.ai the page is its own host: claudeHost loads data.json, and every action writes the page's store and
+  // wakes the server, as before. In the local app the server serves this page with <html data-host="app"> and the
+  // app's static/canvas/host.js sets window.__DK_HOST__ (the parent page's bridge) before the page starts:
+  //   {mode: 'app', readOnly, openOn: {step, panel}, theme, wait, user, data() -> Promise, onData(cb), onTheme(cb),
+  //    can(name) -> boolean, act(name, payload) -> Promise, attach(DKCanvas)}
+  // In app mode the header, Theme, Instructions and help are hidden, the colour key and the document's meta sit in the
+  // bottom bar, and every action goes through HOST.act; a control whose action the host cannot run is not shown.
+  const APP = document.documentElement.dataset.host === 'app';
+  const claudeHost = { mode: 'claude', readOnly: false, openOn: null };   // claude.ai: the page's store, as before
+  let HOST = APP ? null : claudeHost;          // app mode: window.__DK_HOST__, read at start-up (after host.js ran)
+  const hostCan = (name) => !!(APP && HOST && HOST.can && HOST.can(name));
+  const CVL = {};                              // DKCanvas listeners: panel-open, panel-close, data, changes
+  const cvEmit = (type, data) => (CVL[type] || []).slice().forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } });
+
   // ---- tiny, safe markdown: every string goes in through textContent ----
   function inline(parent, s) {
     const re = /(\*\*[^*]+\*\*|\*[^*\s](?:[^*]*[^*\s])?\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g; let i = 0, m;
@@ -849,11 +864,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       if (np) ft.append(el('span', 'lanechip np', 'not picked'));
       if (ln.published) ft.append(el('span', 'lanechip pub', 'published'));
       d.append(ft); world.insertBefore(d, svg); xs.push(x0, x1); ys.push(y0 - 40, y1);
+      if (APP && !pkd && !hostCan('pick')) continue;      // the app cannot pick here: no button
       const wt = waitText(), b = el('button', 'lanebtn', pkd ? 'Picked ✓' : 'Pick this version'); b.type = 'button'; b.dataset.lane = ln.name;
       b.disabled = pkd || !!wt || !!PR.lock; if (wt && !pkd) b.title = wt;
       b.setAttribute('aria-label', pkd ? `${ln.label} is the picked version` : `Pick the ${ln.label} version`);
       Object.assign(b.style, { left: x1 + 'px', top: (y0 - 8) + 'px' });
-      b.addEventListener('click', (e) => { e.stopPropagation(); if (!moved) askPick(ln, b); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); if (moved) return; if (APP) appAct('pick', { version: ln.name }); else askPick(ln, b); });
       world.append(b);
     }
   }
@@ -1001,6 +1017,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
   function stepDots(n, c) {
     const sid = stepOf(n.id); if (!sid || /-(brief|persona)$/.test(n.id) || !plan(sid) || lockedNode(n)) return;
+    if (APP && !['loop', 'branch', 'prune'].some(hostCan)) return;     // the app runs none of the menu's actions
     const b = el('button', 'dots', '⋯'); b.type = 'button'; b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
     b.setAttribute('aria-label', 'Actions for ' + sid + (n.title ? ': ' + n.title : ''));
     b.addEventListener('click', (e) => { e.stopPropagation(); if (!moved) stepMenu(n, b); });
@@ -1008,7 +1025,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     c.append(b);
   }
   function scissors(sid, at) {
-    const pl = plan(sid); if (!pl || pl.blocked || PR.lock) return;
+    const pl = plan(sid); if (!pl || pl.blocked || PR.lock || (APP && !hostCan('prune'))) return;
     const b = el('button', 'scis', '✂'); b.type = 'button'; b.dataset.step = sid;
     b.setAttribute('aria-label', 'Delete ' + sid + ' and everything after it'); b.title = 'Delete ' + sid + ' and everything after it (' + rangeText(pl) + ')';
     Object.assign(b.style, { left: at.x + 'px', top: at.y + 'px' }); b._path = at.path;
@@ -1028,10 +1045,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     item('Open this box', n.step_label || '', null, () => { closeMenu(); if (n.kind === 'loop') setLoopOpen(n.L.id, true); else open(n); });
     box.append(el('hr'));
     const wt = waitText();
-    if (canGrow(sid)) {   // Loop from here… and Branch from here… (2026-12-09): a dialog with the cost, then a request
+    if (canGrow(sid) && (!APP || hostCan('loop') || hostCan('branch'))) {   // Loop from here… and Branch from here… (2026-12-09): a dialog with the cost, then a request
       const lo = item('Loop from here…', wt || 'Review rounds until a target is met', 'add', () => { if (waitText()) return; closeMenu(); askLoop(sid, btn); }, '↻');
       const br = item('Branch from here…', wt || '2 to 4 versions, each with its own instruction', 'add', () => { if (waitText()) return; closeMenu(); askBranch(sid, btn); }, '⑂');
       if (wt) { lo.setAttribute('aria-disabled', 'true'); br.setAttribute('aria-disabled', 'true'); }
+      if (APP && !hostCan('loop')) lo.remove();
+      if (APP && !hostCan('branch')) br.remove();
       box.append(el('hr'));
     }
     const del = item(`Delete ${sid} and everything after it…`, pl.blocked ? 'Not here: ' + pl.blocked : wt || rangeText(pl), 'del', (b) => {
@@ -1040,6 +1059,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (pl.blocked || wt) del.setAttribute('aria-disabled', 'true');
     if (pl.blocked && D.lanes && !wt) { del.addEventListener('mouseenter', () => preview(sid)); del.addEventListener('focus', () => preview(sid)); del.addEventListener('mouseleave', () => { if (!PR.confirm) preview(null); }); del.addEventListener('blur', () => { if (!PR.confirm) preview(null); }); }
     if (!pl.blocked && !wt) { del.addEventListener('mouseenter', () => preview(sid)); del.addEventListener('focus', () => preview(sid)); del.addEventListener('mouseleave', () => preview(null)); del.addEventListener('blur', () => { if (!PR.confirm) preview(null); }); }
+    if (APP && !hostCan('prune')) { del.remove(); if (box.lastChild && box.lastChild.tagName === 'HR') box.lastChild.remove(); }
     const r = btn.getBoundingClientRect(), v = vp.getBoundingClientRect();
     vp.append(box);
     const left = Math.max(8, Math.min(v.width - box.offsetWidth - 8, r.right - v.left - box.offsetWidth)), top = r.bottom - v.top + 6;
@@ -1126,11 +1146,17 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const whole = (D.lanes || []).filter((l) => l.steps.length && l.steps.every((x) => pl.steps.includes(x)));
     for (const l of whole) if (l.publish) { const li = el('li'); li.append(el('code', null, '—'), el('span', null, `The ${l.label} Publish box (not published, so nothing to take down)`)); ul.append(li); }
     cf.append(el('p', 'pgreen', pruneNote(pl, whole)));
-    cf.append(el('p', null, 'Claude removes them in one git commit that names you. To undo, ask Claude to revert it.'));
+    cf.append(el('p', null, APP ? 'They are removed in one git commit that names you. To undo, revert that commit.' : 'Claude removes them in one git commit that names you. To undo, ask Claude to revert it.'));
     const row = el('div', 'row'), no = el('button', 'btn', 'Cancel'), yes = el('button', 'btn danger', `Delete ${plural(n, 'step')}`); no.type = yes.type = 'button';
     const done = (back) => { box.hidden = true; PR.confirm = false; if (!PR.lock) preview(null); if (back && from && from.isConnected) from.focus(); };
     no.onclick = () => done(true);
     yes.onclick = async () => {
+      if (APP) {   // the app runs the delete (dockitchen prune) and the canvas refreshes from the workspace
+        yes.disabled = no.disabled = true; yes.textContent = 'Deleting…';
+        const ok = await appAct('prune', { step: sid });
+        if (ok) done(false); else { yes.disabled = no.disabled = false; yes.textContent = `Delete ${plural(n, 'step')}`; }
+        return;
+      }
       if (!DB) { cf.append(el('p', null, 'This view cannot delete (open it on claude.ai with edit access).')); return; }
       yes.disabled = no.disabled = true; yes.textContent = 'Sending…';
       const id = 'p' + Date.now().toString(36), rec = { doc: D.doc, step: sid, steps: pl.steps.slice(), by: ME || '', at: new Date().toISOString(), status: 'requested' };
@@ -1279,6 +1305,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // Every request text ends by naming its section of the workspace's canvas procedure (`procedures.canvas`, in data.json).
   const follow = (sec) => { const p = ((D && D.procedures) || {}).canvas; return p ? ` Follow ${p} "${sec}".` : ` Follow the canvas procedure, "${sec}".`; };
   async function sendRun(coll, kind, rec, text, anchor, okText) {   // the record first, then the wake-up; a failed wake-up marks it failed
+    if (APP) return appAct(kind, appPayload(kind, rec));
     if (!DB) { banner('err', 'This view cannot send requests (open it on claude.ai with edit access). Ask in chat instead.'); return false; }
     if (inflight()) { banner('err', waitText()); return false; }
     let ref = null;
@@ -1624,6 +1651,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const tabs = document.getElementById('itabs'); tabs.replaceChildren();
     (n.tabs || []).forEach((t, i) => { const b = el('button', null, t.label); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'ibody'); b.onclick = () => show(n, i); tabs.append(b); });
     show(n, 0); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
+    cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null });
   }
   let cur = null;   // {n, i}
   const key = (n) => n.id + '@' + (n.run || '');
@@ -1633,13 +1661,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const body = document.getElementById('ibody'), top = body.scrollTop; body.replaceChildren(); if (typeof pcm !== 'undefined') { pcm.hidden = true; pcmBlk = null; }
     const t = (n.tabs || [])[i];
     const wrap = el('div', 'read' + (t && t.diff ? ' wide' : '') + (t && t.edit === 'revise' && !n.stale ? ' post' : ''));
-    if (t && t.publish) wrap.append(publishPanel(n)); else if (t && t.switches) wrap.append(switchList(n)); else wrap.append(t && t.text ? md(t.text, 0, true, t && t.diff) : el('p', null, 'Empty.'));
+    if (t && t.publish) wrap.append(APP ? appPublishPanel(n) : publishPanel(n)); else if (t && t.switches) wrap.append(switchList(n)); else wrap.append(t && t.text ? md(t.text, 0, true, t && t.diff) : el('p', null, 'Empty.'));
     body.append(wrap);
     const tabLabel = t ? t.label : '', edit = t && !lockedNode(n) ? t.edit : null;
     if (edit !== null && edit !== undefined && !n.stale) for (const b of wrap.querySelectorAll('.blk')) decorate(b, n, tabLabel, edit);
-    const canEdit = edit === 'revise' && !n.stale && n.kind === 'doc' && !!DB && (n.latest || !!EDITOLD[key(n)]);
+    const canEdit = edit === 'revise' && !n.stale && n.kind === 'doc' && writable() && (n.latest || !!EDITOLD[key(n)]);
     const edc = edit === 'revise' && !n.stale && t.text ? setupEdits(wrap, n, canEdit) : 0;
     if (edit === 'revise' && !n.stale) { wrap.prepend(overallBox(n, tabLabel)); wrap.prepend(reviewBar(n)); }
+    if (APP) body.append(slotEl('panel-comments'));
     body.scrollTop = keepScroll ? top : 0;
     const open = COMMENTS.filter((c) => c.node === key(n) && c.status !== 'done').length;
     const isMeta = /-pick$/.test(n.id) && n.kind === 'model';
@@ -1653,19 +1682,20 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       : edit === 'pick' ? (n.reviewer_key ? 'Switch points on or off for the next version (the meta-reviewer\'s picks start on). Add a comment to say how, then press Rebuild.' : 'Press Apply on the points you want in the next draft. Add a comment to say how.')
       : 'Comments here change ' + edit + '. That makes the later steps run again.';
     const cs = document.getElementById('cstate');
-    cs.textContent = !DB ? 'Comments are not available in this view.' : (open ? open + ' open on this box. ' : '') + what;
+    cs.textContent = APP ? appStateLine(n, edit, canEdit, open, what) : !DB ? 'Comments are not available in this view.' : (open ? open + ' open on this box. ' : '') + what;
     if (edc) {   // "3 paragraphs edited · Discard edits"
       cs.append(' ', el('span', 'edc', edc + (edc > 1 ? ' paragraphs' : ' paragraph') + ' edited'), ' · ');
       const x = el('button', null, 'Discard edits'); x.type = 'button';
       x.onclick = () => {
         if (!x.dataset.armed) { x.dataset.armed = '1'; x.textContent = 'Discard all edits? Click again'; setTimeout(() => { delete x.dataset.armed; x.textContent = 'Discard edits'; }, 4000); return; }
         const mine = openEdits().filter((e) => e.node === key(n));
-        EDITS = EDITS.filter((e) => !mine.includes(e)); mine.forEach((e) => DB.collection('edits').doc(e._id).delete().catch(() => banner('err', 'Not discarded. Try again.')));
+        EDITS = EDITS.filter((e) => !mine.includes(e));
+        if (APP) keepLocal(); else mine.forEach((e) => DB.collection('edits').doc(e._id).delete().catch(() => banner('err', 'Not discarded. Try again.')));
         show(n, i, true); refreshButton(); badges();
       };
       cs.append(x);
     }
-    if (edit === 'revise' && !n.stale && n.kind === 'doc' && DB && !canEdit) {   // an older draft: editing it starts a branch
+    if (edit === 'revise' && !n.stale && n.kind === 'doc' && writable() && !canEdit) {   // an older draft: editing it starts a branch
       const x = el('button', null, 'Edit from this version'); x.type = 'button';
       x.title = 'This is an older draft. Editing it starts a new branch from this version.';
       x.onclick = () => { EDITOLD[key(n)] = true; show(n, i, true); };
@@ -1688,7 +1718,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const before = Object.assign({}, (METAPICKS[mkey(n)] || {}).flips || {}), flips = Object.assign({}, before);
     if (on === p.picked) delete flips[p.key]; else flips[p.key] = on;
     METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips });   // show it now; the snapshot confirms it
-    DB.collection('metapicks').doc(mkey(n)).set({ doc: D.doc, node: n.id, run: n.run || '', step: stepKey(n.id), apply_step: n.apply_step || '', flips, by: ME || '', at: new Date().toISOString() })
+    if (APP) keepLocal(); else DB.collection('metapicks').doc(mkey(n)).set({ doc: D.doc, node: n.id, run: n.run || '', step: stepKey(n.id), apply_step: n.apply_step || '', flips, by: ME || '', at: new Date().toISOString() })
       .catch((e) => { METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips: before }); banner('err', 'Not saved' + (e && e.code ? ' (' + e.code + ')' : '') + '. You may need edit access.'); if (cur) show(cur.n, cur.i, true); refreshButton(); });
     if (cur) show(cur.n, cur.i, true); refreshButton(); badges();
   }
@@ -1701,7 +1731,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       if (p.reviewer !== lastRev) { box.append(el('h3', null, p.reviewer.charAt(0).toUpperCase() + p.reviewer.slice(1))); lastRev = p.reviewer; }
       const on = isOn(n, p), row = el('div', 'swrow' + (on ? ' on' : '') + (on !== p.picked ? ' changed' : ''));
       const lab = el('label', 'swtoggle'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = on; cb.id = 'sw-' + p.key.replace(':', '-');
-      cb.disabled = !DB || !!n.stale || lockedNode(n); cb.setAttribute('aria-label', (on ? 'Remove ' : 'Apply ') + p.reviewer + ' point ' + p.num);
+      cb.disabled = !writable() || !!n.stale || lockedNode(n); cb.setAttribute('aria-label', (on ? 'Remove ' : 'Apply ') + p.reviewer + ' point ' + p.num);
       cb.onchange = () => flip(n, p, cb.checked);
       lab.append(cb, el('span', 'knob')); row.append(lab);
       const main = el('div', 'swmain');
@@ -1955,18 +1985,18 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     b.addEventListener('drop', (e) => e.preventDefault());
   }
   function saveEdit(b) {
-    if (!b._editing || !DB) return;
+    if (!b._editing || !writable()) return;
     let text = toMd(b); if (b._ed.head) text = text.replace(/\s*\n+\s*/g, ' ');
     const n = b._ed.n, id = ekey(n, b._ed.pid), had = EDITS.find((e) => e._id === id);
     if (text === b._ed.base) {
       if (!had) return;
-      EDITS = EDITS.filter((e) => e !== had); DB.collection('edits').doc(id).delete().catch(() => banner('err', 'Could not undo the saved edit. Try again.'));
+      EDITS = EDITS.filter((e) => e !== had); if (APP) keepLocal(); else DB.collection('edits').doc(id).delete().catch(() => banner('err', 'Could not undo the saved edit. Try again.'));
     } else {
       if (had && had.text === text && had.status !== 'done') return;
       const rec = { doc: D.doc, node: key(n), step: stepKey(n.id), run: n.run || '', pid: b._ed.pid,
         scope: b._ed.pid === 't' ? 'title' : b._ed.head ? 'heading' : 'paragraph', base: b._ed.base, text, by: ME || '', at: new Date().toISOString(), status: 'open' };
       EDITS = EDITS.filter((e) => e._id !== id).concat([Object.assign({ _id: id }, rec)]);
-      DB.collection('edits').doc(id).set(rec).catch((err) => banner('err', 'Edit not saved' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access.'));
+      if (APP) keepLocal(); else DB.collection('edits').doc(id).set(rec).catch((err) => banner('err', 'Edit not saved' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access.'));
     }
     refreshButton(); badges(); editCountLine();
   }
@@ -1984,9 +2014,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const s = getSelection(); if (!s.rangeCount || s.isCollapsed || !cur) return hideBubble();
     const r = s.getRangeAt(0), node = r.commonAncestorContainer, host = node.nodeType === 1 ? node : node.parentElement;
     const blk = host && host.closest('#ibody .blk'), t = (cur.n.tabs || [])[cur.i];
-    if (!blk || !t || t.edit !== 'revise' || cur.n.stale || !DB || lockedNode(cur.n)) return hideBubble();
+    if (!blk || !t || t.edit !== 'revise' || cur.n.stale || !(APP ? hostCan('comment.add') || blk.isContentEditable : DB) || lockedNode(cur.n)) return hideBubble();
     const ed = blk.isContentEditable;
     bub.querySelectorAll('[data-a="bold"],[data-a="italic"],[data-a="link"]').forEach((x) => { x.hidden = !ed; });
+    bub.querySelector('[data-a="comment"]').hidden = APP && !hostCan('comment.add');
     bub.querySelector('[data-a="rule"]').hidden = !canRule();
     BUB.range = r.cloneRange(); BUB.blk = blk; bub.hidden = false;
     const rc = r.getBoundingClientRect(), ir = insp.getBoundingClientRect(), bw = bub.offsetWidth, bh = bub.offsetHeight;
@@ -2033,7 +2064,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function showPcm(b) {
     const t = cur && (cur.n.tabs || [])[cur.i];
     pcr.hidden = true;
-    if (!b || !DB || !t || t.edit !== 'revise' || cur.n.stale || !b.isConnected || lockedNode(cur.n)) { pcm.hidden = true; return; }
+    if (!b || !(APP ? hostCan('comment.add') : DB) || !t || t.edit !== 'revise' || cur.n.stale || !b.isConnected || lockedNode(cur.n)) { pcm.hidden = true; return; }
     pcmBlk = b; if (pcm.parentNode !== ibody) ibody.append(pcm); pcm.hidden = false; pcm.setAttribute('aria-label', 'Comment on ' + pidLabel(b.dataset.pid));
     const rc = b.getBoundingClientRect(), ib = ibody.getBoundingClientRect(), w = pcm.offsetWidth;
     const x = rc.right - ib.left + ibody.scrollLeft, y = rc.top - ib.top + ibody.scrollTop, roomy = x + 10 + w <= ibody.clientWidth - 4;
@@ -2067,6 +2098,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (mine.some((c) => c.status !== 'done')) b.classList.add('hascm');
     let list = null;
     if (mine.length) { list = el('div', 'cmlist'); for (const c of mine) list.append(note(c)); b.after(list); }
+    if (APP) return appDecorate(b, n, tabLabel, edit, list);
     if (!DB || edit === 'revise') return;   // drafts: no per-paragraph buttons; select words for the bubble instead
     const tools = el('span', 'btools');
     const btn = el('button', 'cbtn', 'Comment'); btn.type = 'button'; btn.setAttribute('aria-label', 'Comment on ' + pidLabel(b.dataset.pid));
@@ -2107,6 +2139,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   let REVREQ = [];
   const reviewerName = (r) => String(r).replace(/-/g, ' ');   // `skeptical-data-engineer` -> `skeptical data engineer`
   function reviewBar(n) {
+    if (APP && !hostCan('review')) return document.createDocumentFragment();   // the app cannot run a review here
     const revs = D.reviewers || [], calls = revs.length + 2, step = stepOf(n.id);
     const box = el('section', 'revbar'); box.setAttribute('aria-label', 'Review this draft');
     const txt = el('div', 'revtxt');
@@ -2114,7 +2147,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     txt.title = revs.map(reviewerName).join(', ');
     const pending = REVREQ.find((r) => r.doc === D.doc && r.step === step && (r.status === 'requested' || r.status === 'running'));
     const wt = waitText();
-    const go = el('button', 'btn pri', pending ? 'Review requested' : wt || 'Run reviews'); go.type = 'button'; go.disabled = !DB || (!CM && !MCP_OK) || !!pending || !!wt;
+    const go = el('button', 'btn pri', pending ? 'Review requested' : wt || 'Run reviews'); go.type = 'button'; go.disabled = APP ? !!wt : !DB || (!CM && !MCP_OK) || !!pending || !!wt;
     if (wt) go.title = asked(inflight());
     const cf = el('div', 'revconfirm'); cf.hidden = true;
     go.onclick = () => {
@@ -2123,6 +2156,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       no.onclick = () => { cf.hidden = true; go.focus(); };
       yes.onclick = async () => {
         yes.disabled = go.disabled = true; yes.textContent = 'Sending…';
+        if (APP) {   // the app runs it as a job; the canvas refreshes when its steps land
+          if (await appAct('review', { step })) cf.hidden = true;
+          yes.disabled = go.disabled = false; yes.textContent = 'Yes, run reviews'; return;
+        }
         const req = { doc: D.doc, step, node: key(n), reviewers: revs, status: 'requested', by: ME || '', at: new Date().toISOString() };
         let ref = null;
         try {
@@ -2149,7 +2186,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     box.open = !!(mine.length || ODRAFT[key(n)] || OOPEN[key(n)]); box.addEventListener('toggle', () => { OOPEN[key(n)] = box.open; });
     box.append(el('summary', null, 'Overall comments on this draft' + (mine.length ? ' (' + mine.length + ')' : '')));
     for (const c of mine) box.append(note(c));
-    if (!DB) { box.append(el('p', 'ohelp', 'Comments are not available in this view.')); return box; }
+    if (APP && !hostCan('comment.add')) return mine.length ? box : document.createDocumentFragment();
+    if (!APP && !DB) { box.append(el('p', 'ohelp', 'Comments are not available in this view.')); return box; }
     const f = el('form', 'oform'), ta = el('textarea'); ta.id = 'otext-' + n.id; ta.rows = 3;
     ta.placeholder = 'The whole post: tone, length, structure, audience, what is missing…';
     ta.value = ODRAFT[key(n)] || ''; ta.oninput = () => { ODRAFT[key(n)] = ta.value; };
@@ -2160,6 +2198,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text) return;
       save.disabled = true; save.textContent = 'Saving…';
+      if (APP) {
+        appComment(n, 'overall', '', text).then((ok) => { save.disabled = false; save.textContent = 'Save comment'; if (ok) { ta.value = ''; ODRAFT[key(n)] = ''; safeShow(); } else msg.textContent = 'Not saved: try again.'; });
+        return;
+      }
       DB.collection('comments').add({ doc: D.doc, node: key(n), step: stepKey(n.id), run: n.run || '', tab: tabLabel, pid: 'overall',
         quote: '', text, by: ME || '', at: new Date().toISOString(), status: 'open' })
         .then(() => { ta.value = ''; ODRAFT[key(n)] = ''; save.disabled = false; save.textContent = 'Save comment'; })
@@ -2174,7 +2216,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function note(c) {
     const d = el('div', 'cm' + (c.status === 'done' ? ' done' : ''));
     const who = el('div', 'who');
-    who.append(el('span', null, (c.by && c.by === ME ? 'You' : (NAMES[c.by] || 'Someone')) + ' · ' + new Date(c.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (c.status === 'done' ? ' · applied' : '')));
+    who.append(el('span', null, (c.by && c.by === ME ? 'You' : (APP ? c.by : NAMES[c.by]) || 'Someone') + ' · ' + new Date(c.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (c.status === 'done' ? (APP ? ' · resolved' : ' · applied') : '')));
+    if (APP) return appNote(d, who, c);
     if (c.by && c.by === ME && c._id) { const x = el('button', null, 'Delete'); x.type = 'button'; x.onclick = () => { if (confirmDelete(x)) DB.collection('comments').doc(c._id).delete().catch(() => banner('err', 'Not deleted. Try again.')); }; who.append(x); }
     if (c.type === 'pick') return el('span');
     if (c.status !== 'done' && canRule()) { const r = el('button', 'mkrule', 'Make this a rule'); r.type = 'button'; r.onclick = () => openTemplate({ kind: 'rule', text: c.text, quote: c.text, from: 'comment' }); who.append(r); }
@@ -2191,6 +2234,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text) return;
       save.disabled = true; save.textContent = 'Saving…';
+      if (APP) {
+        appComment(n, b.dataset.pid, (quote || b.textContent.replace(/\+$/, '')).trim().slice(0, 200), text).then((ok) => {
+          if (ok) { f.remove(); safeShow(); } else { save.disabled = false; save.textContent = 'Save comment'; row.firstChild.textContent = 'Not saved: try again.'; } });
+        return;
+      }
       DB.collection('comments').add({ doc: D.doc, node: key(n), step: stepKey(n.id), run: n.run || '', tab: tabLabel, pid: b.dataset.pid,
         quote: (quote || b.textContent.replace(/\+$/, '')).trim().slice(0, 200), text, by: ME || '', at: new Date().toISOString(), status: 'open' })
         .then(() => { f.remove(); safeShow(); })
@@ -2213,6 +2261,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const back = cur && document.querySelector(`.card[data-id="${CSS.escape(cur.n.id)}"]`);
     insp.classList.remove('open'); insp.inert = true; cur = null; document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
     if (back) back.focus();
+    cvEmit('panel-close', {});
   }
   insp.inert = true;
   document.getElementById('iclose').onclick = close;
@@ -2257,9 +2306,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     for (const k of ['loop', 'branch', 'pick']) for (const r of RUNS[k]) if (r.doc === D.doc && live(r.status)) out.push({ kind: k, id: r.id, at: r.at, rec: r });
     return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   }
-  const inflight = () => (D ? flights()[0] || null : null);
-  const waitText = () => { const f = inflight(); return f ? 'Wait: Claude is ' + FLIGHT[f.kind][1] : ''; };
-  const asked = (f) => { const r = f.rec || {}; const at = r.at ? new Date(r.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const inflight = () => (D && !APP ? flights()[0] || null : null);   // the app: what runs is a job (HOST.wait)
+  const waitText = () => { if (APP) return (HOST && HOST.wait) || ''; const f = inflight(); return f ? 'Wait: Claude is ' + FLIGHT[f.kind][1] : ''; };
+  const asked = (f) => { if (!f) return waitText(); const r = f.rec || {}; const at = r.at ? new Date(r.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
     const what = f.kind === 'review' ? 'Review of the draft after ' + (r.step || '?') : f.kind === 'prune' ? 'Delete ' + (r.step || '?') + ' and everything after it'
       : f.kind === 'publish' ? 'Publish as ' + (r.label || r.target || '?') : f.kind === 'loop' ? 'Loop from ' + (r.step || '?') + ' until ' + (r.until || '?')
       : f.kind === 'branch' ? 'Branch from ' + (r.step || '?') + ' into ' + ((r.versions || []).length || '?') + ' versions' : f.kind === 'pick' ? 'Pick the ' + (r.head || '?') + ' version' : 'Rebuild with ' + (r.comments || 'your') + ' change' + (r.comments === 1 ? '' : 's');
@@ -2319,6 +2368,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   (async () => { try { MCP_OK = !!(await window.claude?.use?.('mcp')); } catch (e) {} refreshButton(); })();
   function openCount() { return liveComments().length + metaChanges() + openEdits().length; }
   async function refreshButton() {
+    if (APP) { cvEmit('changes', hostChanges()); return; }   // the app's top bar shows the action (DKCanvas 'changes')
     const n = openCount(); let can = 'off';
     try { can = CM ? await CM.canSendToClaude() : 'off'; } catch (e) {}
     const fl = inflight(), busy = !!fl;
@@ -2433,6 +2483,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
 
   function reloadData() {
+    if (APP) return HOST.data().then(appData).catch(() => {});
     return fetch('data.json?v=' + Date.now()).then((r) => r.json()).then((d) => {
       D = d; world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
       initCollapsed(); initLoops(); const keep = cur && cur.n.id; build(); badges(); statusChip(); stepStrip(); storyPanel();
@@ -2497,7 +2548,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (D) drawMini();
   }
   let theme = 'auto'; try { theme = localStorage.getItem(TKEY) || 'auto'; } catch (e) {}
-  setTheme(THEMES.includes(theme) ? theme : 'auto');
+  if (!APP) setTheme(THEMES.includes(theme) ? theme : 'auto');   // the app: its own theme (host.js sets it)
   document.getElementById('theme').onclick = () => { const cur = document.getElementById('theme').textContent.replace('Theme: ', ''); setTheme(THEMES[(THEMES.indexOf(cur) + 1) % 3]); };
 
   // per-viewer convenience only: remember that the welcome was dismissed
@@ -2512,6 +2563,210 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     document.getElementById('welcome').hidden = true;
   };
   document.getElementById('help').onclick = () => welcome(true);
+  function appBoot() {
+    HOST.data().then((d) => {
+      D = d;
+      if (!D.nodes || !D.nodes.length) {   // a brief only: the top bar's action writes the first draft
+        document.getElementById('loading').textContent = 'Nothing has run yet. Write the first draft and it shows here.';
+        document.documentElement.classList.add('dk-empty'); cvEmit('data', D); return;
+      }
+      appRestore(); initCollapsed(); initLoops(); build(); badges(); statusChip(); stepStrip(); storyPanel(); appStartView(); appLoaded();
+    })
+      .catch(() => { document.getElementById('loading').textContent = 'The flow data did not load. Reload the page.'; });
+  }
+
+  // ---- App mode (Step 2.5, Task 4): the host bridge, the slots, the bottom bar, actions through HOST.act ----
+  // Unsent changes stay in this page (sessionStorage, per document) until Rebuild sends them: hand edits
+  // {step, target, text}, the open comments' ids and the review points switched on {review, points: ['editor 1']}.
+  const LKEY_APP = 'dk-app-canvas:';
+  const writable = () => APP ? hostCan('rebuild') : !!DB;
+  const SLOTS = {};
+  function slotEl(name) {
+    if (!SLOTS[name]) { const d = el('div', 'dkslot'); d.id = 'dkslot-' + name; d.dataset.slot = name; SLOTS[name] = d; }
+    return SLOTS[name];
+  }
+  function keepLocal() {
+    try { sessionStorage.setItem(LKEY_APP + D.doc, JSON.stringify({ edits: EDITS, picks: METAPICKS })); } catch (e) {}
+    refreshButton();
+  }
+  function appRestore() {
+    let v = null; try { v = JSON.parse(sessionStorage.getItem(LKEY_APP + D.doc) || 'null'); } catch (e) {}
+    EDITS = (v && Array.isArray(v.edits)) ? v.edits : []; METAPICKS = (v && v.picks && typeof v.picks === 'object') ? v.picks : {};
+    dropGone();
+  }
+  function dropGone() {   // changes on boxes that are gone (a rebuild, a prune or a pull replaced them) are dropped
+    const live = new Set(D.nodes.map((n) => key(n))), mk = new Set(D.nodes.filter((n) => n.points).map((n) => mkey(n)));
+    EDITS = EDITS.filter((e) => live.has(e.node));
+    for (const k of Object.keys(METAPICKS)) if (!mk.has(k)) delete METAPICKS[k];
+  }
+  // a comment's target: the paragraph id on the step's draft; on any other box, that box's role first ("editor-out.point-3")
+  const roleOf = (n) => { const s = stepKey(n.id); return n.id.startsWith(s + '-') ? n.id.slice(s.length + 1) : n.id; };
+  const safeId = (x) => String(x).replace(/[^A-Za-z0-9_.:-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 64);
+  function ctarget(n, pid) {
+    if (pid === 'overall') return roleOf(n) === 'out' ? null : safeId(roleOf(n));
+    return safeId(roleOf(n) === 'out' ? pid : roleOf(n) + '.' + pid.replace(/\s+/g, '-'));
+  }
+  function nodeOfComment(c) {   // the box and paragraph a comment from the workspace belongs to
+    const t = c.target || '', main = D.nodes.find((n) => n.id === c.step + '-out' && n.kind === 'doc');
+    const dot = t.indexOf('.'), role = dot > 0 ? t.slice(0, dot) : '', other = role && D.nodes.find((n) => n.id === c.step + '-' + role);
+    if (other) { const pid = t.slice(dot + 1); return [other, /^point-\d+$/.test(pid) ? pid.replace('-', ' ') : pid]; }
+    const box = D.nodes.find((n) => n.id === c.step + '-' + t);        // a whole box (an overall comment on it)
+    if (box && box !== main) return [box, 'overall'];
+    if (main) return [main, t || 'overall'];
+    const any = D.nodes.find((n) => stepKey(n.id) === c.step);
+    return any ? [any, t || 'overall'] : [null, t];
+  }
+  function fromHost(c) {
+    const [n, pid] = nodeOfComment(c), tab = n ? ((n.tabs || []).find((x) => x.edit !== null && x.edit !== undefined) || {}).label || '' : '';
+    return { _id: c.id, doc: D.doc, node: n ? key(n) : '', tab, pid, text: String(c.body || ''), by: c.author || '', at: c.created_at || '',
+      status: c.status === 'resolved' ? 'done' : 'open', quote: c.anchor_quote || '', step: c.step, parent: c.thread_parent || null, kind: c.kind || 'comment', host: c };
+  }
+  let COMMENTS_ALL = [];
+  function loadComments() {
+    if (!hostCan('comment.list')) { COMMENTS = []; COMMENTS_ALL = []; return Promise.resolve(); }
+    return Promise.resolve(HOST.act('comment.list', {})).then((r) => {
+      COMMENTS_ALL = ((r && r.comments) || []).filter((c) => c && typeof c === 'object').map(fromHost);
+      COMMENTS = COMMENTS_ALL.filter((c) => c.node && !c.parent);       // replies are the thread's (panel-comments)
+      badges(); refreshButton(); safeShow();
+    }).catch(() => {});
+  }
+  async function appComment(n, pid, quote, body) {
+    const p = { step: stepKey(n.id), body }, t = ctarget(n, pid);
+    if (t) p.target = t; if (quote) p.quote = quote.slice(0, 500);
+    const ok = await appAct('comment.add', p, true);
+    if (ok) await loadComments();
+    return ok;
+  }
+  const APP_OK = { loop: 'The loop is running. Progress is in Jobs.', branch: 'The versions are being written. Progress is in Jobs.',
+    review: 'The review is running. Progress is in Jobs.', prune: 'Deleted. The canvas shows the flow without those steps.', pick: '' };
+  async function appAct(name, payload, quiet) {   // true when the host ran it; a failure shows in the banner
+    if (!hostCan(name)) return false;
+    try {
+      const r = await HOST.act(name, payload || {});
+      if (r && r.cancelled) return false;
+      if (!quiet && (r && r.message || APP_OK[name])) banner('ok', (r && r.message) || APP_OK[name]);
+      return true;
+    } catch (e) { failBanner((e && (e.error || e.message)) || 'It did not run. Try again.'); return false; }
+  }
+  function appPayload(kind, rec) {
+    if (kind === 'loop') return { step: rec.step, until: rec.until, max_rounds: rec.max_rounds, panel: rec.panel, ceiling: rec.ceiling };
+    if (kind === 'branch') return { step: rec.step, versions: rec.versions, then: rec.then, pick: rec.pick, ceiling: rec.ceiling };
+    if (kind === 'pick') return { version: rec.head };
+    return Object.assign({}, rec);
+  }
+  function picksNode() {   // the review whose points Rebuild sends: the one waiting for picks, else one with switched points
+    const w = D.status === 'Waiting for your picks' && D.picks ? D.nodes.find((x) => x.id === D.picks && x.points) : null;
+    if (w && !lockedNode(w)) return w;
+    return D.nodes.find((n) => n.points && !n.stale && !lockedNode(n) && Object.keys((METAPICKS[mkey(n)] || {}).flips || {}).length) || null;
+  }
+  function hostChanges() {
+    if (!D) return { edits: [], comments: [], picks: null, counts: { edits: 0, comments: 0, flips: 0, picks: 0 } };
+    const edits = openEdits().map((e) => ({ step: e.step, target: e.pid, text: e.text }));
+    const comments = liveComments().filter((c) => c.node && !c.parent && c.kind !== 'request').map((c) => c._id);
+    const pn = picksNode(), picks = pn ? { review: stepOf(pn.id), points: pn.points.filter((p) => isOn(pn, p)).map((p) => p.reviewer + ' ' + p.num) } : null;
+    return { edits, comments, picks, counts: { edits: edits.length, comments: comments.length, flips: metaChanges(), picks: picks ? picks.points.length : 0 } };
+  }
+  async function send(name) {   // the top bar's action: Write the first draft, or Rebuild with the unsent changes
+    if (name !== 'rebuild') return appAct(name, {}, true);
+    const c = hostChanges(), p = { edits: c.edits, comments: c.comments };
+    if (c.picks) p.picks = c.picks;
+    const ok = await appAct('rebuild', p, true);
+    if (ok) { EDITS = []; METAPICKS = {}; keepLocal(); if (cur) safeShow(); badges(); }
+    return ok;
+  }
+  function appDecorate(b, n, tabLabel, edit, list) {   // the per-paragraph tools the app can run: a point's switch, Comment
+    if (edit === 'revise') return;   // drafts: the one Comment button beside the paragraph, and the selection bubble
+    const tools = el('span', 'btools');
+    const meta = edit === 'pick' && n.reviewer_key ? D.nodes.find((x) => x.points && x.id === stepOf(n.id) + '-pick') : null;
+    const mp = meta && /^point /.test(b.dataset.pid) ? meta.points.find((p) => p.key === n.reviewer_key + ':' + b.dataset.pid.replace('point ', '')) : null;
+    if (mp) {
+      const on = isOn(meta, mp);
+      b.insertBefore(el('span', 'metabadge' + (on ? '' : ' no'), on !== mp.picked ? (on ? 'You added it' : 'You removed it') : (mp.picked ? 'Meta picked' : 'Meta skipped')), b.firstChild);
+      if (writable() && !meta.stale && !lockedNode(meta)) {
+        const lab = el('label', 'swtoggle sm'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on;
+        cb.setAttribute('aria-label', (on ? 'Leave out ' : 'Put in the next version: ') + mp.reviewer + ' point ' + mp.num);
+        cb.onclick = (e) => e.stopPropagation(); cb.onchange = () => flip(meta, mp, cb.checked);
+        lab.append(cb, el('span', 'knob')); tools.append(lab);
+      }
+      if (on) b.classList.add('picked');
+    }
+    if (hostCan('comment.add')) {
+      const btn = el('button', 'cbtn', 'Comment'); btn.type = 'button'; btn.setAttribute('aria-label', 'Comment on ' + pidLabel(b.dataset.pid));
+      btn.onclick = (e) => { e.stopPropagation(); form(b, n, tabLabel, list); }; tools.append(btn);
+    }
+    if (tools.childNodes.length) b.append(tools);
+  }
+  const CACTIONS = [];   // DKCanvas.commentActions: buttons the app adds to each comment
+  function appNote(d, who, c) {
+    if (c.status !== 'done' && hostCan('rule')) { const r = el('button', 'mkrule', 'Make this a rule'); r.type = 'button'; r.onclick = () => appAct('rule', { comment: c._id }); who.append(r); }
+    for (const a of CACTIONS) { const x = el('button', null, a.label); x.type = 'button'; x.onclick = () => { try { a.run(c.host || c); } catch (e) { console.error(e); } }; who.append(x); }
+    d.append(who, el('p', null, c.text)); return d;
+  }
+  function appStateLine(n, edit, canEdit, open, what) {
+    if (HOST.readOnly) return 'Read only: ' + (HOST.readOnlyText || 'this document was saved with a newer dockitchen.');
+    const cm = hostCan('comment.add'), can = (edit === 'revise' && canEdit) || (edit === 'pick' && writable()) || (cm && !n.stale && edit !== undefined && edit !== null)
+      || (n.kind === 'publish' && hostCan('publish')) || (/-pick$/.test(n.id) && writable());
+    return (open ? open + ' open on this box. ' : '') + (lockedNode(n) || n.stale || can ? what : 'Read only.');
+  }
+  function appPublishPanel(n) {   // the app's Publish box is the host's (act publish); here: what it publishes
+    const ln = pubLane(n), latest = D.nodes.filter((x) => x.kind === 'doc' && !x.pending).pop(), box = el('div', 'pub');
+    box.append(el('p', 'swhelp', ln ? `Publishes the ${ln.label} version (${ln.step}).` : 'Publishes the latest draft' + (latest && latest.step_label ? ' (' + latest.step_label.toLowerCase() + ')' : '') + '.'));
+    if (hostCan('publish')) {
+      const wt = waitText(), go = el('button', 'btn pri big', wt || 'Publish…'); go.type = 'button'; go.disabled = !!wt;
+      go.onclick = () => appAct('publish', ln ? { step: ln.step, head: ln.name } : { step: latest ? stepOf(latest.id) : undefined }, true);
+      box.append(go);
+    }
+    return box;
+  }
+  function appStartView() {   // what the page opens on: the host's openOn (docstate), the same rule as startView
+    const o = (HOST && HOST.openOn) || {}; let n = null;
+    if (o.panel === 'picks') n = (D.picks && stepOf(D.picks) === o.step && D.nodes.find((x) => x.id === D.picks))
+      || D.nodes.find((x) => x.id === o.step + '-pick' && x.points) || (o.step && stepNode(o.step));
+    else if (o.panel === 'text' && o.step) n = o.step === 'seed' ? D.nodes.find((x) => /-brief$/.test(x.id)) || null : stepNode(o.step);
+    LASTOPEN = (o.step || '') + '/' + (o.panel || '');
+    if (n) open(n, true); else if (cur) close();
+  }
+  let LASTOPEN = '';
+  function appData(d) {   // new data from the host (a doc event): redraw in place, keep the open box unless openOn moved
+    if (!d || !d.nodes || !d.nodes.length) return;
+    const first = !D || !D.nodes || !D.nodes.length;
+    D = d; if (first) { appRestore(); document.documentElement.classList.remove('dk-empty'); } dropGone(); keepLocal();
+    world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
+    initCollapsed(); initLoops(); const keep = cur && cur.n.id; build(); badges(); stepStrip(); storyPanel();
+    const o = (HOST && HOST.openOn) || {}, moved = (o.step || '') + '/' + (o.panel || '') !== LASTOPEN;
+    const n = keep && D.nodes.find((x) => x.id === keep);
+    if (editing()) pendingShow = !!n;           // typing in the panel: the text stays; it redraws when you leave it
+    else if (moved) appStartView(); else if (n) open(n, true); else if (keep) appStartView();
+    cvEmit('data', D); loadComments();
+  }
+  function appLoaded() { cvEmit('data', D); refreshButton(); loadComments(); }
+  function appMode() {   // the page's own chrome gives way to the app's: header, theme, help, welcome
+    HOST = window.__DK_HOST__ || { mode: 'app', readOnly: true, openOn: null, can: () => false, act: () => Promise.reject({ error: 'no host' }),
+      data: () => fetch('data.json?v=' + Date.now()).then((r) => r.json()) };   // opened outside the app: read only
+    document.documentElement.classList.add('dk-app');
+    const foot = document.querySelector('.zfoot'), lg = document.querySelector('.bar .legend'), meta = slotEl('footer-meta');
+    meta.classList.add('fmeta'); lg.classList.add('fkey'); lg.setAttribute('aria-label', 'Box colours'); foot.prepend(meta, lg);
+    document.getElementById('itabs').after(slotEl('panel-top'));
+    ME = HOST.user || null;
+    if (HOST.onTheme) HOST.onTheme(() => { if (D) drawMini(); });
+    if (HOST.onData) HOST.onData(appData);
+    if (HOST.attach) HOST.attach(window.DKCanvas);
+    appBoot();
+  }
+  // window.DKCanvas: what the app's own scripts (static/canvas/*.js) use inside this page
+  window.DKCanvas = {
+    on(type, fn) { (CVL[type] = CVL[type] || []).push(fn); },
+    off(type, fn) { const l = CVL[type] || [], i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    slot: (name) => (['panel-top', 'panel-comments', 'footer-meta'].includes(name) ? slotEl(name) : null),
+    current: () => (cur ? { doc: D && D.doc, node: cur.n.id, step: stepKey(cur.n.id), tab: ((cur.n.tabs || [])[cur.i] || {}).label || '', target: null } : { doc: D && D.doc, node: null, step: null, tab: '', target: null }),
+    changes: () => hostChanges(),
+    comments: () => COMMENTS_ALL.slice(),
+    refresh: () => (APP ? Promise.all([reloadData(), loadComments()]) : reloadData()),
+    send: (name) => send(name),
+    open: (step) => { const n = D && stepNode(step); if (n) open(n); return !!n; },
+    commentActions: { add(a) { if (a && a.label && typeof a.run === 'function') { CACTIONS.push(a); if (cur) safeShow(); } } },
+  };
+  if (APP) { document.addEventListener('DOMContentLoaded', appMode); return; }
   fetch('data.json').then((r) => r.json()).then((d) => {
     D = d;
     if (!D.nodes || !D.nodes.length) { document.getElementById('loading').textContent = 'Nothing has run yet. Run the first step and this canvas fills in.'; return; }

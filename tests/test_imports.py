@@ -41,8 +41,11 @@ SRC = PKG.parent
 # In the writer-app plan 2.5 "Look" change (2026-12-12) the canvas opens on the current version's text (an explicit
 # step link wins; "Waiting for your picks" opens on the picks), loses its header Template button and starts with "What
 # happened" closed (page behaviour only; the canvas is generated output, no recorded step input).
+# In Step 2.5 Task 4 (2026-12-13) flow_canvas.html gets an app mode, used only when the app serves it with
+# <html data-host="app">: a host bridge (window.__DK_HOST__ / window.DKCanvas), actions through HOST.act, slots, the
+# meta and colour key in the bottom bar. Served as a file or on claude.ai it runs exactly as before (page behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "6c2685bccfbb481a85acf13297d8ac37c3b85224d56e20d05c9b911056b23496",
+    "flow_canvas.html": "63454b99cf1ab1c8a1e8f025591b03011ae1b91989a9a5b7e3005e037a4f0f9e",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
     "template_viewer.html": "eb550b031667e36cd5b9ae34365ed4e6d44cf76e85f788d52d6802b4dbeb605c",   # 2026-12-11: a pack base template's source label "(pack)"

@@ -256,6 +256,11 @@ def test_helpers_copy(app):
 def test_docbar_and_doc_menu_api(page, proc, app_ws):
     open_app(page, proc, f"/docs/{app_ws.docs_by_state['draft-ready']}")
     page.set_viewport_size({"width": 1440, "height": 800})
+    # the document page (Task 4) fills the bar itself once its canvas loads: let it, then take its canvas away
+    page.wait_for_function("() => { const w = document.querySelector('iframe.cv')?.contentWindow;"
+                           " return !!(w && w.__DK_HOST__ && w.document.querySelector('.card')); }")
+    page.wait_for_timeout(300)
+    page.evaluate("() => document.querySelector('iframe.cv').remove()")
     page.evaluate("""() => { window.__ran = [];
       DK.docbar.set({title: 'A title', status: {word: 'Draft ready', tone: 'ok'},
         action: {label: 'Rebuild', primary: true, run: () => window.__ran.push('rb')},
