@@ -1,6 +1,6 @@
 """Background jobs (Step 2.4, Design call 4): long commands run by a detached worker, so a caller (the MCP server)
-can start one, return at once, and poll it. `dockitchen job list | status <id> | result <id>`; `job run <id>` is the
-worker itself (internal, never wrapped by --json).
+can start one, return at once, and poll it. `dockitchen job list | status <id> | result <id> | cancel <id>`; `job run
+<id>` is the worker itself (internal, never wrapped by --json).
 
 A job is a list of CLI calls run one after another, each as `python -m dockitchen --json <call>` in the workspace.
 Before a call runs, `{step}` in its arguments becomes the `step` the call before put in its JSON object, and
@@ -26,16 +26,31 @@ Liveness: the worker holds an exclusive lock on `<id>/.alive` for its whole life
 trusted (after a kill or a restart it may belong to another process).
 
 `status` is `running`, then `done` (the last call exited 0 or 1) or `failed` (a call exited 2); a `running` job
-whose worker is gone (killed, the machine restarted) is `lost`, and stays so. One live job per document: starting a
-second on a document with a running job is refused, naming the first.
+whose worker is gone (killed, the machine restarted) is `lost`, and stays so; `cancelled` after `dockitchen job
+cancel`. One live job per document: starting a second on a document with a running job is refused, naming the first.
+
+Progress (Step 2.5, Design call 13): the worker runs its calls with `DOCKITCHEN_PROGRESS=1`, so each model call writes
+`dockitchen-progress: call done <seconds>` to log.txt (engine/progress.py). `status` counts those lines (`done_calls`)
+against the starter's `estimate_calls` for `percent` and `left_s`. Before each call the worker notes the document's
+steps (`steps_before_call`, `call_started_at`); after it, the steps the call added join `added_steps`.
+
+Cancel (Design call 13): mark the job `cancelled`; then, holding the clone's git sync lock (so a kill never cuts a
+commit, pull or push), kill a job that is alive (its `.alive` lock held: never by a bare pid) with every process it
+started (also those in sessions of their own: a backend's or a plugin's), wait until the `.alive` lock is free,
+remove the half-written run folders of the call that was cut off, `drop` (as its own command, so under auto-sync the
+drop is its own commit) each step the job added whose run did not finish, and push the job's own commits a kill left
+unpushed. A late worker that finds its job no longer `running` runs nothing.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import secrets
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -43,12 +58,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dockitchen import jsonout, portable
+from dockitchen.engine.progress import ENV as PROGRESS_ENV
+from dockitchen.engine.progress import PREFIX as PROGRESS
 
 DIR = ".dockitchen/jobs"
 ID_RE = re.compile(r"j\d{8}-\d{6}-[0-9a-f]{6}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SUB = re.compile(r"\{step\}|\{file:([^{}]*)\}")
 TAIL = 5            # lines of log.txt that `status` shows as `progress`
+DEFAULT_PER_CALL = 30.0     # seconds a model call takes when neither this job nor the last finished ones say
+HISTORY = 20        # finished jobs whose calls give the workspace's seconds per call
+KILL_WAIT = 15      # seconds cancel waits for the job's processes to end
 START_GRACE = 30    # seconds a new job counts as alive before its worker has taken its `.alive` lock
 ALIVE = ".alive"    # the worker holds an exclusive lock on <id>/.alive for its whole life (and lends it to its calls)
 _RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.I)    # Windows device names
@@ -222,12 +242,13 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
             (d / "files" / name).write_bytes(text.encode("utf-8"))
         (d / "log.txt").write_text("", encoding="utf-8")
         job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": "running", "pid": None,
-               "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls}
+               "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
+               "start_head": _head(root, doc)}
         _write(d / "job.json", job)
-        env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
+        env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root), PROGRESS_ENV: "1"}
         try:
-            proc = portable.popen_group([sys.executable, "-m", "dockitchen", "job", "run", job_id], cwd=root,
-                                        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            proc = portable.popen_group(portable.dockitchen_cmd("job", "run", job_id), cwd=root,
+                                        env=portable.dockitchen_env(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
         except OSError as e:
             _write(d / "job.json", {**job, "status": "failed", "code": 2, "finished_at": _now()})
@@ -235,6 +256,18 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
         _procs[job_id] = proc
         _write(d / "job.json", {**job, "pid": proc.pid})
     return {"job": job_id, "status": "running", "doc": doc, "estimate_calls": estimate_calls}
+
+
+def _head(root: Path, doc: str | None) -> str | None:
+    """The commit the document's clone is at (HEAD's full sha), or None outside git."""
+    try:
+        folder = _docs_dir(root) / doc if doc else Path(root)
+        folder = folder if folder.is_dir() else Path(root)
+        p = subprocess.run([portable.exe("git"), "-C", str(folder), "rev-parse", "-q", "--verify", "HEAD"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        return (p.stdout.strip() or None) if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 def reap() -> None:
@@ -281,7 +314,7 @@ def run(job_id: str, root: Path | None = None) -> int:
     alive = portable.hold_lock(d / ALIVE)       # held until this process ends; its calls hold it with it
     with _lock(root):
         job = _load(d)
-        if job.get("status") != "running":      # marked lost (or ended) before this worker got here: run nothing
+        if job.get("status") != "running":      # cancelled, marked lost or ended before this worker got here: run nothing
             alive.close()
             return 2
         job = {**job, "locked": True}
@@ -290,22 +323,28 @@ def run(job_id: str, root: Path | None = None) -> int:
     step = path = None
     with (d / "log.txt").open("a", encoding="utf-8") as log:
         try:
-            step, path, code, obj = _calls(d, root, calls, log, alive)
+            step, path, code, obj = _calls(d, root, calls, log, alive, job.get("doc"))
         except Exception as e:  # noqa: BLE001 - the job must end failed, not stay running
             obj, code = {"error": f"the job's worker failed: {type(e).__name__}: {e}", "code": 2}, 2
             log.write(f"--- {obj['error']}\n")
     if code not in (0, 1):
         code = 2
     obj = {**obj, "code": code} if "error" in obj else obj
-    _write(d / "result.json", obj)
-    _update(d, status="failed" if code == 2 else "done", code=code, step=step, path=path, finished_at=_now())
+    with _lock(root):
+        if _load(d).get("status") == "running":     # a cancel that won the race keeps its word
+            _write(d / "result.json", obj)
+            _write(d / "job.json", {**_load(d), "status": "failed" if code == 2 else "done", "code": code,
+                                    "step": step, "path": path, "finished_at": _now()})
     alive.close()
     return code
 
 
-def _calls(d: Path, root: Path, calls: list[list[str]], log, alive) -> tuple:
-    """Run the calls in order, logging to `log`: (step, path, last exit code, last object)."""
+def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None) -> tuple:
+    """Run the calls in order, logging to `log`: (step, path, last exit code, last object). Before each call the
+    document's steps are noted in job.json; after it, the steps it added join `added_steps`."""
     step, path, code, obj = None, None, 0, {"error": "the job ran no call", "code": 2}
+    added: list[str] = []
+    ran: list[str] = []
     for n, call in enumerate(calls, 1):
         try:
             argv = [_substitute(a, step, d / "files") for a in call]
@@ -313,23 +352,74 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive) -> tuple:
             obj, code = {"error": f"call {n}: {e}", "code": 2}, 2
             log.write(f"--- call {n}/{len(calls)}: {e}\n")
             break
+        before = step_ids(root, doc)
+        runs_before = _latest_runs(root, doc)
+        if _update(d, steps_before_call=before, call_started_at=time.time()).get("status") != "running":
+            obj, code = {"error": "the job was cancelled", "code": 2}, 2
+            break
         log.write(f"--- call {n}/{len(calls)}: dockitchen {' '.join(argv)}\n")
         log.flush()
         lend = {} if portable.WINDOWS else {"pass_fds": (alive.fileno(),)}     # the call keeps the job alive
-        p = subprocess.run([sys.executable, "-m", "dockitchen", "--json", *argv], cwd=root,
+        p = subprocess.run(portable.dockitchen_cmd("--json", *argv), cwd=root, env=portable.dockitchen_env(),
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
                            text=True, encoding="utf-8", errors="replace", **lend)
         code = p.returncode
         obj = _object(p.stdout, code, n)
         if obj.get("step"):
             step, path = obj["step"], obj.get("path")
+        added += [s for s in step_ids(root, doc) if s not in before and s not in added]
+        ran += [s for s, run in _latest_runs(root, doc).items() if runs_before.get(s) != run and s not in ran]
         log.write(f"--- call {n} exit {code}\n")
         log.flush()
+        _update(d, step=step, path=path, added_steps=added, ran_steps=ran, steps_before_call=None,
+                call_started_at=None)
         if code == 2:
             break
-        if n < len(calls):
-            _update(d, step=step, path=path)
     return step, path, code, obj
+
+
+# --- a document's steps, read straight from its folder (the worker and cancel need no engine state) ---
+
+def _docs_dir(root: Path) -> Path:
+    env = os.environ.get("WRITER_DOCS")
+    if env:
+        return Path(env)
+    from dockitchen import workspace
+    return workspace.settings(Path(root)).docs
+
+
+def step_ids(root: Path, doc: str | None) -> list[str]:
+    """The ids of `doc`'s steps (its recipe/steps/s*.md), sorted; [] for no document or one that does not read."""
+    if not doc:
+        return []
+    try:
+        from dockitchen.engine.steps import load_step
+        d = _docs_dir(root) / doc / "recipe" / "steps"
+        return sorted({load_step(p).id for p in d.glob("s*.md")}) if d.is_dir() else []
+    except Exception:  # noqa: BLE001 - a step file that does not read: the job goes on, nothing is noted
+        return []
+
+
+def _latest_runs(root: Path, doc: str | None) -> dict[str, str]:
+    """{step: its finished run's name} for each of `doc`'s steps that has one (build/<step>/latest)."""
+    out: dict[str, str] = {}
+    if not doc:
+        return out
+    try:
+        for f in (_docs_dir(root) / doc / "build").glob("*/latest"):
+            out[f.parent.name] = f.read_text(encoding="utf-8").strip()
+    except Exception:  # noqa: BLE001 - a folder that does not read: nothing is noted
+        pass
+    return out
+
+
+def _run_finished(root: Path, doc: str, step: str) -> bool:
+    """Has the step a finished run (build/<step>/latest names a run folder)? The runner writes `latest` last."""
+    b = _docs_dir(root) / doc / "build" / step
+    try:
+        return (b / "runs" / (b / "latest").read_text(encoding="utf-8").strip()).is_dir()
+    except OSError:
+        return False
 
 
 def _tail(path: Path) -> list[str]:
@@ -340,19 +430,114 @@ def _tail(path: Path) -> list[str]:
     return lines[-TAIL:]
 
 
-def _status_of(d: Path) -> dict:
+LABELS = {"draft": "First draft", "review": "Review", "publish": "Publish", "rebuild": "Rebuild",
+          "apply_points": "Apply your picks"}
+
+
+def label(tool) -> str:
+    """What the Jobs panel calls a job: by the tool that started it (the mockup's labels), else the tool's name."""
+    if tool in LABELS:
+        return LABELS[tool]
+    text = str(tool or "").replace("_", " ").replace("-", " ").strip()
+    return text[:1].upper() + text[1:] if text else "Job"
+
+
+def call_seconds(log: Path) -> list[float]:
+    """The seconds of each model call the job's log says finished (its `dockitchen-progress` lines)."""
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for ln in text.splitlines():
+        if ln.startswith(PROGRESS):
+            try:
+                out.append(max(0.0, float(ln[len(PROGRESS):].split()[0])))
+            except (ValueError, IndexError):
+                out.append(0.0)
+    return out
+
+
+def history_per_call(jobs_dir: Path, skip: str | None = None) -> float | None:
+    """Mean seconds per model call over the workspace's last HISTORY finished (`done`) jobs that made one; None
+    when none did."""
+    done = []
+    for d in sorted((p for p in jobs_dir.iterdir() if p.is_dir() and ID_RE.fullmatch(p.name)), reverse=True):
+        if d.name == skip:
+            continue
+        try:
+            job = _load(d)
+        except JobError:
+            continue
+        if job.get("status") == "done":
+            done.append(d)
+        if len(done) == HISTORY:
+            break
+    secs = [s for d in done for s in call_seconds(d / "log.txt")]
+    return sum(secs) / len(secs) if secs else None
+
+
+_UNKNOWN = object()
+
+
+def _progress(job: dict, d: Path, history: float | None | object) -> dict:
+    """`done_calls, estimate_calls, percent, left_s` (Design call 13). `history`: the workspace's seconds per call
+    when the caller has it already (a list of jobs reads it once)."""
+    secs = call_seconds(d / "log.txt")
+    done, estimate = len(secs), job.get("estimate_calls")
+    estimate = estimate if isinstance(estimate, int) and not isinstance(estimate, bool) and estimate > 0 else None
+    status_ = job.get("status")
+    if status_ == "done":
+        percent = 100
+    elif estimate:
+        percent = min(95, int(100 * done / estimate))
+    else:
+        percent = None
+    left = None
+    if status_ == "running" and estimate:
+        if secs:
+            per_call = sum(secs) / len(secs)
+        else:
+            if history is _UNKNOWN:
+                history = history_per_call(d.parent, skip=d.name)
+            per_call = history if history is not None else DEFAULT_PER_CALL
+        since = _since_last_line(job, d, bool(secs))
+        left = max(1, round((estimate - done) * per_call - since))
+    return {"done_calls": done, "estimate_calls": estimate, "percent": percent, "left_s": left}
+
+
+def _since_last_line(job: dict, d: Path, any_line: bool) -> float:
+    """Seconds since the last progress line (its log's last change), else since the job started."""
+    if any_line:
+        try:
+            return max(0.0, time.time() - (d / "log.txt").stat().st_mtime)
+        except OSError:
+            pass
+    t0 = _parse_time(job.get("started_at"))
+    return max(0.0, time.time() - t0) if t0 is not None else 0.0
+
+
+def _status_of(d: Path, history=_UNKNOWN) -> dict:
     job = _checked(d)
     started, finished = job.get("started_at"), job.get("finished_at")
     t0, t1 = _parse_time(started), _parse_time(finished) if finished else time.time()
     elapsed = round(max(0.0, t1 - t0), 1) if t0 is not None and t1 is not None else None
+    added, ran = job.get("added_steps"), job.get("ran_steps")
     return {"job": job["id"], "tool": job.get("tool"), "doc": job.get("doc"), "status": job.get("status"),
             "code": job.get("code"), "started_at": started, "finished_at": finished, "elapsed_s": elapsed,
-            "step": job.get("step"), "path": job.get("path"), "progress": _tail(d / "log.txt")}
+            "step": job.get("step"), "path": job.get("path"), "progress": _tail(d / "log.txt"),
+            **_progress(job, d, history), "label": label(job.get("tool")),
+            "added_steps": [s for s in added if isinstance(s, str)] if isinstance(added, list) else [],
+            "ran_steps": [s for s in ran if isinstance(s, str)] if isinstance(ran, list) else [],
+            **({"dropped": job["dropped"]} if isinstance(job.get("dropped"), list) else {})}
 
 
 def status(job_id: str, root: Path | None = None) -> dict:
-    """`{job, tool, doc, status, code, started_at, finished_at, elapsed_s, step, path, progress}`; `code` is null
-    until the job has finished, `progress` the last lines of its log."""
+    """`{job, tool, doc, status, code, started_at, finished_at, elapsed_s, step, path, progress, done_calls,
+    estimate_calls, percent, left_s, label, added_steps, ran_steps}` (a cancelled job adds `dropped`); `ran_steps`:
+    the steps whose run finished during the job; `code` is null until the
+    job has finished, `progress` the last lines of its log. `percent` (null without an estimate) stays at most 95
+    until the job is done; `left_s` (seconds, at least 1) is set only while it runs and has an estimate."""
     return _status_of(_folder(job_id, root))
 
 
@@ -371,12 +556,293 @@ def list_jobs(root: Path | None = None) -> list[dict]:
     if not jobs_dir.is_dir():
         return []
     out = []
+    history = history_per_call(jobs_dir)
     for d in sorted(p for p in jobs_dir.iterdir() if p.is_dir() and ID_RE.fullmatch(p.name)):
         try:
-            out.append(_status_of(d))
+            out.append(_status_of(d, history))
         except JobError as e:
             jsonout.warn(str(e))
     return out
+
+
+# --- cancel ---
+
+def _ps() -> list[tuple[int, int, int]]:
+    """(pid, ppid, pgid) of every live process (zombies left out), POSIX `ps`; [] when it cannot be read."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True,
+                             timeout=10, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = []
+    for ln in out.splitlines():
+        parts = ln.split()
+        if len(parts) >= 4 and not parts[3].startswith("Z"):
+            try:
+                rows.append((int(parts[0]), int(parts[1]), int(parts[2])))
+            except ValueError:
+                continue
+    return rows
+
+
+def _tree(group: int, known: set[int] = frozenset()) -> dict[int, int]:
+    """{pid: pgid} of the live processes of process group `group`, the `known` ones still alive, and every process
+    they started, in whatever group or session. Only what `ps` lists now: a pid that is gone is never named."""
+    rows = _ps()
+    pgid_of = {pid: pgid for pid, _, pgid in rows}
+    found = {pid for pid, _, pgid in rows if pgid == group} | (set(known) & set(pgid_of))
+    grew = True
+    while grew:
+        more = {pid for pid, ppid, _ in rows if ppid in found and pid not in found}
+        found |= more
+        grew = bool(more)
+    found.discard(os.getpid())
+    return {pid: pgid_of[pid] for pid in found}
+
+
+def _signal(found: dict[int, int], sig: int) -> None:
+    """Send `sig` to each process in `found` and to each of their groups (groups that have a live member, from the
+    same `ps` reading; never this process's own)."""
+    mine = os.getpgrp()
+    for g in set(found.values()) - {mine}:
+        try:
+            portable.signal_group(g, sig)
+        except OSError:
+            pass
+    for pid in found:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def _kill_posix(group: int) -> None:
+    """Freeze the job's process group and everything started from it (SIGSTOP, so nothing starts more or is
+    orphaned out of sight), then SIGKILL what `ps` still lists, again until nothing of it is left."""
+    known: set[int] = set()
+    for _ in range(10):
+        found = _tree(group, known)
+        if not set(found) - known:
+            break
+        known |= set(found)
+        _signal(found, signal.SIGSTOP)
+    for _ in range(10):
+        found = _tree(group, known)         # read again: a pid that is gone is dropped, never re-killed
+        if not found:
+            return
+        _signal(found, signal.SIGKILL)
+        known = set(found)
+        time.sleep(0.1)
+
+
+def _is_our_group(job: dict, d: Path, pid: int) -> bool:
+    """Is process group `pid` the job's worker's? Its `.alive` lock is still held (a second read), and either `pid`
+    lives, leads its own group and runs `dockitchen job run <id>`, or (the worker gone, a call it lent the lock to
+    still running) a member of group `pid` runs dockitchen. Windows: the lock alone (no process groups there)."""
+    if not portable.lock_held(d / ALIVE):
+        return False
+    if portable.WINDOWS:
+        return True
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True, text=True, timeout=10,
+                             stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    rows = []
+    for ln in out.splitlines():
+        parts = ln.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows.append((int(parts[0]), int(parts[1]), parts[2]))
+    worker = next((r for r in rows if r[0] == pid), None)
+    if worker is not None:
+        return worker[1] == pid and f"job run {job.get('id')}" in worker[2]
+    return any(pgid == pid and "dockitchen" in cmd for _, pgid, cmd in rows)
+
+
+def _kill(job: dict, d: Path) -> bool:
+    """Stop the job's worker, its calls and everything they started, when it is alive: its `.alive` lock is held
+    (then its process group exists, and POSIX never gives a live group's id to another process), or this process
+    started it (its Popen). A bare pid is never trusted: after a restart it may be another program's. Waits until
+    the lock is free. Whether there was anything to stop."""
+    proc = _procs.pop(job.get("id"), None)
+    pid = job.get("pid")
+    held = portable.lock_held(d / ALIVE)
+    if proc is not None and proc.poll() is not None and not held:
+        proc = None                         # our worker ended, and nothing holds its lock: nothing to stop
+    if proc is None and not held:
+        return False
+    if held and isinstance(pid, int) and pid > 0 and not _is_our_group(job, d, pid):
+        jsonout.warn(f"job {job.get('id')}: its lock is held, but process {pid} is not its worker's group; nothing "
+                     "was stopped")
+        held = False
+        if proc is None:
+            return False
+    if held and isinstance(pid, int) and pid > 0:     # first: while the tree is whole, nothing reparented yet
+        if portable.WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+        else:
+            _kill_posix(pid)
+    if proc is not None:
+        portable.kill_group(proc)       # POSIX: its group; Windows: its job object and `taskkill /T`
+        try:
+            proc.wait(timeout=KILL_WAIT)
+        except subprocess.TimeoutExpired:
+            pass
+    end = time.monotonic() + KILL_WAIT
+    while portable.lock_held(d / ALIVE) and time.monotonic() < end:
+        time.sleep(0.05)
+    return True
+
+
+def _remove_half_runs(root: Path, doc: str, since: float | None) -> None:
+    """Remove the run folders the cut-off call left half-written: made since it started, with neither `inputs.yaml`
+    (a finished run) nor `call.md` (a run that stopped and said why). Such a folder was never committed."""
+    if not since:
+        return
+    build = _docs_dir(root) / doc / "build"
+    if not build.is_dir():
+        return
+    for runs in build.glob("*/runs"):
+        for run_dir in runs.iterdir():
+            try:
+                if (run_dir.is_dir() and run_dir.stat().st_mtime >= since - 1 and not (run_dir / "inputs.yaml").exists()
+                        and not (run_dir / "call.md").exists()):
+                    shutil.rmtree(run_dir)
+            except OSError:
+                continue
+        for empty in (runs, runs.parent):
+            try:
+                empty.rmdir()       # only when nothing is left in it
+            except OSError:
+                break
+
+
+def _drop(root: Path, doc: str, step: str) -> str | None:
+    """`dockitchen drop <doc> <step>` as its own command (under auto-sync: its own commit; it inherits the sync lock
+    cancel holds through $DOCKITCHEN_GIT_LOCK); its error, else None."""
+    env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
+    env.pop(PROGRESS_ENV, None)
+    p = subprocess.run(portable.dockitchen_cmd("--json", "drop", doc, step), cwd=root,
+                       env=portable.dockitchen_env(env),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode in (0, 1):
+        return None
+    err = _object(p.stdout, p.returncode, 1).get("error") or p.stderr.strip().splitlines()[-1:] or ["failed"]
+    return err if isinstance(err, str) else err[0]
+
+
+SYNC_WAIT = 60      # seconds cancel waits for the clone's git sync lock (a commit, pull or push in progress)
+
+
+@contextlib.contextmanager
+def _sync_lock(folder: Path, wait: float | None = None):
+    """The clone's git sync lock (gitsync.lock's file), waiting at most `wait` seconds: yields whether it is held
+    (True outside git, or when this process already holds it). While held, $DOCKITCHEN_GIT_LOCK names it, so the
+    drops cancel runs go straight in."""
+    from dockitchen import gitsync
+    gd = gitsync._run(folder, "rev-parse", "--absolute-git-dir") if folder.is_dir() else None
+    if gd is None or gd.returncode != 0 or not gd.stdout.strip():
+        yield True
+        return
+    f = str(Path(gd.stdout.strip()) / gitsync.LOCK_FILE)
+    if gitsync._held.get(f) or os.environ.get(gitsync.ENV_LOCK) == f:
+        with gitsync.lock(folder):
+            yield True
+        return
+    fh = Path(f).open("a+b")
+    end = time.monotonic() + (SYNC_WAIT if wait is None else wait)
+    got = portable._lock_nb(fh)
+    while not got and time.monotonic() < end:
+        time.sleep(0.05)
+        got = portable._lock_nb(fh)
+    before = os.environ.get(gitsync.ENV_LOCK)
+    if got:
+        gitsync._held[f] = 1
+        os.environ[gitsync.ENV_LOCK] = f
+    try:
+        yield got
+    finally:
+        if got:
+            gitsync._held[f] = 0
+            if before is None:
+                os.environ.pop(gitsync.ENV_LOCK, None)
+            else:
+                os.environ[gitsync.ENV_LOCK] = before
+        fh.close()              # gives the lock back
+
+
+def _push_ahead(folder: Path, start_head: str | None) -> None:
+    """Under auto-sync: when the clone has commits its upstream lacks and every one of them descends from the commit
+    the clone was at when the job started (`start_head`: so they are the job's own, cut off before their push), push
+    them, so origin is never left behind. Anything else ahead (a commit made before the job, or not on top of its
+    start) is not pushed: a warning says so."""
+    from dockitchen import gitsync
+    try:
+        if not folder.is_dir() or gitsync.sync_mode(folder) != "auto" or gitsync._upstream(folder) is None:
+            return
+        ahead = gitsync._run(folder, "rev-list", "@{u}..HEAD")
+        shas = ahead.stdout.split() if ahead.returncode == 0 else []
+        if not shas:
+            return
+        own = bool(start_head) and all(
+            sha != start_head and gitsync._run(folder, "merge-base", "--is-ancestor", start_head, sha).returncode == 0
+            for sha in shas)
+        if not own:
+            jsonout.warn(f"{len(shas)} commits are not pushed (not all of them are this job's); push them yourself "
+                         "(git push)")
+            return
+        gitsync.push_head(folder)
+    except Exception as e:  # noqa: BLE001 - the cancel itself is done; the push is said, not raised
+        jsonout.warn(f"the job's commits are not pushed: {e}")
+
+
+def cancel(job_id: str, root: Path | None = None) -> dict:
+    """Cancel a running (or lost) job: `{job, status: "cancelled", dropped: [step]}`.
+
+    The job is marked cancelled (so a worker that has not started runs nothing). Then, holding the clone's git sync
+    lock (waiting at most SYNC_WAIT; a kill never cuts a commit, pull or push), a job that is alive is killed with
+    everything it started, the half-written runs of the call that was cut off are removed, each step the job added
+    whose run did not finish is dropped (newest first), and commits the job made but did not push are pushed (auto
+    sync). A lost job is never killed: its pid may be another program's now. JobError for a finished job."""
+    d = _folder(job_id, root)
+    root = d.parent.parent.parent
+    with _lock(root):
+        job = _load(d)
+        if job.get("status") not in ("running", "lost"):
+            raise JobError(f"job {job_id} has finished")
+        was_running = job.get("status") == "running"
+        job = {**job, "status": "cancelled", "finished_at": _now()}
+        _write(d / "job.json", job)
+    doc = job.get("doc")
+    folder = _docs_dir(root) / doc if doc else root
+    dropped: list[str] = []
+    with _sync_lock(folder if folder.is_dir() else root) as got:
+        if not got:
+            jsonout.warn(f"a git commit, pull or push was still running after {SYNC_WAIT} s; the job was stopped "
+                         "anyway: check git status")
+        if was_running:
+            _kill(job, d)
+        job = _load(d)
+        if doc:
+            added = [s for s in job.get("added_steps") or [] if isinstance(s, str)]
+            before = job.get("steps_before_call")
+            if isinstance(before, list):        # a call was cut off: the steps it had added by then
+                added += [s for s in step_ids(root, doc) if s not in before and s not in added]
+            _remove_half_runs(root, doc, job.get("call_started_at"))
+            present = set(step_ids(root, doc))
+            for step in reversed(added):
+                if step not in present or _run_finished(root, doc, step):
+                    continue
+                err = _drop(root, doc, step)
+                if err:
+                    jsonout.warn(f"could not drop {step}: {err}")
+                else:
+                    dropped.append(step)
+            _push_ahead(folder, job.get("start_head"))
+        with _lock(root):
+            _write(d / "job.json", {**_load(d), "dropped": dropped, "steps_before_call": None,
+                                    "call_started_at": None})
+    return {"job": job_id, "status": "cancelled", "dropped": dropped}
 
 
 # --- the command ---
@@ -415,6 +881,9 @@ def _cmd_result(job_id: str) -> int:
         _say_status(st)
         _put_status(st)
         return 0
+    if st["status"] == "cancelled":
+        print(f"error: job {job_id} was cancelled; its log: {DIR}/{job_id}/log.txt", file=sys.stderr)
+        return 2
     if st["status"] == "lost" or not (d / "result.json").is_file():
         print(f"error: job {job_id} was lost: its worker stopped before it finished; its log: "
               f"{DIR}/{job_id}/log.txt", file=sys.stderr)
@@ -440,6 +909,8 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("job")
     q = sp.add_parser("result", help="a finished job's result (its last command's output and exit code)")
     q.add_argument("job")
+    q = sp.add_parser("cancel", help="stop a running job and drop the steps it added that did not finish")
+    q.add_argument("job")
     q = sp.add_parser("run", help="run a job (internal: the worker a job starts)")
     q.add_argument("job")
     q.add_argument("--json", action="store_true", help=argparse.SUPPRESS)     # the worker prints nothing anyway
@@ -454,6 +925,12 @@ def main(argv: list[str] | None = None) -> int:
             if not rows:
                 print("no jobs")
             jsonout.put(jobs=rows)
+            return 0
+        if args.action == "cancel":
+            out = cancel(args.job)
+            kept = ", ".join(out["dropped"])
+            print(f"job {out['job']}: cancelled" + (f"; dropped {kept}" if kept else "; no step to drop"))
+            jsonout.put(**out)
             return 0
         if args.action == "status":
             st = status(args.job)

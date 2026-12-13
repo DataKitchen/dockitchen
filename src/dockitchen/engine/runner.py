@@ -373,6 +373,8 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
     except BackendError as e:
         detail = str(e) + (f"\n\nstderr:\n{e.stderr}" if e.stderr else "")
         raise _Stopped("backend-error", detail)
+    from dockitchen.engine import progress      # a job's progress line on stderr; recorded nowhere
+    progress.model_call_done(getattr(c, "duration_s", 0) or 0)
     r.lines += [f"call {r.calls}: backend {getattr(backend, 'name', type(backend).__name__)}",
                 f"  command: {c.command!r}",
                 f"  model: {c.model}",

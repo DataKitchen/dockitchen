@@ -428,11 +428,11 @@ def _live_env(copy: Path, rel: Path) -> dict:
     """The environment of every command: the copy as the workspace and its documents folder as $WRITER_DOCS (never
     the real one's), DOCKITCHEN_USER=test, the panel's review round on (the draft's review is what a live test reports),
     DOCKITCHEN_SYNC=manual (a copy never commits or pushes)."""
-    from dockitchen import workspace
+    from dockitchen import portable, workspace
     env = dict(os.environ)
     env.update({workspace.ENV: str(copy), "WRITER_DOCS": str(copy / rel), "DOCKITCHEN_USER": "test",
                 "WRITER_AUTO_REVIEW": "1", "DOCKITCHEN_SYNC": "manual"})
-    return env
+    return portable.dockitchen_env(env)
 
 
 def _tail(out: str) -> str:
@@ -444,7 +444,7 @@ def _dockitchen_json(copy: Path, rel: Path, tmp: Path, *argv: str) -> tuple[bool
     `tmp`, outside the copy. stdout is the object. The output (for an error's tail) is stderr, then the lines the
     command printed without its step line; on exit 2 stderr already ends with the whole error (jsonout.run)."""
     from dockitchen import portable
-    p = portable.popen_group([sys.executable, "-m", "dockitchen", *argv, "--json"], cwd=tmp, env=_live_env(copy, rel),
+    p = portable.popen_group(portable.dockitchen_cmd(*argv, "--json"), cwd=tmp, env=_live_env(copy, rel),
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         out, err = p.communicate(timeout=LIVE_TIMEOUT)

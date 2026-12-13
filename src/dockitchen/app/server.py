@@ -36,6 +36,10 @@ FALLBACK_SHELL = """<!doctype html>
 class _HTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # HTTP/1.0: one connection per request, and a page load opens one for each of its scripts and styles at once.
+    # socketserver's listen backlog of 5 overflows then, and macOS resets the connections past it (a script that
+    # never loads: `DK is not defined`).
+    request_queue_size = 128
     app: "App"
 
     def handle_error(self, request, client_address):

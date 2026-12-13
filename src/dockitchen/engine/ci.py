@@ -135,7 +135,7 @@ def regenerate(doc: str) -> int:
     doc_paths(doc).seed.write_text(new_seed(doc))
     sys.stdout.flush()
     from dockitchen.gitsync import ENV_SYNC
-    env = {**os.environ, ENV_SYNC: "manual"}       # the replay never commits: `ci` makes its own branch and commit
+    env = portable.dockitchen_env({**os.environ, ENV_SYNC: "manual"})   # the replay never commits: `ci` commits
     return subprocess.run(_replay_argv(doc), cwd=_root(), stdin=subprocess.DEVNULL, env=env).returncode
 
 

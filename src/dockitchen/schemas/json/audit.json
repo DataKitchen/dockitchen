@@ -1,0 +1,137 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "audit",
+ "description": "`dockitchen audit --json`: the code the workspace can run and the hosts DocKitchen will talk to.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "workspace": {
+   "type": "string",
+   "description": "the workspace folder"
+  },
+  "runs_code": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "python-step",
+       "step-plugin",
+       "backend-plugin",
+       "destination-plugin",
+       "command-destination",
+       "venv"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file's real path (a command destination: the file that holds its argv)"
+     },
+     "source": {
+      "type": "string",
+      "pattern": "^(workspace|bundled|pack:.+|template:.+|document:.+|entry-point:.+)$",
+      "description": "workspace, pack:<name>, template:<name>, document:<doc>, entry-point:<package> or bundled"
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$",
+      "description": "sha256 of the file (a command destination: of its argv and name as canonical JSON); empty when the file is missing"
+     },
+     "runs": {
+      "type": "string",
+      "description": "how it runs"
+     },
+     "trusted_by_install": {
+      "type": "boolean",
+      "description": "installed or bundled code: it runs without asking"
+     }
+    },
+    "required": [
+     "kind",
+     "name",
+     "path",
+     "source",
+     "sha256",
+     "runs",
+     "trusted_by_install"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "hosts": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "string",
+      "description": "the host only: never a path, a query or a user part"
+     },
+     "port": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "why": {
+      "enum": [
+       "model",
+       "git",
+       "destination",
+       "org-pack",
+       "notify"
+      ]
+     },
+     "from": {
+      "type": "string",
+      "description": "the setting that names it"
+     }
+    },
+    "required": [
+     "host",
+     "port",
+     "why",
+     "from"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "notes": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "workspace",
+  "runs_code",
+  "hosts",
+  "notes"
+ ]
+}
