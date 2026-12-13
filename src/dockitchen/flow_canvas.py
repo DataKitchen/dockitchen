@@ -677,7 +677,9 @@ def build(docname: str):
         sid = ids.step_of(n["id"])
         if sid: n["step_label"] = step_no(sid)
     # header title: the latest draft's title; the brief's first line only before any draft exists
-    title = (read(seed_now).splitlines() or [docname])[0].lstrip("# ").strip()
+    # (a seed starts with a marker comment, `<!-- template:post@1 part:brief -->`, which is not a title)
+    lines = [ln.strip() for ln in read(seed_now).splitlines() if ln.strip() and not ln.strip().startswith("<!--")]
+    title = (lines or [docname])[0].lstrip("# ").strip()
     if docs_nodes:
         h1 = re.search(r"^# (.+)$", (docs_nodes[-1]["tabs"][0].get("text") or ""), re.M)
         if h1: title = h1.group(1).strip()

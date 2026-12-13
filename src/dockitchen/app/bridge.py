@@ -102,14 +102,18 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
         check("doc", doc)
     if not isinstance(calls, list) or not calls:
         raise ApiError(500, "internal: a job needs at least one call")
-    for call in calls:
+    for n, call in enumerate(calls):
         if not isinstance(call, list) or not call or not all(isinstance(a, str) for a in call):
             raise ApiError(500, "internal: a job's call is a non-empty list of strings")
         for a in call:
             if "\x00" in a or "\n" in a or "\r" in a:
                 raise ApiError(500, "internal: free text goes in a job's files, never in its calls")
             for m in jobs._SUB.finditer(a):
-                if m.group(0) == "{step}" or m.group(1) not in files:
+                if m.group(0) == "{step}":
+                    # jobs.py fills {step} from the call before, so the first call has nothing to fill it from
+                    if n == 0:
+                        raise ApiError(400, "{step} needs a call before it, to give the step")
+                elif m.group(1) not in files:
                     raise ApiError(400, f"{m.group(0)} names a file this job was not given")
     try:
         return jobs.start(root(), tool, doc, calls, files, estimate_calls)
