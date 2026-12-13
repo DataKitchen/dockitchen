@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -269,9 +270,142 @@ def _ask_connect() -> argparse.Namespace:
     return a
 
 
-MODEL_FLAGS = "dockitchen connect model [BACKEND] [--key [--key-name VAR]] [--test [--model ID]]"
+MODEL_FLAGS = ("dockitchen connect model [BACKEND] [--key [--key-name VAR]] [--test [--model ID]] "
+               "[--set-role ROLE=MODEL]")
 KEY_NAMES = {"anthropic": "ANTHROPIC_API_KEY", "litellm": "OPENAI_API_KEY"}   # litellm: --key-name picks another
 TEST_MODELS = {"claude-cli": "claude-haiku-5-5", "anthropic": "claude-haiku-5-5", "fake": "fake"}
+
+
+SET_ROLE_ALIASES = {"judge": "meta-review"}        # the judge model is the meta-review role's
+MODEL_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}\Z")
+BY_HAND = "edit defaults.models in dockitchen.workspace.yaml by hand"
+
+
+def _code(line: str) -> str:
+    """A YAML line without its trailing comment (a `#` that starts the line or follows a space), right-trimmed."""
+    m = re.search(r"(?:^|\s)#", line)
+    return (line[:m.start()] if m else line).rstrip()
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _block(lines: list[str], start: int) -> tuple[int, int, int] | None:
+    """The block under the key on `lines[start]`: (first line, line after the last, its indent), the lines indented
+    deeper than the key; None when it has none (the key holds a value, or nothing)."""
+    base = _indent(lines[start])
+    first = end = None
+    for i in range(start + 1, len(lines)):
+        body = lines[i].strip()
+        if not body or body.startswith("#"):
+            continue
+        if _indent(lines[i]) <= base:
+            break
+        if first is None:
+            first = i
+        end = i + 1
+    return None if first is None else (first, end, _indent(lines[first]))
+
+
+def _find_key(lines: list[str], lo: int, hi: int, indent: int, key: str) -> int | None:
+    pat = re.compile(r"\A" + " " * indent + r"""(?:"|')?""" + re.escape(key) + r"""(?:"|')?\s*:(?:\s|$)""")
+    for i in range(lo, hi):
+        if pat.match(lines[i]):
+            return i
+    return None
+
+
+def set_role_text(text: str, role: str, model: str) -> str:
+    """`text` (a dockitchen.workspace.yaml) with `defaults.models.<role>` set to `model`: only that line changes (or
+    one line is added, or the three lines `defaults:`, `models:` and the role at the end when there is no
+    `defaults`). WorkspaceError (BY_HAND) when `defaults` or `defaults.models` is not a plain block mapping."""
+    import yaml
+    try:
+        before = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
+        raise WorkspaceError(f"{FILE}: {e}") from None
+    if not isinstance(before, dict):
+        raise WorkspaceError(f"{FILE}: expected a mapping of keys to values")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    bare = [ln.rstrip("\r\n") for ln in lines]
+    di = _find_key(bare, 0, len(bare), 0, "defaults")
+    if di is None:
+        if "defaults" in before:
+            raise WorkspaceError(BY_HAND)
+        tail = "" if not text or text.endswith("\n") else eol
+        return f"{text}{tail}defaults:{eol}  models:{eol}    {role}: {model}{eol}"
+    if _code(bare[di]).split(":", 1)[1].strip():                 # defaults: {...} or a scalar
+        raise WorkspaceError(BY_HAND)
+    dblock = _block(bare, di)
+    if dblock is None:
+        raise WorkspaceError(BY_HAND)
+    first, end, dind = dblock
+    mi = _find_key(bare, first, end, dind, "models")
+    if mi is None:
+        if isinstance(before.get("defaults"), dict) and "models" in before["defaults"]:
+            raise WorkspaceError(BY_HAND)
+        new = [f"{' ' * dind}models:{eol}", f"{' ' * (dind + 2)}{role}: {model}{eol}"]
+        lines[end:end] = _ensure_eol(lines, end, eol) + new
+    else:
+        if _code(bare[mi]).split(":", 1)[1].strip():             # models: {...}
+            raise WorkspaceError(BY_HAND)
+        mblock = _block(bare, mi)
+        if mblock is None or mblock[1] > end:
+            raise WorkspaceError(BY_HAND)
+        mfirst, mend, mind = mblock
+        ri = _find_key(bare, mfirst, mend, mind, role)
+        if ri is None:
+            lines[mend:mend] = _ensure_eol(lines, mend, eol) + [f"{' ' * mind}{role}: {model}{eol}"]
+        else:
+            head, _, rest = bare[ri].partition(":")
+            code = _code(rest)
+            if code.strip()[:1] in ("|", ">", "&", "*", "[", "{", "!") or _block(bare, ri) is not None:
+                raise WorkspaceError(BY_HAND)
+            comment = rest[len(code):].strip()
+            tail = lines[ri][len(bare[ri]):]
+            lines[ri] = f"{head}: {model}{'  ' + comment if comment else ''}{tail}"
+    out = "".join(lines)
+    try:
+        after = yaml.safe_load(out) or {}
+        expect = {**before, "defaults": {**(before.get("defaults") or {}),
+                                         "models": {**((before.get("defaults") or {}).get("models") or {}), role: model}}}
+    except yaml.YAMLError:
+        after = expect = None
+    if after != expect:
+        raise WorkspaceError(BY_HAND)
+    return out
+
+
+def _ensure_eol(lines: list[str], at: int, eol: str) -> list[str]:
+    """When the line before `at` has no line ending (the last line of the file), give it one."""
+    if at and not lines[at - 1].endswith(("\n", "\r")):
+        lines[at - 1] += eol
+    return []
+
+
+def set_role(argv_value: str) -> str:
+    """`connect model --set-role ROLE=MODEL`: write it to the workspace file; the line to print."""
+    from dockitchen import workspace
+    from dockitchen.backends import ROLES
+    role, sep, model = argv_value.partition("=")
+    role, model = role.strip(), model.strip()
+    key = SET_ROLE_ALIASES.get(role, role)
+    if not sep or key not in ROLES:
+        raise WorkspaceError(f"--set-role takes ROLE=MODEL, ROLE one of {', '.join([*ROLES, *SET_ROLE_ALIASES])}")
+    if not MODEL_ID.match(model):
+        raise WorkspaceError(f"{model!r} is not a model id (letters, digits and . _ : / @ + - only)")
+    f = workspace.workspace_root() / FILE
+    try:
+        raw = f.read_bytes()
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise WorkspaceError(f"{f}: {e}") from None
+    new = set_role_text(text, key, model)
+    if new != text:
+        f.write_bytes(new.encode("utf-8"))
+    return f"defaults.models.{key}: {model}"
 
 
 def connect_model(argv: list[str]) -> int:
@@ -293,7 +427,14 @@ def connect_model(argv: list[str]) -> int:
                                        "(litellm: default OPENAI_API_KEY)")
     ap.add_argument("--test", action="store_true", help="make one call to the backend; costs a few tokens")
     ap.add_argument("--model", help="the model id --test uses (default: a small one per backend)")
+    ap.add_argument("--set-role", metavar="ROLE=MODEL", help="set defaults.models.ROLE in dockitchen.workspace.yaml "
+                    "(a text edit of that one key); ROLE is writer, judge or a role defaults.models knows")
     a = ap.parse_args(argv)
+    if a.set_role is not None:
+        if a.backend or a.key or a.test or a.key_name or a.model:
+            raise WorkspaceError("--set-role goes alone: dockitchen connect model --set-role ROLE=MODEL")
+        print(set_role(a.set_role))
+        return 0
     names = backend_names()
     if a.backend is None:
         if a.key or a.test:

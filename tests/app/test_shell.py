@@ -330,14 +330,16 @@ def test_no_focus_ring_on_load_or_mouse_click_but_after_tab(page, proc):
 PROBE_HTML = "</head>"
 PROBE_JS = """
 window.__renders = 0;
-DK.page('probe', {match: /^\\/settings\\/?$/, tab: 'settings', live: false, title: () => 'Probe',
+DK.page('settings', {match: /^\\/settings\\/?$/, tab: 'settings', live: false, title: () => 'Probe',
   render(main) { window.__renders++; DK.on('docs', () => {}); main.append(helper()); }});
 const helper = () => DK.el('p', null, 'probe ok');       // declared after DK.page: a render inside it would throw
 """
 
 
 def test_page_files_register_before_the_first_draw(page, proc):
-    """pages/*.js are deferred scripts: the shell starts after them, draws once, and a real page beats a stub."""
+    """pages/*.js are deferred scripts: the shell starts after them and draws once. (The probe takes the name of the
+    Settings page, so it replaces it in place; every stub has a real page now, so "a real page beats a stub" has no
+    route left to show it on.)"""
     def shell(route):
         r = route.fetch()
         route.fulfill(response=r, body=r.text().replace(PROBE_HTML, '<script defer src="/static/pages/zz-probe.js"></script></head>', 1))
@@ -348,7 +350,7 @@ def test_page_files_register_before_the_first_draw(page, proc):
     assert page.evaluate("() => window.__renders") == 1
     assert page.inner_text("#main") == "probe ok"
     cur = page.evaluate("() => { const c = DK.current(); return [c.name, c.subscribed, c.spec.live, c.params.length]; }")
-    assert cur == ["probe", True, False, 0]         # the real page beat the `settings` stub; it subscribed itself
+    assert cur == ["settings", True, False, 0]      # the probe replaced the Settings page; it subscribed itself
     assert page.evaluate("() => document.title") == "Probe · DocKitchen"
 
 

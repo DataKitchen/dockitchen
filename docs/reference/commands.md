@@ -91,6 +91,13 @@ over the keychain. `--test` makes one real call, which costs a few tokens: `max_
 one-word prompt for the CLIs. It prints the reply and the token counts, or `<backend> test failed: <reason>` and exit 1. `--model` picks the model
 (default: the writer model when it runs on this backend, else a small one; `litellm` and `codex-cli` need `--model`).
 
+`dockitchen connect model --set-role ROLE=MODEL` sets one model role for the whole workspace: it edits that one key
+under `defaults.models` in `dockitchen.workspace.yaml` as text and leaves every other byte, comments included, as it
+was. `ROLE` is one of `writer`, `reviewer`, `meta-review`, `design`, `template`, or `judge` (the same as `meta-review`,
+the judge model's role). It prints `defaults.models.<role>: <model>`. When `defaults.models` is not a plain block
+mapping (a `{...}` flow mapping, or an empty key) it exits 2 with `edit defaults.models in dockitchen.workspace.yaml
+by hand`. It does not commit the file, and a `models:` role in your user config still wins over it.
+
 ### `dockitchen commit`
 
 `dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...` commits exactly these paths in the workspace's
@@ -99,7 +106,14 @@ repo with your git identity. When `--requested-by` or `$DOCKITCHEN_REQUESTED_BY`
 upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`. When nothing under the
 paths has changed (a command under `git.sync: auto` committed them already) it prints `nothing to commit` and exits 0.
 
-<!-- 2.5 Task 6 -->
+### `dockitchen sync`
+
+`dockitchen sync [--pull | --push]` brings the workspace's repo level with its remote; with neither flag it does both,
+pull first. Pull is fast-forward only (it never merges, and says why when it cannot). Push happens only when the branch
+is ahead of its upstream, and never forces: a rejected push gets one `pull --rebase` and one more push. It prints
+`pulled <n> commits` or `up to date`, then `pushed <n> commits` or `nothing to push`. With `--json` it adds `branch`,
+`pulled`, `pushed`, `ahead` and `behind` (the last two as they stand after the run). A workspace with no git remote
+exits 2 with `no remote`; so does a branch with no upstream.
 
 ## Org pack and checks
 

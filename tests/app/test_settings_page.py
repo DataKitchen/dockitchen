@@ -1,0 +1,376 @@
+"""Settings and Instructions (Step 2.5, Task 6): the API (lists, models, Pull and Push, no secret), the two pages in a
+browser (save line, buttons, no-remote state, the mockup's text, hostile text) and screenshot pairs with the mockup."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import types
+
+import pytest
+import yaml
+
+import json_cases as jc
+from dockitchen import workspace
+from dockitchen.app import bridge
+from dockitchen.workspace import FILE
+
+from .browser import app_server, open_app
+from .compare import box, mockup_page, set_viewport, shot_pair, styles
+from .http import get, post, running
+
+CANARY = "sk-canary-0123456789-never-shown"
+HOSTILE = "<img src=x onerror=\"window.__pwned=1\"><script>window.__pwned=2</script>"
+
+
+def git(root, *args, env=None):
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True,
+                          env={**os.environ, **(env or {})}).stdout.strip()
+
+
+def make_ws(tmp_path, remote: bool = True) -> jc.Fixture:
+    base = tmp_path / "base"
+    base.mkdir()
+    fx = jc.build(base)
+    if remote:
+        origin = tmp_path / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        git(fx.root, "remote", "add", "origin", str(origin), env=fx.env)
+        git(fx.root, "push", "-q", "-u", "origin", "main", env=fx.env)
+    return fx
+
+
+def commit_file(root, name, env):
+    (root / name).write_text(name + "\n")
+    git(root, "add", name, env=env)
+    git(root, "commit", "-qm", f"add {name}", env=env)
+
+
+@pytest.fixture
+def f(tmp_path, monkeypatch) -> jc.Fixture:
+    """The json-cases workspace with an origin it tracks; this process runs as it (reads) and so do its children."""
+    fx = make_ws(tmp_path)
+    for k, v in fx.env.items():
+        monkeypatch.setenv(k, v)
+    for k in jc.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    workspace._load.cache_clear()
+    bridge.set_root(fx.root)
+    return fx
+
+
+@pytest.fixture
+def api(f):
+    with running(f.root) as app:
+        yield app
+
+
+def own_server(fx):
+    """A browser test's own app on its own workspace (the shared one is read-only for every other test)."""
+    p = app_server(fx.root, fx.env)
+    return p
+
+
+@pytest.fixture
+def own(_chromium, tmp_path):                                
+    fx = make_ws(tmp_path)
+    p = own_server(fx)
+    yield fx, p
+    p.stop()
+
+
+# ---------- the API ----------
+
+def test_settings_api_shape(api, f):
+    r = get(api, "/api/settings")
+    assert r.status == 200, r.text
+    s = r.json()
+    assert set(s) == {"reviewers", "voices", "image_styles", "git", "models", "access"}
+    assert [x["label"] for x in s["reviewers"]] == ["editor"] and s["reviewers"][0]["who"] == "an editor"
+    assert s["reviewers"][0]["used_by"] == "Post"
+    assert [(v["label"], v["size"]) for v in s["voices"]] == [("house", 2)]
+    assert s["image_styles"] == []
+    assert (s["git"]["remote"], s["git"]["branch"], s["git"]["state"]) == ("origin", "main", "clean")
+    assert s["models"]["writer"] == "claude-sonnet-5-5" and s["models"]["judge"] == "claude-opus-5-5"
+    assert {"claude-sonnet-5-5", "claude-opus-5-5"} <= set(s["models"]["choices"])
+    assert all(isinstance(x, str) for x in s["access"]) and any(x.startswith("fake ") for x in s["access"])
+
+
+def test_settings_api_never_holds_a_secret(api, f, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CANARY)
+    monkeypatch.setenv("OPENAI_API_KEY", CANARY)
+    kr = types.ModuleType("keyring")
+    kr.get_password = lambda service, name: CANARY
+    kr.set_password = lambda *a: None
+    monkeypatch.setitem(sys.modules, "keyring", kr)
+    (f.root / "ws-instructions.html").write_text("<p>Rules</p>")
+    texts = [get(api, p).text for p in ("/api/settings", "/api/instructions", "/api/workspace")]
+    texts.append(post(api, "/api/settings/models", {"writer": "claude-haiku-5-5"}).text)
+    texts.append(post(api, "/api/settings/git/pull", {}).text)
+    assert all(t for t in texts) and not any(CANARY in t for t in texts)
+    assert CANARY not in (f.root / FILE).read_text()
+
+
+def test_settings_models_post(api, f):
+    before = (f.root / FILE).read_text()
+    r = post(api, "/api/settings/models", {"writer": "claude-haiku-5-5", "judge": "claude-sonnet-5-5"})
+    assert r.status == 200 and r.json()["models"]["writer"] == "claude-haiku-5-5", r.text
+    saved = yaml.safe_load((f.root / FILE).read_text())
+    assert saved["defaults"]["models"] == {"writer": "claude-haiku-5-5", "meta-review": "claude-sonnet-5-5"}
+    assert yaml.safe_load(before)["org"] == saved["org"]
+    again = get(api, "/api/settings").json()["models"]
+    assert (again["writer"], again["judge"]) == ("claude-haiku-5-5", "claude-sonnet-5-5")
+    for body in ({}, {"writer": "a b"}, {"writer": "x\ny"}, {"writer": 3}, {"nobody": "m"}, {"judge": "-"}):
+        r = post(api, "/api/settings/models", body)
+        assert r.status == 400 and r.json()["error"], body
+    assert yaml.safe_load((f.root / FILE).read_text()) == saved
+
+
+def test_settings_models_post_refuses_a_flow_mapping(api, f):
+    (f.root / FILE).write_text("defaults: {models: {writer: a}}\n")
+    r = post(api, "/api/settings/models", {"writer": "claude-haiku-5-5"})
+    assert r.status == 400 and "by hand" in r.json()["error"]
+
+
+def test_settings_git_pull_push_api(api, f, tmp_path):
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True, capture_output=True)
+    commit_file(other, "theirs.txt", f.env)
+    git(other, "push", "-q", env=f.env)
+    r = post(api, "/api/settings/git/pull", {})
+    assert r.status == 200 and r.json()["pulled"] == 1 and (f.root / "theirs.txt").is_file()
+    assert post(api, "/api/settings/git/push", {}).json()["pushed"] == 0
+    commit_file(f.root, "mine.txt", f.env)
+    assert get(api, "/api/settings").json()["git"]["state"] == "1 to push"
+    assert post(api, "/api/settings/git/push", {}).json()["pushed"] == 1
+    assert get(api, "/api/settings/nothing").status == 404
+    assert get(api, "/api/settings/git/pull").status in (404, 405)
+
+
+def test_settings_reads_write_nothing(api, f):
+    def snap():
+        return {str(p): p.stat().st_mtime_ns for p in f.root.rglob("*")
+                if ".dockitchen" not in p.parts and ".git" not in p.parts and p.is_file()}
+    before, status = snap(), git(f.root, "status", "--porcelain")
+    for path in ("/api/settings", "/api/instructions"):
+        assert get(api, path).status == 200
+    assert snap() == before and git(f.root, "status", "--porcelain") == status
+
+
+def test_settings_no_remote_and_no_repo_api(tmp_path, monkeypatch):
+    fx = make_ws(tmp_path, remote=False)
+    for k, v in fx.env.items():
+        monkeypatch.setenv(k, v)
+    workspace._load.cache_clear()
+    bridge.set_root(fx.root)
+    with running(fx.root) as app:
+        g = get(app, "/api/settings").json()["git"]
+        assert g["remote"] is None and g["branch"] == "main" and g["last_pull"] is None
+        r = post(app, "/api/settings/git/pull", {})
+        assert r.status == 400 and "no remote" in r.json()["error"]
+        assert post(app, "/api/settings/git/push", {}).status == 400
+    subprocess.run(["rm", "-rf", str(fx.root / ".git")], check=True)
+    with running(fx.root) as app:
+        g = get(app, "/api/settings").json()["git"]
+        assert (g["remote"], g["branch"], g["state"]) == (None, None, "not a git repo")
+
+
+def test_instructions_api_text_blocks(api, f):
+    assert get(api, "/api/instructions").json() == {"workspace": None}
+    (f.root / "ws.html").write_text(f"<!--tab: House rules-->\n<h2>Rules</h2><p>Be <b>brief</b>. {HOSTILE}</p>"
+                                    "<ul><li>One</li><li>Two</li></ul><style>p{x:y}</style>")
+    data = yaml.safe_load((f.root / FILE).read_text())
+    data["instructions"] = "ws.html"
+    (f.root / FILE).write_text(yaml.safe_dump(data))
+    blocks = get(api, "/api/instructions").json()["workspace"]
+    assert [b["kind"] for b in blocks] == ["h", "p", "li", "li"]
+    assert blocks[0]["text"] == "Rules" and blocks[1]["text"] == "Be brief."
+    assert "<" not in json.dumps(blocks) and "pwned" not in json.dumps(blocks)
+
+
+# ---------- the pages in a browser ----------
+
+def visible_text(page, sel: str) -> str:
+    return page.locator(sel).first.inner_text()
+
+
+def test_settings_save_then_saved_line(page, own):
+    fx, proc = own
+    open_app(page, proc, "/settings")
+    assert visible_text(page, "#set-msg") == "No changes" and page.locator("#set-save").is_disabled()
+    assert page.locator("#set-writer").input_value() == "claude-sonnet-5-5"
+    page.select_option("#set-judge", "claude-sonnet-5-5")
+    assert visible_text(page, "#set-msg") == "Unsaved changes" and page.locator("#set-save").is_enabled()
+    page.select_option("#set-judge", "claude-opus-5-5")
+    assert visible_text(page, "#set-msg") == "No changes"           # back to the saved value: nothing to save
+    page.select_option("#set-writer", "claude-haiku-5-5")
+    page.click("#set-save")
+    page.wait_for_function("() => /^Saved to dockitchen\\.workspace\\.yaml at \\d\\d:\\d\\d$/.test(document.querySelector('#set-msg').textContent)")
+    assert page.locator("#set-save").is_disabled()
+    assert yaml.safe_load((fx.root / FILE).read_text())["defaults"]["models"] == {"writer": "claude-haiku-5-5"}
+    page.reload()
+    page.wait_for_selector("#set-writer")
+    assert page.locator("#set-writer").input_value() == "claude-haiku-5-5"
+    assert visible_text(page, "#set-msg") == "No changes"
+    labels = page.locator("#set-writer option").all_inner_texts()
+    assert "Claude Sonnet 5.5" in labels and "Claude Opus 5.5" in labels
+
+
+def test_settings_save_error_is_shown(page, own):
+    fx, proc = own
+    (fx.root / FILE).write_text("defaults: {models: {writer: a}}\n")
+    open_app(page, proc, "/settings")
+    page.select_option("#set-writer", "claude-haiku-5-5")
+    page.click("#set-save")
+    page.wait_for_selector(".savebar ~ .err:visible, .err[role=alert]:visible")
+    assert "edit defaults.models in dockitchen.workspace.yaml by hand" in page.locator(".err[role=alert]:visible").first.inner_text()
+    assert visible_text(page, "#set-msg") == "Unsaved changes" and page.locator("#set-save").is_enabled()
+
+
+def test_pull_push_buttons(page, own, tmp_path):
+    fx, proc = own
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True, capture_output=True)
+    open_app(page, proc, "/settings")
+    assert visible_text(page, "#git-where") == "origin · main · clean"
+    assert visible_text(page, "#git-msg") == "Not pulled yet"
+    page.click("#git-pull")
+    page.wait_for_function("() => /^Up to date with origin\\/main at \\d\\d:\\d\\d$/.test(document.querySelector('#git-msg').textContent)")
+    page.click("#git-push")
+    page.wait_for_function("() => document.querySelector('#git-msg').textContent === 'Nothing to push. Commits are made when a step finishes.'")
+    commit_file(other, "theirs.txt", fx.env)
+    git(other, "push", "-q", env=fx.env)
+    page.click("#git-pull")
+    page.wait_for_function("() => /^Pulled 1 commit at \\d\\d:\\d\\d$/.test(document.querySelector('#git-msg').textContent)")
+    assert (fx.root / "theirs.txt").is_file()
+    commit_file(fx.root, "mine.txt", fx.env)
+    page.click("#git-push")
+    page.wait_for_function("() => /^Pushed 1 commit at \\d\\d:\\d\\d$/.test(document.querySelector('#git-msg').textContent)")
+    assert git(tmp_path / "origin.git", "log", "--format=%s", "-1", "main") == "add mine.txt"
+    page.wait_for_function("() => document.querySelector('#git-where').textContent === 'origin · main · clean'")
+    # a failed pull says why and keeps the buttons usable
+    git(other, "pull", "-q", env=fx.env)
+    commit_file(other, "theirs2.txt", fx.env)
+    git(other, "push", "-q", env=fx.env)
+    commit_file(fx.root, "mine2.txt", fx.env)
+    page.click("#git-pull")
+    page.wait_for_selector(".err[role=alert]:visible")
+    assert "diverged" in page.locator(".err[role=alert]:visible").first.inner_text()
+    assert visible_text(page, "#git-msg") == "Pull failed" and page.locator("#git-pull").is_enabled()
+
+
+def test_no_remote_state(page, _chromium, tmp_path):                
+    fx = make_ws(tmp_path, remote=False)
+    proc = own_server(fx)
+    try:
+        open_app(page, proc, "/settings")
+        assert visible_text(page, "#git-where") == "No remote · main · clean"
+        assert page.locator("#git-pull").is_disabled() and page.locator("#git-push").is_disabled()
+        assert "no git remote" in visible_text(page, "#git-msg")
+        assert page.locator(".sgrid .panel").count() == 4            # the rest of the page still draws
+    finally:
+        proc.stop()
+    subprocess.run(["rm", "-rf", str(fx.root / ".git")], check=True)
+    proc = own_server(fx)
+    try:
+        open_app(page, proc, "/settings")
+        assert visible_text(page, "#git-where") == "Not a git repo"
+        assert page.locator("#git-pull").is_disabled()
+    finally:
+        proc.stop()
+
+
+def test_settings_hostile_text_is_text(page, own):
+    fx, proc = own
+    (fx.root / "org" / "personas" / "reviewers" / "evil.md").write_text(HOSTILE + "\n")
+    open_app(page, proc, "/settings")
+    page.wait_for_selector("table")
+    assert page.evaluate("() => window.__pwned === undefined && document.querySelectorAll('#main img, #main script').length === 0")
+    assert HOSTILE in page.locator("table").inner_text()
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_instructions_copy_and_workspace_section(page, own):
+    fx, proc = own
+    (fx.root / "ws.html").write_text(f"<!--tab: House rules-->\n<h2>Our rules</h2><p>Keep it short. {HOSTILE}</p>"
+                                     "<ul><li>One</li></ul>")
+    data = yaml.safe_load((fx.root / FILE).read_text())
+    data["instructions"] = "ws.html"
+    (fx.root / FILE).write_text(yaml.safe_dump(data))
+    open_app(page, proc, "/instructions")
+    page.wait_for_selector(".prose .ws-instr")
+    mock = mockup_page(page, "instructions")
+    pick = """(root) => [...document.querySelectorAll(root + ' .prose h2, ' + root + ' .prose p, ' + root + ' .prose li')]
+        .map((e) => e.tagName.toLowerCase() + ': ' + e.textContent.replace(/\\s+/g, ' ').trim())"""
+    mocks = mock.evaluate(pick, "#v-instructions")
+    app = page.evaluate(pick, "#main")
+    cut = app.index("h2: In this workspace")
+    assert app[:cut] == mocks and len(mocks) == 19
+    assert app[cut:] == ["h2: In this workspace", "p: Keep it short.", "li: One"]
+    assert page.locator(".prose h3").all_inner_texts() == ["Our rules"]
+    assert page.evaluate("() => window.__pwned === undefined && document.querySelectorAll('#main img, #main script').length === 0")
+    assert page.locator("h1").inner_text() == "Instructions"
+    hrefs = page.locator(".prose a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
+    assert hrefs == ["/templates", "/documents"]
+    page.click(".prose a[href='/documents']")
+    page.wait_for_function("() => location.pathname === '/documents'")
+
+
+def test_instructions_without_workspace_text(page, own):
+    fx, proc = own
+    open_app(page, proc, "/instructions")
+    page.wait_for_selector(".prose h2")
+    page.wait_for_timeout(200)
+    assert page.locator(".ws-instr").count() == 0
+
+
+# ---------- like the mockup ----------
+
+def like(page, mock, sel, props):
+    a, m = styles(page, sel, props), styles(mock, sel, props)
+    assert a == m, f"{sel}: {[(k, a[k], m[k]) for k in a if a[k] != m[k]]}"
+
+
+@pytest.mark.parametrize("width", [1440, 760, 390])
+def test_like_mockup_shots(page, proc, width):
+    open_app(page, proc, "/settings")
+    page.wait_for_selector("#set-save")
+    mock = mockup_page(page, "settings", width)
+    set_viewport(page, width)
+    page.wait_for_timeout(100)
+    page.wait_for_selector("#set-save")
+    shot_pair("settings", page, mock, width)
+    like(page, mock, ".ph h1", ["font-size", "font-weight", "line-height", "margin-top"])
+    like(page, mock, ".ph p", ["color", "font-size"])
+    like(page, mock, ".sgrid", ["display", "row-gap"])
+    like(page, mock, ".sgrid .panel", ["border-top-width", "border-top-color", "border-top-left-radius", "background-color"])
+    like(page, mock, ".sgrid .panel h2", ["font-size", "font-weight", "padding-top", "padding-left", "border-bottom-width"])
+    like(page, mock, ".srow", ["display", "padding-top", "padding-left", "border-bottom-color"])
+    like(page, mock, ".empty", ["text-align", "padding-top", "color"])
+    like(page, mock, "#set-writer", ["height", "border-top-left-radius", "border-top-color", "font-size"])
+    like(page, mock, ".savebar", ["display", "justify-content", "border-top-width", "padding-top"])
+    like(page, mock, ".savebar .btn.pri", ["height", "border-top-left-radius", "background-color"])
+    like(page, mock, ".srow .inline .btn.sm", ["height", "border-top-left-radius", "font-size"])
+    assert abs(box(page, "#set-writer")[3] - 34) <= 0.5 and abs(box(page, "#git-pull")[3] - 28) <= 0.5
+    # the panels stack in the same order, the full width of the page
+    names = lambda p: p.evaluate("() => [...document.querySelectorAll('.sgrid .panel > h2')].map((h) => h.textContent)")  # noqa: E731
+    assert names(page) == names(mock) == ["Reviewers", "Voices", "Image styles", "Connections"]
+    a, m = box(page, ".sgrid .panel"), box(mock, ".sgrid .panel")
+    assert abs(a[2] - m[2]) <= 2 and abs(a[0] - m[0]) <= 2
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+    assert page.evaluate("() => !document.querySelector('.sgrid').matches(':empty')")
+    mock.close()
+
+
+@pytest.mark.parametrize("width", [1440, 760, 390])
+def test_instructions_like_mockup_shots(page, proc, width):
+    open_app(page, proc, "/instructions")
+    mock = mockup_page(page, "instructions", width)
+    set_viewport(page, width)
+    page.wait_for_timeout(100)
+    shot_pair("instructions", page, mock, width)
+    for sel in (".prose", ".prose h2", ".prose p", ".prose ul", ".ph h1"):
+        like(page, mock, sel, ["font-size", "line-height", "margin-top", "margin-bottom", "max-width", "font-weight"])
+    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+    mock.close()

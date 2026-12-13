@@ -1,0 +1,107 @@
+"""`dockitchen connect model --set-role ROLE=MODEL` (Step 2.5, Task 6): a text edit of one key, nothing else moves."""
+from __future__ import annotations
+
+import pytest
+
+from dockitchen.cli import main
+from dockitchen.workspace import FILE
+
+BASE = """# the workspace
+name: demo   # keep me
+org:
+  name: acme
+  path: org
+
+defaults:
+  # the models
+  models:
+    writer: claude-haiku-5-5   # cheap while testing
+    reviewer: claude-opus-5-5
+  meta_review:
+    k: 1
+zed: 1
+"""
+
+
+@pytest.fixture
+def ws(tmp_workspace, monkeypatch):
+    def make(text):
+        root = tmp_workspace()
+        (root / FILE).write_bytes(text.encode())
+        monkeypatch.chdir(root)
+        return root / FILE
+    return make
+
+
+def run(capsys, *args):
+    capsys.readouterr()
+    code = main(["connect", "model", *args])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_set_role_edits_one_key_only(ws, capsys):
+    f = ws(BASE.replace("org:\n  name: acme\n  path: org\n", ""))
+    code, out, _ = run(capsys, "--set-role", "writer=claude-sonnet-5-5")
+    assert (code, out.strip()) == (0, "defaults.models.writer: claude-sonnet-5-5")
+    old, new = BASE.replace("org:\n  name: acme\n  path: org\n", "").splitlines(True), f.read_text().splitlines(True)
+    assert len(old) == len(new)
+    diff = [(a, b) for a, b in zip(old, new) if a != b]
+    assert diff == [("    writer: claude-haiku-5-5   # cheap while testing\n",
+                     "    writer: claude-sonnet-5-5  # cheap while testing\n")]
+
+
+def test_set_role_adds_a_missing_key_and_section(ws, capsys):
+    f = ws(BASE.replace("org:\n  name: acme\n  path: org\n", ""))
+    assert run(capsys, "--set-role", "judge=claude-opus-5-5")[:2] == (0, "defaults.models.meta-review: claude-opus-5-5\n")
+    new = f.read_text()
+    assert new.replace("    meta-review: claude-opus-5-5\n", "", 1) == BASE.replace("org:\n  name: acme\n  path: org\n", "")
+    assert "    reviewer: claude-opus-5-5\n    meta-review: claude-opus-5-5\n  meta_review:" in new
+    g = ws("name: demo\n# end")
+    assert run(capsys, "--set-role", "writer=m")[0] == 0
+    assert g.read_text() == "name: demo\n# end\ndefaults:\n  models:\n    writer: m\n"
+    h = ws("defaults:\n  meta_review:\n    k: 1\n")
+    assert run(capsys, "--set-role", "writer=m")[0] == 0
+    assert h.read_text() == "defaults:\n  meta_review:\n    k: 1\n  models:\n    writer: m\n"
+    e = ws("")
+    assert run(capsys, "--set-role", "writer=m")[0] == 0
+    assert e.read_text() == "defaults:\n  models:\n    writer: m\n"
+
+
+def test_set_role_keeps_crlf_and_the_rest_of_the_file(ws, capsys):
+    text = BASE.replace("\n", "\r\n")
+    f = ws(text)
+    assert run(capsys, "--set-role", "reviewer=claude-sonnet-5-5")[0] == 0
+    assert f.read_bytes() == text.replace("reviewer: claude-opus-5-5", "reviewer: claude-sonnet-5-5").encode()
+
+
+@pytest.mark.parametrize("text", [
+    "defaults: {models: {writer: a}}\n",
+    "defaults:\n  models: {writer: a}\n",
+    "defaults:\n  models:\n",
+    "defaults:\n",
+    "defaults:\n  models:\n    writer: |\n      a\n",
+    "defaults: 3\n",
+])
+def test_set_role_refuses_flow_mapping(ws, capsys, text):
+    f = ws(text)
+    code, out, err = run(capsys, "--set-role", "writer=claude-sonnet-5-5")
+    assert code == 2 and "edit defaults.models in dockitchen.workspace.yaml by hand" in err
+    assert f.read_text() == text
+
+
+@pytest.mark.parametrize("arg", ["writer", "=x", "nobody=x", "writer=", "writer=a b", "writer=a\nb", "writer=x: y",
+                                 "writer=#x"])
+def test_set_role_bad_arguments(ws, capsys, arg):
+    f = ws(BASE)
+    code, out, err = run(capsys, "--set-role", arg)
+    assert code == 2 and err and f.read_text() == BASE
+
+
+def test_set_role_goes_alone_and_json(ws, capsys):
+    ws(BASE)
+    assert run(capsys, "anthropic", "--set-role", "writer=a")[0] == 2
+    capsys.readouterr()
+    assert main(["connect", "model", "--set-role", "writer=claude-sonnet-5-5", "--json"]) == 0
+    import json
+    assert json.loads(capsys.readouterr().out)["lines"] == ["defaults.models.writer: claude-sonnet-5-5"]
