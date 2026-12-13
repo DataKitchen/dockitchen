@@ -49,6 +49,14 @@ def test_kill_group_never_raises_on_a_dead_process():
     portable.kill_group(proc)
 
 
+def test_signal_group_is_a_no_op_on_windows(monkeypatch):
+    calls = []
+    monkeypatch.setattr(portable, "WINDOWS", True)
+    monkeypatch.setattr(portable.os, "killpg", lambda *a: calls.append(a), raising=False)
+    portable.signal_group(12345, 9)
+    assert calls == []
+
+
 def test_file_lock_waits_for_another_process(tmp_path):
     lock = tmp_path / ".lock"
     code = ("import sys, time\nfrom pathlib import Path\nfrom dockitchen import portable\n"
@@ -81,7 +89,7 @@ def test_utf8_rerun_only_on_windows_without_utf8_mode(monkeypatch):
         return subprocess.CompletedProcess(argv, 7)
     monkeypatch.setattr(portable.subprocess, "run", fake_run)
     assert portable.utf8_rerun(["doctor", "--x"]) == 7
-    assert seen["argv"] == [sys.executable, "-m", "dockitchen", "doctor", "--x"]
+    assert seen["argv"] == [sys.executable, "-c", portable.LAUNCHER, "doctor", "--x"]     # never -m: see LAUNCHER
     assert seen["env"]["PYTHONUTF8"] == "1"
 
 

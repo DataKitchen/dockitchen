@@ -91,6 +91,15 @@ over the keychain. `--test` makes one real call, which costs a few tokens: `max_
 one-word prompt for the CLIs. It prints the reply and the token counts, or `<backend> test failed: <reason>` and exit 1. `--model` picks the model
 (default: the writer model when it runs on this backend, else a small one; `litellm` and `codex-cli` need `--model`).
 
+`dockitchen connect model --set-role ROLE=MODEL` sets one model role for the whole workspace: it edits that one key
+under `defaults.models` in `dockitchen.workspace.yaml` as text and leaves every other byte, comments included, as it
+was. `ROLE` is one of `writer`, `reviewer`, `meta-review`, `design`, `template`, or `judge` (the same as `meta-review`,
+the judge model's role). It prints `defaults.models.<role>: <model>`. When `defaults.models` is not a plain block
+mapping (a `{...}` flow mapping, or an empty key) it exits 2 with `edit defaults.models in dockitchen.workspace.yaml
+by hand`. Under `git.sync: auto` it pulls first, commits only that file (`DocKitchen: set <role> model`) and pushes, as the other
+commands do; it refuses when the file already has uncommitted changes. With `git.sync: manual` it only writes the file.
+`--json` adds `commit` (the sha, or null). A `models:` role in your user config still wins over it.
+
 ### `dockitchen commit`
 
 `dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...` commits exactly these paths in the workspace's
@@ -99,7 +108,14 @@ repo with your git identity. When `--requested-by` or `$DOCKITCHEN_REQUESTED_BY`
 upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`. When nothing under the
 paths has changed (a command under `git.sync: auto` committed them already) it prints `nothing to commit` and exits 0.
 
-<!-- 2.5 Task 6 -->
+### `dockitchen sync`
+
+`dockitchen sync [--pull | --push]` brings the workspace's repo level with its remote; with neither flag it does both,
+pull first. Pull is fast-forward only (it never merges, and says why when it cannot). Push happens only when the branch
+is ahead of its upstream, and never forces: a rejected push gets one `pull --rebase` and one more push. It prints
+`pulled <n> commits` or `up to date`, then `pushed <n> commits` or `nothing to push`. With `--json` it adds `branch`,
+`pulled`, `pushed`, `ahead` and `behind` (the last two as they stand after the run). A workspace with no git remote
+exits 2 with `no remote`; so does a branch with no upstream.
 
 ## Org pack and checks
 
@@ -651,7 +667,32 @@ browser on the link unless `--no-browser`; `--port 0` (the default) lets the sys
 <!-- 2.5 Task 8 -->
 
 
-<!-- 2.5 Task 9 -->
+### `dockitchen audit`
+
+`dockitchen audit [--json]` lists everything in the workspace that can run code, and every network host DocKitchen
+will talk to. It writes nothing and syncs nothing, and it never imports or runs the code it lists. Like every
+command, it first checks the workspace's `requires`, which loads the org pack: a pinned pack that is not on this
+machine yet is fetched into the cache then. Outside a workspace it exits 2.
+
+`runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the
+workspace's `steps/*.py`, its `actions` and `plugin_pythonpath` folders, every `.py` in the template folders, a
+writer voice's `check.py`, each document's recipe python steps and every `.py` in its recipe), `step-plugin`,
+`backend-plugin` and `destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and its org pack
+with every `.py` beside each manifest or publisher file, installed entry points and the bundled code),
+`command-destination` (a destination, a template's `set:`, a document's template snapshot or a publish step that
+runs an `argv`, with the argv the publish resolves) and `venv` (the workspace's `venvs`). The source is `workspace`, `pack:<name>`, `template:<name>`,
+`document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by install; everything
+else asks before it runs.
+
+`talks to:` has one line per host, `<host>  <why>  (<from>)`, where `why` is `model` (the provider host of each
+model named: the roles' configured models, a step's, a template step's or a reviewer's `model:`, a document's
+recorded models; `anthropic` is `api.anthropic.com` or `$ANTHROPIC_BASE_URL`'s host, `litellm` the host of the
+model's provider or its base URL variable), `git` (each git remote's url and pushurl, after `insteadOf` rewrites), `org-pack` (the pack's repo), `destination` (a destination's URL) or `notify` (a `notify:` secret's URL). A
+line shows the host only, never a path or a query, where a webhook keeps its secret. `claude-cli` and `codex-cli`
+talk to their CLI's own hosts, which a `note:` line says; the `fake` backend talks to no one.
+
+With `--json`: `{workspace, runs_code: [{kind, name, path, source, sha256, runs, trusted_by_install}], hosts: [{host,
+port, why, from}], notes}`. `dockitchen trust approve --from-audit <file>` reads that `runs_code` list.
 
 ## Hooks
 

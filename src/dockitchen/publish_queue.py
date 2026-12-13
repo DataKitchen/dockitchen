@@ -36,9 +36,10 @@ from pathlib import Path
 
 import yaml
 
+from dockitchen import portable
 from dockitchen.engine.ids import STEP_RE
 
-WRITER = [sys.executable, "-m", "dockitchen"]
+WRITER = portable.dockitchen_cmd()
 
 
 def _root() -> Path:
@@ -328,7 +329,8 @@ def _json_run(argv: list[str], env: dict) -> tuple[int, dict, str]:
     """`dockitchen <argv> --json` in the workspace root: (exit code, its JSON object, the text a failure is reported
     with). On exit 2 stderr ends with the whole error (`error: <text>`, jsonout.run), so that is the text, as stdout
     was before 0.1.0; the object's one-sentence `error` only when stderr is empty."""
-    p = subprocess.run(WRITER + [*argv, "--json"], cwd=_root(), capture_output=True, text=True, env=env)
+    p = subprocess.run(WRITER + [*argv, "--json"], cwd=_root(), capture_output=True, text=True,
+                       env=portable.dockitchen_env(env))
     try:
         obj = json.loads(p.stdout)
     except ValueError:
@@ -357,7 +359,8 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
             out = {**result, "status": "failed", "step": step, "error": err[-600:]}
             # Drop the step that failed (2026-12-02): left in place it stays `current`, so the next request's step
             # hangs off a step that never ran and fails with "parent sNNN has not run".
-            subprocess.run(WRITER + ["drop", doc, step], cwd=_root(), capture_output=True, text=True, env=env)
+            subprocess.run(WRITER + ["drop", doc, step], cwd=_root(), capture_output=True, text=True,
+                           env=portable.dockitchen_env(env))
         else:
             rec = pub.get("record") if isinstance(pub.get("record"), dict) else {}
             out = {**result, "status": "done", "step": step, "path": rec.get("path"),

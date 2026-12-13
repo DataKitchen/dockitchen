@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from dockitchen import portable
 from dockitchen.app import security
 
 SITE = "site"
@@ -38,7 +39,8 @@ def build(root: Path, out: Path) -> bool:
         return False
     out.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
-    p = subprocess.run([sys.executable, "-m", "dockitchen", "site", "build", "--out", str(out)], cwd=root, env=env,
+    p = subprocess.run(portable.dockitchen_cmd("site", "build", "--out", str(out)), cwd=root,
+                       env=portable.dockitchen_env(env),
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                        encoding="utf-8", errors="replace")
     if p.returncode != 0:

@@ -149,6 +149,16 @@ def test_cli_refuses_old(tmp_path):
     assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
 
 
+def test_audit_skips_the_requires_check(tmp_path):
+    """`dockitchen audit` shows what a workspace would run before trusting it: it never refuses on `requires` (and
+    so never fetches a pinned pack to check it)."""
+    from dockitchen import cli
+    assert "audit" in cli.NO_REQUIRES_CHECK
+    (tmp_path / FILE).write_text("requires: dockitchen>=99.0.0\nupgrade_hint: upgrade it\n")
+    r = _run(["audit", "--json"], tmp_path)
+    assert "requires dockitchen" not in r.stderr and r.returncode != 2, (r.stdout, r.stderr)
+
+
 def test_cli_runs_when_satisfied(tmp_path):
     (tmp_path / FILE).write_text(f"requires: dockitchen>={dockitchen.__version__}\n")
     r = _run(["workspace", "--json"], tmp_path)

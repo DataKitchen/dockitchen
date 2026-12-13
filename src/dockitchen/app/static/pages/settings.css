@@ -1,0 +1,6 @@
+/* Settings and Instructions: what app.css does not already cover (the .sgrid, .srow, .savebar rules are there). */
+.ac .srow .val-lines { display: grid; gap: 2px; min-width: 0; }
+.ac .srow .val-lines .mono { overflow-wrap: anywhere; }
+.ac .srow .err { margin-top: 0; }
+.ac .savebar + .err, .ac .panel > div > .err { padding: 0 16px 12px; text-align: right; }
+.ac .prose h3 { margin: 16px 0 4px; font-size: 14.5px; font-weight: 600; }

@@ -389,7 +389,13 @@ CASES.update({
 
 # Step 2.5's commands: each task replaces only its own anchor line
 CASES.update({
-    # 2.5 Task 6
+    # `sync` needs a remote: the lambda gives the case workspace a local bare one (idempotent), then runs `sync --pull`
+    "sync": lambda f: [[subprocess.run(a, cwd=cwd, env={**os.environ, **f.env}, capture_output=True, check=ck)
+                        for a, cwd, ck in (
+                            (["git", "init", "-q", "--bare", "remote.git"], f.root.parent, True),
+                            (["git", "remote", "add", "origin", str(f.root.parent / "remote.git")], f.root, False),
+                            (["git", "push", "-q", "-u", "origin", "main"], f.root, True))],
+                       ["sync", "--pull", "--json"]][1],
 
 
     # 2.5 Task 7: a lost job (its worker gone mid-job, written by hand) is cancelled; nothing of it is left to drop
@@ -406,7 +412,7 @@ CASES.update({
     # 2.5 Task 8
 
 
-    # 2.5 Task 9
+    "audit": lambda f: ["audit", "--json"],
 })
 
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)

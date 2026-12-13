@@ -256,6 +256,11 @@ def test_helpers_copy(app):
 def test_docbar_and_doc_menu_api(page, proc, app_ws):
     open_app(page, proc, f"/docs/{app_ws.docs_by_state['draft-ready']}")
     page.set_viewport_size({"width": 1440, "height": 800})
+    # the document page (Task 4) fills the bar itself once its canvas loads: let it, then take its canvas away
+    page.wait_for_function("() => { const w = document.querySelector('iframe.cv')?.contentWindow;"
+                           " return !!(w && w.__DK_HOST__ && w.document.querySelector('.card')); }")
+    page.wait_for_timeout(300)
+    page.evaluate("() => document.querySelector('iframe.cv').remove()")
     page.evaluate("""() => { window.__ran = [];
       DK.docbar.set({title: 'A title', status: {word: 'Draft ready', tone: 'ok'},
         action: {label: 'Rebuild', primary: true, run: () => window.__ran.push('rb')},
@@ -271,16 +276,19 @@ def test_docbar_and_doc_menu_api(page, proc, app_ws):
     page.click("#c-rb", force=True)                   # aria-disabled: the click does nothing
     assert page.evaluate("() => window.__ran.length") == 3 and page.get_attribute("#c-rb", "title") == "Edit the text first"
     assert page.is_hidden("#c-jprog") and page.is_hidden("#c-jcancel")
-    # the document menu: order, a disabled item with its reason, a danger item after a rule
-    page.evaluate("""() => { DK.docMenu.add({label: 'Delete…', sub: 'Removes it', order: 90, danger: true, enabled: () => true, run: (d) => window.__ran.push('del:' + d)});
-      DK.docMenu.add({label: 'Open', order: 10, enabled: () => true, run: () => {}});
-      DK.docMenu.add({label: 'Copy', sub: 'ignored', order: 20, enabled: () => 'Not yet', run: () => {}}); }""")
-    got = page.evaluate("() => DK.docMenu.items('d1').map((i) => [i.label, i.sub, i.disabled, i.danger])")
-    assert got == [["Open", "", False, False], ["Copy", "Not yet", True, False], ["Delete…", "Removes it", False, True]]
+    # the document menu: order, a disabled item with its reason, a danger item after a rule. Pages register their own
+    # items (Documents: Open, Delete…), so this adds items of its own, labelled "T-…", and looks only at those.
+    page.evaluate("""() => { DK.docMenu.add({label: 'T-Delete', sub: 'Removes it', order: 91, danger: true, enabled: () => true, run: (d) => window.__ran.push('del:' + d)});
+      DK.docMenu.add({label: 'T-Open', order: 11, enabled: () => true, run: () => {}});
+      DK.docMenu.add({label: 'T-Copy', sub: 'ignored', order: 21, enabled: () => 'Not yet', run: () => {}}); }""")
+    got = page.evaluate("() => DK.docMenu.items('d1').filter((i) => i.label.startsWith('T-')).map((i) => [i.label, i.sub, i.disabled, i.danger])")
+    assert got == [["T-Open", "", False, False], ["T-Copy", "Not yet", True, False], ["T-Delete", "Removes it", False, True]]
     page.evaluate("() => { const w = document.createElement('span'); w.className = 'menuwrap'; const b = document.createElement('button'); b.id = 'mb'; b.setAttribute('aria-haspopup', 'menu'); w.append(b); document.body.append(w); DK.docMenu.open(b, 'd1'); }")
-    assert page.locator(".menu button").count() == 3 and page.evaluate("() => document.activeElement.textContent") == "Open"
-    page.keyboard.press("ArrowDown")                  # skips the disabled Copy
-    assert page.evaluate("() => document.activeElement.textContent.startsWith('Delete')")
+    assert page.evaluate("() => document.activeElement.parentNode.classList.contains('menu')")
+    page.evaluate("() => [...document.querySelectorAll('.menu button')].find((b) => b.firstChild.textContent === 'T-Open').focus()")
+    page.keyboard.press("ArrowDown")                  # skips the disabled T-Copy
+    assert page.evaluate("() => document.activeElement.firstChild.textContent") != "T-Copy"
+    page.evaluate("() => [...document.querySelectorAll('.menu button')].find((b) => b.firstChild.textContent === 'T-Delete').focus()")
     page.keyboard.press("Enter")
     assert page.evaluate("() => window.__ran.at(-1)") == "del:d1" and page.locator(".menu").count() == 0
 
@@ -330,14 +338,16 @@ def test_no_focus_ring_on_load_or_mouse_click_but_after_tab(page, proc):
 PROBE_HTML = "</head>"
 PROBE_JS = """
 window.__renders = 0;
-DK.page('probe', {match: /^\\/settings\\/?$/, tab: 'settings', live: false, title: () => 'Probe',
+DK.page('settings', {match: /^\\/settings\\/?$/, tab: 'settings', live: false, title: () => 'Probe',
   render(main) { window.__renders++; DK.on('docs', () => {}); main.append(helper()); }});
 const helper = () => DK.el('p', null, 'probe ok');       // declared after DK.page: a render inside it would throw
 """
 
 
 def test_page_files_register_before_the_first_draw(page, proc):
-    """pages/*.js are deferred scripts: the shell starts after them, draws once, and a real page beats a stub."""
+    """pages/*.js are deferred scripts: the shell starts after them and draws once. (The probe takes the name of the
+    Settings page, so it replaces it in place; every stub has a real page now, so "a real page beats a stub" has no
+    route left to show it on.)"""
     def shell(route):
         r = route.fetch()
         route.fulfill(response=r, body=r.text().replace(PROBE_HTML, '<script defer src="/static/pages/zz-probe.js"></script></head>', 1))
@@ -348,7 +358,7 @@ def test_page_files_register_before_the_first_draw(page, proc):
     assert page.evaluate("() => window.__renders") == 1
     assert page.inner_text("#main") == "probe ok"
     cur = page.evaluate("() => { const c = DK.current(); return [c.name, c.subscribed, c.spec.live, c.params.length]; }")
-    assert cur == ["probe", True, False, 0]         # the real page beat the `settings` stub; it subscribed itself
+    assert cur == ["settings", True, False, 0]      # the probe replaced the Settings page; it subscribed itself
     assert page.evaluate("() => document.title") == "Probe · DocKitchen"
 
 

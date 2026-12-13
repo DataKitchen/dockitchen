@@ -58,7 +58,7 @@ def app_link(root: Path) -> str | None:
 def _write(root: Path, app) -> Path:
     from dockitchen import __version__
     f = _dir(root) / FILE
-    tmp = f.with_name(FILE + ".tmp")
+    tmp = f.with_name(f"{FILE}.{os.getpid()}.tmp")       # two apps on one workspace never share a temp file
     tmp.write_text(json.dumps({"pid": os.getpid(), "port": app.port, "site_port": app.site_port,
                                "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                "version": __version__}, indent=1) + "\n", encoding="utf-8")

@@ -23,13 +23,13 @@ FORWARDING = {
     "job": ("jobs", "background jobs: list | status <id> | result <id> | cancel <id>"),
     "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),
     "app": ("app.command", "open the local web app on 127.0.0.1 (prints its link)"),
-    # 2.5 Task 6: sync
+    "sync": ("sync_cmd", "pull (fast-forward only) and push the workspace's repo: --pull, --push"),
 
 
     # 2.5 Task 8: trust
 
 
-    # 2.5 Task 9: audit
+    "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it
@@ -72,7 +72,8 @@ HOOKS = {
 }
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
-NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp"}   # mcp: its tools say it
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp",   # mcp: its tools say it
+                     "audit"}     # audit: reads what is there, never fetches a pinned pack
 
 
 def _check_requires(argv: list[str]) -> None:

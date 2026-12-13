@@ -1,0 +1,61 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "sync",
+ "description": "`dockitchen sync [--pull | --push] --json`: pull (fast-forward only) and push the workspace's repo.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "branch": {
+   "type": "string",
+   "description": "the current branch (`detached` when none)"
+  },
+  "pulled": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "commits this run pulled"
+  },
+  "pushed": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "commits this run pushed"
+  },
+  "ahead": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "commits still to push, after this run"
+  },
+  "behind": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "commits upstream has that this branch lacks, after this run (as last fetched)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "branch",
+  "pulled",
+  "pushed",
+  "ahead",
+  "behind"
+ ]
+}
