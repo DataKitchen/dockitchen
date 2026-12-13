@@ -133,15 +133,22 @@ def _register(name: str, root: Path) -> None:
 AGENT_FILES = {"AGENTS.md": "AGENTS.md", ".agents/skills/dockitchen/SKILL.md": "SKILL.md"}
 
 
-def write_agent_files(root: Path, overwrite: bool = False) -> list[Path]:
+def write_agent_files(root: Path, overwrite: bool = False, skipped: dict | None = None) -> list[Path]:
     """Write AGENTS.md and the Agent Skills skill (the packaged copies) under `root`; return the files written.
-    An existing file stays as it is unless `overwrite`."""
+    An existing file stays as it is unless `overwrite`; a file whose path leaves the workspace through a symlink is
+    never written. `skipped`, if given, gets path -> why for each file left alone."""
     from importlib import resources
     src = resources.files("dockitchen") / "data" / "agents"
     written, problems = [], []
     for rel, name in AGENT_FILES.items():
         target = root / rel
         if os.path.lexists(target) and not overwrite:         # a dangling symlink counts: never write through it
+            if skipped is not None:
+                skipped[target] = "exists; left as it is"
+            continue
+        if not (target.parent.resolve() / target.name).is_relative_to(root.resolve()):
+            if skipped is not None:
+                skipped[target] = "is outside the workspace; left as it is"
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -438,9 +445,10 @@ def init_cmd(argv: list[str]) -> int:
 def _agent_files_cmd() -> int:
     from dockitchen.workspace import workspace_root
     root = workspace_root()
-    written = write_agent_files(root)
+    skipped: dict = {}
+    written = write_agent_files(root, skipped=skipped)
     for rel in AGENT_FILES:
-        print(f"{root / rel}" if root / rel in written else f"{root / rel} exists; left as it is")
+        print(f"{root / rel}" if root / rel in written else f"{root / rel} {skipped.get(root / rel, 'exists; left as it is')}")
     if written:
         names = " ".join(str(p.relative_to(root)) for p in written)
         print(f"not committed; commit them when you are ready: git add {names} && git commit -m 'Add agent files'")

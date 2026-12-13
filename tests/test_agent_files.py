@@ -185,3 +185,27 @@ def test_agent_files_dangling_symlink_and_blocked_folder(tmp_path, capsys, monke
     (folder / ".agents").write_text("a file\n")
     code, out, err = run(capsys, "init", "--agent-files")
     assert code == 2 and "can't be written" in err and "Traceback" not in err and len(err.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("link", [".agents", ".agents/skills"])
+def test_agent_files_symlinked_parent_outside_the_workspace(tmp_path, capsys, monkeypatch, link):
+    folder = tmp_path / "team"
+    assert run(capsys, "init", folder)[0] == 0
+    import shutil
+    shutil.rmtree(folder / ".agents")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if link == ".agents/skills":
+        (folder / ".agents").mkdir()
+    (folder / link).symlink_to(outside)
+    monkeypatch.chdir(folder)
+    code, out, err = run(capsys, "init", "--agent-files")
+    assert code == 0, err
+    assert list(outside.rglob("*")) == [] and "is outside the workspace; left as it is" in out
+    # a symlinked parent that stays inside the workspace is fine
+    (folder / link).unlink()
+    inside = folder / "elsewhere"
+    inside.mkdir()
+    (folder / link).symlink_to(inside)
+    code, out, err = run(capsys, "init", "--agent-files")
+    assert code == 0 and (folder / SKILL_REL).is_file()
