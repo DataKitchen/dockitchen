@@ -1715,15 +1715,26 @@ def _version_args(args) -> list[str]:
     name -> instruction: free text that never passes through argv)."""
     out = list(args.version or [])
     if getattr(args, "versions_file", None):
+        f = Path(args.versions_file)
         try:
-            data = yaml.safe_load(Path(args.versions_file).read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as e:
-            raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}")
+            if f.stat().st_size > VERSIONS_FILE_MAX:
+                raise BadInput(f"--versions-file {args.versions_file} is over {VERSIONS_FILE_MAX // 1000000} MB")
+            data = yaml.safe_load(f.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+            raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}") from None
         if not isinstance(data, dict) or not data or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
             raise BadInput("--versions-file must hold a YAML mapping of version name -> instruction")
+        bad = [k for k in data if not VERSION_NAME_RE.match(k)]
+        if bad:
+            raise BadInput(f"--versions-file: bad version name {bad[0][:40]!r}: lower-case letters, digits and -, "
+                           f"at most 40, starting with a letter or digit")
         out += [f"{k}: {v}" for k, v in data.items()]
     return out
+
+
+VERSIONS_FILE_MAX = 1_000_000
+VERSION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
 def _pick_arg(value: str) -> str:

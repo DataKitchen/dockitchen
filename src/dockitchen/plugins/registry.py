@@ -209,7 +209,10 @@ def find(kind: str, name: str) -> Plugin:
 
 
 def all_plugins(kind: str | None = None) -> list[Plugin]:
-    """The winners only, sorted by kind, then name."""
+    """The winners only, sorted by kind, then name. The bundled backends are registered first, so the list is the
+    same whether or not something imported them before."""
+    from dockitchen import backends
+    backends._register()
     return [g[0] for (k, _), g in sorted(_groups().items()) if kind is None or k == kind]
 
 
