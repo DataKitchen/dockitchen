@@ -18,8 +18,10 @@ asks no more than the template did). It is kept in the user's `<config dir>/dock
 
 A changed file (a new sha256) asks again; moving or copying it does not. Two items key on more than bytes: a
 `command` destination's sha256 is that of the canonical JSON `{"argv": [...], "destination": <name>}`, and a `venv`'s
-is that of the venv's path, its `pyvenv.cfg`, its interpreter's bytes and its site-packages `.pth` files (approving
-one venv never approves another).
+is that of the venv's path, its `pyvenv.cfg`, its interpreter's bytes and the site-packages files that run at start
+(`.pth`, `sitecustomize.py`, `usercustomize.py`): approving one venv never approves another, and the venv is trusted
+as a whole install (a module changed inside it does not ask again). An approval also holds its kind: a file's never
+approves a command or a venv with the same sha256.
 
 The code that runs is the bytes the gate hashed: `checked_bytes(path)` reads a file once for the loader and refuses
 when it no longer has the sha256 the gate let run.
@@ -214,23 +216,25 @@ def _sha_file(path: Path) -> str:
 
 def venv_item(name: str, python) -> CodeItem:
     """A template plugin's interpreter from the workspace's `venvs:` map (a pack never sets venvs). Its sha256 covers
-    the venv's place and what decides what runs there: the interpreter path as named (not resolved: two venvs share
-    one base binary), the resolved binary's bytes, `pyvenv.cfg`, and every site-packages `.pth` file (they run code at
-    start). FileNotFoundError when the interpreter is not there."""
+    the venv's place and what runs at its start: the interpreter path as named (not resolved: two venvs share one
+    base binary), the resolved binary's bytes, `pyvenv.cfg`, and every site-packages `.pth`, `sitecustomize.py` and
+    `usercustomize.py`. The venv is trusted as a whole install: a module changed inside it does not ask again.
+    FileNotFoundError when the interpreter is not there."""
     py = Path(python).expanduser().absolute()
     binary = py.resolve()
     venv = py.parent.parent
     cfg = venv / "pyvenv.cfg"
-    pth = sorted({p for pat in ("lib/python*/site-packages/*.pth", "Lib/site-packages/*.pth") for p in venv.glob(pat)
-                  if p.is_file()}) if cfg.is_file() else []
+    pats = [f"{sp}/{f}" for sp in ("lib/python*/site-packages", "Lib/site-packages")
+            for f in ("*.pth", "sitecustomize.py", "usercustomize.py")]
+    pth = sorted({p for pat in pats for p in venv.glob(pat) if p.is_file()}) if cfg.is_file() else []
     parts = {"path": str(py), "interpreter": _sha_file(binary),
              "pyvenv.cfg": _sha_file(cfg) if cfg.is_file() else "",
-             "pth": {p.relative_to(venv).as_posix(): _sha_file(p) for p in pth}}
+             "startup": {p.relative_to(venv).as_posix(): _sha_file(p) for p in pth}}
     sha = hashlib.sha256(json.dumps(parts, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     lines = [f"interpreter {binary}"]
     if cfg.is_file():
         lines += [f"{cfg}:", *cfg.read_text(encoding="utf-8", errors="replace").splitlines()[:PREVIEW_LINES]]
-    lines += [f".pth {p.relative_to(venv).as_posix()}" for p in pth]
+    lines += [f"runs at start: {p.relative_to(venv).as_posix()}" for p in pth]
     return CodeItem("venv", name, str(py), "workspace", sha, "\n".join(lines))
 
 
@@ -357,12 +361,19 @@ def _approvals() -> list[dict]:
     return out
 
 
+def _family(kind) -> str:
+    """What an approval is of: a file's bytes, a command's name and argv, or a venv."""
+    return {"command-destination": "command", "venv": "venv"}.get(str(kind or ""), "file")
+
+
 def approved(item: CodeItem) -> bool:
-    """By sha256 alone: the same bytes are the same approval wherever they are (a venv's and a command's sha256
-    already hold their place and name)."""
+    """By sha256 and the kind of thing approved: the same bytes are the same approval wherever they are (a venv's and a
+    command's sha256 already hold their place and name), but a file's approval never approves a command or a venv
+    with the same sha256, nor the other way round."""
     if item.source == "bundled" or item.source.startswith("entry-point:"):
         return True
-    return any(item.sha256 in a for a in _approvals())
+    want = _family(item.kind)
+    return any(item.sha256 in a and _family(a[item.sha256].get("kind")) == want for a in _approvals())
 
 
 def _save(entries: dict) -> None:

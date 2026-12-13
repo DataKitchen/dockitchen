@@ -38,11 +38,17 @@ DocKitchen reads and writes these places, and no others:
 
 Code that comes with the workspace asks before it runs: a python step file (the workspace's `steps/` and `actions`
 folder, a template's `plugins/`, a document's recipe), a step or backend plugin named by the `plugins:` map of the
-workspace or its org pack, a destination plugin file, and the `argv` of a `command` destination. On a terminal
+workspace or its org pack, a destination plugin file, a writer voice's `check.py` (a draft, a guard step,
+`dockitchen test`), a workspace venv, and the `argv` of a `command` destination; `dockitchen plugin check` asks
+before it runs a step plugin. On a terminal
 DocKitchen shows what will run and asks `Run it? [y/N]`; anywhere else it refuses (exit 2) and says how to approve
 it with `dockitchen trust approve` or in the app. <!-- claim: code-trust-boundary -->
 
-An approval is for one file's content at one path. A changed or moved file asks again.
+An approval is for a file's content, wherever the file is: a changed file asks again; moving or copying it does not
+(a new document's copy of an approved template runs without asking). A `venv`'s approval is for that venv (its path,
+`pyvenv.cfg`, interpreter and the site-packages files that run at start), trusted as a whole install; a `command`
+destination's is for its name and argv. An approval of a file never approves a command or a venv. The code that runs
+is the bytes that were checked. Under replay a refused step stops the replay (exit 1).
 <!-- claim: trust-change-asks-again -->
 
 Installed packages (entry points) and the code that ships with DocKitchen are trusted by install: they run without

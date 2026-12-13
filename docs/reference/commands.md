@@ -676,8 +676,10 @@ destination's `argv` as the publish resolves it. Installed packages and DocKitch
 is for a file's content, kept in `~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when
 that is set): a changed file asks again; moving or copying it does not (a new document's template copy runs without
 asking when the template's code was approved). A `command` destination's approval is for its name and argv together;
-a `venv`'s is for that venv (its path, `pyvenv.cfg`, interpreter and site-packages `.pth` files), so approving one
-venv never approves another. The code that runs is the bytes that were checked, read once. Approvals never go into a
+a `venv`'s is for that venv (its path, `pyvenv.cfg`, interpreter, and the site-packages files that run at start:
+`.pth`, `sitecustomize.py`, `usercustomize.py`), so approving one venv never approves another. A venv is trusted as a
+whole install: a module changed inside it does not ask again. An approval is of one kind (a file, a command, a venv):
+a file's never approves a command or a venv with the same sha256. The code that runs is the bytes that were checked, read once. Approvals never go into a
 document, a prompt or a replay. Replay (`dockitchen replay`, `check-replay`) stops at a refused step like at any
 failed step: it exits 1, not 2.
 

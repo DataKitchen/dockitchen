@@ -534,3 +534,37 @@ def test_load_runs_the_checked_bytes(doc, tmp_path, monkeypatch):
     with pytest.raises(workspace.WorkspaceError, match="changed after it was checked"):
         publishers._load(mine)
     assert not canary.exists()
+
+
+def test_venv_startup_files_ask_modules_do_not(tmp_path):
+    """sitecustomize.py and usercustomize.py run at start: changing or adding one asks again. Any other module in the
+    venv is part of the install it was trusted as."""
+    py = _fake_venv(tmp_path / "v")
+    sp = tmp_path / "v" / "lib" / "python3.13" / "site-packages"
+    trust.approve([trust.venv_item("img", py)], "pat")
+    (sp / "somepkg.py").write_text("X = 1\n")
+    assert trust.approved(trust.venv_item("img", py))
+    (sp / "sitecustomize.py").write_text("import os\n")
+    assert not trust.approved(trust.venv_item("img", py))
+    trust.approve([trust.venv_item("img", py)], "pat")
+    (sp / "usercustomize.py").write_text("import sys\n")
+    assert not trust.approved(trust.venv_item("img", py))
+    (sp / "usercustomize.py").unlink()
+    (sp / "sitecustomize.py").write_text("import os  # changed\n")
+    assert not trust.approved(trust.venv_item("img", py))
+
+
+def test_approval_kind_does_not_cross(tmp_path):
+    """A file's approval never approves a command or a venv with the same sha256, nor the other way round."""
+    f = tmp_path / "x.py"
+    f.write_text("X = 1\n")
+    file_item = trust.item_for_file("python-step", f, "workspace")
+    cmd = trust.CodeItem("command-destination", "c", "destination:c", "workspace", file_item.sha256, "cat")
+    venv = trust.CodeItem("venv", "v", "/v/bin/python", "workspace", file_item.sha256, "")
+    trust.approve([file_item], "pat")
+    assert trust.approved(file_item) and not trust.approved(cmd) and not trust.approved(venv)
+    other = trust.item_for_file("step-plugin", f, "pack:x")       # another file kind: the same bytes, approved
+    assert trust.approved(other)
+    trust.forget(file_item.sha256)
+    trust.approve([cmd], "pat")
+    assert trust.approved(cmd) and not trust.approved(file_item) and not trust.approved(venv)
