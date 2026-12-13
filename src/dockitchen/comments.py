@@ -96,12 +96,15 @@ _Dumper.add_representer(str, _str)
 
 def dumps(c: Comment) -> str:
     """The file's text. Any body round-trips exactly: when the readable form would not (PyYAML falls back from a
-    block for some text, but not every case), the plain quoted form is used."""
+    block for some text, but not every case), the plain quoted form is used, then the escaped ASCII form (U+0085,
+    a line break to YAML, survives only escaped). BadInput when none does."""
     data = c.to_dict()
-    text = yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=4096)
-    if yaml.safe_load(text) != data:
-        text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-    return text
+    for text in (yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=4096),
+                 yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+                 yaml.safe_dump(data, sort_keys=False, allow_unicode=False)):    # escapes: U+0085 and friends
+        if yaml.safe_load(text) == data:
+            return text
+    raise _bad("the text cannot be kept exactly in a comment file (an unusual character); remove it and retry")
 
 
 def _doc_root(doc: str) -> Path:

@@ -336,3 +336,11 @@ def test_failed_commit_leaves_no_comment_file(ws):
     hook.unlink()
     c = comments.resolve(DOC, top.id)
     assert c.status == "resolved" and git(ws.root, "status", "--porcelain") == ""
+
+
+def test_next_line_character_round_trips(ws):
+    """Review P14: U+0085 (a line break to YAML) survives only escaped: the file falls back to the ASCII form."""
+    body = "x\x85y and   too"
+    c = comments.add(DOC, body)
+    assert comments.get(DOC, c.id).body == body
+    assert "\\N" in comment_file(ws, c.id).read_text(encoding="utf-8")

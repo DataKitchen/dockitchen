@@ -143,7 +143,7 @@ def _generated(root) -> list[str]:
     out = []
     for f in paths:
         try:
-            rel = Path(f).resolve().relative_to(Path(top).resolve()).as_posix()
+            rel = (Path(f).parent.resolve() / Path(f).name).relative_to(Path(top).resolve()).as_posix()
         except ValueError:
             continue
         if _run(root, "ls-files", "--error-unmatch", "--", rel).returncode == 0:

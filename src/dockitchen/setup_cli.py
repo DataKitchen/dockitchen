@@ -407,6 +407,9 @@ def commit_cmd(argv: list[str]) -> int:
     if not top:
         raise WorkspaceError(f"{ws} is not in a git repo; run git init there or dockitchen connect git")
     paths = [Path(p).expanduser().resolve() for p in a.paths]
+    for given, p in zip(a.paths, paths):
+        if gitsync._run(top, "check-ignore", "-q", "--", str(p)).returncode == 0:
+            raise WorkspaceError(f"{given} is ignored by git; not committed")
     try:
         known = all(p.exists() or gitsync._run(top, "ls-files", "--", str(p)).stdout.strip() for p in paths)
         if known and not gitsync.changed(Path(top), paths):   # e.g. a command under git.sync auto committed them

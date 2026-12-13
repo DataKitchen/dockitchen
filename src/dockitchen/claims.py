@@ -54,8 +54,16 @@ def _now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
 
 
+TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})?$")
+
+
 def _time(value: str) -> dt.datetime:
-    t = dt.datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    """A claim's time, read the same on every Python (3.10's fromisoformat takes less than 3.11's): only
+    `YYYY-MM-DDTHH:MM:SS[.ffffff](+HH:MM|Z)`; ValueError for anything else."""
+    text = str(value).strip()
+    if not TIME_RE.match(text):
+        raise ValueError(f"not a time: {text[:40]!r}")
+    t = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
     return t if t.tzinfo is not None else t.replace(tzinfo=dt.timezone.utc)
 
 

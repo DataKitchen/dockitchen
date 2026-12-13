@@ -216,7 +216,8 @@ def after(cmd: str, args: argparse.Namespace, code: int) -> None:
                 return
             sha = gitsync.commit(top, own, _message(cmd, docs))
         except gitsync.SyncError as e:
-            jsonout.warn(f"not committed: {e}")
+            jsonout.warn(f"not committed: {e}; the next step command on {', '.join(docs)} will refuse until these "
+                         f"are committed (dockitchen commit)")
             return
         print(f"committed {sha[:7]}")
         jsonout.put(commit=sha)

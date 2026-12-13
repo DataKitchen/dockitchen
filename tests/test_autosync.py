@@ -668,3 +668,41 @@ def test_git_errors_are_scrubbed():
                                                  "?token=tok3nSECRET': 403\nhint: retry\n")
     msg = gitsync._err(p)
     assert "tok3nSECRET" not in msg and "git.example" in msg and "hint" not in msg
+
+
+def test_symlinked_thumbnail_is_not_a_generated_file(capsys, lib_ws, tmp_path):
+    """Review P19: a thumbnail that is a symlink is never put back to HEAD for the person: it is not the engine's."""
+    from dockitchen import library
+    thumbs = lib_ws["root"] / "state" / "library" / "thumbs"
+    thumbs.mkdir(exist_ok=True)
+    target = tmp_path / "elsewhere.jpg"
+    target.write_bytes(b"\xff\xd8 mine")
+    try:
+        (thumbs / "link.jpg").symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks need extra rights here (Windows)")
+    (thumbs / "real.jpg").write_bytes(b"\xff\xd8 real")
+    names = [p.name for p in library.generated()]
+    assert "real.jpg" in names and "link.jpg" not in names
+
+
+def test_commit_of_an_ignored_path_says_so(capsys, ws):
+    """Review P20: committing a path git ignores names it."""
+    (ws["root"] / ".gitignore").write_text("scratch/\n")
+    (ws["root"] / "scratch").mkdir()
+    (ws["root"] / "scratch" / "x.txt").write_text("x\n")
+    code, out, err = call(capsys, ws, "commit", "-m", "x", "scratch/x.txt", "--json")
+    assert code == 2 and json.loads(out)["error"] == "scratch/x.txt is ignored by git; not committed"
+
+
+def test_failed_step_commit_warns_the_next_will_refuse(capsys, ws):
+    """Review P20: a step commit that fails says the next step command on the document refuses until it is done."""
+    drafted(capsys, ws)
+    hook = ws["root"] / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", "--json",
+                          responses=[f"<text>{DRAFT}</text>"])
+    assert code == 0, out + err
+    assert any("the next step command on demo will refuse until these are committed" in w
+               for w in json.loads(out)["warnings"])
