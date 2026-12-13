@@ -85,6 +85,13 @@ def kill_group(proc: subprocess.Popen) -> None:
         pass
 
 
+def signal_group(pgid: int, sig: int) -> None:
+    """Send `sig` to POSIX process group `pgid` (`os.killpg`). Windows has no process groups to signal: does nothing
+    there (stop a tree with `kill_group` or `taskkill /T`). Raises OSError as `os.killpg` does."""
+    if not WINDOWS:
+        os.killpg(pgid, sig)
+
+
 @contextlib.contextmanager
 def file_lock(path: Path):
     """An exclusive lock on `path` (created if missing), held for the `with` block; waits for another holder."""

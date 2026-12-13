@@ -49,6 +49,14 @@ def test_kill_group_never_raises_on_a_dead_process():
     portable.kill_group(proc)
 
 
+def test_signal_group_is_a_no_op_on_windows(monkeypatch):
+    calls = []
+    monkeypatch.setattr(portable, "WINDOWS", True)
+    monkeypatch.setattr(portable.os, "killpg", lambda *a: calls.append(a), raising=False)
+    portable.signal_group(12345, 9)
+    assert calls == []
+
+
 def test_file_lock_waits_for_another_process(tmp_path):
     lock = tmp_path / ".lock"
     code = ("import sys, time\nfrom pathlib import Path\nfrom dockitchen import portable\n"

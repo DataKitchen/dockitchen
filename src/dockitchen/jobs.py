@@ -606,7 +606,7 @@ def _signal(found: dict[int, int], sig: int) -> None:
     mine = os.getpgrp()
     for g in set(found.values()) - {mine}:
         try:
-            os.killpg(g, sig)
+            portable.signal_group(g, sig)
         except OSError:
             pass
     for pid in found:
