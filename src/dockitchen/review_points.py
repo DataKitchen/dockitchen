@@ -2,8 +2,8 @@
 
     <reviewer> <number> [<severity>] [picked] <text>
 
-One row per point, in the reviewers' order: who made it, its number in that reviewer's list, its severity (high,
-medium or low; medium when untagged), whether the meta-reviewer picked it (when `meta/<step>.apply.txt` exists), and
+One row per point, by reviewer name: who made it, its number in that reviewer's list, its severity (high,
+medium or low; medium when untagged), whether the meta-reviewer picked it (its `[business 1, editor 2]` attributions in `meta/<step>.apply.txt`), and
 its text on one line. Read-only. A person or an agent reads this to choose points for `apply-review`, whose body is
 the chosen points' text, one per line. With --json: `step`, `doc`, `points: [{reviewer, number, severity, text,
 picked}]`, `picked: [<the meta-reviewer's picked lines>]`.
@@ -20,11 +20,33 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def _same(point: str, pick: str) -> bool:
-    """The picked line is the point's text (the meta-reviewer numbers it and may shorten it)."""
-    pick = re.sub(r"^\d+[.)]\s*", "", _flat(pick)).lower()
-    point = point.lower()
-    return bool(pick) and (pick in point or point in pick)
+_ATTRIBUTION = re.compile(r"^\s*\d+[.)]\s*\[([^\]]*)\]")
+
+
+def attributions(pick: str) -> set[tuple[str, int]]:
+    """The (reviewer label, number) pairs a picked line names: `1. [business 1, editor 1] "quote": ...` gives
+    {("business", 1), ("editor", 1)}. The label is the reviewer's short name (the workspace's reviewer_labels)."""
+    m = _ATTRIBUTION.match(pick)
+    out = set()
+    for part in (m.group(1).split(",") if m else []):
+        label, _, n = part.strip().rpartition(" ")
+        if label and n.isdigit():
+            out.add((label.strip().lower(), int(n)))
+    return out
+
+
+def is_picked(reviewer: str, number: int, text: str, picks: list[str], label: str | None = None) -> bool:
+    """The meta-reviewer picked this point: a picked line's attribution names its reviewer (by label or file name)
+    and number; a line with no attribution counts only when it is exactly the point's text."""
+    names = {(label or reviewer).lower(), reviewer.lower()}
+    for pick in picks:
+        named = attributions(pick)
+        if named:
+            if any((n, number) in named for n in names):
+                return True
+        elif re.sub(r"^\d+[.)]\s*", "", _flat(pick)).lower() == text.lower():
+            return True
+    return False
 
 
 def read(doc: str, step: str) -> tuple[list[dict], list[str]]:
@@ -34,6 +56,7 @@ def read(doc: str, step: str) -> tuple[list[dict], list[str]]:
     from dockitchen.engine.config import doc_paths
     from dockitchen.engine.reviews import parse_points
     from dockitchen.engine.steps import list_steps
+    from dockitchen.library import reviewer_label
     steps = {s.id: s for s in list_steps(doc)}
     if step not in steps:
         raise BadInput(f"{doc} has no step {step}")
@@ -51,7 +74,7 @@ def read(doc: str, step: str) -> tuple[list[dict], list[str]]:
         for p in parse_points(r.read_text(encoding="utf-8"), r.stem):
             text = _flat(p.text)
             points.append({"reviewer": p.reviewer, "number": p.number, "severity": p.severity, "text": text,
-                           "picked": any(_same(text, k) for k in picked)})
+                           "picked": is_picked(p.reviewer, p.number, text, picked, reviewer_label(p.reviewer))})
     return points, picked
 
 

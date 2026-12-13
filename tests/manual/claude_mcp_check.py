@@ -94,6 +94,21 @@ def tool_calls(stdout: str) -> dict[str, list[bool]]:
     return out
 
 
+def results_text(stdout: str) -> str:
+    """The text of every tool result in claude's stream-json output."""
+    out = []
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        msg = ev.get("message") if isinstance(ev, dict) else None
+        for part in (msg.get("content") if isinstance(msg, dict) else None) or []:
+            if isinstance(part, dict) and part.get("type") == "tool_result":
+                out.append(json.dumps(part.get("content", "")))
+    return "\n".join(out)
+
+
 def check(clone: Path, stdout: str = "") -> str | None:
     """None when the document is as the prompt asked; else what is missing."""
     doc_dir = clone / "docs" / DOC
@@ -115,7 +130,7 @@ def check(clone: Path, stdout: str = "") -> str | None:
         return f"no apply-review step from the second review {last} made by apply_points (only the meta-review's)"
     if not any(list((doc_dir / "build" / s["id"]).glob("runs/*/document.md")) for s in mine):
         return "the apply_points step has no run"
-    if not any(s["id"] in stdout for s in mine):
+    if not any(s["id"] in results_text(stdout) for s in mine):
         return "the apply_points step id is not in claude's tool results"
     return None
 
