@@ -222,8 +222,13 @@
     form.append(row);
 
     var busy = false;
-    function fail(msg, field) {
+    function fail(msg, field, doc) {
       err.textContent = msg;
+      if (doc) {         // the document was made but its first draft did not start: link to it
+        var a = el('a', null, 'Open ' + doc);
+        a.href = '/docs/' + encodeURIComponent(doc);
+        err.append(' ', a);
+      }
       err.hidden = false;
       if (field) field.focus();
     }
@@ -243,7 +248,7 @@
           function (e) {
             busy = false;
             brief.disabled = go.disabled = false;
-            fail(e.error || 'The document could not be started.');
+            fail(e.error || 'The document could not be started.', null, e.doc);
           });
     }
     form.onsubmit = function (e) { e.preventDefault(); submit(true); };

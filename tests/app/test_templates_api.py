@@ -103,7 +103,7 @@ def test_template_page_fields_and_grouped_comments(app):
     assert t["label"] == "Post" and t["calls"] == 5 and t["used"]["count"] == 2
     assert t["rules"] == [] and t["shape"] == "Required: section:faq" and t["plugins"] == []
     assert t["steps"] == ["Draft from the brief", "Tidy", "Review by Editor", "Meta-reviewer picks the points",
-                          "Apply the picks"]
+                          "Apply the picks", "Publish to Site and Blog"]
     assert t["inputs"] == [{"key": "title", "label": "Title", "type": "line", "required": True, "hint": ""},
                            {"key": "audience", "label": "Reader", "type": "line", "required": False, "hint": ""}]
     assert [(v["version"], bool(v["commit"]), bool(v["at"])) for v in t["versions"]] == [(1, True, True)]
@@ -170,9 +170,6 @@ def test_start_with_draft_starts_job_with_estimate(ws, app, monkeypatch):
                     "files": {"body.md": "Draft it."}, "estimate": 5}
 
 
-@pytest.mark.xfail(reason="bridge.start_job refuses {step} in any call; jobs.py itself fills it from the call before "
-                          "(Task 1 bug, reported in task-5-report.md). Passes once start_job allows {step} after the first call",
-                   strict=False)
 def test_start_with_draft_really_starts_a_job(ws, app):
     r = post(app, "/api/templates/post/start", {"inputs": {"title": "Real job"}, "draft": True}).json()
     assert "estimate_calls" in r, r

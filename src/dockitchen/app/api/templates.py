@@ -162,7 +162,7 @@ def _input(i: dict) -> dict:
     return {"key": i["key"], "label": i["label"], "type": typ, "required": bool(i.get("required")), "hint": hint}
 
 
-def _steps(t: dict, reviewers: list[str]) -> list[str]:
+def _steps(t: dict, reviewers: list[str], destinations: list[str]) -> list[str]:
     out = ["Draft from the brief"]
     for s in t.get("steps") or []:
         out.append(str(s.get("label") or s.get("id") or s.get("action") or "Step"))
@@ -173,6 +173,8 @@ def _steps(t: dict, reviewers: list[str]) -> list[str]:
             out += ["Meta-reviewer picks the points", "Apply the picks"]
         else:
             out.append("You pick the points")
+    if destinations:
+        out.append("Publish to " + _plain_list(destinations))
     return out
 
 
@@ -250,7 +252,7 @@ def one(req: Request) -> dict:
                     "documents": documents, "comments": notes})
         if t is not None:
             out.update({"rules": [str(r) for r in t.get("rules") or []], "shape": _shape(t),
-                        "steps": _steps(t, out["reviewers"]), "plugins": _plugins(t),
+                        "steps": _steps(t, out["reviewers"], out["destinations"]), "plugins": _plugins(t),
                         "inputs": [_input(i) for i in t.get("inputs") or []]})
         return out
 

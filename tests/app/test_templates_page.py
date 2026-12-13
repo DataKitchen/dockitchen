@@ -70,7 +70,8 @@ def test_list_and_template_page_sections(page, tpl_proc):
     assert "Destination | Site, Blog" in kv and "Version | v1 · every document below is on v1" in kv
     assert "Reviewers | Editor" in kv and "Required: section:faq" in kv
     assert texts(page, "ol.steps li") == ["Draft from the brief", "Tidy", "Review by Editor",
-                                          "Meta-reviewer picks the points", "Apply the picks"]
+                                          "Meta-reviewer picks the points", "Apply the picks",
+                                          "Publish to Site and Blog"]
     assert page.locator("h2", has_text="Documents made from it").count() == 1
     assert "A title" in page.locator("table").inner_text()
     assert "Cut the intro." in page.locator(".tcomments").inner_text()
@@ -139,6 +140,22 @@ def test_cli_error_shown_in_form(page, tpl_proc, tpl_ws):
     assert "question must end with '?'" in page.locator(".err").inner_text()
     assert page.url.endswith("/templates/ask") and not (tpl_ws.docs / "no-question-mark").exists()
     assert page.get_by_role("button", name="Start document").is_enabled()
+
+
+def test_made_but_draft_did_not_start_links_to_the_document(page, tpl_proc):
+    open_app(page, tpl_proc, "/templates/post")
+    ready(page)
+    page.route("**/api/templates/post/start", lambda r: r.fulfill(
+        status=409, content_type="application/json",
+        body=json.dumps({"error": "x-doc was made, but its first draft did not start: boom", "doc": "x-doc"})))
+    page.fill("[name=title]", "X doc")
+    page.get_by_role("button", name="Start document").click()
+    page.wait_for_function("() => !document.querySelector('.err').hidden")
+    assert "did not start: boom" in page.locator(".err").inner_text()
+    link = page.locator(".err a")
+    assert link.get_attribute("href") == "/docs/x-doc"
+    link.click()
+    page.wait_for_url("**/docs/x-doc")
 
 
 def test_like_prefills_from_a_document(page, tpl_proc):
