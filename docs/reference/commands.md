@@ -635,9 +635,11 @@ browser on the link unless `--no-browser`; `--port 0` (the default) lets the sys
 ### `dockitchen trust list`
 
 Code from a workspace, a template or an org pack runs only after you approve it on your computer: a python step file
-(the workspace's `actions` folder, a template's `plugins/`, a document's recipe), a step plugin named by the
-workspace's or the org pack's `plugins:` map (its manifest and the files it runs), a destination plugin file (and the
-publisher files next to it), a template plugin's `venv` interpreter, and a `command` destination's `argv`. Installed
+and the code it can import (every .py in the document's recipe, its template snapshot included, or in the `actions`
+folder), a writer voice's `check.py`, a step plugin named by the workspace's or the org pack's `plugins:` map (its
+manifest and every .py beside it), a destination plugin file (and the publisher files next to it), a template
+plugin's `venv` interpreter (and the `plugin_pythonpath` folders' .py files), and a `command` destination's `argv` as
+the publish resolves it. Installed
 packages and DocKitchen's own code never ask. An approval is for one file's content at one real path, kept in
 `~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when that is set): a changed or moved
 file asks again. Approvals never go into a document, a prompt or a replay.

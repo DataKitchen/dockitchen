@@ -135,11 +135,12 @@ def test_changed_file_asks_again(doc, capsys):
 def test_moved_file_asks_again(doc, capsys):
     code_file = _python_step(doc)
     trust.approve(trust.python_step_items(doc, "code/step.py", code_file), "pat")
-    other = _python_step(doc, name="other.py", sid="s003")      # the same bytes at another path
-    assert hashlib.sha256(other.read_bytes()).digest() == hashlib.sha256(code_file.read_bytes()).digest()
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    other = code_file.with_name("moved.py")         # the same bytes at another path
+    code_file.rename(other)
+    add(doc, "s003", after="s001", action="python", run="code/moved.py")
     code, out, err = _cli(capsys, "run", doc, "s003")
     assert code == 2 and f"python-step {other.resolve()}" in err
-    assert _cli(capsys, "run", doc, "s002")[0] == 0
 
 
 def test_template_plugin_and_venv_gated(doc, capsys):
@@ -293,7 +294,10 @@ def test_approve_from_audit_list(doc, capsys, tmp_path):
     code, out, err = _cli(capsys, "trust", "approve", "--from-audit", f, "--yes")
     assert code == 2 and f"not approved: {stale}: it changed since the audit" in err
     assert "approved 1 item" in out and f"python-step  document:{doc}  {good.resolve()}" in out
-    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    [good_item] = [i for i in trust.python_step_items(doc, "code/step.py", good) if i.path == str(good.resolve())]
+    assert trust.approved(good_item)
+    assert not any(trust.approved(i) for i in trust.python_step_items(doc, "code/stale.py", stale)
+                   if i.path == str(stale.resolve()))
     assert _cli(capsys, "run", doc, "s003")[0] == 2
 
 
@@ -380,3 +384,34 @@ def test_from_audit_command_step_matches_the_publish(doc, tmp_path, capsys):
     assert code == 0, out + err
     CommandDestination().publish(Document.parse(SAMPLE), {"argv": argv, "doc_root": str(doc_paths(doc).root)})
     assert canary.exists()
+
+
+def test_recipe_siblings_and_voice_check_gated(doc, capsys, tmp_path):
+    """What the step can import asks too (every .py in the document's recipe), and a writer voice's check.py asks
+    before the model is called (it runs on the draft afterwards), as `dockitchen audit` lists them."""
+    code_file = _python_step(doc)
+    helper = code_file.with_name("helper.py")
+    helper.write_text("X = 1\n")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and f"python-step {helper.resolve()} (document:{doc})" in err
+    add(doc, "s003", after="s001", action="revise", body="Shorter.")
+    responses = tmp_path / "answers.json"
+    responses.write_text(json.dumps(["<text>never used</text>"]))
+    os.environ["WRITER_FAKE_RESPONSES"] = str(responses)
+    try:
+        os.environ["WRITER_BACKEND"] = "fake"
+        code, out, err = _cli(capsys, "run", doc, "s003")
+    finally:
+        os.environ.pop("WRITER_FAKE_RESPONSES", None)
+        os.environ.pop("WRITER_BACKEND", None)
+    assert code == 2 and "check.py" in err and "unapproved code: python-step" in err
+    assert latest_run(doc, "s003") is None
+
+
+def test_plugin_pythonpath_gated_with_the_venv(doc, capsys, tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "toolkit.py").write_text("def draw():\n    pass\n")
+    _set_ws(venvs={"img": sys.executable}, plugin_pythonpath=[str(lib)])
+    items = trust.venv_items("img", sys.executable)
+    assert [i.kind for i in items] == ["venv", "python-step"] and items[1].path == str((lib / "toolkit.py").resolve())

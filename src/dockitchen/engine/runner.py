@@ -411,6 +411,7 @@ def _text_action(r: _Run, backend) -> Document:
     st = r.step
     _check_target(r)
     persona = _personas(r)[0]
+    _trusted(r, lambda trust: trust.voice_check_items(persona.check_script))   # its check.py runs after the call
     seed = doc_paths(r.doc).seed
     previous = latest_document(r.doc, st.id) if st.action == "draft" else None
     reviews = None
@@ -923,7 +924,7 @@ def _python_in_venv(r: _Run, path: Path, ctx: Ctx) -> Document:
     if py is None or not py.exists():
         raise _Stopped("python-error", f"{st.run}: venv {name!r} not found (known: {', '.join(ws.venvs)}; "
                                        f"looked for {py})")
-    _trusted(r, lambda trust: [trust.venv_item(name, py)])
+    _trusted(r, lambda trust: trust.venv_items(name, py))
     job, res = r.run_dir / "plugin-job.json", r.run_dir / "plugin-result.json"
     job.write_text(json.dumps({"plugin": str(path), "doc_text": r.parent.render(), "target": st.target,
                                "note": st.body, "params": ctx.params, "run_dir": str(r.run_dir),

@@ -1,10 +1,12 @@
 """Trust for code (Step 2.5, Design call 10): code from a workspace, a template or an org pack runs only after the
 person approved it, by its content.
 
-Code that asks first: a python step file (the workspace's `actions` folder, a template's `plugins/`, a document's
-recipe), a step plugin named by the workspace's or the org pack's `plugins:` map (its manifest and the files it
-runs), a destination plugin file (and the publisher files next to it, which it may import), a template plugin's
-`venv` interpreter, and a `command` destination's `argv`. Installed packages (entry points) and DocKitchen's own
+Code that asks first, as `dockitchen audit` lists it: a python step file and what it can import (every .py in the
+document's recipe, its template snapshot included, or in the `actions` folder), a writer voice's `check.py` (asked
+before the model call), a step plugin named by the workspace's or the org pack's `plugins:` map (its manifest, every
+.py beside it and the files it names), a destination plugin file (and the publisher files next to it, which it may
+import), a template plugin's `venv` interpreter (and the `plugin_pythonpath` folders' .py files), and a `command`
+destination's argv as the publish resolves it. Installed packages (entry points) and DocKitchen's own
 bundled code are trusted by install and never ask.
 
 An approval is per content and place: the file's sha256 plus its real path, kept in the user's
@@ -119,7 +121,8 @@ def item_for_file(kind: str, path, source: str, name: str | None = None) -> Code
 
 
 def command_sha(dest_name: str, argv: list[str]) -> str:
-    text = json.dumps({"argv": list(argv), "destination": dest_name}, sort_keys=True, separators=(",", ":"))
+    text = json.dumps({"argv": [str(a) for a in argv], "destination": dest_name}, sort_keys=True,
+                      separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -127,7 +130,7 @@ def item_for_command(dest_name: str, argv: list[str], source: str, path: str = "
     """A `command` destination's argv: sha256 of the canonical JSON `{"argv": argv, "destination": dest_name}`."""
     import shlex
     return CodeItem("command-destination", dest_name, path or f"destination:{dest_name}", source,
-                    command_sha(dest_name, argv), " ".join(shlex.quote(a) for a in argv))
+                    command_sha(dest_name, argv), " ".join(shlex.quote(str(a)) for a in argv))
 
 
 def _settings():
@@ -162,11 +165,18 @@ def source_of(path) -> str:
     return "workspace"
 
 
+def _py_files(folder: Path) -> list[Path]:
+    return sorted(p for p in Path(folder).rglob("*.py") if p.is_file()) if Path(folder).is_dir() else []
+
+
 def python_step_items(doc: str, run: str, path) -> list[CodeItem]:
-    """A python step's file: `template:<t>/...` (the document's template snapshot) is `template:<t>`, `actions/x.py`
-    the workspace's (or the pack's) actions folder, any other the document's recipe. Bundled code: none."""
+    """A python step's file and the code it can import, as `dockitchen audit` lists them: in a document's recipe
+    (its own code or its template snapshot, `template:<t>/...`) every .py in that recipe; in the `actions` folder
+    every .py there. Sources: `template:<t>`, `document:<doc>`, or the actions folder's (workspace or pack). Bundled
+    code: none."""
     if is_bundled(path) or not Path(path).is_file():     # a missing file: the step says so when it loads it
         return []
+    path = Path(path).resolve()
     if run.startswith("template:"):
         parts = Path(run.split(":", 1)[1]).parts
         source = f"template:{parts[0] if parts else '?'}"
@@ -174,12 +184,32 @@ def python_step_items(doc: str, run: str, path) -> list[CodeItem]:
         source = source_of(path)
     else:
         source = f"document:{doc}"
-    return [item_for_file("python-step", path, source, name=run)]
+    from dockitchen.engine.config import doc_paths
+    recipe = doc_paths(doc).recipe.resolve()
+    folder = recipe if _inside(path, recipe) else path.parent
+    others = [p for p in _py_files(folder) if p.resolve() != path]
+    return [item_for_file("python-step", path, source, name=run),
+            *(item_for_file("python-step", p, source) for p in others)]
+
+
+def voice_check_items(script) -> list[CodeItem]:
+    """A writer voice's check.py (it runs on every draft in that voice)."""
+    if script is None or is_bundled(script) or not Path(script).is_file():
+        return []
+    return [item_for_file("python-step", script, source_of(script), name="check.py")]
 
 
 def venv_item(name: str, python) -> CodeItem:
     """A template plugin's interpreter from the workspace's `venvs:` map (a pack never sets venvs)."""
     return item_for_file("venv", python, "workspace", name=name)
+
+
+def venv_items(name: str, python) -> list[CodeItem]:
+    """The interpreter and every .py in the workspace's `plugin_pythonpath` folders (on the plugin's PYTHONPATH)."""
+    s = _settings()
+    extra = [p for folder in (s.plugin_pythonpath if s is not None else ()) for p in _py_files(folder)]
+    return [venv_item(name, python), *(item_for_file("python-step", p, source_of(p)) for p in extra
+                                       if not is_bundled(p))]
 
 
 def _pack_name() -> str:
@@ -207,7 +237,7 @@ def step_plugin_items(name: str, registry_source: str, manifest: dict) -> list[C
     if source is None or not path:
         return []
     folder = Path(path).resolve().parent
-    files = [Path(path)]
+    files = [Path(path), *sorted(folder.glob("*.py"))]       # every .py beside the manifest, as the audit lists
     for arg in [*(manifest.get("command") or []), *(manifest.get("files") or [])]:
         p = Path(str(arg))
         p = p if p.is_absolute() else folder / p
