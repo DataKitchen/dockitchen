@@ -635,7 +635,29 @@ browser on the link unless `--no-browser`; `--port 0` (the default) lets the sys
 <!-- 2.5 Task 8 -->
 
 
-<!-- 2.5 Task 9 -->
+### `dockitchen audit`
+
+`dockitchen audit [--json]` lists everything in the workspace that can run code, and every network host DocKitchen
+will talk to. It writes nothing and syncs nothing, and it never imports or runs the code it lists. Like every
+command, it first checks the workspace's `requires`, which loads the org pack: a pinned pack that is not on this
+machine yet is fetched into the cache then. Outside a workspace it exits 2.
+
+`runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the
+workspace's `steps/*.py` and `actions` folder, each template's `plugins/`, each document's recipe python steps),
+`step-plugin`, `backend-plugin` and `destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and
+its org pack, installed entry points and the bundled code), `command-destination` (a destination or publish step that
+runs an `argv`) and `venv` (the workspace's `venvs`). The source is `workspace`, `pack:<name>`, `template:<name>`,
+`document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by install; everything
+else asks before it runs.
+
+`talks to:` has one line per host, `<host>  <why>  (<from>)`, where `why` is `model` (the provider host of each
+configured model: `anthropic` is `api.anthropic.com`, `litellm` the host of the model's provider), `git` (each git
+remote), `org-pack` (the pack's repo), `destination` (a destination's URL) or `notify` (a `notify:` secret's URL). A
+line shows the host only, never a path or a query, where a webhook keeps its secret. `claude-cli` and `codex-cli`
+talk to their CLI's own hosts, which a `note:` line says; the `fake` backend talks to no one.
+
+With `--json`: `{workspace, runs_code: [{kind, name, path, source, sha256, runs, trusted_by_install}], hosts: [{host,
+port, why, from}], notes}`. `dockitchen trust approve --from-audit <file>` reads that `runs_code` list.
 
 ## Hooks
 

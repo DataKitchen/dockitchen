@@ -29,7 +29,7 @@ FORWARDING = {
     # 2.5 Task 8: trust
 
 
-    # 2.5 Task 9: audit
+    "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it

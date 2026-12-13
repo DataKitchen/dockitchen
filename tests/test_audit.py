@@ -1,0 +1,259 @@
+"""`dockitchen audit` (Step 2.5 Task 9, Design call 11): the code a workspace can run and the hosts DocKitchen talks
+to, read-only, without importing what it lists."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import jsonschema
+import yaml
+
+import json_cases
+from dockitchen.audit import command_sha, host_of
+
+SCHEMA = Path(__file__).resolve().parents[1] / "src" / "dockitchen" / "schemas" / "json" / "audit.json"
+SECURITY = Path(__file__).resolve().parent / "security"
+CANARY = "c4n4ry-9f3e1a"
+
+
+def _sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def _write(p: Path, text: str) -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def _git(ws: dict, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ws["root"], check=True, capture_output=True, text=True,
+                          env={**os.environ, **ws["env"]}).stdout
+
+
+def _entry_point(base: Path) -> tuple[Path, Path, Path]:
+    """A package installed in `base` (a folder put on PYTHONPATH) with one `dockitchen.plugins` entry point. Importing
+    its module writes a canary file: the audit must never do that. Returns (the folder, the module, the canary)."""
+    canary = base / "imported.txt"
+    mod = _write(base / "site" / "fakeplug_mod.py",
+                 f'open({str(canary)!r}, "w").write("imported")\nKIND = "backend"\nNAME = "fakeplug"\n'
+                 "API_VERSION = 1\nBACKEND = object\n")
+    info = base / "site" / "fakeplug-1.0.dist-info"
+    _write(info / "METADATA", "Metadata-Version: 2.1\nName: fakeplug\nVersion: 1.0\n")
+    _write(info / "entry_points.txt", "[dockitchen.plugins]\nfakeplug = fakeplug_mod\n")
+    _write(info / "RECORD", "fakeplug_mod.py,,\nfakeplug-1.0.dist-info/METADATA,,\n")
+    return base / "site", mod, canary
+
+
+def each_kind_ws(tmp_path: Path) -> dict:
+    """A git workspace holding one of each kind of code (Design call 11), committed, and an installed entry point.
+    Returns the paths the tests compare with and the environment to run in."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[user]\n\tname = Test Person\n\temail = test@example.com\n"
+                                     "[init]\n\tdefaultBranch = main\n")
+    root = (tmp_path / "ws").resolve()
+    pack = root / "org"
+    _write(pack / "dockitchen.org.yaml", "name: acme\nplugins:\n  packstep: plugins/packstep/plugin.yaml\n")
+    p = {"root": root}
+    p["pack_manifest"] = _write(pack / "plugins" / "packstep" / "plugin.yaml", yaml.safe_dump(
+        {"name": "packstep", "api_version": 1, "kind": "step", "command": ["{python}", "run.py"]}))
+    p["pack_run"] = _write(pack / "plugins" / "packstep" / "run.py", "print('pack step')\n")
+    p["ws_step"] = _write(root / "steps" / "hello.py", "def run(doc, target, note, ctx):\n    return doc\n")
+    p["action"] = _write(root / "lib" / "actions" / "act.py", "def run(doc, target, note, ctx):\n    return doc\n")
+    p["tpl_plugin"] = _write(root / "templates" / "post" / "plugins" / "img.py", "def run(*a):\n    pass\n")
+    _write(root / "templates" / "post" / "template.yaml", yaml.safe_dump({"name": "post", "label": "Post"}))
+    p["step_manifest"] = _write(root / "plugins" / "echo" / "plugin.yaml", yaml.safe_dump(
+        {"name": "echo", "api_version": 1, "kind": "step", "command": ["{python}", "echo.py"], "files": ["echo.py"]}))
+    p["step_file"] = _write(root / "plugins" / "echo" / "echo.py", "print('echo')\n")
+    p["dest_manifest"] = _write(root / "plugins" / "wiki" / "plugin.yaml", yaml.safe_dump(
+        {"name": "wiki", "api_version": 1, "kind": "destination", "module": "wiki.py"}))
+    p["dest_module"] = _write(root / "plugins" / "wiki" / "wiki.py", "DESTINATION = object\n")
+    p["publisher"] = _write(root / "pubs" / "legacy.py", "def legacy(doc, settings):\n    pass\n")
+    p["command_dest"] = _write(root / "destinations" / "run.yaml", yaml.safe_dump(
+        {"name": "run", "label": "Run", "runs": "server-queue", "how": "command",
+         "settings": {"argv": ["cat", "-n"]}}))
+    recipe = root / "docs" / "alpha" / "recipe"
+    p["doc_code"] = _write(recipe / "code" / "fix.py", "def run(doc, target, note, ctx):\n    return doc\n")
+    _write(recipe / "steps" / "s001-fix.md", "---\nid: s001\nafter: seed\naction: python\nrun: code/fix.py\n---\n")
+    _write(recipe / "steps" / "s002-out.md",
+           "---\nid: s002\nafter: s001\naction: publish\npublisher: command\nargv:\n- wc\n- -l\n---\n")
+    p["venv"] = Path(sys.executable)
+    _write(root / "dockitchen.workspace.yaml", yaml.safe_dump({
+        "org": {"name": "acme", "path": "org"}, "actions": "lib",
+        "plugins": {"echo": "plugins/echo/plugin.yaml", "wiki": "plugins/wiki/plugin.yaml"},
+        "publishers": {"legacy": "pubs/legacy.py"}, "venvs": {"img": sys.executable}}))
+    site, p["ep_module"], p["ep_canary"] = _entry_point(tmp_path / "ep")
+    env = {"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+           "DOCKITCHEN_CACHE": str(home / ".cache" / "dockitchen"), "DOCKITCHEN_WORKSPACE": str(root),
+           "WRITER_BACKEND": "fake", "PYTHONPATH": os.pathsep.join([str(site), os.environ.get("PYTHONPATH", "")]),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    git = {**os.environ, **env}
+    for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "start")):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=git)
+    p["env"] = env
+    return p
+
+
+def _audit(ws: dict, *extra: str, env: dict | None = None) -> tuple[int, str, str]:
+    return json_cases.run_json(["audit", *extra], {**ws["env"], **(env or {})}, ws["root"])
+
+
+def _by_path(report: dict) -> dict[str, dict]:
+    return {i["path"]: i for i in report["runs_code"]}
+
+
+def test_audit_lists_each_kind(tmp_path):
+    ws = each_kind_ws(tmp_path)
+    code, out, err = _audit(ws, "--json")
+    assert code == 0, err
+    report = json.loads(out)
+    items = _by_path(report)
+    real = lambda key: os.path.realpath(ws[key])  # noqa: E731
+    want = {  # path -> (kind, source, name)
+        real("ws_step"): ("python-step", "workspace", "steps/hello.py"),
+        real("action"): ("python-step", "workspace", "actions/act.py"),
+        real("tpl_plugin"): ("python-step", "template:post", "post/plugins/img.py"),
+        real("doc_code"): ("python-step", "document:alpha", "s001 code/fix.py"),
+        real("step_manifest"): ("step-plugin", "workspace", "echo"),
+        real("step_file"): ("step-plugin", "workspace", "echo"),
+        real("pack_manifest"): ("step-plugin", "pack:acme", "packstep"),
+        real("pack_run"): ("step-plugin", "pack:acme", "packstep"),
+        real("dest_manifest"): ("destination-plugin", "workspace", "wiki"),
+        real("dest_module"): ("destination-plugin", "workspace", "wiki"),
+        real("publisher"): ("destination-plugin", "workspace", "legacy"),
+        real("command_dest"): ("command-destination", "workspace", "run"),
+        str(ws["venv"]): ("venv", "workspace", "img"),
+        real("ep_module"): ("backend-plugin", "entry-point:fakeplug", "fakeplug"),
+    }
+    for path, (kind, source, name) in want.items():
+        assert path in items, f"{kind} {path} not listed:\n" + "\n".join(report["lines"])
+        it = items[path]
+        assert (it["kind"], it["source"], it["name"]) == (kind, source, name), it
+        if kind != "command-destination":
+            assert it["sha256"] == _sha(Path(path)), it
+        assert it["trusted_by_install"] == (source.startswith("entry-point:")), it
+    # a command destination's key is its argv and name, not its file; so is a document's command publish step
+    assert items[real("command_dest")]["sha256"] == command_sha("run", ["cat", "-n"])
+    assert items[real("command_dest")]["runs"] == "cat -n"
+    step_file = os.path.realpath(ws["root"] / "docs" / "alpha" / "recipe" / "steps" / "s002-out.md")
+    assert (items[step_file]["kind"], items[step_file]["source"]) == ("command-destination", "document:alpha")
+    assert items[step_file]["sha256"] == command_sha("s002", ["wc", "-l"])
+    # bundled code is listed and trusted by install
+    bundled = [i for i in report["runs_code"] if i["source"] == "bundled"]
+    assert {i["kind"] for i in bundled} == {"backend-plugin", "step-plugin", "destination-plugin"}
+    assert all(i["trusted_by_install"] for i in bundled)
+    # every kind of Design call 11 appears
+    assert {i["kind"] for i in report["runs_code"]} == {"python-step", "step-plugin", "backend-plugin",
+                                                       "destination-plugin", "command-destination", "venv"}
+    # the entry point was listed from its record and source text, never imported
+    assert not ws["ep_canary"].exists()
+    # the text output: `runs code:` then `<kind>  <source>  <path>  <sha12>`, then `talks to:`
+    code, text, err = _audit(ws)
+    assert code == 0, err
+    lines = text.splitlines()
+    assert lines[0] == "runs code:" and "talks to:" in lines
+    it = items[real("tpl_plugin")]
+    assert f"python-step  template:post  {it['path']}  {it['sha256'][:12]}" in lines
+    assert not ws["ep_canary"].exists()
+
+
+def test_audit_hosts(tmp_path):
+    ws = each_kind_ws(tmp_path)
+    root, home = ws["root"], Path(ws["env"]["HOME"])
+    # a remote with a user part and a token, and an scp-like one; a local path remote has no host
+    _git(ws, "remote", "add", "origin", f"https://pat:{CANARY}@git.example.com/team/{CANARY}.git")
+    _git(ws, "remote", "add", "mirror", f"git@mirror.example.org:team/{CANARY}.git")
+    _git(ws, "remote", "add", "local", str(tmp_path / "bare.git"))
+    # an org pack pinned to a repo, used from a local clone (so nothing is fetched)
+    pack = (tmp_path / "pack-clone").resolve()
+    _write(pack / "dockitchen.org.yaml", "name: acme\n")
+    data = yaml.safe_load((root / "dockitchen.workspace.yaml").read_text())
+    data["org"] = {"name": "acme", "repo": f"https://packs.example.net/{CANARY}/acme.git", "rev": "abcdef1"}
+    data["notify"] = [{"on": ["publish"], "kind": "webhook", "secret": "NOTIFY_HOOK"}]
+    (root / "dockitchen.workspace.yaml").write_text(yaml.safe_dump(data))
+    _write(home / ".config" / "dockitchen" / "config.yaml", yaml.safe_dump({
+        "orgs": {"acme": {"path": str(pack)}},
+        "models": {"writer": "anthropic:claude-x", "reviewer": "litellm:openai/gpt-x", "design": "fake:x"}}))
+    _write(root / "destinations" / "hook.yaml", yaml.safe_dump(
+        {"name": "hook", "label": "Hook", "runs": "server-queue", "how": "webhook",
+         "settings": {"url": f"https://hooks.example.com:8443/services/{CANARY}?token={CANARY}"}}))
+    env = {"WRITER_BACKEND": "", "NOTIFY_HOOK": f"https://notify.example.com/hook/{CANARY}?key={CANARY}"}
+    code, out, err = _audit(ws, "--json", env=env)
+    assert code == 0, err
+    report = json.loads(out)
+    rows = {(h["host"], h["port"], h["why"]) for h in report["hosts"]}
+    assert {("api.anthropic.com", 443, "model"), ("api.openai.com", 443, "model"),
+            ("git.example.com", 443, "git"), ("mirror.example.org", 22, "git"),
+            ("packs.example.net", 443, "org-pack"), ("hooks.example.com", 8443, "destination"),
+            ("notify.example.com", 443, "notify")} <= rows, report["hosts"]
+    assert not any(h["host"] == "" or "/" in h["host"] for h in report["hosts"])
+    by_why = {h["why"]: h for h in report["hosts"]}
+    assert by_why["notify"]["from"] == "notify webhook NOTIFY_HOOK"
+    assert any("claude CLI" in n for n in report["notes"]), report["notes"]   # the built-in models run claude-cli
+    # the host only: no token, path, query or user part, in the text or the JSON
+    code, text, err = _audit(ws, env=env)
+    assert code == 0
+    for shown in (out, text, err):
+        assert CANARY not in shown
+    assert "hooks.example.com  destination  (destination hook)" in text.splitlines()
+
+
+def test_audit_json_schema(tmp_path):
+    ws = each_kind_ws(tmp_path)
+    code, out, err = _audit(ws, "--json")
+    assert code == 0, err
+    report = json.loads(out)
+    jsonschema.validate(report, json.loads(SCHEMA.read_text()))
+    assert report["workspace"] == str(ws["root"])
+    assert report["lines"][0] == "runs code:"
+
+
+def test_audit_outside_workspace_exit_2(tmp_path):
+    empty = tmp_path / "nowhere"
+    empty.mkdir()
+    env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path / ".config"),
+           "DOCKITCHEN_WORKSPACE": ""}
+    code, out, err = json_cases.run_json(["audit"], env, empty)
+    assert code == 2 and "dockitchen.workspace.yaml" in err
+    code, out, err = json_cases.run_json(["audit", "--json"], env, empty)
+    assert code == 2
+    assert json.loads(out)["code"] == 2 and "dockitchen.workspace.yaml" in json.loads(out)["error"]
+
+
+def test_audit_writes_nothing(tmp_path):
+    """Read-only: no file opened for writing, made, moved or removed (recorded by tests/security/sitecustomize.py),
+    the git status stays clean, and no org pack is fetched."""
+    ws = each_kind_ws(tmp_path)
+    log = tmp_path / "log.jsonl"
+    data = yaml.safe_load((ws["root"] / "dockitchen.workspace.yaml").read_text())
+    data["org"] = {"name": "acme", "repo": str(tmp_path / "no-such-pack.git"), "rev": "abcdef1"}   # never fetched
+    (ws["root"] / "dockitchen.workspace.yaml").write_text(yaml.safe_dump(data))
+    _git(ws, "commit", "-qam", "a repo pack")
+    before = {p: p.stat().st_mtime_ns for p in ws["root"].rglob("*")}
+    env = {"PYTHONPATH": os.pathsep.join([str(SECURITY), ws["env"]["PYTHONPATH"]]),
+           "DOCKITCHEN_SECURITY_LOG": str(log)}
+    # `dockitchen audit` itself (the CLI's version check would load the pack, so call the command's main directly)
+    code = subprocess.run([sys.executable, "-c", "import sys; from dockitchen import audit; sys.exit(audit.main([]))"],
+                          cwd=ws["root"], env={**os.environ, **ws["env"], **env}, capture_output=True, text=True)
+    assert code.returncode == 0, code.stderr
+    assert "the org pack acme is not fetched" in code.stdout
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [e for e in events if e["event"] != "connect"] == []
+    assert [e for e in events if e["event"] == "connect"] == []
+    assert {p: p.stat().st_mtime_ns for p in ws["root"].rglob("*")} == before
+    assert _git(ws, "status", "--porcelain") == ""
+    assert not (Path(ws["env"]["DOCKITCHEN_CACHE"]) / "orgs").exists()
+    assert not ws["ep_canary"].exists()
+
+
+def test_host_of():
+    assert host_of("https://u:p@h.example.com/a?b=c") == ("h.example.com", 443)
+    assert host_of("http://127.0.0.1:8080/x") == ("127.0.0.1", 8080)
+    assert host_of("git@github.com:o/r.git") == ("github.com", 22)
+    assert host_of("ssh://git@h.example.com:2222/r") == ("h.example.com", 2222)
+    assert host_of("/srv/git/r.git") is None and host_of("file:///srv/r.git") is None and host_of("") is None
