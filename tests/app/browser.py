@@ -93,7 +93,10 @@ def _origin(url: str) -> str:
     return f"{u.scheme}://{u.netloc}"
 
 
-@pytest.fixture(scope="session")
+# Package scope, not session: Playwright's sync API keeps an asyncio loop running in this thread until `pw.stop()`,
+# so a later test in the same process that runs asyncio (test_mcp_sdk) would fail with "Already running asyncio in
+# this thread". Torn down when the run leaves tests/app (started again if it comes back, as under xdist).
+@pytest.fixture(scope="package")
 def _chromium():
     pw_mod = pytest.importorskip("playwright.sync_api", reason=SKIP)
     pw = pw_mod.sync_playwright().start()
@@ -148,9 +151,9 @@ def open_app(page, proc: AppProc, path: str = "/"):
     return page
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="package")
 def proc(_chromium, app_ws):
-    """One app server on the `app_ws` workspace for the whole session (started only when a browser is available)."""
+    """One app server on the `app_ws` workspace while the app tests run (started only when a browser is available)."""
     p = app_server(app_ws.root, app_ws.env)
     assert_states(p, app_ws)
     yield p
