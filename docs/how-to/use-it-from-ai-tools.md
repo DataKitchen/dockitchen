@@ -19,10 +19,12 @@ ones (`...` stands for a path or a version that differs on your machine). None o
 All four ways run the `dockitchen` command, so it must be on your `PATH`:
 
 ```
-uv tool install git+https://github.com/DataKitchen/dockitchen
+gh auth setup-git
+uv tool install git+https://github.com/DataKitchen/dockitchen@v0.1.1
 ```
 
-While the repo is private, run `gh auth setup-git` first so git can fetch it. Check it with `dockitchen --version`.
+`gh auth setup-git` lets git fetch the repo while it is private. The package is not on PyPI yet, so `pip install
+dockitchen` does not work. Check it with `dockitchen --version`.
 
 ## The Claude Code plugin
 
@@ -146,11 +148,11 @@ this has moved.
 
 ### VS Code
 
-In `.mcp.json` at the root of the workspace:
+In `.vscode/mcp.json` in the workspace (VS Code names the list `servers`, not `mcpServers`):
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "dockitchen": {
       "type": "stdio",
       "command": "dockitchen",
@@ -159,8 +161,6 @@ In `.mcp.json` at the root of the workspace:
   }
 }
 ```
-
-Older VS Code versions read `.vscode/mcp.json` instead, with the list named `servers` in place of `mcpServers`.
 
 ### Gemini CLI
 
@@ -196,4 +196,6 @@ can break a job's lock. The same commands are in the CLI as `dockitchen job list
   or an instruction with `$(...)` in it does nothing special.
 - The server never prints a model key or a notification URL.
 - Several agents on one workspace should [claim and comment](comment-and-claim.md) so they do not edit the same
-  document at once.
+  document at once. A claim only warns by default. To make the agent's step tools refuse a document someone else
+  claimed, start the server with claims respected: add `"env": {"DOCKITCHEN_RESPECT_CLAIMS": "1"}` to its entry, or
+  put `--respect-claims` before `mcp` in its `args` (`["--respect-claims", "mcp"]`).

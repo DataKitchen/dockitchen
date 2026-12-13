@@ -389,12 +389,9 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     except SystemExit as e:
         if not req.get("head"):
             raise
-        out = {"file": str(path), "doc": doc, "target": target, "status": "failed", "error": str(e)}
-        if not dry_run:     # the version is gone (deleted since the request): fail the request, keep the queue going
-            req.update({"status": "failed", "error": out["error"],
-                        "processed_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")})
-            path.write_text(yaml.safe_dump(req, sort_keys=False))
-        return out
+        # the version is gone (deleted since the request): fail the request, keep the queue going
+        return _refuse(path, req, {"file": str(path), "doc": doc, "target": target, "status": "failed",
+                                   "error": str(e)}, dry_run)
     publisher, settings = r["publisher"], r["settings"]
     result = {"file": str(path), "doc": doc, "target": target}
     pinned = req.get("step")
@@ -402,7 +399,7 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
         return _refuse(path, req, {**result, "status": "failed",
                                    "error": f"the document at {pinned} changed since this request was made; "
                                             f"request the publish again"}, dry_run)
-    problem = panel_problem(doc, pinned, _destination(target))
+    problem = panel_problem(doc, pinned or _main_step(doc), _destination(target))   # unpinned: main's step
     if problem:
         return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
     if dry_run:
@@ -435,7 +432,7 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     r = resolve(doc, target, settings, head=head, step=step if head else None)
     pinned = step if step and step != "seed" else None
     result = {"file": None, "doc": doc, "target": target}
-    problem = panel_problem(doc, pinned, _destination(target))
+    problem = panel_problem(doc, pinned or _main_step(doc), _destination(target))
     if problem:
         return {**result, "status": "failed", "error": problem}
     if dry_run:
@@ -515,7 +512,8 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
                                     "nothing), so the publish commits could not be pushed and nothing was published; "
                                     "check out a branch that tracks origin, or pass --no-push")
         if pull:
-            gitsync.pull_ff(top)
+            with gitsync.lock(top):
+                gitsync.pull_ff(top)
     results: list[dict] = []
     for path in pending():
         try:
@@ -546,14 +544,16 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
         else:
             msg = f"Publish {doc} to {res.get('target')} failed"
         try:
-            res["commit"] = gitsync.commit(top, paths, msg, requested_by=by)
+            with gitsync.lock(top):
+                res["commit"] = gitsync.commit(top, paths, msg, requested_by=by)
         except gitsync.SyncError as e:
             e.results = results
             raise
     if not dry_run and push:
         before = _log(top, "@{u}..HEAD")
         try:
-            gitsync.push_head(top)
+            with gitsync.lock(top):
+                gitsync.push_head(top)
         except gitsync.SyncError as e:
             e.results = results
             raise
@@ -583,6 +583,18 @@ def _remap_commits(top: Path, before: list[tuple[str, str]], results: list[dict]
             r["commit"] = new[r["commit"]]
 
 
+def request_path(f: Path) -> Path:
+    """A request file as the request command shows it: relative to the workspace root as written (a documents
+    folder that is a symlink inside the root stays inside it), else with both sides resolved (macOS /var ->
+    /private/var), else absolute (outside the root)."""
+    for a, b in ((f, _root()), (f.resolve(), _root().resolve())):
+        try:
+            return a.relative_to(b)
+        except ValueError:
+            continue
+    return f.resolve()
+
+
 def _request_sync(doc: str) -> Path | None:
     """Under `git.sync: auto` (the document folder's mode, gitsync.sync_mode): pull, then return the git top the
     request's file is committed in. None under manual or outside git: the request is written and nothing else."""
@@ -594,7 +606,8 @@ def _request_sync(doc: str) -> Path | None:
     if top is None:
         return None
     try:
-        gitsync.before_change(top, mode="auto")
+        with gitsync.lock(top):
+            gitsync.before_change(top, mode="auto")
     except gitsync.SyncError as e:
         raise SystemExit(str(e)) from None
     return top
@@ -603,15 +616,17 @@ def _request_sync(doc: str) -> Path | None:
 def _commit_request(top: Path, f: Path, req: dict) -> None:
     """Commit the request file alone and push it (auto). A commit that fails is a warning: the request is written."""
     from dockitchen import gitsync, jsonout
-    rel = f.resolve().relative_to(top).as_posix()
-    try:
-        sha = gitsync.commit(top, [rel], f"DocKitchen: publish-queue request {req.get('doc')} to {req.get('target')}")
-    except gitsync.SyncError as e:
-        jsonout.warn(f"not committed: {e}")
-        return
-    print(f"committed {sha[:7]}")
-    jsonout.put(commit=sha)
-    gitsync.after_commit(top, sha, mode="auto")
+    rel = (f.parent.resolve() / f.name).relative_to(top).as_posix()
+    with gitsync.lock(top):
+        try:
+            sha = gitsync.commit(top, [rel], f"DocKitchen: publish-queue request {req.get('doc')} to "
+                                             f"{req.get('target')}")
+        except gitsync.SyncError as e:
+            jsonout.warn(f"not committed: {e}")
+            return
+        print(f"committed {sha[:7]}")
+        jsonout.put(commit=sha)
+        gitsync.after_commit(top, sha, mode="auto")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -633,10 +648,7 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("name a target (or --head with a destination)")
         sync = _request_sync(a.doc)
         f = request(a.doc, a.target, settings, a.by, a.step, head=a.head)
-        try:        # resolve both sides: one may go through a symlink (macOS /var -> /private/var)
-            rel = f.resolve().relative_to(_root().resolve())
-        except ValueError:
-            rel = f.resolve()       # outside the workspace root: absolute
+        rel = request_path(f)
         print(rel)
         from dockitchen import jsonout
         req = yaml.safe_load(f.read_text()) or {}

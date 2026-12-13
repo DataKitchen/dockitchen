@@ -446,3 +446,26 @@ def test_voice_save_on_an_override_clone_skills_voice_gets_the_push_note(tmp_wor
     assert (clone.resolve() / "skills/house/SKILL.md").read_text() == SKILL + "More.\n"
     assert "commit and push it there" in out["note"] and str(clone.resolve()) in out["note"]
     assert out["commit"] == "" and "skills/house/SKILL.md" in _git(clone, "status", "--porcelain")
+
+
+def test_writer_docs_at_the_docs_root_keeps_the_layer_order(tmp_path, monkeypatch):
+    """Review P2: $WRITER_DOCS naming the workspace's documents root, which has no templates/ (personas/,
+    destinations/) folder of its own, reads the layers in the same order as without it, and content_dir is the first
+    of them (json_cases' org pack inside the workspace)."""
+    import json_cases
+    from dockitchen.engine import content
+    from dockitchen.workspace import settings
+    f = json_cases.build(tmp_path)
+    for k in json_cases.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(f.root)
+    monkeypatch.delenv("WRITER_DOCS", raising=False)
+    plain = {k: (content.content_dir(k), content.content_dirs(k)) for k in content.KINDS}
+    monkeypatch.setenv("WRITER_DOCS", str(settings().docs))
+    for k in content.KINDS:
+        assert (content.content_dir(k), content.content_dirs(k)) == plain[k], k
+        assert content.content_dirs(k)[0] == content.content_dir(k)
+    (f.docs / "templates").mkdir()          # a folder of its own there still goes first
+    assert content.content_dirs("templates")[0] == f.docs / "templates"

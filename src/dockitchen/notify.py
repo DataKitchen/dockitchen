@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -39,6 +40,10 @@ RULE_KEYS = ("on", "kind", "secret")
 MAX_QUOTE = 200
 MAX_ERROR = 300
 _NO_URL = "notify: put the URL in a secret (secret: <name>), never in the workspace file"
+_WORD = re.compile(r"^[a-z_]{1,32}$")             # a key or an event name that is safe to echo
+SECRET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+TOKEN_PREFIXES = ("xox", "ghp_", "gho_", "github_pat_", "sk-")      # a token where its name belongs
+_HOST_PATH = re.compile(r"((?:[a-z0-9-]+\.)+[a-z]{2,})/\S+", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -48,13 +53,32 @@ class Rule:
     secret: str
 
 
-def _has_url(value) -> bool:
-    """Does any key or value of `value` (nested) hold `://`? Such a text is never echoed."""
+def _has_url(value, seen: set[int] | None = None) -> bool:
+    """Does any key or value of `value` (nested) hold `://`? Such a text is never echoed. A YAML anchor that holds
+    itself is followed once (WorkspaceError: not plain data)."""
+    seen = set() if seen is None else seen
+    if isinstance(value, (dict, list, tuple)):
+        if id(value) in seen:
+            raise WorkspaceError(f"{FILE}: notify is not plain data (an entry holds itself)")
+        seen.add(id(value))
     if isinstance(value, dict):
-        return any(_has_url(k) or _has_url(v) for k, v in value.items())
+        return any(_has_url(k, seen) or _has_url(v, seen) for k, v in value.items())
     if isinstance(value, (list, tuple)):
-        return any(_has_url(v) for v in value)
+        return any(_has_url(v, seen) for v in value)
     return "://" in str(value)
+
+
+def _echo(word) -> str:
+    """A key or an event name as a message may show it: only a plain lower-case word; anything else could be a
+    secret pasted in the wrong place."""
+    return repr(word) if isinstance(word, str) and _WORD.match(word) else "(not shown)"
+
+
+def scrub_error(text: str) -> str:
+    """An error text as a notification shows it: URLs scrubbed (jsonout.scrub), then any `host/path` left (a URL
+    without its scheme) cut to `host/***`."""
+    from dockitchen.jsonout import scrub
+    return _HOST_PATH.sub(r"\1/***", scrub(text))
 
 
 def _rule(n: int, item) -> Rule:
@@ -65,14 +89,14 @@ def _rule(n: int, item) -> Rule:
         raise WorkspaceError(_NO_URL)
     unknown = [k for k in item if k not in RULE_KEYS]
     if unknown:
-        raise WorkspaceError(f"{where}: unknown key {str(unknown[0])!r}; a rule has on, kind and secret")
+        raise WorkspaceError(f"{where}: unknown key {_echo(unknown[0])}; a rule has on, kind and secret")
     on = item.get("on")
     on = [on] if isinstance(on, str) else on
     if not isinstance(on, list) or not on or not all(isinstance(e, str) for e in on):
         raise WorkspaceError(f"{where}: on must list events, some of {', '.join(EVENTS)}")
     bad = [e for e in on if e not in EVENTS]
     if bad:
-        raise WorkspaceError(f"{where}: unknown event {bad[0]!r}; one of {', '.join(EVENTS)}")
+        raise WorkspaceError(f"{where}: unknown event {_echo(bad[0])}; one of {', '.join(EVENTS)}")
     kind = item.get("kind")
     if kind not in KINDS:
         raise WorkspaceError(f"{where}: kind must be {' or '.join(KINDS)}")
@@ -81,6 +105,10 @@ def _rule(n: int, item) -> Rule:
         raise WorkspaceError(f"{where} needs secret: the name of the key that holds the URL")
     if "://" in secret or "/" in secret or "?" in secret:   # the URL itself where its name belongs; never echoed
         raise WorkspaceError(_NO_URL)
+    name = secret.strip()
+    if not SECRET_RE.match(name) or name.lower().startswith(TOKEN_PREFIXES):   # a token, not a name; never echoed
+        raise WorkspaceError(f"{where}: secret must be the name of a key (letters, digits, _ . -; at most 64), not "
+                             f"the secret itself")
     return Rule(on=tuple(dict.fromkeys(on)), kind=kind, secret=secret.strip())
 
 
@@ -117,8 +145,8 @@ def text_for(event: str, payload: dict) -> str:
         where = f": {p['path']}" if p.get("path") else ""
         return f"DocKitchen: published {doc} ({step}) to {p.get('target')}{where}"
     if event == "publish_failed":
-        from dockitchen.jsonout import scrub
-        return f"DocKitchen: publishing {doc} to {p.get('target')} failed: {scrub(_one_line(p.get('error'), MAX_ERROR))}"
+        return (f"DocKitchen: publishing {doc} to {p.get('target')} failed: "
+                f"{scrub_error(_one_line(p.get('error'), MAX_ERROR))}")
     raise ValueError(f"unknown event {event!r}")
 
 
@@ -130,10 +158,9 @@ def payload(event: str, doc: str, step: Optional[str], by: Optional[str], *, com
     if comment is not None:
         extra["comment"] = {k: comment.get(k) for k in ("id", "kind", "body", "assignees", "mentions")}
     if publish is not None:
-        from dockitchen.jsonout import scrub
         extra["publish"] = {k: publish.get(k) for k in ("target", "path", "error")}
-        if extra["publish"]["error"] is not None:      # a URL in an error loses its user part, query and fragment
-            extra["publish"]["error"] = scrub(str(extra["publish"]["error"]))
+        if extra["publish"]["error"] is not None:      # a URL in an error keeps its host only
+            extra["publish"]["error"] = scrub_error(str(extra["publish"]["error"]))
     out["text"] = text_for(event, {**out, **extra})
     return {**out, **extra}
 
