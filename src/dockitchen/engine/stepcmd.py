@@ -44,9 +44,28 @@ def step_folder(doc: str, step: str) -> str:
     return folder.as_posix()
 
 
+_warned: set[str] = set()     # claim warnings given in this in-process chain (said once each)
+
+
 def before(cmd: str, args: argparse.Namespace) -> None:
-    """Before a step-making command runs (claims and auto-sync hook in here later)."""
+    """Before a step-making command writes anything: for each document it changes, a claim someone else holds
+    (claims.check, the local `.claims/` folder only) is a warning, or with `--respect-claims`
+    ($DOCKITCHEN_RESPECT_CLAIMS) BadInput, exit 2. A command run inside another one checks its own documents too
+    (batch's are known only then)."""
     global _depth
+    from dockitchen import claims
+    if _depth == 0:
+        _warned.clear()
+    for doc in STEP_MAKING[cmd](args):
+        msg = claims.check(doc) if doc else None
+        if msg is None:
+            continue
+        if claims.respected():
+            from dockitchen.engine.cli import BadInput
+            raise BadInput(msg + "; see dockitchen claims")
+        if msg not in _warned:
+            _warned.add(msg)
+            jsonout.warn(msg)
     _depth += 1
 
 

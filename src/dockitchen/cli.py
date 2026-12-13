@@ -38,6 +38,8 @@ def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="dockitchen", description=TAGLINE)
     ap.add_argument("--version", action="version", version=f"dockitchen {__version__}")
     ap.add_argument("--workspace", metavar="NAME|PATH", help="the workspace to use: a name from `dockitchen workspace list` or a path")
+    ap.add_argument("--respect-claims", action="store_true",
+                    help="refuse (exit 2) to change a document someone else claimed (also DOCKITCHEN_RESPECT_CLAIMS=1)")
     sub = ap.add_subparsers(dest="cmd", metavar="<command>")
     engine_sub = next(a for a in engine_cli._parser()._actions if isinstance(a, argparse._SubParsersAction))
     for choice in engine_sub._choices_actions:
@@ -93,11 +95,22 @@ def _take_workspace_flag(argv: list[str]) -> tuple[str | None, list[str]]:
     return value, out
 
 
+RESPECT_CLAIMS = "--respect-claims"
+
+
+def _take_respect_claims(argv: list[str]) -> tuple[bool, list[str]]:
+    """Pull the global `--respect-claims` out of argv, wherever it stands before `--`."""
+    head = argv[:argv.index("--")] if "--" in argv else argv
+    if RESPECT_CLAIMS not in head:
+        return False, argv
+    return True, [a for a in head if a != RESPECT_CLAIMS] + argv[len(head):]
+
+
 def _is_hook(argv: list[str]) -> bool:
     """Is this `dockitchen [--workspace X] hook ...`? Decided before the flag is resolved (Parked T4-m1)."""
     i = 0
-    while i < len(argv) and argv[i].startswith("--workspace"):
-        i += 1 if "=" in argv[i] else 2
+    while i < len(argv) and (argv[i].startswith("--workspace") or argv[i] == RESPECT_CLAIMS):
+        i += 1 if "=" in argv[i] or argv[i] == RESPECT_CLAIMS else 2
     return i < len(argv) and argv[i] == "hook"
 
 
@@ -109,6 +122,7 @@ def _hook(argv: list[str]) -> int:
         flag, argv = _take_workspace_flag(argv)
     except SystemExit:          # `--workspace` with no value: a bad workspace, so nothing to do
         return 0
+    argv = _take_respect_claims(argv)[1]
     name = argv[1] if len(argv) > 1 else None
     if name in ("-h", "--help", None):
         usage = "usage: dockitchen [--workspace NAME|PATH] hook {" + ",".join(HOOKS) + "}"
@@ -146,7 +160,9 @@ def main(argv: list[str] | None = None) -> int:
         return code
     if _is_hook(argv):
         return _hook(argv)
+    from dockitchen import claims
     saved = os.environ.get(workspace.ENV)
+    saved_respect = os.environ.get(claims.ENV_RESPECT)
 
     def resolved_main(argv: list[str]) -> int:
         if flag is not None:        # the flag wins over $DOCKITCHEN_WORKSPACE; child processes inherit it
@@ -154,6 +170,9 @@ def main(argv: list[str] | None = None) -> int:
         return _main(argv)
     try:
         flag, argv = _take_workspace_flag(argv)
+        respect, argv = _take_respect_claims(argv)
+        if respect:                 # child processes inherit it
+            os.environ[claims.ENV_RESPECT] = "1"
         json_on, argv = jsonout.take_json_flag(argv)
         if json_on:                 # one JSON object on stdout (jsonout.py)
             return jsonout.run(argv, resolved_main)
@@ -166,6 +185,10 @@ def main(argv: list[str] | None = None) -> int:
             os.environ.pop(workspace.ENV, None)
         else:
             os.environ[workspace.ENV] = saved
+        if saved_respect is None:
+            os.environ.pop(claims.ENV_RESPECT, None)
+        else:
+            os.environ[claims.ENV_RESPECT] = saved_respect
 
 
 def first_run_offer() -> int | None:

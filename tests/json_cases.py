@@ -369,6 +369,23 @@ CASES.update({
     "comment reply": lambda f: ["comment", "reply", DOC, add_comment(f), "--body", "Agreed.", "--json"],
 })
 
+def _claims_case(f: Fixture) -> list[str]:
+    _json(["claim", DOC, "--note", "Rewriting the intro."], f)
+    return ["claims", "--json"]
+
+
+def _unclaim_case(f: Fixture) -> list[str]:
+    _json(["claim", DOC], f)
+    return ["unclaim", DOC, "--json"]
+
+
+# claims (Task 6)
+CASES.update({
+    "claim": lambda f: ["claim", DOC, "--note", "Rewriting the intro.", "--hours", "2", "--json"],
+    "unclaim": _unclaim_case,
+    "claims": _claims_case,
+})
+
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)
 PUBLISH_FORMS: dict[str, Callable[[Fixture], list[str]]] = {
     "publish step": _publish_step_case,

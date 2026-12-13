@@ -3,7 +3,8 @@
     <name>  <template>  main <step>  current <step>[  published <targets>][  claimed by <who>]
 
 `main` is the shared version's step, `current` this person's; `published` the targets the document's published.json
-names (a version's publish, `<target>@<version>`, counts as its target). Read-only: nothing is written, not even a
+names (a version's publish, `<target>@<version>`, counts as its target); `claimed by` who holds an unexpired claim
+(`dockitchen claim`). Read-only: nothing is written, not even a
 missing current.md. A document whose files cannot be read is still listed, with what could be read, and a warning
 (its row's `error` says why). With --json: `documents: [{name, template, main, current, published, claimed_by
 [, error]}]`.
@@ -34,8 +35,9 @@ def _row(doc: str) -> dict:
     """The document's row; a file that cannot be read leaves its field null and says why in `error` (and a warning)."""
     from dockitchen.engine import heads
     from dockitchen.engine.steps import get_current
+    from dockitchen import claims
     row = {"name": doc, "template": _template(doc), "main": None, "current": None, "published": _published(doc),
-           "claimed_by": None}
+           "claimed_by": claims.holder(doc)}
     for key, read in (("main", heads.main), ("current", get_current)):
         try:
             row[key] = read(doc)

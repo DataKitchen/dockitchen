@@ -35,7 +35,7 @@ from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
 
 OK, STOPPED, BAD = 0, 1, 2
-NO_ENSURE = {"delete", "comment"}   # commands that must not rebuild a missing current.md first (engine/current.py)
+NO_ENSURE = {"delete", "comment", "claim", "unclaim"}   # commands that must not rebuild a missing current.md first (engine/current.py)
 SETTINGS_LISTS = {"tags"}
 _main_depth = 0             # main() calls running in this process (batch runs new, add and run through main)
 
@@ -1997,8 +1997,9 @@ def _parser() -> argparse.ArgumentParser:
     replaycheck.add_parser(sub)
     template_tests.add_parser(sub)
     ci.add_parser(sub)
-    from dockitchen import comments
+    from dockitchen import claims, comments
     comments.add_parser(sub)
+    claims.add_parser(sub)
     return ap
 
 
@@ -2031,19 +2032,20 @@ def _main(argv: Optional[list[str]]) -> int:
         print(f"error: {e}", file=sys.stderr)
         return BAD
     try:
-        if args.cmd != "new" and getattr(args, "doc", None) and not getattr(args, "no_doc_check", False):
-            _require_doc(args.doc)
-            if args.cmd not in NO_ENSURE:
-                current.ensure(args.doc)      # a fresh clone has no working copy: write it before the command reads it
-        if args.cmd not in stepcmd.STEP_MAKING:
-            return args.fn(args)
-        stepcmd.before(args.cmd, args)
+        stepping = args.cmd in stepcmd.STEP_MAKING
+        if stepping:
+            stepcmd.before(args.cmd, args)      # the claims check: before anything is written
         code = BAD
         try:
+            if args.cmd != "new" and getattr(args, "doc", None) and not getattr(args, "no_doc_check", False):
+                _require_doc(args.doc)
+                if args.cmd not in NO_ENSURE:
+                    current.ensure(args.doc)  # a fresh clone has no working copy: write it before the command reads it
             code = args.fn(args)
             return code
         finally:                        # the step line comes last (engine/stepcmd.py)
-            stepcmd.finish(args.cmd, args, code)
+            if stepping:
+                stepcmd.finish(args.cmd, args, code)
     except BadInput as e:
         if _raise_for_json():       # --json: jsonout.run makes the error object
             raise
