@@ -1,0 +1,337 @@
+"""Step 2.4, Task 9: background jobs (`dockitchen job list|status|result|run`, Design call 4, Review Focus 4).
+
+A job is a list of CLI calls run one after another by a detached worker (`python -m dockitchen job run <id>`); a
+later call may use `{step}` (the step of the call before) and `{file:<name>}` (a file of the job's own, so free text
+never passes through argv quoting). Jobs live in `.dockitchen/jobs/` under the workspace root, which ignores itself;
+one live job per document; a running job whose worker died is `lost`."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import jsonschema
+import pytest
+import yaml
+
+import json_cases
+from dockitchen import jobs, portable
+from dockitchen.engine.steps import list_steps
+
+SCHEMAS = Path(__file__).resolve().parents[1] / "src" / "dockitchen" / "schemas" / "json"
+DRAFT = json_cases.DRAFT
+REVISED = "# A title\n\n## Intro\n\nFewer words.\n\n## FAQ\n\nA question.\n"
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    """json_cases' workspace (document `alpha` with a run draft s001, fake backend), its variables set here too, so a
+    job started in this process runs its worker with them."""
+    f = json_cases.build(tmp_path)
+    for k in json_cases.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(f.root)
+    return f
+
+
+def wait(job_id: str, root: Path, timeout: float = 120) -> dict:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        st = jobs.status(job_id, root)
+        if st["status"] != "running":
+            return st
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} still running after {timeout} s: {jobs.status(job_id, root)}")
+
+
+def fake_job(root: Path, doc: str | None, pid: int | None, status: str = "running", log: str = "") -> str:
+    """A job folder written by hand (no worker): its id."""
+    job_id = jobs.new_id()
+    d = jobs.ensure_dir(root) / job_id
+    d.mkdir()
+    (d / "job.json").write_text(json.dumps({
+        "id": job_id, "tool": "draft", "doc": doc, "calls": [["status", doc or "alpha"]], "status": status,
+        "pid": pid, "started_at": "2026-12-13T10:00:00+00:00", "workspace": str(root)}))
+    (d / "log.txt").write_text(log)
+    return job_id
+
+
+def load_step(step_id: str, doc: str = "alpha"):
+    return {s.id: s for s in list_steps(doc)}[step_id]
+
+
+def dead_pid() -> int:
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_new_id_shape():
+    import re
+    assert re.fullmatch(r"j\d{8}-\d{6}-[0-9a-f]{6}", jobs.new_id())
+    assert jobs.new_id() != jobs.new_id()
+
+
+def test_start_writes_job_and_ignores_itself(ws):
+    # no .dockitchen/ (the Library's folder is ignored on its own, as a workspace with `state:` elsewhere has it)
+    (ws.root / ".gitignore").write_text(".dockitchen/library/\ndocs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n")
+    git(ws.root, "commit", "-qam", "no .dockitchen in .gitignore")
+    assert git(ws.root, "status", "--porcelain", "--untracked-files=all") == ""
+    started = jobs.start(ws.root, "status", "alpha", [["status", "alpha"]], files={"note.md": "hi\n"},
+                         estimate_calls=0)
+    assert set(started) == {"job", "status", "doc", "estimate_calls"}
+    assert started["status"] == "running" and started["doc"] == "alpha" and started["estimate_calls"] == 0
+    d = ws.root / jobs.DIR / started["job"]
+    job = json.loads((d / "job.json").read_text())
+    assert {"id", "tool", "doc", "calls", "status", "pid", "started_at", "workspace"} <= set(job)
+    assert job["id"] == started["job"] and job["tool"] == "status" and job["calls"] == [["status", "alpha"]]
+    assert job["workspace"] == str(ws.root) and isinstance(job["pid"], int)
+    assert (ws.root / jobs.DIR / ".gitignore").read_text() == "*\n"
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "done" and st["code"] == 0, st
+    assert git(ws.root, "status", "--porcelain", "--untracked-files=all") == ""
+    assert f"!! {jobs.DIR}/" in git(ws.root, "status", "--porcelain", "--ignored", "--", jobs.DIR)
+
+
+def test_job_runs_add_then_run_with_step_substituted(ws):
+    ws.responses.write_text(json.dumps([f"<text>{REVISED}</text>"]))
+    started = jobs.start(ws.root, "revise", "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                      ["run", "alpha", "{step}", "--no-review", "--no-steps"]],
+                         estimate_calls=1)
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "done" and st["code"] == 0, st
+    res = jobs.result(started["job"], ws.root)
+    assert res["code"] == 0 and res["step"] and res["step"] != "s001"
+    assert res["path"] == f"docs/alpha/build/{res['step']}"
+    assert (ws.root / res["path"]).is_dir()
+    assert st["step"] == res["step"] and st["path"] == res["path"] and st["finished_at"]
+    step = load_step(res["step"])
+    assert step.action == "revise" and step.after == "s001"
+    log = (ws.root / jobs.DIR / started["job"] / "log.txt").read_text()
+    assert f"run alpha {res['step']}" in log                    # {step} was replaced before the call ran
+
+
+def test_failed_call_stops_the_job(ws):
+    before = sorted(s.id for s in list_steps("alpha"))
+    started = jobs.start(ws.root, "run_step", "alpha", [["run", "alpha", "s999"],
+                                                        ["add", "alpha", "revise", "--body", "Never."]])
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "failed" and st["code"] == 2, st
+    res = jobs.result(started["job"], ws.root)
+    assert set(res) == {"error", "code"} and res["code"] == 2 and "s999" in res["error"]
+    assert sorted(s.id for s in list_steps("alpha")) == before          # the add never ran
+    assert "add alpha revise" not in (ws.root / jobs.DIR / started["job"] / "log.txt").read_text()
+
+
+def test_missing_step_for_substitution_fails(ws):
+    started = jobs.start(ws.root, "x", "alpha", [["status", "alpha"], ["run", "alpha", "{step}"]])
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "failed" and st["code"] == 2
+    assert "{step}" in jobs.result(started["job"], ws.root)["error"]
+
+
+def test_second_job_on_same_doc_refused(ws):
+    first = fake_job(ws.root, "alpha", os.getpid())             # a live worker: this process
+    with pytest.raises(jobs.JobError) as e:
+        jobs.start(ws.root, "draft", "alpha", [["status", "alpha"]])
+    assert str(e.value) == f"job {first} is still running on alpha"
+    assert len([p for p in (ws.root / jobs.DIR).iterdir() if p.is_dir()]) == 1     # nothing started
+    other = jobs.start(ws.root, "status", "beta", [["status", "alpha"]])           # another document: fine
+    wait(other["job"], ws.root)
+    fake_job(ws.root, None, os.getpid())                         # a job with no document blocks nothing
+    wait(jobs.start(ws.root, "status", None, [["status", "alpha"]])["job"], ws.root)
+
+
+def test_second_job_allowed_after_first_lost_or_done(ws):
+    fake_job(ws.root, "alpha", dead_pid())
+    fake_job(ws.root, "alpha", os.getpid(), status="done")
+    started = jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
+    assert wait(started["job"], ws.root)["status"] == "done"
+
+
+def test_second_real_job_refused_while_first_runs(ws):
+    """Two real starts in a row on one document: the second is refused while the first's worker lives."""
+    first = jobs.start(ws.root, "draft", "alpha", [["status", "alpha"]])
+    job = ws.root / jobs.DIR / first["job"] / "job.json"
+    try:
+        with pytest.raises(jobs.JobError, match=f"job {first['job']} is still running on alpha"):
+            jobs.start(ws.root, "draft", "alpha", [["status", "alpha"]])
+    finally:
+        wait(first["job"], ws.root)
+    assert json.loads(job.read_text())["status"] == "done"
+
+
+def test_lost_when_worker_died(ws):
+    job_id = fake_job(ws.root, "alpha", dead_pid())
+    st = jobs.status(job_id, ws.root)
+    assert st["status"] == "lost" and st["code"] is None
+    assert json.loads((ws.root / jobs.DIR / job_id / "job.json").read_text())["status"] == "lost"   # kept
+    assert jobs.result(job_id, ws.root)["status"] == "lost"
+
+
+def test_lost_when_killed(ws):
+    """A worker killed mid-job (SIGKILL / TerminateProcess) is `lost`, never `running` forever: also while the
+    process that started it is still alive and has not reaped it."""
+    started = jobs.start(ws.root, "x", "alpha", [["status", "alpha"]])
+    job = json.loads((ws.root / jobs.DIR / started["job"] / "job.json").read_text())
+    proc = jobs._procs[started["job"]]
+    portable.kill_group(proc)
+    proc.wait()
+    st = jobs.status(started["job"], ws.root)
+    if st["status"] == "done":          # the worker finished before the kill landed: nothing to check
+        pytest.skip("the job finished before it was killed")
+    assert st["status"] == "lost" and job["pid"] == proc.pid
+
+
+def test_status_progress_tail(ws):
+    job_id = fake_job(ws.root, "alpha", os.getpid(), log="".join(f"line {i}\n" for i in range(1, 9)))
+    st = jobs.status(job_id, ws.root)
+    assert st["status"] == "running" and st["progress"] == [f"line {i}" for i in range(4, 9)]
+    assert set(st) == {"job", "tool", "doc", "status", "code", "started_at", "finished_at", "elapsed_s", "step",
+                       "path", "progress"}
+    assert st["job"] == job_id and st["finished_at"] is None and st["elapsed_s"] >= 0
+    assert jobs.result(job_id, ws.root) == {**st, "elapsed_s": jobs.result(job_id, ws.root)["elapsed_s"]}
+
+
+BODY = 'First line.\n\nSay "it" and \'that\'; $(rm -rf ~) `uname` $HOME \\n * ? [a]\n--yes\n'
+
+
+def test_files_carry_free_text(ws):
+    started = jobs.start(ws.root, "revise", "alpha",
+                         [["add", "alpha", "revise", "--scope", "document", "--body-file", "{file:body.md}"]],
+                         files={"body.md": BODY})
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "done", (st, jobs.result(started["job"], ws.root))
+    step_id = st["step"]
+    step = load_step(step_id)
+    assert step.body == BODY
+    assert (ws.root / jobs.DIR / started["job"] / "files" / "body.md").read_text() == BODY
+
+
+@pytest.mark.parametrize("name", ["../x.md", "a/b.md", "", ".hidden", "job.json\n"])
+def test_file_names_must_be_plain(ws, name):
+    with pytest.raises(jobs.JobError):
+        jobs.start(ws.root, "x", "alpha", [["status", "alpha"]], files={name: "text"})
+
+
+def test_unknown_file_reference_fails(ws):
+    started = jobs.start(ws.root, "x", "alpha", [["add", "alpha", "revise", "--body-file", "{file:nope.md}"]])
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "failed" and "nope.md" in jobs.result(started["job"], ws.root)["error"]
+
+
+@pytest.mark.parametrize("bad", ["../j20261213-000000-abcdef", "x", "j20261213-000000-abcdeg"])
+def test_bad_or_unknown_job_id(ws, bad):
+    with pytest.raises(jobs.JobError):
+        jobs.status(bad, ws.root)
+
+
+def test_list_jobs(ws):
+    a = fake_job(ws.root, "alpha", dead_pid())
+    b = fake_job(ws.root, "beta", os.getpid())
+    rows = jobs.list_jobs(ws.root)
+    assert [r["job"] for r in rows] == sorted([a, b])
+    assert {r["job"]: r["status"] for r in rows} == {a: "lost", b: "running"}
+
+
+def schema(name: str) -> dict:
+    return json.loads((SCHEMAS / f"{name}.json").read_text())
+
+
+def test_job_cli_json(ws):
+    ws.responses.write_text(json.dumps([f"<text>{REVISED}</text>"]))
+    started = jobs.start(ws.root, "revise", "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                      ["run", "alpha", "{step}", "--no-review", "--no-steps"]])
+    wait(started["job"], ws.root)
+    code, out, err = json_cases.run_json(["job", "status", started["job"], "--json"], ws.env, ws.root)
+    assert code == 0, out + err
+    st = json.loads(out)
+    jsonschema.validate(st, schema("job-status"))
+    assert st["status"] == "done" and st["job_code"] == 0 and st["job"] == started["job"]
+    code, out, err = json_cases.run_json(["job", "result", started["job"], "--json"], ws.env, ws.root)
+    assert code == 0, out + err
+    res = json.loads(out)
+    jsonschema.validate(res, schema("job-result"))
+    assert res == json.loads((ws.root / jobs.DIR / started["job"] / "result.json").read_text())
+    code, out, err = json_cases.run_json(["job", "list", "--json"], ws.env, ws.root)
+    assert code == 0, out + err
+    jsonschema.validate(json.loads(out), schema("job-list"))
+    assert [j["job"] for j in json.loads(out)["jobs"]] == [started["job"]]
+    # human text
+    code, out, err = json_cases.run_json(["job", "status", started["job"]], ws.env, ws.root)
+    assert code == 0 and out.startswith(f"job {started['job']}: done"), out + err
+    code, out, err = json_cases.run_json(["job", "result", started["job"]], ws.env, ws.root)
+    assert code == 0 and out.rstrip("\n").splitlines()[-1].startswith("step "), out + err
+
+
+def test_job_cli_result_of_failed_and_lost_jobs(ws):
+    started = jobs.start(ws.root, "run_step", "alpha", [["run", "alpha", "s999"]])
+    wait(started["job"], ws.root)
+    code, out, err = json_cases.run_json(["job", "result", started["job"], "--json"], ws.env, ws.root)
+    assert code == 2 and set(json.loads(out)) == {"error", "code"} and "s999" in json.loads(out)["error"]
+    lost = fake_job(ws.root, "beta", dead_pid())
+    code, out, err = json_cases.run_json(["job", "result", lost, "--json"], ws.env, ws.root)
+    assert code == 2 and json.loads(out) == {"error": json.loads(out)["error"], "code": 2}
+    assert "lost" in json.loads(out)["error"]
+    running = fake_job(ws.root, "gamma", os.getpid())
+    code, out, err = json_cases.run_json(["job", "result", running, "--json"], ws.env, ws.root)
+    assert code == 0 and json.loads(out)["status"] == "running"
+    jsonschema.validate(json.loads(out), schema("job-result"))
+    code, out, err = json_cases.run_json(["job", "status", "j20990101-000000-000000", "--json"], ws.env, ws.root)
+    assert code == 2 and json.loads(out) == {"error": "no job j20990101-000000-000000", "code": 2}
+
+
+def test_job_run_prints_nothing_and_is_not_wrapped(ws):
+    job_id = fake_job(ws.root, "alpha", None)
+    code, out, err = json_cases.run_json(["job", "run", job_id, "--json"], ws.env, ws.root)
+    assert out == ""
+    assert json.loads((ws.root / jobs.DIR / job_id / "job.json").read_text())["status"] == "done"
+
+
+def test_job_under_auto_sync_commits_each_call_and_never_the_jobs_folder(ws, tmp_path):
+    """Each call of a job is its own outermost command: under `git.sync: auto` each one pulls, commits its own
+    paths and pushes; the jobs folder never reaches git, and never counts as a stray change."""
+    (ws.root / ".gitignore").write_text("docs/*/.state/\ndocs/*/current.*\ndocs/*/graph.md\n")
+    wsfile = ws.root / "dockitchen.workspace.yaml"
+    wsfile.write_text(yaml.safe_dump({**yaml.safe_load(wsfile.read_text()), "git": {"sync": "auto"}}))
+    git(ws.root, "commit", "-qam", "auto")
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    git(ws.root, "remote", "add", "origin", str(origin))
+    git(ws.root, "push", "-q", "-u", "origin", "main")
+    ws.responses.write_text(json.dumps([f"<text>{REVISED}</text>"]))
+    started = jobs.start(ws.root, "revise", "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                      ["run", "alpha", "{step}", "--no-review", "--no-steps"]])
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "done", (st, jobs.result(started["job"], ws.root))
+    subjects = git(origin, "log", "-2", "--format=%s", "main").splitlines()
+    assert subjects == [f"DocKitchen: run alpha (step {st['step']})", f"DocKitchen: add alpha (step {st['step']})"]
+    assert ".dockitchen" not in git(origin, "log", "--name-only", "--format=", "main")
+    assert "jobs" not in git(ws.root, "status", "--porcelain", "--untracked-files=all")
+    assert not git(ws.root, "status", "--porcelain", "--", "docs")      # both calls committed their paths
+
+
+def test_pid_alive():
+    assert portable.pid_alive(os.getpid())
+    assert not portable.pid_alive(dead_pid())
+    assert not portable.pid_alive(0) and not portable.pid_alive(-5)
+
+
+def test_secrets_never_reach_job_files(ws, monkeypatch):
+    canary = "sk-ant-canary-0123456789abcdefJOBS"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", canary)
+    started = jobs.start(ws.root, "doctor", None, [["doctor"], ["connect", "model"]])
+    wait(started["job"], ws.root)
+    for f in (ws.root / jobs.DIR / started["job"]).rglob("*"):
+        if f.is_file():
+            text = f.read_text(errors="replace")
+            assert canary not in text and canary[-8:] not in text, f

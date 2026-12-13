@@ -463,6 +463,37 @@ unreadable front matter. Exit 0 when nothing differs, 1 when a page does, 2 with
 DocKitchen version and runs `site build`. An existing file is left as it is unless `--force`. Turn on Pages in the
 repository's settings with the source GitHub Actions.
 
+## Background jobs
+
+A background job runs a list of `dockitchen` commands one after another in a detached process, so a caller (the MCP
+server) can start a long command and come back for its result. Each command runs with `--json`. A later command may
+name the step the one before made as `{step}`, and free text is passed through a file of the job's own
+(`{file:<name>}`), never through a shell. The job stops after a command that exits 2. Each command is its own
+command for git: under `git.sync: auto` each step-making command pulls, commits its own paths and pushes, as when you
+run the commands one by one. Only one job at a time runs on a document; starting another one on it is refused, naming
+the first.
+
+Jobs live in `.dockitchen/jobs/<id>/` under the workspace root (`job.json`, `log.txt`, `result.json`, `files/`). The
+folder holds a `.gitignore` of `*`, so git never shows or commits it, whatever the workspace's own `.gitignore` says.
+
+### `dockitchen job list`
+
+`dockitchen job list [--json]` prints one line per job, oldest first: `<id>  <status>  <tool>  <doc>  <seconds>s`.
+`status` is `running`, `done` (the last command exited 0 or 1), `failed` (a command exited 2) or `lost` (the job's
+process stopped before it finished: killed, or the machine restarted). `--json` puts `jobs`, each job's status object.
+
+### `dockitchen job status`
+
+`dockitchen job status <id> [--json]` prints the job's status, the step it made last and the last 5 lines of its log.
+`--json` puts `job, tool, doc, status, started_at, finished_at, elapsed_s, step, path, progress` and `job_code`, the
+job's exit code (null until it has finished).
+
+### `dockitchen job result`
+
+`dockitchen job result <id> [--json]` prints a finished job's result: the output of its last command, and it exits
+with that command's exit code. With `--json` it prints that command's JSON object (a failed job's error object, exit
+2). A job still running prints its status (exit 0); a lost job exits 2.
+
 ## Hooks
 
 ### `dockitchen hook library`

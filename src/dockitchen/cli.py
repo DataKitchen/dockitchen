@@ -19,6 +19,7 @@ FORWARDING = {
     "github-action": ("github_action", "run one DocKitchen GitHub Action mode: test, publish or ci"),
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
+    "job": ("jobs", "background jobs: list | status <id> | result <id>"),
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it

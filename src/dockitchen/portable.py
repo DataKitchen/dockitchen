@@ -122,3 +122,44 @@ def utf8_rerun(argv: list[str]) -> int | None:
     if not WINDOWS or _utf8_mode() or os.environ.get("PYTHONUTF8") == "0":
         return None
     return subprocess.run([sys.executable, "-m", "dockitchen", *argv], env={**os.environ, "PYTHONUTF8": "1"}).returncode
+
+
+_STILL_ACTIVE = 259     # GetExitCodeProcess's code for a process that has not exited
+
+
+def pid_alive(pid: int) -> bool:
+    """Is process `pid` still running? POSIX: `os.kill(pid, 0)` (a process we may not signal is alive; a zombie
+    counts as alive until its parent reaps it). Windows: `OpenProcess` and `GetExitCodeProcess` (unverified: no
+    Windows runner). Never raises: a pid that is not a positive int is not alive."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if WINDOWS:
+        return _win_pid_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (ProcessLookupError, OSError):
+        return False
+    return True
+
+
+def _win_pid_alive(pid: int) -> bool:
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = k32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5             # ERROR_ACCESS_DENIED: it exists, we may not look
+        try:
+            code = wintypes.DWORD()
+            return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == _STILL_ACTIVE
+        finally:
+            k32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - no answer: treat it as gone, so a job is reported lost, not running forever
+        return False

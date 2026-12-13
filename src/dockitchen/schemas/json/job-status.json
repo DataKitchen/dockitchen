@@ -1,0 +1,116 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "job status",
+ "description": "`dockitchen job status <id> --json`: a background job's status.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "job": {
+   "type": "string",
+   "pattern": "^j[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$",
+   "description": "the job's id"
+  },
+  "tool": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "what started it (an MCP tool's name)"
+  },
+  "doc": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the document it works on (null: none)"
+  },
+  "status": {
+   "enum": [
+    "running",
+    "done",
+    "failed",
+    "lost"
+   ],
+   "description": "running; done (the last call exited 0 or 1); failed (a call exited 2); lost (its worker stopped before it finished)"
+  },
+  "started_at": {
+   "type": "string"
+  },
+  "finished_at": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "null until it has finished"
+  },
+  "elapsed_s": {
+   "type": [
+    "number",
+    "null"
+   ],
+   "description": "seconds since it started, or that it took"
+  },
+  "step": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the step the latest call that made one made"
+  },
+  "path": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "that step's folder"
+  },
+  "progress": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the last lines of its log"
+  },
+  "job_code": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "description": "the job's exit code (null until it has finished); `code` is this command's"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "job",
+  "tool",
+  "doc",
+  "status",
+  "job_code",
+  "started_at",
+  "finished_at",
+  "elapsed_s",
+  "step",
+  "path",
+  "progress"
+ ]
+}

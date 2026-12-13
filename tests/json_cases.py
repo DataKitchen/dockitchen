@@ -407,3 +407,35 @@ def neutral(text: str, f: Fixture) -> str:
         for p in sorted({str(path), str(path.resolve())}, key=len, reverse=True):
             text = text.replace(json.dumps(p)[1:-1], mark).replace(p, mark)
     return text.replace(__version__, "<VERSION>")
+
+
+# a background job (Task 9), started and waited for in a child process with the case's variables
+FINISHED_JOB = """import sys, time
+from pathlib import Path
+from dockitchen import jobs
+root = Path(sys.argv[1])
+job = jobs.start(root, "status", "alpha", [["status", "alpha"]])["job"]
+end = time.monotonic() + 120
+while jobs.status(job, root)["status"] == "running" and time.monotonic() < end:
+    time.sleep(0.1)
+print(job)
+"""
+
+
+def finished_job(f: Fixture) -> str:
+    """A job that ran `status alpha` to the end: its id."""
+    p = subprocess.run([sys.executable, "-c", FINISHED_JOB, str(f.root)], cwd=f.root, check=True,
+                       capture_output=True, text=True, env={**os.environ, **f.env})
+    return p.stdout.strip()
+
+
+def _job_list_case(f: Fixture) -> list[str]:
+    finished_job(f)
+    return ["job", "list", "--json"]
+
+
+CASES.update({
+    "job list": _job_list_case,
+    "job status": lambda f: ["job", "status", finished_job(f), "--json"],
+    "job result": lambda f: ["job", "result", finished_job(f), "--json"],
+})
