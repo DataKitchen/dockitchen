@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="dk-token" content="">
+<title>DocKitchen</title>
+<link rel="icon" href="data:,">
+<script>
+/* apply the saved theme before the first paint (core.js owns it afterwards) */
+(function () { try { var t = window.localStorage.getItem('dk-app-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {} })();
+</script>
+<link rel="stylesheet" href="/static/app.css">
+<script defer src="/static/icons.js"></script>
+<script defer src="/static/core.js"></script>
+<!--DK:PAGES-->
+</head>
+<body>
+<header class="ac top">
+  <div class="in">
+    <a class="brand" href="/documents">DocKitchen</a>
+    <div class="ws"><b id="ws-name"></b><small id="ws-state"></small></div>
+    <div class="navwrap" id="navwrap">
+    <button class="btn menubtn" id="menubtn" type="button" aria-expanded="false" aria-controls="navtabs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Menu</button>
+    <nav class="tabs" id="navtabs" aria-label="Sections">
+      <a href="/documents" data-tab="documents">Documents</a>
+      <a href="/templates" data-tab="templates">Templates</a>
+      <a href="/settings" data-tab="settings">Settings</a>
+      <a href="/instructions" data-tab="instructions">Instructions</a>
+    </nav>
+    </div>
+    <div class="docbar" id="docbar">
+      <div class="dcrumb"><span class="dtitle" id="c-title"></span></div>
+      <span class="st idle" id="c-status"></span>
+      <span class="jprog" id="c-jprog" hidden></span>
+      <div class="dacts">
+        <button type="button" class="btn" id="c-jcancel" hidden>Cancel</button>
+        <button type="button" class="btn" id="c-rb" hidden></button>
+        <button type="button" class="btn" id="c-pub" hidden>Publish…</button>
+      </div>
+    </div>
+    <button class="btn jobsbtn" id="jobsbtn" type="button" aria-expanded="false" aria-controls="jobs">Jobs <span class="n" id="jobcount"></span><span class="ns" id="jobcount-s"></span></button>
+    <button class="btn icon themebtn" id="c-theme" type="button" aria-label="Theme: auto" title="Theme: auto"></button>
+  </div>
+</header>
+
+<div class="ac"><section class="panel jobs" id="jobs" hidden aria-labelledby="jobs-h">
+  <header><span id="jobs-h">Jobs</span><span class="r">On this machine</span></header>
+  <div id="joblist"></div>
+</section></div>
+
+<main class="ac" id="main"></main>
+
+<!-- The document view: Task 4 puts the canvas here -->
+<section id="v-doc" hidden aria-label="Document"></section>
+</body>
+</html>

@@ -1,0 +1,389 @@
+/* DocKitchen app core: window.DK. The page registry and router (by path, history.pushState), the API client, the
+   event stream, the top bar (tabs, Menu fold, document bar, Jobs slot, theme) and small helpers. Pages are separate
+   files in pages/ that call DK.page(...); nothing here knows a page's content. Text from the workspace only ever
+   reaches the DOM through DK.el (textContent), never as HTML. */
+(function () {
+  'use strict';
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+  // ---------- small helpers ----------
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function leftText(seconds) {      // Design call 13: "about N min left" from 90 s, else "about N s left"
+    var s = Math.max(1, Math.round(seconds));
+    return s >= 90 ? 'about ' + Math.round(s / 60) + ' min left' : 'about ' + s + ' s left';
+  }
+  var store = {
+    get: function (k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
+  };
+
+  // ---------- events: local (DK.emit) and the server's stream (/api/events) share one registry ----------
+  var listeners = {}, source = null, sourceTypes = {};
+  function on(type, fn) {
+    (listeners[type] = listeners[type] || []).push(fn);
+    if (type !== 'theme' && type !== 'route') connect(type);
+  }
+  function off(type, fn) {
+    var l = listeners[type] || [], i = l.indexOf(fn);
+    if (i >= 0) l.splice(i, 1);
+  }
+  function emit(type, data) {
+    (listeners[type] || []).slice().forEach(function (fn) {
+      try { fn(data); } catch (e) { if (window.console) console.error(e); }
+    });
+  }
+  function connect(type) {
+    if (!window.EventSource) return;
+    sourceTypes[type] = true;
+    if (!source) { open(); return; }
+    if (!source.__types[type]) listen(source, type);
+  }
+  function listen(src, type) {
+    src.__types[type] = true;
+    src.addEventListener(type, function (ev) {
+      var data = null;
+      try { data = ev.data ? JSON.parse(ev.data) : null; } catch (e) { data = null; }
+      emit(type, data);
+    });
+  }
+  function open() {
+    var src = new EventSource('/api/events');
+    src.__types = {};
+    source = src;
+    Object.keys(sourceTypes).forEach(function (t) { listen(src, t); });
+    src.onerror = function () {          // reconnect after 1 s, always
+      src.close();
+      if (source === src) { source = null; setTimeout(function () { if (!source) open(); }, 1000); }
+    };
+  }
+
+  // ---------- API ----------
+  function token() { var m = $('meta[name="dk-token"]'); return m ? m.getAttribute('content') || '' : ''; }
+  function api(path, opts) {
+    opts = opts || {};
+    var init = { method: opts.method || 'GET', headers: { 'X-DocKitchen-Token': token() }, credentials: 'same-origin' };
+    if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+    return fetch(path, init).then(function (r) {
+      return r.text().then(function (t) {
+        var data = null;
+        try { data = t ? JSON.parse(t) : {}; } catch (e) { data = null; }
+        if (r.ok && data && typeof data === 'object') return data;
+        var err = data && typeof data.error === 'string' ? data.error : (r.ok ? 'The server sent something unexpected.' : (r.statusText || 'Request failed'));
+        var out = { status: r.status, error: err };
+        if (data && typeof data === 'object') Object.keys(data).forEach(function (k) { if (!(k in out)) out[k] = data[k]; });
+        throw out;
+      });
+    }, function () { throw { status: 0, error: 'Cannot reach the app. Is dockitchen app still running?' }; });
+  }
+
+  // ---------- menus ----------
+  function closeMenus() {
+    $$('.menu').forEach(function (m) { m.remove(); });
+    $$('[aria-haspopup][aria-expanded="true"]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+  }
+
+  // ---------- document menu registry (Design call 3) ----------
+  var menuItems = [];
+  var docMenu = {
+    add: function (item) { menuItems.push(item); },
+    // the items for one document, in order: {label, sub, danger, disabled, run}
+    items: function (doc) {
+      return menuItems.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).map(function (it) {
+        var en = it.enabled ? it.enabled(doc) : true;
+        return { label: it.label, sub: typeof en === 'string' ? en : (it.sub || ''), danger: !!it.danger, disabled: en === false || typeof en === 'string', run: it.run };
+      });
+    },
+    // open the menu under `btn` (inside a .menuwrap); items run with `doc`
+    open: function (btn, doc) {
+      closeMenus();
+      btn.setAttribute('aria-expanded', 'true');
+      var m = el('div', 'menu');
+      m.setAttribute('role', 'menu');
+      var sepDone = false;
+      docMenu.items(doc).forEach(function (it) {
+        if (it.danger && !sepDone) { m.append(el('hr')); sepDone = true; }
+        var b = el('button', it.danger ? 'del' : null, it.label);
+        b.type = 'button';
+        b.setAttribute('role', 'menuitem');
+        if (it.sub) b.append(el('small', null, it.sub));
+        if (it.disabled) b.setAttribute('aria-disabled', 'true');
+        else b.onclick = function (e) { e.stopPropagation(); closeMenus(); it.run(doc); };
+        m.append(b);
+      });
+      btn.parentNode.append(m);
+      var first = m.querySelector('button'); if (first) first.focus();
+      m.addEventListener('keydown', function (e) {
+        var items = $$('button:not([aria-disabled])', m), i = items.indexOf(document.activeElement);
+        if (!items.length) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+        if (e.key === 'Escape') { e.stopPropagation(); closeMenus(); btn.focus(); }
+      });
+    }
+  };
+
+  // ---------- canvas bridge targets (Task 4) ----------
+  var hostActions = {};
+  function hostAction(name, fn) { hostActions[name] = fn; }
+
+  // ---------- theme ----------
+  var THEME_KEY = 'dk-app-theme', MODES = ['auto', 'light', 'dark'];
+  function themeGet() { return document.documentElement.dataset.theme || 'auto'; }
+  function themeIcon() {
+    var t = themeGet(), b = $('#c-theme');
+    b.replaceChildren(window.DKIcons.node(t));
+    b.setAttribute('aria-label', 'Theme: ' + t);
+    b.title = 'Theme: ' + t + ' (click to change)';
+  }
+  function themeSet(m) {
+    if (MODES.indexOf(m) < 0) m = 'auto';
+    if (m === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = m;
+    store.set(THEME_KEY, m);
+    themeIcon();
+    emit('theme', m);
+  }
+  var theme = { get: themeGet, set: themeSet, key: THEME_KEY };
+
+  // ---------- top bar: tabs, Menu fold ----------
+  var TOP, MB;
+  function setMenu(open, focusFirst) {
+    TOP.classList.toggle('menuopen', open);
+    MB.setAttribute('aria-expanded', String(open));
+    if (open && focusFirst) { var a = $('#navtabs a[aria-current="page"]') || $('#navtabs a'); a.focus(); }
+  }
+  function fold() {
+    var f = window.innerWidth <= (document.body.classList.contains('docmode') ? 1280 : 960);
+    TOP.classList.toggle('folded', f);
+    if (!f) setMenu(false);
+  }
+  function wireTopBar() {
+    TOP = $('.top'); MB = $('#menubtn');
+    MB.onclick = function (e) { e.stopPropagation(); setMenu(!TOP.classList.contains('menuopen'), e.detail === 0); };
+    $('#navwrap').addEventListener('keydown', function (e) {
+      if (!TOP.classList.contains('menuopen')) {
+        if (e.key === 'ArrowDown' && e.target === MB) { e.preventDefault(); setMenu(true, true); }
+        return;
+      }
+      var links = $$('#navtabs a'), i = links.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.stopPropagation(); setMenu(false); MB.focus(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); links[(i + 1) % links.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); links[(i - 1 + links.length) % links.length].focus(); }
+    });
+    $('#navwrap').addEventListener('focusout', function (e) {
+      if (TOP.classList.contains('folded') && e.relatedTarget && !$('#navwrap').contains(e.relatedTarget)) setMenu(false);
+    });
+    document.addEventListener('click', function (e) {
+      if (TOP.classList.contains('menuopen') && !e.target.closest('#navwrap')) setMenu(false);
+      if (!$('#jobs').hidden && !e.target.closest('#jobs, #jobsbtn')) jobsSlot.toggle(false);
+      if (!e.target.closest('.menuwrap')) closeMenus();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (!$('#jobs').hidden) { jobsSlot.toggle(false); $('#jobsbtn').focus(); }
+      closeMenus();
+    });
+    window.addEventListener('resize', function () { fold(); if (!$('#jobs').hidden) jobsSlot.place(); });
+    $('#c-theme').onclick = function () { themeSet(MODES[(MODES.indexOf(themeGet()) + 1) % MODES.length]); };
+    $('#jobsbtn').onclick = function (e) { e.stopPropagation(); jobsSlot.toggle(); };
+  }
+
+  // ---------- Jobs slot (Task 7 fills it) ----------
+  var jobsSlot = {
+    get list() { return $('#joblist'); },
+    setCount: function (running) {
+      $('#jobcount').textContent = running ? '· ' + running + ' running' : '· none running';
+      $('#jobcount-s').textContent = running ? String(running) : '';
+      $('#jobsbtn').setAttribute('aria-label', 'Jobs, ' + (running ? running + ' running' : 'none running'));
+    },
+    place: function () {       // under the Jobs button, right edges lined up, kept on screen
+      var p = $('#jobs'), r = $('#jobsbtn').getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+      var right = Math.max(16, Math.min(window.innerWidth - r.right, window.innerWidth - w - 16));
+      p.style.top = Math.round(r.bottom + 6) + 'px';
+      p.style.right = Math.round(right) + 'px';
+      p.style.maxHeight = 'calc(100vh - ' + Math.round(r.bottom + 22) + 'px)';
+    },
+    toggle: function (force) {
+      var p = $('#jobs'), open = force != null ? force : p.hidden;
+      if (open) jobsSlot.place();
+      p.hidden = !open;
+      $('#jobsbtn').setAttribute('aria-expanded', String(open));
+      emit('jobspanel', open);
+    }
+  };
+
+  // ---------- document bar (top bar, document part) ----------
+  var bar = { action: null, publish: null, progress: null };
+  var docbar = {
+    // set({title, status: {word, tone}, action, publish, progress}): only the keys given change
+    //   action:   {label, primary?, disabled?: boolean|string (the string is the tooltip), run()} | null
+    //   publish:  {visible, primary?, label?, disabled?: boolean|string, run?()} | null
+    //   progress: {text, title?, label? (Cancel's accessible name), cancel()} | null
+    set: function (o) {
+      if ('title' in o) { var t = $('#c-title'); t.textContent = o.title || ''; t.title = o.title || ''; }
+      if ('status' in o) {
+        var s = $('#c-status'), st = o.status || { word: '', tone: 'idle' };
+        s.textContent = st.word || '';
+        s.className = 'st ' + (st.tone || 'idle');
+        s.title = st.word || '';
+        s.hidden = !st.word;
+      }
+      if ('action' in o) {
+        bar.action = o.action || null;
+        var rb = $('#c-rb'), a = bar.action;
+        rb.hidden = !a;
+        if (a) {
+          rb.textContent = a.label;
+          rb.className = 'btn' + (a.primary ? ' pri' : '');
+          var off = !!a.disabled;
+          if (off) rb.setAttribute('aria-disabled', 'true'); else rb.removeAttribute('aria-disabled');
+          rb.title = typeof a.disabled === 'string' ? a.disabled : (a.title || '');
+        }
+      }
+      if ('publish' in o) {
+        bar.publish = o.publish || null;
+        var pb = $('#c-pub'), p = bar.publish;
+        pb.hidden = !(p && p.visible);
+        if (p) {
+          pb.textContent = p.label || 'Publish…';
+          pb.className = 'btn' + (p.primary ? ' pri' : '');
+          if (p.disabled) pb.setAttribute('aria-disabled', 'true'); else pb.removeAttribute('aria-disabled');
+          pb.title = typeof p.disabled === 'string' ? p.disabled : '';
+        }
+      }
+      if ('progress' in o) {
+        bar.progress = o.progress || null;
+        var jp = $('#c-jprog'), jc = $('#c-jcancel'), g = bar.progress;
+        jp.hidden = !g;
+        jc.hidden = !(g && g.cancel);
+        if (g) {
+          jp.textContent = g.text || '';
+          jp.title = g.title || '';
+          if (g.label) jc.setAttribute('aria-label', g.label);
+        }
+      }
+    },
+    clear: function () {
+      docbar.set({ title: '', status: null, action: null, publish: null, progress: null });
+    }
+  };
+  function wireDocbar() {
+    $('#c-rb').onclick = function () { var a = bar.action; if (a && !a.disabled && a.run) a.run(); };
+    $('#c-pub').onclick = function () { var p = bar.publish; if (p && !p.disabled && p.run) p.run(); };
+    $('#c-jcancel').onclick = function () { var g = bar.progress; if (g && g.cancel) g.cancel(); };
+  }
+
+  // ---------- pages and the router ----------
+  var pages = [], current = null, started = false;
+  function page(name, spec) {
+    spec.name = name;
+    var i = pages.findIndex(function (p) { return p.name === name; });
+    if (i >= 0) pages[i] = spec; else pages.push(spec);
+    if (started && current && current.spec.name === name) route();     // a page that arrives late replaces its stub
+  }
+  function resolve(path) {
+    for (var i = 0; i < pages.length; i++) {
+      var m = pages[i].match.exec(path);
+      if (m) return { spec: pages[i], params: m.slice(1).map(function (p) { return p == null ? p : safeDecode(p); }) };
+    }
+    return null;
+  }
+  function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+
+  function route() {
+    var hit = resolve(location.pathname);
+    if (current && current.spec.leave) { try { current.spec.leave(); } catch (e) { if (window.console) console.error(e); } }
+    closeMenus(); setMenu(false);
+    var main = $('#main'), view = $('#v-doc');
+    main.replaceChildren();
+    if (!hit) hit = { spec: notFound, params: [] };
+    var spec = hit.spec;
+    current = hit;
+    document.body.classList.toggle('docmode', !!spec.docmode);
+    view.hidden = !spec.docmode;
+    $$('.top .tabs a').forEach(function (a) {
+      if (a.dataset.tab === spec.tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    var t = '';
+    try { t = spec.title ? spec.title(hit.params) : ''; } catch (e) { t = ''; }
+    document.title = t ? t + ' · DocKitchen' : 'DocKitchen';
+    if (!spec.docmode) docbar.clear();
+    try { spec.render(main, hit.params); }
+    catch (e) {
+      if (window.console) console.error(e);
+      main.replaceChildren(emptyState('This page could not be shown', 'Reload it, or open another section.'));
+    }
+    fold();
+    emit('route', { name: spec.name, params: hit.params, path: location.pathname });
+    document.documentElement.dataset.dkReady = spec.name;
+  }
+  function go(path, opts) {
+    if (path !== location.pathname + location.search) history[opts && opts.replace ? 'replaceState' : 'pushState']({}, '', path);
+    route();
+    window.scrollTo(0, 0);
+  }
+  function emptyState(title, text) {
+    var e = el('div', 'empty'); e.append(el('b', null, title), el('span', null, text)); return e;
+  }
+
+  // Stubs: each real page replaces the one of its name (same DK.page name). Until then the shell still routes.
+  var notFound = { name: 'not-found', tab: '', match: /^$/, title: function () { return 'Not found'; },
+    render: function (main) { main.append(emptyState('Page not found', 'Pick a section above.')); } };
+  function stub(name, tab, match, docmode, label) {
+    page(name, { match: match, tab: tab, docmode: docmode, stub: true, title: function () { return label; },
+      render: function (main) {
+        if (docmode) { $('#v-doc').replaceChildren(emptyState('This page is not installed', 'This build of the app has no page for it.')); return; }
+        var h = el('div', 'ph'), d = el('div'); d.append(el('h1', null, label)); h.append(d);
+        main.append(h, emptyState('This page is not installed', 'This build of the app has no page for it.'));
+      } });
+  }
+  stub('documents', 'documents', /^\/(?:documents)?\/?$/, false, 'Documents');
+  stub('templates', 'templates', /^\/templates(?:\/([^/]+))?\/?$/, false, 'Templates');
+  stub('settings', 'settings', /^\/settings\/?$/, false, 'Settings');
+  stub('instructions', 'instructions', /^\/instructions\/?$/, false, 'Instructions');
+  stub('doc', 'documents', /^\/docs\/([^/]+)(?:\/steps\/([^/]+))?\/?$/, true, 'Document');
+
+  function linkClicks() {
+    document.addEventListener('click', function (e) {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var a = e.target.closest && e.target.closest('a[href]');
+      if (!a || a.target || a.hasAttribute('download') || a.origin !== location.origin) return;
+      if (!resolve(a.pathname)) return;
+      e.preventDefault();
+      go(a.pathname + a.search);
+    });
+    window.addEventListener('popstate', function () { route(); });
+  }
+
+  // ---------- workspace label (Design call 16c): name over "branch · state" ----------
+  function workspaceLabel() {
+    api('/api/workspace').then(function (w) {
+      $('#ws-name').textContent = w.name || '';
+      var g = w.git || {};
+      $('#ws-state').textContent = g.branch ? g.branch + ' · ' + g.state : (g.state || '');
+    }, function () { /* the label stays empty */ });
+  }
+
+  window.DK = {
+    el: el, api: api, page: page, go: go, on: on, off: off, emit: emit, docMenu: docMenu, closeMenus: closeMenus,
+    hostAction: hostAction, hostActions: hostActions, docbar: docbar, jobsSlot: jobsSlot, theme: theme,
+    plural: plural, leftText: leftText, store: store, emptyState: emptyState, route: route,
+    get main() { return $('#main'); }, get docView() { return $('#v-doc'); }
+  };
+
+  function start() {
+    wireTopBar(); wireDocbar(); linkClicks();
+    themeIcon(); jobsSlot.setCount(0);
+    workspaceLabel();
+    on('docs', workspaceLabel); on('site', workspaceLabel);
+    started = true;
+    route();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();

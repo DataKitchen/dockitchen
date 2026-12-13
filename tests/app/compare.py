@@ -1,0 +1,114 @@
+"""Compare the app with the design mockup (Design call 14): tokens, chrome geometry, styles and the screenshot pairs.
+No pixel diff: the mockup's sample content differs from any real workspace. The mockup is loaded from the pinned copy
+in tests/app/mockup/, from a file:// URL, with its timers stopped so its sample job does not move the Jobs button."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MOCKUP = HERE / "mockup" / "app-mockup.html"
+SHOTS = HERE / "_shots"
+WIDTHS = (1440, 1100, 960, 760, 390)
+HEIGHT = 800
+TOLERANCE = 2.0         # pixels, Design call 14
+
+
+def _root_block(text: str) -> str:
+    return re.search(r"^:root \{(.*?)^\}", text, re.S | re.M).group(1)
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"(--[a-z0-9-]+):", _root_block(text))
+
+
+# the custom properties the mockup declares on :root (its lines 11-32), by name; values are read from the page
+TOKENS: list[str] = _tokens(MOCKUP.read_text(encoding="utf-8"))
+
+READ_TOKENS = """(names) => { const cs = getComputedStyle(document.documentElement), out = {};
+  for (const n of names) out[n] = cs.getPropertyValue(n).trim(); return out; }"""
+
+
+def set_viewport(page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": HEIGHT})
+
+
+def mockup_page(page, hash: str = "documents", width: int = 1440):
+    """The mockup in a second page of `page`'s context, at `width`, on view `hash` (`documents`, `templates`...)."""
+    mock = page.context.new_page()
+    set_viewport(mock, width)
+    mock.add_init_script("window.setInterval = () => 0;")
+    mock.goto(MOCKUP.as_uri() + "#" + hash)
+    mock.wait_for_selector(".top .brand")
+    return mock
+
+
+def tokens(page, theme: str = "light") -> dict:
+    """The mockup's token names with their computed values on `page`, under theme `light` or `dark`."""
+    page.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
+    return page.evaluate(READ_TOKENS, TOKENS)
+
+
+def box(page, selector: str) -> tuple[float, float, float, float]:
+    b = page.locator(selector).first.bounding_box()
+    assert b is not None, f"{selector} is not visible"
+    return (b["x"], b["y"], b["width"], b["height"])
+
+
+def styles(page, selector: str, props: list[str] | tuple[str, ...]) -> dict:
+    return page.evaluate("""([sel, props]) => { const cs = getComputedStyle(document.querySelector(sel)), o = {};
+      for (const p of props) o[p] = cs.getPropertyValue(p); return o; }""", [selector, list(props)])
+
+
+def visible(page, selector: str) -> bool:
+    return page.locator(selector).first.is_visible()
+
+
+def _close(a, b, what: str, tol: float = TOLERANCE) -> None:
+    assert all(abs(x - y) <= tol for x, y in zip(a, b)), f"{what}: app {a} vs mockup {b} (more than {tol}px apart)"
+
+
+def align_samples(app, mock) -> None:
+    """Give both pages the same workspace label and Jobs count, so box widths compare."""
+    label = mock.evaluate("() => [document.querySelector('.ws b').textContent, document.querySelector('.ws small').textContent,"
+                          " document.querySelector('#jobcount').textContent, document.querySelector('#jobcount-s').textContent]")
+    app.evaluate("""([n, s, c, cs]) => { document.querySelector('#ws-name').textContent = n;
+      document.querySelector('#ws-state').textContent = s; document.querySelector('#jobcount').textContent = c;
+      document.querySelector('#jobcount-s').textContent = cs; }""", label)
+
+
+def assert_chrome_like_mockup(app, mock, width: int) -> None:
+    """The top bar, brand, tabs (or Menu), Jobs and theme buttons are within 2 px of the mockup's at `width`."""
+    align_samples(app, mock)
+    set_viewport(app, width)
+    set_viewport(mock, width)
+    for p in (app, mock):
+        p.wait_for_timeout(50)
+    parts = [(".top", "top bar"), (".brand", "brand"), (".ws", "workspace label"), ("#jobsbtn", "Jobs button"),
+             ("#c-theme", "theme button")]
+    folded = app.evaluate("() => document.querySelector('.top').classList.contains('folded')")
+    assert folded == mock.evaluate("() => document.querySelector('.top').classList.contains('folded')"), "fold differs"
+    if folded:
+        parts.append(("#menubtn", "Menu button"))
+    else:
+        parts += [(f"#navtabs a:nth-child({i})", f"tab {i}") for i in range(1, 5)]
+    for sel, what in parts:
+        if visible(app, sel) != visible(mock, sel):
+            raise AssertionError(f"{what}: visible in only one of app and mockup")
+        if not visible(app, sel):
+            continue
+        _close(box(app, sel), box(mock, sel), what)
+    assert abs(box(app, ".top .in")[3] - 52) <= 0.5, "the top bar row is 52px high"
+
+
+def shot_pair(name: str, app, mock, width: int) -> tuple[Path, Path]:
+    """Screenshot the app and the mockup at `width` into tests/app/_shots/ (git-ignored), for the reviewer's eye."""
+    SHOTS.mkdir(exist_ok=True)
+    out = []
+    for kind, p in (("app", app), ("mockup", mock)):
+        set_viewport(p, width)
+        p.wait_for_timeout(50)
+        f = SHOTS / f"{name}-{width}-{kind}.png"
+        p.screenshot(path=str(f))
+        out.append(f)
+    return out[0], out[1]
