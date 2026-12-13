@@ -19,9 +19,13 @@ added workspace 'site': .../site
 $ cd site
 $ mkdir -p templates/howto personas/writers/house
 $ printf 'Write short, plain sentences.\n' > personas/writers/house/SKILL.md
-$ printf 'name: howto\nlabel: How-to\nversion: 1\nvoice: writers/house\ninputs:\n  - {key: title, label: Title, required: true}\n  - {key: tool, label: Tool}\nbrief: brief.md\n' > templates/howto/template.yaml
+$ printf 'name: howto\nlabel: How-to\nversion: 1\nvoice: writers/house\ninputs:\n' > templates/howto/template.yaml
+$ printf '  - {key: title, label: Title, required: true}\n' >> templates/howto/template.yaml
+$ printf '  - {key: tool, label: Tool}\n' >> templates/howto/template.yaml
+$ printf 'brief: brief.md\n' >> templates/howto/template.yaml
 $ printf '# {title}\n\nA how-to for {tool} users.\n' > templates/howto/brief.md
-$ printf '["<text>\\n# Install git\\n\\n<!-- p:p1 -->\\nInstall git from your package manager.\\n</text>"]\n' > answers.json
+$ printf '["<text>\\n# Install git\\n\\n<!-- p:p1 -->\\n' > answers.json
+$ printf 'Install git from your package manager.\\n</text>"]\n' >> answers.json
 $ printf 'answers.json\n' >> .gitignore
 $ dockitchen new install --template howto --input title="Install git" --input tool=git
 created ...
@@ -70,7 +74,8 @@ install  ana  since ...  until ...  rewriting the intro
 A claim is a sign, not a lock. A command that makes steps on a claimed document warns and goes on:
 
 ```console
-$ DOCKITCHEN_USER=bob WRITER_BACKEND=fake WRITER_FAKE_RESPONSES=answers.json dockitchen run install "$(dockitchen status install | head -n 1 | cut -d' ' -f1)" --no-review
+$ DOCKITCHEN_USER=bob WRITER_BACKEND=fake WRITER_FAKE_RESPONSES=answers.json \
+>   dockitchen run install "$(dockitchen status install | head -n 1 | cut -d' ' -f1)" --no-review
 warning: install is claimed by ana until ...: rewriting the intro
 ...
 1 model call
@@ -81,7 +86,8 @@ An agent should not go on. Put `--respect-claims` before the command (or set `DO
 child processes inherit) and the command stops with exit 2 before it writes anything:
 
 ```console
-$ DOCKITCHEN_USER=bob dockitchen --respect-claims run install "$(dockitchen status install | head -n 1 | cut -d' ' -f1)" --no-review
+$ DOCKITCHEN_USER=bob dockitchen --respect-claims \
+>   run install "$(dockitchen status install | head -n 1 | cut -d' ' -f1)" --no-review
 error: install is claimed by ana until ...: rewriting the intro; see dockitchen claims
 [exit 2]
 ```
@@ -94,7 +100,8 @@ Ana finishes. She removes her claim and resolves the question, each with a commi
 $ DOCKITCHEN_USER=ana dockitchen unclaim install
 unclaimed install
 committed ...
-$ DOCKITCHEN_USER=ana dockitchen comment resolve install "$(dockitchen comment list | cut -d' ' -f1)" --note "Linux and macOS"
+$ DOCKITCHEN_USER=ana dockitchen comment resolve install "$(dockitchen comment list | cut -d' ' -f1)" \
+>   --note "Linux and macOS"
 comment ... on install (seed)
 committed ...
 $ dockitchen comment list

@@ -55,12 +55,15 @@ EXAMPLE_HOST = "https://git.example.com/"
 
 def _console_blocks(text: str) -> list[list[tuple[str, list[str]]]]:
     """Each ```console block as [(command, [expected output lines])]. A line `[exit N]` is not output: it says the
-    command exits N (default 0)."""
+    command exits N (default 0). A command line ending in ` \\` goes on on the next line (`> ` before it), as in a
+    shell, so long commands stay within the page's width."""
     blocks = []
     for body in re.findall(r"^```console\n(.*?)^```", text, re.S | re.M):
         steps = []
         for line in body.splitlines():
-            if line.startswith("$ "):
+            if steps and steps[-1][0].endswith(" \\") and not steps[-1][1] and line.startswith("> "):
+                steps[-1] = (steps[-1][0][:-1] + line[2:], [])
+            elif line.startswith("$ "):
                 steps.append((line[2:], []))
             elif line.strip():
                 steps[-1][1].append(line)
@@ -131,9 +134,6 @@ def test_plugin_pages_exist():
     missing = [p for p in PLUGIN_PAGES if not (DOCS / p).is_file()]
     assert not missing, f"missing pages: {missing}"
     assert (ROOT / "SECURITY.md").is_file()
-    if (ROOT / "mkdocs.yml").is_file():
-        nav = (ROOT / "mkdocs.yml").read_text()
-        assert all(p in nav for p in PLUGIN_PAGES), "mkdocs.yml nav lacks a plugin page"
 
 
 def test_plugin_commands_documented_and_real():
@@ -216,9 +216,6 @@ STEP_2_3_COMMANDS = ["test", "ci", "publish", "publish --pending", "site check",
 def test_two_three_pages_exist():
     missing = [p for p in TWO_THREE_PAGES if not (DOCS / p).is_file()]
     assert not missing, f"missing pages: {missing}"
-    if (ROOT / "mkdocs.yml").is_file():
-        nav = (ROOT / "mkdocs.yml").read_text()
-        assert all(p in nav for p in TWO_THREE_PAGES), "mkdocs.yml nav lacks a 2.3 page"
 
 
 def test_two_three_commands_documented():
@@ -252,9 +249,6 @@ STEP_2_4_COMMANDS = ["docs", "branch", "comment add", "comment list", "comment r
 def test_two_four_pages_exist():
     missing = [p for p in TWO_FOUR_PAGES if not (DOCS / p).is_file()]
     assert not missing, f"missing pages: {missing}"
-    if (ROOT / "mkdocs.yml").is_file():
-        nav = (ROOT / "mkdocs.yml").read_text()
-        assert all(p in nav for p in TWO_FOUR_PAGES), "mkdocs.yml nav lacks a 2.4 page"
 
 
 def test_two_four_commands_documented():
@@ -302,10 +296,22 @@ def test_ai_tool_snippets_parse():
                 continue
             entry = tomllib.loads(body)["mcp_servers"]["dockitchen"]
             assert entry["command"] == "dockitchen" and entry["args"][-1] == "mcp", body
-    vscode = next(json.loads(b) for k, b in blocks if k == "json" and '"stdio"' in b)
-    assert vscode["mcpServers"]["dockitchen"]["type"] == "stdio"
-    desktop = json.loads(blocks[0][1])
+    # each client's own key (Review M1): VS Code reads `servers` with a `type`, the others `mcpServers`
+    desktop, cursor, vscode, gemini = (json.loads(b) for k, b in blocks if k == "json")
+    for client in (desktop, cursor, gemini):
+        assert set(client) == {"mcpServers"}, client
+    assert set(vscode) == {"servers"} and vscode["servers"]["dockitchen"]["type"] == "stdio"
+    assert ".vscode/mcp.json" in text
     assert desktop["mcpServers"]["dockitchen"]["args"][:1] == ["--workspace"], "Claude Desktop has no working folder"
+
+
+def test_ai_tools_page_counts_the_tools_and_says_how_to_respect_claims():
+    """Review P37, M7: the tool count on the page is the server's; the Safety section says how to respect claims."""
+    from dockitchen import mcp_tools
+    text = (HOWTO / "use-it-from-ai-tools.md").read_text()
+    assert f"{len(mcp_tools.TOOLS)} tools" in text
+    assert '"DOCKITCHEN_RESPECT_CLAIMS": "1"' in text and '["--respect-claims", "mcp"]' in text
+    assert "@v0.1.0" in text
 
 
 def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():

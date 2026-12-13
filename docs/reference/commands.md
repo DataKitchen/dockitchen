@@ -597,9 +597,10 @@ CLI, Cursor, VS Code and Gemini CLI, and the [MCP tools reference](mcp-tools.md)
 `dockitchen mcp` serves the workspace's documents to an MCP client (an AI agent or an editor) on stdin and stdout:
 JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
 plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`), so the
-`dockitchen` command must be on the PATH that the client sees: install it with `uv tool install git+https://github.com/DataKitchen/dockitchen`.
+`dockitchen` command must be on the PATH that the client sees: install it with
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.1.0` (after `gh auth setup-git` while the repo is private).
 `dockitchen --workspace <name> mcp` serves a named workspace from any folder, for a client that has no working folder. A line that is not UTF-8
-or is longer than 4 MiB gets a parse error (-32700), and the server goes on.
+or is longer than 4 MiB (its newline not counted) gets a parse error (-32700), and the server goes on.
 
 Its tools run `dockitchen` commands with `--json` and answer their JSON object (`isError` when it holds `error`):
 `workspace`, `list_documents`, `status`, `list_templates`, `show_template`, `diff`, `review_points`, `new_document`, `pick_version`,
@@ -629,10 +630,13 @@ error (exit 2).
 
 ## Windows
 
-DocKitchen supports Windows with Python 3.10 or later. In 0.0.11, the GitHub Action and the commands and inputs new in
-that version (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) are not yet verified on a Windows
-runner. Install it as on any system (`pip install dockitchen` or `uv tool install dockitchen`); `git` must be on
-`PATH`, as must `gh` or `glab` for the commands that use them.
+DocKitchen supports Windows with Python 3.10 or later. In 0.1.0, the GitHub Action, the commands and inputs new in
+0.0.11 (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) and the MCP server's background jobs are not
+yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
+macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
+retried for half a second). Install it as on any system (`gh auth setup-git`, then
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.1.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
+commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
   again once with `PYTHONUTF8=1` and returns that run's exit code. `PYTHONUTF8=0` in the environment keeps the legacy
