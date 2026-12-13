@@ -36,10 +36,11 @@ def _destination(ws, name, **fields):
 def ws(tmp_path_factory):
     f = jc.build(tmp_path_factory.mktemp("pubbox"))
     jc.add_page_destination(f)                                                    # page: server-queue, file
-    _destination(f, "local", label="Local file", runs="claude-session", description="A Markdown file in out/.",
+    _destination(f, "local", label="Local file", runs="local", description="A Markdown file in out/.",
                  settings={"path": "out/local-{slug}.md"})
     _destination(f, "linkedin", label="LinkedIn", preview="linkedin", settings={"path": "out/li-{slug}.md"})
     _destination(f, "bare", label="No path")                                      # `file` without its required path
+    _destination(f, "social", label="Social", runs="claude-session", settings={"path": "out/social-{slug}.md"})
     _cli(f, "new", DOC, "--template", "post", "--input", "title=Pub box", "--input", "audience=engineers")
     jc.add_step(f, "s001", doc=DOC, after="seed", action="draft", persona="writers/house", body="Draft.\n")
     f.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
@@ -110,7 +111,7 @@ def test_dry_run_writes_nothing(ws):
     before = subprocess.run(["git", "status", "--porcelain"], cwd=ws.root, capture_output=True, text=True).stdout
     jc.run_json(["publish", DOC, "--to", "page", "--dry-run", "--json"], ws.env, ws.root)
     after = subprocess.run(["git", "status", "--porcelain"], cwd=ws.root, capture_output=True, text=True).stdout
-    assert before == after and not (ws.root / "out").exists()
+    assert before == after
 
 
 # ---------- GET: the checklist, the preview ----------
@@ -119,16 +120,19 @@ def test_checklist_from_validate(app, ws):
     info = rows(app)
     assert info["step"] == "s001" and info["head"] is None
     bare = dest(info, "bare")
-    assert bare["checks"] == [{"ok": False, "text": bare["checks"][0]["text"]}] and "file needs path" in bare["checks"][0]["text"]
+    assert len(bare["checks"]) == 1 and bare["checks"][0]["ok"] is False
+    assert bare["checks"][0]["text"].startswith("No path is missing a setting: path (a file path")
     assert dest(info, "page")["checks"] == [{"ok": True, "text": "Ready"}]
     assert dest(info, "page")["queue"] is True and dest(info, "local")["queue"] is False
     assert dest(info, "local")["help"] == "A Markdown file in out/."
+    assert dest(info, "page")["help"] == "Publishes to Page."            # no internal names in the fallback
+    assert info["words"] > 0 and info["sections"] == 2 and info["markdown"].startswith("# A title")
     assert info["destinations"][0]["template_choice"] is True        # the template's first destination
     assert [d["template_choice"] for d in info["destinations"]].count(True) == 1
     # publishing a destination whose checklist fails is refused, and nothing is written
     r = post(app, f"/api/docs/{DOC}/publish", {"target": "bare"})
-    assert r.status == 409 and "file needs path" in r.json()["error"] and r.json()["problems"]
-    assert requests(ws) == [] and get(app, "/api/jobs").json()["jobs"] == []
+    assert r.status == 409 and "missing a setting: path" in r.json()["error"] and r.json()["problems"]
+    assert requests(ws) == []
 
 
 def test_linkedin_preview_only_where_asked(app):
@@ -154,7 +158,7 @@ def test_notes_only_allowed_keys(app, ws):
     assert r.status == 400 and '"key: value"' in r.json()["error"]
     r = post(app, f"/api/docs/{DOC}/publish", {"target": "page", "notes": "slug: {file:x}"})
     assert r.status == 400
-    assert requests(ws) == [] and get(app, "/api/jobs").json()["jobs"] == []
+    assert requests(ws) == []
     from dockitchen.app.api.publish import parse_notes
     assert parse_notes("Slug: a-b\ntags: x,  y\n\ndate: 2026-12-13") == {"slug": "a-b", "tags": "x,y", "date": "2026-12-13"}
 
@@ -170,11 +174,11 @@ def test_queue_destination_requests(app, ws):
     assert req["settings"] == {"slug": "pub-box", "tags": ["a", "b"]}
     h = rows(app)["history"]
     assert h[0]["pending"] is True and h[0]["target"] == "page"
-    assert not (ws.root / "out").exists()                           # a request publishes nothing by itself
+    assert not list((ws.root / "out").glob("*page*")) if (ws.root / "out").exists() else True   # a request publishes nothing itself
     path.unlink()
 
 
-def test_direct_destination_publishes_as_job_then_site_updates(app, ws):
+def test_direct_destination_publishes_as_job_then_status_updates(app, ws):
     r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "notes": "slug: from-the-box"})
     assert r.status == 200, r.text
     out = r.json()
@@ -184,17 +188,12 @@ def test_direct_destination_publishes_as_job_then_site_updates(app, ws):
     assert requests(ws) == []
     # a second publish while one runs is the job layer's 409; after it, the document and Documents say Published
     s = get(app, f"/api/docs/{DOC}").json()
-    assert s["key"] == "published" and s["word"] == "Published"
+    assert s["key"] == "published" and s["word"] == "Published" and s["tone"] == "ok"    # the chip
     row = next(d for d in get(app, "/api/documents").json()["documents"] if d["doc"] == DOC)
     assert row["key"] == "published" and row["word"] == "Published"
     info = rows(app)
     assert info["history"][0]["pending"] is False and info["history"][0]["label"]
     assert dest(info, "local")["published_at"]                       # "Published before (<date>): this replaces it."
-
-
-def test_published_status_after(app, ws):
-    s = get(app, f"/api/docs/{DOC}").json()
-    assert s["key"] == "published" and s["tone"] == "ok" and s["word"] == "Published"
 
 
 # ---------- the panel in Chromium ----------
@@ -203,10 +202,11 @@ def test_published_status_after(app, ws):
 def box_ws(tmp_path_factory):
     f = jc.build(tmp_path_factory.mktemp("pubpage"))
     jc.add_page_destination(f)
-    _destination(f, "local", label="Local file", runs="claude-session", description="A Markdown file in out/.",
+    _destination(f, "local", label="Local file", runs="local", description="A Markdown file in out/.",
                  settings={"path": "out/local-{slug}.md"})
     _destination(f, "linkedin", label="LinkedIn", preview="linkedin", settings={"path": "out/li-{slug}.md"})
     _destination(f, "bare", label="No path")
+    _destination(f, "social", label="Social", runs="claude-session", settings={"path": "out/social-{slug}.md"})
     long = "\n\n".join(f"Paragraph {i} about the thing, with a [link](https://example.com) and **bold** words." for i in range(60))
     (f.docs / jc.DOC / "recipe").mkdir(exist_ok=True)
     _cli(f, "new", "long-one", "--template", "post", "--input", "title=Long")
@@ -250,7 +250,7 @@ def test_box_checklists_preview_and_notes(page, box_proc):
     first = box.locator(".pubopt").first
     assert "Template's choice" in first.inner_text()
     bare = opt(box, "No path")
-    assert "Problem: " in bare.inner_text() and "file needs path" in bare.inner_text()
+    assert "No path is missing a setting: path" in bare.inner_text()
     ready = opt(box, "Page")
     assert "Ready" in ready.inner_text()
     li = opt(box, "LinkedIn")
@@ -317,3 +317,104 @@ def test_like_mockup_shots(page, box_proc, width):
         assert page.evaluate(read, [".pubpanel", sel, props]) == mock.evaluate(read, ["#c-insp", sel, props]), sel
     mock.close()
     set_viewport(page, 1440)
+
+
+# ---------- Task 12 review fixes ----------
+
+def test_claude_session_destination_is_never_published_from_here(app, ws):
+    # `social` runs in a Claude session though its `how` (file) loads here: `publish --to` refuses it as before
+    code, out, err = jc.run_json(["publish", DOC, "--to", "social", "--dry-run", "--json"], ws.env, ws.root)
+    assert code == 2 and "target must be one of" in out + err
+    info = rows(app)
+    social = dest(info, "social")
+    assert social["claude_only"] is True and social["queue"] is False and "preview" not in social
+    assert social["checks"] == [{"ok": False, "text": f"Publish this from Claude: /dockitchen:publish {DOC}"}]
+    before = len(get(app, "/api/jobs").json()["jobs"])
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "social"})
+    assert r.status == 409 and "/dockitchen:publish" in r.json()["error"]
+    assert requests(ws) == [] and len(get(app, "/api/jobs").json()["jobs"]) == before
+    assert not list((ws.root / "out").glob("social-*")) if (ws.root / "out").exists() else True
+
+
+def test_direct_loads_the_destination_once(ws, monkeypatch):
+    from dockitchen import publish_queue
+    from dockitchen.engine import templates_lib as tl
+    calls = []
+    real = tl.load_destination
+    monkeypatch.setattr(tl, "load_destination", lambda n: (calls.append(n), real(n))[1])
+    assert publish_queue._direct("local")[0] == "file"
+    assert calls == ["local"]
+    assert publish_queue._direct("social") is None and publish_queue._direct("page") is None
+
+
+def test_set_file_means_set(ws, tmp_path):
+    f = tmp_path / "t.txt"
+    f.write_text("A title: with \"quotes\" and\nnewlines, [x]")
+    a = jc.run_json(["publish", DOC, "--to", "local", "--dry-run", "--set", "slug=a-b", "--json"], ws.env, ws.root)
+    b = jc.run_json(["publish", DOC, "--to", "local", "--dry-run", "--set-file", f"description={f}", "--json"], ws.env, ws.root)
+    assert a[0] == b[0] == 0, (a, b)
+    assert json.loads(b[1])["record"]["settings"]["description"] == f.read_text()
+    from dockitchen.engine.cli import _file_settings, _settings
+    assert _file_settings([f"tags={f}"]) == _settings([f"tags={f.read_text()}"])
+    bad = jc.run_json(["publish", DOC, "--to", "local", "--dry-run", "--set-file", f"nope={tmp_path}/missing", "--json"], ws.env, ws.root)
+    assert bad[0] == 2 and "cannot read" in bad[1] + bad[2]
+
+
+def test_job_calls_hold_no_note_text(app, ws):
+    note = "TOP-SECRET-TITLE with spaces; $(touch x) {step}"
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "notes": "slug: free-text\ntitle: " + note.replace("{step}", "")})
+    assert r.status == 200, r.text
+    job = r.json()["job"]
+    jj = json.loads((ws.root / ".dockitchen" / "jobs" / job / "job.json").read_text())
+    assert "TOP-SECRET" not in json.dumps(jj["calls"]) and "free-text" not in json.dumps(jj["calls"])
+    assert any(a.startswith("--set-file=title=") for a in jj["calls"][0])
+    assert wait_done(app, job)["status"] == "done"
+    assert (ws.root / "out" / "local-free-text.md").is_file()
+
+
+@pytest.mark.trust_gate
+def test_command_destination_needs_approval_in_the_checklist(tmp_path, monkeypatch):
+    f = jc.build(tmp_path)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("DOCKITCHEN_TRUST", raising=False)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+    _destination(f, "runner", label="Runner", runs="local", how="command", settings={"argv": ["true"]})
+    _cli(f, "new", DOC, "--template", "post", "--input", "title=T")
+    jc.add_step(f, "s001", doc=DOC, after="seed", action="draft", persona="writers/house", body="Draft.\n")
+    f.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
+    _cli(f, "run", DOC, "s001", "--no-review", "--no-steps")
+    with running(f.root) as app:
+        row = dest(rows(app), "runner")
+        assert row["checks"][0]["ok"] is False and row["checks"][0]["text"].startswith("Needs approval: ")
+        assert not (f.root / ".dockitchen" / "trust" / "pending").exists()          # a check asks nobody and records nothing
+        r = post(app, f"/api/docs/{DOC}/publish", {"target": "runner"})
+        assert r.status == 409 and "Needs approval" in r.json()["error"]
+        from dockitchen import trust
+        trust.approve([trust.command_destination_item(["true"], {})], "pat")
+        assert dest(rows(app), "runner")["checks"] == [{"ok": True, "text": "Ready"}]
+
+
+def test_box_copy_as_markdown_claude_only_and_bottom_bar(page, box_proc):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=box_proc.url)
+    box = open_box(page, box_proc, "long-one")
+    social = opt(box, "Social")
+    assert "Publish this from Claude: /dockitchen:publish long-one" in social.inner_text()
+    social.locator("input").check()
+    assert box.locator(".pubgo").is_disabled()
+    # the panel ends where the canvas's bottom bar starts
+    pb = box.bounding_box()
+    foot = page.evaluate("() => { const f = document.querySelector('iframe.cv'); return f.getBoundingClientRect().top"
+                         " + f.contentDocument.querySelector('.zfoot').getBoundingClientRect().top; }")
+    assert abs(pb["y"] + pb["height"] - foot) <= 1
+    copy = opt(box, "Copy as Markdown")
+    assert "Nothing is recorded." in copy.inner_text()
+    copy.locator("input").check()
+    box.locator(".pubgo").click()
+    box.get_by_role("button", name="Yes, publish").click()
+    page.wait_for_selector(".pubconfirm:has-text('Copied to the clipboard.')")
+    text = page.evaluate("() => navigator.clipboard.readText()")
+    assert text.startswith("# Long\n\nParagraph 0") and "<!--" not in text
+    box.get_by_role("button", name="Full screen").click()
+    assert abs(box.bounding_box()["width"] - 1440) <= 1

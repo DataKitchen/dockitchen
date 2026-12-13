@@ -20,14 +20,21 @@ _RULE = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 
 
+def _dunder(m: re.Match) -> str:
+    """`__bold__` loses its marks; `__init__` (a lone identifier) is a name, not emphasis, and stays as written."""
+    inner = m.group(1)
+    return m.group(0) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", inner) else inner
+
+
 def _inline(line: str) -> str:
     line = _IMAGE.sub("", line)
     line = _LINK.sub(r"\1", line)
     line = re.sub(r"<(https?://[^>\s]+)>", r"\1", line)
     line = re.sub(r"`([^`]*)`", r"\1", line)
-    line = re.sub(r"(\*\*|__)(.+?)\1", r"\2", line)
+    line = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
+    line = re.sub(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)", _dunder, line)
     line = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"\1", line)
-    line = re.sub(r"(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])", r"\1", line)
+    line = re.sub(r"(?<!\w)_(?![\s_])(.+?)(?<![\s_])_(?!\w)", r"\1", line)
     line = re.sub(r"~~(.+?)~~", r"\1", line)
     return line
 
@@ -70,12 +77,14 @@ def plain(markdown: str) -> str:
 
 def linkedin(markdown: str) -> dict:
     """`{text, chars, limit, over, cut_at, visible, see_more}`: the plain text, its length, whether it is over the
-    limit, and what the feed shows before "…see more": the first 210 characters cut at the last space."""
+    limit, and what the feed shows before "…see more": the first 210 characters cut at the last whitespace."""
     text = plain(markdown)
     see_more = len(text) > CUT_AT
     head = text[:CUT_AT]
-    if see_more and not text[CUT_AT].isspace() and " " in head:
-        head = head[:head.rfind(" ")]
+    if see_more and not text[CUT_AT].isspace():
+        cut = max(head.rfind(" "), head.rfind("\n"), head.rfind("\t"))
+        if cut > 0:
+            head = head[:cut]
     visible = head.rstrip() + (MORE if see_more else "")
     return {"text": text, "chars": len(text), "limit": LIMIT, "over": len(text) > LIMIT, "cut_at": CUT_AT,
             "visible": visible, "see_more": see_more}

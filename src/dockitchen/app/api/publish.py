@@ -8,8 +8,10 @@
          "Ready" check. `preview` (a destination with `preview: linkedin`) is publishers/preview.linkedin of the text.
     POST /api/docs/{doc}/publish   {target, head?, notes?}
          A destination the server queue runs (`runs: server-queue`) → `publish-queue request` (a request file the publish
-         server processes): {queued: true, file, target, step}. Any other → a job `publish` running
-         `publish <doc> <step> --to=<target>`: {queued: false, job, ...}. `notes` is "key: value" lines, only the
+         server processes): {queued: true, file, target, step}. `runs: local` → a job `publish` running
+         `publish <doc> <step> --to=<target> --set-file=<key>={file:note-<key>}...` (the notes are the job's files, never
+         its arguments): {queued: false, job, ...}. `runs: claude-session` is never published from here (409): the box
+         says to publish it from Claude, and its preview and plugin are never run. `notes` is "key: value" lines, only the
          keys a request may set (publish_queue.REQUEST_ALLOWED); any other is refused naming it. Both go through the
          publish CLI, so what it checks (the destination's rules, the trust gate) applies here too.
 
@@ -71,6 +73,12 @@ def _sets(settings: dict) -> list[str]:
     return [f"--set={k}={v}" for k, v in settings.items()]
 
 
+def _note_files(settings: dict) -> tuple[list[str], dict[str, str]]:
+    """A job's note settings: `--set-file=<key>={file:note-<key>}` arguments and the files holding the values."""
+    return ([f"--set-file={k}={{file:note-{k}}}" for k in settings],
+            {f"note-{k}": v for k, v in settings.items()})
+
+
 def _existing(doc: str) -> None:
     from dockitchen.engine.config import doc_paths
     if not (doc_paths(doc).root / "recipe" / "seed.md").is_file():
@@ -110,12 +118,13 @@ def _destination_rows(doc: str, head: str | None) -> list[dict]:
         try:
             d = tl.load_destination(name)
         except Exception as e:  # noqa: BLE001 - a destination file that does not read is a row with its problem
-            rows.append({"name": name, "label": name, "help": "", "how": "", "queue": False, "preview": None,
-                         "template_choice": False, "broken": str(e)})
+            rows.append({"name": name, "label": name, "help": "", "how": "", "queue": False, "runs": "", "preview": None,
+                         "template_choice": False, "broken": f"This destination's file does not read: {e}"})
             continue
-        rows.append({"name": name, "label": str(d.get("label") or name),
-                     "help": str(d.get("description") or "").strip() or f"Publishes with {d.get('how')}.",
-                     "how": str(d.get("how") or ""), "queue": d.get("runs") == "server-queue",
+        label = str(d.get("label") or name)
+        rows.append({"name": name, "label": label,
+                     "help": str(d.get("description") or "").strip() or f"Publishes to {label}.",
+                     "how": str(d.get("how") or ""), "queue": d.get("runs") == "server-queue", "runs": d.get("runs"),
                      "preview": d.get("preview"), "template_choice": bool(mine) and name == mine[0], "broken": None})
     return rows
 
@@ -130,6 +139,22 @@ def _check(doc: str, step: str, dest: str) -> dict:
     if rec.get("status") == "failed" and rec.get("error"):
         problems.append(str(rec["error"]))
     return {"problems": problems, "would": rec.get("preview") if isinstance(rec.get("preview"), str) else None}
+
+
+_NEEDS = re.compile(r"^\w+ needs (\w+): (.*)$")
+
+
+def plain(problem: str, label: str) -> str:
+    """A destination's problem as a plain sentence: the common CLI refusals reworded, the rest as the destination said it."""
+    problem = " ".join(str(problem).split())
+    if problem.startswith("target must be one of"):
+        return f"{label} cannot be published from here. Ask whoever set up this workspace."
+    m = _NEEDS.match(problem)
+    if m:
+        return f"{label} is missing a setting: {m.group(1)} ({m.group(2)}). Add it to the destination's file."
+    if problem.startswith("unknown publisher"):
+        return f"{label} uses a publisher that is not installed here."
+    return problem
 
 
 def _history(doc: str) -> list[dict]:
@@ -174,6 +199,11 @@ def _text(doc: str, step: str) -> str:
     return d.render() if d is not None else ""
 
 
+def _markdown(text: str) -> str:
+    """The draft's Markdown without its paragraph id markers (what Copy as Markdown puts on the clipboard)."""
+    return re.sub(r"^<!--.*?-->\s*$\n?", "", text, flags=re.M).strip() + "\n"
+
+
 @route("GET", "/api/docs/{doc}/publish")
 def info(req: Request) -> dict:
     doc = req.params["doc"]
@@ -189,25 +219,31 @@ def info(req: Request) -> dict:
         text = _text(doc, step) if step else ""
     checks: dict[str, dict] = {}
     if step:
-        live = [r for r in rows if not r["broken"]]
+        live = [r for r in rows if not r["broken"] and r["runs"] != "claude-session"]
         with ThreadPoolExecutor(max_workers=4) as pool:
             for r, c in zip(live, pool.map(lambda r: _check(doc, step, r["name"]), live)):
                 checks[r["name"]] = c
     out = []
     for r in rows:
         c = checks.get(r["name"], {"problems": [], "would": None})
-        problems = [r["broken"]] if r["broken"] else (c["problems"] if step else ["There is no draft to publish yet."])
+        claude = r["runs"] == "claude-session"
+        problems = ([r["broken"]] if r["broken"] else [f"Publish this from Claude: /dockitchen:publish {doc}"] if claude
+                    else [plain(p, r["label"]) for p in c["problems"]] if step else ["There is no draft to publish yet."])
         row = {"name": r["name"], "label": r["label"], "help": r["help"], "template_choice": r["template_choice"],
-               "queue": r["queue"], "checks": [{"ok": False, "text": p} for p in problems] or [{"ok": True, "text": "Ready"}]}
+               "queue": r["queue"], "claude_only": claude,
+               "checks": [{"ok": False, "text": p} for p in problems] or [{"ok": True, "text": "Ready"}]}
         if c["would"] and not problems:
             row["would"] = c["would"]
-        if r["preview"] == "linkedin" and step:
+        if r["preview"] == "linkedin" and step and not claude and not r["broken"]:
             row["preview"] = previews.linkedin(text)
         at = _published_at(history, r["how"], head)
         if at:
             row["published_at"] = at
         out.append(row)
-    return {"step": step, "head": head, "label": label, "picked": picked, "summary": summary, "destinations": out,
+    words = len(re.sub(r"<!--.*?-->", "", text).split()) if step else None
+    sections = len(re.findall(r"^## ", text, flags=re.M)) if step else None
+    return {"step": step, "head": head, "label": label, "picked": picked, "summary": summary, "words": words,
+            "sections": sections, "markdown": _markdown(text) if step else "", "destinations": out,
             "history": history, "read_only": st.read_only, "running": st.word if st.key == "running" else None}
 
 
@@ -233,14 +269,18 @@ def publish(req: Request) -> dict:
         raise ApiError(404, f"no destination {target}")
     if not step:
         raise ApiError(409, "There is no draft to publish yet.")
-    problems = _check(doc, step, target)["problems"]
-    if problems:
-        raise ApiError(409, f"{dest.get('label') or target} is not ready: {'; '.join(problems)}", problems=problems)
+    if dest.get("runs") != "claude-session":
+        problems = [plain(p, str(dest.get("label") or target)) for p in _check(doc, step, target)["problems"]]
+        if problems:
+            raise ApiError(409, f"{dest.get('label') or target} is not ready: {' '.join(problems)}", problems=problems)
+    if dest.get("runs") == "claude-session":
+        raise ApiError(409, f"{dest.get('label') or target} is published from Claude: /dockitchen:publish {doc}")
     if dest.get("runs") == "server-queue":
         head_args = [f"--head={head}"] if head else []
         out = bridge.run_cli(["publish-queue", "request", doc, target, f"--step={step}", *head_args, *_sets(settings)])
         events.publish("doc", doc=doc)
         return {"queued": True, "file": out.get("file"), "target": target, "step": step, "head": head}
-    job = bridge.start_job("publish", doc, [["publish", doc, step, f"--to={target}", *_sets(settings)]])
+    args, files = _note_files(settings)
+    job = bridge.start_job("publish", doc, [["publish", doc, step, f"--to={target}", *args]], files)
     events.publish("jobs")
     return {"queued": False, "target": target, "step": step, "head": head, **job}

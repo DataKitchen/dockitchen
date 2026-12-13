@@ -36,3 +36,14 @@ def test_see_more_cut_at_210_on_a_space():
     assert exact["see_more"] is False and exact["visible"] == "a" * 210
     unbroken = preview.linkedin("a" * 300)                 # no space to cut at: a hard cut at 210
     assert unbroken["visible"] == "a" * 210 + "…see more"
+
+
+def test_cut_at_the_last_whitespace_including_a_newline():
+    text = "a" * 100 + "\n" + "b" * 100 + "\n" + "c" * 100         # the last whitespace at or before 210 is a newline
+    r = preview.linkedin(text)
+    assert r["visible"] == "a" * 100 + "\n" + "b" * 100 + "…see more"
+
+
+def test_names_with_underscores_are_not_mangled():
+    r = preview.linkedin("Call __init__ and snake_case_name, then _this_ and __that is bold__ and **bold**.")
+    assert r["text"] == "Call __init__ and snake_case_name, then this and that is bold and bold."

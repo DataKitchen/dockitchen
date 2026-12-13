@@ -402,8 +402,10 @@
         "runs": {
           "enum": [
             "server-queue",
-            "claude-session"
-          ]
+            "claude-session",
+            "local"
+          ],
+          "description": "server-queue: the publish server runs it (publish --pending). claude-session: only a Claude session publishes it (never the app or publish --to). local: this machine publishes it by hand (publish --to, the app's Publish box) with the publisher `how` names."
         },
         "how": {
           "type": "string",

@@ -27,7 +27,7 @@
     if (!info.step) return 'There is no draft to publish yet.';
     var base = info.head
       ? 'Publishes the ' + (info.label || info.head) + ' version (' + info.step + ').'
-      : 'Publishes the latest draft (' + info.step + (info.summary ? ', ' + info.summary : '') + ').';
+      : 'Publishes the latest draft (' + info.step + (info.words != null ? ', ' + info.words.toLocaleString('en-US') + ' words · ' + DK.plural(info.sections || 0, 'section') : '') + ').';
     return base + (info.head && !info.picked ? ' This version is not the picked one.' : '');
   }
 
@@ -36,12 +36,17 @@
     return h ? String(h.at) : '';
   }
   function ready(d) { return d.checks.every(function (c) { return c.ok; }); }
+  // "Copy as Markdown" (the mockup's second option) is the page's own: it copies the draft and records nothing
+  function copyOption(info) {
+    return { name: 'copy', label: 'Copy as Markdown', help: 'Puts the text on your clipboard. Nothing is recorded.', copy: true, checks: [{ ok: true, text: 'Ready' }] };
+  }
+  function options(p) { return p.info.destinations.concat(p.info.step ? [copyOption(p.info)] : []); }
   function pick(p) {                     // the destination chosen now: the person's, else the first one that is ready
-    var ds = p.info.destinations;
+    var ds = options(p);
     if (!ds.length) return null;
     var cur = ds.find(function (d) { return d.name === p.choice; });
     if (cur) return cur;
-    return ds.find(ready) || ds[0];
+    return p.info.destinations.find(ready) || ds[0];
   }
 
   function checks(d) {
@@ -49,7 +54,7 @@
     d.checks.forEach(function (c) {
       var li = el('li', c.ok ? 'ok' : 'bad'), m = el('span', 'm', c.ok ? '✓' : '✗');
       m.setAttribute('aria-hidden', 'true');
-      li.append(m, el('span', null, (c.ok ? '' : 'Problem: ') + c.text));
+      li.append(m, el('span', null, c.text));
       ul.append(li);
     });
     return ul;
@@ -70,14 +75,15 @@
   }
 
   function option(p, d) {
-    var sel = pick(p) === d, o = el('label', 'pubopt' + (sel ? ' sel' : '')), r = el('input');
+    var sel = (pick(p) || {}).name === d.name, o = el('label', 'pubopt' + (sel ? ' sel' : '')), r = el('input');
     r.type = 'radio'; r.name = 'pub-dest'; r.value = d.name; r.checked = sel;
     var txt = el('span', 'pubtxt'), b = el('b', null, d.label);
     if (d.template_choice) b.append(el('span', 'tag', "Template's choice"));
     txt.append(b, el('span', null, d.help + (d.published_at ? ' Published before (' + day(d.published_at) + '): this replaces it.' : '')), checks(d));
     if (d.would) txt.append(el('span', null, d.would));
+    if (d.copy) txt.removeChild(txt.querySelector('.pubchecks'));
     if (d.preview) txt.append(linkedin(d.preview));
-    r.onchange = function () { p.choice = d.name; p.sent = null; p.error = null; p.confirming = false; draw(p); };
+    r.onchange = function () { p.choice = d.name; p.sent = null; p.note = null; p.error = null; p.confirming = false; draw(p); };
     o.append(r, txt);
     return o;
   }
@@ -105,8 +111,8 @@
     if (info.read_only) box.append(el('p', 'swhelp', 'This document was saved with a newer dockitchen. Upgrade to publish.'));
     var fs = el('fieldset', 'pubopts');
     fs.append(el('legend', 'sr', 'Where to publish'));
-    if (!info.destinations.length) fs.append(DK.emptyState('No destination', 'Add one to the workspace\'s destinations folder, or to the org pack.'));
-    info.destinations.forEach(function (d) { fs.append(option(p, d)); });
+    if (!options(p).length) fs.append(DK.emptyState('No destination', 'Add one to the workspace\'s destinations folder, or to the org pack.'));
+    options(p).forEach(function (d) { fs.append(option(p, d)); });
     box.append(fs);
 
     var nl = el('label', 'pubnote'), ta = el('textarea');
@@ -118,14 +124,15 @@
     var go = el('button', 'btn pri pubgo', running ? 'Wait: ' + running.toLowerCase() : 'Publish');
     go.type = 'button'; go.dataset.f = 'go';
     var why = !cur ? 'Pick a destination.' : !info.step ? 'There is no draft to publish yet.' : info.read_only ? 'This document is read only.'
-      : !ready(cur) ? 'Fix the problems listed under ' + cur.label + ' first.' : '';
+      : cur.claude_only ? cur.checks[0].text : !ready(cur) ? 'Fix the problems listed under ' + cur.label + ' first.' : '';
     go.disabled = !!running || !!why || !!p.sent || p.busy;
     box.append(go);
     if (why && !running) { var w = el('p', 'whynot', why); w.id = 'pub-why'; go.setAttribute('aria-describedby', 'pub-why'); box.append(w); }
 
-    var cf = el('div', 'pubconfirm'); cf.hidden = !(p.confirming || p.sent || p.error);
+    var cf = el('div', 'pubconfirm'); cf.hidden = !(p.confirming || p.sent || p.error || p.note);
     cf.setAttribute('role', 'status');
-    if (p.sent) cf.append(el('p', null, p.sent));
+    if (p.note && !p.confirming) cf.append(el('p', null, p.note));
+    else if (p.sent) cf.append(el('p', null, p.sent));
     else if (p.confirming && cur) {
       cf.append(el('p', null, 'Publish ' + (info.head ? 'the ' + (info.label || info.head) + ' version' : 'the latest draft') + ' as ' + cur.label + '?'
         + (cur.published_at ? ' This overwrites what was published before.' : '')));
@@ -134,15 +141,21 @@
       no.type = yes.type = 'button'; no.dataset.f = 'cancel'; yes.dataset.f = 'yes';
       yes.disabled = p.busy;
       no.onclick = function () { p.confirming = false; p.error = null; draw(p); go.focus(); };
-      yes.onclick = function () { send(p, cur); };
+      yes.onclick = function () { if (cur.copy) copy(p); else send(p, cur); };
       row.append(no, yes); cf.append(row);
       quiet = true;
     }
-    go.onclick = function () { p.confirming = true; p.error = null; draw(p); var y = p.node.querySelector('[data-f="yes"]'); if (y) y.focus(); };
+    go.onclick = function () { p.confirming = true; p.note = null; p.error = null; draw(p); var y = p.node.querySelector('[data-f="yes"]'); if (y) y.focus(); };
     box.append(cf, history(p));
     p.body.replaceChildren(box);
     if (focusName && !quiet) { var t = p.node.querySelector('[data-f="' + focusName + '"]'); if (t && !t.disabled) t.focus(); }
     else if (focusName === 'dest') { var r = p.node.querySelector('input[name="pub-dest"]:checked'); if (r) r.focus(); }
+  }
+
+  function copy(p) {
+    var done = function () { p.confirming = false; p.note = 'Copied to the clipboard.'; draw(p); };
+    var fail = function () { p.error = 'Could not copy. Select the text in the document and copy it there.'; draw(p); };
+    try { navigator.clipboard.writeText(p.info.markdown).then(done, fail); } catch (e) { fail(); }
   }
 
   function send(p, d) {
@@ -183,9 +196,17 @@
     P = null;
     DK.off('doc', p.onDoc); DK.off('jobs:changed', p.onJobs); DK.off('route', p.onRoute);
     document.removeEventListener('keydown', p.onKey, true);
+    window.removeEventListener('resize', p.onSize);
     var open = p.opener && p.opener.isConnected ? p.opener : null;
     p.node.remove();
     if (open) open.focus();
+  }
+
+  // the panel stops above the canvas's bottom bar (colour key, zoom), whatever height it has
+  function fit(node) {
+    var f = node.parentNode && node.parentNode.querySelector('iframe.cv'), h = 0;
+    try { var z = f && f.contentDocument && f.contentDocument.querySelector('.zfoot'); h = z ? z.offsetHeight : 0; } catch (e) { h = 0; }
+    node.style.bottom = h + 'px';
   }
 
   function open(doc, payload) {
@@ -194,19 +215,28 @@
     var h2 = el('h2', null, 'Publish'), x = el('button', 'btn sm', 'Close');
     h2.tabIndex = -1; h2.id = 'pub-title';
     x.type = 'button'; x.onclick = close;
-    row.append(h2, x);
+    var fsb = el('button', 'btn sm', 'Full screen');
+    fsb.type = 'button'; fsb.setAttribute('aria-pressed', 'false');
+    fsb.onclick = function () {
+      var on = node.classList.toggle('full');
+      fsb.textContent = on ? 'Exit full screen' : 'Full screen'; fsb.setAttribute('aria-pressed', String(on));
+    };
+    row.append(h2, fsb, x);
     head.append(row, el('div', 'meta', ''));
     var body = el('div', 'pbody');
     body.append(el('p', 'swhelp', 'Checking the destinations…'));
     node.setAttribute('role', 'region'); node.setAttribute('aria-labelledby', 'pub-title');
     node.append(head, body);
     view.append(node);
+    fit(node);
     var p = { doc: doc, head: payload && payload.head || null, node: node, body: body, info: null, choice: null, notes: '', sent: null, error: null,
       confirming: false, busy: false, opener: document.activeElement };
     P = p;
     p.onDoc = function (d) { if (P === p && d && d.doc === p.doc) reload(p); };
     p.onJobs = function () { if (P === p) reload(p); };
     p.onRoute = function () { close(); };
+    p.onSize = function () { fit(node); };
+    window.addEventListener('resize', p.onSize);
     p.onKey = function (e) { if (e.key === 'Escape' && P === p) { e.stopPropagation(); close(); } };
     DK.on('doc', p.onDoc); DK.on('jobs:changed', p.onJobs); DK.on('route', p.onRoute);
     document.addEventListener('keydown', p.onKey, true);
