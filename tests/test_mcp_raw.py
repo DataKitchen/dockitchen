@@ -259,7 +259,7 @@ def test_shell_text_travels_as_data(client, ws):
     assert r["isError"] is False, r
     assert title in (ws.docs / "beta" / "recipe" / "seed.md").read_text()
     assert not canary.exists()
-    assert not list((ws.root / mcp_tools.STATE).glob("*/"))         # a sync tool's files are gone after it ran
+    assert [p.name for p in (ws.root / mcp_tools.STATE).iterdir()] == [".gitignore"]   # a sync tool's files: gone
 
 
 def test_outside_workspace_tools_error(tmp_path):
