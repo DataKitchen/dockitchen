@@ -368,3 +368,23 @@ def test_app_outside_a_workspace_exits_2(tmp_path, monkeypatch):
 def test_post_to_a_page_path_404(app):
     assert post(app, "/documents").status == 404
     assert TOKEN not in post(app, "/documents").text
+
+
+def test_a_burst_of_connections_is_served(app):
+    """A page load opens a connection for each of its scripts and styles at once (HTTP/1.0). The listen backlog
+    takes a burst like that: no connection is reset (a script that never loads leaves `DK is not defined`)."""
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+    assert app.httpd.request_queue_size >= 64
+    socks = []
+    try:
+        for _ in range(40):          # 40 connections at once, none reset
+            socks.append(socket.create_connection(("127.0.0.1", app.port), timeout=10))
+    finally:
+        for s in socks:
+            s.close()
+
+    def fetch(_):
+        return get(app, "/static/core.js").status
+    with ThreadPoolExecutor(40) as pool:
+        assert set(pool.map(fetch, range(40))) == {200}
