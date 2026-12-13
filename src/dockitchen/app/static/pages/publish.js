@@ -1,0 +1,221 @@
+/* The Publish box (Step 2.5, Task 12): DK.hostAction('publish') opens a panel over the right of the document view (the
+   top bar's "Publish…" and the canvas's Publish box call it, with {step, head} for a version).
+
+   Data: GET /api/docs/<doc>/publish[?head=<version>] (each destination with its checklist, the LinkedIn preview of a
+   destination that asks for one, the history), again on a `doc` event for this document and when jobs change. The
+   person picks a destination, may type notes ("key: value" lines), and presses Publish; the confirm line asks once;
+   POST /api/docs/<doc>/publish sends either a request to the publish server (a destination the server queue runs) or
+   a job (any other). Every text that comes from the workspace goes in through DK.el (textContent), never as HTML. */
+(function () {
+  'use strict';
+  var DK = window.DK, el = DK.el;
+  var P = null;      // the open panel: {doc, head, node, body, info, choice, notes, step, sent, error, opener, busy}
+
+  function enc(s) { return encodeURIComponent(s); }
+  function when(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
+  function day(iso) {
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  function url(p) { return '/api/docs/' + enc(p.doc) + '/publish' + (p.head ? '?head=' + enc(p.head) : ''); }
+
+  function versionLine(info) {
+    if (!info.step) return 'There is no draft to publish yet.';
+    var base = info.head
+      ? 'Publishes the ' + (info.label || info.head) + ' version (' + info.step + ').'
+      : 'Publishes the latest draft (' + info.step + (info.summary ? ', ' + info.summary : '') + ').';
+    return base + (info.head && !info.picked ? ' This version is not the picked one.' : '');
+  }
+
+  function newest(info) {                // the newest finished publish's time: a change means a publish landed
+    var h = info.history.find(function (r) { return !r.pending; });
+    return h ? String(h.at) : '';
+  }
+  function ready(d) { return d.checks.every(function (c) { return c.ok; }); }
+  function pick(p) {                     // the destination chosen now: the person's, else the first one that is ready
+    var ds = p.info.destinations;
+    if (!ds.length) return null;
+    var cur = ds.find(function (d) { return d.name === p.choice; });
+    if (cur) return cur;
+    return ds.find(ready) || ds[0];
+  }
+
+  function checks(d) {
+    var ul = el('ul', 'pubchecks');
+    d.checks.forEach(function (c) {
+      var li = el('li', c.ok ? 'ok' : 'bad'), m = el('span', 'm', c.ok ? '✓' : '✗');
+      m.setAttribute('aria-hidden', 'true');
+      li.append(m, el('span', null, (c.ok ? '' : 'Problem: ') + c.text));
+      ul.append(li);
+    });
+    return ul;
+  }
+
+  function linkedin(pv) {
+    var box = el('div', 'lipv'), n = el('div', 'count' + (pv.over ? ' over' : ''));
+    n.textContent = pv.chars.toLocaleString('en-US') + ' / ' + pv.limit.toLocaleString('en-US') + ' characters' + (pv.over ? ' (over the limit)' : '');
+    var feed = el('pre', 'feed');
+    if (pv.see_more) {
+      var shown = pv.visible.slice(0, pv.visible.length - '…see more'.length);
+      feed.append(shown, el('span', 'cut', '…see more'), pv.text.slice(shown.length));
+    } else feed.textContent = pv.text;
+    box.append(n, feed, el('div', 'seen', pv.see_more ? 'The feed shows the first ' + pv.cut_at + ' characters, then "…see more".' : 'The whole post shows in the feed.'));
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'LinkedIn preview');
+    return box;
+  }
+
+  function option(p, d) {
+    var sel = pick(p) === d, o = el('label', 'pubopt' + (sel ? ' sel' : '')), r = el('input');
+    r.type = 'radio'; r.name = 'pub-dest'; r.value = d.name; r.checked = sel;
+    var txt = el('span', 'pubtxt'), b = el('b', null, d.label);
+    if (d.template_choice) b.append(el('span', 'tag', "Template's choice"));
+    txt.append(b, el('span', null, d.help + (d.published_at ? ' Published before (' + day(d.published_at) + '): this replaces it.' : '')), checks(d));
+    if (d.would) txt.append(el('span', null, d.would));
+    if (d.preview) txt.append(linkedin(d.preview));
+    r.onchange = function () { p.choice = d.name; p.sent = null; p.error = null; p.confirming = false; draw(p); };
+    o.append(r, txt);
+    return o;
+  }
+
+  function history(p) {
+    var box = el('div', 'publist'), rows = p.info.history.filter(function (h) { return p.head ? h.head === p.head : true; });
+    if (!rows.length) { box.append(el('p', 'swhelp', 'Not published yet.')); return box; }
+    rows.forEach(function (h) {
+      var r = el('div', 'pubrow ' + (h.pending ? 'wait' : 'done'));
+      r.textContent = h.pending
+        ? 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server'
+        : 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '');
+      box.append(r);
+    });
+    return box;
+  }
+
+  function draw(p) {
+    if (P !== p || !p.node.isConnected) return;
+    var info = p.info, box = el('div'), cur = pick(p), running = info.running, quiet = false;
+    var focused = document.activeElement && p.node.contains(document.activeElement) ? document.activeElement : null;
+    var focusName = focused && (focused.dataset.f || (focused.name === 'pub-dest' ? 'dest' : ''));
+    p.node.querySelector('.meta').textContent = info.head ? (info.label || info.head) + ' version' : 'Latest draft';
+    box.append(el('p', 'what', 'Pick where the current version goes.'), el('p', 'swhelp', versionLine(info)));
+    if (info.read_only) box.append(el('p', 'swhelp', 'This document was saved with a newer dockitchen. Upgrade to publish.'));
+    var fs = el('fieldset', 'pubopts');
+    fs.append(el('legend', 'sr', 'Where to publish'));
+    if (!info.destinations.length) fs.append(DK.emptyState('No destination', 'Add one to the workspace\'s destinations folder, or to the org pack.'));
+    info.destinations.forEach(function (d) { fs.append(option(p, d)); });
+    box.append(fs);
+
+    var nl = el('label', 'pubnote'), ta = el('textarea');
+    nl.append(el('b', null, 'Notes (optional)'), ta);
+    ta.placeholder = 'Slug, tags, date…'; ta.value = p.notes; ta.dataset.f = 'notes';
+    ta.oninput = function () { p.notes = ta.value; };
+    box.append(nl);
+
+    var go = el('button', 'btn pri pubgo', running ? 'Wait: ' + running.toLowerCase() : 'Publish');
+    go.type = 'button'; go.dataset.f = 'go';
+    var why = !cur ? 'Pick a destination.' : !info.step ? 'There is no draft to publish yet.' : info.read_only ? 'This document is read only.'
+      : !ready(cur) ? 'Fix the problems listed under ' + cur.label + ' first.' : '';
+    go.disabled = !!running || !!why || !!p.sent || p.busy;
+    box.append(go);
+    if (why && !running) { var w = el('p', 'whynot', why); w.id = 'pub-why'; go.setAttribute('aria-describedby', 'pub-why'); box.append(w); }
+
+    var cf = el('div', 'pubconfirm'); cf.hidden = !(p.confirming || p.sent || p.error);
+    cf.setAttribute('role', 'status');
+    if (p.sent) cf.append(el('p', null, p.sent));
+    else if (p.confirming && cur) {
+      cf.append(el('p', null, 'Publish ' + (info.head ? 'the ' + (info.label || info.head) + ' version' : 'the latest draft') + ' as ' + cur.label + '?'
+        + (cur.published_at ? ' This overwrites what was published before.' : '')));
+      if (p.error) { var er = el('p', 'err', p.error); er.setAttribute('role', 'alert'); cf.append(er); }
+      var row = el('div', 'row'), no = el('button', 'btn', 'Cancel'), yes = el('button', 'btn pri', 'Yes, publish');
+      no.type = yes.type = 'button'; no.dataset.f = 'cancel'; yes.dataset.f = 'yes';
+      yes.disabled = p.busy;
+      no.onclick = function () { p.confirming = false; p.error = null; draw(p); go.focus(); };
+      yes.onclick = function () { send(p, cur); };
+      row.append(no, yes); cf.append(row);
+      quiet = true;
+    }
+    go.onclick = function () { p.confirming = true; p.error = null; draw(p); var y = p.node.querySelector('[data-f="yes"]'); if (y) y.focus(); };
+    box.append(cf, history(p));
+    p.body.replaceChildren(box);
+    if (focusName && !quiet) { var t = p.node.querySelector('[data-f="' + focusName + '"]'); if (t && !t.disabled) t.focus(); }
+    else if (focusName === 'dest') { var r = p.node.querySelector('input[name="pub-dest"]:checked'); if (r) r.focus(); }
+  }
+
+  function send(p, d) {
+    p.busy = true; draw(p);
+    DK.api(url({ doc: p.doc }), { method: 'POST', body: { target: d.name, head: p.head || undefined, notes: p.notes || undefined } }).then(function (r) {
+      p.busy = false; p.error = null; p.confirming = false;
+      p.sent = r.queued ? 'Requested. The publish server publishes it; the result shows below when it is done.'
+        : 'Publishing. Progress is in Jobs; the result shows below when it is done.';
+      p.sentJob = !r.queued; p.saw = false; p.top = newest(p.info);
+      draw(p);
+      if (DK.jobs) DK.jobs.refresh();
+      reload(p);
+    }, function (e) {
+      p.busy = false; p.error = (e && e.error) || 'It did not publish. Try again.';
+      draw(p);
+    });
+  }
+
+  function reload(p) {
+    return DK.api(url(p)).then(function (info) {
+      if (P !== p) return;
+      p.info = info;
+      if (p.sent) {                      // done when the job has run and finished (or the request is no longer pending)
+        var live = p.sentJob ? !!info.running : info.history.some(function (h) { return h.pending; });
+        if (live) p.saw = true;
+        else if (p.saw || newest(info) !== p.top) { p.sent = null; DK.emit('doc', { doc: p.doc }); }   // the bar and the canvas follow
+      }
+      draw(p);
+    }, function (e) {
+      if (P !== p) return;
+      p.body.replaceChildren(DK.emptyState('The Publish box could not be shown', (e && e.error) || 'Reload the page.'));
+    });
+  }
+
+  function close() {
+    var p = P;
+    if (!p) return;
+    P = null;
+    DK.off('doc', p.onDoc); DK.off('jobs:changed', p.onJobs); DK.off('route', p.onRoute);
+    document.removeEventListener('keydown', p.onKey, true);
+    var open = p.opener && p.opener.isConnected ? p.opener : null;
+    p.node.remove();
+    if (open) open.focus();
+  }
+
+  function open(doc, payload) {
+    if (P) close();
+    var view = DK.docView, node = el('aside', 'ac pubpanel'), head = el('div', 'ih'), row = el('div', 'row');
+    var h2 = el('h2', null, 'Publish'), x = el('button', 'btn sm', 'Close');
+    h2.tabIndex = -1; h2.id = 'pub-title';
+    x.type = 'button'; x.onclick = close;
+    row.append(h2, x);
+    head.append(row, el('div', 'meta', ''));
+    var body = el('div', 'pbody');
+    body.append(el('p', 'swhelp', 'Checking the destinations…'));
+    node.setAttribute('role', 'region'); node.setAttribute('aria-labelledby', 'pub-title');
+    node.append(head, body);
+    view.append(node);
+    var p = { doc: doc, head: payload && payload.head || null, node: node, body: body, info: null, choice: null, notes: '', sent: null, error: null,
+      confirming: false, busy: false, opener: document.activeElement };
+    P = p;
+    p.onDoc = function (d) { if (P === p && d && d.doc === p.doc) reload(p); };
+    p.onJobs = function () { if (P === p) reload(p); };
+    p.onRoute = function () { close(); };
+    p.onKey = function (e) { if (e.key === 'Escape' && P === p) { e.stopPropagation(); close(); } };
+    DK.on('doc', p.onDoc); DK.on('jobs:changed', p.onJobs); DK.on('route', p.onRoute);
+    document.addEventListener('keydown', p.onKey, true);
+    h2.focus();
+    return reload(p);
+  }
+
+  DK.hostAction('publish', function (payload, ctx) {
+    open(ctx.doc, payload);
+    return {};
+  });
+})();

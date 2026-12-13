@@ -427,6 +427,12 @@
         "requires_panel": {
           "type": "boolean",
           "description": "true: a publish to this destination refuses unless a document review step with a run is on the published step's trail."
+        },
+        "preview": {
+          "enum": [
+            "linkedin"
+          ],
+          "description": "linkedin: the app's Publish box shows a LinkedIn preview of the text (plain text, the 3,000-character limit and the cut before \"see more\")."
         }
       }
     },

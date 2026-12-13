@@ -1,0 +1,52 @@
+/* The Publish box (Step 2.5, Task 12): a panel over the right of the document view, the size and chrome of the canvas's
+   text panel. The mockup's `.pubopts`, `.pubopt`, `.pubnote`, `.pubconfirm` and `.publist`, plus each destination's
+   checklist and the LinkedIn preview. No animation, no transform. */
+#v-doc { position: relative; }
+#v-doc > .pubpanel { position: absolute; top: 0; right: 0; bottom: 0; width: min(100%, clamp(560px, 52vw, 900px)); z-index: 8; display: grid;
+  grid-template-rows: auto minmax(0, 1fr); background: var(--surface); border-left: 1px solid var(--line-strong); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.pubpanel .ih { padding: 12px 16px 10px; display: grid; gap: 2px; border-bottom: 1px solid var(--line); }
+.pubpanel .ih .row { display: flex; gap: 8px; align-items: center; }
+.pubpanel h2 { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 600; flex: 1; min-width: 0; }
+.pubpanel h2:focus { outline: none; }
+.pubpanel h2:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.pubpanel .meta { font-size: 12.5px; color: var(--muted); }
+.pubpanel .pbody { overflow: auto; padding: 12px 16px 24px; }
+.pubpanel .what { font-size: 13px; color: var(--muted); margin: 0 0 20px; }
+.pubpanel .pbody > div { max-width: 640px; margin: 0 auto; }
+.pubpanel .swhelp { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 10px; }
+.pubpanel .pubopts { display: grid; gap: 10px; margin: 6px 0 18px; border: 0; padding: 0; min-width: 0; }
+.pubpanel .pubopt { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
+  background: var(--surface); cursor: pointer; font-size: 14px; line-height: 1.45; }
+.pubpanel .pubopt.sel { border: 2px solid var(--accent); background: var(--accent-soft); padding: 11px 13px; }
+.pubpanel .pubopt input { margin: 3px 0 0; accent-color: var(--accent); width: 17px; height: 17px; }
+.pubpanel .pubopt input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pubpanel .pubtxt { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.pubpanel .pubtxt > b { font-weight: 600; font-size: 14px; }
+.pubpanel .pubtxt > span { font-size: 13px; color: var(--muted); }
+.pubpanel .pubopt .tag { font-weight: 500; font-size: 12px; color: var(--muted); margin-left: 8px; }
+.pubpanel .pubchecks { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }
+.pubpanel .pubchecks li { display: grid; grid-template-columns: 16px 1fr; gap: 6px; color: var(--fg); }
+.pubpanel .pubchecks .m { font-weight: 700; text-align: center; }
+.pubpanel .pubchecks .ok .m { color: var(--accent); }
+.pubpanel .pubchecks .bad .m { color: var(--danger); }
+.pubpanel .pubchecks .bad { color: var(--danger); }
+.pubpanel .lipv { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 10px 12px; display: grid; gap: 8px; }
+.pubpanel .lipv .count { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pubpanel .lipv .count.over { color: var(--danger); font-weight: 600; }
+.pubpanel .lipv .feed { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.5; max-height: 260px; overflow: auto; }
+.pubpanel .lipv .feed .cut { color: var(--muted); }
+.pubpanel .lipv .seen { font-size: 12.5px; color: var(--muted); }
+.pubpanel .pubnote { display: grid; gap: 6px; font-size: 14px; margin-bottom: 8px; }
+.pubpanel .pubnote b { font-weight: 600; }
+.pubpanel .pubnote textarea { min-height: 54px; border-color: var(--line); }
+.pubpanel .pubgo { height: 36px; padding: 0 16px; font-size: 14px; margin: 4px 0 8px; }
+.pubpanel .whynot { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.pubpanel .pubconfirm { border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px 14px; margin: 8px 0 16px; background: var(--accent-soft); font-size: 14px; line-height: 1.5; }
+.pubpanel .pubconfirm p { margin: 0 0 10px; }
+.pubpanel .pubconfirm .err { color: var(--danger); }
+.pubpanel .pubconfirm .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.pubpanel .publist { display: grid; gap: 8px; margin-top: 10px; }
+.pubpanel .publist .pubrow { font-size: 13.5px; line-height: 1.45; border-left: 3px solid var(--line); padding: 4px 10px; overflow-wrap: anywhere; }
+.pubpanel .publist .pubrow.done { border-left-color: var(--accent); }
+.pubpanel .publist .pubrow.wait { border-left-color: var(--warn); }
+@media (max-width: 640px) { .pubpanel .pbody { padding: 12px; } }
