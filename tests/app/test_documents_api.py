@@ -142,3 +142,46 @@ def test_broken_document_listed_with_problem(app, ws):
         assert docs["draft-ready"]["problem"] is None
     finally:
         shutil.rmtree(ws.root / "docs" / "broken-one")
+
+
+def _claim(ws, doc: str, who: str):
+    import datetime as dt
+    f = ws.root / ".claims" / f"{doc}.yaml"
+    f.parent.mkdir(exist_ok=True)
+    now = dt.datetime.now(dt.timezone.utc)
+    f.write_text(f"who: {who}\nsince: {now.isoformat()}\nexpires: {(now + dt.timedelta(hours=2)).isoformat()}\n")
+    return f
+
+
+def test_delete_refused_while_a_job_runs(app, ws, monkeypatch):
+    shutil.copytree(ws.root / "docs" / "brief-only", ws.root / "docs" / "busy")
+    try:
+        from dockitchen import jobs
+        real = jobs.list_jobs
+        monkeypatch.setattr(jobs, "list_jobs", lambda root, *a, **k: [*real(root, *a, **k),
+                                                                       {"id": "j1", "doc": "busy", "tool": "draft", "status": "running"}])
+        d = by_doc(app)["busy"]
+        assert d["deletable"] is False and d["delete_block"] == "A job is still running on busy."
+        r = post(app, "/api/docs/busy/delete")
+        assert (r.status, r.json()["error"]) == (409, "A job is still running on busy.")
+        assert (ws.root / "docs" / "busy").is_dir()
+    finally:
+        shutil.rmtree(ws.root / "docs" / "busy")
+
+
+def test_delete_refused_when_someone_else_claimed_it(app, ws):
+    shutil.copytree(ws.root / "docs" / "brief-only", ws.root / "docs" / "claimed")
+    claim = _claim(ws, "claimed", "sam")
+    try:
+        assert by_doc(app)["claimed"]["delete_block"] == "sam is working on claimed."
+        r = post(app, "/api/docs/claimed/delete")
+        assert (r.status, r.json()["error"]) == (409, "sam is working on claimed.")
+        assert (ws.root / "docs" / "claimed").is_dir()
+        claim.write_text(claim.read_text().replace("who: sam", "who: pat"))        # a claim by you does not block
+        assert by_doc(app)["claimed"]["delete_block"] is None
+        r = post(app, "/api/docs/claimed/delete")
+        assert r.status == 200 and isinstance(r.json()["warnings"], list)
+        assert not (ws.root / "docs" / "claimed").exists()
+    finally:
+        claim.unlink(missing_ok=True)
+        shutil.rmtree(ws.root / "docs" / "claimed", ignore_errors=True)

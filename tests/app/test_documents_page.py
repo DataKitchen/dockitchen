@@ -267,6 +267,33 @@ def test_delete_error_shows_in_the_confirm_row(page, mut):
     assert row(page, doc).count() == 1 and page.locator("#main .cfrow button:not([disabled])").count() == 2
 
 
+def test_delete_disabled_for_a_claim_and_warnings_shown(page, mut):
+    f, proc = mut
+    import datetime as dt
+    doc = f.docs_by_state["waiting-picks"]
+    now = dt.datetime.now(dt.timezone.utc)
+    claim = f.root / ".claims" / f"{doc}.yaml"
+    claim.parent.mkdir(exist_ok=True)
+    claim.write_text(f"who: sam\nsince: {now.isoformat()}\nexpires: {(now + dt.timedelta(hours=2)).isoformat()}\n")
+    try:
+        open_app(page, proc, "/documents")
+        page.wait_for_selector("#main tbody tr.row")
+        row(page, doc).locator("button[aria-haspopup]").click()
+        item = page.locator("#main .menu button", has_text="Delete…")
+        assert item.get_attribute("aria-disabled") == "true"
+        assert f"sam is working on {doc}." in item.inner_text()
+        page.keyboard.press("Escape")
+    finally:
+        claim.unlink()
+    page.route("**/api/docs/*/delete", lambda r: r.fulfill(status=200, content_type="application/json",
+                                                           body='{"deleted": "x", "warnings": ["the Library was not updated"]}'))
+    row(page, f.docs_by_state["two-versions"]).locator("button[aria-haspopup]").click()
+    page.locator("#main .menu button", has_text="Delete…").click()
+    page.locator("#main .cfrow button", has_text="Delete document").click()
+    page.wait_for_selector("#main .note:not([hidden])")
+    assert "the Library was not updated" in page.inner_text("#main .note")
+
+
 # ---------- an empty workspace ----------
 
 @pytest.fixture(scope="module")

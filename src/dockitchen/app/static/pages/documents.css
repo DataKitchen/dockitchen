@@ -5,3 +5,4 @@
 .ac .cfrow .in > span:first-child { overflow-wrap: anywhere; min-width: 0; flex: 1 1 260px; }
 .ac .cfrow .err { color: var(--danger); flex: 1 1 100%; margin: 0; }
 .ac .tablewrap { min-height: 0; }
+.ac .note { margin: 0 0 12px; overflow-wrap: anywhere; }

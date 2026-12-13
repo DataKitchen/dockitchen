@@ -1,6 +1,6 @@
 """The Documents table's API (Step 2.5, Task 3).
 
-    GET  /api/documents             {documents: [DocState + {template_label, deletable}], templates: [{name, label}],
+    GET  /api/documents             {documents: [DocState + {template_label, deletable, delete_block}], templates: [{name, label}],
                                     site_url}, newest change first (`site_url`: the local site's address or null)
     POST /api/docs/{doc}/delete     `dockitchen delete <doc> --yes`; a published document: 409
 
@@ -35,32 +35,16 @@ def _when(s: dict) -> float:
         return float("-inf")
 
 
-def _seed_title(doc: str) -> str | None:
-    """The first line of the brief that is not a comment: a template's brief starts with `<!-- template:... -->`,
-    which the flow's own title (its first line) shows for a document with no draft yet."""
-    from dockitchen.engine.config import doc_paths
-    try:
-        lines = doc_paths(doc).seed.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return None
-    for line in lines:
-        line = line.strip()
-        if line and not (line.startswith("<!--") and line.endswith("-->")):
-            return line.lstrip("# ").strip() or None
-    return None
-
-
 def listing() -> dict:
     from dockitchen.engine.template_cli import _docs
     labels = _template_labels()
     rows = []
     for doc in _docs():
         s = docstate.as_json(docstate.state(doc))
-        if s["title"].lstrip().startswith("<!--"):
-            s["title"] = _seed_title(doc) or doc
         tpl = s["template"]
         s["template_label"] = labels.get(tpl, tpl) if tpl else None
-        s["deletable"] = s["published"] is None
+        s["delete_block"] = block(doc, s)
+        s["deletable"] = s["delete_block"] is None
         rows.append(s)
     rows.sort(key=lambda s: (-_when(s), s["doc"]) if _when(s) != float("-inf") else (float("inf"), s["doc"]))
     used = {r["template"] for r in rows if r["template"] and r["template"] not in labels}
@@ -88,12 +72,29 @@ def _has_publish_record(doc: str) -> bool:
     return bool(recs)
 
 
+def block(doc: str, s: dict | None = None) -> str | None:
+    """Why `doc` cannot be deleted now, or None: published, a live job, or claimed by someone else."""
+    from dockitchen import claims, identity, jobs
+    from dockitchen.workspace import settings
+    if (s["published"] is not None) if s is not None else _has_publish_record(doc):
+        return "Published documents cannot be deleted"
+    live = (s["job"] is not None) if s is not None else any(
+        j.get("doc") == doc and j.get("status") == "running" for j in jobs.list_jobs(settings().root))
+    if live:
+        return f"A job is still running on {doc}."
+    who = claims.holder(doc)
+    if who and who != identity.user():
+        return f"{who} is working on {doc}."
+    return None
+
+
 @route("POST", "/api/docs/{doc}/delete")
 def delete(req: Request) -> dict:
     doc = req.params["doc"]
     with bridge.reads():
-        if _has_publish_record(doc):
-            raise ApiError(409, "Published documents cannot be deleted")
+        why = block(doc)
+    if why:
+        raise ApiError(409, why)
     out = bridge.run_cli(["delete", doc, "--yes"])
     events.publish("docs")
-    return {"deleted": doc, **({"warnings": out["warnings"]} if isinstance(out.get("warnings"), list) else {})}
+    return {"deleted": doc, "warnings": out["warnings"] if isinstance(out.get("warnings"), list) else []}

@@ -47,26 +47,24 @@
     return l;
   }
   // The table's wrapper scrolls sideways, which would clip a menu opened on the last row: float it over the page,
-  // under the button (or above it when there is no room), and close it when the page moves.
+  // under the button (or above it when there is no room), and keep it with the button while the page scrolls
+  // (opening a menu moves focus, which can scroll a phone's page; that must not close it).
   function floatMenu(btn) {
     var m = btn.parentNode.querySelector('.menu');
     if (!m) return;
-    var r = btn.getBoundingClientRect();
     m.style.position = 'fixed';
     m.style.left = 'auto';
-    m.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
-    var top = r.bottom + 4;
-    if (top + m.offsetHeight > window.innerHeight - 8 && r.top - 4 - m.offsetHeight >= 8) top = r.top - 4 - m.offsetHeight;
-    m.style.top = Math.max(8, top) + 'px';
-    var moved = function () {         // a scroll the open itself caused leaves the button where it was
-      var n = btn.getBoundingClientRect();
-      if (btn.isConnected && Math.abs(n.top - r.top) < 1 && Math.abs(n.left - r.left) < 1) return;
-      window.removeEventListener('scroll', moved, true);
-      window.removeEventListener('resize', moved);
-      DK.closeMenus();
+    var place = function () {
+      if (!m.isConnected) { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); return; }
+      var r = btn.getBoundingClientRect();
+      m.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+      var top = r.bottom + 4;
+      if (top + m.offsetHeight > window.innerHeight - 8 && r.top - 4 - m.offsetHeight >= 8) top = r.top - 4 - m.offsetHeight;
+      m.style.top = Math.max(8, top) + 'px';
     };
-    window.addEventListener('scroll', moved, true);
-    window.addEventListener('resize', moved);
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
   }
   function menuOpen() { return !!document.querySelector('.ac .menu'); }
 
@@ -76,7 +74,7 @@
     label: 'Delete…', order: 90, danger: true, sub: 'Removes the document and its drafts',
     enabled: function (doc) {
       var d = byName[doc];
-      return d && d.deletable === false ? 'Published documents cannot be deleted' : true;
+      return d && d.delete_block ? d.delete_block : true;
     },
     run: function (doc) {
       if (byName[doc] && ui.body) confirmDelete(byName[doc]); else DK.go('/documents');
@@ -181,7 +179,7 @@
 
   // ---------- delete ----------
   function showConfirm(d, focus) {
-    var tr = ui.body.querySelector('tr[data-doc="' + d.doc.replace(/"/g, '') + '"]');
+    var tr = ui.body.querySelector('tr[data-doc="' + CSS.escape(d.doc) + '"]');
     if (!tr) return;
     var old = ui.body.querySelector('.cfrow');
     if (old) old.remove();
@@ -196,8 +194,9 @@
     yes.onclick = function () {
       yes.disabled = no.disabled = true;
       err.hidden = true;
-      DK.api('/api/docs/' + encodeURIComponent(d.doc) + '/delete', { method: 'POST', body: {} }).then(function () {
+      DK.api('/api/docs/' + encodeURIComponent(d.doc) + '/delete', { method: 'POST', body: {} }).then(function (r) {
         confirming = null;
+        showNote(r && r.warnings && r.warnings.length ? 'Deleted "' + d.title + '". ' + r.warnings.join(' ') : '');
         load();
       }, function (e) {
         yes.disabled = no.disabled = false;
@@ -207,6 +206,11 @@
     };
     bt.append(no, yes); p.append(bt, err); td.append(p); cf.append(td); tr.after(cf);
     if (focus !== false) no.focus();
+  }
+  function showNote(text) {
+    if (!ui.note) return;
+    ui.note.textContent = text;
+    ui.note.hidden = !text;
   }
   function confirmDelete(d) { showConfirm(d, true); }
 
@@ -266,9 +270,10 @@
     var last = el('th'), sr = el('span', 'sr', 'Actions');
     last.append(sr); hr.append(last);
     thead.append(hr); table.append(thead, body); wrap.append(table);
-    main.append(ph, tb, wrap);
+    var note = el('p', 'sub note'); note.setAttribute('role', 'status'); note.hidden = true;
+    main.append(ph, tb, note, wrap);
 
-    ui = { body: body, count: count, tpl: sel, search: search };
+    ui = { note: note, body: body, count: count, tpl: sel, search: search };
     search.oninput = function () { q = search.value; draw(); };
     sel.onchange = function () { ftpl = sel.value; draw(); };
 
