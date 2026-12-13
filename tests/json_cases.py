@@ -412,7 +412,7 @@ CASES.update({
     # 2.5 Task 8
 
 
-    # 2.5 Task 9
+    "audit": lambda f: ["audit", "--json"],
 })
 
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)
