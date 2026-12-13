@@ -403,29 +403,30 @@ def set_role(argv_value: str) -> str:
     top = _git(root, "rev-parse", "--show-toplevel")
     top = Path(top).resolve() if top else None
     rel = f.resolve().relative_to(top).as_posix() if top else None
-    try:
-        if mode == "auto" and top is not None:
-            if gitsync._run(top, "status", "--porcelain", "--", rel).stdout.strip():
-                raise WorkspaceError(f"{FILE} has uncommitted changes; commit them first, then set the role")
-            gitsync.before_change(top, mode=mode)
+    with gitsync.lock(top):      # from the pull to the push; never across a model run
         try:
-            text = f.read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError) as e:
-            raise WorkspaceError(f"{f}: {e}") from None
-        new = set_role_text(text, key, model)
-        sha = None
-        if new != text:
-            f.write_bytes(new.encode("utf-8"))
             if mode == "auto" and top is not None:
-                sha = gitsync.commit(top, [rel], f"DocKitchen: set {key} model")
-    except gitsync.SyncError as e:
-        raise WorkspaceError(str(e)) from None
-    line = f"defaults.models.{key}: {model}"
-    print(line)
-    jsonout.put(commit=sha)
-    if sha:
-        print(f"committed {sha[:7]}")
-        gitsync.after_commit(top, sha, mode=mode)
+                if gitsync._run(top, "status", "--porcelain", "--", rel).stdout.strip():
+                    raise WorkspaceError(f"{FILE} has uncommitted changes; commit them first, then set the role")
+                gitsync.before_change(top, mode=mode)
+            try:
+                text = f.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                raise WorkspaceError(f"{f}: {e}") from None
+            new = set_role_text(text, key, model)
+            sha = None
+            if new != text:
+                f.write_bytes(new.encode("utf-8"))
+                if mode == "auto" and top is not None:
+                    sha = gitsync.commit(top, [rel], f"DocKitchen: set {key} model")
+        except gitsync.SyncError as e:
+            raise WorkspaceError(str(e)) from None
+        line = f"defaults.models.{key}: {model}"
+        print(line)
+        jsonout.put(commit=sha)
+        if sha:
+            print(f"committed {sha[:7]}")
+            gitsync.after_commit(top, sha, mode=mode)
     return line
 
 

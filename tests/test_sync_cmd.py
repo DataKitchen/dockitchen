@@ -134,3 +134,14 @@ def test_sync_not_a_git_repo_exit_2(tmp_workspace, monkeypatch, capsys):
     monkeypatch.chdir(tmp_workspace())
     code, out, err = run(capsys, "--pull")
     assert code == 2 and "no remote" in err
+
+
+def test_sync_errors_never_show_a_url_credential(repos, capsys, monkeypatch):
+    from dockitchen import gitsync
+
+    def boom(*a, **k):
+        raise gitsync.SyncError("pull failed: unable to access https://user:s3cret@example.com/org/repo.git?token=abc")
+    monkeypatch.setattr(gitsync, "before_change", boom)
+    code, out, err = run(capsys, "--pull")
+    assert code == 2 and "example.com" in err
+    assert "user:" not in err and "s3cret" not in err and "token=abc" not in err
