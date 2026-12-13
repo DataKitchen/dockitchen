@@ -39,7 +39,11 @@ ANSWER = (
     "### Does Larder change my files?\n\nNo. It reads them and reports.\n\n"
     "### Can I add my own rule?\n\nYes. A rule is a short file in the rules folder.\n\n"
     "### Where do I see the result?\n\nIn the run report that Larder writes after each run.\n")
-RESPONSES = [f"<text>{ANSWER}</text>"] * 14       # a draft is 6 calls with its review, a review round is 5
+# Why one answer, repeated: the fake backend reads this list from the top in every `dockitchen` process, and the MCP
+# server starts one process per job, so a list "sized" for the whole run cannot work. A draft also runs its own review
+# round, the meta-review and an apply (6 calls) and a review round runs 5, so the same text must fit every slot.
+# ANSWER is a draft, numbered review points and an `## Apply` list (the meta-reviewer's picks) at once.
+RESPONSES = [f"<text>{ANSWER}</text>"] * 14
 
 PROMPT = f"""Use only the dockitchen tools. Do these steps in order and do not skip any.
 1. Create a document named {DOC} from the template answer-page with new_document. Inputs: question = "What does
@@ -66,7 +70,31 @@ def steps_of(doc_dir: Path) -> list[dict]:
     return sorted(out, key=lambda s: str(s.get("id")))
 
 
-def check(clone: Path) -> str | None:
+def tool_calls(stdout: str) -> dict[str, list[bool]]:
+    """Tool name -> for each call, whether it succeeded, read from claude's stream-json output."""
+    names: dict[str, str] = {}
+    results: dict[str, bool] = {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        msg = ev.get("message") if isinstance(ev, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "tool_use":
+                names[part["id"]] = part.get("name", "")
+            elif part.get("type") == "tool_result":
+                results[part.get("tool_use_id", "")] = not part.get("is_error")
+    out: dict[str, list[bool]] = {}
+    for tid, name in names.items():
+        out.setdefault(name, []).append(results.get(tid, False))
+    return out
+
+
+def check(clone: Path, stdout: str = "") -> str | None:
     """None when the document is as the prompt asked; else what is missing."""
     doc_dir = clone / "docs" / DOC
     if not doc_dir.is_dir():
@@ -78,20 +106,22 @@ def check(clone: Path) -> str | None:
     if len(reviews) < 2:
         return f"{len(reviews)} document review step(s), expected 2 (the draft's own review and the one it asked for)"
     last = reviews[-1]["id"]
-    if not any(s.get("action") == "apply-review" and s.get("from_review") == last for s in steps):
-        return f"no apply-review step from the second review {last}"
-    if not any((doc_dir / "build" / s["id"]).glob("runs/*/document.md") for s in steps if s.get("action") == "apply-review"):
-        return "the apply-review step has no run"
+    if not any(ok for ok in tool_calls(stdout).get("mcp__dockitchen__apply_points", [])):
+        return "claude made no successful apply_points call"
+    # the meta-review's own auto-apply carries `meta_review` in its step; the agent's apply_points step does not
+    mine = [s for s in steps if s.get("action") == "apply-review" and s.get("from_review") == last
+            and "meta_review" not in s]
+    if not mine:
+        return f"no apply-review step from the second review {last} made by apply_points (only the meta-review's)"
+    if not any(list((doc_dir / "build" / s["id"]).glob("runs/*/document.md")) for s in mine):
+        return "the apply_points step has no run"
+    if not any(s["id"] in stdout for s in mine):
+        return "the apply_points step id is not in claude's tool results"
     return None
 
 
 def cost_line(stdout: str) -> str:
-    try:
-        r = json.loads(stdout)
-    except ValueError:
-        return "claude cost: unknown (output was not JSON)"
-    if isinstance(r, list):
-        r = next((x for x in reversed(r) if isinstance(x, dict) and x.get("type") == "result"), {})
+    r = _result(stdout)
     return (f"claude cost: ${r.get('total_cost_usd', 'unknown')}, {r.get('num_turns', '?')} turns, "
             f"{(r.get('duration_ms') or 0) / 1000:.0f}s")
 
@@ -120,10 +150,10 @@ def main(argv: list[str] | None = None) -> int:
             "env": {"WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(responses), "DOCKITCHEN_USER": "labs"}}}}),
             encoding="utf-8")
         proc = run(["claude", "-p", PROMPT, "--mcp-config", str(config), "--strict-mcp-config",
-                    "--allowedTools", "mcp__dockitchen__*", "--output-format", "json", "--max-turns", "40"],
+                    "--allowedTools", "mcp__dockitchen__*", "--output-format", "stream-json", "--verbose", "--max-turns", "40"],
                    cwd=clone)
-        (tmp / "claude-output.json").write_text(proc.stdout, encoding="utf-8")
-        problem = check(clone)
+        (tmp / "claude-output.jsonl").write_text(proc.stdout, encoding="utf-8")
+        problem = check(clone, proc.stdout)
         if problem is None and proc.returncode:
             problem = f"claude exited {proc.returncode}: {proc.stderr.strip()[:300]}"
         print("PASS" if problem is None else f"FAIL: {problem}")
@@ -139,13 +169,19 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _said(stdout: str) -> str:
-    try:
-        r = json.loads(stdout)
-        if isinstance(r, list):
-            r = next((x for x in reversed(r) if isinstance(x, dict) and x.get("type") == "result"), {})
-        return str(r.get("result", ""))[:600]
-    except ValueError:
-        return stdout[:300]
+    return str(_result(stdout).get("result", ""))[:600]
+
+
+def _result(stdout: str) -> dict:
+    """The final `result` event of claude's stream-json output ({} when there is none)."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            return ev
+    return {}
 
 
 if __name__ == "__main__":
