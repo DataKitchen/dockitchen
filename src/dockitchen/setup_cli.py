@@ -138,14 +138,20 @@ def write_agent_files(root: Path, overwrite: bool = False) -> list[Path]:
     An existing file stays as it is unless `overwrite`."""
     from importlib import resources
     src = resources.files("dockitchen") / "data" / "agents"
-    written = []
+    written, problems = [], []
     for rel, name in AGENT_FILES.items():
         target = root / rel
-        if target.exists() and not overwrite:
+        if os.path.lexists(target) and not overwrite:         # a dangling symlink counts: never write through it
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((src / name).read_bytes())
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((src / name).read_bytes())
+        except OSError as e:
+            problems.append(f"{target} can't be written: {e.strerror or e}")
+            continue
         written.append(target)
+    if problems:
+        raise WorkspaceError("; ".join(problems))
     return written
 
 

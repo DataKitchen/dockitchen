@@ -16,8 +16,8 @@ them. Run commands from this folder or any folder below it. The full guide for a
 - Make a document: `dockitchen new <doc> --template <template> --input title="..."`
 - Draft it: `dockitchen add <doc> draft --scope document --body "<instruction>"`, then `dockitchen run <doc> <step>`
 - Review it: `dockitchen add <doc> review --scope document --reviewers <a>,<b>`, then `dockitchen run <doc> <step>`
-- Apply the review points the user picked: `dockitchen add <doc> apply-review --from-review <step> --body-file <file>`,
-  then `dockitchen run <doc> <step>`
+- Apply the review points the user picked: write the text of each picked point, one per line, to a file, then
+  `dockitchen add <doc> apply-review --from-review <step> --body-file <file>` and `dockitchen run <doc> <step>`
 - Pick a version: `dockitchen checkout <doc> <version>`
 - Ask for a publish: `dockitchen publish-queue request <doc> <target>`
 
@@ -38,7 +38,7 @@ take long run as background jobs; the tools return a job id and `job_status` and
 ## Rules
 
 - Never edit anything under a document's `build/` folder. Change the recipe through `dockitchen add`.
-- Ask the user before `replay`, `prune` and any publish. Run `replay` and `prune` without `--yes` first and show
+- Ask the user before `replay`, `prune`, `publish` and `publish-queue request`. Run `replay` and `prune` without `--yes` first and show
   the plan.
 - Feedback from reviewers is applied only when the user picks the points.
 - A workspace with `git: {sync: auto}` commits and pushes each step command for you; otherwise commit

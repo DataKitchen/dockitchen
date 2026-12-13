@@ -167,3 +167,21 @@ def test_agents_md_commands_are_real(tmp_path):
     assert len(ran) >= 10
     assert json.loads(json_cases.run_json(["workspace", "--json"], f.env, f.root)[1])["root"]
     assert json_cases.run_json(["mcp", "--help"], f.env, f.root)[0] == 0
+
+
+def test_agent_files_dangling_symlink_and_blocked_folder(tmp_path, capsys, monkeypatch):
+    folder = tmp_path / "team"
+    assert run(capsys, "init", folder)[0] == 0
+    (folder / "AGENTS.md").unlink()
+    outside = tmp_path / "outside.md"
+    (folder / "AGENTS.md").symlink_to(outside)                       # dangling
+    monkeypatch.chdir(folder)
+    code, out, err = run(capsys, "init", "--agent-files")
+    assert code == 0 and not outside.exists() and "AGENTS.md exists; left as it is" in out
+    (folder / SKILL_REL).unlink()
+    (folder / ".agents" / "skills" / "dockitchen").rmdir()
+    (folder / ".agents" / "skills").rmdir()
+    (folder / ".agents").rmdir()
+    (folder / ".agents").write_text("a file\n")
+    code, out, err = run(capsys, "init", "--agent-files")
+    assert code == 2 and "can't be written" in err and "Traceback" not in err and len(err.strip().splitlines()) == 1
