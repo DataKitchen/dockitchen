@@ -418,7 +418,11 @@ def set_role(argv_value: str) -> str:
             if new != text:
                 f.write_bytes(new.encode("utf-8"))
                 if mode == "auto" and top is not None:
-                    sha = gitsync.commit(top, [rel], f"DocKitchen: set {key} model")
+                    try:
+                        sha = gitsync.commit(top, [rel], f"DocKitchen: set {key} model")
+                    except gitsync.SyncError:
+                        f.write_bytes(text.encode("utf-8"))      # as claims._put_back: no dirty file left behind
+                        raise
         except gitsync.SyncError as e:
             raise WorkspaceError(str(e)) from None
         line = f"defaults.models.{key}: {model}"

@@ -160,3 +160,39 @@ def test_set_role_manual_only_writes(ws, capsys, tmp_path, monkeypatch):
     assert main(["connect", "model", "--set-role", "writer=claude-sonnet-5-5", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["commit"] is None
     assert run("rev-parse", "HEAD") == head and run("status", "--porcelain", "--", FILE).endswith(FILE)
+
+
+def _auto(ws, tmp_path, monkeypatch):
+    f = ws("")
+    for k in ("NAME", "EMAIL"):
+        monkeypatch.setenv(f"GIT_AUTHOR_{k}", "t@e.x" if k == "EMAIL" else "T")
+        monkeypatch.setenv(f"GIT_COMMITTER_{k}", "t@e.x" if k == "EMAIL" else "T")
+    monkeypatch.delenv("DOCKITCHEN_SYNC", raising=False)
+    run, origin = _repo(f, tmp_path, "auto")
+    return f, run, origin
+
+
+def test_set_role_failed_commit_puts_the_file_back(ws, capsys, tmp_path, monkeypatch):
+    f, git_, _ = _auto(ws, tmp_path, monkeypatch)
+    hook = f.parent / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho refused >&2\nexit 1\n")
+    hook.chmod(0o755)
+    before = f.read_bytes()
+    code, out, err = run(capsys, "--set-role", "writer=claude-sonnet-5-5")
+    assert code == 2 and "commit failed" in err
+    assert f.read_bytes() == before and git_("status", "--porcelain") == ""
+
+
+def test_set_role_rejected_push_under_json_warns(ws, capsys, tmp_path, monkeypatch):
+    import json
+    import subprocess
+    f, _git, origin = _auto(ws, tmp_path, monkeypatch)
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    capsys.readouterr()
+    code = main(["connect", "model", "--set-role", "writer=claude-sonnet-5-5", "--json"])
+    obj = json.loads(capsys.readouterr().out)
+    assert code == 0 and obj["commit"] and obj["pushed"] is False and obj["warnings"]
+    assert subprocess.run(["git", "log", "-1", "--format=%s"], cwd=f.parent, capture_output=True, text=True).stdout.strip() \
+        == "DocKitchen: set writer model"
