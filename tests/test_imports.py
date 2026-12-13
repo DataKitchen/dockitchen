@@ -39,10 +39,10 @@ SRC = PKG.parent
 # "the workspace owner" (page text and class names only). The template viewer shows any `pick` other than `judge` as
 # `human` and leaves an untouched pick as it is in the file.
 # In the writer-app plan 2.5 "Look" change (2026-12-12) the canvas opens on the current version's text (an explicit
-# step link wins), loses its header Template button and starts with "What happened" closed (page behaviour only; the
-# canvas is generated output, no recorded step input).
+# step link wins; "Waiting for your picks" opens on the picks), loses its header Template button and starts with "What
+# happened" closed (page behaviour only; the canvas is generated output, no recorded step input).
 ASSET_SHA256 = {
-    "flow_canvas.html": "bb80ea0068b01412f9103c29ad38eecc9d930ef4c7389693fa433ac9f29f1008",
+    "flow_canvas.html": "aeb4c0dd423569e6d29900601b560a707c8d1c43d677e4a2fd2c86e53e1792d7",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
     "template_viewer.html": "eb550b031667e36cd5b9ae34365ed4e6d44cf76e85f788d52d6802b4dbeb605c",   # 2026-12-11: a pack base template's source label "(pack)"

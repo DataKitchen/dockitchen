@@ -25,9 +25,10 @@ def _fn(name: str) -> str:
 
 
 def _const(name: str) -> str:
-    m = re.search(rf"^  const {name} = .*?;$", PAGE, re.M)
+    """The page's top-level one-line `const name = ...;` (a trailing // comment is left out)."""
+    m = re.search(rf"^  const {name} = (.+?);(?:\s*//.*)?$", PAGE, re.M)
     assert m, name
-    return m.group(0)
+    return f"const {name} = {m.group(1)};"
 
 
 S1, S2, S3 = "s261201120000-chris", "s261202120000-chris", "s261203120000-chris"
@@ -43,19 +44,18 @@ BRIEF_ONLY = [{"id": "brief", "kind": "file", "title": "Brief"}, {"id": f"{S1}-m
               {"id": f"{S1}-out", "kind": "doc", "pending": True}]
 
 
-def opens_on(nodes, search="", hash_=""):
-    """The node id startView() opens (None: the diagram), run in Node with the page's own functions."""
+def opens_on(nodes, search="", hash_="", data=None):
+    """The node id startView() opens (None: the diagram), run in Node with the page's own functions. `data`: a whole
+    page data object (flow_canvas.build); else one made of `nodes`."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    step_like = re.search(r"STEP_LIKE = (/.+?/),", PAGE).group(1)
     js = "\n".join([
         f"const location = {{ search: {json.dumps(search)}, hash: {json.dumps(hash_)} }};",
-        f"const D = {{ nodes: {json.dumps(nodes)} }};",
-        f"const STEP_LIKE = {step_like};",
-        _const("STEP_RE"), _const("stepOf"),
+        f"const D = {json.dumps(data if data is not None else {'nodes': nodes})};",
+        _const("STEP_RE"), _const("stepOf"), _const("STEP_LIKE"),
         "let opened = null; const open = (n) => { opened = n.id; };",
-        _fn("linkedStep"), _fn("stepNode"), _fn("currentText"), _fn("startView"),
+        _fn("linkedStep"), _fn("stepNode"), _fn("currentText"), _fn("picksBox"), _fn("startView"),
         "startView(); console.log(JSON.stringify(opened));",
     ])
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout
@@ -101,3 +101,51 @@ def test_what_happened_starts_closed():
     assert 'aria-pressed="false"' in btn
     assert "setStory(" not in _fn("storyPanel") and "localStorage" not in _fn("setStory")   # no remembered "open"
     assert "setStory(document.getElementById('story').hidden)" in PAGE                     # the toggle opens it
+
+
+# -- "Waiting for your picks": the text panel opens where the picks wait (status and text panel agree) -------------
+
+REVIEW = ["<text>1. Name the tool earlier.\n2. Too slow.</text>", "<text>1. Say what it costs.</text>"]
+
+
+@pytest.fixture
+def waiting(engine_env, cli):
+    """A real fake-backend document: a draft (s001), then a two-reviewer review (s002) waiting for picks."""
+    from dockitchen.engine.config import doc_paths
+    assert cli("new", "picky")[0] == 0
+    doc_paths("picky").seed.write_text("Notes: a CSV arrives broken.\n")
+    assert cli("add", "picky", "draft", "--body", "Draft it.")[0] == 0
+    assert cli("run", "picky", "s001", "--no-review", "--no-meta",
+               responses_list=["<text># A title\n\n## Intro\n\nOne.</text>"])[0] == 0
+    assert cli("add", "picky", "review", "--reviewers", "skeptical-data-engineer,data-leader-buyer")[0] == 0
+    code, out = cli("run", "picky", "s002", "--no-meta", responses_list=REVIEW)
+    assert code == 0, out
+    return "picky"
+
+
+def test_waiting_for_picks_opens_the_first_review_box(waiting):
+    from dockitchen import flow_canvas
+    d = flow_canvas.build(waiting)
+    assert d["status"] == "Waiting for your picks"
+    box = next(n for n in d["nodes"] if n["id"] == d["picks"])
+    assert box["kind"] == "review" and box["id"].startswith("s002-") and box["tabs"][0]["edit"] == "pick"
+    assert opens_on(None, data=d) == d["picks"]
+    assert opens_on(None, data=d, search="?step=s001") == "s001-out"        # an explicit step link still wins
+
+
+def test_waiting_for_picks_opens_the_meta_reviewers_switches(waiting):
+    from dockitchen import flow_canvas
+    from dockitchen.engine.config import doc_paths
+    meta = doc_paths(waiting).root / "meta"
+    meta.mkdir(exist_ok=True)
+    (meta / "s002.md").write_text("## Apply\n\n1. [Engineer 1] Name the tool earlier.\n")
+    (meta / "s002.apply.txt").write_text("1. [Engineer 1] Name the tool earlier.\n")
+    d = flow_canvas.build(waiting)
+    box = next(n for n in d["nodes"] if n["id"] == d["picks"])
+    assert box["id"] == "s002-pick" and any(t.get("switches") for t in box["tabs"])
+    assert opens_on(None, data=d) == "s002-pick"
+
+
+def test_up_to_date_has_no_picks_box():
+    d = {"nodes": DRAFTS, "status": "Up to date", "picks": f"{S1}-model"}     # a stale field is not read
+    assert opens_on(None, data=d) == f"{S2}-out"

@@ -971,6 +971,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // step ids: sNNN (before 0.0.6) or s<yymmddHHMMSS>-<user>; the twin of engine/ids.py STEP_RE (a test compares them)
   const STEP_RE = /^(s(?:\d{12}-[a-z0-9]{1,16}|\d{3,}))-/;
   const stepOf = (id) => (String(id).match(STEP_RE) || [])[1] || null;
+  const STEP_LIKE = /^(s(?:\d{12}-[a-z0-9]{1,16}|\d{3,})|seed)$/;   // a whole step id (or seed): names and step links
   const stepKey = (id) => stepOf(id) || String(id).split('-')[0];      // a record's `step` (other boxes: their first word)
   const stepLabel = (sid) => (D && D.labels && D.labels[sid]) ? 'Step ' + D.labels[sid] : sid;
   const stepRank = (sid) => sid === 'seed' ? 0 : Number((D && D.labels && D.labels[sid]) || 0);   // creation order
@@ -1348,7 +1349,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // A version name is a short handle (its slug is <doc>-<name>); the label can be long (2026-12-10). From a label:
   // its first words after leading stop words, at most 20 characters cut at a word, then -2, -3 past a taken name or a
   // name that reads as a step id. engine/branches.py refuses names over MAX_NAME.
-  const MAX_NAME = 24, NAME_WORDS = 20, STEP_LIKE = /^(s(?:\d{12}-[a-z0-9]{1,16}|\d{3,})|seed)$/, STOP = new Set(['the', 'a', 'an', 'our', 'my', 'your', 'this', 'that', 'of', 'and', 'to', 'for', 'on', 'in']);
+  const MAX_NAME = 24, NAME_WORDS = 20, STOP = new Set(['the', 'a', 'an', 'our', 'my', 'your', 'this', 'that', 'of', 'and', 'to', 'for', 'on', 'in']);
   function shortName(label, taken) {
     const ws = slug(label).split('-').filter(Boolean);
     while (ws.length > 1 && STOP.has(ws[0])) ws.shift();
@@ -2401,7 +2402,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   // ---- What the canvas opens on (writer-app plan 2.5, 2026-12-12) ----
   // An explicit step link wins: ?step=<id> or #step=<id> (or a bare #<id>) in the page's address, which is also how an
-  // embedding passes its selected step. Otherwise a document with a draft opens on the current version's text (the
+  // embedding passes its selected step. While a review waits for picks it opens on the box with the pick switches.
+  // Otherwise a document with a draft opens on the current version's text (the
   // latest draft of the current step); closing the text panel shows the diagram. A brief-only document opens on the
   // diagram.
   function linkedStep() {
@@ -2421,8 +2423,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const drafts = D.nodes.filter((x) => x.kind === 'doc' && !x.pending);
     return drafts.find((x) => x.latest) || drafts[drafts.length - 1] || null;
   }
+  function picksBox() {   // "Waiting for your picks": the box with the pick switches (D.picks), so status and text agree
+    return D.status === 'Waiting for your picks' && D.picks ? D.nodes.find((x) => x.id === D.picks) || null : null;
+  }
   function startView() {
-    const sid = linkedStep(), n = (sid && stepNode(sid)) || currentText();
+    const sid = linkedStep(), n = (sid && stepNode(sid)) || picksBox() || currentText();
     if (n) open(n);
   }
 
