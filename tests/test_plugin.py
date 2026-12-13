@@ -117,3 +117,11 @@ def test_open_asks_before_publishing():
     assert "publishes\nnothing" in text or "publishes nothing" in text
     for s in steps:
         assert "no link" in s.lower() and "ask" in s.lower() and "go" in s.lower(), s
+
+
+def test_plugin_declares_mcp_server():
+    """The plugin starts `dockitchen mcp` with the installed command (the skill installs it with `uv tool install`;
+    not `uvx`: the package is not on PyPI)."""
+    m = json.loads(PLUGIN.read_text())
+    assert m["mcpServers"] == {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}
+    assert FORWARDING["mcp"][0] == "mcp_server"

@@ -20,6 +20,7 @@ FORWARDING = {
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
     "job": ("jobs", "background jobs: list | status <id> | result <id>"),
+    "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it
@@ -62,7 +63,7 @@ HOOKS = {
 }
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
-NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks"}
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp"}   # mcp: its tools say it
 
 
 def _check_requires(argv: list[str]) -> None:

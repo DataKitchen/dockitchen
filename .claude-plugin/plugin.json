@@ -8,5 +8,8 @@
   "homepage": "https://github.com/DataKitchen/dockitchen",
   "repository": "https://github.com/DataKitchen/dockitchen",
   "license": "Apache-2.0",
-  "keywords": ["writing", "documents", "review", "templates", "content"]
+  "keywords": ["writing", "documents", "review", "templates", "content"],
+  "mcpServers": {
+    "dockitchen": {"command": "dockitchen", "args": ["mcp"]}
+  }
 }

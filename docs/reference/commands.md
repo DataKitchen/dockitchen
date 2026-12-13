@@ -494,6 +494,25 @@ job's exit code (null until it has finished).
 with that command's exit code. With `--json` it prints that command's JSON object (a failed job's error object, exit
 2). A job still running prints its status (exit 0); a lost job exits 2.
 
+### `dockitchen mcp`
+
+`dockitchen mcp` serves the workspace's documents to an MCP client (an AI agent or an editor) on stdin and stdout:
+JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
+plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`).
+
+Its tools run `dockitchen` commands with `--json` and answer their JSON object (`isError` when it holds `error`):
+`workspace`, `list_documents`, `status`, `list_templates`, `show_template`, `diff`, `new_document`, `pick_version`,
+`request_publish`, `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `claim`, `unclaim`, `claims`,
+`job_status` and `job_result` answer at once. `draft`, `run_step`, `review` and `apply_points` start a background job
+and answer its id; `branch`, `loop` and `replay` do so with `yes: true`, and with `yes: false` answer the plan. A
+`review` without `reviewers` uses the document's panel.
+
+Arguments are data. Names (document, template, step, version, comment id, target, reviewer) must match their
+patterns, so none can start with `-`; free text (an instruction, review points, a comment body, template inputs) goes
+to the command through a file. A note, a quote, a publish setting or a branch version's instruction may not hold
+`{step}` or `{file:...}`. Outside any workspace the server still starts and lists its tools; each tool answers
+`no workspace: <why>`.
+
 ## Hooks
 
 ### `dockitchen hook library`

@@ -431,7 +431,8 @@ def cmd_add(args) -> int:
               # a review step gets no model: unless --model, so the reviewer/design role resolves when it runs
               model=args.model or ("" if args.action in ("score", "judge", "review") else
                                    str(_state(doc).get("default_model") or DEFAULT_MODEL)),
-              reviewers=[r.strip() for r in (args.reviewers or "").split(",") if r.strip()],
+              reviewers=[r.strip() for r in (args.reviewers or "").split(",") if r.strip()]
+              or (list(review_panel(doc)) if args.action == "review" else []),    # a review: the panel by default
               from_review=args.from_review, run=args.run, position=args.position,
               publisher=args.publisher, plugin=args.plugin, body=_body(args), extra=extra,
               reproducible=not args.unreproducible,
@@ -1902,7 +1903,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--after")
     p.add_argument("--persona")
     p.add_argument("--model")
-    p.add_argument("--reviewers", help="comma-separated reviewer names")
+    p.add_argument("--reviewers", help="comma-separated reviewer names (a review's default: the document's panel)")
     p.add_argument("--from-review")
     p.add_argument("--run")
     p.add_argument("--position")
