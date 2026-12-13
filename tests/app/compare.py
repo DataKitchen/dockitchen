@@ -70,6 +70,7 @@ def _close(a, b, what: str, tol: float = TOLERANCE) -> None:
 
 def align_samples(app, mock) -> None:
     """Give both pages the same workspace label and Jobs count, so box widths compare."""
+    app.wait_for_function("() => document.querySelector('#ws-name').textContent !== ''")     # the app's own label has arrived
     label = mock.evaluate("() => [document.querySelector('.ws b').textContent, document.querySelector('.ws small').textContent,"
                           " document.querySelector('#jobcount').textContent, document.querySelector('#jobcount-s').textContent]")
     app.evaluate("""([n, s, c, cs]) => { document.querySelector('#ws-name').textContent = n;
