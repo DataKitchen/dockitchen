@@ -33,11 +33,17 @@ first workspace added becomes current.
 
 `dockitchen init <folder> [--name N] [--remote URL] [--create github|gitlab]` makes a new workspace in an empty or
 new folder. It writes `dockitchen.workspace.yaml` (`requires: dockitchen>=<this version>`, `git: {sync: manual}`), the
-folders `templates/`, `personas/`, `destinations/` and `docs/` (each with a `.gitkeep`) and a `.gitignore` for the
-built files. It runs `git init -b main`, commits `Start a DocKitchen workspace` with your git identity and names the
+folders `templates/`, `personas/`, `destinations/` and `docs/` (each with a `.gitkeep`), a `.gitignore` for the
+built files, and the files an AI agent reads: `AGENTS.md` (a short guide to the workspace) and
+`.agents/skills/dockitchen/SKILL.md` (the full Agent Skills skill, the same text as the Claude Code plugin's). It runs `git init -b main`, commits `Start a DocKitchen workspace` with your git identity and names the
 workspace (`--name`, default: the folder's name). `--remote URL` adds it as `origin` and pushes. `--create github`
 runs `gh repo create <name> --private --source <folder> --push`; `--create gitlab` runs `glab repo create`. With
 neither, it contacts no host. A folder that is not empty is refused.
+
+`dockitchen init --agent-files` writes those two agent files into the current workspace, for one made before they
+existed. A file that is already there is left as it is (it prints `<path> exists; left as it is`); nothing is
+committed, and it prints the `git add` line to commit what it wrote. `AGENTS.md` is for agents only: DocKitchen never
+reads it into a prompt.
 
 ### `dockitchen clone`
 

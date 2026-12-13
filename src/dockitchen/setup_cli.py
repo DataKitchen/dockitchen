@@ -130,6 +130,25 @@ def _register(name: str, root: Path) -> None:
     jsonout.put(root=str(root), name=name)
 
 
+AGENT_FILES = {"AGENTS.md": "AGENTS.md", ".agents/skills/dockitchen/SKILL.md": "SKILL.md"}
+
+
+def write_agent_files(root: Path, overwrite: bool = False) -> list[Path]:
+    """Write AGENTS.md and the Agent Skills skill (the packaged copies) under `root`; return the files written.
+    An existing file stays as it is unless `overwrite`."""
+    from importlib import resources
+    src = resources.files("dockitchen") / "data" / "agents"
+    written = []
+    for rel, name in AGENT_FILES.items():
+        target = root / rel
+        if target.exists() and not overwrite:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((src / name).read_bytes())
+        written.append(target)
+    return written
+
+
 def init(folder: str, name: str | None = None, remote: str | None = None, create: str | None = None) -> Path:
     """A new workspace: the file, the content folders, .gitignore, `git init -b main`, one commit, a name."""
     from dockitchen import __version__
@@ -149,6 +168,7 @@ def init(folder: str, name: str | None = None, remote: str | None = None, create
         (root / d).mkdir(exist_ok=True)
         (root / d / ".gitkeep").write_text("")
     (root / ".gitignore").write_text(GITIGNORE)
+    write_agent_files(root, overwrite=True)
     for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "Start a DocKitchen workspace")):
         p = _sh(root, "git", *args)
         if p.returncode != 0:
@@ -391,12 +411,34 @@ def commit_cmd(argv: list[str]) -> int:
 
 def init_cmd(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="dockitchen init", description="Make a new workspace in an empty folder")
-    ap.add_argument("folder")
+    ap.add_argument("folder", nargs="?")
+    ap.add_argument("--agent-files", action="store_true",
+                    help="write AGENTS.md and .agents/skills/dockitchen/SKILL.md into the current workspace "
+                         "(files that exist are left as they are; nothing is committed)")
     ap.add_argument("--name")
     ap.add_argument("--remote", metavar="URL", help="add it as origin and push")
     ap.add_argument("--create", choices=["github", "gitlab"], help="create a private repo with gh or glab")
     a = ap.parse_args(argv)
+    if a.agent_files:
+        if a.folder or a.name or a.remote or a.create:
+            raise WorkspaceError("--agent-files works on the current workspace; give no folder or other option")
+        return _agent_files_cmd()
+    if not a.folder:
+        ap.error("the folder is required")
     init(a.folder, a.name, a.remote, a.create)
+    return 0
+
+
+def _agent_files_cmd() -> int:
+    from dockitchen.workspace import workspace_root
+    root = workspace_root()
+    written = write_agent_files(root)
+    for rel in AGENT_FILES:
+        print(f"{root / rel}" if root / rel in written else f"{root / rel} exists; left as it is")
+    if written:
+        names = " ".join(str(p.relative_to(root)) for p in written)
+        print(f"not committed; commit them when you are ready: git add {names} && git commit -m 'Add agent files'")
+    jsonout.put(written=[str(p) for p in written])
     return 0
 
 

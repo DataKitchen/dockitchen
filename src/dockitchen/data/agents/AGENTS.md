@@ -1,0 +1,45 @@
+# DocKitchen workspace
+
+This folder is a DocKitchen workspace: documents are built through recorded steps, and the `dockitchen` command runs
+them. Run commands from this folder or any folder below it. The full guide for an AI agent is the skill at
+`.agents/skills/dockitchen/SKILL.md`; read it before you change a document.
+
+## Start here
+
+- Run `dockitchen workspace --json` first. It names the workspace, its documents folder, and the rules file
+  (`agent_rules`) to follow when one is set.
+- Put `--json` on any command to get one JSON object on stdout, `{"error": ..., "code": ...}` on failure.
+- `dockitchen docs --json` lists the documents. `dockitchen status <doc> --json` shows one document's steps.
+
+## The usual commands
+
+- Make a document: `dockitchen new <doc> --template <template> --input title="..."`
+- Draft it: `dockitchen add <doc> draft --scope document --body "<instruction>"`, then `dockitchen run <doc> <step>`
+- Review it: `dockitchen add <doc> review --scope document --reviewers <a>,<b>`, then `dockitchen run <doc> <step>`
+- Apply the review points the user picked: `dockitchen add <doc> apply-review --from-review <step> --body-file <file>`,
+  then `dockitchen run <doc> <step>`
+- Pick a version: `dockitchen checkout <doc> <version>`
+- Ask for a publish: `dockitchen publish-queue request <doc> <target>`
+
+Every command that makes a step ends with a line `step <id>: <folder>`. Read the step's files in that folder.
+
+## Comments and claims
+
+- `dockitchen comment add <doc> --target p3 --body "..."` leaves a comment on a paragraph;
+  `dockitchen comment list <doc>` shows them.
+- `dockitchen claim <doc> --note "..."` says you are working on a document; `dockitchen unclaim <doc>` lets it go.
+  Look at `dockitchen claims` before you change a document someone else may be editing.
+
+## MCP
+
+An MCP client (an editor or another agent) can run `dockitchen mcp` to work on documents through tools. Steps that
+take long run as background jobs; the tools return a job id and `job_status` and `job_result` read it.
+
+## Rules
+
+- Never edit anything under a document's `build/` folder. Change the recipe through `dockitchen add`.
+- Ask the user before `replay`, `prune` and any publish. Run `replay` and `prune` without `--yes` first and show
+  the plan.
+- Feedback from reviewers is applied only when the user picks the points.
+- A workspace with `git: {sync: auto}` commits and pushes each step command for you; otherwise commit
+  with `dockitchen commit -m "<message>" docs/<doc>`.
