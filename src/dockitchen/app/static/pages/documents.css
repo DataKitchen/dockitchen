@@ -1,0 +1,7 @@
+/* Documents page (Task 3). The table, toolbar, chips and menus are the shell's (app.css); only what text from the
+   workspace needs lives here. */
+.ac .guide { overflow-wrap: anywhere; }
+.ac td.tcol .only-sm { margin-top: 4px; }
+.ac .cfrow .in > span:first-child { overflow-wrap: anywhere; min-width: 0; flex: 1 1 260px; }
+.ac .cfrow .err { color: var(--danger); flex: 1 1 100%; margin: 0; }
+.ac .tablewrap { min-height: 0; }

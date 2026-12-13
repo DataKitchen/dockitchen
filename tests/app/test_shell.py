@@ -271,16 +271,19 @@ def test_docbar_and_doc_menu_api(page, proc, app_ws):
     page.click("#c-rb", force=True)                   # aria-disabled: the click does nothing
     assert page.evaluate("() => window.__ran.length") == 3 and page.get_attribute("#c-rb", "title") == "Edit the text first"
     assert page.is_hidden("#c-jprog") and page.is_hidden("#c-jcancel")
-    # the document menu: order, a disabled item with its reason, a danger item after a rule
-    page.evaluate("""() => { DK.docMenu.add({label: 'Delete…', sub: 'Removes it', order: 90, danger: true, enabled: () => true, run: (d) => window.__ran.push('del:' + d)});
-      DK.docMenu.add({label: 'Open', order: 10, enabled: () => true, run: () => {}});
-      DK.docMenu.add({label: 'Copy', sub: 'ignored', order: 20, enabled: () => 'Not yet', run: () => {}}); }""")
-    got = page.evaluate("() => DK.docMenu.items('d1').map((i) => [i.label, i.sub, i.disabled, i.danger])")
-    assert got == [["Open", "", False, False], ["Copy", "Not yet", True, False], ["Delete…", "Removes it", False, True]]
+    # the document menu: order, a disabled item with its reason, a danger item after a rule. Pages register their own
+    # items (Documents: Open, Delete…), so this adds items of its own, labelled "T-…", and looks only at those.
+    page.evaluate("""() => { DK.docMenu.add({label: 'T-Delete', sub: 'Removes it', order: 91, danger: true, enabled: () => true, run: (d) => window.__ran.push('del:' + d)});
+      DK.docMenu.add({label: 'T-Open', order: 11, enabled: () => true, run: () => {}});
+      DK.docMenu.add({label: 'T-Copy', sub: 'ignored', order: 21, enabled: () => 'Not yet', run: () => {}}); }""")
+    got = page.evaluate("() => DK.docMenu.items('d1').filter((i) => i.label.startsWith('T-')).map((i) => [i.label, i.sub, i.disabled, i.danger])")
+    assert got == [["T-Open", "", False, False], ["T-Copy", "Not yet", True, False], ["T-Delete", "Removes it", False, True]]
     page.evaluate("() => { const w = document.createElement('span'); w.className = 'menuwrap'; const b = document.createElement('button'); b.id = 'mb'; b.setAttribute('aria-haspopup', 'menu'); w.append(b); document.body.append(w); DK.docMenu.open(b, 'd1'); }")
-    assert page.locator(".menu button").count() == 3 and page.evaluate("() => document.activeElement.textContent") == "Open"
-    page.keyboard.press("ArrowDown")                  # skips the disabled Copy
-    assert page.evaluate("() => document.activeElement.textContent.startsWith('Delete')")
+    assert page.evaluate("() => document.activeElement.parentNode.classList.contains('menu')")
+    page.evaluate("() => [...document.querySelectorAll('.menu button')].find((b) => b.firstChild.textContent === 'T-Open').focus()")
+    page.keyboard.press("ArrowDown")                  # skips the disabled T-Copy
+    assert page.evaluate("() => document.activeElement.firstChild.textContent") != "T-Copy"
+    page.evaluate("() => [...document.querySelectorAll('.menu button')].find((b) => b.firstChild.textContent === 'T-Delete').focus()")
     page.keyboard.press("Enter")
     assert page.evaluate("() => window.__ran.at(-1)") == "del:d1" and page.locator(".menu").count() == 0
 
