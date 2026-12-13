@@ -1444,8 +1444,8 @@ def _publish_step(args) -> int:
     parent = store.latest_document(doc, st.after)
     if parent is None:
         raise BadInput(f"parent {st.after} has not run")
+    settings = dict(st.extra)
     try:
-        settings = dict(st.extra)
         _version_settings(doc, st.id, settings)
         # Image paths in a document are relative to its folder; a publisher that
         # copies images needs to know where that is.
@@ -1459,11 +1459,14 @@ def _publish_step(args) -> int:
             print(dest.preview(parent, settings))
             return OK
         result = dest.publish(parent, settings)
-    except (FileExistsError, ValueError) as e:
+    except Exception as e:  # noqa: BLE001 - every failed publish notifies; the error itself goes on as before
         if not getattr(args, "dry_run", False):
             from dockitchen import identity, notify
-            notify.publish_event(doc, st.id, identity.user(), st.publisher, error=str(e))
-        raise BadInput(f"publish {st.id}: {e}")
+            notify.publish_event(doc, st.id, identity.user(), _publish_target(doc, st, settings),
+                                 error=str(e) or type(e).__name__)
+        if isinstance(e, (FileExistsError, ValueError)):
+            raise BadInput(f"publish {st.id}: {e}") from None
+        raise
     run = store.new_run(doc, st.id)
     (run / "document.md").write_text(parent.render())
     meta = yaml.safe_dump({"publisher": result.target, "record": result.record},
@@ -1485,8 +1488,24 @@ def _publish_step(args) -> int:
     args.publish_record = {"path": rec.get("path"),     # auto-sync commits these too (engine/stepcmd.own_paths)
                            "copied": list(rec.get("images_copied") or []) + list(rec.get("images") or [])}
     from dockitchen import identity, notify     # off in publish --pending's subprocesses: the caller notifies once
-    notify.publish_event(doc, st.id, identity.user(), st.publisher, path=rec.get("path"))
+    notify.publish_event(doc, st.id, identity.user(), _publish_target(doc, st, settings), path=rec.get("path"))
     return OK
+
+
+def _publish_target(doc: str, st, settings: dict) -> str:
+    """What a publish notification names: the step's destination when it has one (its `destination` setting, else
+    its version's destination), else its publisher."""
+    if settings.get("destination"):
+        return str(settings["destination"])
+    if settings.get("head"):
+        try:
+            from dockitchen.engine import branches
+            dest = (branches.heads(doc).get(str(settings["head"])) or {}).get("destination")
+            if dest:
+                return str(dest)
+        except Exception:  # noqa: BLE001 - a name for a message; the publisher will do
+            pass
+    return st.publisher
 
 
 def _version_settings(doc: str, step_id: str, settings: dict) -> None:
