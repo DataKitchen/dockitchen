@@ -114,9 +114,18 @@ def _plain_name(name) -> bool:
 
 
 def _write(path: Path, obj: dict) -> None:
+    """Write `path` whole (a temporary file, then os.replace). On Windows a reader holding the file open makes the
+    replace fail for a moment (a sharing violation): it is tried up to 10 times, 50 ms apart."""
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(obj, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if not portable.WINDOWS or attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 def _lock(root: Path):
@@ -270,7 +279,13 @@ def run(job_id: str, root: Path | None = None) -> int:
     d = _folder(job_id, root)
     root = d.parent.parent.parent
     alive = portable.hold_lock(d / ALIVE)       # held until this process ends; its calls hold it with it
-    job = _update(d, locked=True)
+    with _lock(root):
+        job = _load(d)
+        if job.get("status") != "running":      # marked lost (or ended) before this worker got here: run nothing
+            alive.close()
+            return 2
+        job = {**job, "locked": True}
+        _write(d / "job.json", job)
     calls = job["calls"]
     step = path = None
     with (d / "log.txt").open("a", encoding="utf-8") as log:

@@ -414,6 +414,16 @@ def test_versions_file_matches_version(ws, tmp_path):
     f.write_text("- not a mapping\n")
     code, out, _ = json_cases.run_json(["branch", "alpha", "s001", "--versions-file", str(f), "--json"], ws.env, ws.root)
     assert code == 2 and "versions-file" in json.loads(out)["error"]
+    # Review P29-31: a version name that is not one, a file that is not UTF-8, a file over 1 MB
+    for text, why in (({"a: --then x": "y"}, "bad version name"), (b"\xff\xfe not utf-8", "UnicodeDecodeError"),
+                      (b"a: " + b"x" * 1_000_001, "over 1 MB")):
+        if isinstance(text, dict):
+            f.write_text(yaml.safe_dump(text))
+        else:
+            f.write_bytes(text)
+        code, out, _ = json_cases.run_json(["branch", "alpha", "s001", "--versions-file", str(f), "--json"], ws.env,
+                                           ws.root)
+        assert code == 2 and why in json.loads(out)["error"], out
 
 
 def test_unicode_tricks_refused_before_anything_is_written(client, ws):
@@ -448,3 +458,15 @@ def test_pick_version_waits_for_a_live_job(client, ws):
     finally:
         held.close()
     assert client.tool("pick_version", doc="alpha", version="s001")["isError"] is False
+
+
+def test_max_line_counts_bytes_before_the_newline():
+    """Review P32: a line of exactly MAX_LINE bytes (newline not counted) is read; one byte more is refused, and the
+    next line is still read."""
+    import io
+    ok = b'"' + b"x" * (mcp_server.MAX_LINE - 2) + b'"'
+    assert len(ok) == mcp_server.MAX_LINE
+    got = list(mcp_server._lines(io.BytesIO(ok + b"\n" + ok + b"y\n" + b"next\n")))
+    assert got[0] == ok.decode() + "\n"
+    assert isinstance(got[1], mcp_server._BAD) and "longer than" in got[1]
+    assert got[2] == "next\n" and len(got) == 3

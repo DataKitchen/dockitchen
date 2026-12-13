@@ -1444,8 +1444,8 @@ def _publish_step(args) -> int:
     parent = store.latest_document(doc, st.after)
     if parent is None:
         raise BadInput(f"parent {st.after} has not run")
+    settings = dict(st.extra)
     try:
-        settings = dict(st.extra)
         _version_settings(doc, st.id, settings)
         # Image paths in a document are relative to its folder; a publisher that
         # copies images needs to know where that is.
@@ -1459,11 +1459,14 @@ def _publish_step(args) -> int:
             print(dest.preview(parent, settings))
             return OK
         result = dest.publish(parent, settings)
-    except (FileExistsError, ValueError) as e:
+    except Exception as e:  # noqa: BLE001 - every failed publish notifies; the error itself goes on as before
         if not getattr(args, "dry_run", False):
             from dockitchen import identity, notify
-            notify.publish_event(doc, st.id, identity.user(), st.publisher, error=str(e))
-        raise BadInput(f"publish {st.id}: {e}")
+            notify.publish_event(doc, st.id, identity.user(), _publish_target(doc, st, settings),
+                                 error=str(e) or type(e).__name__)
+        if isinstance(e, (FileExistsError, ValueError)):
+            raise BadInput(f"publish {st.id}: {e}") from None
+        raise
     run = store.new_run(doc, st.id)
     (run / "document.md").write_text(parent.render())
     meta = yaml.safe_dump({"publisher": result.target, "record": result.record},
@@ -1485,8 +1488,24 @@ def _publish_step(args) -> int:
     args.publish_record = {"path": rec.get("path"),     # auto-sync commits these too (engine/stepcmd.own_paths)
                            "copied": list(rec.get("images_copied") or []) + list(rec.get("images") or [])}
     from dockitchen import identity, notify     # off in publish --pending's subprocesses: the caller notifies once
-    notify.publish_event(doc, st.id, identity.user(), st.publisher, path=rec.get("path"))
+    notify.publish_event(doc, st.id, identity.user(), _publish_target(doc, st, settings), path=rec.get("path"))
     return OK
+
+
+def _publish_target(doc: str, st, settings: dict) -> str:
+    """What a publish notification names: the step's destination when it has one (its `destination` setting, else
+    its version's destination), else its publisher."""
+    if settings.get("destination"):
+        return str(settings["destination"])
+    if settings.get("head"):
+        try:
+            from dockitchen.engine import branches
+            dest = (branches.heads(doc).get(str(settings["head"])) or {}).get("destination")
+            if dest:
+                return str(dest)
+        except Exception:  # noqa: BLE001 - a name for a message; the publisher will do
+            pass
+    return st.publisher
 
 
 def _version_settings(doc: str, step_id: str, settings: dict) -> None:
@@ -1696,15 +1715,26 @@ def _version_args(args) -> list[str]:
     name -> instruction: free text that never passes through argv)."""
     out = list(args.version or [])
     if getattr(args, "versions_file", None):
+        f = Path(args.versions_file)
         try:
-            data = yaml.safe_load(Path(args.versions_file).read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as e:
-            raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}")
+            if f.stat().st_size > VERSIONS_FILE_MAX:
+                raise BadInput(f"--versions-file {args.versions_file} is over {VERSIONS_FILE_MAX // 1000000} MB")
+            data = yaml.safe_load(f.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+            raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}") from None
         if not isinstance(data, dict) or not data or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
             raise BadInput("--versions-file must hold a YAML mapping of version name -> instruction")
+        bad = [k for k in data if not VERSION_NAME_RE.match(k)]
+        if bad:
+            raise BadInput(f"--versions-file: bad version name {bad[0][:40]!r}: lower-case letters, digits and -, "
+                           f"at most 40, starting with a letter or digit")
         out += [f"{k}: {v}" for k, v in data.items()]
     return out
+
+
+VERSIONS_FILE_MAX = 1_000_000
+VERSION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
 def _pick_arg(value: str) -> str:

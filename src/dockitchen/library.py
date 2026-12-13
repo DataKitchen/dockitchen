@@ -58,7 +58,8 @@ def generated() -> list[Path]:
     command writes them again."""
     out = _out()
     thumbs = out / "thumbs"
-    pics = sorted(f for f in thumbs.iterdir() if f.is_file() and f.suffix.lower() in THUMB_SUFFIXES) \
+    pics = sorted(f for f in thumbs.iterdir()
+                  if f.is_file() and not f.is_symlink() and f.suffix.lower() in THUMB_SUFFIXES) \
         if thumbs.is_dir() else []
     return [out / n for n in GENERATED] + pics
 

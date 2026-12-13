@@ -569,18 +569,21 @@ def commit_cmd(argv: list[str]) -> int:
     if not top:
         raise WorkspaceError(f"{ws} is not in a git repo; run git init there or dockitchen connect git")
     paths = [Path(p).expanduser().resolve() for p in a.paths]
+    for given, p in zip(a.paths, paths):
+        if gitsync._run(top, "check-ignore", "-q", "--", str(p)).returncode == 0:
+            raise WorkspaceError(f"{given} is ignored by git; not committed")
     try:
         known = all(p.exists() or gitsync._run(top, "ls-files", "--", str(p)).stdout.strip() for p in paths)
         if known and not gitsync.changed(Path(top), paths):   # e.g. a command under git.sync auto committed them
             print("nothing to commit")
-            jsonout.put(sha=None, pushed=False)
+            jsonout.put(sha=None, commit=None, pushed=False)
             return 0
         sha = gitsync.commit(Path(top), paths, a.message, requested_by=a.requested_by)
     except gitsync.SyncError as e:
         raise WorkspaceError(str(e)) from None
     print(f"committed {sha[:7]}")
     pushed = gitsync.after_commit(Path(top), sha, explicit=True) if a.push else False
-    jsonout.put(sha=sha, pushed=pushed)
+    jsonout.put(sha=sha, commit=sha, pushed=pushed)       # `commit`: the key other commands use (sha kept)
     return 0
 
 

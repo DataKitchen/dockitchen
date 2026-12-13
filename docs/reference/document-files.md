@@ -145,7 +145,8 @@ reads (`doc`, `target`, `settings`, `requested_by`, `requested_at`, `step` and `
 its result after it is processed), a request holds `saved_with: dockitchen <version>`, the version that made it. A server older than that version marks the request
 `failed` and says to upgrade; a request without the key (made before 0.1.0) publishes as before. A destination file
 with `requires_panel: true` is published to only when a document review step that has run is on the pinned step's
-trail. See [`dockitchen publish --pending`](commands.md#dockitchen-publish---pending).
+trail (an unpinned request: main's step's trail). A review on another branch does not count, even when a step on the
+trail was made from its points (`from_review`). See [`dockitchen publish --pending`](commands.md#dockitchen-publish---pending).
 
 ## `recipe/lock.yaml`
 

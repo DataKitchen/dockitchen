@@ -82,13 +82,13 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `comment list` | `comment-list.json` | `comments` |
 | `comment reply` | `comment-reply.json` | `comment`, `commit`, `pushed` |
 | `comment resolve` | `comment-resolve.json` | `comment`, `commit`, `pushed` |
-| `commit` | `commit.json` | `sha`, `pushed` |
+| `commit` | `commit.json` | `sha`, `commit` (the same as `sha`), `pushed` |
 | `connect git` | `connect-git.json` | `root`, `name` |
 | `connect model` | `connect-model.json` | (none) |
 | `delete` | `delete.json` | `doc`, `step`, `path`, `calls`, `stop`, `deleted`, `commit`, `pushed` |
 | `diff` | `diff.json` | `a`, `b`, `diff` |
 | `review-points` | `review-points.json` | `doc`, `step`, `points`, `picked` |
-| `docs` | `docs.json` | `documents` |
+| `docs` | `docs.json` | `documents`: a list of rows: `name`, `template`, `main`, `current`, `published`, `claimed_by` (a row that could not be read in full adds `error`) |
 | `doctor` | `doctor.json` | `checks` |
 | `drop` | `drop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `edit-to-revise` | `edit-to-revise.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
@@ -146,6 +146,17 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `workspace remove` | `workspace-remove.json` | `name`, `path` |
 | `workspace use` | `workspace-use.json` | `name`, `path` |
 | `workspace` | `workspace.json` | `version`, `root`, `docs`, `state`, `requires`, `git`, `org`, `org_root` |
+
+## When nothing was committed
+
+The `commit` key says "no commit" in three ways, kept as they are so existing scripts keep working:
+
+- Left out: the step-making commands (`new`, `add`, `run`, `publish`, `batch`, `delete` and the rest) and
+  `publish-queue request` have `commit` only when `git.sync` is `auto` and they made one.
+- `null`: `comment add|reply|resolve`, `claim`, `unclaim` and `commit` (also `sha`) when the workspace is not in a git
+  repo or nothing changed.
+- `""` (empty): `save-template`, `example add|remove`, `template apply-edit` and `template rule` when they did not
+  commit; their `commit` is a short sha when they did.
 
 `tests/test_json_schemas.py` runs every command with `--json` on the fake model and checks its output against its
 schema file, so the files and the commands cannot drift apart.

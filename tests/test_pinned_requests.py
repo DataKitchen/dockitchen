@@ -218,6 +218,30 @@ def test_requires_panel_ok_after_review(two):  # noqa: F811
     assert res["status"] == "done", res
 
 
+def test_requires_panel_unpinned_request_checks_mains_step(two):  # noqa: F811
+    """Review P9: a request with no `step` (made before requests were pinned) is checked at main's step, so a review
+    round on main's trail lets it publish, and none names that step."""
+    run, s1, s2 = two
+    _destination(doc_paths(D).root.parent.parent, requires_panel=True)
+
+    def unpinned():
+        f = pq.request(D, "blog", {}, by="ana")
+        req = _req(f)
+        for k in ("step", "doc_sha"):
+            req.pop(k, None)
+        f.write_text(yaml.safe_dump(req, sort_keys=False))
+        return f
+    main = pq._main_step(D)
+    res = pq.process_one(unpinned())
+    assert res["status"] == "failed" and res["error"] == f"blog requires a review round before {main}"
+    _review(run, main)
+    code, out = run("checkout", D, list_steps(D)[-1].id)
+    assert code == 0, out
+    assert pq.panel_problem(D, pq._main_step(D), {"name": "blog", "requires_panel": True}) is None
+    res = pq.process_one(unpinned())
+    assert res["status"] == "done", res
+
+
 def test_requires_panel_false_or_missing_publishes(two):  # noqa: F811
     run, s1, s2 = two
     for flag in (None, False):
