@@ -1473,8 +1473,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       b.onclick = () => focusFrame(i); nav.append(b);
     });
   }
-  // story timeline: one row per step; click to centre that step. "What happened" starts closed on every load (Chris,
-  // 2026-12-12); its toggle in the footer opens it.
+  // story timeline: one row per step; click to centre that step. "What happened" starts closed on every load (writer-app
+  // plan 2.5, 2026-12-12); its toggle in the footer opens it.
   function storyPanel() {
     const ol = document.getElementById('storylist'); ol.replaceChildren();
     (D.timeline || []).forEach((r) => {
@@ -2399,7 +2399,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     } else if (st.state === 'failed') banner('err', st.note || 'The rebuild stopped. Claude will say why in chat.');
     if (lastDone === null) lastDone = st.at || '';
   }
-  // ---- What the canvas opens on (Chris, 2026-12-12) ----
+  // ---- What the canvas opens on (writer-app plan 2.5, 2026-12-12) ----
   // An explicit step link wins: ?step=<id> or #step=<id> (or a bare #<id>) in the page's address, which is also how an
   // embedding passes its selected step. Otherwise a document with a draft opens on the current version's text (the
   // latest draft of the current step); closing the text panel shows the diagram. A brief-only document opens on the
