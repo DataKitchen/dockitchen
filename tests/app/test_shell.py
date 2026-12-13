@@ -285,13 +285,103 @@ def test_docbar_and_doc_menu_api(page, proc, app_ws):
     assert page.evaluate("() => window.__ran.at(-1)") == "del:d1" and page.locator(".menu").count() == 0
 
 
-def test_server_events_reach_listeners(page, proc):
+def test_server_events_reach_listeners(page, app_ws):
+    """A real event: events.publish in the server process travels over /api/events to a DK.on listener."""
+    from types import SimpleNamespace
+
+    from dockitchen.app import events
+    from .http import TOKEN, running
+    with running(app_ws.root, token=TOKEN) as srv:
+        info = SimpleNamespace(origin=f"http://127.0.0.1:{srv.port}", site_url=None, link=srv.link,
+                               url=f"http://127.0.0.1:{srv.port}")
+        open_app(page, info)
+        page.evaluate("() => { window.__ev = []; DK.on('docs', (d) => window.__ev.push(d)); }")
+        for _ in range(50):                  # publish until the stream is connected (an event before it is lost)
+            events.publish("docs", n=7)
+            page.wait_for_timeout(200)
+            if page.evaluate("() => window.__ev.length"):
+                break
+        assert page.evaluate("() => window.__ev[0]") == {"n": 7}
+
+
+def test_no_focus_ring_on_load_or_mouse_click_but_after_tab(page, proc):
     open_app(page, proc)
-    page.evaluate("() => { window.__ev = []; DK.on('docs', (d) => window.__ev.push(['docs', d])); }")
-    page.wait_for_function("() => true")
-    # a local emit reaches the same registry as the stream
-    page.evaluate("() => DK.emit('docs', {n: 1})")
-    assert page.evaluate("() => window.__ev") == [["docs", {"n": 1}]]
+    assert page.evaluate("() => document.querySelector(':focus-visible')") is None
+    page.click("#navtabs a[data-tab=settings]")
+    page.wait_for_function("() => location.pathname === '/settings'")
+    assert page.evaluate("() => document.querySelector(':focus-visible')") is None
+    page.click("#c-theme")
+    assert page.evaluate("() => document.querySelector(':focus-visible')") is None
+    resized(page, 760)
+    page.click("#menubtn")
+    assert page.evaluate("() => document.querySelector(':focus-visible')") is None
+    page.keyboard.press("Escape")
+    resized(page, 1440)
+    page.evaluate("() => document.activeElement.blur()")
+    page.keyboard.press("Tab")
+    got = page.evaluate("""() => { const e = document.querySelector(':focus-visible');
+      return e && [e.className || e.id, getComputedStyle(e).outlineStyle, getComputedStyle(e).outlineWidth,
+                   getComputedStyle(e).outlineColor, getComputedStyle(document.documentElement).getPropertyValue('--ring').trim()]; }""")
+    assert got and got[1] == "solid" and got[2] == "2px", got
+    ring = page.evaluate("() => { const i = document.createElement('i'); i.style.color = '#137742'; document.body.append(i); return getComputedStyle(i).color; }")
+    assert got[3] == ring, got
+
+
+PROBE_HTML = "</head>"
+PROBE_JS = """
+window.__renders = 0;
+DK.page('probe', {match: /^\\/settings\\/?$/, tab: 'settings', live: false, title: () => 'Probe',
+  render(main) { window.__renders++; DK.on('docs', () => {}); main.append(helper()); }});
+const helper = () => DK.el('p', null, 'probe ok');       // declared after DK.page: a render inside it would throw
+"""
+
+
+def test_page_files_register_before_the_first_draw(page, proc):
+    """pages/*.js are deferred scripts: the shell starts after them, draws once, and a real page beats a stub."""
+    def shell(route):
+        r = route.fetch()
+        route.fulfill(response=r, body=r.text().replace(PROBE_HTML, '<script defer src="/static/pages/zz-probe.js"></script></head>', 1))
+
+    page.route("**/settings", shell)
+    page.route("**/static/pages/zz-probe.js", lambda route: route.fulfill(body=PROBE_JS, content_type="application/javascript"))
+    open_app(page, proc, "/settings")
+    assert page.evaluate("() => window.__renders") == 1
+    assert page.inner_text("#main") == "probe ok"
+    cur = page.evaluate("() => { const c = DK.current(); return [c.name, c.subscribed, c.spec.live, c.params.length]; }")
+    assert cur == ["probe", True, False, 0]         # the real page beat the `settings` stub; it subscribed itself
+    assert page.evaluate("() => document.title") == "Probe · DocKitchen"
+
+
+def test_late_page_registration_renders_once_after_the_script(page, proc):
+    open_app(page, proc, "/instructions")
+    late = """window.__n = 0; window.__err = null;
+      DK.page('instructions', {match: /^\\/instructions\\/?$/, tab: 'instructions', title: () => 'Late',
+        render(main) { window.__n++; try { main.append(later()); } catch (e) { window.__err = String(e); } }});
+      const later = () => DK.el('p', null, 'late ok');"""
+    page.route("**/static/pages/zz-late.js", lambda route: route.fulfill(body=late, content_type="application/javascript"))
+    load = "() => { const s = document.createElement('script'); s.src = '/static/pages/zz-late.js'; document.head.append(s); }"
+    page.evaluate(load)
+    page.wait_for_function("() => window.__n >= 1")
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => [window.__n, window.__err]") == [1, None]
+    assert page.inner_text("#main") == "late ok"
+    other = "DK.page('elsewhere', {match: /^\\/nowhere$/, tab: '', title: () => '', render() { window.__n = 99; }});"
+    page.route("**/static/pages/zz-other.js", lambda route: route.fulfill(body=other, content_type="application/javascript"))
+    page.evaluate(load.replace("zz-late", "zz-other"))
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => window.__n") == 1       # a page that does not own the current path does not redraw
+
+
+def test_docbar_is_cleared_on_every_route(page, proc):
+    open_app(page, proc, "/documents")
+    assert page.is_hidden("#c-status")                  # hidden until a page sets it
+    page.evaluate("""() => DK.docbar.set({title: 'T', status: {word: 'Draft ready', tone: 'ok'},
+      action: {label: 'Go', run() {}}, publish: {visible: true}, progress: {text: 'x', cancel() {}}})""")
+    page.evaluate("() => DK.go('/settings')")
+    got = page.evaluate("""() => [document.querySelector('#c-title').textContent, document.querySelector('#c-status').hidden,
+      document.querySelector('#c-rb').hidden, document.querySelector('#c-pub').hidden,
+      document.querySelector('#c-jprog').hidden, document.querySelector('#c-jcancel').hidden]""")
+    assert got == ["", True, True, True, True, True]
 
 
 # ---------- no browser needed ----------

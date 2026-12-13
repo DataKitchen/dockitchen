@@ -36,6 +36,27 @@ def _drafted(f: jc.Fixture, doc: str) -> None:
     _js(f, "run", doc, "s001", "--no-review", "--no-steps")
 
 
+EXPECTED = {"brief-only": "brief", "draft-ready": "draft", "waiting-picks": "picks", "two-versions": "versions",
+            "published": "published"}
+
+
+def assert_states(proc, ws: "Fixture") -> None:
+    """Each `docs_by_state` document is in its named state, as the running app's `/api/docs/{doc}/state` says."""
+    import http.client
+    port = int(proc.url.rsplit(":", 1)[1])
+    token = proc.link.split("?t=", 1)[1]
+    cookie = {"Cookie": f"dk_{port}={token}"}
+    for state, doc in ws.docs_by_state.items():
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        try:
+            conn.request("GET", f"/api/docs/{doc}/state", headers=cookie)
+            r = conn.getresponse()
+            body = json.loads(r.read())
+        finally:
+            conn.close()
+        assert r.status == 200 and body["key"] == EXPECTED[state], (state, doc, r.status, body)
+
+
 def build_app_ws(base) -> Fixture:
     """Build the workspace under `base` (an empty folder). The `docs_by_state` names are the states' own words."""
     f = jc.build(base)

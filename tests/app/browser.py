@@ -11,11 +11,14 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+
+from .workspace import assert_states
 
 SKIP = "Playwright browsers not installed: uv run playwright install chromium"
 LOCAL_SCHEMES = ("file", "data", "blob", "about")
@@ -28,6 +31,8 @@ class AppProc:
     url: str                        # http://127.0.0.1:<port>
     site_url: str | None = None
     lines: list[str] = field(default_factory=list)
+    stderr: list[str] = field(default_factory=list)
+    _readers: list = field(default_factory=list)
 
     @property
     def origin(self) -> str:
@@ -41,9 +46,18 @@ class AppProc:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+        for t in self._readers:
+            t.join(timeout=5)
         for pipe in (self.proc.stdout, self.proc.stderr):
             if pipe:
                 pipe.close()
+
+    def drain(self) -> None:
+        """Read the child's stdout and stderr in threads from now on, so a full pipe can never block it."""
+        for pipe, sink in ((self.proc.stdout, self.lines), (self.proc.stderr, self.stderr)):
+            t = threading.Thread(target=lambda p=pipe, k=sink: k.extend(iter(p.readline, "")), daemon=True)
+            t.start()
+            self._readers.append(t)
 
 
 def app_server(ws: Path, env: dict) -> AppProc:
@@ -69,7 +83,9 @@ def app_server(ws: Path, env: dict) -> AppProc:
             break
     assert link, lines
     base = link.split("/?t=")[0]
-    return AppProc(p, link, base, site, lines)
+    out = AppProc(p, link, base, site, lines)
+    out.drain()
+    return out
 
 
 def _origin(url: str) -> str:
@@ -136,5 +152,6 @@ def open_app(page, proc: AppProc, path: str = "/"):
 def proc(_chromium, app_ws):
     """One app server on the `app_ws` workspace for the whole session (started only when a browser is available)."""
     p = app_server(app_ws.root, app_ws.env)
+    assert_states(p, app_ws)
     yield p
     p.stop()

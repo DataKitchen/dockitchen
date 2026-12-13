@@ -1,7 +1,19 @@
 /* DocKitchen app core: window.DK. The page registry and router (by path, history.pushState), the API client, the
    event stream, the top bar (tabs, Menu fold, document bar, Jobs slot, theme) and small helpers. Pages are separate
    files in pages/ that call DK.page(...); nothing here knows a page's content. Text from the workspace only ever
-   reaches the DOM through DK.el (textContent), never as HTML. */
+   reaches the DOM through DK.el (textContent), never as HTML.
+
+   Start-up: the shell starts on DOMContentLoaded, which fires after every deferred script, so pages/*.js have all
+   registered before the first route draws and a page's render never runs inside its own DK.page() call. A page that
+   registers later (after start) re-routes only when it now owns the current path.
+
+   Pages: DK.page(name, {match, tab, docmode?, live?, render(main, params), leave?(), title(params)}).
+   - Stubs (documents, templates, settings, instructions, doc) fill the five routes until a real page of that name
+     registers; resolve() tries every real page before any stub, so a stub never beats a real page.
+   - DK.current() -> {name, params, spec, subscribed} describes the page on screen (null before the first route).
+     `subscribed` is true when the page called DK.on while it rendered. Live updates (Task 11) re-draw the current
+     page with DK.rerender() unless `spec.live === false` or `subscribed` (the page handles its own events).
+   - The document bar is cleared on every route; a page sets it again in render. */
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -28,6 +40,7 @@
   var listeners = {}, source = null, sourceTypes = {};
   function on(type, fn) {
     (listeners[type] = listeners[type] || []).push(fn);
+    if (rendering) rendering.subscribed = true;
     if (type !== 'theme' && type !== 'route') connect(type);
   }
   function off(type, fn) {
@@ -280,17 +293,27 @@
   }
 
   // ---------- pages and the router ----------
-  var pages = [], current = null, started = false;
+  var pages = [], current = null, started = false, rendering = null;
   function page(name, spec) {
     spec.name = name;
     var i = pages.findIndex(function (p) { return p.name === name; });
     if (i >= 0) pages[i] = spec; else pages.push(spec);
-    if (started && current && current.spec.name === name) route();     // a page that arrives late replaces its stub
+    // a page that arrives after start-up draws only if it now owns the current path
+    // (in a microtask: the registering script has finished, so its own helpers are defined when render runs)
+    if (started && (!current || current.spec !== spec)) {
+      Promise.resolve().then(function () {
+        var hit = resolve(location.pathname);
+        if (hit && hit.spec === spec && (!current || current.spec !== spec)) route();
+      });
+    }
   }
-  function resolve(path) {
-    for (var i = 0; i < pages.length; i++) {
-      var m = pages[i].match.exec(path);
-      if (m) return { spec: pages[i], params: m.slice(1).map(function (p) { return p == null ? p : safeDecode(p); }) };
+  function resolve(path) {          // real pages first, then stubs
+    for (var pass = 0; pass < 2; pass++) {
+      for (var i = 0; i < pages.length; i++) {
+        if (!!pages[i].stub !== (pass === 1)) continue;
+        var m = pages[i].match.exec(path);
+        if (m) return { spec: pages[i], params: m.slice(1).map(function (p) { return p == null ? p : safeDecode(p); }) };
+      }
     }
     return null;
   }
@@ -304,6 +327,7 @@
     main.replaceChildren();
     if (!hit) hit = { spec: notFound, params: [] };
     var spec = hit.spec;
+    hit.name = spec.name; hit.subscribed = false;
     current = hit;
     document.body.classList.toggle('docmode', !!spec.docmode);
     view.hidden = !spec.docmode;
@@ -313,12 +337,13 @@
     var t = '';
     try { t = spec.title ? spec.title(hit.params) : ''; } catch (e) { t = ''; }
     document.title = t ? t + ' · DocKitchen' : 'DocKitchen';
-    if (!spec.docmode) docbar.clear();
+    docbar.clear();
+    rendering = hit;
     try { spec.render(main, hit.params); }
     catch (e) {
       if (window.console) console.error(e);
       main.replaceChildren(emptyState('This page could not be shown', 'Reload it, or open another section.'));
-    }
+    } finally { rendering = null; }
     fold();
     emit('route', { name: spec.name, params: hit.params, path: location.pathname });
     document.documentElement.dataset.dkReady = spec.name;
@@ -373,7 +398,8 @@
   window.DK = {
     el: el, api: api, page: page, go: go, on: on, off: off, emit: emit, docMenu: docMenu, closeMenus: closeMenus,
     hostAction: hostAction, hostActions: hostActions, docbar: docbar, jobsSlot: jobsSlot, theme: theme,
-    plural: plural, leftText: leftText, store: store, emptyState: emptyState, route: route,
+    plural: plural, leftText: leftText, store: store, emptyState: emptyState, rerender: route,
+    current: function () { return current; },
     get main() { return $('#main'); }, get docView() { return $('#v-doc'); }
   };
 
@@ -385,5 +411,6 @@
     started = true;
     route();
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  // always on DOMContentLoaded (after the deferred page scripts); only a script loaded after it starts at once
+  if (document.readyState === 'complete') start(); else document.addEventListener('DOMContentLoaded', start);
 })();
