@@ -35,6 +35,7 @@ KINDS = ("slack", "webhook")
 TIMEOUT = 10
 ENV_OFF = "DOCKITCHEN_NOTIFY"
 URL_KEYS = ("url", "webhook", "webhook_url")
+RULE_KEYS = ("on", "kind", "secret")
 MAX_QUOTE = 200
 MAX_ERROR = 300
 _NO_URL = "notify: put the URL in a secret (secret: <name>), never in the workspace file"
@@ -47,12 +48,24 @@ class Rule:
     secret: str
 
 
+def _has_url(value) -> bool:
+    """Does any key or value of `value` (nested) hold `://`? Such a text is never echoed."""
+    if isinstance(value, dict):
+        return any(_has_url(k) or _has_url(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_has_url(v) for v in value)
+    return "://" in str(value)
+
+
 def _rule(n: int, item) -> Rule:
     where = f"{FILE}: notify entry {n}"
     if not isinstance(item, dict):
         raise WorkspaceError(f"{where} must be a mapping of on, kind and secret")
-    if any(k in item for k in URL_KEYS):
+    if any(k in item for k in URL_KEYS) or _has_url(item):
         raise WorkspaceError(_NO_URL)
+    unknown = [k for k in item if k not in RULE_KEYS]
+    if unknown:
+        raise WorkspaceError(f"{where}: unknown key {str(unknown[0])!r}; a rule has on, kind and secret")
     on = item.get("on")
     on = [on] if isinstance(on, str) else on
     if not isinstance(on, list) or not on or not all(isinstance(e, str) for e in on):
@@ -117,7 +130,10 @@ def payload(event: str, doc: str, step: Optional[str], by: Optional[str], *, com
     if comment is not None:
         extra["comment"] = {k: comment.get(k) for k in ("id", "kind", "body", "assignees", "mentions")}
     if publish is not None:
+        from dockitchen.jsonout import scrub
         extra["publish"] = {k: publish.get(k) for k in ("target", "path", "error")}
+        if extra["publish"]["error"] is not None:      # a URL in an error loses its user part, query and fragment
+            extra["publish"]["error"] = scrub(str(extra["publish"]["error"]))
     out["text"] = text_for(event, {**out, **extra})
     return {**out, **extra}
 
@@ -144,39 +160,49 @@ def _hidden(text: str, url: str) -> str:
     shown (which keeps the path, where Slack keeps its token) and the path itself as `***`."""
     from dockitchen.publishers.webhook import shown
     u = urlsplit(url)
-    for part in (url, shown(url), u.path, unquote(u.path), u.query, unquote(u.query), u.username, u.password,
-                 u.fragment):
+    for part in (url, repr(url)[1:-1], shown(url), u.path, repr(u.path)[1:-1], unquote(u.path), u.query,
+                 unquote(u.query), u.username, u.password, u.fragment):
         if part and part != "/" and len(part) > 1:
             text = text.replace(part, "***")
     return text
 
 
+class _Refused(ValueError):
+    """A send refused with a fixed message that holds no part of the URL."""
+
+
 def _reason(err: BaseException, url: str) -> str:
-    """Why a send failed, with no part of the URL in it (`type(err).__name__` alone when even that cannot be
-    worked out, such as for a URL urllib cannot split)."""
+    """Why a send failed, with no part of the URL in it. Only our own fixed messages, an HTTP status and a network
+    error's reason are shown; anything else (a library's message may quote the URL, even escaped) is its type name."""
     from dockitchen.publishers.webhook import safe_reason
     try:
+        if isinstance(err, _Refused):
+            return str(err)
         if isinstance(err, urllib.error.HTTPError):
             return f"answered {err.code}"
-        if isinstance(err, (urllib.error.URLError, OSError)):
+        if isinstance(err, urllib.error.URLError) or (isinstance(err, OSError) and not isinstance(err, ValueError)):
             return _hidden(safe_reason(err, url), url) or type(err).__name__
-        if isinstance(err, ValueError):
-            return _hidden(str(err), url) or type(err).__name__
-        return _hidden(f"{type(err).__name__}: {err}", url)
     except Exception:  # noqa: BLE001
-        return type(err).__name__
+        pass
+    return type(err).__name__
 
 
 def _post(url: str, body: dict) -> None:
     from dockitchen.publishers.webhook import _NoRedirect
-    if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
-        raise ValueError("the secret's value is not an http or https address")
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        raise _Refused("the secret's value has a space, a line break or a control character")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise _Refused("the secret's value is not a valid address") from None
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise _Refused("the secret's value is not an http or https address")
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
                                  method="POST")
     with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as resp:
         status = resp.status
     if not 200 <= status < 300:
-        raise ValueError(f"answered {status}")
+        raise _Refused(f"answered {status}")
 
 
 def send(event: str, payload: dict) -> list[str]:

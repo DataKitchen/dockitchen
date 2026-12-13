@@ -81,8 +81,9 @@ notify:
 The URL never goes in the workspace file: a Slack webhook URL holds its token. Put it in an environment variable or
 the keychain under the name `secret:` gives (`url:` in a rule is refused). Messages name a rule by its secret's name
 and never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` (`id`, `kind`, `body`,
-`assignees`, `mentions`) or `publish` (`target`, `path`, `error`). For email, point a webhook rule at a service that
-turns a webhook into mail.
+`assignees`, `mentions`) or `publish` (`target`, `path`, `error`). `publish.target` is the publisher's name (such as
+`file` or `webhook`) for a publish step run by hand, and the destination's name for a queued publish (`publish
+--pending`, `publish --to`). For email, point a webhook rule at a service that turns a webhook into mail.
 
 A send that fails (a missing key, an error answer, no answer within 10 seconds) is a warning: the command's exit
 code and a publish request's recorded result stay the same. A dry run sends nothing, `publish --pending` sends one

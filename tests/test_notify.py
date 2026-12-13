@@ -370,13 +370,38 @@ def test_send_never_raises_and_hides_the_url(monkeypatch, tmp_path):
     p = notify.payload("publish", "demo", "s001", "ana", publish={"target": "site", "path": "x.md"})
     for value in (f"http://[{TOKEN_PATH}/x?t={TOKEN_QUERY}", f"ftp://h/{TOKEN_PATH}?{TOKEN_QUERY}",
                   f"http://127.0.0.1:1/{TOKEN_PATH}?t={TOKEN_QUERY}", f"{TOKEN_PATH}{TOKEN_QUERY}",
-                  f"http://user:{TOKEN_QUERY}@127.0.0.1:1/{TOKEN_PATH}"):
+                  f"http://user:{TOKEN_QUERY}@127.0.0.1:1/{TOKEN_PATH}",
+                  f"http://127.0.0.1:1/services/T0/B0/{TOKEN_PATH}\n{TOKEN_PATH}?t={TOKEN_QUERY}",   # a wrapped paste
+                  f"http://127.0.0.1:1/services/T0/B0/{TOKEN_PATH}\x7f{TOKEN_PATH}?t={TOKEN_QUERY}",
+                  f"http://127.0.0.1:1/{TOKEN_PATH}\t?t={TOKEN_QUERY}"):
         monkeypatch.setenv("SLACK_HOOK", value)
         failures = notify.send("publish", p)
         assert len(failures) == 1 and failures[0].startswith("notification slack (secret SLACK_HOOK) failed: ")
         for c in CANARIES:
             assert c not in failures[0]
     workspace._load.cache_clear()
+
+
+def test_control_characters_in_the_url_never_leak(monkeypatch):
+    """http.client's InvalidURL quotes the URL with repr(): such a URL is refused before it is opened, and any
+    library error other than a network one is reported by its type only."""
+    for bad in ("\n", "\x7f", "\r", " "):
+        url = f"http://127.0.0.1:1/services/T0/B0/{TOKEN_PATH}{bad}x?t={TOKEN_QUERY}"
+        with pytest.raises(ValueError) as e:
+            notify._post(url, {"text": "x"})
+        assert str(e.value) == "the secret's value has a space, a line break or a control character"
+    import http.client
+    err = http.client.InvalidURL(f"URL can't contain control characters. '/{TOKEN_PATH}\\n?t={TOKEN_QUERY}'")
+    assert notify._reason(err, f"http://h/{TOKEN_PATH}\n?t={TOKEN_QUERY}") == "InvalidURL"
+    assert notify._reason(RuntimeError(TOKEN_PATH), "http://h/x") == "RuntimeError"
+
+
+def test_publish_failed_error_is_scrubbed():
+    p = notify.payload("publish_failed", "demo", "s002", "ana", publish={
+        "target": "hook", "error": f"POST https://u:{TOKEN_QUERY}@h.example/x?token={TOKEN_QUERY}#f answered 500"})
+    assert TOKEN_QUERY not in json.dumps(p)
+    assert p["publish"]["error"] == "POST https://h.example/x answered 500"
+    assert p["text"] == "DocKitchen: publishing demo to hook failed: POST https://h.example/x answered 500"
 
 
 def test_url_never_printed(ws, hook):
@@ -442,9 +467,16 @@ def test_unknown_event_refused(ws):
                      ([{"on": ["request"], "kind": "email", "secret": "X"}], "kind must be slack or webhook"),
                      ([{"on": ["request"], "kind": "slack"}], "needs secret"),
                      ([{"on": [], "kind": "slack", "secret": "X"}], "on must list events"),
-                     (["slack"], "must be a mapping")):
-        with pytest.raises(workspace.WorkspaceError, match=msg):
+                     (["slack"], "must be a mapping"),
+                     ([{"on": ["request"], "kind": "slack", "secret": "X", "channel": "#a"}], "unknown key 'channel'"),
+                     ([{"on": [f"https://h/{TOKEN_PATH}"], "kind": "slack", "secret": "X"}], "put the URL in a secret"),
+                     ([{"on": ["request"], "kind": "slack", "secret": "X", "note": f"http://h/{TOKEN_PATH}"}],
+                      "put the URL in a secret"),
+                     ([{"on": ["request"], "kind": "slack", "secret": "X", f"http://h/{TOKEN_PATH}": 1}],
+                      "put the URL in a secret")):
+        with pytest.raises(workspace.WorkspaceError, match=msg) as e:
             notify.rules_from(bad["notify"] if isinstance(bad, dict) else bad)
+        assert TOKEN_PATH not in str(e.value)
     assert notify.rules_from(None) == ()
     assert notify.rules_from([{"on": "publish", "kind": "webhook", "secret": "H"}]) == \
         (notify.Rule(on=("publish",), kind="webhook", secret="H"),)
