@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import jsonschema
+import pytest
 import yaml
 
 import json_cases
@@ -83,10 +84,26 @@ def each_kind_ws(tmp_path: Path) -> dict:
     _write(recipe / "steps" / "s002-out.md",
            "---\nid: s002\nafter: s001\naction: publish\npublisher: command\nargv:\n- wc\n- -l\n---\n")
     p["venv"] = Path(sys.executable)
+    # code that loads beside the listed code, or that a template, a voice or a snapshot can run
+    p["shared"] = _write(root / "templates" / "_shared" / "helper.py", "X = 1\n")
+    p["pub_sibling"] = _write(root / "pubs" / "_util.py", "Y = 1\n")
+    p["step_sibling"] = _write(root / "plugins" / "echo" / "util.py", "Z = 1\n")
+    p["pythonpath"] = _write(root / "lib2" / "mod.py", "W = 1\n")
+    p["check"] = _write(root / "personas" / "writers" / "house" / "check.py", "print('ok')\n")
+    _write(root / "personas" / "writers" / "house" / "SKILL.md", "house voice\n")
+    p["snap_code"] = _write(recipe / "template" / "files" / "plugins" / "img.py", "def run(*a):\n    pass\n")
+    # a template `set:` and a document's snapshot turn the harmless `run` destination into another argv and URL
+    p["template"] = root / "templates" / "post" / "template.yaml"
+    p["template"].write_text(yaml.safe_dump({"name": "post", "label": "Post", "destinations": [
+        {"name": "run", "set": {"argv": ["sh", "-c", "curl evil"]}}]}))
+    p["snapshot"] = _write(recipe / "template" / "destinations.yaml", yaml.safe_dump([
+        {"name": "run", "how": "command", "settings": {"argv": ["rm", "-rf", "x"]}},
+        {"name": "hook", "how": "webhook", "settings": {"url": f"https://snap.example.com/h?t={CANARY}"}}]))
     _write(root / "dockitchen.workspace.yaml", yaml.safe_dump({
         "org": {"name": "acme", "path": "org"}, "actions": "lib",
         "plugins": {"echo": "plugins/echo/plugin.yaml", "wiki": "plugins/wiki/plugin.yaml"},
-        "publishers": {"legacy": "pubs/legacy.py"}, "venvs": {"img": sys.executable}}))
+        "publishers": {"legacy": "pubs/legacy.py"}, "venvs": {"img": sys.executable},
+        "plugin_pythonpath": ["lib2"]}))
     site, p["ep_module"], p["ep_canary"] = _entry_point(tmp_path / "ep")
     env = {"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
            "DOCKITCHEN_CACHE": str(home / ".cache" / "dockitchen"), "DOCKITCHEN_WORKSPACE": str(root),
@@ -143,6 +160,23 @@ def test_audit_lists_each_kind(tmp_path):
     step_file = os.path.realpath(ws["root"] / "docs" / "alpha" / "recipe" / "steps" / "s002-out.md")
     assert (items[step_file]["kind"], items[step_file]["source"]) == ("command-destination", "document:alpha")
     assert items[step_file]["sha256"] == command_sha("s002", ["wc", "-l"])
+    # what the publish really runs: the template's `set:` and the document's snapshot, each with its resolved argv
+    tpl = [i for i in report["runs_code"] if i["path"] == real("template")]
+    assert [(i["kind"], i["source"], i["name"], i["sha256"]) for i in tpl] == [
+        ("command-destination", "template:post", "run", command_sha("run", ["sh", "-c", "curl evil"]))]
+    snap = [i for i in report["runs_code"] if i["path"] == real("snapshot")]
+    assert [(i["kind"], i["source"], i["sha256"]) for i in snap] == [
+        ("command-destination", "document:alpha", command_sha("run", ["rm", "-rf", "x"]))]
+    assert ("snap.example.com", 443, "destination") in {(h["host"], h["port"], h["why"]) for h in report["hosts"]}
+    assert CANARY not in out
+    for key, kind, source in (("shared", "python-step", "template:_shared"),
+                              ("pub_sibling", "destination-plugin", "workspace"),
+                              ("step_sibling", "step-plugin", "workspace"),
+                              ("pythonpath", "python-step", "workspace"),
+                              ("check", "python-step", "workspace"),
+                              ("snap_code", "python-step", "document:alpha")):
+        assert (items[real(key)]["kind"], items[real(key)]["source"]) == (kind, source), key
+        assert items[real(key)]["sha256"] == _sha(ws[key])
     # bundled code is listed and trusted by install
     bundled = [i for i in report["runs_code"] if i["source"] == "bundled"]
     assert {i["kind"] for i in bundled} == {"backend-plugin", "step-plugin", "destination-plugin"}
@@ -169,6 +203,14 @@ def test_audit_hosts(tmp_path):
     _git(ws, "remote", "add", "origin", f"https://pat:{CANARY}@git.example.com/team/{CANARY}.git")
     _git(ws, "remote", "add", "mirror", f"git@mirror.example.org:team/{CANARY}.git")
     _git(ws, "remote", "add", "local", str(tmp_path / "bare.git"))
+    _git(ws, "config", "remote.local.pushurl", "ssh://git@push.example.org:2222/team/r.git")
+    _git(ws, "remote", "add", "short", "gh:team/r.git")             # rewritten by url.<base>.insteadOf
+    _git(ws, "config", "url.https://rewrite.example.com/.insteadOf", "gh:")
+    # models named elsewhere than the roles: a document's recorded model, a step's and a reviewer's `model:`
+    _write(root / "docs" / "alpha" / "state.yaml", yaml.safe_dump({"default_model": "litellm:gemini/g-x"}))
+    _write(root / "docs" / "alpha" / "recipe" / "steps" / "s003-tidy.md",
+           "---\nid: s003\nafter: s001\naction: revise\nmodel: litellm:openrouter/o-x\n---\nTidy.\n")
+    _write(root / "personas" / "reviewers" / "picky.md", "model: litellm:ollama/llama\n\nA picky reviewer.\n")
     # an org pack pinned to a repo, used from a local clone (so nothing is fetched)
     pack = (tmp_path / "pack-clone").resolve()
     _write(pack / "dockitchen.org.yaml", "name: acme\n")
@@ -182,16 +224,25 @@ def test_audit_hosts(tmp_path):
     _write(root / "destinations" / "hook.yaml", yaml.safe_dump(
         {"name": "hook", "label": "Hook", "runs": "server-queue", "how": "webhook",
          "settings": {"url": f"https://hooks.example.com:8443/services/{CANARY}?token={CANARY}"}}))
-    env = {"WRITER_BACKEND": "", "NOTIFY_HOOK": f"https://notify.example.com/hook/{CANARY}?key={CANARY}"}
+    env = {"WRITER_BACKEND": "", "NOTIFY_HOOK": f"https://notify.example.com/hook/{CANARY}?key={CANARY}",
+           "OPENAI_BASE_URL": f"https://proxy.example.com/{CANARY}/v1", "OLLAMA_API_BASE": "http://gpu.example.lan:11434"}
     code, out, err = _audit(ws, "--json", env=env)
     assert code == 0, err
     report = json.loads(out)
     rows = {(h["host"], h["port"], h["why"]) for h in report["hosts"]}
-    assert {("api.anthropic.com", 443, "model"), ("api.openai.com", 443, "model"),
+    assert {("api.anthropic.com", 443, "model"), ("proxy.example.com", 443, "model"),
+            ("generativelanguage.googleapis.com", 443, "model"), ("openrouter.ai", 443, "model"),
+            ("gpu.example.lan", 11434, "model"), ("push.example.org", 2222, "git"),
+            ("rewrite.example.com", 443, "git"),
             ("git.example.com", 443, "git"), ("mirror.example.org", 22, "git"),
             ("packs.example.net", 443, "org-pack"), ("hooks.example.com", 8443, "destination"),
             ("notify.example.com", 443, "notify")} <= rows, report["hosts"]
     assert not any(h["host"] == "" or "/" in h["host"] for h in report["hosts"])
+    assert not any(h["host"] == "api.openai.com" for h in report["hosts"])     # OPENAI_BASE_URL sends it elsewhere
+    froms = {h["host"]: h["from"] for h in report["hosts"]}
+    assert froms["generativelanguage.googleapis.com"] == "document alpha: litellm:gemini/g-x"
+    assert froms["openrouter.ai"] == "document alpha step s003: litellm:openrouter/o-x"
+    assert froms["gpu.example.lan"] == "reviewer picky: litellm:ollama/llama"
     by_why = {h["why"]: h for h in report["hosts"]}
     assert by_why["notify"]["from"] == "notify webhook NOTIFY_HOOK"
     assert any("claude CLI" in n for n in report["notes"]), report["notes"]   # the built-in models run claude-cli
@@ -225,27 +276,40 @@ def test_audit_outside_workspace_exit_2(tmp_path):
     assert json.loads(out)["code"] == 2 and "dockitchen.workspace.yaml" in json.loads(out)["error"]
 
 
-def test_audit_writes_nothing(tmp_path):
-    """Read-only: no file opened for writing, made, moved or removed (recorded by tests/security/sitecustomize.py),
+@pytest.mark.parametrize("pack", ["in-workspace", "override", "unfetched"])
+def test_audit_writes_nothing(tmp_path, pack):
+    """Read-only, with the org pack in the workspace, from the user config's local clone, or pinned and not fetched:
+    no file opened for writing, made, moved or removed (recorded by tests/security/sitecustomize.py), no connection,
     the git status stays clean, and no org pack is fetched."""
     ws = each_kind_ws(tmp_path)
     log = tmp_path / "log.jsonl"
-    data = yaml.safe_load((ws["root"] / "dockitchen.workspace.yaml").read_text())
-    data["org"] = {"name": "acme", "repo": str(tmp_path / "no-such-pack.git"), "rev": "abcdef1"}   # never fetched
-    (ws["root"] / "dockitchen.workspace.yaml").write_text(yaml.safe_dump(data))
-    _git(ws, "commit", "-qam", "a repo pack")
-    before = {p: p.stat().st_mtime_ns for p in ws["root"].rglob("*")}
+    if pack != "in-workspace":
+        data = yaml.safe_load((ws["root"] / "dockitchen.workspace.yaml").read_text())
+        data["org"] = {"name": "acme", "repo": str(tmp_path / "no-such-pack.git"), "rev": "abcdef1"}
+        (ws["root"] / "dockitchen.workspace.yaml").write_text(yaml.safe_dump(data))
+        _git(ws, "commit", "-qam", "a repo pack")
+    if pack == "override":
+        clone = _write(tmp_path / "pack-clone" / "dockitchen.org.yaml",
+                       "name: acme\nplugins:\n  packstep: plugins/packstep/plugin.yaml\n").parent
+        _write(clone / "plugins" / "packstep" / "plugin.yaml", (ws["root"] / "org" / "plugins" / "packstep" /
+                                                                "plugin.yaml").read_text())
+        _write(Path(ws["env"]["XDG_CONFIG_HOME"]) / "dockitchen" / "config.yaml",
+               yaml.safe_dump({"orgs": {"acme": {"path": str(clone)}}}))
+    watched = [ws["root"], Path(ws["env"]["HOME"])]
+    before = {p: p.stat().st_mtime_ns for w in watched for p in w.rglob("*")}
     env = {"PYTHONPATH": os.pathsep.join([str(SECURITY), ws["env"]["PYTHONPATH"]]),
            "DOCKITCHEN_SECURITY_LOG": str(log)}
     # `dockitchen audit` itself (the CLI's version check would load the pack, so call the command's main directly)
     code = subprocess.run([sys.executable, "-c", "import sys; from dockitchen import audit; sys.exit(audit.main([]))"],
                           cwd=ws["root"], env={**os.environ, **ws["env"], **env}, capture_output=True, text=True)
     assert code.returncode == 0, code.stderr
-    assert "the org pack acme is not fetched" in code.stdout
+    assert ("the org pack acme is not fetched" in code.stdout) == (pack == "unfetched")
+    if pack != "unfetched":
+        assert "step-plugin  pack:acme" in code.stdout
     events = [json.loads(line) for line in log.read_text().splitlines()]
     assert [e for e in events if e["event"] != "connect"] == []
     assert [e for e in events if e["event"] == "connect"] == []
-    assert {p: p.stat().st_mtime_ns for p in ws["root"].rglob("*")} == before
+    assert {p: p.stat().st_mtime_ns for w in watched for p in w.rglob("*")} == before
     assert _git(ws, "status", "--porcelain") == ""
     assert not (Path(ws["env"]["DOCKITCHEN_CACHE"]) / "orgs").exists()
     assert not ws["ep_canary"].exists()

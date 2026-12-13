@@ -8,14 +8,15 @@ claim is followed by a marker (`<!-- claim: ... -->`) that names a test in `test
 
 DocKitchen reads and writes these places, and no others:
 
-- the workspace: the folder holding `dockitchen.workspace.yaml`, its git repository, and its `.dockitchen/` folder
-  (job files, the app's files, pending approvals);
+- the workspace: the folder holding `dockitchen.workspace.yaml`, its git repository, and the folders its workspace
+  file names (`docs:`, `state:`, `templates:`, `personas:`, `destinations:`, `actions:`, `site_repo:`), which may sit
+  outside that folder. The state folder (`.dockitchen/` unless `state:` names another) holds the job files, the
+  app's files, the Library and pending approvals;
 - its cache: `$DOCKITCHEN_CACHE`, else `$XDG_CACHE_HOME/dockitchen`, else `~/.cache/dockitchen` (org pack checkouts);
 - the user config folder: `$XDG_CONFIG_HOME/dockitchen`, else `~/.config/dockitchen` (`config.yaml`, `trust.yaml`);
 - the system temp folder: `dockitchen view --open` writes its page there, and `dockitchen app` builds the site
   there, in a private folder only you can read;
-- the website repo the workspace file names as `site_repo`, when a publish writes a page there, and the OS keychain,
-  when you store a key there with `dockitchen connect model`.
+- the OS keychain, when you store a key there with `dockitchen connect model`.
 
 ## What DocKitchen never does
 
@@ -24,13 +25,14 @@ DocKitchen reads and writes these places, and no others:
   this computer. <!-- claim: no-telemetry -->
 - It connects only to the hosts you configured: the model's provider, your git remotes, the org pack's repo, your
   destinations and your `notify:` URLs. `dockitchen audit` lists each one. <!-- claim: network-only-configured -->
-- It writes nothing outside the places listed above. <!-- claim: no-writes-outside -->
+- It writes nothing outside the places listed above: the workspace folder and the folders its workspace file
+  names, the cache, the user config folder, the temp folder and the keychain. <!-- claim: no-writes-outside -->
 - It never prints a secret: model keys, notification URLs and webhook secrets stay out of its output, its `--json`,
   its error messages, the app's pages and API, and `dockitchen audit`, which shows a URL's host only.
   <!-- claim: secrets-never-printed -->
 - Keys are read from the environment, then the OS keychain. They are not written to a workspace, a template or a
   document, and a keychain key is never written into the environment: the `litellm` backend passes it with the one
-  call, so no child process inherits it. <!-- claim: keys-not-exported -->
+  call, so no child process (a step, a `command` destination) inherits it. <!-- claim: keys-not-exported -->
 
 ## Code DocKitchen runs
 

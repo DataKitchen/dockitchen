@@ -643,16 +643,19 @@ command, it first checks the workspace's `requires`, which loads the org pack: a
 machine yet is fetched into the cache then. Outside a workspace it exits 2.
 
 `runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the
-workspace's `steps/*.py` and `actions` folder, each template's `plugins/`, each document's recipe python steps),
-`step-plugin`, `backend-plugin` and `destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and
-its org pack, installed entry points and the bundled code), `command-destination` (a destination or publish step that
-runs an `argv`) and `venv` (the workspace's `venvs`). The source is `workspace`, `pack:<name>`, `template:<name>`,
+workspace's `steps/*.py`, its `actions` and `plugin_pythonpath` folders, every `.py` in the template folders, a
+writer voice's `check.py`, each document's recipe python steps and every `.py` in its recipe), `step-plugin`,
+`backend-plugin` and `destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and its org pack
+with every `.py` beside each manifest or publisher file, installed entry points and the bundled code),
+`command-destination` (a destination, a template's `set:`, a document's template snapshot or a publish step that
+runs an `argv`, with the argv the publish resolves) and `venv` (the workspace's `venvs`). The source is `workspace`, `pack:<name>`, `template:<name>`,
 `document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by install; everything
 else asks before it runs.
 
 `talks to:` has one line per host, `<host>  <why>  (<from>)`, where `why` is `model` (the provider host of each
-configured model: `anthropic` is `api.anthropic.com`, `litellm` the host of the model's provider), `git` (each git
-remote), `org-pack` (the pack's repo), `destination` (a destination's URL) or `notify` (a `notify:` secret's URL). A
+model named: the roles' configured models, a step's, a template step's or a reviewer's `model:`, a document's
+recorded models; `anthropic` is `api.anthropic.com` or `$ANTHROPIC_BASE_URL`'s host, `litellm` the host of the
+model's provider or its base URL variable), `git` (each git remote's url and pushurl, after `insteadOf` rewrites), `org-pack` (the pack's repo), `destination` (a destination's URL) or `notify` (a `notify:` secret's URL). A
 line shows the host only, never a path or a query, where a webhook keeps its secret. `claude-cli` and `codex-cli`
 talk to their CLI's own hosts, which a `note:` line says; the `fake` backend talks to no one.
 

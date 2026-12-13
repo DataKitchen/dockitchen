@@ -33,7 +33,7 @@ CLAIMS: dict[str, str] = {
     "network-only-configured": "tests/test_security_claims.py::test_network_only_configured",
     "no-writes-outside": "tests/test_security_claims.py::test_no_writes_outside",
     "secrets-never-printed": "tests/test_security_claims.py::test_secrets_never_printed",
-    "keys-not-exported": "tests/test_keys.py::test_nothing_exports_keys_into_the_environment",
+    "keys-not-exported": "tests/test_security_claims.py::test_keychain_key_never_reaches_a_child",
     "code-trust-boundary": "tests/test_trust.py::test_python_step_unapproved_refused_noninteractive",
     "trust-change-asks-again": "tests/test_trust.py::test_changed_file_asks_again",
     "installed-trusted": "tests/test_trust.py::test_bundled_steps_never_ask",
@@ -47,9 +47,9 @@ CLAIMS: dict[str, str] = {
     "command-no-shell": "tests/test_destinations.py::test_command_runs_without_a_shell",
     "command-timeout": "tests/test_destinations.py::test_command_timeout_kills_the_whole_process_group",
     "app-local-only": "tests/app/test_security.py::test_binds_127_0_0_1_only",
-    "app-token": "tests/app/test_security.py::test_no_cookie_401_page_says_open_the_link",
+    "app-token": "tests/test_security_claims.py::test_app_token_per_launch",
     "app-host-check": "tests/app/test_security.py::test_bad_host_421",
-    "app-csrf": "tests/app/test_security.py::test_post_without_csrf_header_403",
+    "app-csrf": "tests/test_security_claims.py::test_app_refuses_cross_site_changes",
     "app-no-cors": "tests/app/test_security.py::test_options_403_and_no_cors_headers_anywhere",
     "app-csp": "tests/app/test_security.py::test_security_headers_on_every_response",
     "app-site-private": "tests/app/test_server.py::test_site_folder_is_private_and_unpredictable",
@@ -145,10 +145,25 @@ def session(f: json_cases.Fixture, env: dict, doc: str = "beta") -> None:
 def fake_session(tmp_path_factory):
     """One recorded session for the no-telemetry and no-writes tests: (fixture, env, events)."""
     f = json_cases.build(tmp_path_factory.mktemp("session"))
+    # the state folder outside the workspace folder, as a workspace file may name it (`state: ../x`)
+    data = yaml.safe_load((f.root / "dockitchen.workspace.yaml").read_text())
+    data["state"] = "../dkstate"
+    (f.root / "dockitchen.workspace.yaml").write_text(yaml.safe_dump(data))
     log = f.root.parent / "session.jsonl"
     env = recorded_env(f, log)
     session(f, env)
     return f, env, events(log)
+
+
+def named_folders(f: json_cases.Fixture, env: dict) -> list[Path]:
+    """The folders the workspace file names (`dockitchen workspace --json`): docs, state, templates, actions..."""
+    data = json.loads(must(f, {k: v for k, v in env.items() if k != "DOCKITCHEN_SECURITY_LOG"}, "workspace",
+                           "--json"))
+    out = []
+    for key in ("docs", "state", "actions", "site_repo", "templates", "personas", "destinations", "org_root"):
+        if data.get(key):
+            out.append(Path(data[key]))
+    return out
 
 
 # -- the claims -------------------------------------------------------------------------------------------------------
@@ -169,13 +184,17 @@ def _inside(path: str, roots: list[Path]) -> bool:
 
 
 def test_no_writes_outside(fake_session):
-    """Every file written, made, moved or removed is under the workspace, its cache, the user config folder or the
-    temp folder."""
+    """Every file written, made, moved or removed is under the workspace folder or a folder its workspace file names
+    (here `state:` is outside it), the cache, the user config folder or the temp folder."""
     f, env, seen = fake_session
-    roots = [Path(os.path.realpath(p)) for p in (f.root, env["DOCKITCHEN_CACHE"],
+    named = named_folders(f, env)
+    state = Path(os.path.realpath(f.root.parent / "dkstate"))
+    assert state in [Path(os.path.realpath(p)) for p in named]
+    roots = [Path(os.path.realpath(p)) for p in (f.root, *named, env["DOCKITCHEN_CACHE"],
                                                  Path(env["XDG_CONFIG_HOME"]) / "dockitchen", env["TMPDIR"])]
     writes = [e for e in seen if e["event"] != "connect"]
     assert any(_inside(e["path"], [Path(os.path.realpath(f.root))]) for e in writes), "no write recorded at all"
+    assert any(_inside(e["path"], [state]) for e in writes), "nothing written to the state folder"
     outside = sorted({e["path"] for e in writes if not _inside(e["path"], roots) and e["path"] != os.devnull})
     assert outside == [], outside
 
@@ -340,6 +359,97 @@ def test_secrets_never_printed(tmp_path):
         assert CANARY not in (text or "")
     files = [p for p in f.root.rglob("*") if p.is_file()]
     assert [p for p in files if CANARY.encode() in p.read_bytes()] == []
+
+
+def test_keychain_key_never_reaches_a_child(monkeypatch, tmp_path):
+    """A key only in the keychain, read and used for a model call in this process, is absent from this process's
+    environment and from the environment of a step plugin and of a `command` destination it starts afterwards."""
+    import types
+    from types import SimpleNamespace as NS
+
+    from dockitchen import keys
+    from dockitchen.backends import get_backend
+    from dockitchen.engine import step_host
+    from dockitchen.engine.document import Document
+    from dockitchen.publishers.command import CommandDestination
+    store = {("dockitchen", name): CANARY for name in keys.BACKEND_KEYS}
+    keyring = types.ModuleType("keyring")
+    keyring.get_password = lambda service, name: store.get((service, name))
+    monkeypatch.setitem(sys.modules, "keyring", keyring)
+    for name in keys.KNOWN:
+        monkeypatch.delenv(name, raising=False)
+    calls = []
+
+    def completion(**kw):
+        calls.append(kw)
+        return NS(choices=[NS(message=NS(content="hi"))], model="m", usage=NS(prompt_tokens=1, completion_tokens=1))
+
+    monkeypatch.setitem(sys.modules, "litellm", NS(completion=completion, completion_cost=lambda r: 0.0))
+    get_backend("litellm").complete("s", "u", "openai/gpt-x")
+    assert calls[0]["api_key"] == CANARY                # read from the keychain and used for the call
+    assert CANARY not in repr(dict(os.environ))
+    dump = tmp_path / "env.txt"
+    script = tmp_path / "dump.py"
+    script.write_text(f"import json, os, sys\nopen({str(dump)!r}, 'a').write(repr(dict(os.environ)) + '\\n')\n"
+                      "sys.stdin.readline()\nprint(json.dumps({'type': 'result', 'document': 'x'}))\n")
+    manifest = {"name": "dump", "api_version": 1, "kind": "step", "command": ["{python}", "dump.py"],
+                "secrets": ["ECHO_TOKEN"], "_path": str(tmp_path / "plugin.yaml")}
+    job = {"document": "x", "target": None, "note": "", "params": {}, "sources": {}, "run_dir": str(tmp_path),
+           "doc_root": str(tmp_path)}
+    res = step_host.run_plugin_step(manifest, job, model_cb=lambda *a, **k: "")
+    assert res.error is None, res.error
+    CommandDestination().publish(Document.parse("# T\n\nHi.\n"), {"argv": [sys.executable, str(script)]})
+    seen = dump.read_text().splitlines()
+    assert len(seen) == 2 and all("PATH" in line for line in seen)
+    assert CANARY not in dump.read_text()
+
+
+def _post(port: int, path: str, headers: dict, body: str = "{}") -> int:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    try:
+        conn.request("POST", path, body=body.encode(), headers={"Host": f"127.0.0.1:{port}", **headers})
+        r = conn.getresponse()
+        r.read()
+        return r.status
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def case_ws(tmp_path_factory):
+    return json_cases.build(tmp_path_factory.mktemp("appcase"))
+
+
+def test_app_token_per_launch(case_ws):
+    """Each launch makes a new token; a request without the cookie, with a wrong link or with another launch's
+    token is refused (401)."""
+    f = case_ws
+    with app_running(f, f.env) as (pa, ta, _), app_running(f, f.env) as (pb, tb, _):
+        assert pa != pb and ta != tb and len(ta) >= 40
+        assert get(pa, "/api/workspace")[0] == 401
+        assert get(pa, f"/?t={tb}")[0] == 401
+        assert get(pa, "/api/workspace", tb)[0] == 401
+        assert get(pb, "/api/workspace", ta)[0] == 401
+        assert get(pa, "/api/workspace", ta)[0] == 200 and get(pb, "/api/workspace", tb)[0] == 200
+
+
+def test_app_refuses_cross_site_changes(case_ws):
+    """A change needs the app's own Origin, a JSON body and the token header: each one missing or wrong is 403."""
+    f = case_ws
+    with app_running(f, f.env) as (port, token, _):
+        good = {"Cookie": f"dk_{port}={token}", "Origin": f"http://127.0.0.1:{port}",
+                "Content-Type": "application/json", "X-DocKitchen-Token": token}
+        assert _post(port, "/api/nothing-here", good) not in (401, 403)       # the checks pass; no such route
+        bad = [{k: v for k, v in good.items() if k != "X-DocKitchen-Token"},
+               {**good, "X-DocKitchen-Token": "x" * len(token)},
+               {k: v for k, v in good.items() if k != "Origin"},
+               {**good, "Origin": "http://evil.example.com"},
+               {**good, "Origin": f"http://127.0.0.1:{port + 1}"},
+               {**good, "Content-Type": "text/plain"},
+               {**good, "Content-Type": "application/x-www-form-urlencoded"},
+               {**good, "Content-Type": "multipart/form-data; boundary=x"}]
+        for headers in bad:
+            assert _post(port, "/api/nothing-here", headers) == 403, headers
 
 
 def _node_exists(node: str) -> bool:
