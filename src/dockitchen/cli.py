@@ -22,6 +22,14 @@ FORWARDING = {
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
     "job": ("jobs", "background jobs: list | status <id> | result <id>"),
     "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),
+    "app": ("app.command", "open the local web app on 127.0.0.1 (prints its link)"),
+    # 2.5 Task 6: sync
+
+
+    # 2.5 Task 8: trust
+
+
+    # 2.5 Task 9: audit
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it
@@ -172,6 +180,7 @@ def main(argv: list[str] | None = None) -> int:
             os.environ[workspace.ENV] = str(workspace.resolve(flag))
         return _main(argv)
     try:
+        # 2.5 Task 8: --trust-all
         flag, argv = _take_workspace_flag(argv)
         respect, argv = _take_respect_claims(argv)
         if respect:                 # child processes inherit it

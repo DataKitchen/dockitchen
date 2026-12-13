@@ -387,6 +387,20 @@ CASES.update({
     "claims": _claims_case,
 })
 
+# Step 2.5's commands: each task replaces only its own anchor line
+CASES.update({
+    # 2.5 Task 6
+
+
+    # 2.5 Task 7
+
+
+    # 2.5 Task 8
+
+
+    # 2.5 Task 9
+})
+
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)
 PUBLISH_FORMS: dict[str, Callable[[Fixture], list[str]]] = {
     "publish step": _publish_step_case,

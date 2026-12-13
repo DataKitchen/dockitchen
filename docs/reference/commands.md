@@ -3,7 +3,7 @@
 `dockitchen [--workspace <name|path>] [--json] [--respect-claims] <command> ...`. `--workspace` works with every
 command and may stand anywhere on the line; see [the user config](user-config.md) for how a workspace is chosen.
 
-- `--json` works with every command (not `hook`, `mcp` or `job run`) and may stand anywhere before `--`. Stdout is
+- `--json` works with every command (not `hook`, `mcp`, `job run` or `app`) and may stand anywhere before `--`. Stdout is
   then one JSON object: the command's own, or `{"error": "...", "code": 2}` when it fails. See
   [`--json` output](json-output.md) for each command's keys and schema file.
 - `--respect-claims` (or `DOCKITCHEN_RESPECT_CLAIMS=1`, which child processes inherit) makes a command that makes
@@ -98,6 +98,8 @@ repo with your git identity. When `--requested-by` or `$DOCKITCHEN_REQUESTED_BY`
 `Requested-by: <v>` line (the flag wins). `--push` pushes the commit, but only when it is the one commit ahead of the
 upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`. When nothing under the
 paths has changed (a command under `git.sync: auto` committed them already) it prints `nothing to commit` and exits 0.
+
+<!-- 2.5 Task 6 -->
 
 ## Org pack and checks
 
@@ -589,6 +591,8 @@ job's exit code (null until it has finished).
 with that command's exit code. With `--json` it prints that command's JSON object (a failed job's error object, exit
 2). A job still running prints its status (exit 0); a lost job exits 2.
 
+<!-- 2.5 Task 7 -->
+
 ### `dockitchen mcp`
 
 See [Using it from AI tools](../how-to/use-it-from-ai-tools.md) for the client configuration of Claude Desktop, Codex
@@ -614,6 +618,24 @@ patterns, so none can start with `-`; free text (an instruction, review points, 
 branch version's instruction) goes to the command through a file. A note, a quote or a publish setting may not hold
 `{step}` or `{file:...}`. Outside any workspace the server still starts and lists its tools; each tool answers
 `no workspace: <why>`.
+
+## The app
+
+### `dockitchen app`
+
+`dockitchen app [--port N] [--no-browser]` serves the workspace as a local web app on 127.0.0.1 only and prints
+`DocKitchen app: http://127.0.0.1:<port>/?t=<token>` (a new token each launch; open the app with this link), then
+`Site: http://127.0.0.1:<port>/` when the workspace has a `site/` folder, then `Press Ctrl-C to stop.` It opens the
+browser on the link unless `--no-browser`; `--port 0` (the default) lets the system pick a free port. Ctrl-C stops it
+(exit 0). Outside a workspace it exits 2. It takes no `--json`.
+
+## Security
+
+
+<!-- 2.5 Task 8 -->
+
+
+<!-- 2.5 Task 9 -->
 
 ## Hooks
 

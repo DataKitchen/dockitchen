@@ -1,0 +1,123 @@
+"""The workspace's web site in the app (Step 2.5, Design call 12).
+
+When the workspace has `site/`, the app builds it with `dockitchen site build --out <tmp>/dockitchen-app-<port>/site`
+(a child process; the output is outside the workspace) and serves the result on a second 127.0.0.1 listener: GET and
+HEAD only, the same Host check as the app (its own port), no cookie, no API. Task 11 rebuilds it after a publish and
+on `site/` changes (`build` again into the same folder).
+"""
+from __future__ import annotations
+
+import mimetypes
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from dockitchen.app import security
+
+SITE = "site"
+_servers: dict[int, ThreadingHTTPServer] = {}
+
+
+def out_dir(port: int) -> Path:
+    """Where the app with this port builds the site: outside every workspace."""
+    return Path(tempfile.gettempdir()) / f"dockitchen-app-{port}" / "site"
+
+
+def build(root: Path, out: Path) -> bool:
+    """Build the workspace's site into `out` (a child process). False when the workspace has no `site/` or the build
+    failed (one stderr line)."""
+    root = Path(root)
+    if not (root / SITE).is_dir():
+        return False
+    out.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
+    p = subprocess.run([sys.executable, "-m", "dockitchen", "site", "build", "--out", str(out)], cwd=root, env=env,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                       encoding="utf-8", errors="replace")
+    if p.returncode != 0:
+        last = (p.stderr.strip().splitlines() or [""])[-1][:300]
+        print(f"dockitchen app: the site did not build (exit {p.returncode}): {last}", file=sys.stderr, flush=True)
+        return False
+    return True
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server_version = "DocKitchen"
+    sys_version = ""
+    out: Path = Path(".")
+
+    def log_message(self, format, *args):     # noqa: A002 - quiet: the terminal shows only the link lines
+        pass
+
+    def _send(self, status: int, body: bytes, ctype: str, head: bool) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                     ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "SAMEORIGIN"),
+                     ("Cache-Control", "no-cache")):
+            self.send_header(k, v)
+        self.end_headers()
+        if not head:
+            self.wfile.write(body)
+
+    def _text(self, status: int, text: str, head: bool = False) -> None:
+        self._send(status, (text + "\n").encode("utf-8"), "text/plain; charset=utf-8", head)
+
+    def _file(self, head: bool) -> None:
+        port = self.server.server_address[1]
+        if self.headers.get("Host") not in security.allowed_hosts(port) or len(self.headers.get_all("Host") or []) > 1:
+            return self._text(421, "this site answers only at its own address", head)
+        rel = unquote(urlsplit(self.path).path).lstrip("/")
+        base = self.out.resolve()
+        target = (base / rel).resolve()
+        if target != base and base not in target.parents:
+            return self._text(404, "not found", head)
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.is_file():
+            return self._text(404, "not found", head)
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        self._send(200, target.read_bytes(), ctype, head)
+
+    def do_GET(self):
+        self._file(head=False)
+
+    def do_HEAD(self):
+        self._file(head=True)
+
+    def _refuse(self):
+        self._text(405, "this site is read-only")
+
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _refuse
+
+
+def serve(out: Path) -> int | None:
+    """Serve `out` on a new 127.0.0.1 port (a daemon thread): the port, or None when there is nothing to serve."""
+    if not Path(out).is_dir():
+        return None
+    handler = type("SiteHandler", (_Handler,), {"out": Path(out)})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    httpd.daemon_threads = True
+    port = httpd.server_address[1]
+    _servers[port] = httpd
+    threading.Thread(target=httpd.serve_forever, name=f"dockitchen-site-{port}", daemon=True).start()
+    return port
+
+
+def stop(port: int, out: Path | None = None) -> None:
+    """Stop the site listener on `port`, and remove the build folder `out` was built into."""
+    httpd = _servers.pop(port, None)
+    if httpd is not None:
+        httpd.shutdown()
+        httpd.server_close()
+    if out is not None:
+        shutil.rmtree(Path(out).parent, ignore_errors=True)
