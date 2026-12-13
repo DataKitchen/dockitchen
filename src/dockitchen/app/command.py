@@ -76,7 +76,16 @@ def _remove(root: Path) -> None:
             pass
 
 
+def _ignore_signals() -> None:
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, signal.SIG_IGN)
+        except (ValueError, OSError):       # not the main thread
+            pass
+
+
 def _stop(signum, frame):
+    _ignore_signals()           # a second signal while the app stops changes nothing
     raise KeyboardInterrupt
 
 
@@ -125,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        _ignore_signals()           # a second Ctrl-C while stopping must not leave files behind
         app.stop()
         _remove(root)
     return 0

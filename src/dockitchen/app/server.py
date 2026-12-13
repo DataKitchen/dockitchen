@@ -58,6 +58,7 @@ class App:
         self.port: int = self.httpd.server_address[1]
         self.site_port: int | None = None
         self.site_out: Path | None = None
+        self.site_root: Path | None = None
         self._thread: threading.Thread | None = None
         bridge.set_root(self.root)
 
@@ -77,7 +78,8 @@ class App:
         """Load the API modules, build and serve the site (when there is one), start the watcher and serve."""
         routes.load_api_modules()
         if self.with_site and (self.root / site.SITE).is_dir():
-            out = site.out_dir(self.port)
+            self.site_root = site.make_root()
+            out = self.site_root / "site"
             if site.build(self.root, out):
                 self.site_out, self.site_port = out, site.serve(out)
         watch.start(self.stopping)
@@ -90,9 +92,9 @@ class App:
         self.stopping.set()
         self.httpd.shutdown()
         self.httpd.server_close()
-        if self.site_port:
-            site.stop(self.site_port, self.site_out)
-            self.site_port = None
+        if self.site_root is not None:
+            site.stop(self.site_port, self.site_root)
+            self.site_port = self.site_root = None
 
 
 def _shell(app: App) -> str:

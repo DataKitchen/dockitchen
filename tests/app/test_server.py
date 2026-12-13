@@ -303,6 +303,45 @@ def test_site_on_second_port_no_api(ws):
     assert not out.exists()
 
 
+def test_site_folder_is_private_and_unpredictable(ws, tmp_path, monkeypatch):
+    import stat
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    old = tmp_path / "dockitchen-app-0"             # the old predictable name: another user may own it
+    (old / "site").mkdir(parents=True)
+    (old / "site" / "keep.txt").write_text("not ours")
+    (ws / "site").mkdir()
+    (ws / "site" / "index.md").write_text("---\ntitle: Home\n---\nHi.\n")
+    with running(ws, with_site=True) as app:
+        mine = app.site_root
+        assert mine.parent == tmp_path and mine.name.startswith("dockitchen-app-") and mine != old
+        assert stat.S_IMODE(mine.stat().st_mode) == 0o700 or os.name == "nt"
+        assert app.site_out == mine / "site"
+    assert not mine.exists()
+    assert (old / "site" / "keep.txt").read_text() == "not ours"
+
+
+@pytest.mark.skipif(not POSIX, reason="Ctrl-C is a POSIX signal here")
+def test_second_ctrl_c_while_stopping_leaves_nothing(ws):
+    (ws / "site").mkdir()
+    (ws / "site" / "index.md").write_text("---\ntitle: Home\n---\nHi.\n")
+    p = _start(ws)
+    try:
+        _link(p)
+        assert p.stdout.readline().startswith("Site: ")
+        f = ws / ".dockitchen" / "app" / "app.json"
+        assert f.exists()
+        p.send_signal(signal.SIGINT)
+        p.send_signal(signal.SIGINT)
+        p.send_signal(signal.SIGTERM)
+        out, err = p.communicate(timeout=20)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 0 and "Traceback" not in err, err
+    assert not f.exists()
+
+
 def test_no_site_without_site_folder(app):
     assert app.site_port is None
 

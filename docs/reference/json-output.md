@@ -39,8 +39,8 @@ When a command fails (exit 2), it prints the error object instead, and exits 2:
 The object has exactly these two keys. `error` is one sentence; stderr holds the whole text. `code` is the exit code.
 
 Anything a child process writes (git, a step, a plugin) goes to stderr, so stdout stays one object. `--json` may stand
-anywhere before `--`. Three commands have no `--json`: `hook` (it must stay silent), `mcp` (stdout is the protocol)
-and `job run` (the worker of a background job).
+anywhere before `--`. Four commands have no `--json`: `hook` (it must stay silent), `mcp` (stdout is the protocol),
+`job run` (the worker of a background job) and `app` (its stdout is the link line).
 
 ## Step-making commands
 

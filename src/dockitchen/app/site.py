@@ -1,7 +1,7 @@
 """The workspace's web site in the app (Step 2.5, Design call 12).
 
-When the workspace has `site/`, the app builds it with `dockitchen site build --out <tmp>/dockitchen-app-<port>/site`
-(a child process; the output is outside the workspace) and serves the result on a second 127.0.0.1 listener: GET and
+When the workspace has `site/`, the app builds it with `dockitchen site build --out <tmp>/dockitchen-app-XXXX/site`
+(a child process; the output is outside the workspace, in a private 0700 folder from `tempfile.mkdtemp`) and serves the result on a second 127.0.0.1 listener: GET and
 HEAD only, the same Host check as the app (its own port), no cookie, no API. Task 11 rebuilds it after a publish and
 on `site/` changes (`build` again into the same folder).
 """
@@ -24,9 +24,10 @@ SITE = "site"
 _servers: dict[int, ThreadingHTTPServer] = {}
 
 
-def out_dir(port: int) -> Path:
-    """Where the app with this port builds the site: outside every workspace."""
-    return Path(tempfile.gettempdir()) / f"dockitchen-app-{port}" / "site"
+def make_root() -> Path:
+    """A new private folder (mode 0700, a name nobody can predict) for one app's site build, outside every workspace.
+    The app builds into `<root>/site` and removes only this folder when it stops."""
+    return Path(tempfile.mkdtemp(prefix="dockitchen-app-"))
 
 
 def build(root: Path, out: Path) -> bool:
@@ -113,11 +114,11 @@ def serve(out: Path) -> int | None:
     return port
 
 
-def stop(port: int, out: Path | None = None) -> None:
-    """Stop the site listener on `port`, and remove the build folder `out` was built into."""
-    httpd = _servers.pop(port, None)
+def stop(port: int | None, root: Path | None = None) -> None:
+    """Stop the site listener on `port` (when there is one), and remove `root`, the folder `make_root` made."""
+    httpd = _servers.pop(port, None) if port else None
     if httpd is not None:
         httpd.shutdown()
         httpd.server_close()
-    if out is not None:
-        shutil.rmtree(Path(out).parent, ignore_errors=True)
+    if root is not None:
+        shutil.rmtree(Path(root), ignore_errors=True)

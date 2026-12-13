@@ -108,6 +108,9 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
         for a in call:
             if "\x00" in a or "\n" in a or "\r" in a:
                 raise ApiError(500, "internal: free text goes in a job's files, never in its calls")
+            for m in jobs._SUB.finditer(a):
+                if m.group(0) == "{step}" or m.group(1) not in files:
+                    raise ApiError(400, f"{m.group(0)} names a file this job was not given")
     try:
         return jobs.start(root(), tool, doc, calls, files, estimate_calls)
     except jobs.JobError as e:

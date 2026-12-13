@@ -104,6 +104,13 @@ def test_start_job_runs_and_keeps_text_out_of_calls(f):
     assert e.value.status == 400
 
 
+def test_start_job_names_only_files_it_was_given():
+    for call in (["comment", "add", jc.DOC, "--body-file={file:missing.md}"], ["comment", "{step}"]):
+        with pytest.raises(ApiError) as e:
+            bridge.start_job("comment", jc.DOC, [call], {"body.md": "text"})
+        assert e.value.status == 400
+
+
 def test_check():
     assert bridge.check("doc", "alpha") == "alpha"
     for kind, value in (("doc", "--yes"), ("doc", "a\n"), ("step", "s1; rm"), ("job", "j1"), ("doc", None),
