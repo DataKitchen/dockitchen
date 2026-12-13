@@ -270,6 +270,7 @@ def _documents(s, found: _Found) -> list[dict]:
     """Each document: the python steps its recipe runs (and every .py in its recipe: siblings are importable), the
     template snapshot's code and destinations as they will publish, its command publish steps, and the models its
     state and steps name."""
+    from dockitchen.engine.config import state_file_for
     from dockitchen.engine.steps import load_step
     out = []
     dests = _destination_files(s)
@@ -279,7 +280,7 @@ def _documents(s, found: _Found) -> list[dict]:
     for d in sorted(p for p in docs.iterdir() if (p / "recipe" / "steps").is_dir()):
         doc, recipe = d.name, d / "recipe"
         src = f"document:{doc}"
-        state = _yaml(d / "state.yaml") or _yaml(d / "writer.yaml") or {}
+        state = _yaml(state_file_for(d)) or {}
         if isinstance(state, dict):
             found.model(state.get("default_model"), f"document {doc}")
             found.model(state.get("judge_model"), f"document {doc} judge")
