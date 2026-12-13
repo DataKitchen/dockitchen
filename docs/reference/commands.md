@@ -591,7 +591,19 @@ job's exit code (null until it has finished).
 with that command's exit code. With `--json` it prints that command's JSON object (a failed job's error object, exit
 2). A job still running prints its status (exit 0); a lost job exits 2.
 
-<!-- 2.5 Task 7 -->
+### `dockitchen job cancel`
+
+`dockitchen job cancel <id> [--json]` stops a running job. It marks the job `cancelled`, stops its process and every
+process it started (a model backend's or a plugin's too), removes the half-written run folders of the command it cut
+off, and drops each step the job added whose run did not finish, newest first, so the document is as it was before
+the job, apart from the steps whose run finished. Each drop is its own command: under `git.sync: auto` it is its own
+commit. A step that cannot be dropped is named in a warning. A job that has finished cannot be cancelled (exit 2); a
+`lost` job can, which drops what it left half done. `--json` puts `job`, `status` (`cancelled`) and `dropped`.
+
+While a job runs, each model call writes `dockitchen-progress: call done <seconds>` to its log. `job status` counts
+those lines: `done_calls`, `estimate_calls` (what its starter expected), `percent` (at most 95 until it is done, 100
+then), `left_s` (seconds left: the calls left times this job's seconds per call, else the mean of the last 20 finished
+jobs, else 30, less the time since the last call; at least 1), `label` and `added_steps`.
 
 ### `dockitchen mcp`
 

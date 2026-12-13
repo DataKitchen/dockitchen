@@ -52,9 +52,10 @@
        "running",
        "done",
        "failed",
-       "lost"
+       "lost",
+       "cancelled"
       ],
-      "description": "running; done (the last call exited 0 or 1); failed (a call exited 2); lost (its worker stopped before it finished)"
+      "description": "running; done (the last call exited 0 or 1); failed (a call exited 2); lost (its worker stopped before it finished); cancelled (dockitchen job cancel)"
      },
      "started_at": {
       "type": "string"
@@ -100,6 +101,53 @@
        "null"
       ],
       "description": "the job's exit code (null until it has finished)"
+     },
+     "done_calls": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "model calls finished so far (the `dockitchen-progress` lines in its log)"
+     },
+     "estimate_calls": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "the model calls its starter expected (null: no estimate)"
+     },
+     "percent": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 100,
+      "description": "100 once done; else at most 95 (null without an estimate)"
+     },
+     "left_s": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "seconds left while it runs (null when it does not run or has no estimate)"
+     },
+     "label": {
+      "type": "string",
+      "description": "what the app's Jobs panel calls it (by its tool)"
+     },
+     "added_steps": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "the steps its calls added, in order"
+     },
+     "dropped": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "a cancelled job: the steps the cancel dropped"
      }
     },
     "required": [
