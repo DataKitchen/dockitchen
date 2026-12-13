@@ -96,12 +96,15 @@ _Dumper.add_representer(str, _str)
 
 def dumps(c: Comment) -> str:
     """The file's text. Any body round-trips exactly: when the readable form would not (PyYAML falls back from a
-    block for some text, but not every case), the plain quoted form is used."""
+    block for some text, but not every case), the plain quoted form is used, then the escaped ASCII form (U+0085,
+    a line break to YAML, survives only escaped). BadInput when none does."""
     data = c.to_dict()
-    text = yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=4096)
-    if yaml.safe_load(text) != data:
-        text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-    return text
+    for text in (yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=4096),
+                 yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+                 yaml.safe_dump(data, sort_keys=False, allow_unicode=False)):    # escapes: U+0085 and friends
+        if yaml.safe_load(text) == data:
+            return text
+    raise _bad("the text cannot be kept exactly in a comment file (an unusual character); remove it and retry")
 
 
 def _doc_root(doc: str) -> Path:
@@ -316,37 +319,60 @@ def _pull(doc: str) -> None:
         raise _bad(str(e)) from None
 
 
+def _put_back(p: Path, old: Optional[bytes]) -> None:
+    """The comment file as it was before this command (`old` None: there was none)."""
+    if old is None:
+        p.unlink(missing_ok=True)
+    else:
+        p.write_bytes(old)
+
+
 def save(doc: str, c: Comment, message: str, *, pulled: bool = False) -> Optional[str]:
-    """Write the comment's file (saying `comment <id> on <doc> (<step>)`) and commit exactly it (pulling first and pushing after with git.sync auto); the new
-    commit's sha, or None when the document is not in a git repo (said in one line)."""
+    """Write the comment's file (saying `comment <id> on <doc> (<step>)`) and commit exactly it (pulling first and
+    pushing after with git.sync auto); the new commit's sha, or None when the document is not in a git repo (said in
+    one line). When the commit fails the file is put back as it was, and the command fails."""
     top = _top(doc)
+    with gitsync.lock(top):
+        return _save(doc, c, message, top, pulled)
+
+
+def _save(doc: str, c: Comment, message: str, top: Optional[Path], pulled: bool) -> Optional[str]:
     if top is not None and not pulled:
         _pull(doc)
     p = path(doc, c.id)
     p.parent.mkdir(parents=True, exist_ok=True)
+    old = p.read_bytes() if p.is_file() else None
     p.write_text(dumps(c), encoding="utf-8")
     print(f"comment {c.id} on {doc} ({c.step})")
     if top is None:
         print(f"{_doc_root(doc)} is not in a git repo; not committed")
         return None
     try:
-        sha = gitsync.commit(top, [str(p.resolve().relative_to(top))], message)
+        sha = gitsync.commit(top, [(p.parent.resolve() / p.name).relative_to(top).as_posix()], message)
     except gitsync.SyncError as e:
+        _put_back(p, old)       # no file left behind that the next step command would refuse on
         raise _bad(str(e)) from None
     print(f"committed {sha[:7]}")
     gitsync.after_commit(top, sha, mode=_mode(doc))
     return sha
 
 
+def _locked(doc: str):
+    """The clone's sync lock (gitsync.lock), held from the pull to the push: a step command's commit in the same clone
+    never meets this comment's file half-written or in git's index."""
+    return gitsync.lock(_top(doc))
+
+
 def _add(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
     _require_doc(doc)
-    _pull(doc)
-    return _add_pulled(doc, body, **kw)
+    with _locked(doc):
+        _pull(doc)
+        c = _build(doc, body, **kw)
+        sha = save(doc, c, message(doc, c, "reply" if c.thread_parent else "add"), pulled=True)
+    return _told(doc, c, sha)
 
 
-def _add_pulled(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
-    c = _build(doc, body, **kw)
-    sha = save(doc, c, message(doc, c, "reply" if c.thread_parent else "add"), pulled=True)
+def _told(doc: str, c: Comment, sha: Optional[str]) -> tuple[Comment, Optional[str]]:
     from dockitchen import notify
     notify.comment_events(doc, c)       # after the file is saved and committed; a failed send is a warning
     return c, sha
@@ -363,9 +389,12 @@ def add(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = Non
 def _reply(doc: str, parent_id: str, body: str) -> tuple[Comment, Optional[str]]:
     _require_doc(doc)
     _check_id(parent_id)
-    _pull(doc)
-    parent = get(doc, parent_id)
-    return _add_pulled(doc, body, step=parent.step, target=parent.target, parent=parent_id)
+    with _locked(doc):
+        _pull(doc)
+        parent = get(doc, parent_id)
+        c = _build(doc, body, step=parent.step, target=parent.target, parent=parent_id)
+        sha = save(doc, c, message(doc, c, "reply"), pulled=True)
+    return _told(doc, c, sha)
 
 
 def reply(doc: str, parent_id: str, body: str) -> Comment:
@@ -376,16 +405,17 @@ def reply(doc: str, parent_id: str, body: str) -> Comment:
 def _resolve(doc: str, id: str, note: Optional[str] = None) -> tuple[Comment, Optional[str]]:
     _require_doc(doc)
     _check_id(id)
-    _pull(doc)
-    c = get(doc, id)
-    if c.status == "resolved":
-        raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
     if note is not None:
         if len(note) > MAX_BODY:
             raise _bad(f"the note has {len(note)} characters; at most {MAX_BODY}")
         note = note if note.strip() else None
-    c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
-    return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
+    with _locked(doc):
+        _pull(doc)
+        c = get(doc, id)
+        if c.status == "resolved":
+            raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
+        c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
+        return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
 
 
 def resolve(doc: str, id: str, note: Optional[str] = None) -> Comment:

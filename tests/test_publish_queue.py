@@ -41,3 +41,28 @@ def test_version_publish_key_reads_as_its_target(tmp_path):
     (d / "published.json").write_text(json.dumps({"site_draft:health@b": {"at": "1", "head": "b"}}))
     assert library.last_publish(d)["label"] == library.publish_label("site_draft:health") == "Health blog"
     assert library.web_published(d)
+
+
+def test_request_path_keeps_a_symlinked_docs_folder_relative(tmp_path, monkeypatch):
+    """Review P10: a documents folder that is a symlink inside the root prints the request relative to the root;
+    a root reached through a symlink still matches; a file outside the root stays absolute."""
+    from dockitchen import publish_queue
+    root, elsewhere = tmp_path / "ws", tmp_path / "elsewhere"
+    (elsewhere / "alpha" / "publish_requests").mkdir(parents=True)
+    root.mkdir()
+    try:
+        (root / "docs").symlink_to(elsewhere, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks need extra rights here (Windows)")
+    f = root / "docs" / "alpha" / "publish_requests" / "r.yaml"
+    f.write_text("doc: alpha\n")
+    monkeypatch.setattr(publish_queue, "_root", lambda: root)
+    assert publish_queue.request_path(f).as_posix() == "docs/alpha/publish_requests/r.yaml"
+    (tmp_path / "link").symlink_to(root, target_is_directory=True)
+    monkeypatch.setattr(publish_queue, "_root", lambda: tmp_path / "link")
+    inside = root / "x.yaml"
+    inside.write_text("")
+    assert publish_queue.request_path(inside).as_posix() == "x.yaml"
+    out = tmp_path / "out.yaml"
+    out.write_text("")
+    assert publish_queue.request_path(out) == out.resolve()

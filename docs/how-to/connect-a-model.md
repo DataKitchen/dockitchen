@@ -8,10 +8,17 @@ where keys live, and how to pick a model for each kind of call.
 | Backend | What it runs | Needs |
 | --- | --- | --- |
 | `claude-cli` | `claude -p`, using your Claude Code login (the default) | Claude Code 2.1.0 or newer on `PATH` |
-| `anthropic` | the Anthropic API | `pip install dockitchen[anthropic]` and `ANTHROPIC_API_KEY` |
-| `litellm` | any provider LiteLLM supports | `pip install dockitchen[litellm]` and that provider's key |
+| `anthropic` | the Anthropic API | the `anthropic` extra (below) and `ANTHROPIC_API_KEY` |
+| `litellm` | any provider LiteLLM supports | the `litellm` extra (below) and that provider's key |
 | `codex-cli` | `codex exec` | the Codex CLI on `PATH` |
 | `fake` | canned answers, for tests | `WRITER_FAKE_RESPONSES` |
+
+An extra is installed with the command, from the repo (the package is not on PyPI yet; run `gh auth
+setup-git` first while the repo is private), naming the extras you want:
+
+```
+uv tool install "dockitchen[anthropic,keyring] @ git+https://github.com/DataKitchen/dockitchen@v0.1.1"
+```
 
 `dockitchen connect model` lists every backend and whether it is ready, with no network call. `dockitchen doctor`
 prints the same lines in its `backends` block.
@@ -36,7 +43,7 @@ dockitchen connect model anthropic --key
 ```
 
 It asks for the key (the input is hidden) and stores it in the OS keychain under the service `dockitchen` and the
-variable's name. The keychain needs `pip install dockitchen[keyring]`. For `litellm`, `--key-name` picks the
+variable's name. The keychain needs the `keyring` extra. For `litellm`, `--key-name` picks the
 variable: `OPENAI_API_KEY` (the default), `GEMINI_API_KEY` or `OPENROUTER_API_KEY`.
 
 Keys never go in a workspace, a template or a document. DocKitchen looks a key up in the environment first, then in

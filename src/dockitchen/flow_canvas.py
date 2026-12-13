@@ -307,6 +307,25 @@ def loop_groups(docname: str, drawn: set, lane_of: dict) -> list:
     return out
 
 
+def picks_box(nodes: list, pick: str | None, lane_picks: list, lanes: list, current: str | None) -> str | None:
+    """The box the canvas opens on while a review waits for the user's picks (writer-app plan 2.5, 2026-12-12: the
+    status and the text panel agree): the meta-reviewer's box with the "Your picks" switches, or, before a meta-review,
+    the round's first review box (its points carry the Apply buttons). With versions, the current version's pick."""
+    if lane_picks:
+        mine = {ln["name"] for ln in lanes if current in ln.get("steps", [])}
+        pick = next((pk for name, _c, pk in lane_picks if name in mine), lane_picks[0][2])
+    by_id = {n["id"]: n for n in nodes}
+    box = by_id.get(pick or "")
+    if box is None:
+        return None
+    if any(t.get("switches") for t in box.get("tabs") or []):
+        return box["id"]
+    sid = box["id"][: -len("-pick")]
+    review = next((n for n in nodes if n["kind"] == "review" and n["id"].startswith(sid + "-") and n["id"].endswith("-out")
+                   and n.get("run") == box.get("run")), None)
+    return review["id"] if review else box["id"]
+
+
 def build(docname: str):
     doc = doc_paths(docname).root
     steps, cfg = steps_in_order(doc)
@@ -699,6 +718,8 @@ def build(docname: str):
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
            "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures(),
            **page_labels()}
+    if status == "Waiting for your picks":      # the canvas opens its text panel where the picks wait
+        out["picks"] = picks_box(nodes, pick, lane_picks if lanes else [], lanes or [], cfg.get("current"))
     if lane_rows:       # only with heads: a document without them builds exactly as before
         out["lanes"] = lane_rows
         out["after"] = {i: st.get("after") for i, st in all_steps.items()}      # each step's parent: lane-aware previews

@@ -1,6 +1,36 @@
 {
   "plugins": [
     {
+      "kind": "backend",
+      "name": "anthropic",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "backend",
+      "name": "claude-cli",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "backend",
+      "name": "codex-cli",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "backend",
+      "name": "fake",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "backend",
+      "name": "litellm",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
       "kind": "destination",
       "name": "command",
       "source": "bundled",

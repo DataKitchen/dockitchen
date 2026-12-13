@@ -242,3 +242,49 @@ def test_error_sentence_scrubs_urls(capsys):
     assert obj == {"error": "push to https://git.example.com/a/b.git failed", "code": 2}
     assert CANARY not in json.dumps(obj)
     assert CANARY not in jsonout.error_message(f"x https://h/p?k={CANARY}", "c")
+
+
+def test_interrupt_is_an_error_object(capsys):
+    """Review P6: Ctrl-C during a command under --json still prints the error object (exit 2)."""
+    def stopped(argv):
+        print("half way")
+        raise KeyboardInterrupt
+    code = jsonout.run(["status", "alpha"], stopped)
+    out = capsys.readouterr()
+    assert error_object(code, out.out)["error"] == "interrupted"
+    assert "half way" in out.err
+
+
+def test_refusal_check_that_breaks_is_a_crash(capsys, monkeypatch):
+    """Review P4: when telling a refusal from a crash itself fails, the object is still printed."""
+    def broken(e):
+        raise ImportError("engine broke")
+    monkeypatch.setattr(jsonout, "_refusal", broken)
+
+    def boom(argv):
+        raise KeyError("boom")
+    code = jsonout.run(["status", "alpha"], boom)
+    out = capsys.readouterr()
+    assert error_object(code, out.out)["error"] == "KeyError: 'boom'"
+    assert "Traceback" in out.err
+
+
+def test_no_descriptor_redirect_still_one_object(capsys, monkeypatch):
+    """Review P3: when descriptor 1 cannot be pointed at stderr, the command runs without the redirect and the
+    object is still printed; no descriptor is left open."""
+    import os
+    closed = []
+    real_close = os.close
+
+    def no_dup2(a, b):
+        raise OSError("refused")
+    monkeypatch.setattr(jsonout.os, "dup2", no_dup2)
+    monkeypatch.setattr(jsonout.os, "close", lambda fd: (closed.append(fd), real_close(fd)))
+
+    def fine(argv):
+        print("ok")
+        return 0
+    code = jsonout.run(["status", "alpha"], fine)
+    monkeypatch.undo()
+    obj = one_object(capsys.readouterr().out)
+    assert code == 0 and obj["lines"] == ["ok"] and len(closed) == 1
