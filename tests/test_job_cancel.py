@@ -346,3 +346,56 @@ def test_cancel_pushes_the_jobs_unpushed_commits(ws, blocking, tmp_path):
     assert jobs.cancel(job, ws.root)["dropped"]
     assert git(ws.root, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
     assert "a commit the kill kept" in git(origin, "log", "--format=%s", "main")
+
+
+HOLD_ALIVE = """import sys, time
+from pathlib import Path
+from dockitchen import portable
+fh = portable.hold_lock(Path(sys.argv[1]))
+print("held", flush=True)
+while not Path(sys.argv[2]).exists():
+    time.sleep(0.05)
+"""
+
+
+@pytest.mark.parametrize("leader", [True, False])
+def test_held_lock_with_an_unrelated_pid_kills_nothing(ws, tmp_path, leader, capsys):
+    """Another process really holds the job's `.alive` lock, and the recorded pid is an unrelated program (one that
+    leads its own group, or one that does not): cancel stops nothing and says so."""
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=leader)
+    job_id = jobs.new_id()
+    d = jobs.ensure_dir(ws.root) / job_id
+    d.mkdir()
+    (d / "log.txt").write_text("")
+    (d / "job.json").write_text(json.dumps({
+        "id": job_id, "tool": "draft", "doc": "alpha", "calls": [["status", "alpha"]], "status": "running",
+        "pid": other.pid, "started_at": jobs._now(), "workspace": str(ws.root), "locked": True}))
+    release = tmp_path / "let-go"
+    holder = subprocess.Popen([sys.executable, "-c", HOLD_ALIVE, str(d / jobs.ALIVE), str(release)],
+                              stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        assert jobs.status(job_id, ws.root)["status"] == "running"
+        t = threading.Thread(target=lambda: jobs.cancel(job_id, ws.root))
+        t.start()
+        time.sleep(0.5)
+        release.write_text("go")
+        t.join(60)
+        assert other.poll() is None and holder.wait(10) == 0
+        assert "nothing was stopped" in capsys.readouterr().err
+    finally:
+        release.write_text("go")
+        other.kill()
+        other.wait()
+
+
+def test_cancel_never_pushes_commits_from_before_the_job(ws, blocking, tmp_path, capsys):
+    """A commit that was waiting before the job started is not the job's: cancel does not push it (it warns)."""
+    origin = _auto_sync(ws, tmp_path)
+    git(ws.root, "commit", "-q", "--allow-empty", "-m", "someone's own commit, not pushed yet")
+    pushed = git(origin, "rev-parse", "main")
+    job, call, helper = blocked_job(ws, blocking)
+    assert jobs.cancel(job, ws.root)["dropped"]
+    assert "someone's own commit" not in git(origin, "log", "--format=%s", "main")
+    assert git(origin, "rev-parse", "main") == pushed
+    assert "not all of them are this job's" in capsys.readouterr().err

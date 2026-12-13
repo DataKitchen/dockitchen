@@ -242,7 +242,8 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
             (d / "files" / name).write_bytes(text.encode("utf-8"))
         (d / "log.txt").write_text("", encoding="utf-8")
         job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": "running", "pid": None,
-               "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls}
+               "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
+               "start_head": _head(root, doc)}
         _write(d / "job.json", job)
         env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root), PROGRESS_ENV: "1"}
         try:
@@ -255,6 +256,18 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
         _procs[job_id] = proc
         _write(d / "job.json", {**job, "pid": proc.pid})
     return {"job": job_id, "status": "running", "doc": doc, "estimate_calls": estimate_calls}
+
+
+def _head(root: Path, doc: str | None) -> str | None:
+    """The commit the document's clone is at (HEAD's full sha), or None outside git."""
+    try:
+        folder = _docs_dir(root) / doc if doc else Path(root)
+        folder = folder if folder.is_dir() else Path(root)
+        p = subprocess.run([portable.exe("git"), "-C", str(folder), "rev-parse", "-q", "--verify", "HEAD"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        return (p.stdout.strip() or None) if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 def reap() -> None:
@@ -622,6 +635,30 @@ def _kill_posix(group: int) -> None:
         time.sleep(0.1)
 
 
+def _is_our_group(job: dict, d: Path, pid: int) -> bool:
+    """Is process group `pid` the job's worker's? Its `.alive` lock is still held (a second read), and either `pid`
+    lives, leads its own group and runs `dockitchen job run <id>`, or (the worker gone, a call it lent the lock to
+    still running) a member of group `pid` runs dockitchen. Windows: the lock alone (no process groups there)."""
+    if not portable.lock_held(d / ALIVE):
+        return False
+    if portable.WINDOWS:
+        return True
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True, text=True, timeout=10,
+                             stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    rows = []
+    for ln in out.splitlines():
+        parts = ln.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows.append((int(parts[0]), int(parts[1]), parts[2]))
+    worker = next((r for r in rows if r[0] == pid), None)
+    if worker is not None:
+        return worker[1] == pid and f"job run {job.get('id')}" in worker[2]
+    return any(pgid == pid and "dockitchen" in cmd for _, pgid, cmd in rows)
+
+
 def _kill(job: dict, d: Path) -> bool:
     """Stop the job's worker, its calls and everything they started, when it is alive: its `.alive` lock is held
     (then its process group exists, and POSIX never gives a live group's id to another process), or this process
@@ -634,6 +671,12 @@ def _kill(job: dict, d: Path) -> bool:
         proc = None                         # our worker ended, and nothing holds its lock: nothing to stop
     if proc is None and not held:
         return False
+    if held and isinstance(pid, int) and pid > 0 and not _is_our_group(job, d, pid):
+        jsonout.warn(f"job {job.get('id')}: its lock is held, but process {pid} is not its worker's group; nothing "
+                     "was stopped")
+        held = False
+        if proc is None:
+            return False
     if held and isinstance(pid, int) and pid > 0:     # first: while the tree is whole, nothing reparented yet
         if portable.WINDOWS:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
@@ -727,19 +770,25 @@ def _sync_lock(folder: Path, wait: float | None = None):
         fh.close()              # gives the lock back
 
 
-def _push_ahead(folder: Path, since: float | None) -> None:
-    """Under auto-sync: when the clone has commits its upstream lacks and every one of them was made since the job
-    started (the job's own, cut off before its push), push them, so origin is never left behind. Warns otherwise."""
+def _push_ahead(folder: Path, start_head: str | None) -> None:
+    """Under auto-sync: when the clone has commits its upstream lacks and every one of them descends from the commit
+    the clone was at when the job started (`start_head`: so they are the job's own, cut off before their push), push
+    them, so origin is never left behind. Anything else ahead (a commit made before the job, or not on top of its
+    start) is not pushed: a warning says so."""
     from dockitchen import gitsync
     try:
         if not folder.is_dir() or gitsync.sync_mode(folder) != "auto" or gitsync._upstream(folder) is None:
             return
-        ahead = gitsync._run(folder, "log", "--format=%ct", "@{u}..HEAD")
-        times = [int(t) for t in ahead.stdout.split()] if ahead.returncode == 0 else []
-        if not times:
+        ahead = gitsync._run(folder, "rev-list", "@{u}..HEAD")
+        shas = ahead.stdout.split() if ahead.returncode == 0 else []
+        if not shas:
             return
-        if since is None or min(times) < since - 1:
-            jsonout.warn(f"{len(times)} commits are not pushed; push them yourself (git push)")
+        own = bool(start_head) and all(
+            sha != start_head and gitsync._run(folder, "merge-base", "--is-ancestor", start_head, sha).returncode == 0
+            for sha in shas)
+        if not own:
+            jsonout.warn(f"{len(shas)} commits are not pushed (not all of them are this job's); push them yourself "
+                         "(git push)")
             return
         gitsync.push_head(folder)
     except Exception as e:  # noqa: BLE001 - the cancel itself is done; the push is said, not raised
@@ -765,7 +814,6 @@ def cancel(job_id: str, root: Path | None = None) -> dict:
         _write(d / "job.json", job)
     doc = job.get("doc")
     folder = _docs_dir(root) / doc if doc else root
-    started = _parse_time(job.get("started_at"))
     dropped: list[str] = []
     with _sync_lock(folder if folder.is_dir() else root) as got:
         if not got:
@@ -789,7 +837,7 @@ def cancel(job_id: str, root: Path | None = None) -> dict:
                     jsonout.warn(f"could not drop {step}: {err}")
                 else:
                     dropped.append(step)
-            _push_ahead(folder, started)
+            _push_ahead(folder, job.get("start_head"))
         with _lock(root):
             _write(d / "job.json", {**_load(d), "dropped": dropped, "steps_before_call": None,
                                     "call_started_at": None})
