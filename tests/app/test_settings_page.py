@@ -369,7 +369,7 @@ def test_like_mockup_shots(page, proc, width):
     like(page, mock, ".sgrid .panel", ["border-top-width", "border-top-color", "border-top-left-radius", "background-color"])
     like(page, mock, ".sgrid .panel h2", ["font-size", "font-weight", "padding-top", "padding-left", "border-bottom-width"])
     like(page, mock, ".srow", ["display", "padding-top", "padding-left", "border-bottom-color"])
-    like(page, mock, ".empty", ["text-align", "padding-top", "color"])
+    like(page, mock, "#main .empty", ["text-align", "padding-top", "color"])
     like(page, mock, "#set-writer", ["height", "border-top-left-radius", "border-top-color", "font-size"])
     like(page, mock, ".savebar", ["display", "justify-content", "border-top-width", "padding-top"])
     like(page, mock, ".savebar .btn.pri", ["height", "border-top-left-radius", "background-color"])

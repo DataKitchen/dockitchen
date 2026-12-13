@@ -185,10 +185,10 @@ def test_no_templates_empty_state(page, tmp_path_factory, _chromium):
     try:
         open_app(page, p, "/templates")
         ready(page)
-        assert "No templates in this workspace" in page.inner_text(".empty")
+        assert "No templates in this workspace" in page.inner_text("#main .empty")
         assert "Pick a template on the left" in page.inner_text("#main")
         open_app(page, p, "/templates/post")
-        page.wait_for_selector(".empty")
+        page.wait_for_selector("#main .empty")
         assert "No template called post" in page.inner_text("#main")
     finally:
         p.stop()
@@ -208,7 +208,7 @@ def test_like_mockup_shots(page, tpl_proc, width):
                        (".titem .tn", ["font-weight", "font-size"]),
                        (".titem .ts", ["font-size", "border-left-width", "-webkit-line-clamp"]),
                        (".tgrid", ["display"]), (".kv", ["font-size"]), (".form", ["padding-top", "row-gap"]),
-                       (".estimate", ["font-size", "color", "padding-top"]), (".panel", ["border-radius"])):
+                       (".estimate", ["font-size", "color", "padding-top"]), ("#main .panel", ["border-radius"])):
         assert styles(page, sel, props) == styles(mock, sel, props), sel
     if width == 1440:
         assert abs(page.locator(".tgrid > section").last.bounding_box()["width"] - 420) <= 2
