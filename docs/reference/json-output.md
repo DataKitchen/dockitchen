@@ -67,6 +67,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | --- | --- | --- |
 | `add` | `add.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `audit` | `audit.json` | `workspace`, `runs_code`, `hosts`, `notes` |
 | `batch` | `batch.json` | `doc`, `step`, `path`, `calls`, `stop`, `created`, `failed`, `commit`, `pushed` |
 | `branch` | `branch.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `canvas` | `canvas.json` | `path` |

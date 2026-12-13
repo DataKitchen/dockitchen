@@ -72,7 +72,8 @@ HOOKS = {
 }
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
-NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp"}   # mcp: its tools say it
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp",   # mcp: its tools say it
+                     "audit"}     # audit: reads what is there, never fetches a pinned pack
 
 
 def _check_requires(argv: list[str]) -> None:
