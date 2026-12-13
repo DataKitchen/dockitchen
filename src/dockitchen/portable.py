@@ -112,6 +112,49 @@ def file_lock(path: Path):
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+def _lock_nb(fh) -> bool:
+    """Take the exclusive lock on open file `fh` without waiting: True when taken."""
+    try:
+        if WINDOWS:
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def hold_lock(path: Path):
+    """Take the exclusive lock on `path` (created if missing), waiting for another holder, and keep it: the open
+    file is returned and the lock lasts until it is closed or the process ends. On POSIX a child given its file
+    descriptor (`pass_fds`) holds the same lock for as long as it runs."""
+    fh = Path(path).open("a+b")
+    while not _lock_nb(fh):
+        time.sleep(0.05)
+    return fh
+
+
+def lock_held(path: Path) -> bool:
+    """Does some process hold the lock on `path` (hold_lock)? Tries to take it without waiting and gives it back
+    at once. A missing file is not held (and is not created)."""
+    if not Path(path).is_file():
+        return False
+    with Path(path).open("a+b") as fh:
+        if not _lock_nb(fh):
+            return True
+        if WINDOWS:
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    return False
+
+
 def _utf8_mode() -> bool:
     return bool(sys.flags.utf8_mode)
 

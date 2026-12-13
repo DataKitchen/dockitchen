@@ -6,6 +6,8 @@ A job is a list of CLI calls run one after another, each as `python -m dockitche
 Before a call runs, `{step}` in its arguments becomes the `step` the call before put in its JSON object, and
 `{file:<name>}` the path of a file the job was started with (free text: a body with newlines, quotes or `$(...)` is
 written to a file and never passes through argv quoting or a shell). The job stops after a call that exits 2.
+Substitution applies to every argument of a call, so a caller must never put user text in an argument: text that
+happens to contain `{step}` or `{file:x}` would be changed. User text goes in a file (MCP tools: Design call 5).
 
 Each call is its own outermost command: under `git.sync: auto` each step-making call pulls, commits its own paths
 and pushes by itself (stepcmd), exactly as when a person runs the calls one by one; the job adds no git of its own.
@@ -18,6 +20,10 @@ or commits them, whatever its own .gitignore says):
     <id>/files/<name> the job's free-text files
     <id>/log.txt      what the calls wrote to stderr, with a line before and after each call
     <id>/result.json  the last call's JSON object, once the job has finished
+
+Liveness: the worker holds an exclusive lock on `<id>/.alive` for its whole life and lends it to each call it runs
+(POSIX: the call inherits the descriptor), so a job is alive exactly while that lock is held; a pid alone is never
+trusted (after a kill or a restart it may belong to another process).
 
 `status` is `running`, then `done` (the last call exited 0 or 1) or `failed` (a call exited 2); a `running` job
 whose worker is gone (killed, the machine restarted) is `lost`, and stays so. One live job per document: starting a
@@ -43,7 +49,9 @@ ID_RE = re.compile(r"j\d{8}-\d{6}-[0-9a-f]{6}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SUB = re.compile(r"\{step\}|\{file:([^{}]*)\}")
 TAIL = 5            # lines of log.txt that `status` shows as `progress`
-NO_PID_GRACE = 30   # seconds a job may stay `running` with no worker pid recorded before it counts as lost
+START_GRACE = 30    # seconds a new job counts as alive before its worker has taken its `.alive` lock
+ALIVE = ".alive"    # the worker holds an exclusive lock on <id>/.alive for its whole life (and lends it to its calls)
+_RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.I)    # Windows device names
 
 _procs: dict[str, subprocess.Popen] = {}    # workers this process started: polled (and so reaped) before their pid
 
@@ -90,6 +98,21 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _load(d: Path) -> dict:
+    """The job's job.json; JobError when it cannot be read or is not a job (a dict with `id`)."""
+    try:
+        job = _read(d / "job.json")
+    except (OSError, ValueError) as e:
+        raise JobError(f"job {d.name}: its job.json cannot be read ({type(e).__name__})") from None
+    if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not isinstance(job.get("calls", []), list):
+        raise JobError(f"job {d.name}: its job.json is not a job")
+    return job
+
+
+def _plain_name(name) -> bool:
+    return isinstance(name, str) and bool(FILE_RE.fullmatch(name)) and not _RESERVED.fullmatch(name)
+
+
 def _write(path: Path, obj: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(obj, indent=1) + "\n", encoding="utf-8")
@@ -103,20 +126,26 @@ def _lock(root: Path):
 def _update(d: Path, **fields) -> dict:
     """Change job.json's fields under the jobs lock; the job as written."""
     with _lock(d.parent.parent.parent):
-        job = {**_read(d / "job.json"), **fields}
+        job = {**_load(d), **fields}
         _write(d / "job.json", job)
     return job
 
 
-def _alive(job: dict) -> bool:
+def _alive(job: dict, d: Path) -> bool:
+    """Is the job's worker (or a call it runs) still there? The worker this process started: its Popen. Else: is
+    the `.alive` lock held. A new job whose worker has not taken the lock yet (`locked` not set) counts as alive
+    for START_GRACE seconds. A pid alone is never trusted: after a kill or a restart it may be someone else's."""
     proc = _procs.get(job.get("id"))
+    if proc is not None and proc.poll() is not None:
+        return portable.lock_held(d / ALIVE)        # a call it lent the lock to may still be writing
     if proc is not None:
-        return proc.poll() is None
-    pid = job.get("pid")
-    if pid is None:         # between writing the job and recording its worker; a start that died there is lost
-        started = _parse_time(job.get("started_at"))
-        return started is not None and time.time() - started < NO_PID_GRACE
-    return portable.pid_alive(pid)
+        return True
+    if portable.lock_held(d / ALIVE):
+        return True
+    if job.get("locked"):
+        return False
+    started = _parse_time(job.get("started_at"))
+    return started is not None and time.time() - started < START_GRACE
 
 
 def _parse_time(text) -> float | None:
@@ -128,11 +157,11 @@ def _parse_time(text) -> float | None:
 
 def _checked(d: Path) -> dict:
     """job.json, a `running` job whose worker is gone marked `lost` (and kept so)."""
-    job = _read(d / "job.json")
-    if job.get("status") != "running" or _alive(job):
+    job = _load(d)
+    if job.get("status") != "running" or _alive(job, d):
         return job
     with _lock(d.parent.parent.parent):
-        job = _read(d / "job.json")         # the worker may have finished just now
+        job = _load(d)                      # the worker may have finished just now
         if job.get("status") == "running":
             job = {**job, "status": "lost"}
             _write(d / "job.json", job)
@@ -142,10 +171,10 @@ def _checked(d: Path) -> dict:
 def _live_on(jobs_dir: Path, doc: str) -> str | None:
     for d in sorted(p for p in jobs_dir.iterdir() if p.is_dir() and ID_RE.fullmatch(p.name)):
         try:
-            job = _read(d / "job.json")
-        except (OSError, ValueError):
+            job = _load(d)
+        except JobError:
             continue
-        if job.get("doc") == doc and job.get("status") == "running" and _alive(job):
+        if job.get("doc") == doc and job.get("status") == "running" and _alive(job, d):
             return d.name
     return None
 
@@ -167,7 +196,7 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
     calls = _check_calls(calls)
     files = dict(files or {})
     for name, text in files.items():
-        if not isinstance(name, str) or not FILE_RE.fullmatch(name) or not isinstance(text, str):
+        if not _plain_name(name) or not isinstance(text, str):
             raise JobError(f"a job's file needs a plain name (letters, digits, . _ -) and text: {name!r}")
     jobs_dir = ensure_dir(root)
     with _lock(root):
@@ -217,7 +246,7 @@ def _substitute(arg: str, step: str | None, files: Path) -> str:
                 raise _CallFailed("{step} is used, but the call before gave no step")
             return step
         name = m.group(1)
-        if not FILE_RE.fullmatch(name) or not (files / name).is_file():
+        if not _plain_name(name) or not (files / name).is_file():
             raise _CallFailed(f"{{file:{name}}} is used, but the job has no file {name}")
         return str((files / name).resolve())
     return _SUB.sub(one, arg)
@@ -240,12 +269,13 @@ def run(job_id: str, root: Path | None = None) -> int:
     last call's exit code (2 when the job failed)."""
     d = _folder(job_id, root)
     root = d.parent.parent.parent
-    job = _read(d / "job.json")
+    alive = portable.hold_lock(d / ALIVE)       # held until this process ends; its calls hold it with it
+    job = _update(d, locked=True)
     calls = job["calls"]
     step = path = None
     with (d / "log.txt").open("a", encoding="utf-8") as log:
         try:
-            step, path, code, obj = _calls(d, root, calls, log)
+            step, path, code, obj = _calls(d, root, calls, log, alive)
         except Exception as e:  # noqa: BLE001 - the job must end failed, not stay running
             obj, code = {"error": f"the job's worker failed: {type(e).__name__}: {e}", "code": 2}, 2
             log.write(f"--- {obj['error']}\n")
@@ -254,10 +284,11 @@ def run(job_id: str, root: Path | None = None) -> int:
     obj = {**obj, "code": code} if "error" in obj else obj
     _write(d / "result.json", obj)
     _update(d, status="failed" if code == 2 else "done", code=code, step=step, path=path, finished_at=_now())
+    alive.close()
     return code
 
 
-def _calls(d: Path, root: Path, calls: list[list[str]], log) -> tuple:
+def _calls(d: Path, root: Path, calls: list[list[str]], log, alive) -> tuple:
     """Run the calls in order, logging to `log`: (step, path, last exit code, last object)."""
     step, path, code, obj = None, None, 0, {"error": "the job ran no call", "code": 2}
     for n, call in enumerate(calls, 1):
@@ -269,9 +300,10 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log) -> tuple:
             break
         log.write(f"--- call {n}/{len(calls)}: dockitchen {' '.join(argv)}\n")
         log.flush()
+        lend = {} if portable.WINDOWS else {"pass_fds": (alive.fileno(),)}     # the call keeps the job alive
         p = subprocess.run([sys.executable, "-m", "dockitchen", "--json", *argv], cwd=root,
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
-                           text=True, encoding="utf-8", errors="replace")
+                           text=True, encoding="utf-8", errors="replace", **lend)
         code = p.returncode
         obj = _object(p.stdout, code, n)
         if obj.get("step"):
@@ -327,8 +359,8 @@ def list_jobs(root: Path | None = None) -> list[dict]:
     for d in sorted(p for p in jobs_dir.iterdir() if p.is_dir() and ID_RE.fullmatch(p.name)):
         try:
             out.append(_status_of(d))
-        except (OSError, ValueError, KeyError) as e:
-            jsonout.warn(f"job {d.name}: cannot read it: {type(e).__name__}")
+        except JobError as e:
+            jsonout.warn(str(e))
     return out
 
 
@@ -381,7 +413,7 @@ def _cmd_result(job_id: str) -> int:
     for w in res.get("warnings", []):
         jsonout.warn(w)
     jsonout.put(**{k: v for k, v in res.items() if k not in ("code", "lines", "warnings")})
-    return int(res.get("code", 0))
+    return int(st["code"])
 
 
 def main(argv: list[str] | None = None) -> int:

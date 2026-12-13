@@ -53,15 +53,29 @@ def wait(job_id: str, root: Path, timeout: float = 120) -> dict:
     raise AssertionError(f"job {job_id} still running after {timeout} s: {jobs.status(job_id, root)}")
 
 
-def fake_job(root: Path, doc: str | None, pid: int | None, status: str = "running", log: str = "") -> str:
-    """A job folder written by hand (no worker): its id."""
+_held: list = []     # `.alive` locks this test process holds for hand-made "live" jobs
+
+
+@pytest.fixture(autouse=True)
+def _release_held():
+    yield
+    while _held:
+        _held.pop().close()
+
+
+def fake_job(root: Path, doc: str | None, pid: int | None, status: str = "running", log: str = "",
+             alive: bool = False, locked: bool = True) -> str:
+    """A job folder written by hand (no worker): its id. `alive`: this process holds its `.alive` lock, as a live
+    worker does; `locked`: its worker took the lock once (so the start grace is over)."""
     job_id = jobs.new_id()
     d = jobs.ensure_dir(root) / job_id
     d.mkdir()
     (d / "job.json").write_text(json.dumps({
         "id": job_id, "tool": "draft", "doc": doc, "calls": [["status", doc or "alpha"]], "status": status,
-        "pid": pid, "started_at": "2026-12-13T10:00:00+00:00", "workspace": str(root)}))
+        "pid": pid, "started_at": "2026-12-13T10:00:00+00:00", "workspace": str(root), "locked": locked}))
     (d / "log.txt").write_text(log)
+    if alive:
+        _held.append(portable.hold_lock(d / jobs.ALIVE))
     return job_id
 
 
@@ -140,20 +154,20 @@ def test_missing_step_for_substitution_fails(ws):
 
 
 def test_second_job_on_same_doc_refused(ws):
-    first = fake_job(ws.root, "alpha", os.getpid())             # a live worker: this process
+    first = fake_job(ws.root, "alpha", os.getpid(), alive=True)             # a live worker: this process
     with pytest.raises(jobs.JobError) as e:
         jobs.start(ws.root, "draft", "alpha", [["status", "alpha"]])
     assert str(e.value) == f"job {first} is still running on alpha"
     assert len([p for p in (ws.root / jobs.DIR).iterdir() if p.is_dir()]) == 1     # nothing started
     other = jobs.start(ws.root, "status", "beta", [["status", "alpha"]])           # another document: fine
     wait(other["job"], ws.root)
-    fake_job(ws.root, None, os.getpid())                         # a job with no document blocks nothing
+    fake_job(ws.root, None, os.getpid(), alive=True)                         # a job with no document blocks nothing
     wait(jobs.start(ws.root, "status", None, [["status", "alpha"]])["job"], ws.root)
 
 
 def test_second_job_allowed_after_first_lost_or_done(ws):
     fake_job(ws.root, "alpha", dead_pid())
-    fake_job(ws.root, "alpha", os.getpid(), status="done")
+    fake_job(ws.root, "alpha", os.getpid(), status="done", alive=True)
     started = jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
     assert wait(started["job"], ws.root)["status"] == "done"
 
@@ -193,7 +207,7 @@ def test_lost_when_killed(ws):
 
 
 def test_status_progress_tail(ws):
-    job_id = fake_job(ws.root, "alpha", os.getpid(), log="".join(f"line {i}\n" for i in range(1, 9)))
+    job_id = fake_job(ws.root, "alpha", os.getpid(), alive=True, log="".join(f"line {i}\n" for i in range(1, 9)))
     st = jobs.status(job_id, ws.root)
     assert st["status"] == "running" and st["progress"] == [f"line {i}" for i in range(4, 9)]
     assert set(st) == {"job", "tool", "doc", "status", "code", "started_at", "finished_at", "elapsed_s", "step",
@@ -237,7 +251,7 @@ def test_bad_or_unknown_job_id(ws, bad):
 
 def test_list_jobs(ws):
     a = fake_job(ws.root, "alpha", dead_pid())
-    b = fake_job(ws.root, "beta", os.getpid())
+    b = fake_job(ws.root, "beta", os.getpid(), alive=True)
     rows = jobs.list_jobs(ws.root)
     assert [r["job"] for r in rows] == sorted([a, b])
     assert {r["job"]: r["status"] for r in rows} == {a: "lost", b: "running"}
@@ -282,7 +296,7 @@ def test_job_cli_result_of_failed_and_lost_jobs(ws):
     code, out, err = json_cases.run_json(["job", "result", lost, "--json"], ws.env, ws.root)
     assert code == 2 and json.loads(out) == {"error": json.loads(out)["error"], "code": 2}
     assert "lost" in json.loads(out)["error"]
-    running = fake_job(ws.root, "gamma", os.getpid())
+    running = fake_job(ws.root, "gamma", os.getpid(), alive=True)
     code, out, err = json_cases.run_json(["job", "result", running, "--json"], ws.env, ws.root)
     assert code == 0 and json.loads(out)["status"] == "running"
     jsonschema.validate(json.loads(out), schema("job-result"))
@@ -291,7 +305,7 @@ def test_job_cli_result_of_failed_and_lost_jobs(ws):
 
 
 def test_job_run_prints_nothing_and_is_not_wrapped(ws):
-    job_id = fake_job(ws.root, "alpha", None)
+    job_id = fake_job(ws.root, "alpha", None, locked=False)
     code, out, err = json_cases.run_json(["job", "run", job_id, "--json"], ws.env, ws.root)
     assert out == ""
     assert json.loads((ws.root / jobs.DIR / job_id / "job.json").read_text())["status"] == "done"
@@ -335,3 +349,94 @@ def test_secrets_never_reach_job_files(ws, monkeypatch):
         if f.is_file():
             text = f.read_text(errors="replace")
             assert canary not in text and canary[-8:] not in text, f
+
+
+def test_live_unrelated_pid_without_lock_is_lost(ws):
+    """After a kill or a restart the recorded pid may belong to another process (here: this test's own): with no
+    `.alive` lock held the job is lost, and it blocks no new job on its document."""
+    job_id = fake_job(ws.root, "alpha", os.getpid())
+    assert portable.pid_alive(os.getpid())
+    assert jobs.status(job_id, ws.root)["status"] == "lost"
+    started = jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
+    assert wait(started["job"], ws.root)["status"] == "done"
+
+
+def test_held_lock_is_running_whatever_the_pid(ws):
+    job_id = fake_job(ws.root, "alpha", dead_pid(), alive=True)
+    assert jobs.status(job_id, ws.root)["status"] == "running"
+    with pytest.raises(jobs.JobError, match=f"job {job_id} is still running on alpha"):
+        jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
+    _held.pop().close()
+    assert jobs.status(job_id, ws.root)["status"] == "lost"
+
+
+def test_new_job_counts_as_alive_before_its_worker_locks(ws):
+    job_id = fake_job(ws.root, "alpha", None, locked=False)
+    job = json.loads((ws.root / jobs.DIR / job_id / "job.json").read_text())
+    job["started_at"] = jobs._now()
+    (ws.root / jobs.DIR / job_id / "job.json").write_text(json.dumps(job))
+    assert jobs.status(job_id, ws.root)["status"] == "running"
+
+
+SLOW_CALL = """import os, sys, time
+if os.environ.get("JOBS_TEST_SLOW") and sys.argv[1:2] == ["--json"]:     # a job's call, not its worker
+    time.sleep(float(os.environ["JOBS_TEST_SLOW"]))
+"""
+
+
+def test_worker_lends_its_lock_to_the_call(ws, tmp_path, monkeypatch):
+    """A call the worker runs holds the job's `.alive` lock with it: when the worker is killed while the call still
+    writes, the job stays `running` until the call ends, then it is `lost`."""
+    if portable.WINDOWS:
+        pytest.skip("POSIX only: the call inherits the lock's descriptor")
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(SLOW_CALL)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(hook), os.environ.get("PYTHONPATH")])))
+    monkeypatch.setenv("JOBS_TEST_SLOW", "4")
+    started = jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
+    d = ws.root / jobs.DIR / started["job"]
+    end = time.monotonic() + 30
+    while "--- call 1/1" not in (d / "log.txt").read_text() and time.monotonic() < end:
+        time.sleep(0.05)
+    proc = jobs._procs[started["job"]]
+    os.kill(proc.pid, 9)                    # the worker only; its call goes on
+    proc.wait()
+    assert portable.lock_held(d / jobs.ALIVE)
+    assert jobs.status(started["job"], ws.root)["status"] == "running"
+    with pytest.raises(jobs.JobError, match="still running on alpha"):
+        jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
+    end = time.monotonic() + 30
+    while portable.lock_held(d / jobs.ALIVE) and time.monotonic() < end:
+        time.sleep(0.1)
+    assert jobs.status(started["job"], ws.root)["status"] == "lost"
+
+
+@pytest.mark.parametrize("text", ["[]", '{"id": "j2026', '"just a string"', '{"tool": "x"}'])
+def test_unreadable_job_json(ws, text):
+    good = fake_job(ws.root, "beta", dead_pid())
+    bad = fake_job(ws.root, "alpha", dead_pid())
+    (ws.root / jobs.DIR / bad / "job.json").write_text(text)
+    with pytest.raises(jobs.JobError, match=bad):
+        jobs.status(bad, ws.root)
+    assert [r["job"] for r in jobs.list_jobs(ws.root)] == [good]
+    wait(jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])["job"], ws.root)    # skipped, not blocking
+    code, out, err = json_cases.run_json(["job", "status", bad, "--json"], ws.env, ws.root)
+    assert code == 2 and set(json.loads(out)) == {"error", "code"} and bad in json.loads(out)["error"]
+
+
+@pytest.mark.parametrize("name", ["CON", "nul.md", "Aux.txt", "com1", "LPT9.log", "prn"])
+def test_windows_device_names_refused(ws, name):
+    with pytest.raises(jobs.JobError):
+        jobs.start(ws.root, "x", "alpha", [["status", "alpha"]], files={name: "text"})
+
+
+def test_result_exits_with_the_jobs_code(ws):
+    """A job whose last call stopped (exit 1) is `done` with code 1, and `job result` exits 1."""
+    job_id = fake_job(ws.root, "alpha", None, status="done")
+    d = ws.root / jobs.DIR / job_id
+    job = json.loads((d / "job.json").read_text())
+    (d / "job.json").write_text(json.dumps({**job, "code": 1, "finished_at": jobs._now()}))
+    (d / "result.json").write_text(json.dumps({"code": 1, "lines": ["stopped"], "warnings": []}))
+    code, out, err = json_cases.run_json(["job", "result", job_id, "--json"], ws.env, ws.root)
+    assert code == 1 and json.loads(out) == {"code": 1, "lines": ["stopped"], "warnings": []}
