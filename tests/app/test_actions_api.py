@@ -1,0 +1,286 @@
+"""What the document view does, through the API (Step 2.5, Task 10): each host action's CLI calls, the files that
+carry its text and its estimate; a second job on a document refused with 409; prune previews before it deletes;
+flag-like identifiers refused before anything runs; free text never in a job's calls."""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+import pytest
+import yaml
+
+from dockitchen import jobs
+from dockitchen.app import bridge
+
+from .http import post, running
+from .workspace import _drafted, build_app_ws
+
+
+@pytest.fixture(scope="module")
+def ws(tmp_path_factory):
+    f = build_app_ws(tmp_path_factory.mktemp("actionsapi"))
+    for doc in ("prunable", "textdoc", "commented"):
+        _drafted(f, doc)
+    _drafted(f, "newer")
+    lock = f.docs / "newer" / "recipe" / "lock.yaml"
+    data = yaml.safe_load(lock.read_text()) if lock.is_file() else {}
+    lock.write_text(yaml.safe_dump({**(data or {}), "saved_with": "dockitchen 99.0.0"}))
+    return f
+
+
+@pytest.fixture(scope="module")
+def app(ws):
+    with running(ws.root) as a:
+        yield a
+
+
+@pytest.fixture(autouse=True)
+def _env(ws, monkeypatch):
+    for k, v in ws.env.items():
+        monkeypatch.setenv(k, v)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+
+
+class Recorder:
+    """Stands in for jobs.start (the app's job starter): records each job, runs nothing."""
+
+    def __init__(self):
+        self.jobs: list[dict] = []
+
+    def __call__(self, root, tool, doc, calls, files=None, estimate_calls=None):
+        self.jobs.append({"tool": tool, "doc": doc, "calls": calls, "files": dict(files or {}),
+                          "estimate": estimate_calls})
+        return {"job": "j20261213-120000-abcdef", "status": "running", "doc": doc, "estimate_calls": estimate_calls}
+
+
+@pytest.fixture
+def started(monkeypatch):
+    rec = Recorder()
+    monkeypatch.setattr(jobs, "start", rec)
+    return rec
+
+
+@pytest.fixture
+def cli(monkeypatch):
+    """Every synchronous command the app runs, in order (they still run)."""
+    seen: list[list[str]] = []
+    real = bridge.run_cli
+
+    def spy(argv, files=None, raise_on_error=True):
+        seen.append(list(argv))
+        return real(argv, files, raise_on_error)
+    monkeypatch.setattr(bridge, "run_cli", spy)
+    return seen
+
+
+def _ok(r, status=200):
+    assert r.status == status, (r.status, r.text)
+    return r.json()
+
+
+# ---------- one test per row ----------
+
+def test_draft(ws, app, started):
+    from dockitchen.engine.batch import DRAFT_BODY
+    doc = ws.docs_by_state["brief-only"]
+    out = _ok(post(app, f"/api/docs/{doc}/draft"))
+    assert out["job"] and out["estimate_calls"] == 1
+    (job,) = started.jobs
+    assert job["tool"] == "draft" and job["doc"] == doc and job["estimate"] == 1
+    assert job["calls"] == [["add", doc, "draft", "--scope=document", "--body-file={file:body.md}"], ["run", doc, "{step}"]]
+    assert job["files"] == {"body.md": DRAFT_BODY}
+
+
+def test_rebuild_edits_and_comments(ws, app, started):
+    doc = "commented"
+    c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Say who it is for.", "step": "s001", "target": "p1",
+                                                        "quote": "Some words."}))["comment"]
+    out = _ok(post(app, f"/api/docs/{doc}/rebuild", {
+        "edits": [{"step": "s001", "target": "p1", "text": "First hand edit."},
+                  {"step": "s001", "target": "p2", "text": "Second hand edit."}],
+        "comments": [c["id"]]}))
+    assert out["estimate_calls"] == 1
+    (job,) = started.jobs
+    assert job["tool"] == "rebuild" and job["estimate"] == 1
+    assert job["calls"] == [
+        ["add", doc, "edit", "--scope=paragraph", "--target=p1", "--after=s001", "--body-file={file:edit-1.md}"],
+        ["run", doc, "{step}"],
+        ["add", doc, "edit", "--scope=paragraph", "--target=p2", "--after={step}", "--body-file={file:edit-2.md}"],
+        ["run", doc, "{step}"],
+        ["add", doc, "revise", "--scope=document", "--after={step}", "--body-file={file:comments.md}"],
+        ["run", doc, "{step}"],
+        ["comment", "resolve", doc, c["id"]]]
+    assert job["files"]["edit-1.md"] == "First hand edit." and job["files"]["edit-2.md"] == "Second hand edit."
+    assert '1. On p1 ("Some words."): Say who it is for.' in job["files"]["comments.md"]
+
+
+def test_rebuild_picks(ws, app, started):
+    doc, review = ws.docs_by_state["waiting-picks"], ws.review_step
+    _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [], "comments": [],
+                                               "picks": {"review": review, "points": ["editor 1"]}}))
+    (job,) = started.jobs
+    assert job["calls"] == [["add", doc, "apply-review", f"--from-review={review}", "--body-file={file:points.md}"],
+                            ["run", doc, "{step}"]]
+    assert job["files"] == {"points.md": "Cut the intro.\n"} and job["estimate"] == 1
+    r = post(app, f"/api/docs/{doc}/rebuild", {"picks": {"review": review, "points": ["editor 9"]}})
+    assert r.status == 400 and "no point editor 9" in r.json()["error"]
+    r = post(app, f"/api/docs/{doc}/rebuild", {"edits": [], "comments": []})
+    assert r.status == 400 and "Nothing to rebuild" in r.json()["error"]
+
+
+def test_review(ws, app, started):
+    from dockitchen.engine.cli import review_panel
+    doc = ws.docs_by_state["draft-ready"]
+    out = _ok(post(app, f"/api/docs/{doc}/review", {"step": "s001"}))
+    (job,) = started.jobs
+    assert job["tool"] == "review"
+    assert job["calls"] == [["add", doc, "review", "--scope=document", "--after=s001"], ["run", doc, "{step}"]]
+    assert job["estimate"] == out["estimate_calls"] == len(review_panel(doc)) + 1
+
+
+def test_branch_plan_then_job(ws, app, started):
+    doc = ws.docs_by_state["draft-ready"]
+    body = {"step": "s001", "versions": [{"name": "short", "instruction": "Shorter: cut it to half."},
+                                         {"name": "warm", "instruction": "Warmer, with a story."}],
+            "then": "none", "yes": False}
+    plan = _ok(post(app, f"/api/docs/{doc}/branch", body))
+    assert isinstance(plan["ceiling"], int) and plan["ceiling"] >= 2 and "job" not in plan and not started.jobs
+    out = _ok(post(app, f"/api/docs/{doc}/branch", {**body, "yes": True}))
+    (job,) = started.jobs
+    assert job["tool"] == "branch" and job["estimate"] == out["estimate_calls"] == plan["ceiling"]
+    assert job["calls"] == [["branch", doc, "s001", "--versions-file={file:versions.yaml}", "--then=none", "--yes"]]
+    assert yaml.safe_load(job["files"]["versions.yaml"]) == {"short": "Shorter: cut it to half.",
+                                                            "warm": "Warmer, with a story."}
+
+
+def test_loop_plan_then_job(ws, app, started, monkeypatch):
+    doc = ws.docs_by_state["draft-ready"]
+    body = {"step": "s001", "until": "no_high_points", "max_rounds": 2, "panel": ["editor"], "yes": False}
+    plan = _ok(post(app, f"/api/docs/{doc}/loop", body))
+    assert isinstance(plan["ceiling"], int) and plan["ceiling"] > 0 and not started.jobs
+    _ok(post(app, f"/api/docs/{doc}/loop", {**body, "yes": True}))
+    (job,) = started.jobs
+    assert job["tool"] == "loop" and job["estimate"] == plan["ceiling"]
+    assert job["calls"] == [["loop", doc, "s001", "--until=no_high_points", "--max-rounds=2", "--panel=editor", "--yes"]]
+    # the canvas's target text ("ai_score < 0.3") is an identifier once its spaces go (the plan needs a Sapling key)
+    monkeypatch.setenv("SAPLING_API_KEY", "canary-not-a-key")
+    _ok(post(app, f"/api/docs/{doc}/loop", {**body, "until": "ai_score < 0.3", "yes": True}))
+    assert started.jobs[1]["calls"][0][3] == "--until=ai_score<0.3"
+
+
+def test_prune_previews_first(ws, app, cli):
+    out = _ok(post(app, "/api/docs/prunable/prune", {"step": "s001"}))
+    assert cli == [["prune", "prunable", "s001"], ["prune", "prunable", "s001", "--yes"]]
+    assert any("would delete" in line for line in out["preview"]) and out["deleted"] is True
+    from dockitchen.engine.steps import list_steps
+    assert [s.id for s in list_steps("prunable")] == []
+
+
+def test_pick_checks_out_the_version(ws, app):
+    doc = ws.docs_by_state["two-versions"]
+    for name in ("b", "a"):
+        out = _ok(post(app, f"/api/docs/{doc}/pick", {"version": name}))
+        assert out["version"] == name
+        from .http import get
+        st = _ok(get(app, f"/api/docs/{doc}"))
+        assert [v["name"] for v in st["versions"] if v["picked"]] == [name]
+
+
+def test_comment_add_reply_resolve_list(ws, app):
+    doc = ws.docs_by_state["draft-ready"]
+    c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Shorter, please.\nMuch shorter.", "step": "s001"}))["comment"]
+    assert c["body"].startswith("Shorter, please.") and c["step"] == "s001"
+    r = _ok(post(app, f"/api/docs/{doc}/comment.reply", {"id": c["id"], "body": "Done in s002."}))["comment"]
+    assert r["thread_parent"] == c["id"]
+    _ok(post(app, f"/api/docs/{doc}/comment.resolve", {"id": c["id"]}))
+    listed = {x["id"]: x for x in _ok(post(app, f"/api/docs/{doc}/comment.list"))["comments"]}
+    assert listed[c["id"]]["status"] == "resolved" and listed[r["id"]]["thread_parent"] == c["id"]
+
+
+def test_claim_claims_unclaim(ws, app):
+    doc = ws.docs_by_state["draft-ready"]
+    _ok(post(app, f"/api/docs/{doc}/claim", {"hours": 2}))
+    (row,) = _ok(post(app, f"/api/docs/{doc}/claims"))["claims"]
+    assert row["doc"] == doc and row["who"] and not row["expired"]
+    assert _ok(post(app, f"/api/docs/{ws.docs_by_state['published']}/claims"))["claims"] == []
+    _ok(post(app, f"/api/docs/{doc}/unclaim"))
+    assert _ok(post(app, f"/api/docs/{doc}/claims"))["claims"] == []
+
+
+# ---------- refusals ----------
+
+def test_second_job_refused_409(ws, app):
+    """Review Focus 2: a job is running on the document; a second one is refused, naming the first."""
+    doc = ws.docs_by_state["draft-ready"]
+    d = jobs.ensure_dir(ws.root) / "j20261213-090000-0a0b0c"
+    (d / "files").mkdir(parents=True)
+    (d / "log.txt").write_text("")
+    (d / "job.json").write_text(json.dumps({"id": d.name, "tool": "review", "doc": doc, "calls": [["status", doc]],
+                                            "status": "running", "pid": None, "workspace": str(ws.root),
+                                            "started_at": jobs._now(), "estimate_calls": 2}))
+    try:
+        r = post(app, f"/api/docs/{doc}/review", {"step": "s001"})
+        assert r.status == 409 and r.json() == {"error": f"job {d.name} is still running on {doc}", "job": d.name}
+        r = post(app, f"/api/docs/{doc}/rebuild", {"edits": [{"step": "s001", "target": "p1", "text": "x"}]})
+        assert r.status == 409 and r.json()["job"] == d.name
+    finally:
+        import shutil
+        shutil.rmtree(d)
+
+
+@pytest.mark.parametrize("path,body", [
+    ("review", {"step": "--yes"}),
+    ("review", {"step": "s1; rm -rf /"}),
+    ("prune", {"step": "--yes"}),
+    ("pick", {"version": "--force"}),
+    ("pick", {"version": "a b"}),
+    ("comment.reply", {"id": "--all", "body": "x"}),
+    ("comment.resolve", {"id": "c1; rm"}),
+    ("comment.add", {"body": "x", "step": "--yes"}),
+    ("comment.add", {"body": "x", "target": "-p1"}),
+    ("rebuild", {"edits": [{"step": "s001", "target": "--yes", "text": "x"}]}),
+    ("rebuild", {"comments": ["--all"]}),
+    ("rebuild", {"picks": {"review": "--yes", "points": ["editor 1"]}}),
+    ("branch", {"step": "s001", "versions": [{"name": "--yes", "instruction": "x"}], "yes": True}),
+    ("branch", {"step": "s001", "versions": [{"name": "a", "instruction": "x", "voice": "--yes"}], "yes": True}),
+    ("loop", {"step": "s001", "until": "--yes", "yes": True}),
+    ("loop", {"step": "s001", "until": "no_high_points", "panel": ["-x"], "yes": True}),
+    ("claim", {"hours": "--yes"}),
+])
+def test_flag_like_ids_refused(ws, app, started, cli, path, body):
+    r = post(app, f"/api/docs/{ws.docs_by_state['draft-ready']}/{path}", body)
+    assert r.status == 400, (r.status, r.text)
+    assert not started.jobs and not cli
+
+
+def test_unknown_document_and_read_only(ws, app, started, cli):
+    assert post(app, "/api/docs/nope/draft").status == 404
+    r = post(app, "/api/docs/newer/review", {"step": "s001"})
+    assert r.status == 409 and "Upgrade to edit" in r.json()["error"]
+    assert post(app, "/api/docs/newer/comment.add", {"body": "x"}).status == 409
+    assert not started.jobs
+    assert post(app, "/api/docs/newer/comment.list").status == 200      # reading still works
+    assert post(app, "/api/docs/newer/claims").status == 200
+
+
+def test_text_never_in_argv(ws, app):
+    """job.json's calls hold identifiers and {file:...} only: the comment and the edit text are in the job's files."""
+    doc = "textdoc"
+    c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "COMMENT-TEXT-7a1 with ; and $(x)", "step": "s001"}))
+    out = _ok(post(app, f"/api/docs/{doc}/rebuild", {
+        "edits": [{"step": "s001", "target": "p1", "text": "EDIT-TEXT-9f2 --yes {step}"}],
+        "comments": [c["comment"]["id"]]}))
+    d = jobs.ensure_dir(ws.root) / out["job"]
+    job = json.loads((d / "job.json").read_text())
+    argv = json.dumps(job["calls"])
+    assert "COMMENT-TEXT-7a1" not in argv and "EDIT-TEXT-9f2" not in argv
+    files = {p.name: p.read_text() for p in (d / "files").iterdir()}
+    assert "EDIT-TEXT-9f2 --yes {step}" == files["edit-1.md"] and "COMMENT-TEXT-7a1" in files["comments.md"]
+    deadline = time.time() + 120
+    while jobs.status(out["job"], ws.root)["status"] == "running" and time.time() < deadline:
+        time.sleep(0.3)
+    st = jobs.status(out["job"], ws.root)
+    assert st["status"] == "done" and len(st["added_steps"]) == 2, st      # the edit step, then the revise
+    assert os.environ.get("WRITER_BACKEND") == "fake"
