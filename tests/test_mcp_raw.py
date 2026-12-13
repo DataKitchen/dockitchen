@@ -134,7 +134,7 @@ def test_tools_list_schemas_are_valid(client):
 
 def test_every_tool_of_the_brief_is_there():
     assert set(mcp_tools.TOOLS) == {
-        "workspace", "list_documents", "status", "list_templates", "show_template", "diff", "new_document", "draft",
+        "workspace", "list_documents", "status", "list_templates", "show_template", "diff", "review_points", "new_document", "draft",
         "run_step", "review", "apply_points", "branch", "loop", "replay", "pick_version", "request_publish",
         "comment_add", "comment_list", "comment_reply", "comment_resolve", "claim", "unclaim", "claims",
         "job_status", "job_result"}
@@ -214,6 +214,23 @@ def test_status_tool_returns_structured_content(client):
     assert bad["isError"] is True and set(bad["structuredContent"]) == {"error", "code"}
 
 
+def test_review_points_tool_is_read_only(client, ws):
+    """review_points lists a review's numbered points (who, number, severity, picked) and changes nothing."""
+    step = json_cases.add_review(ws)
+    json_cases._must(["meta-review", "alpha", step], ws.env, ws.root)       # the meta-reviewer picks point 1
+    before = tree(ws.root)
+    r = client.tool("review_points", doc="alpha", step=step)
+    assert r["isError"] is False, r
+    obj = r["structuredContent"]
+    assert obj["step"] == step and obj["picked"] == ["1. Cut the intro."]
+    assert obj["points"] == [{"reviewer": "editor", "number": 1, "severity": "high", "text": "Cut the intro.",
+                              "picked": True}]
+    assert tree(ws.root) == before
+    bad = client.tool("review_points", doc="alpha", step="s001")       # a draft, not a review
+    assert bad["isError"] is True and "not a review" in bad["structuredContent"]["error"]
+    assert next(t for t in mcp_tools.listing() if t["name"] == "review_points")["annotations"]["readOnlyHint"] is True
+
+
 def test_flag_like_argument_refused(client, ws):
     """Review Focus 3: a flag-shaped document, shell text as a step: refused naming the field, nothing run."""
     before = tree(ws.root)
@@ -225,6 +242,8 @@ def test_flag_like_argument_refused(client, ws):
             ("replay", {"doc": "alpha", "step": "--yes", "yes": True}, "arguments.step"),
             ("pick_version", {"doc": "alpha", "version": "-s001"}, "arguments.version"),
             ("show_template", {"template": "--help"}, "arguments.template"),
+            ("review_points", {"doc": "--yes", "step": "s001"}, "arguments.doc"),
+            ("review_points", {"doc": "alpha", "step": "-s001; rm"}, "arguments.step"),
             ("review", {"doc": "alpha", "reviewers": ["--all"]}, "arguments.reviewers[0]"),
             ("comment_resolve", {"doc": "alpha", "id": "--note=x"}, "arguments.id"),
             ("job_status", {"job": "../../etc"}, "arguments.job"),

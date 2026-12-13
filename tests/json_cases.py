@@ -328,6 +328,7 @@ CASES.update({
     "library": lambda f: ["library", "--json"],
     "publish-queue request": lambda f: ["publish-queue", "request", DOC, "blog", "--by", "pat", "--json"],
     "meta-review": _meta_review_case,
+    "review-points": lambda f: ["review-points", DOC, add_review(f), "--json"],
     "gdoc-export": _gdoc_case,
     "leaks": _leaks_case,
     "site build": _site_build_case,

@@ -1,0 +1,85 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "review-points",
+ "description": "`dockitchen review-points <doc> <step> --json`: the numbered points of a review step's latest run.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string"
+  },
+  "step": {
+   "type": "string"
+  },
+  "points": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "reviewer": {
+      "type": "string"
+     },
+     "number": {
+      "type": "integer"
+     },
+     "severity": {
+      "enum": [
+       "high",
+       "medium",
+       "low"
+      ]
+     },
+     "text": {
+      "type": "string",
+      "description": "the point, on one line"
+     },
+     "picked": {
+      "type": "boolean",
+      "description": "the meta-reviewer picked it"
+     }
+    },
+    "required": [
+     "reviewer",
+     "number",
+     "severity",
+     "text",
+     "picked"
+    ]
+   }
+  },
+  "picked": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the meta-reviewer's picked lines (empty: no meta-review)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "step",
+  "points",
+  "picked"
+ ]
+}

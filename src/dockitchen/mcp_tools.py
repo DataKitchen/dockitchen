@@ -192,6 +192,11 @@ _TOOLS = [
     Tool("diff", "The change a step made (against the step before it), or the difference between two steps.",
          _obj({"doc": A_DOC, "a": A_STEP, "b": _s(STEP, "a second step (optional)")}, ("doc", "a")),
          lambda a: [["diff", a["doc"], a["a"], *([a["b"]] if a.get("b") else [])]], job=False, read_only=True),
+    Tool("review_points", "A review step's numbered points: for each, who made it, its number, severity, its text "
+         "and whether the meta-reviewer picked it. Read these to choose what apply_points applies.",
+         _obj({"doc": A_DOC, "step": _s(STEP, "a review step's id (from status, or the review job's result)")},
+              ("doc", "step")),
+         lambda a: [["review-points", a["doc"], a["step"]]], job=False, read_only=True),
     Tool("new_document", "Start a new document from a template, with the template's inputs.",
          _obj({"doc": A_DOC, "template": _s(DOC, "the template's name (list_templates)"),
                "inputs": {"type": "object", "description": "the template's inputs: key -> value (show_template)",
@@ -216,9 +221,10 @@ _TOOLS = [
                      *_opt("reviewers", _names(a.get("reviewers")))], _then_run(a["doc"])],
          job=True, read_only=False),
     Tool("apply_points", "Apply chosen review points: adds an apply-review step from a review step and runs it as a "
-         "background job.",
-         _obj({"doc": A_DOC, "review_step": _s(STEP, "the review step the points come from"),
-               "points": _text("the points to apply, one per line")}, ("doc", "review_step", "points")),
+         "background job (returns a job id; poll job_status, then read job_result). Get the points from "
+         "review_points: pass the text of each point you chose, one per line.",
+         _obj({"doc": A_DOC, "review_step": _s(STEP, "the review step the points come from (review_points' step)"),
+               "points": _text("the chosen points' text, one point per line (the `text` of review_points' points)")}, ("doc", "review_step", "points")),
          lambda a: [["add", a["doc"], "apply-review", f"--from-review={a['review_step']}",
                      "--body-file={file:points.md}"], _then_run(a["doc"])],
          job=True, read_only=False, files=_body("points", "points.md"), in_files=("points",)),

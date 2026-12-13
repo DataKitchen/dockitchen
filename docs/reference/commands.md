@@ -235,6 +235,13 @@ reuse its last output.
 <step>`, then `  published <targets>` and `  claimed by <who>` when they apply. `--json` puts `documents`, each with
 `name`, `template`, `main`, `current`, `published` and `claimed_by`. The `list_documents` MCP tool runs it.
 
+### `dockitchen review-points`
+
+`dockitchen review-points <doc> <step> [--json]` lists the numbered points of a review step's latest run, one line each:
+`<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, then the text. `--json` puts `doc`,
+`step`, `points` (each with `reviewer`, `number`, `severity`, `text`, `picked`) and `picked` (the meta-reviewer's
+picked lines). Read-only. The `review_points` MCP tool runs it.
+
 ### `dockitchen add <doc> review`
 
 `dockitchen add <doc> review [--scope document] [--reviewers a,b]` adds a review step. Without `--reviewers` it uses the
@@ -595,7 +602,7 @@ plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen"
 or is longer than 4 MiB gets a parse error (-32700), and the server goes on.
 
 Its tools run `dockitchen` commands with `--json` and answer their JSON object (`isError` when it holds `error`):
-`workspace`, `list_documents`, `status`, `list_templates`, `show_template`, `diff`, `new_document`, `pick_version`,
+`workspace`, `list_documents`, `status`, `list_templates`, `show_template`, `diff`, `review_points`, `new_document`, `pick_version`,
 `request_publish`, `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `claim`, `unclaim`, `claims`,
 `job_status` and `job_result` answer at once. `draft`, `run_step`, `review` and `apply_points` start a background job
 and answer its id; `branch`, `loop` and `replay` do so with `yes: true`, and with `yes: false` answer the plan. A

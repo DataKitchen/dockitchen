@@ -18,6 +18,7 @@ FORWARDING = {
     "site": ("site_cli", "build the web site from the site folder (build), check its pages (check) or write its Pages workflow (workflow)"),
     "github-action": ("github_action", "run one DocKitchen GitHub Action mode: test, publish or ci"),
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
+    "review-points": ("review_points", "list a review step's numbered points (who, number, severity, picked)"),
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
     "job": ("jobs", "background jobs: list | status <id> | result <id>"),
     "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),

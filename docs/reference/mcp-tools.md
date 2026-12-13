@@ -1,7 +1,7 @@
 # MCP tools
 
 `dockitchen mcp` serves the workspace to an MCP client over stdin and stdout (see [`dockitchen mcp`](commands.md#dockitchen-mcp)
-and [Using it from AI tools](../how-to/use-it-from-ai-tools.md)). It has 25 tools. Each one runs a
+and [Using it from AI tools](../how-to/use-it-from-ai-tools.md)). It has 26 tools. Each one runs a
 `dockitchen` command with `--json` and answers that command's JSON object, as text and as `structuredContent`. A tool
 that fails answers `isError: true` and the error object `{"error": "...", "code": 2}`. Only an unknown tool or a
 malformed request is a JSON-RPC error.
@@ -19,11 +19,12 @@ An argument with no "(optional)" is required. The last column says how the tool 
 | `list_templates` | The templates a new document can start from. | none | `dockitchen template list` | at once |
 | `show_template` | A template's inputs, steps and review panel. | `template` | `dockitchen template show <template>` | at once |
 | `diff` | The change a step made (against the step before it), or the difference between two steps. | `doc`, `a`, `b` (optional) | `dockitchen diff <doc> <a> [<b>]` | at once |
+| `review_points` | A review step's numbered points: who made each, its number, severity, text, and whether the meta-reviewer picked it. Read them to choose what `apply_points` applies. | `doc`, `step` | `dockitchen review-points <doc> <step>` | at once |
 | `new_document` | Start a new document from a template, with the template's inputs. | `doc`, `template`, `inputs` (optional) | `dockitchen new <doc> --template <template>` | at once |
 | `draft` | Draft the whole document from an instruction: adds a draft step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `instruction` | `dockitchen add <doc> draft --scope document, then run` | starts a job |
 | `run_step` | Run (or re-run) one step as a background job. | `doc`, `step`, `no_review` (optional) | `dockitchen run <doc> <step>` | starts a job |
 | `review` | Have the review panel read the whole document: adds a review step and runs it as a background job. | `doc`, `after` (optional), `reviewers` (optional) | `dockitchen add <doc> review --scope document, then run` | starts a job |
-| `apply_points` | Apply chosen review points: adds an apply-review step from a review step and runs it as a background job. | `doc`, `review_step`, `points` | `dockitchen add <doc> apply-review --from-review <review_step>, then run` | starts a job |
+| `apply_points` | Apply chosen review points: adds an apply-review step from a review step and runs it as a background job. Take the points from `review_points`. | `doc`, `review_step`, `points` | `dockitchen add <doc> apply-review --from-review <review_step>, then run` | starts a job |
 | `branch` | Try versions from a step (each from its own instruction), then review or loop them and pick one. yes: false shows the plan; yes: true runs it as a background job. | `doc`, `step`, `versions` (optional), `then` (optional), `pick` (optional), `resume` (optional), `yes` | `dockitchen branch <doc> <step>` | job with `yes: true` |
 | `loop` | Review and revise from a step until a condition holds. yes: false shows the plan; yes: true runs it as a background job. | `doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes` | `dockitchen loop <doc> <step> --until <until>` | job with `yes: true` |
 | `replay` | Re-run a step and everything after it. yes: false shows the plan; yes: true runs it as a background job. | `doc`, `step`, `stale_only` (optional), `yes` | `dockitchen replay <doc> <step>` | job with `yes: true` |
@@ -41,6 +42,8 @@ An argument with no "(optional)" is required. The last column says how the tool 
 
 Arguments in more detail:
 
+- `apply_points` `points` is the text of the chosen points, one per line: the `text` of what `review_points` answers for
+  `review_step`.
 - `new_document` `inputs` is an object of the template's inputs (`show_template` lists them).
 - `branch` `versions` is a list of `{name, instruction}`; `then` is `review` (the default), `none` or
   `loop:<until>[:<rounds>]`; `pick` is `human` or `judge`.

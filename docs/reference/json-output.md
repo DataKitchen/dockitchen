@@ -87,6 +87,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `connect model` | `connect-model.json` | (none) |
 | `delete` | `delete.json` | `doc`, `step`, `path`, `calls`, `stop`, `deleted`, `commit`, `pushed` |
 | `diff` | `diff.json` | `a`, `b`, `diff` |
+| `review-points` | `review-points.json` | `doc`, `step`, `points`, `picked` |
 | `docs` | `docs.json` | `documents` |
 | `doctor` | `doctor.json` | `checks` |
 | `drop` | `drop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
