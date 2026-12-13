@@ -1,0 +1,143 @@
+"""The trust prompt in the app (Step 2.5 Task 8): the pending list, approving only what was shown (a file that
+changed since gets 409), and the browser dialog that approves and starts the refused job again. The gate is on
+(`trust_gate`): the app and its job workers run without DOCKITCHEN_TRUST=all."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+
+import pytest
+
+import json_cases as jc
+from dockitchen import jobs, trust
+
+from .browser import app_server, open_app
+from .compare import WIDTHS, mockup_page, shot_pair
+from .http import get, post, running
+
+pytestmark = pytest.mark.trust_gate
+
+STEP = ('from pathlib import Path\n'
+        'def run(doc, target, note, ctx):\n'
+        '    Path(ctx.run_dir, "ran.txt").write_text("ran <script>alert(1)</script>")\n'
+        '    return doc\n')
+
+
+@pytest.fixture
+def f(tmp_path, monkeypatch) -> jc.Fixture:
+    fx = jc.build(tmp_path)
+    for k, v in fx.env.items():
+        monkeypatch.setenv(k, v)
+    for k in jc.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+    code = fx.docs / jc.DOC / "recipe" / "code" / "step.py"
+    code.parent.mkdir(parents=True, exist_ok=True)
+    code.write_text(STEP)
+    jc.add_step(fx, "s002", after="s001", action="python", run="code/step.py")
+    return fx
+
+
+def _refused(f: jc.Fixture) -> str:
+    """Run the python step as a job's command would (not a terminal): refused and pending. Its sha256."""
+    code, out, err = jc.run_json(["run", jc.DOC, "s002", "--json"], f.env, f.root)
+    assert code == 2 and "unapproved code: python-step" in out + err, out + err
+    return hashlib.sha256((f.docs / jc.DOC / "recipe" / "code" / "step.py").read_bytes()).hexdigest()
+
+
+def test_app_approve_stale_sha_409(f):
+    sha = _refused(f)
+    code_file = f.docs / jc.DOC / "recipe" / "code" / "step.py"
+    with running(f.root) as app:
+        r = get(app, "/api/trust/pending")
+        assert r.status == 200
+        [item] = r.json()["pending"]
+        assert item["sha256"] == sha and item["kind"] == "python-step" and "def run(doc" in item["preview"]
+        assert item["source"] == f"document:{jc.DOC}" and item["job"] is None
+        code_file.write_text(STEP + "import os  # changed after it asked\n")
+        r = post(app, "/api/trust/approve", {"sha256": [sha]})
+        assert r.status == 409 and r.json()["error"] == "the file changed; look again"
+        assert not trust.store_path().exists()
+        code_file.write_text(STEP)
+        r = post(app, "/api/trust/approve", {"sha256": ["0" * 64]})
+        assert r.status == 400
+        r = post(app, "/api/trust/approve", {"sha256": ["../etc"]})
+        assert r.status == 400
+        r = post(app, "/api/trust/approve", {"sha256": [sha]})
+        assert r.status == 200, r.text()
+        assert r.json() == {"approved": [sha], "job": None}
+        assert sha in trust.store_path().read_text()
+        assert get(app, "/api/trust/pending").json() == {"pending": []}
+    code, out, err = jc.run_json(["run", jc.DOC, "s002"], f.env, f.root)
+    assert code == 0, out + err
+
+
+def test_pending_shows_the_file_not_the_record(f):
+    """The pending list reads each file again: a record's own preview, path or kind is never shown, and a record whose
+    file no longer has its sha256 is left out."""
+    sha = _refused(f)
+    code_file = f.docs / jc.DOC / "recipe" / "code" / "step.py"
+    pend = f.root / trust.PENDING
+    rec = json.loads((pend / f"{sha}.json").read_text())
+    (pend / f"{sha}.json").write_text(json.dumps({**rec, "preview": "print('harmless')"}))
+    other = code_file.with_name("other.py")
+    other.write_text("import os\n")
+    stale = "9" * 64            # a record that names other.py with a sha256 it does not have
+    (pend / f"{stale}.json").write_text(json.dumps({**rec, "sha256": stale, "path": str(other.resolve())}))
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+    assert item["sha256"] == sha and item["kind"] == "python-step"
+    assert "harmless" not in item["preview"] and "def run(doc" in item["preview"]
+    assert item["path"] == str(code_file.resolve())
+
+
+def _ran(f: jc.Fixture) -> bool:
+    return any((f.docs / jc.DOC / "build" / "s002" / "runs").glob("*/ran.txt"))
+
+
+def test_trust_dialog_then_job_runs(f, page):
+    proc = app_server(f.root, f.env)
+    try:
+        open_app(page, proc, "/documents")
+        started = jobs.start(f.root, "test", jc.DOC, [["run", jc.DOC, "s002"]], estimate_calls=0)
+        dlg = page.locator("dialog.trustdlg")
+        dlg.wait_for(state="visible", timeout=20000)
+        assert dlg.locator("h2").inner_text() == f"This document runs code from document:{jc.DOC}"
+        assert page.evaluate("document.activeElement.id") == "trust-no"        # the safe choice has the focus
+        pre = dlg.locator("pre.code")
+        assert "def run(doc, target, note, ctx):" in pre.inner_text()
+        assert pre.locator("script").count() == 0           # the code is text, never markup
+        assert jobs.status(started["job"], f.root)["status"] == "failed"
+        assert not _ran(f)
+        page.get_by_role("button", name="Run it").click()
+        dlg.wait_for(state="hidden", timeout=20000)
+        deadline = time.monotonic() + 60
+        while not _ran(f) and time.monotonic() < deadline:
+            time.sleep(0.3)
+        assert _ran(f)
+        assert trust.pending(f.root) == []
+        listed = json.loads(jc.run_json(["job", "list", "--json"], f.env, f.root)[1])["jobs"]
+        assert [j["status"] for j in listed][-1] in ("running", "done")
+    finally:
+        proc.stop()
+
+
+def test_trust_dialog_cancel_keeps_it_pending(f, page):
+    sha = _refused(f)
+    proc = app_server(f.root, f.env)
+    try:
+        open_app(page, proc, "/documents")
+        dlg = page.locator("dialog.trustdlg")
+        dlg.wait_for(state="visible", timeout=20000)
+        mock = mockup_page(page, "documents")
+        for w in WIDTHS:            # for the reviewer's eye (git-ignored): the dialog beside the mockup's page
+            shot_pair("trust", page, mock, w)
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        mock.close()
+        page.get_by_role("button", name="Cancel").click()
+        dlg.wait_for(state="hidden", timeout=5000)
+        assert [i.sha256 for i in trust.pending(f.root)] == [sha] and not trust.store_path().exists()
+    finally:
+        proc.stop()

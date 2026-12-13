@@ -63,6 +63,8 @@ class CommandDestination:
             raise ValueError("; ".join(problems))
         if dry_run:
             return PublishResult(target="(dry run)", record={})
+        from dockitchen import trust    # Step 2.5 Task 8: an argv runs once approved (a dry run runs nothing)
+        trust.require(trust.command_destination_item(settings["argv"], settings))
         env = {k: os.environ[k] for k in ENV_KEEP if os.environ.get(k)}
         env["DOCKITCHEN_DOC"] = doc_name(settings)
         env["DOCKITCHEN_SLUG"] = slug_of(doc, settings)
