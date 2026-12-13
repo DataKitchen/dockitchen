@@ -275,6 +275,11 @@ def _claim(doc: str, note: str = "", hours: float = DEFAULT_HOURS, force: bool =
     note = " ".join((note or "").split())
     if len(note) > MAX_NOTE:
         raise _bad(f"the note has {len(note)} characters; at most {MAX_NOTE}")
+    with gitsync.lock(_top(_root())):      # from the pull to the push (gitsync.lock): never across a model run
+        return _claim_locked(doc, note, hours, force)
+
+
+def _claim_locked(doc: str, note: str, hours: float, force: bool) -> tuple[Claim, Optional[str]]:
     _pull(_top(_root()))
     me = identity.user()
     now = _now()
@@ -305,6 +310,11 @@ def claim(doc: str, note: str = "", hours: float = DEFAULT_HOURS, force: bool = 
 
 def _unclaim(doc: str, force: bool = False) -> Optional[str]:
     _check_doc(doc)
+    with gitsync.lock(_top(_root())):
+        return _unclaim_locked(doc, force)
+
+
+def _unclaim_locked(doc: str, force: bool) -> Optional[str]:
     _pull(_top(_root()))
     p = path(doc)
     if not p.is_file():

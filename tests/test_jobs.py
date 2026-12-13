@@ -448,3 +448,53 @@ def test_result_exits_with_the_jobs_code(ws):
     (d / "result.json").write_text(json.dumps({"code": 1, "lines": ["stopped"], "warnings": []}))
     code, out, err = json_cases.run_json(["job", "result", job_id, "--json"], ws.env, ws.root)
     assert code == 1 and json.loads(out) == {"code": 1, "lines": ["stopped"], "warnings": []}
+
+
+HELD_AFTER_RUN = """import os, sys, time
+if os.environ.get("SYNC_TEST_RELEASE") and sys.argv[1:2] == ["--json"]:    # a job's call: hold it before its commit
+    from dockitchen.engine import stepcmd
+    _after = stepcmd.after
+
+    def after(*a, **k):
+        open(os.environ["SYNC_TEST_HELD"], "w").close()
+        deadline = time.monotonic() + 120
+        while not os.path.exists(os.environ["SYNC_TEST_RELEASE"]) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return _after(*a, **k)
+    stepcmd.after = after
+"""
+
+
+def test_comment_while_a_jobs_step_runs(ws, tmp_path, monkeypatch):
+    """Review I2: a comment added while a job's step command runs (after its run, before its commit) neither waits
+    for the step (the sync lock is not held across the run) nor lands in the step's commit: the comment's commit holds
+    only its file, the step's commit no comments/ path."""
+    from dockitchen import comments
+    wf = ws.root / "dockitchen.workspace.yaml"
+    wf.write_text(wf.read_text() + "git: {sync: auto}\n")
+    git(ws.root, "commit", "-qam", "auto")
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(HELD_AFTER_RUN)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(hook), os.environ.get("PYTHONPATH")])))
+    held, release = tmp_path / "held", tmp_path / "release"
+    monkeypatch.setenv("SYNC_TEST_HELD", str(held))
+    monkeypatch.setenv("SYNC_TEST_RELEASE", str(release))
+    started = jobs.start(ws.root, "add_step", "alpha", [["add", "alpha", "review", "--scope", "document"]])
+    try:
+        end = time.monotonic() + 60
+        while not held.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert held.exists(), (ws.root / jobs.DIR / started["job"] / "log.txt").read_text()
+        monkeypatch.delenv("SYNC_TEST_RELEASE")
+        c = comments.add("alpha", "While the step runs.")
+        assert git(ws.root, "show", "--name-only", "--format=", "HEAD").split() == [
+            f"docs/alpha/comments/{c.id}.yaml"]
+    finally:
+        release.write_text("go")
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "done", st
+    assert git(ws.root, "log", "-1", "--format=%s").startswith("DocKitchen: add alpha")
+    files = git(ws.root, "show", "--name-only", "--format=", "HEAD").split()
+    assert files and all(f.startswith("docs/alpha/") and "/comments/" not in f for f in files), files
+    assert git(ws.root, "status", "--porcelain") == ""

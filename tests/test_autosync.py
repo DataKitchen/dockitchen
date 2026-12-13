@@ -611,3 +611,46 @@ def test_library_thumbnail_rebuilds_never_block_the_pull(capsys, lib_ws, tmp_pat
     assert subjects(ws["origin"], 2) == ["DocKitchen: add demo (step s003)", "Republish the Library thumbnails"]
     assert all(f.startswith("docs/demo/") for f in files_of(ws["origin"]))
     assert (thumbs / "demo.jpg").read_bytes() == b"\xff\xd8 rebuilt by A"
+
+
+def test_step_commit_leaves_comments_alone(capsys, ws):
+    """Review I2: a comment file not yet committed (another command is writing it) neither stops a step command nor
+    goes into its commit; `delete` still takes the comments' removal."""
+    drafted(capsys, ws)
+    folder = ws["docs"] / "demo" / "comments"
+    folder.mkdir()
+    (folder / "c20261213-120000-pat.yaml").write_text("kind: comment\nid: c20261213-120000-pat\n")
+    code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", responses=[f"<text>{DRAFT}</text>"])
+    assert code == 0, out + err
+    files = files_of(ws["origin"])
+    assert files and not [f for f in files if "/comments/" in f], files
+    assert git(ws["root"], "status", "--porcelain") == "?? docs/demo/comments/\n"
+    git(ws["root"], "add", "docs/demo/comments")
+    git(ws["root"], "commit", "-qm", "comment")
+    code, out, err = call(capsys, ws, "delete", "demo", "--yes")
+    assert code == 0, out + err
+    assert "docs/demo/comments/c20261213-120000-pat.yaml" in files_of(ws["root"], "HEAD")
+    assert git(ws["root"], "status", "--porcelain") == ""
+
+
+def test_sync_lock_is_reentrant_and_lent_to_children(ws, tmp_path):
+    """gitsync.lock: a process that holds it goes straight back in, and so does a process it starts; another process
+    waits for it."""
+    import os
+    import sys
+    lock_file = Path(git(ws["root"], "rev-parse", "--absolute-git-dir").strip()) / gitsync.LOCK_FILE
+    probe = ("import sys; from pathlib import Path; from dockitchen import gitsync\n"
+             "with gitsync.lock(Path(sys.argv[1])): print('in')\n")
+    with gitsync.lock(ws["root"]):
+        with gitsync.lock(ws["root"]):
+            assert lock_file.is_file()
+        child = subprocess.run([sys.executable, "-c", probe, str(ws["root"])], capture_output=True, text=True,
+                               timeout=30)
+        assert child.stdout == "in\n", child.stderr
+        env = {k: v for k, v in os.environ.items() if k != gitsync.ENV_LOCK}
+        with pytest.raises(subprocess.TimeoutExpired):
+            subprocess.run([sys.executable, "-c", probe, str(ws["root"])], capture_output=True, text=True,
+                           timeout=3, env=env)
+    assert gitsync.ENV_LOCK not in os.environ
+    with gitsync.lock(tmp_path):        # outside git: holds nothing
+        pass

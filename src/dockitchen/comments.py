@@ -329,6 +329,11 @@ def save(doc: str, c: Comment, message: str, *, pulled: bool = False) -> Optiona
     pushing after with git.sync auto); the new commit's sha, or None when the document is not in a git repo (said in
     one line). When the commit fails the file is put back as it was, and the command fails."""
     top = _top(doc)
+    with gitsync.lock(top):
+        return _save(doc, c, message, top, pulled)
+
+
+def _save(doc: str, c: Comment, message: str, top: Optional[Path], pulled: bool) -> Optional[str]:
     if top is not None and not pulled:
         _pull(doc)
     p = path(doc, c.id)
@@ -349,15 +354,22 @@ def save(doc: str, c: Comment, message: str, *, pulled: bool = False) -> Optiona
     return sha
 
 
+def _locked(doc: str):
+    """The clone's sync lock (gitsync.lock), held from the pull to the push: a step command's commit in the same clone
+    never meets this comment's file half-written or in git's index."""
+    return gitsync.lock(_top(doc))
+
+
 def _add(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
     _require_doc(doc)
-    _pull(doc)
-    return _add_pulled(doc, body, **kw)
+    with _locked(doc):
+        _pull(doc)
+        c = _build(doc, body, **kw)
+        sha = save(doc, c, message(doc, c, "reply" if c.thread_parent else "add"), pulled=True)
+    return _told(doc, c, sha)
 
 
-def _add_pulled(doc: str, body: str, **kw) -> tuple[Comment, Optional[str]]:
-    c = _build(doc, body, **kw)
-    sha = save(doc, c, message(doc, c, "reply" if c.thread_parent else "add"), pulled=True)
+def _told(doc: str, c: Comment, sha: Optional[str]) -> tuple[Comment, Optional[str]]:
     from dockitchen import notify
     notify.comment_events(doc, c)       # after the file is saved and committed; a failed send is a warning
     return c, sha
@@ -374,9 +386,12 @@ def add(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = Non
 def _reply(doc: str, parent_id: str, body: str) -> tuple[Comment, Optional[str]]:
     _require_doc(doc)
     _check_id(parent_id)
-    _pull(doc)
-    parent = get(doc, parent_id)
-    return _add_pulled(doc, body, step=parent.step, target=parent.target, parent=parent_id)
+    with _locked(doc):
+        _pull(doc)
+        parent = get(doc, parent_id)
+        c = _build(doc, body, step=parent.step, target=parent.target, parent=parent_id)
+        sha = save(doc, c, message(doc, c, "reply"), pulled=True)
+    return _told(doc, c, sha)
 
 
 def reply(doc: str, parent_id: str, body: str) -> Comment:
@@ -387,16 +402,17 @@ def reply(doc: str, parent_id: str, body: str) -> Comment:
 def _resolve(doc: str, id: str, note: Optional[str] = None) -> tuple[Comment, Optional[str]]:
     _require_doc(doc)
     _check_id(id)
-    _pull(doc)
-    c = get(doc, id)
-    if c.status == "resolved":
-        raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
     if note is not None:
         if len(note) > MAX_BODY:
             raise _bad(f"the note has {len(note)} characters; at most {MAX_BODY}")
         note = note if note.strip() else None
-    c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
-    return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
+    with _locked(doc):
+        _pull(doc)
+        c = get(doc, id)
+        if c.status == "resolved":
+            raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
+        c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
+        return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
 
 
 def resolve(doc: str, id: str, note: Optional[str] = None) -> Comment:

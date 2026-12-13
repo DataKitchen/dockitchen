@@ -515,7 +515,8 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
                                     "nothing), so the publish commits could not be pushed and nothing was published; "
                                     "check out a branch that tracks origin, or pass --no-push")
         if pull:
-            gitsync.pull_ff(top)
+            with gitsync.lock(top):
+                gitsync.pull_ff(top)
     results: list[dict] = []
     for path in pending():
         try:
@@ -546,14 +547,16 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
         else:
             msg = f"Publish {doc} to {res.get('target')} failed"
         try:
-            res["commit"] = gitsync.commit(top, paths, msg, requested_by=by)
+            with gitsync.lock(top):
+                res["commit"] = gitsync.commit(top, paths, msg, requested_by=by)
         except gitsync.SyncError as e:
             e.results = results
             raise
     if not dry_run and push:
         before = _log(top, "@{u}..HEAD")
         try:
-            gitsync.push_head(top)
+            with gitsync.lock(top):
+                gitsync.push_head(top)
         except gitsync.SyncError as e:
             e.results = results
             raise
@@ -594,7 +597,8 @@ def _request_sync(doc: str) -> Path | None:
     if top is None:
         return None
     try:
-        gitsync.before_change(top, mode="auto")
+        with gitsync.lock(top):
+            gitsync.before_change(top, mode="auto")
     except gitsync.SyncError as e:
         raise SystemExit(str(e)) from None
     return top
@@ -603,15 +607,17 @@ def _request_sync(doc: str) -> Path | None:
 def _commit_request(top: Path, f: Path, req: dict) -> None:
     """Commit the request file alone and push it (auto). A commit that fails is a warning: the request is written."""
     from dockitchen import gitsync, jsonout
-    rel = f.resolve().relative_to(top).as_posix()
-    try:
-        sha = gitsync.commit(top, [rel], f"DocKitchen: publish-queue request {req.get('doc')} to {req.get('target')}")
-    except gitsync.SyncError as e:
-        jsonout.warn(f"not committed: {e}")
-        return
-    print(f"committed {sha[:7]}")
-    jsonout.put(commit=sha)
-    gitsync.after_commit(top, sha, mode="auto")
+    rel = (f.parent.resolve() / f.name).relative_to(top).as_posix()
+    with gitsync.lock(top):
+        try:
+            sha = gitsync.commit(top, [rel], f"DocKitchen: publish-queue request {req.get('doc')} to "
+                                             f"{req.get('target')}")
+        except gitsync.SyncError as e:
+            jsonout.warn(f"not committed: {e}")
+            return
+        print(f"committed {sha[:7]}")
+        jsonout.put(commit=sha)
+        gitsync.after_commit(top, sha, mode="auto")
 
 
 def main(argv: list[str] | None = None) -> int:

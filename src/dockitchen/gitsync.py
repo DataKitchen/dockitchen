@@ -19,9 +19,14 @@ The workspace file's `git: {sync: manual|auto}` decides (default manual). The fi
 - `pull_ff(root)` and `push_head(root)`: the pull before and the one push after a batch of commits (`dockitchen
   publish --pending`). Both raise SyncError naming the repo; a rejected push gets one `pull --rebase` and one more
   push, never `--force`.
+- `lock(root)`: one lock per clone (`<git dir>/dockitchen-sync.lock`), held around each pull and each commit+push
+  of a step command, a comment, a claim and a publish request, never across a model run, so two of them in one clone
+  (an MCP comment while a job's step runs) never meet in git's index. It is re-entrant in a process, and a process
+  started while its parent holds it ($DOCKITCHEN_GIT_LOCK names the lock file) does not wait for it.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 from pathlib import Path
@@ -31,6 +36,9 @@ from dockitchen import portable
 ENV_REQUESTED_BY = "DOCKITCHEN_REQUESTED_BY"
 ENV_SYNC = "DOCKITCHEN_SYNC"        # `manual` forces manual (nested dockitchen processes)
 NO_UPSTREAM = "no upstream; not pushed"
+ENV_LOCK = "DOCKITCHEN_GIT_LOCK"    # the lock file a parent process holds (lock); its children do not wait for it
+LOCK_FILE = "dockitchen-sync.lock"
+_held: dict[str, int] = {}          # lock file -> how deep this process holds it
 
 
 class SyncError(RuntimeError):
@@ -46,6 +54,37 @@ def _err(p: subprocess.CompletedProcess) -> str:
     """git's message on one line: hints dropped, the last 300 characters."""
     lines = [ln.strip() for ln in (p.stderr or p.stdout).splitlines() if ln.strip() and not ln.startswith("hint:")]
     return " ".join(lines)[-300:]
+
+
+@contextlib.contextmanager
+def lock(root: Path | str | None):
+    """Hold the clone's sync lock (`<git dir>/dockitchen-sync.lock`) for the `with` block; waits for another holder.
+    Outside a git repo (or `root` None) it holds nothing. Re-entrant: a process that holds it, or one started by a
+    process that holds it ($DOCKITCHEN_GIT_LOCK), goes straight in. Never hold it across a model run."""
+    gd = _run(root, "rev-parse", "--absolute-git-dir") if root is not None and Path(root).is_dir() else None
+    if gd is None or gd.returncode != 0 or not gd.stdout.strip():
+        yield
+        return
+    f = str(Path(gd.stdout.strip()) / LOCK_FILE)
+    if _held.get(f) or os.environ.get(ENV_LOCK) == f:
+        _held[f] = _held.get(f, 0) + 1
+        try:
+            yield
+        finally:
+            _held[f] -= 1
+        return
+    with portable.file_lock(Path(f)):
+        _held[f] = 1
+        before = os.environ.get(ENV_LOCK)
+        os.environ[ENV_LOCK] = f
+        try:
+            yield
+        finally:
+            _held[f] = 0
+            if before is None:
+                os.environ.pop(ENV_LOCK, None)
+            else:
+                os.environ[ENV_LOCK] = before
 
 
 def sync_mode(root: Path | str) -> str:
