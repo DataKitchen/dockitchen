@@ -380,7 +380,10 @@ def test_new_job_counts_as_alive_before_its_worker_locks(ws):
 
 SLOW_CALL = """import os, sys, time
 if os.environ.get("JOBS_TEST_SLOW") and sys.argv[1:2] == ["--json"]:     # a job's call, not its worker
-    time.sleep(float(os.environ["JOBS_TEST_SLOW"]))
+    release = os.environ["JOBS_TEST_RELEASE"]                             # runs until the test releases it
+    deadline = time.monotonic() + 120
+    while not os.path.exists(release) and time.monotonic() < deadline:
+        time.sleep(0.05)
 """
 
 
@@ -393,20 +396,25 @@ def test_worker_lends_its_lock_to_the_call(ws, tmp_path, monkeypatch):
     hook.mkdir()
     (hook / "sitecustomize.py").write_text(SLOW_CALL)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(hook), os.environ.get("PYTHONPATH")])))
-    monkeypatch.setenv("JOBS_TEST_SLOW", "4")
+    release = tmp_path / "release"
+    monkeypatch.setenv("JOBS_TEST_SLOW", "1")
+    monkeypatch.setenv("JOBS_TEST_RELEASE", str(release))
     started = jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
     d = ws.root / jobs.DIR / started["job"]
     end = time.monotonic() + 30
     while "--- call 1/1" not in (d / "log.txt").read_text() and time.monotonic() < end:
         time.sleep(0.05)
     proc = jobs._procs[started["job"]]
-    os.kill(proc.pid, 9)                    # the worker only; its call goes on
-    proc.wait()
-    assert portable.lock_held(d / jobs.ALIVE)
-    assert jobs.status(started["job"], ws.root)["status"] == "running"
-    with pytest.raises(jobs.JobError, match="still running on alpha"):
-        jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
-    end = time.monotonic() + 30
+    try:
+        os.kill(proc.pid, 9)                # the worker only; its call goes on until released
+        proc.wait()
+        assert portable.lock_held(d / jobs.ALIVE)
+        assert jobs.status(started["job"], ws.root)["status"] == "running"
+        with pytest.raises(jobs.JobError, match="still running on alpha"):
+            jobs.start(ws.root, "status", "alpha", [["status", "alpha"]])
+    finally:
+        release.write_text("go")
+    end = time.monotonic() + 60
     while portable.lock_held(d / jobs.ALIVE) and time.monotonic() < end:
         time.sleep(0.1)
     assert jobs.status(started["job"], ws.root)["status"] == "lost"

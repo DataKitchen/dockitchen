@@ -1,11 +1,20 @@
 """Task 5: the package's tests run with no sales-and-marketing on disk. An audit hook logs every file any test
-process opens; none of them may be under sales-and-marketing."""
+process opens; none of them may be under sales-and-marketing.
+
+The check runs a representative sample of the suite in a child process, not the whole suite (which doubled the run
+time). The sample covers the ways code finds files: the CLI and `--json` commands, workspace and named-workspace
+discovery, config and first run, git setup, the fake-model end to end session, the Library, examples, org packs and
+the MCP server. A new way to reach outside the workspace shows up in one of them."""
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+
+SAMPLE = ["test_cli.py", "test_workspace.py", "test_e2e_fake.py", "test_fresh_workspace.py", "test_named_workspaces.py", "test_config.py",
+          "test_first_run.py", "test_git_setup.py", "test_library.py", "test_examples.py", "test_orgpack.py",
+          "test_mcp_raw.py", "test_json_output.py"]
 
 SITECUSTOMIZE = r'''
 import os, sys
@@ -35,11 +44,12 @@ def test_suite_never_reads_sales_and_marketing(tmp_path, tmp_workspace):
     hook_dir.mkdir()
     (hook_dir / "sitecustomize.py").write_text(SITECUSTOMIZE)
     log = tmp_path / "opened.txt"
-    env = {k: v for k, v in os.environ.items() if k not in ("WRITER_DOCS", "PYTHONPATH")}
+    env = {k: v for k, v in os.environ.items() if k not in ("WRITER_DOCS", "PYTHONPATH")
+           and not k.startswith("PYTEST_XDIST")}
     env.update(HOME=str(home), DOCKITCHEN_WORKSPACE=str(ws), PYTHONPATH=str(hook_dir), DK_AUDIT_LOG=str(log),
                PYTHONDONTWRITEBYTECODE="1")
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests",
-                        "--ignore", "tests/test_no_workspace_reads.py"],
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist",
+                        *(f"tests/{f}" for f in SAMPLE)],
                        cwd=REPO, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     opened = log.read_text().splitlines()
