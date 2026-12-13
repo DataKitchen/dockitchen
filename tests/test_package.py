@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_version():
-    assert dockitchen.__version__ == "0.1.0" == importlib.metadata.version("dockitchen")
+    assert dockitchen.__version__ == "0.1.1" == importlib.metadata.version("dockitchen")
 
 
 def test_help_first_line():
@@ -28,7 +28,7 @@ def test_python_m():
 
 def test_version_flag():
     out = subprocess.run(["dockitchen", "--version"], capture_output=True, text=True, check=True).stdout
-    assert out.strip() == "dockitchen 0.1.0"
+    assert out.strip() == "dockitchen 0.1.1"
 
 
 def test_license():
