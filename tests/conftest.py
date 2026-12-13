@@ -161,6 +161,21 @@ ENGINE_WORKSPACE = {
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "new_ids: run with the real step and run ids (no old-style ids pin)")
+    config.addinivalue_line("markers", "trust_gate: run with the trust gate on (no DOCKITCHEN_TRUST=all)")
+
+
+@pytest.fixture(autouse=True)
+def _trust_all(request, monkeypatch):
+    """Tests run workspace code without asking (DOCKITCHEN_TRUST=all, as CI does), unless marked `trust_gate`; no
+    test reads a trust file from the shell. The approvals store is under the test's own HOME."""
+    from dockitchen import trust
+    monkeypatch.delenv(trust.ENV_FILE, raising=False)
+    if request.node.get_closest_marker("trust_gate"):
+        monkeypatch.delenv(trust.ENV, raising=False)
+    else:
+        monkeypatch.setenv(trust.ENV, "all")
+    monkeypatch.setattr(trust, "_warned", False)
+    monkeypatch.setattr(trust, "_checked", {})
 
 
 @pytest.fixture
