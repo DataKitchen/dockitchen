@@ -395,7 +395,13 @@ CASES.update({
     # 2.5 Task 7
 
 
-    # 2.5 Task 8
+    # a python file to approve: written under the ignored state folder, so the workspace stays clean
+    "trust list": lambda f: ["trust", "list", "--json"],
+    "trust approve": lambda f: ["trust", "approve", [(f.root / ".dockitchen").mkdir(exist_ok=True),
+                                                     (f.root / ".dockitchen" / "step.py").write_text("def run(d, t, n, c):\n    return d\n"),
+                                                     str(f.root / ".dockitchen" / "step.py")][2], "--yes", "--json"],
+    "trust forget": lambda f: ["trust", "forget", json.loads(_must(CASES["trust approve"](f), f.env, f.root))[
+                               "approved"][0]["sha256"], "--json"],
 
 
     # 2.5 Task 9

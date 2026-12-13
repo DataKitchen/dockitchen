@@ -1,0 +1,683 @@
+"""Trust for code (Step 2.5, Design call 10): code from a workspace, a template or an org pack runs only after the
+person approved it, by its content.
+
+Code that asks first: a python step file (the workspace's `actions` folder, a template's `plugins/`, a document's
+recipe), a step plugin named by the workspace's or the org pack's `plugins:` map (its manifest and the files it
+runs), a destination plugin file (and the publisher files next to it, which it may import), a template plugin's
+`venv` interpreter, and a `command` destination's `argv`. Installed packages (entry points) and DocKitchen's own
+bundled code are trusted by install and never ask.
+
+An approval is per content and place: the file's sha256 plus its real path, kept in the user's
+`<config dir>/dockitchen/trust.yaml`:
+
+    approved:
+      <sha256>: {path, paths: [every approved real path], kind, source, approved_at, by}
+
+A changed file (a new sha256) or a moved one (a path not in `paths`) asks again. A `command` destination's sha256 is
+that of the canonical JSON `{"argv": [...], "destination": <name>}`.
+
+`require(items)` is the gate the engine calls before it loads or runs such code:
+- every item approved (or bundled): return;
+- `DOCKITCHEN_TRUST=all` (or the global `--trust-all`): run it, with one warning on stderr per process;
+- on a terminal (stdin and stderr are TTYs, `--json` off, `DOCKITCHEN_TRUST` not `refuse`): show what will run and
+  ask `Run it? [y/N]`; yes approves and runs, anything else refuses;
+- otherwise refuse: write `.dockitchen/trust/pending/<sha256>.json` in the workspace (the app and
+  `dockitchen trust list --pending` read it) and raise TrustRefused, which the CLI turns into exit 2 with
+  `unapproved code: <kind> <path> (<source>); approve it with dockitchen trust approve <path>, or in the app`.
+
+`DOCKITCHEN_TRUST_FILE=<path>` adds approvals (same format, read only). Nothing here is written under a document's
+`recipe/`, `build/` or `steps/`, and nothing reaches a prompt, a snapshot or a step's inputs: trust is a gate in
+front of running code, never part of what a run records.
+
+`dockitchen trust list [--pending] | approve <path>... | --pending | --from-audit <file> [--yes] | forget <sha>`.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
+
+from dockitchen import jsonout
+from dockitchen.workspace import WorkspaceError
+
+ENV = "DOCKITCHEN_TRUST"            # all | refuse | unset
+ENV_FILE = "DOCKITCHEN_TRUST_FILE"  # extra approvals, same format as the store
+STORE = "trust.yaml"                # under the user config dir: store_path()
+PENDING = Path(".dockitchen") / "trust" / "pending"
+PREVIEW_LINES = 40
+KINDS = ("python-step", "step-plugin", "backend-plugin", "destination-plugin", "command-destination", "venv")
+FLAG = "--trust-all"
+
+_warned = False
+
+
+@dataclass(frozen=True)
+class CodeItem:
+    kind: str
+    name: str
+    path: str           # the real path (a command destination: its destination file, else the document's folder)
+    source: str         # workspace | pack:<name> | template:<name> | document:<doc> | entry-point:<dist> | bundled
+    sha256: str
+    preview: str        # the first 40 lines (a command destination: its argv)
+
+    def line(self) -> str:
+        return f"{self.kind} {self.path} ({self.source})"
+
+
+class TrustRefused(WorkspaceError):
+    """Code that is not approved, refused: one line per item. A WorkspaceError, so every command says it in one line
+    on stderr and exits 2 (and `--json` makes it the error object), as with no workspace."""
+
+    def __init__(self, items: list[CodeItem]):
+        self.items = list(items)
+        super().__init__("\n".join(f"unapproved code: {i.line()}; approve it with dockitchen trust approve "
+                                   f"{_quote(i.path)}, or in the app" for i in self.items))
+
+
+def _quote(path: str) -> str:
+    import shlex
+    return shlex.quote(path)
+
+
+# -- items ---------------------------------------------------------------------------------------------------------
+
+def _package_root() -> Path:
+    return Path(__file__).resolve().parent
+
+
+def is_bundled(path) -> bool:
+    """Is `path` DocKitchen's own installed code (trusted by install)?"""
+    try:
+        Path(path).resolve().relative_to(_package_root())
+        return True
+    except ValueError:
+        return False
+
+
+def _preview(data: bytes) -> str:
+    if b"\x00" in data[:8192]:
+        return f"(a binary file, {len(data)} bytes)"
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    more = len(lines) - PREVIEW_LINES
+    return "\n".join(lines[:PREVIEW_LINES]) + (f"\n… {more} more lines" if more > 0 else "")
+
+
+def item_for_file(kind: str, path, source: str, name: str | None = None) -> CodeItem:
+    """The item for a file: its real path, the sha256 of its bytes and its first lines. FileNotFoundError when it is
+    not there."""
+    real = Path(path).resolve()
+    data = real.read_bytes()
+    return CodeItem(kind, name or real.name, str(real), source, hashlib.sha256(data).hexdigest(), _preview(data))
+
+
+def command_sha(dest_name: str, argv: list[str]) -> str:
+    text = json.dumps({"argv": list(argv), "destination": dest_name}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def item_for_command(dest_name: str, argv: list[str], source: str, path: str = "") -> CodeItem:
+    """A `command` destination's argv: sha256 of the canonical JSON `{"argv": argv, "destination": dest_name}`."""
+    import shlex
+    return CodeItem("command-destination", dest_name, path or f"destination:{dest_name}", source,
+                    command_sha(dest_name, argv), " ".join(shlex.quote(a) for a in argv))
+
+
+def _settings():
+    from dockitchen import workspace
+    try:
+        return workspace.settings()
+    except WorkspaceError:
+        return None
+
+
+def _inside(path: Path, folder) -> bool:
+    if folder is None:
+        return False
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def source_of(path) -> str:
+    """Where a workspace file comes from: `pack:<name>` inside the org pack, `document:<doc>` inside a document's
+    folder, else `workspace`."""
+    s = _settings()
+    if s is not None and s.org_root is not None and _inside(path, s.org_root):
+        return f"pack:{s.org.name if s.org is not None else Path(s.org_root).name}"
+    if s is not None and _inside(path, s.docs):
+        from dockitchen.engine.config import is_doc
+        rel = Path(path).resolve().relative_to(Path(s.docs).resolve())
+        if len(rel.parts) > 1 and is_doc(Path(s.docs) / rel.parts[0]):
+            return f"document:{rel.parts[0]}"
+    return "workspace"
+
+
+def python_step_items(doc: str, run: str, path) -> list[CodeItem]:
+    """A python step's file: `template:<t>/...` (the document's template snapshot) is `template:<t>`, `actions/x.py`
+    the workspace's (or the pack's) actions folder, any other the document's recipe. Bundled code: none."""
+    if is_bundled(path) or not Path(path).is_file():     # a missing file: the step says so when it loads it
+        return []
+    if run.startswith("template:"):
+        parts = Path(run.split(":", 1)[1]).parts
+        source = f"template:{parts[0] if parts else '?'}"
+    elif Path(run).parts[:1] == ("actions",):
+        source = source_of(path)
+    else:
+        source = f"document:{doc}"
+    return [item_for_file("python-step", path, source, name=run)]
+
+
+def venv_item(name: str, python) -> CodeItem:
+    """A template plugin's interpreter from the workspace's `venvs:` map (a pack never sets venvs)."""
+    return item_for_file("venv", python, "workspace", name=name)
+
+
+def _pack_name() -> str:
+    s = _settings()
+    if s is not None and s.org is not None:
+        return s.org.name
+    return "pack"
+
+
+def plugin_source(registry_source: str) -> str | None:
+    """The trust source of a registry Plugin's `source`; None for entry points and bundled code (trusted)."""
+    head = registry_source.split(":", 1)[0]
+    if head == "workspace":
+        return "workspace"
+    if head == "pack":
+        return f"pack:{_pack_name()}"
+    return None
+
+
+def step_plugin_items(name: str, registry_source: str, manifest: dict) -> list[CodeItem]:
+    """A workspace's or pack's step plugin: its manifest file, each `command` entry that names a file in its folder,
+    and each `files:` entry. An entry point or a bundled step: none."""
+    source = plugin_source(registry_source)
+    path = manifest.get("_path")
+    if source is None or not path:
+        return []
+    folder = Path(path).resolve().parent
+    files = [Path(path)]
+    for arg in [*(manifest.get("command") or []), *(manifest.get("files") or [])]:
+        p = Path(str(arg))
+        p = p if p.is_absolute() else folder / p
+        if p.is_file() and p.resolve() not in [f.resolve() for f in files]:
+            files.append(p)
+    return [item_for_file("step-plugin", f, source, name=name) for f in files if not is_bundled(f)]
+
+
+def destination_file_items(path) -> list[CodeItem]:
+    """A destination plugin file and every other .py file in its folder (it may import them)."""
+    path = Path(path).resolve()
+    if is_bundled(path):
+        return []
+    source = source_of(path)
+    files = [path] + sorted(p for p in path.parent.glob("*.py") if p.resolve() != path and p.is_file())
+    return [item_for_file("destination-plugin", f, source) for f in files]
+
+
+def command_destination_item(argv: list[str], settings: dict) -> CodeItem:
+    """The item for a `command` publish: named after the destination file whose settings hold this argv (its
+    workspace or pack source); else after the document whose step set it."""
+    from dockitchen.engine import templates_lib as tl
+    try:
+        for name in tl.list_destinations():
+            d = tl.load_destination(name)
+            if (d.get("settings") or {}).get("argv") == list(argv):
+                f = tl.find("destinations", f"{name}.yaml").resolve()
+                return item_for_command(name, argv, source_of(f), str(f))
+    except Exception:  # noqa: BLE001 - a broken destination file: the document's own argv, below
+        pass
+    root = settings.get("doc_root")
+    doc = Path(str(root)).name if root else "?"
+    st = _command_step(doc, argv) if root else None
+    if st is not None:            # as `dockitchen audit` names it: the publish step's id and its file
+        return item_for_command(st.id, argv, f"document:{doc}", str(Path(st.path).resolve()))
+    return item_for_command("command", argv, f"document:{doc}", str(Path(str(root)).resolve()) if root else "")
+
+
+def _command_step(doc: str, argv: list[str], path: str | None = None):
+    """The document's `command` publish step whose argv is `argv` (or whose file is `path`); None when none."""
+    from dockitchen.engine.steps import list_steps
+    try:
+        steps = list_steps(doc)
+    except Exception:  # noqa: BLE001 - not a document here
+        return None
+    for st in steps:
+        if st.action != "publish" or st.publisher != "command" or not isinstance(st.extra.get("argv"), list):
+            continue
+        if path is not None:
+            if st.path and str(Path(st.path).resolve()) == str(Path(path).resolve()):
+                return st
+        elif [str(a) for a in st.extra["argv"]] == list(argv):
+            return st
+    return None
+
+
+# -- the store ------------------------------------------------------------------------------------------------------
+
+def store_path() -> Path:
+    """`$XDG_CONFIG_HOME/dockitchen/trust.yaml`, else `~/.config/dockitchen/trust.yaml` (beside config.yaml)."""
+    from dockitchen import userconfig
+    return userconfig.path().with_name(STORE)
+
+
+def _read(path: Path) -> dict:
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    approved = data.get("approved") if isinstance(data, dict) else None
+    return {str(k): v for k, v in approved.items() if isinstance(v, dict)} if isinstance(approved, dict) else {}
+
+
+def _paths(entry: dict) -> list[str]:
+    out = [str(p) for p in entry.get("paths") or [] if p]
+    if entry.get("path") and str(entry["path"]) not in out:
+        out.append(str(entry["path"]))
+    return out
+
+
+def _approvals() -> list[dict]:
+    """The store's entries and the trust file's, each `{<sha256>: entry}`."""
+    out = [_read(store_path())]
+    extra = os.environ.get(ENV_FILE)
+    if extra:
+        out.append(_read(Path(extra).expanduser()))
+    return out
+
+
+def approved(item: CodeItem) -> bool:
+    if item.source == "bundled" or item.source.startswith("entry-point:"):
+        return True
+    return any(item.path in _paths(a[item.sha256]) for a in _approvals() if item.sha256 in a)
+
+
+def _save(entries: dict) -> None:
+    f = store_path()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    text = yaml.safe_dump({"approved": entries}, sort_keys=True, allow_unicode=True)
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".trust-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, f)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def approve(items: list[CodeItem], by: str) -> None:
+    """Remember each item (its sha256 and real path) and drop it from the workspace's pending folder."""
+    entries = _read(store_path())
+    for i in items:
+        entry = entries.get(i.sha256) or {}
+        entries[i.sha256] = {"path": i.path, "paths": sorted(set(_paths(entry)) | {i.path}), "kind": i.kind,
+                             "source": i.source, "approved_at": _now(), "by": by}
+    _save(entries)
+    root = _root()
+    if root is not None:
+        for i in items:
+            (root / PENDING / f"{i.sha256}.json").unlink(missing_ok=True)
+
+
+def forget(sha: str) -> list[str]:
+    """Forget the approval whose sha256 is `sha` or starts with it (at least 6 characters): the shas forgotten.
+    ValueError when none or more than one match."""
+    sha = sha.strip().lower()
+    if len(sha) < 6:
+        raise ValueError("name at least 6 characters of the sha256 (dockitchen trust list shows 12)")
+    entries = _read(store_path())
+    hits = [k for k in entries if k.startswith(sha)]
+    if not hits:
+        raise ValueError(f"no approval {sha}")
+    if len(hits) > 1:
+        raise ValueError(f"{sha} names {len(hits)} approvals; give more of the sha256")
+    del entries[hits[0]]
+    _save(entries)
+    return hits
+
+
+# -- pending ----------------------------------------------------------------------------------------------------------
+
+def _root() -> Path | None:
+    s = _settings()
+    return Path(s.root) if s is not None else None
+
+
+def pending_dir(root: Path) -> Path:
+    return Path(root) / PENDING
+
+
+def _write_pending(items: list[CodeItem], argv: dict[str, list[str]] | None = None) -> None:
+    """One file per item under `.dockitchen/trust/pending/` (the folder ignores itself), for the app and
+    `trust list --pending`. Never under a document."""
+    root = _root()
+    if root is None:
+        return
+    d = pending_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    ignore = d.parent / ".gitignore"
+    if not ignore.is_file() or ignore.read_text(encoding="utf-8") != "*\n":
+        ignore.write_text("*\n", encoding="utf-8")
+    for i in items:
+        record = {**asdict(i), "asked_at": _now(), "ppid": os.getppid()}
+        if i.kind == "command-destination" and argv and i.sha256 in argv:
+            record["argv"] = argv[i.sha256]
+        tmp = d / f".{i.sha256}.tmp"
+        tmp.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, d / f"{i.sha256}.json")
+
+
+def pending_records(root: Path) -> list[dict]:
+    d = pending_dir(root)
+    out = []
+    for f in sorted(d.glob("*.json")) if d.is_dir() else []:
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("sha256") == f.stem:
+            out.append(rec)
+    return out
+
+
+def item_of(rec: dict) -> CodeItem:
+    return CodeItem(**{k: str(rec.get(k) or "") for k in ("kind", "name", "path", "source", "sha256", "preview")})
+
+
+def pending(root: Path) -> list[CodeItem]:
+    """The items the workspace at `root` refused and nobody approved since."""
+    return [item_of(r) for r in pending_records(root)]
+
+
+def current(rec: dict) -> CodeItem | None:
+    """The item a pending record names, as it is now: the file read again (None when it is gone), or a command's
+    argv hashed again."""
+    if rec.get("kind") == "command-destination":
+        argv = rec.get("argv")
+        if not isinstance(argv, list):
+            return None
+        return item_for_command(str(rec.get("name")), [str(a) for a in argv], str(rec.get("source")),
+                                str(rec.get("path")))
+    try:
+        return item_for_file(str(rec.get("kind")), str(rec.get("path")), str(rec.get("source")),
+                             name=str(rec.get("name") or "") or None)
+    except OSError:
+        return None
+
+
+# -- the gate ---------------------------------------------------------------------------------------------------------
+
+def take_flag(argv: list[str]) -> list[str]:
+    """Pull the global `--trust-all` out of argv (before `--`): it sets DOCKITCHEN_TRUST=all for this run and the
+    commands it starts."""
+    head = argv[:argv.index("--")] if "--" in argv else argv
+    if FLAG not in head:
+        return argv
+    os.environ[ENV] = "all"
+    return [a for a in head if a != FLAG] + argv[len(head):]
+
+
+def _interactive() -> bool:
+    try:
+        return sys.stdin.isatty() and sys.stderr.isatty() and not jsonout.active()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _show(items: list[CodeItem], out) -> None:
+    for i in items:
+        print(f"{i.kind}  {i.source}  {i.path}  {i.sha256[:12]}", file=out)
+        for ln in i.preview.splitlines():
+            print(f"    | {ln}", file=out)
+
+
+def _ask(items: list[CodeItem], question: str) -> bool:
+    sources = ", ".join(dict.fromkeys(i.source for i in items))
+    print(f"This runs code from {sources} that you have not approved:", file=sys.stderr)
+    _show(items, sys.stderr)
+    sys.stderr.flush()
+    try:
+        answer = input(question)
+    except EOFError:
+        answer = ""
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _unique(items) -> list[CodeItem]:
+    seen, out = set(), []
+    for i in items:
+        if (i.sha256, i.path) not in seen:
+            seen.add((i.sha256, i.path))
+            out.append(i)
+    return out
+
+
+def require(items) -> None:
+    """Return when every item may run; else ask on a terminal, or refuse (TrustRefused) and record it as pending."""
+    global _warned
+    todo = _unique(i for i in ([items] if isinstance(items, CodeItem) else items) if not approved(i))
+    if not todo:
+        return
+    mode = (os.environ.get(ENV) or "").strip().lower()
+    if mode == "all":
+        if not _warned:
+            _warned = True
+            print(f"warning: {ENV}=all: code nobody approved runs without asking ({todo[0].line()})",
+                  file=sys.stderr, flush=True)
+        return
+    if mode != "refuse" and _interactive():
+        if _ask(todo, "Run it? [y/N] "):
+            from dockitchen import identity
+            approve(todo, identity.user())
+            return
+        raise TrustRefused(todo)
+    argv = {}
+    for i in todo:
+        if i.kind == "command-destination":
+            argv[i.sha256] = _argv_of(i)
+    _write_pending(todo, argv)
+    raise TrustRefused(todo)
+
+
+def _argv_of(item: CodeItem) -> list[str]:
+    import shlex
+    try:
+        return shlex.split(item.preview)
+    except ValueError:
+        return []
+
+
+# -- the command ----------------------------------------------------------------------------------------------------
+
+def _row(i: CodeItem, status: str | None = None) -> dict:
+    out = {"sha256": i.sha256, "kind": i.kind, "name": i.name, "source": i.source, "path": i.path}
+    return {**out, "status": status} if status else out
+
+
+def _list(args) -> int:
+    rows: list[tuple[CodeItem, str]] = []
+    root = _root()
+    pend = pending(root) if root is not None else []
+    if not args.pending:
+        for sha, entry in sorted(_read(store_path()).items()):
+            for p in _paths(entry):
+                rows.append((CodeItem(str(entry.get("kind") or "?"), Path(p).name, p,
+                                      str(entry.get("source") or "?"), sha, ""), "approved"))
+    rows += [(i, "pending") for i in pend]
+    for i, status in rows:
+        print(f"{i.sha256[:12]}  {i.kind}  {i.source}  {i.path}  {status}")
+    if not rows:
+        print("nothing pending" if args.pending else "nothing approved or pending")
+    jsonout.put(items=[_row(i, s) for i, s in rows])
+    return 0
+
+
+def _audit_items(file: Path) -> tuple[list[CodeItem], list[dict]]:
+    """The items of an audit's `runs_code` list (dockitchen audit --json), read again from disk; an entry whose
+    content changed since the audit, or that cannot be read, is refused."""
+    try:
+        data = json.loads(Path(file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"cannot read the audit {file}: {e}") from None
+    entries = data.get("runs_code") if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        raise ValueError(f"{file} holds no runs_code list (make it with dockitchen audit --json)")
+    items, refused = [], []
+    for e in entries:
+        if not isinstance(e, dict) or e.get("trusted_by_install"):
+            continue
+        kind, path, source = str(e.get("kind") or ""), str(e.get("path") or ""), str(e.get("source") or "workspace")
+        name = str(e.get("name") or "") or None
+        try:
+            if kind == "command-destination" and source.startswith("document:"):
+                st = _command_step(source.split(":", 1)[1], [], path=path)
+                if st is None:
+                    raise ValueError("no command publish step in that file")
+                got = [item_for_command(st.id, [str(a) for a in st.extra["argv"]], source,
+                                        str(Path(path).resolve()))]
+            elif kind == "command-destination":
+                dest = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+                argv = (dest.get("settings") or {}).get("argv")
+                if not isinstance(argv, list):
+                    raise ValueError("no settings.argv in the destination file")
+                got = [item_for_command(str(dest.get("name") or name or Path(path).stem), [str(a) for a in argv],
+                                        source, str(Path(path).resolve()))]
+            elif kind == "step-plugin" and Path(path).name.endswith((".yaml", ".yml")):
+                manifest = {**(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}), "_path": path}
+                got = [CodeItem(i.kind, i.name, i.path, source, i.sha256, i.preview)
+                       for i in step_plugin_items(name or Path(path).parent.name, "workspace", manifest)]
+            else:
+                got = [item_for_file(kind or "python-step", path, source, name=name)]
+        except (OSError, ValueError, yaml.YAMLError) as err:
+            refused.append({"path": path, "reason": f"cannot read it: {err}"})
+            continue
+        want = str(e.get("sha256") or "")
+        mine = next((i for i in got if i.path == str(Path(path).resolve())), got[0] if got else None)
+        if want and mine is not None and mine.sha256 != want:
+            refused.append({"path": path, "reason": "it changed since the audit; run dockitchen audit again"})
+            continue
+        items += got
+    return _unique(items), refused
+
+
+def _guess(path: Path) -> CodeItem:
+    """A file named on the command line: the pending item at that path when there is one, else a python step (a .py
+    file), a step plugin (a plugin.yaml) or a file, from where it lives."""
+    root = _root()
+    real = str(path.resolve())
+    if root is not None:
+        for rec in pending_records(root):
+            if rec.get("path") == real:
+                now = current(rec)
+                if now is not None:
+                    return now
+    kind = "python-step" if path.suffix == ".py" else "step-plugin" if path.name == "plugin.yaml" else "python-step"
+    return item_for_file(kind, path, source_of(path))
+
+
+def _approve(args) -> int:
+    modes = sum(bool(x) for x in (args.paths, args.pending, args.from_audit, args.sha))
+    if modes != 1:
+        print("dockitchen trust approve: name the files, or --pending, or --from-audit <file> (one of them)",
+              file=sys.stderr)
+        return 2
+    items: list[CodeItem] = []
+    refused: list[dict] = []
+    root = _root()
+    if args.paths:
+        for p in args.paths:
+            try:
+                items.append(_guess(Path(p).expanduser()))
+            except OSError as e:
+                refused.append({"path": p, "reason": f"cannot read it: {e.strerror or e}"})
+    elif args.from_audit:
+        try:
+            items, refused = _audit_items(Path(args.from_audit).expanduser())
+        except ValueError as e:
+            print(f"dockitchen trust approve: {e}", file=sys.stderr)
+            return 2
+    else:
+        recs = pending_records(root) if root is not None else []
+        if args.sha:
+            wanted = {s.lower() for s in args.sha}
+            found = {r["sha256"] for r in recs}
+            refused += [{"path": s, "reason": "not pending"} for s in sorted(wanted - found)]
+            recs = [r for r in recs if r["sha256"] in wanted]
+        for rec in recs:
+            now = current(rec)
+            if now is None:
+                refused.append({"path": str(rec.get("path")), "reason": "it is gone"})
+            elif now.sha256 != rec["sha256"]:
+                refused.append({"path": str(rec.get("path")), "reason": "the file changed; look again"})
+            else:
+                items.append(now)
+    items = _unique(items)
+    for r in refused:
+        print(f"not approved: {r['path']}: {r['reason']}", file=sys.stderr)
+    jsonout.put(approved=[], refused=refused)
+    if not items:
+        print("nothing to approve")
+        return 2 if refused else 0
+    if not args.yes:
+        if not _interactive():
+            print("dockitchen trust approve: not on a terminal; read the list (dockitchen trust list --pending) "
+                  "and pass --yes to approve it", file=sys.stderr)
+            return 2
+        if not _ask(items, f"Approve {len(items)} item{'s' if len(items) != 1 else ''}? [y/N] "):
+            print("nothing approved")
+            return 2
+    else:
+        _show(items, sys.stdout)
+    from dockitchen import identity
+    approve(items, identity.user())
+    print(f"approved {len(items)} item{'s' if len(items) != 1 else ''}")
+    jsonout.put(approved=[_row(i) for i in items], refused=refused)
+    return 2 if refused else 0
+
+
+def _forget(args) -> int:
+    try:
+        gone = forget(args.sha)
+    except ValueError as e:
+        print(f"dockitchen trust forget: {e}", file=sys.stderr)
+        return 2
+    print(f"forgot {gone[0][:12]}")
+    jsonout.put(forgot=gone)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="dockitchen trust",
+                                 description="Approve code from a workspace, template or org pack before it runs.")
+    sp = ap.add_subparsers(dest="action", required=True)
+    ls = sp.add_parser("list", help="the approved code and what waits for approval (<sha12> <kind> <source> <path> "
+                                    "approved|pending)")
+    ls.add_argument("--pending", action="store_true", help="only what this workspace refused and nobody approved")
+    ap_ = sp.add_parser("approve", help="approve files, everything pending, or an audit's list")
+    ap_.add_argument("paths", nargs="*", metavar="PATH", help="files to approve as they are now")
+    ap_.add_argument("--pending", action="store_true", help="everything this workspace refused, unchanged since")
+    ap_.add_argument("--from-audit", metavar="FILE", help="the runs_code list of dockitchen audit --json")
+    ap_.add_argument("--sha", action="append", metavar="SHA256",
+                     help="a pending item by its sha256 (repeatable); refused when its file changed since")
+    ap_.add_argument("--yes", action="store_true", help="approve without asking (needed when not on a terminal)")
+    fg = sp.add_parser("forget", help="forget an approval: the next run asks again")
+    fg.add_argument("sha", metavar="SHA", help="the sha256, or its first 12 characters (dockitchen trust list)")
+    args = ap.parse_args(argv)
+    return {"list": _list, "approve": _approve, "forget": _forget}[args.action](args)

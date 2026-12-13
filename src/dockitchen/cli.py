@@ -26,7 +26,7 @@ FORWARDING = {
     # 2.5 Task 6: sync
 
 
-    # 2.5 Task 8: trust
+    "trust": ("trust", "approve code from a workspace, template or org pack before it runs: list | approve | forget"),
 
 
     # 2.5 Task 9: audit
@@ -180,7 +180,9 @@ def main(argv: list[str] | None = None) -> int:
             os.environ[workspace.ENV] = str(workspace.resolve(flag))
         return _main(argv)
     try:
-        # 2.5 Task 8: --trust-all
+        if "--trust-all" in (argv[:argv.index("--")] if "--" in argv else argv):    # sets DOCKITCHEN_TRUST=all
+            from dockitchen import trust
+            argv = trust.take_flag(argv)
         flag, argv = _take_workspace_flag(argv)
         respect, argv = _take_respect_claims(argv)
         if respect:                 # child processes inherit it

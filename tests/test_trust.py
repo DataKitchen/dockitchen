@@ -1,0 +1,382 @@
+"""The trust prompt for code (Step 2.5 Task 8, Design call 10): a workspace's, a template's or an org pack's code runs
+only after the person approved it, by content and real path. Every test here runs with the gate on (`trust_gate`):
+no DOCKITCHEN_TRUST=all from conftest. The approvals store is under the test's own HOME. `doc` is conftest's (demo, s001 run)."""
+from __future__ import annotations
+
+import builtins
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from dockitchen import trust, workspace
+from dockitchen.engine.config import doc_paths
+from dockitchen.engine.store import latest_run
+from engine_helpers import SAMPLE, add
+
+pytestmark = [pytest.mark.trust_gate, pytest.mark.usefixtures("engine_env")]
+
+STEP = ('from pathlib import Path\n'
+        'def run(doc, target, note, ctx):\n'
+        '    Path(ctx.run_dir, "ran.txt").write_text("ran")\n'
+        '    ctx.log("step ran")\n'
+        '    return doc\n')
+
+
+def _ws() -> Path:
+    return Path(os.environ["DOCKITCHEN_WORKSPACE"])
+
+
+def _set_ws(**keys) -> None:
+    f = _ws() / workspace.FILE
+    data = yaml.safe_load(f.read_text()) or {}
+    data.update(keys)
+    f.write_text(yaml.safe_dump(data, sort_keys=False))
+    workspace._load.cache_clear()
+
+
+def _python_step(doc, name="step.py", sid="s002", text=STEP, **kw) -> Path:
+    code = doc_paths(doc).recipe / "code" / name
+    code.parent.mkdir(parents=True, exist_ok=True)
+    code.write_text(text)
+    add(doc, sid, after="s001", action="python", run=f"code/{name}", **kw)
+    return code
+
+
+def _cli(capsys, *argv) -> tuple[int, str, str]:
+    from dockitchen.cli import main
+    capsys.readouterr()
+    code = main([str(a) for a in argv])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def _pending() -> list[Path]:
+    return sorted((_ws() / trust.PENDING).glob("*.json"))
+
+
+def _answer(monkeypatch, reply: str | None) -> list[str]:
+    """A terminal that answers `reply` (None: a terminal that must not be asked)."""
+    asked: list[str] = []
+    monkeypatch.setattr(trust, "_interactive", lambda: True)
+
+    def ask(prompt=""):
+        asked.append(prompt)
+        if reply is None:
+            raise AssertionError(f"asked: {prompt}")
+        return reply
+    monkeypatch.setattr(builtins, "input", ask)
+    return asked
+
+
+def test_python_step_unapproved_refused_noninteractive(doc, capsys):
+    code_file = _python_step(doc)
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2
+    real = code_file.resolve()
+    assert (f"unapproved code: python-step {real} (document:{doc}); approve it with dockitchen trust approve "
+            f"{real}, or in the app") in err
+    assert latest_run(doc, "s002") is None and not (doc_paths(doc).build / "s002").exists()
+    sha = hashlib.sha256(code_file.read_bytes()).hexdigest()
+    assert [p.name for p in _pending()] == [f"{sha}.json"]
+    rec = json.loads(_pending()[0].read_text())
+    assert rec["kind"] == "python-step" and rec["path"] == str(real) and "def run(doc" in rec["preview"]
+    assert (_ws() / ".dockitchen" / "trust" / ".gitignore").read_text() == "*\n"
+    code, out, err = _cli(capsys, "trust", "list", "--pending")
+    assert code == 0 and f"{sha[:12]}  python-step  document:{doc}  {real}  pending" in out
+
+
+def test_tty_prompt_yes_runs_and_remembers(doc, capsys, monkeypatch):
+    code_file = _python_step(doc)
+    asked = _answer(monkeypatch, "y")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 0, out + err
+    assert asked == ["Run it? [y/N] "] and "def run(doc, target, note, ctx):" in err
+    assert (latest_run(doc, "s002") / "ran.txt").read_text() == "ran"
+    store = yaml.safe_load(trust.store_path().read_text())["approved"]
+    sha = hashlib.sha256(code_file.read_bytes()).hexdigest()
+    assert store[sha]["path"] == str(code_file.resolve()) and store[sha]["kind"] == "python-step"
+    assert oct(trust.store_path().stat().st_mode & 0o777) == "0o600"
+    _answer(monkeypatch, None)              # remembered: no question the second time
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    assert not _pending()
+
+
+def test_tty_prompt_no_refuses(doc, capsys, monkeypatch):
+    _python_step(doc)
+    _answer(monkeypatch, "n")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and "unapproved code: python-step" in err
+    assert latest_run(doc, "s002") is None and not _pending()
+    assert not trust.store_path().exists()
+
+
+def test_refuse_mode_never_asks(doc, capsys, monkeypatch):
+    _python_step(doc)
+    _answer(monkeypatch, None)
+    monkeypatch.setenv(trust.ENV, "refuse")
+    assert _cli(capsys, "run", doc, "s002")[0] == 2 and len(_pending()) == 1
+
+
+def test_changed_file_asks_again(doc, capsys):
+    code_file = _python_step(doc)
+    trust.approve(trust.python_step_items(doc, "code/step.py", code_file), "pat")
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    code_file.write_text(STEP + "# one more line\n")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and "unapproved code: python-step" in err
+
+
+def test_moved_file_asks_again(doc, capsys):
+    code_file = _python_step(doc)
+    trust.approve(trust.python_step_items(doc, "code/step.py", code_file), "pat")
+    other = _python_step(doc, name="other.py", sid="s003")      # the same bytes at another path
+    assert hashlib.sha256(other.read_bytes()).digest() == hashlib.sha256(code_file.read_bytes()).digest()
+    code, out, err = _cli(capsys, "run", doc, "s003")
+    assert code == 2 and f"python-step {other.resolve()}" in err
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+
+
+def test_template_plugin_and_venv_gated(doc, capsys):
+    plugin = doc_paths(doc).recipe / "template" / "files" / "post" / "plugins" / "img.py"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_text(STEP)
+    _set_ws(venvs={"img": sys.executable})
+    add(doc, "s002", after="s001", action="python", run="template:post/plugins/img.py", extra={"venv": "img"})
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and f"unapproved code: python-step {plugin.resolve()} (template:post)" in err
+    trust.approve(trust.python_step_items(doc, "template:post/plugins/img.py", plugin), "pat")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and f"unapproved code: venv {Path(sys.executable).resolve()} (workspace)" in err
+    assert latest_run(doc, "s002") is None
+    kinds = {json.loads(p.read_text())["kind"] for p in _pending()}
+    assert kinds == {"venv"}            # the approved plugin file left the pending folder
+
+
+def _echo_pack(name="acme") -> Path:
+    """The echo step plugin in an org pack inside the workspace."""
+    pack = _ws() / "org"
+    shutil.copytree(Path(__file__).resolve().parent / "fixtures" / "steps", pack / "plugins" / "echo")
+    (pack / "dockitchen.org.yaml").write_text(yaml.safe_dump({"name": name,
+                                                              "plugins": {"echo": "plugins/echo/plugin.yaml"}}))
+    _set_ws(org={"name": name, "path": "org"})
+    return pack / "plugins" / "echo" / "plugin.yaml"
+
+
+def test_pack_step_plugin_gated_entry_point_not(doc, capsys):
+    manifest = _echo_pack()
+    add(doc, "s002", after="s001", action="plugin", plugin="echo")
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and f"unapproved code: step-plugin {manifest.resolve()} (pack:acme)" in err
+    paths = {json.loads(p.read_text())["path"] for p in _pending()}
+    assert paths == {str(manifest.resolve()), str((manifest.parent / "echo_step.py").resolve())}
+    assert latest_run(doc, "s002") is None
+    data = {**yaml.safe_load(manifest.read_text()), "_path": str(manifest)}
+    assert trust.step_plugin_items("echo", "entry-point:some-dist", data) == []
+    assert trust.step_plugin_items("echo", "bundled", data) == []
+    assert len(trust.step_plugin_items("echo", f"pack:{manifest}", data)) == 2
+
+
+def test_destination_plugin_file_gated(doc, tmp_path):
+    pubs = tmp_path / "pubs"
+    pubs.mkdir()
+    canary = tmp_path / "canary"
+    (pubs / "mine.py").write_text(f"from pathlib import Path\nPath({str(canary)!r}).write_text('x')\n"
+                                  "def mine(doc, settings):\n    return None\n")
+    (pubs / "_helper.py").write_text("X = 1\n")
+    _set_ws(publishers={"mine": str(pubs / "mine.py")})
+    from dockitchen.publishers import get_publisher
+    with pytest.raises(trust.TrustRefused) as e:
+        get_publisher("mine")
+    assert not canary.exists()
+    assert {i.path for i in e.value.items} == {str((pubs / "mine.py").resolve()), str((pubs / "_helper.py").resolve())}
+    assert {i.kind for i in e.value.items} == {"destination-plugin"}
+    trust.approve(e.value.items, "pat")
+    assert callable(get_publisher("mine").publish) and canary.exists()
+
+
+def test_command_destination_argv_gated_dry_run_not(doc, tmp_path):
+    from dockitchen.engine.document import Document
+    from dockitchen.publishers.command import CommandDestination
+    canary = tmp_path / "canary"
+    settings = {"argv": ["touch", str(canary)], "doc_root": str(doc_paths(doc).root)}
+    d = Document.parse(SAMPLE)
+    assert CommandDestination().publish(d, dict(settings), dry_run=True).target == "(dry run)"
+    with pytest.raises(trust.TrustRefused) as e:
+        CommandDestination().publish(d, dict(settings))
+    assert not canary.exists()
+    item = e.value.items[0]
+    assert item.kind == "command-destination" and item.source == f"document:{doc}"
+    assert item.sha256 == hashlib.sha256(json.dumps({"argv": ["touch", str(canary)], "destination": "command"},
+                                                    sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    rec = json.loads(_pending()[0].read_text())
+    assert rec["argv"] == ["touch", str(canary)] and trust.current(rec) == item
+    trust.approve([item], "pat")
+    CommandDestination().publish(d, dict(settings))
+    assert canary.exists()
+    other = {**settings, "argv": ["touch", str(tmp_path / "other")]}       # another argv asks again
+    with pytest.raises(trust.TrustRefused):
+        CommandDestination().publish(d, other)
+
+
+def test_command_destination_named_after_its_file(template_ws):
+    from dockitchen.engine.document import Document
+    from dockitchen.publishers.command import CommandDestination
+    dest = template_ws["docs"] / "destinations" / "pipe.yaml"
+    dest.write_text(yaml.safe_dump({"name": "pipe", "label": "Pipe", "runs": "command", "how": "a program",
+                                    "settings": {"argv": ["cat"]}}))
+    with pytest.raises(trust.TrustRefused) as e:
+        CommandDestination().publish(Document.parse(SAMPLE), {"argv": ["cat"]})
+    item = e.value.items[0]
+    assert (item.name, item.path, item.source) == ("pipe", str(dest.resolve()), "workspace")
+
+
+def test_env_all_allows_with_one_warning(doc, capsys, monkeypatch):
+    monkeypatch.setenv(trust.ENV, "all")
+    _python_step(doc)
+    _python_step(doc, name="two.py", sid="s003", text=STEP + "# two\n")
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    code, out, err2 = _cli(capsys, "run", doc, "s003")
+    assert code == 0
+    assert (latest_run(doc, "s002") / "ran.txt").exists() and (latest_run(doc, "s003") / "ran.txt").exists()
+    assert not _pending() and not trust.store_path().exists()
+    # one warning per process: the first run said it, the second did not
+    assert "DOCKITCHEN_TRUST=all" not in err2
+
+
+def test_env_all_warns_on_stderr(doc, capsys, monkeypatch):
+    monkeypatch.setenv(trust.ENV, "all")
+    _python_step(doc)
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 0 and err.count("warning: DOCKITCHEN_TRUST=all") == 1
+
+
+def test_trust_file_allows(doc, capsys, monkeypatch, tmp_path):
+    code_file = _python_step(doc)
+    sha = hashlib.sha256(code_file.read_bytes()).hexdigest()
+    f = tmp_path / "team-trust.yaml"
+    f.write_text(yaml.safe_dump({"approved": {sha: {"path": str(code_file.resolve()), "kind": "python-step",
+                                                    "source": f"document:{doc}", "approved_at": "x", "by": "ci"}}}))
+    monkeypatch.setenv(trust.ENV_FILE, str(f))
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    assert not trust.store_path().exists()          # read only
+
+
+def test_global_trust_all_flag(doc, capsys, monkeypatch):
+    monkeypatch.delenv(trust.ENV, raising=False)
+    _python_step(doc)
+    code, out, err = _cli(capsys, "--trust-all", "run", doc, "s002")
+    assert code == 0 and "warning: DOCKITCHEN_TRUST=all" in err
+    assert os.environ[trust.ENV] == "all"          # child commands inherit it
+    assert (latest_run(doc, "s002") / "ran.txt").exists()
+
+
+def test_approve_from_audit_list(doc, capsys, tmp_path):
+    good = _python_step(doc)
+    stale = _python_step(doc, name="stale.py", sid="s003", text=STEP + "# stale\n")
+    entry = lambda p, sha: {"kind": "python-step", "name": p.name, "path": str(p), "source": f"document:{doc}",  # noqa: E731
+                            "sha256": sha, "runs": "python", "trusted_by_install": False}
+    audit = {"workspace": str(_ws()), "hosts": [], "notes": [], "runs_code": [
+        entry(good, hashlib.sha256(good.read_bytes()).hexdigest()),
+        entry(stale, "0" * 64),
+        {"kind": "step-plugin", "name": "word-count", "path": "/nowhere", "source": "bundled", "sha256": "1" * 64,
+         "runs": "python", "trusted_by_install": True}]}
+    f = tmp_path / "a.json"
+    f.write_text(json.dumps(audit))
+    code, out, err = _cli(capsys, "trust", "approve", "--from-audit", f)
+    assert code == 2 and "pass --yes" in err and not trust.store_path().exists()     # not on a terminal
+    code, out, err = _cli(capsys, "trust", "approve", "--from-audit", f, "--yes")
+    assert code == 2 and f"not approved: {stale}: it changed since the audit" in err
+    assert "approved 1 item" in out and f"python-step  document:{doc}  {good.resolve()}" in out
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    assert _cli(capsys, "run", doc, "s003")[0] == 2
+
+
+def test_approve_paths_pending_and_forget(doc, capsys):
+    code_file = _python_step(doc)
+    assert _cli(capsys, "run", doc, "s002")[0] == 2
+    code, out, err = _cli(capsys, "trust", "approve", "--pending", "--yes")
+    assert code == 0 and "approved 1 item" in out and not _pending()
+    sha = hashlib.sha256(code_file.read_bytes()).hexdigest()
+    code, out, err = _cli(capsys, "trust", "list")
+    assert f"{sha[:12]}  python-step  document:{doc}  {code_file.resolve()}  approved" in out
+    assert _cli(capsys, "trust", "forget", sha[:12])[0] == 0
+    assert _cli(capsys, "run", doc, "s002")[0] == 2
+    code, out, err = _cli(capsys, "trust", "approve", code_file, "--yes")
+    assert code == 0 and _cli(capsys, "run", doc, "s002")[0] == 0
+    assert _cli(capsys, "trust", "forget", "abc")[0] == 2
+
+
+def test_pending_item_that_changed_is_not_approved(doc, capsys):
+    code_file = _python_step(doc)
+    assert _cli(capsys, "run", doc, "s002")[0] == 2
+    code_file.write_text(STEP + "import os  # added after it asked\n")
+    code, out, err = _cli(capsys, "trust", "approve", "--pending", "--yes")
+    assert code == 2 and "the file changed; look again" in err and not trust.store_path().exists()
+
+
+def test_bundled_steps_never_ask(doc, monkeypatch):
+    from dockitchen.backends.fake import FakeBackend
+    from dockitchen.engine.runner import run_step
+    monkeypatch.setenv(trust.ENV, "refuse")
+    add(doc, "s002", after="s001", action="plugin", plugin="word-count")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    assert trust.python_step_items(doc, "actions/x.py", Path(trust.__file__)) == []
+    assert trust.destination_file_items(Path(trust.__file__).parent / "publishers" / "file.py") == []
+    assert not _pending()
+
+
+def _snapshot(root: Path) -> dict:
+    """The document's recorded files: recipe/, build/ and steps/ (not the working copy a command writes)."""
+    return {p.relative_to(root).as_posix(): p.read_bytes() for d in ("recipe", "build", "steps")
+            for p in sorted((root / d).rglob("*")) if p.is_file()}
+
+
+def test_trust_records_nothing_in_documents(doc, capsys, monkeypatch):
+    code_file = _python_step(doc)
+    root = doc_paths(doc).root
+    before = _snapshot(root)
+    assert _cli(capsys, "run", doc, "s002")[0] == 2          # a refusal leaves the document as it was
+    assert _snapshot(root) == before
+    monkeypatch.setenv(trust.ENV, "all")
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    run_all = latest_run(doc, "s002")
+    inputs_all = (run_all / "inputs.yaml").read_text()
+    lock = root / "recipe" / "lock.yaml"
+    lock_all = lock.read_bytes() if lock.exists() else None
+    monkeypatch.delenv(trust.ENV)
+    trust.approve(trust.python_step_items(doc, "code/step.py", code_file), "pat")
+    assert _cli(capsys, "run", doc, "s002")[0] == 0
+    run_ok = latest_run(doc, "s002")
+    assert run_ok != run_all
+    assert (run_ok / "inputs.yaml").read_text() == inputs_all
+    assert (lock.read_bytes() if lock.exists() else None) == lock_all
+    for p in (q for d in ("recipe", "build", "steps") for q in (root / d).rglob("*")):
+        if p.is_file():
+            assert b"trust" not in p.read_bytes().lower(), p
+
+
+def test_from_audit_command_step_matches_the_publish(doc, tmp_path, capsys):
+    """An audit names a document's `command` publish step by its id and file, hashing {argv, destination: <id>}
+    (audit.command_sha): approving that entry lets the publish run."""
+    from dockitchen.engine.document import Document
+    from dockitchen.publishers.command import CommandDestination
+    canary = tmp_path / "canary"
+    argv = ["touch", str(canary)]
+    st = add(doc, "s002", after="s001", action="publish", publisher="command", extra={"argv": argv})
+    sha = hashlib.sha256(json.dumps({"argv": argv, "destination": "s002"}, sort_keys=True,
+                                    separators=(",", ":")).encode()).hexdigest()
+    f = tmp_path / "a.json"
+    f.write_text(json.dumps({"runs_code": [{"kind": "command-destination", "name": "s002", "path": str(st.path.resolve()),
+                                            "source": f"document:{doc}", "sha256": sha, "runs": "touch",
+                                            "trusted_by_install": False}]}))
+    code, out, err = _cli(capsys, "trust", "approve", "--from-audit", f, "--yes")
+    assert code == 0, out + err
+    CommandDestination().publish(Document.parse(SAMPLE), {"argv": argv, "doc_root": str(doc_paths(doc).root)})
+    assert canary.exists()
