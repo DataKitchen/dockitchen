@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from datetime import datetime, timezone
 
 import pytest
@@ -42,7 +41,7 @@ def test_run_cli_free_text_via_stdin(f, monkeypatch):
     monkeypatch.setattr(portable, "popen_group", spy)
     obj = bridge.run_cli(["comment", "add", jc.DOC, "--body-file={file:body.md}", "--target=p1",
                           "--quote=Some words. $(touch q)"], {"body.md": TRICKY})
-    assert seen == [[sys.executable, "-m", "dockitchen.mcp_tools"]]      # nothing of the text on a command line
+    assert seen == [portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main")]  # nothing of the text on a command line
     cid = obj["comment"]["id"]
     listed = bridge.run_cli(["comment", "list", jc.DOC, "--all"])
     body = next(c for c in listed["comments"] if c["id"] == cid)["body"]
