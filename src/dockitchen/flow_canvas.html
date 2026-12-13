@@ -47,14 +47,6 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .rebuild.idle:disabled { background: transparent !important; color: var(--bar-fg) !important; border-color: rgba(255,255,255,.35) !important; cursor: default; }
 .rebuild.idle.warn:disabled { background: var(--amber-soft) !important; color: var(--amber) !important; border-color: var(--amber-soft) !important; }
 .bar .t { display: grid; gap: 1px; min-width: 0; flex: 1 1 260px; }
-/* Template button (Writer templates, Phase 1; "header right + Brief box" was chosen): opens the template viewer */
-.tplbtn { font: 600 13px/1 var(--body); padding: 9px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.4); background: rgba(255,255,255,.12); color: #fff; white-space: nowrap; cursor: pointer; }
-.tplbtn:hover { background: rgba(255,255,255,.22); text-decoration: underline; text-underline-offset: 3px; }
-.tplbtn:focus-visible { outline: 2px solid var(--sage); outline-offset: 2px; }
-.tplbtn .avail { color: #ffd27a; }
-.bar .tplbtn.tplup { background: #ffd27a; color: var(--brand-ink); border-color: #ffd27a; }
-.bar .tplbtn.tplup:hover { background: #ffe3a6; }
-@media (max-width: 1600px) { .bar:has(#tplup:not([hidden])) .legend { display: none; } }
 .pcr { position: absolute; z-index: 7; height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--brand); background: var(--surface);
   color: var(--brand); font: 600 12px var(--body); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow); }
 .pcr[hidden] { display: none; } .pcr:hover { background: var(--accent-soft); }
@@ -63,8 +55,6 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .cm .who button.mkrule { color: var(--brand); }
 :root[data-theme="dark"] .cm .who button.mkrule { color: var(--accent); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cm .who button.mkrule { color: var(--accent); } }
-.tplbtn .tpl-short { display: none; }
-@media (max-width: 640px) { .tplbtn .tpl-long { display: none; } .tplbtn .tpl-short { display: inline; } .bar .tplbtn.tplup { display: none; } }
 .tplline { display: block; width: fit-content; max-width: 100%; margin: 0 0 4px; padding: 3px 8px; border-radius: 12px; border: 1px solid var(--brand); background: var(--accent-soft); color: var(--brand);
   font: 600 clamp(12px, calc(11px / var(--s, 1)), 26px)/1.3 var(--body); cursor: pointer; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .tplline .tplnew { display: inline-block; padding: 0 6px; border-radius: 999px; background: #ffd27a; color: var(--brand-ink); font-weight: 700; }
@@ -129,12 +119,13 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .banner.amber { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); }
 .world.busy .scis { display: none; }
 .banner .bx { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; padding: 0 0 0 6px; }
-/* One set of header buttons (2026-12-04): Template, Theme, Instructions and the status button share size and shape */
-.bar .tplbtn, .bar .themebtn, .bar .howto > summary, .bar .rebuild { box-sizing: border-box; height: 34px; padding: 0 14px; display: inline-flex; align-items: center;
+/* One set of header buttons (2026-12-04): Theme, Instructions and the status button share size and shape (the Template
+   button left the canvas 2026-12-12: templates open from the Library and the Brief box) */
+.bar .themebtn, .bar .howto > summary, .bar .rebuild { box-sizing: border-box; height: 34px; padding: 0 14px; display: inline-flex; align-items: center;
   font: 600 13px/1 var(--body); border-radius: 999px; border-width: 1px; border-style: solid; white-space: nowrap; }
-.bar .themebtn, .bar .howto > summary, .bar .tplbtn { border-color: rgba(255,255,255,.4); }
+.bar .themebtn, .bar .howto > summary { border-color: rgba(255,255,255,.4); }
 .bar .howto > summary::after { margin-left: .3em; }
-@media (max-width: 640px) { .bar .tplbtn, .bar .themebtn, .bar .howto > summary, .bar .rebuild { height: 32px; padding: 0 12px; } .bar .themebtn { display: none; } }
+@media (max-width: 640px) { .bar .themebtn, .bar .howto > summary, .bar .rebuild { height: 32px; padding: 0 12px; } .bar .themebtn { display: none; } }
 .bar .eyebrow { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--sage); }
 .bar h1 { margin: 0; font: 600 16px/1.25 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
@@ -525,14 +516,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       <span id="lgloop" hidden><i style="border-color:var(--review);background:var(--review-soft);border-style:dashed"></i>Loop</span>
       <span id="lgver" hidden><i style="border-color:#fff;background:var(--brand)"></i>Version</span>
     </div>
-    <button type="button" class="tplbtn" id="tplbtn" hidden></button>
-    <button type="button" class="tplbtn tplup" id="tplup" hidden></button>
     <button type="button" class="themebtn" id="theme" aria-label="Color theme">Theme: auto</button>
     <!--INSTRUCTIONS-->
     <button type="button" class="rebuild" id="rebuild" disabled>Loading…</button>
   </div>
   <div class="viewport" id="vp">
-    <aside class="story" id="story" aria-label="What happened, step by step"><h2>What happened</h2><ol id="storylist"></ol></aside>
+    <aside class="story" id="story" aria-label="What happened, step by step" hidden><h2>What happened</h2><ol id="storylist"></ol></aside>
     <div class="world" id="world"><svg class="edges" id="edges"></svg></div>
     <canvas class="minimap" id="mini" width="400" height="260" aria-label="Minimap: press Enter to fit the whole flow" tabindex="0" role="button"></canvas>
     <div class="confirm" id="confirm" hidden role="dialog" aria-modal="true" aria-labelledby="cft">
@@ -550,7 +539,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
           <li><b>Blue boxes</b> are model calls. Open one to see the exact prompt that was sent.</li>
           <li><b>Green boxes</b> are the post after a step. <b>Purple boxes</b> are the reviewers' points. The <b>Publish</b> oval at the end sends the latest draft out.</li>
           <li><b>Dashed boxes</b> have not run yet. Earlier runs stay as tabs on each box.</li>
-          <li>The <b>Template</b> button in the header (and the line on the Brief box) names the template this document follows. Click it to read every part of the template, edit it, or save a copy.</li>
+          <li>The line on the <b>Brief</b> box names the template this document follows. Click it to read every part of the template, edit it, or save a copy.</li>
         </ul>
         <p style="color:var(--fg)"><b>To change anything:</b> click a box. On the latest draft, click into the text and type to edit it; select words to bold, link or comment on them, or write an overall comment at the top. Your changes show in green. On a review, switch points on or off for the next version. Comments on the brief, a persona or a step instruction change that file. Then press <b>Rebuild</b> in the header. It shows what will rerun and roughly how many model calls it takes, and this page refreshes when Claude is done.</p>
         <p>Scroll or pinch to zoom, drag to pan, and press Fit to see everything.</p>
@@ -576,7 +565,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   </div>
   <footer class="zfoot">
     <span class="hint" id="hint">Scroll or pinch to zoom · drag to pan · click a box to read, edit and comment</span>
-    <button type="button" class="btn histbtn storybtn" id="storybtn" aria-pressed="true" title="Show or hide the step-by-step story">What happened</button>
+    <button type="button" class="btn histbtn storybtn" id="storybtn" aria-pressed="false" title="Show or hide the step-by-step story">What happened</button>
     <button type="button" class="btn histbtn" id="histbtn" hidden aria-pressed="false">Collapse history</button>
     <div class="zoomctl" role="group" aria-label="Zoom">
       <div class="tools">
@@ -897,7 +886,6 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (D.lanes || (D.loops && D.loops.length)) document.getElementById('hint').textContent = (V.nodes.some((n) => n.kind === 'loop') ? 'Click the loop box to open its rounds · ' : '') + 'hover a box and press ⋯ for Loop, Branch and Delete' + (D.lanes ? ' · Pick this version sits on each lane' : '');
     document.getElementById('title').textContent = D.title || D.doc;
     document.getElementById('docname').textContent = D.doc;
-    tplBadge();
     const xs = [], ys = [];
     for (const f of V.frames) {
       if (f.hidden) continue;
@@ -1485,8 +1473,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       b.onclick = () => focusFrame(i); nav.append(b);
     });
   }
-  // story timeline: one row per step; click to centre that step
-  const SKEY = 'dk-writer-flow-story';
+  // story timeline: one row per step; click to centre that step. "What happened" starts closed on every load (Chris,
+  // 2026-12-12); its toggle in the footer opens it.
   function storyPanel() {
     const ol = document.getElementById('storylist'); ol.replaceChildren();
     (D.timeline || []).forEach((r) => {
@@ -1498,12 +1486,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       b.onclick = () => { if (r.frame != null) focusFrame(r.frame); };
       li.append(b); ol.append(li);
     });
-    let open = window.innerWidth > 1000; try { const v = localStorage.getItem(SKEY); if (v) open = v === '1'; } catch (e) {}
-    setStory(open);
   }
   function setStory(open) {
     document.getElementById('story').hidden = !open; document.getElementById('storybtn').setAttribute('aria-pressed', String(open));
-    try { localStorage.setItem(SKEY, open ? '1' : '0'); } catch (e) {}
   }
   document.getElementById('storybtn').onclick = () => { setStory(document.getElementById('story').hidden); if (!touched) fit(); };
 
@@ -2298,7 +2283,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (bk !== BUSYKEY) { BUSYKEY = bk; refreshButton(); if (cur) safeShow(); }
   }
 
-  // ---- Template badge and viewer (Writer templates, Phase 1): the viewer itself is shared with the Library (template_viewer.html) ----
+  // ---- Template line on the Brief box and viewer (Writer templates, Phase 1): the viewer itself is shared with the Library (template_viewer.html) ----
   function tplText() {   // ["Template: Acme blog v1", " (v2 available)" or ""], or null without template data
     const tp = D && D.template; if (!tp || !window.WriterTV) return null;
     if (!(tp.has && tp.doc)) return ['Template: none · Attach', '', true];
@@ -2306,17 +2291,6 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     return ['Template: ' + (tp.doc.label || tp.doc.name) + ' v' + v, newer ? ' (v' + tp.latest_version + ' available)' : '', false];
   }
   const canRule = () => !!(D && D.template && D.template.has && (D.template.today || D.template.doc) && window.WriterTV);
-  function tplBadge() {   // the header button, plus "Update to vN" when the template has moved on
-    const b = document.getElementById('tplbtn'), up = document.getElementById('tplup'), tt = tplText(), tp = D && D.template;
-    const newer = !!(tt && tp && tp.has && tp.doc && tp.latest_version && tp.latest_version > tp.doc.version);
-    up.hidden = !newer; if (newer) { up.textContent = 'Update to v' + tp.latest_version; up.title = 'Move this post to ' + (tp.doc.label || tp.doc.name) + ' v' + tp.latest_version + ' (you confirm first)'; }
-    if (!tt) { b.hidden = true; return; }
-    b.hidden = false; b.replaceChildren();
-    const long = el('span', 'tpl-long', tt[0]); if (tt[1] && !newer) long.append(el('span', 'avail', tt[1])); long.append(' ▾');   // the Update button says it when shown
-    b.append(long, el('span', 'tpl-short', newer ? 'Template · v' + tp.latest_version + ' available' : 'Template ▾'));
-    b.title = tt[2] ? 'This document has no template. Click to attach one (no change to the text).' : 'See every part of this template; edit it or save a copy.';
-    b.setAttribute('aria-label', tt[0] + tt[1] + '. ' + (tt[2] ? 'Attach a template.' : 'Open the template.'));
-  }
   function tplLine(n, c) {   // the Brief box: "Template: Acme blog v1 ›" at its top
     const tt = tplText(); if (!tt || n.kind !== 'file' || !/^Brief/.test(n.title || '') || D.nodes.find((x) => x.kind === 'file' && /^Brief/.test(x.title || '')) !== n) return;
     const b = el('button', 'tplline' + (tt[2] ? ' none' : ''), tt[0] + ' ›'); b.type = 'button';
@@ -2335,8 +2309,6 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       reload: () => reloadData().then(() => openTemplate()),
       allTemplates: [], includeLabels: D.include_labels || {}, form: form || null, onClose: () => {} });
   }
-  document.getElementById('tplbtn').onclick = () => openTemplate();
-  document.getElementById('tplup').onclick = () => openTemplate({ kind: 'upgrade' });
 
   // ---- "Rebuild with changes": tell Claude, then follow status/rebuild until the new version is in ----
   let CM = null, STATUS = null;
@@ -2427,6 +2399,33 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     } else if (st.state === 'failed') banner('err', st.note || 'The rebuild stopped. Claude will say why in chat.');
     if (lastDone === null) lastDone = st.at || '';
   }
+  // ---- What the canvas opens on (Chris, 2026-12-12) ----
+  // An explicit step link wins: ?step=<id> or #step=<id> (or a bare #<id>) in the page's address, which is also how an
+  // embedding passes its selected step. Otherwise a document with a draft opens on the current version's text (the
+  // latest draft of the current step); closing the text panel shows the diagram. A brief-only document opens on the
+  // diagram.
+  function linkedStep() {
+    let q = null;
+    try {
+      q = new URLSearchParams(location.search).get('step');
+      const h = decodeURIComponent((location.hash || '').replace(/^#/, ''));
+      if (!q && h) q = h.startsWith('step=') ? h.slice(5) : h;
+    } catch (e) {}
+    return q && STEP_LIKE.test(q) ? q : null;
+  }
+  function stepNode(sid) {   // the step's draft if it made one, else its first box
+    const mine = D.nodes.filter((x) => stepOf(x.id) === sid || x.id === sid);
+    return mine.find((x) => x.kind === 'doc' && !x.pending) || mine[0] || null;
+  }
+  function currentText() {   // the current version's draft: the one marked latest, else the last draft that ran
+    const drafts = D.nodes.filter((x) => x.kind === 'doc' && !x.pending);
+    return drafts.find((x) => x.latest) || drafts[drafts.length - 1] || null;
+  }
+  function startView() {
+    const sid = linkedStep(), n = (sid && stepNode(sid)) || currentText();
+    if (n) open(n);
+  }
+
   function reloadData() {
     return fetch('data.json?v=' + Date.now()).then((r) => r.json()).then((d) => {
       D = d; world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
@@ -2510,7 +2509,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   fetch('data.json').then((r) => r.json()).then((d) => {
     D = d;
     if (!D.nodes || !D.nodes.length) { document.getElementById('loading').textContent = 'Nothing has run yet. Run the first step and this canvas fills in.'; return; }
-    initCollapsed(); initLoops(); build(); badges(); statusChip(); stepStrip(); storyPanel(); welcome();
+    initCollapsed(); initLoops(); build(); badges(); statusChip(); stepStrip(); storyPanel(); startView(); welcome();
     if (PRUNES.length) onPrune(PRUNES);
     trackFlights();
   })
