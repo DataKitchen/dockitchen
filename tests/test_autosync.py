@@ -587,3 +587,27 @@ def test_refusal_names_files_and_folders(capsys, ws):
                           "docs/demo/junk4.txt and 2 more are not committed; commit them (dockitchen commit -m "
                           '"<msg>" docs/demo) or remove them if they are junk'), msg
     assert "manual" not in msg
+
+
+def test_library_thumbnail_rebuilds_never_block_the_pull(capsys, lib_ws, tmp_path):
+    """A tracked Library thumbnail: A commits a changed one, B's copy of it is dirty; B's next step command puts its
+    copy back, pulls and finishes, and commits only its document's folder."""
+    ws = lib_ws
+    b = ws["root"]
+    thumbs = b / "state" / "library" / "thumbs"
+    thumbs.mkdir(exist_ok=True)
+    (thumbs / "demo.jpg").write_bytes(b"\xff\xd8 first")
+    git(b, "add", "state/library/thumbs/demo.jpg")
+    git(b, "commit", "-qm", "thumb")
+    git(b, "push", "-q")
+    a = clone(ws, tmp_path, "a")
+    (a / "state" / "library" / "thumbs" / "demo.jpg").write_bytes(b"\xff\xd8 rebuilt by A")
+    git(a, "commit", "-qam", "Republish the Library thumbnails")
+    git(a, "push", "-q")
+    (thumbs / "demo.jpg").write_bytes(b"\xff\xd8 rebuilt by B")
+    git(b, "checkout", "-q", "HEAD", "--", "state/library/data.json")   # only the thumbnail is in the way
+    code, out, err = call(capsys, ws, "add", "demo", "revise", "--body", "After a thumbnail.")
+    assert code == 0, out + err
+    assert subjects(ws["origin"], 2) == ["DocKitchen: add demo (step s003)", "Republish the Library thumbnails"]
+    assert all(f.startswith("docs/demo/") for f in files_of(ws["origin"]))
+    assert (thumbs / "demo.jpg").read_bytes() == b"\xff\xd8 rebuilt by A"

@@ -511,8 +511,8 @@ With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `imp
 - Before the command runs: when its document's folder already has uncommitted files it stops with `<files> are not
   committed; commit them (dockitchen commit -m "<msg>" <folder>) or remove them if they are junk` (exit 2, nothing
   run); otherwise it pulls (`git pull --ff-only`).
-- The Library files the engine rebuilds after every step command (`<state>/library/data.json`, `files.json` and
-  `index.html`) are never committed by these commands. A local copy of them that would stop a pull is put back to the
+- The Library files the engine rebuilds after every step command (`<state>/library/data.json`, `files.json`,
+  `index.html` and the thumbnails in `thumbs/`) are never committed by these commands. A local copy of them that would stop a pull is put back to the
   committed version first; the command writes them again.
 - When the push is rejected (someone pushed during the command), it fetches, rebases once with
   `git pull --rebase --autostash` and pushes again; your other uncommitted changes stay as they were. It does not

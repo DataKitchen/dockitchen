@@ -133,7 +133,8 @@ def before_change(root: Path | str, mode: str | None = None) -> None:
     drop_generated(root)
     p = _run(root, "pull", "--ff-only")
     if p.returncode != 0:
-        raise SyncError(f"pull failed: {_err(p)}; resolve it in {root} (git status), then retry")
+        raise SyncError(f"pull failed: {_err(p)}; resolve it in {root} (git status; when the branch has diverged, "
+                        f"git pull --rebase --autostash, then git push), then retry")
 
 
 def commit(root: Path | str, paths: list, message: str, requested_by: str | None = None,
@@ -246,11 +247,12 @@ def _rebase_for_retry(root, remote: str) -> str | None:
     if clash:
         return (f"push rejected, and the new commits there change files that have uncommitted changes in {root} "
                 f"({', '.join(clash[:5])}); nothing was rebased and the commit is local. Commit or set those changes "
-                f"aside, then git pull --rebase and git push")
+                f"aside, then git pull --rebase --autostash and git push")
     staged = _lines(_run(root, "diff", "--cached", "--name-only"))
     if staged:          # --autostash would put them back unstaged: leave the person's staging exactly as it is
         return (f"push rejected, and other changes are staged in {root} ({', '.join(staged[:5])}); nothing was "
-                f"rebased and the commit is local. Commit or unstage them, then git pull --rebase and git push")
+                f"rebased and the commit is local. Commit or unstage them, then git pull --rebase --autostash and git "
+                f"push")
     stash = _run(root, "rev-parse", "-q", "--verify", "refs/stash").stdout.strip()
     r = _run(root, "pull", "--rebase", "--autostash")
     if r.returncode != 0:

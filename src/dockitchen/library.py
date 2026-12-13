@@ -49,14 +49,18 @@ def _out() -> Path:
 
 
 GENERATED = ("data.json", "files.json", "index.html")     # rewritten by every step command (build)
+THUMB_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")       # thumbs/<doc>.<ext>, rebuilt from the document's hero
 
 
 def generated() -> list[Path]:
     """The Library files the engine rewrites after every step command (`build`): `<state>/library/data.json`,
-    `files.json` and `index.html`. gitsync puts them back to HEAD when they would block a pull, since the next
+    `files.json`, `index.html` and the thumbnails in `thumbs/` (jpg, jpeg, png, webp). gitsync puts them back to HEAD when they would block a pull, since the next
     command writes them again."""
     out = _out()
-    return [out / n for n in GENERATED]
+    thumbs = out / "thumbs"
+    pics = sorted(f for f in thumbs.iterdir() if f.is_file() and f.suffix.lower() in THUMB_SUFFIXES) \
+        if thumbs.is_dir() else []
+    return [out / n for n in GENERATED] + pics
 
 
 _OUT_FILES = {"PENDING": "PENDING",          # local: the built page differs from the last one published (gitignored)
