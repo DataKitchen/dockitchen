@@ -517,6 +517,11 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
         return {**result, "status": "would-publish", "publisher": r["publisher"], "settings": r["settings"],
                 **({"step": pinned} if pinned else {}), "problems": problems,
                 **({"preview": preview} if preview is not None else {})}
+    from dockitchen import trust
+    from dockitchen.engine.config import doc_paths
+    # code nobody approved is refused (or asked about, on a terminal) here, before a publish step is added: the
+    # publish's own child process cannot ask, and its refusal would be a failed publish (exit 1) instead of exit 2
+    trust.require(_unapproved(r["publisher"], {**r["settings"], "doc_root": str(doc_paths(doc).root)}))
     out = _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({}), result)
     _notify(out, None)
     return out

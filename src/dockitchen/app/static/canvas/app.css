@@ -153,3 +153,7 @@
   [data-host="app"] .insp .ih h2 { flex: 1 1 100%; } [data-host="app"] .insp .x { padding: 4px 8px; font-size: 13px; }
   [data-host="app"] .insp .read { font-size: 15.5px; }
 }
+
+/* Zoomed out, a card's title is cut at two lines: on hover or keyboard focus it shows in full (a long template step
+   label on a brief-only document's plan, Task 16). The card keeps its size; its summary gives way. */
+[data-host="app"] .world.far .card:is(:hover, :focus-visible) h3 { display: block; -webkit-line-clamp: unset; overflow: visible; }

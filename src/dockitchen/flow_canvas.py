@@ -714,6 +714,11 @@ def build(docname: str):
         reviewers = review_panel(docname)
     except Exception:
         reviewers = []
+    try:     # does a review round end with the meta-reviewer applying its picks (the bar says what a review does)
+        from dockitchen.engine.cli import auto_meta
+        meta_auto = auto_meta(docname)
+    except Exception:
+        meta_auto = True
     try:     # "Delete from here" (2026-12-04): what deleting from each step removes, and what becomes current
         from dockitchen.engine.cli import prune_plan
         from dockitchen.engine.steps import list_steps as _ls
@@ -721,7 +726,7 @@ def build(docname: str):
     except Exception:
         prune = {}
     from dockitchen.library import page_labels
-    out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "template": template_data(docname), "prune": prune,
+    out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "auto_meta": meta_auto, "template": template_data(docname), "prune": prune,
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
            "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures(),
            **page_labels()}

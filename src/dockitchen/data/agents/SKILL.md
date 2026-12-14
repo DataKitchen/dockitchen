@@ -234,7 +234,9 @@ number from memory. Skip with `run --no-review`, or `auto_review: false` in stat
 **A meta-review runs after every full review round.** When a `review --scope document` step runs, DocKitchen runs the
 meta-reviewer (`dockitchen meta-review`, 1 call), saves its decision in `<docs>/<doc>/meta/<step>.md`, adds an
 apply-review step with its picks, and runs it (1 call): every round ends in a new version. Tell the user a document
-review costs reviewers + 2 calls. Skip it with `run --no-meta` or `auto_meta: false` in state.yaml. Section reviews
+review costs reviewers + 2 calls. Skip it with `run --no-meta` or `auto_meta: false` in state.yaml (the template's
+`review.meta.auto: false` too); the app's Review this draft still runs the meta-review then, to get the picks, and
+only the apply waits for Rebuild (reviewers + 1 calls). Section reviews
 are spot checks and get no meta-review. The user can still apply any point themselves (Apply on the canvas, or
 "apply engineer 2" in chat), including points the meta-reviewer rejected.
 

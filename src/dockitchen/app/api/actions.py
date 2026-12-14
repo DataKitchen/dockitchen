@@ -251,14 +251,22 @@ def review(req: Request) -> dict:
     doc, b = _doc(req), _body(req)
     step = _ident("step", b.get("step"))
     with bridge.reads():
-        from dockitchen.engine.cli import review_panel
+        from dockitchen.engine.cli import auto_meta, review_panel
         try:
             reviewers = len(review_panel(doc))
         except Exception:  # noqa: BLE001 - the estimate only; the command says what is wrong
             reviewers = 0
-    # the reviewers, the meta-reviewer, then its picks applied as a new version
-    return _job("review", doc, [["add", doc, "review", "--scope=document", f"--after={step}"],
-                                ["run", doc, "{step}"]], None, reviewers + 2)
+        try:
+            auto = auto_meta(doc)
+        except Exception:  # noqa: BLE001 - as the run decides it; the run says what is wrong
+            auto = True
+    calls = [["add", doc, "review", "--scope=document", f"--after={step}"], ["run", doc, "{step}"]]
+    if auto:        # the reviewers, the meta-reviewer, then its picks applied as a new version
+        return _job("review", doc, calls, None, reviewers + 2)
+    # the template's meta-reviewer does not apply on its own (review.meta.auto: false): the run stops with the points
+    # open, and the meta-reviewer picks them (`dockitchen meta-review`), so the person has switches to change before
+    # Rebuild applies them (Task 16)
+    return _job("review", doc, [*calls, ["meta-review", doc, "{step}"]], None, reviewers + 1)
 
 
 def _planned(doc: str, tool: str, call: list[str], files: dict[str, str], yes) -> dict:

@@ -277,6 +277,46 @@ def test_job_outlives_app_and_shows_in_next(env, blocking, tmp_path):
         second.stop()
 
 
+def test_ctrl_c_leaves_the_apps_job_running_and_next_app_shows_its_result(env, blocking):
+    """docs/how-to/use-the-app.md: "Press Ctrl-C to stop the app. A job that is running is not stopped: it runs in its
+    own process and goes on. Its result shows in Jobs the next time you start the app." The app starts the job (its
+    worker is the app's child); Ctrl-C in the terminal signals the app's whole process group; the app exits 0, the
+    worker goes on and finishes with no app running; the next app lists the job as done."""
+    if portable.WINDOWS:
+        pytest.skip("POSIX process groups")
+    from types import SimpleNamespace
+
+    def handle(p):
+        return SimpleNamespace(port=int(p.url.rsplit(":", 1)[1]), token=p.link.split("?t=", 1)[1])
+
+    env.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
+    first = app_server(env.root, env.env, new_session=True)
+    try:
+        r = post(handle(first), "/api/docs/alpha/draft")
+        assert r.status == 200, r.text
+        job = r.json()["job"]
+        end = time.monotonic() + 60
+        while blocking.count() == 0 and time.monotonic() < end:
+            time.sleep(0.05)
+        assert blocking.count() == 1, jobs.status(job, env.root)
+        os.killpg(first.proc.pid, signal.SIGINT)                 # what Ctrl-C in the app's terminal does
+        assert first.proc.wait(timeout=30) == 0
+    finally:
+        first.stop()
+    assert jobs.status(job, env.root)["status"] == "running"     # the worker did not get the Ctrl-C
+    blocking.release()
+    end = time.monotonic() + 60
+    while jobs.status(job, env.root)["status"] == "running" and time.monotonic() < end:
+        time.sleep(0.1)
+    second = app_server(env.root, env.env)
+    try:
+        rows = {j["job"]: j for j in get(handle(second), "/api/jobs").json()["jobs"]}
+        assert rows[job]["status"] == "done", jobs.result(job, env.root)
+        assert rows[job]["label"] == "First draft"
+    finally:
+        second.stop()
+
+
 # ---------- the browser ----------
 
 def row(page, job: str):

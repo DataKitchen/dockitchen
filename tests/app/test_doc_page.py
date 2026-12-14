@@ -139,6 +139,27 @@ def test_brief_opens_diagram_action_write_first_draft(page, proc, app_ws):
     page.wait_for_function("() => window.__drafts === 1")
 
 
+def test_long_planned_title_shows_in_full_on_hover_and_focus(page, proc, app_ws):
+    """Zoomed out, the plan's long step title ("Step 4: Meta-reviewer picks the points (not run)") is cut at two
+    lines; hovering or focusing its card shows all of it."""
+    open_doc(page, proc, f"/docs/{app_ws.docs_by_state['brief-only']}")
+    f = canvas(page)
+    f.wait_for_selector(".world.far", state="attached")
+    card = '.card[data-id="planned-4"]'
+    cut = f"() => {{ const h = document.querySelector('{card} h3'); return h.scrollHeight > h.clientHeight + 1; }}"
+    assert f.text_content(f"{card} h3") == "Step 4: Meta-reviewer picks the points (not run)"
+    assert f.evaluate(cut)                                         # cut while nothing points at it
+    f.hover(card)
+    assert not f.evaluate(cut)
+    page.mouse.move(2, 400)
+    f.wait_for_function(cut)
+    f.focus(card)
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")                                     # keyboard focus (:focus-visible)
+    f.wait_for_function(f"() => document.activeElement === document.querySelector('{card}')")
+    assert not f.evaluate(cut)
+
+
 # ---------- bars and style ----------
 
 def test_bottom_bar_meta_and_colour_key(page, proc, app_ws):
