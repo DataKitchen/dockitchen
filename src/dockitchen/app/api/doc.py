@@ -14,7 +14,6 @@ Instructions fragment (raw HTML) and the template viewer are left out (the app h
 from __future__ import annotations
 
 import html
-import json
 import re
 from pathlib import Path
 
@@ -85,12 +84,10 @@ def canvas(req: Request) -> Raw:
 
 @route("GET", "/docs/{doc}/canvas/data.json")
 def canvas_data(req: Request) -> Raw:
-    from dockitchen import flow_canvas
     with bridge.reads():
         _existing(req.params["doc"])
-        data = flow_canvas.build(req.params["doc"])
-    return Raw(json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
-               {"Cache-Control": "no-store"})
+        body = docstate.canvas_json(req.params["doc"])      # built once per signature of the document's files
+    return Raw(body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
 
 
 @route("GET", "/docs/{doc}/canvas/{path}")

@@ -22,6 +22,7 @@ import yaml
 from dockitchen import comments
 from dockitchen.app import bridge, docstate
 from dockitchen.app.routes import ApiError, Request, route
+from dockitchen.engine import memo
 
 MAX_SAMPLE = 280
 MAX_SHAPE = 600
@@ -60,7 +61,7 @@ def _meta_line(t: dict) -> str:
 def _source(doc_dir: Path) -> dict | None:
     f = doc_dir / "recipe" / "template" / "source.yaml"
     try:
-        data = yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None
+        data = memo.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None
     except (OSError, yaml.YAMLError):
         return None
     return data if isinstance(data, dict) else None
@@ -218,14 +219,16 @@ def _versions(docs: list[dict]) -> list[dict]:
 def _documents(docs: list[dict]) -> tuple[list[dict], list[dict]]:
     """(the documents made from it, their open comments grouped by document)."""
     out, notes = [], []
-    for d in docs:
-        s = docstate.state(d["doc"])
-        out.append({"doc": d["doc"], "title": s.title, "version": d["version"], "status": s.word, "tone": s.tone})
-        try:
-            found = comments.list_comments(d["doc"], status="open")
-        except Exception:  # noqa: BLE001 - comments that do not read are skipped, the page still shows
-            found = []
-        notes += [{"doc": d["doc"], "id": c.id, "author": c.author, "body": c.body, "step": c.step} for c in found]
+    with memo.scope():          # read-only: the workspace's signature and the jobs are read once (engine/memo.py)
+        jobs = docstate.running_jobs()
+        for d in docs:
+            s = docstate.state(d["doc"], live_jobs=jobs)
+            out.append({"doc": d["doc"], "title": s.title, "version": d["version"], "status": s.word, "tone": s.tone})
+            try:
+                found = comments.list_comments(d["doc"], status="open")
+            except Exception:  # noqa: BLE001 - comments that do not read are skipped, the page still shows
+                found = []
+            notes += [{"doc": d["doc"], "id": c.id, "author": c.author, "body": c.body, "step": c.step} for c in found]
     return out, notes
 
 
@@ -264,7 +267,7 @@ def like(req: Request) -> dict:
     with bridge.reads():
         f = _docs_root() / target / "recipe" / "inputs.yaml"
         try:
-            data = yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None
+            data = memo.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None
         except (OSError, yaml.YAMLError):
             data = None
         if not isinstance(data, dict):

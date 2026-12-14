@@ -25,6 +25,7 @@ import yaml
 
 from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths, state_file_for, write_state
+from dockitchen.engine import memo
 
 HEADS = "heads.yaml"
 STATE_DIR = ".state"
@@ -45,7 +46,7 @@ def path(doc: Doc) -> Path:
 def _load(p: Path) -> dict:
     if not p.is_file():
         return {}
-    data = yaml.safe_load(p.read_text()) or {}
+    data = memo.safe_load(p.read_text()) or {}
     return data if isinstance(data, dict) else {}
 
 

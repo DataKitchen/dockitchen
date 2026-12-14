@@ -43,6 +43,7 @@ from dockitchen.engine.ids import STEP_RE
 from dockitchen.engine.steps import (Step, get_current, list_steps, new_step_path, next_step_id, save_step, set_current,
                           validate)
 from dockitchen.engine.store import latest_document, latest_run
+from dockitchen.engine import memo
 
 MIN_VERSIONS, MAX_VERSIONS = 2, 4
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
@@ -511,10 +512,9 @@ def _no_picks(doc: str, review: Step) -> bool:
 
 def _loop_rec(doc: str, plan: BranchPlan, v: Version, root: str) -> Optional[dict]:
     """The record of a version's `then` loop (the newest loop this branch started from the version step)."""
-    import yaml
     d = doc_paths(doc).recipe / "loops"
     for f in sorted(d.glob("*.yaml"), reverse=True) if d.is_dir() else []:
-        rec = yaml.safe_load(f.read_text()) or {}
+        rec = memo.safe_load(f.read_text()) or {}
         ex = rec.get("extra") or {}
         if str(rec.get("start")) == root and str(ex.get("branch")) == plan.start and ex.get("version") == v.name:
             return rec

@@ -32,6 +32,7 @@ from dockitchen.engine.runner import RunResult, condition_met, read_scores
 from dockitchen.engine.ids import sort_ids
 from dockitchen.engine.steps import Step, get_current, new_step_path, next_step_id, save_step, set_current, validate
 from dockitchen.engine.store import latest_document
+from dockitchen.engine import memo
 
 ROLL_BACK = ("worse", "shape")      # stops that end on the best measured version, not the last one
 STOPS = ("target", "rounds", "worse", "small-change", "no-picks", "shape", "ceiling", "error")
@@ -524,7 +525,7 @@ def mark_cut(doc: str, step: str, deleted: Optional[list] = None) -> None:
     gone = set(deleted) if deleted is not None else None
     alive = {s.id for s in list_steps(doc)} if gone is None else set()
     for f in sorted(d.glob("*.yaml")):
-        rec = yaml.safe_load(f.read_text()) or {}
+        rec = memo.safe_load(f.read_text()) or {}
         if rec.get("kind") != "loop":
             continue
         mine = _loop_steps(rec)

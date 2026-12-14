@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from dockitchen.engine import memo
 
 HERE = Path(__file__).resolve().parent     # the package: library.html, flow_canvas.py, engine/
 SKIP = {"personas", "templates", "destinations"}     # not documents (`dockitchen new` refuses these names too)
@@ -245,7 +246,6 @@ def web_published(d: Path) -> bool:
 def versions_of(d: Path) -> dict:
     """The card's versions line (2026-12-09): {heads: [labels]} for named versions and {loop: "AI score 0.62 → 0.27"}
     for the last loop (recipe/loops/<id>.yaml, kind loop) with both numbers. Keys only when there is something."""
-    import yaml
     out = {}
     try:
         from dockitchen.engine import heads
@@ -257,7 +257,7 @@ def versions_of(d: Path) -> dict:
     recs = []
     for f in sorted((d / "recipe" / "loops").glob("*.yaml")):
         try:
-            r = yaml.safe_load(f.read_text()) or {}
+            r = memo.safe_load(f.read_text()) or {}
         except (OSError, ValueError):
             continue
         if isinstance(r, dict) and r.get("kind") == "loop":

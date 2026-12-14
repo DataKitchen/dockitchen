@@ -24,6 +24,7 @@ from typing import Optional, Sequence
 import yaml
 
 from dockitchen import gitsync, identity, jsonout
+from dockitchen.engine import memo
 
 DIR = "comments"
 KINDS = ("comment", "request")
@@ -102,7 +103,7 @@ def dumps(c: Comment) -> str:
     for text in (yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=4096),
                  yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
                  yaml.safe_dump(data, sort_keys=False, allow_unicode=False)):    # escapes: U+0085 and friends
-        if yaml.safe_load(text) == data:
+        if yaml.safe_load(text) == data:      # a check of a text just made: not cached
             return text
     raise _bad("the text cannot be kept exactly in a comment file (an unusual character); remove it and retry")
 
@@ -129,7 +130,7 @@ def _check_id(id: str) -> None:
 
 
 def _load(p: Path) -> Comment:
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = memo.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not data.get("id"):
         raise ValueError("not a comment file")
     return Comment.from_dict(data)

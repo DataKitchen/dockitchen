@@ -52,8 +52,11 @@
       },
       attach: function (cv) {
         st.canvas = cv;
-        cv.on('data', function (d) { st.hasPublish = !!(d && (d.nodes || []).some(function (n) { return n.kind === 'publish'; })); bar(st); });
-        cv.on('changes', function (c) { st.changes = c; bar(st); });
+        // a canvas whose frame has left the page (or was replaced) no longer speaks for the bar: its late answers
+        // (the comment list it asked for on load lands after) would put this document's bar back over another's
+        var mine = function () { return S === st && st.canvas === cv && !!st.frame && st.frame.isConnected; };
+        cv.on('data', function (d) { if (!mine()) return; st.hasPublish = !!(d && (d.nodes || []).some(function (n) { return n.kind === 'publish'; })); bar(st); });
+        cv.on('changes', function (c) { if (!mine()) return; st.changes = c; bar(st); });
         meta(st);
       }
     };

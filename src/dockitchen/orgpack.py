@@ -31,6 +31,7 @@ from pathlib import Path
 
 from dockitchen.workspace import (FILE, WorkspaceError, _mapping, _opt_str, _path, _path_map, _paths, _rel_paths,
                                   _str_map)
+from dockitchen.engine import memo
 
 PACK_FILE = "dockitchen.org.yaml"
 MARKER = ".dockitchen-checkout"           # written last: a checkout without it is unfinished and never trusted
@@ -141,7 +142,7 @@ def workspace_spec(root: Path) -> OrgSpec | None:
     import yaml
     f = Path(root) / FILE
     try:
-        data = yaml.safe_load(f.read_text()) or {}
+        data = memo.safe_load(f.read_text()) or {}
     except (OSError, yaml.YAMLError) as e:
         raise WorkspaceError(f"{f}: {e}") from None
     value = data.get("org") if isinstance(data, dict) else None
@@ -295,7 +296,7 @@ def read(name: str, root: Path) -> PackSettings:
     import yaml
     f = root / PACK_FILE
     try:
-        data = yaml.safe_load(f.read_text())
+        data = memo.safe_load(f.read_text())
     except (OSError, yaml.YAMLError) as e:
         raise OrgError(f"{f}: {e}") from None
     data = {} if data is None else data

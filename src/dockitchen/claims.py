@@ -27,6 +27,7 @@ from typing import Optional
 import yaml
 
 from dockitchen import gitsync, identity, jsonout
+from dockitchen.engine import memo
 
 DIR = ".claims"
 ENV_RESPECT = "DOCKITCHEN_RESPECT_CLAIMS"
@@ -117,7 +118,7 @@ def _text(value) -> str:
 
 
 def _load(doc: str, p: Path) -> Claim:
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = memo.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not identity.normalize(_text(data.get("who"))):
         raise ValueError("not a claim file (no who)")
     return Claim(doc=doc, who=identity.normalize(_text(data.get("who"))), since=_text(data.get("since")),

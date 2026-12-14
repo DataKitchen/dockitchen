@@ -33,6 +33,7 @@ from dockitchen.engine.locks import seed_locks
 from dockitchen import jsonout
 from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
+from dockitchen.engine import memo
 
 OK, STOPPED, BAD = 0, 1, 2
 NO_ENSURE = {"delete", "comment", "claim", "unclaim"}   # commands that must not rebuild a missing current.md first (engine/current.py)
@@ -97,7 +98,7 @@ class _LazyBackend:
 
 def _state(doc: str) -> dict:
     sf = doc_paths(doc).state_file
-    return (yaml.safe_load(sf.read_text()) or {}) if sf.exists() else {}
+    return (memo.safe_load(sf.read_text()) or {}) if sf.exists() else {}
 
 
 def _require_doc(doc: str) -> None:
@@ -331,7 +332,7 @@ def _print_loop_notices(doc: str, stale: set[str]) -> None:
     d = doc_paths(doc).recipe / "loops"
     for f in sorted(d.glob("l*.yaml")) if d.is_dir() else []:
         try:
-            ids = _record_steps(yaml.safe_load(f.read_text()) or {})
+            ids = _record_steps(memo.safe_load(f.read_text()) or {})
         except yaml.YAMLError:
             continue
         if ids & stale:
@@ -353,7 +354,7 @@ def cmd_new(args) -> int:
     if args.template:
         try:
             tmpl = tl.load(args.template)
-            given = dict(yaml.safe_load(Path(args.inputs_file).read_text()) or {}) if args.inputs_file else {}
+            given = dict(memo.safe_load(Path(args.inputs_file).read_text()) or {}) if args.inputs_file else {}
             for pair in args.input or []:
                 if "=" not in pair:
                     raise BadInput(f"--input needs key=value, got {pair!r}")
@@ -1738,7 +1739,7 @@ def _versions_file(args) -> list[tuple[str, str, Optional[str]]]:
     try:
         if f.stat().st_size > VERSIONS_FILE_MAX:
             raise BadInput(f"--versions-file {args.versions_file} is over {VERSIONS_FILE_MAX // 1000000} MB")
-        data = yaml.safe_load(f.read_text(encoding="utf-8"))
+        data = memo.safe_load(f.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}") from None
     shape = ("--versions-file must hold a YAML mapping of version name -> instruction (or -> {instruction, "

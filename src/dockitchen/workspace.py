@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dockitchen import portable
+from dockitchen.engine import memo
 
 if TYPE_CHECKING:
     from dockitchen.orgpack import OrgSpec
@@ -90,7 +91,13 @@ def resolve(value: str, source: str = "") -> Path:
 
 def workspace_root(start: Path | None = None) -> Path:
     """$DOCKITCHEN_WORKSPACE (the `--workspace` flag sets it; a name or a path), else the nearest folder at or above
-    `start` (default: the current folder) holding the file, else the config's `current` workspace."""
+    `start` (default: the current folder) holding the file, else the config's `current` workspace. Found once per
+    read-only scope (engine/memo.py)."""
+    key = ("workspace-root", os.environ.get(ENV), None if start is None else str(start))
+    return memo.remember(key, lambda: _find_root(start))
+
+
+def _find_root(start: Path | None) -> Path:
     env = os.environ.get(ENV)
     if env:
         return resolve(env, f"{ENV}=")
@@ -335,7 +342,7 @@ def _load(root: Path) -> Settings:
     import yaml
     f = root / FILE
     try:
-        data = yaml.safe_load(f.read_text())
+        data = memo.safe_load(f.read_text())
     except (OSError, yaml.YAMLError) as e:
         raise WorkspaceError(f"{f}: {e}") from None
     if data is None:

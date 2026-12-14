@@ -1,6 +1,8 @@
 """Step files: one Markdown file (YAML front matter + body) per step, and where each person is (engine/heads.py)."""
 from __future__ import annotations
 
+import copy
+import dataclasses
 import os
 import re
 from dataclasses import dataclass, field
@@ -9,7 +11,7 @@ from typing import Optional
 
 import yaml
 
-from dockitchen.engine import ids
+from dockitchen.engine import ids, memo
 from dockitchen.engine.config import doc_paths
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
@@ -63,7 +65,7 @@ def load_step(path: Path) -> Step:
     m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
     if not m:
         raise ValueError(f"{path}: missing YAML front matter")
-    meta = yaml.safe_load(m.group(1)) or {}
+    meta = memo.safe_load(m.group(1)) or {}
     kw = {k: meta[k] for k in KEY_ORDER if k in meta}
     for k in ("id", "after", "target", "from_review", "base", "against", "plugin"):
         if k in kw and kw[k] is not None:
@@ -87,6 +89,7 @@ def save_step(step: Step) -> None:
     front = yaml.safe_dump(meta, sort_keys=False, default_flow_style=False).rstrip("\n")
     step.path.parent.mkdir(parents=True, exist_ok=True)
     step.path.write_text(f"---\n{front}\n---\n{step.body}")
+    memo.forget("steps")
 
 
 def made_by() -> str:
@@ -101,11 +104,25 @@ def new_step_path(doc: str, id: str, slug: str) -> Path:
     return doc_paths(doc).steps_dir / f"{id}-{slug}.md"
 
 
+def _fresh(step: Step) -> Step:
+    """A copy of `step` as `load_step` would make it again: the caller may change it."""
+    return dataclasses.replace(step, **{f.name: copy.deepcopy(v) for f in _FIELDS
+                                        if not isinstance(v := getattr(step, f.name), _IMMUTABLE)})
+
+
+_FIELDS = dataclasses.fields(Step)
+_IMMUTABLE = (str, int, float, bool, type(None), Path)
+
+
 def list_steps(doc: str) -> list[Step]:
     d = doc_paths(doc).steps_dir
-    if not d.exists():
-        return []
-    return sorted((load_step(p) for p in d.glob("s*.md")), key=lambda s: ids.order_key(s.id))
+
+    def load() -> tuple[Step, ...]:
+        if not d.exists():
+            return ()
+        return tuple(sorted((load_step(p) for p in d.glob("s*.md")), key=lambda s: ids.order_key(s.id)))
+    # inside a read-only scope (a canvas build, a document's state) the folder is read once (engine/memo.py)
+    return [_fresh(s) for s in memo.remember(("steps", str(d)), load)]
 
 
 def next_step_id(doc: str) -> str:
@@ -118,6 +135,7 @@ def delete_step(doc: str, step_id: str) -> None:
     for p in doc_paths(doc).steps_dir.glob(f"{step_id}-*.md"):
         if load_step(p).id == step_id:
             p.unlink()
+    memo.forget("steps")
 
 
 def validate(step: Step) -> list[str]:

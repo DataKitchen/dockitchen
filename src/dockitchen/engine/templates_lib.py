@@ -25,6 +25,7 @@ from dockitchen.engine.content import content_dir, find, listing, workspace_dir
 from dockitchen.engine.personas import writer_skill, writer_skills
 from dockitchen.engine.pyexec import actions_root
 from dockitchen.engine.store import sha
+from dockitchen.engine import memo
 
 HASH_SCHEMA = 1
 RESERVED = {"personas", "templates", "destinations", "library"}   # library: the minion's doc=library
@@ -143,7 +144,7 @@ def raw_template(name: str, *, parent: bool = False) -> dict:
     if not f.is_file():
         raise TemplateError(f"no template {name!r} (looked for {f})")
     try:
-        data = yaml.safe_load(f.read_text()) or {}
+        data = memo.safe_load(f.read_text()) or {}
     except yaml.YAMLError as e:
         raise TemplateError(f"{f}: YAML does not parse: {e}")
     if not isinstance(data, dict):
@@ -387,7 +388,7 @@ def load_image_style(name: str, text: str | None = None) -> dict:
         if not f.is_file():
             raise TemplateError(f"no image style {name!r} (looked for {f})")
         text = f.read_text()
-    data = yaml.safe_load(text) or {}
+    data = memo.safe_load(text) or {}
     errs = check_schema(data, {"$ref": "#/$defs/image_style"}, f"image style {name}", schema())
     if errs:
         raise TemplateError("; ".join(errs))
@@ -446,7 +447,7 @@ def load_destination(name: str) -> dict:
     f = find("destinations", f"{name}.yaml")
     if not f.is_file():
         raise TemplateError(f"no destination {name!r} (looked for {f})")
-    data = yaml.safe_load(f.read_text()) or {}
+    data = memo.safe_load(f.read_text()) or {}
     errs = check_schema(data, {"$ref": "#/$defs/destination"}, f"destination {name}", schema())
     if errs:
         raise TemplateError("; ".join(errs))
@@ -942,9 +943,9 @@ def read_snapshot(doc: str) -> Optional[Snapshot]:
     files = {p.relative_to(d / "files").as_posix(): p.read_text()
              for p in sorted((d / "files").rglob("*"))
              if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"} if (d / "files").is_dir() else {}
-    return Snapshot(template=yaml.safe_load((d / "template.yaml").read_text()) or {},
-                    source=yaml.safe_load((d / "source.yaml").read_text()) or {},
-                    destinations=(yaml.safe_load((d / "destinations.yaml").read_text()) or [])
+    return Snapshot(template=memo.safe_load((d / "template.yaml").read_text()) or {},
+                    source=memo.safe_load((d / "source.yaml").read_text()) or {},
+                    destinations=(memo.safe_load((d / "destinations.yaml").read_text()) or [])
                     if (d / "destinations.yaml").is_file() else [],
                     files=files)
 
@@ -993,7 +994,7 @@ def documents_on(name: str) -> int:
     n = 0
     for f in root.glob("*/recipe/template/source.yaml"):
         try:
-            if (yaml.safe_load(f.read_text()) or {}).get("template") == name:
+            if (memo.safe_load(f.read_text()) or {}).get("template") == name:
                 n += 1
         except yaml.YAMLError:
             continue
@@ -1057,7 +1058,7 @@ def voice_choices() -> dict[str, dict]:
     for ref, f in writer_skills().items():
         text = f.read_text()
         m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-        meta = (yaml.safe_load(m.group(1)) or {}) if m else {}
+        meta = (memo.safe_load(m.group(1)) or {}) if m else {}
         head = re.search(r"^# (.+)$", text, re.M)
         desc = str(meta.get("description") or "")
         out[ref] = {"label": head.group(1).strip() if head else f.parent.name.replace("-", " ").capitalize(),

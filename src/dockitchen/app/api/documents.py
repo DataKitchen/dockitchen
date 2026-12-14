@@ -36,11 +36,18 @@ def _when(s: dict) -> float:
 
 
 def listing() -> dict:
+    from dockitchen.engine import memo
+    with memo.scope():          # read-only: the workspace's signature, the jobs and the user are read once (engine/memo.py)
+        return _listing()
+
+
+def _listing() -> dict:
     from dockitchen.engine.template_cli import _docs
     labels = _template_labels()
+    jobs = docstate.running_jobs()
     rows = []
     for doc in _docs():
-        s = docstate.as_json(docstate.state(doc))
+        s = docstate.as_json(docstate.state(doc, live_jobs=jobs))
         tpl = s["template"]
         s["template_label"] = labels.get(tpl, tpl) if tpl else None
         s["delete_block"] = block(doc, s)
