@@ -5,10 +5,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
-import yaml
 
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.document import Document
+from dockitchen.engine import memo
 
 _MONTHS = ("January|February|March|April|May|June|July|August|September|October|"
            "November|December")
@@ -109,7 +109,7 @@ def load_locks(doc: str) -> Optional[Locks]:
     p = doc_paths(doc).recipe / "locks.yaml"
     if not p.is_file():
         return None
-    data = yaml.safe_load(p.read_text()) or {}
+    data = memo.safe_load(p.read_text()) or {}
     words = data.get("words")
     return Locks(thesis=data.get("thesis"),
                  must_keep=[str(x) for x in data.get("must_keep") or []],

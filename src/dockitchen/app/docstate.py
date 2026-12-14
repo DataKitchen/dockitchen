@@ -1,7 +1,7 @@
 """A document's state (Step 2.5, Design call 7): one function, so the Documents status, the top bar's status and action
 and the panel the canvas opens on always agree.
 
-`state(doc)` reads, in memory, `flow_canvas.build(doc)`, `heads.yaml`, `published.json`, `recipe/lock.yaml` and the
+`state(doc)` reads, in memory, `flow_canvas.light(doc)` (the parts of the canvas a state reads), `heads.yaml`, `published.json`, `recipe/lock.yaml` and the
 live jobs, and writes nothing. Precedence and copy (the mockup's):
 
     key        word                         tone  guide
@@ -19,18 +19,27 @@ live jobs, and writes nothing. Precedence and copy (the mockup's):
 carried (the same rendered-text hash a publish request pins). A document saved with a newer dockitchen (`lock.yaml` `saved_with`) is read-only:
 no action, and the guide says to upgrade. A document that does not read is `broken` ("Can't read", `problem` says
 why); `state` never raises.
+
+0.2.2: a state (and the canvas's data.json, `canvas_json`) is kept until any file it may read changes: see the cache
+section below. A list page passes `running_jobs()` once and holds one `memo.scope()` for all its documents.
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import json
+import os
 import re
+import threading
+import time
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import yaml
 
 from dockitchen import __version__
+from dockitchen.engine import memo
 
 WORDS = {"draft": "Drafting", "review": "Review running", "publish": "Publishing", "rebuild": "Rebuilding",
          "apply_points": "Rebuilding"}
@@ -112,7 +121,7 @@ def _load_yaml(p: Path, name: str):
     if not p.is_file():
         return None
     try:
-        return yaml.safe_load(p.read_text(encoding="utf-8"))
+        return memo.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         raise _Unreadable(f"{name} does not parse: {' '.join(str(e).split())[:200]}") from None
 
@@ -127,8 +136,11 @@ def _load_json(p: Path, name: str):
 
 
 def _live_jobs(live_jobs: list[dict] | None) -> list[dict]:
-    if live_jobs is not None:
-        return live_jobs
+    return live_jobs if live_jobs is not None else running_jobs()
+
+
+def running_jobs() -> list[dict]:
+    """The workspace's running jobs (a page that lists many documents reads them once and passes them to `state`)."""
     from dockitchen import jobs
     from dockitchen.workspace import settings
     return [j for j in jobs.list_jobs(settings().root) if j.get("status") == "running"]
@@ -198,16 +210,142 @@ def _broken(doc: str, problem: str) -> DocState:
 
 def state(doc: str, live_jobs: list[dict] | None = None, step: str | None = None) -> DocState:
     """The document's state (`step`: the step a step link names, which the canvas opens on). Never raises: a
-    document that does not read is `broken`."""
+    document that does not read is `broken`. Kept per document until any file it may read changes (`_signature`)."""
     try:
-        return _state(doc, live_jobs, step)
+        with memo.scope():
+            jobs = _live_jobs(live_jobs)
+            job = next((j for j in jobs if j.get("doc") == doc and j.get("status") == "running"), None)
+            slot, sig, newest = _signature(doc, job, step)
+            with _cache_lock:
+                hit = _cache.get(slot)
+                if hit is not None and hit[0] == sig:
+                    _cache.move_to_end(slot)
+                    _cache_stats["hit"] += 1
+                    return copy.deepcopy(hit[1])
+            s = _state(doc, jobs, step)
+            _keep(slot, sig, newest, copy.deepcopy(s))
+            return s
     except _Unreadable as e:
         return _broken(doc, str(e))
     except Exception as e:  # noqa: BLE001 - one broken document must not break a page
         return _broken(doc, f"{type(e).__name__}: {' '.join(str(e).split())[:200]}")
 
 
-def _state(doc: str, live_jobs: list[dict] | None, step: str | None) -> DocState:
+# ---------- the cache: a document's state, until a file it may read changes ----------
+#
+# A slot is (document folder, step, the document's running job); its signature is every entry under the document's
+# folder and under the workspace folders a state reads (templates, personas, destinations, actions), the workspace
+# and user config files, the user and the DOCKITCHEN_/WRITER_ environment: each entry's (path, size, mtime_ns,
+# ctime_ns, inode), so a write, a rename over it, or a `touch` back to an old mtime all change it. A state is not kept
+# while any entry is younger than RACY_NS: two writes in one clock tick with the same size are then caught too.
+
+RACY_NS = 2_000_000_000
+CACHE_SLOTS = 512
+_cache: OrderedDict[tuple, tuple[tuple, DocState]] = OrderedDict()
+_cache_lock = threading.Lock()
+_cache_stats = {"hit": 0}
+
+
+def clear_cache() -> None:
+    with _cache_lock:
+        _cache.clear()
+
+
+def _entries(top: Path) -> tuple[tuple, int]:
+    """(every entry under `top`, recursive, as (relative path, size, mtime_ns, ctime_ns, inode), the newest time)."""
+    out: list[tuple] = []
+    newest = 0
+    try:
+        st = os.stat(top)
+        out.append(("", st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
+        newest = max(st.st_mtime_ns, st.st_ctime_ns)
+    except OSError:
+        return (), 0
+    stack, seen = [(str(top), "")], {(st.st_dev, st.st_ino)}      # `seen`: a linked folder is walked once
+    while stack:
+        d, rel = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                found = list(it)
+        except OSError:
+            continue
+        for e in found:
+            try:
+                st = e.stat(follow_symlinks=True)
+            except OSError:
+                continue
+            name = rel + e.name
+            out.append((name, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
+            newest = max(newest, st.st_mtime_ns, st.st_ctime_ns)
+            if e.is_dir(follow_symlinks=True) and (st.st_dev, st.st_ino) not in seen:
+                seen.add((st.st_dev, st.st_ino))
+                stack.append((e.path, name + "/"))
+    out.sort()
+    return tuple(out), newest
+
+
+def _workspace_signature() -> tuple[tuple, int]:
+    """The workspace part of every document's signature (once per scope: a page's listing signs it once)."""
+    def sign() -> tuple[tuple, int]:
+        from dockitchen import identity, userconfig
+        from dockitchen.engine.content import content_dirs
+        from dockitchen.workspace import FILE, settings
+        ws = settings()
+        folders = [d for kind in ("templates", "personas", "destinations") for d in content_dirs(kind)]
+        if ws.actions is not None:
+            folders.append(ws.actions)
+        folders += [*ws.plugins.values(), *ws.publishers.values(), *ws.procedures.values()]
+        if ws.instructions is not None:
+            folders.append(ws.instructions)
+        parts, newest = [], 0
+        for f in [*folders, ws.root / FILE, userconfig.path().parent]:      # config.yaml and trust.yaml
+            sig, n = _entries(Path(f))
+            parts.append((str(f), sig))
+            newest = max(newest, n)
+        env = tuple(sorted((k, v) for k, v in os.environ.items() if k.startswith(("DOCKITCHEN_", "WRITER_"))))
+        return (str(ws.root), tuple(parts), env, identity.user(), __version__), newest
+    return memo.remember(("docstate-workspace",), sign)
+
+
+def _signature(doc: str, job: dict | None, step: str | None) -> tuple[tuple, tuple, int]:
+    """(the cache slot, the signature, the newest file time in it)."""
+    from dockitchen.engine.config import doc_paths
+    root = doc_paths(doc).root
+    ws, ws_newest = _workspace_signature()
+    files, newest = _entries(root)
+    slot = (str(root), step, json.dumps(job, sort_keys=True, default=str))
+    return slot, (ws, files), max(newest, ws_newest)
+
+
+def canvas_json(doc: str) -> bytes:
+    """`flow_canvas.build(doc)` as the canvas page's data.json, kept like a state: until any file in the document's
+    or the workspace's signature changes. Each live `doc` event refetches it; an unchanged document is not built
+    again."""
+    from dockitchen import flow_canvas
+    with memo.scope():
+        slot, sig, newest = _signature(doc, None, None)
+        slot = ("canvas", *slot)
+        with _cache_lock:
+            hit = _cache.get(slot)
+            if hit is not None and hit[0] == sig:
+                _cache.move_to_end(slot)
+                _cache_stats["hit"] += 1
+                return hit[1]
+        body = json.dumps(flow_canvas.build(doc), ensure_ascii=False).encode("utf-8")
+        _keep(slot, sig, newest, body)
+        return body
+
+
+def _keep(slot: tuple, sig: tuple, newest: int, value) -> None:
+    if newest < time.time_ns() - RACY_NS:          # a file written this instant may change again in the same tick
+        with _cache_lock:
+            _cache[slot] = (sig, value)
+            _cache.move_to_end(slot)
+            while len(_cache) > CACHE_SLOTS:
+                _cache.popitem(last=False)
+
+
+def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
     from dockitchen import flow_canvas
     from dockitchen.engine import heads, store
     from dockitchen.engine.config import doc_paths, state_file_for
@@ -225,7 +363,7 @@ def _state(doc: str, live_jobs: list[dict] | None, step: str | None) -> DocState
     saved_with = str(lock.get("saved_with")) if isinstance(lock, dict) and lock.get("saved_with") else None
     read_only = newer_than_this(saved_with)
 
-    data = flow_canvas.build(doc)
+    data = flow_canvas.light(doc)        # title, labels, timeline and nodes: the same as build's
     by_id = {s.id: s for s in list_steps(doc)}
     main = heads.main(doc)
     hs = {str(k): (v or {}) for k, v in (heads.heads(doc) or {}).items()}
@@ -279,7 +417,7 @@ def _state(doc: str, live_jobs: list[dict] | None, step: str | None) -> DocState
     versions = [{"name": name, "label": _label(hs, name), "step": str(h.get("step")) if h.get("step") else None,
                  "picked": name == picked} for name, h in hs.items()]
 
-    job = next((j for j in _live_jobs(live_jobs) if j.get("doc") == doc and j.get("status") == "running"), None)
+    job = next((j for j in live_jobs if j.get("doc") == doc and j.get("status") == "running"), None)
     if job is not None:
         key, word, tone, guide = "running", WORDS.get(str(job.get("tool")), RUNNING_WORD), "run", GUIDE["running"]
     elif published is not None and not changed:

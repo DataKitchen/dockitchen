@@ -21,6 +21,7 @@ import tempfile
 from pathlib import Path
 
 from dockitchen.workspace import FILE, WorkspaceError
+from dockitchen.engine import memo
 
 NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
@@ -36,7 +37,7 @@ def load() -> dict:
     import yaml
     f = path()
     try:
-        data = yaml.safe_load(f.read_text()) if f.is_file() else None
+        data = memo.safe_load(f.read_text()) if f.is_file() else None
     except (OSError, yaml.YAMLError) as e:
         raise WorkspaceError(f"{f}: {e}") from None
     if data is None:

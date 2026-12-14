@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-import yaml
 
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.graph import SEED, Graph
 from dockitchen.engine.runner import WRITING, Stop, _is_image_making, edit_base, plugin_answers, run_step, step_inputs
 from dockitchen.engine.steps import Step, delete_step, get_current, list_steps, save_step, set_current
 from dockitchen.engine.store import latest_document, latest_run, stale_steps
+from dockitchen.engine import memo
 
 
 @dataclass
@@ -105,7 +105,7 @@ def _recorded_inputs(doc: str, step_id: str) -> Optional[dict]:
     run = latest_run(doc, step_id)
     if run is None or not (run / "inputs.yaml").exists():
         return None
-    return yaml.safe_load((run / "inputs.yaml").read_text()) or {}
+    return memo.safe_load((run / "inputs.yaml").read_text()) or {}
 
 
 def _review_changed(doc: str, step: Step) -> Optional[Stop]:

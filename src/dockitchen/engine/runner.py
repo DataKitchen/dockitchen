@@ -35,6 +35,7 @@ from dockitchen.engine.prompts import (TEMPLATE_ACTIONS, TEMPLATE_DIR, OutputErr
 from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
 from dockitchen.engine.steps import Step, list_steps
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
+from dockitchen.engine import memo
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 JUDGE_MODEL = "claude-opus-5-5"
@@ -174,11 +175,11 @@ def _model(doc: str, step: Step, persona: Optional[Persona] = None) -> str:
         conf = configured_model(role)
         if conf:
             return conf
-        state = (yaml.safe_load(sf.read_text()) or {}) if sf.exists() else {}
+        state = (memo.safe_load(sf.read_text()) or {}) if sf.exists() else {}
         return resolve_model(role, state.get("default_model"))
     if step.model:
         return step.model
-    state = (yaml.safe_load(sf.read_text()) or {}) if sf.exists() else {}
+    state = (memo.safe_load(sf.read_text()) or {}) if sf.exists() else {}
     if step.action in ("score", "judge"):         # hashed (step_inputs): exactly as before roles, never the config
         return str(state.get("judge_model") or state.get("default_model") or DEFAULT_MODEL)
     return resolve_model("writer", state.get("default_model"))
@@ -610,7 +611,7 @@ def _score_lines(text: str) -> dict:
 def _score_yaml(text: str) -> dict:
     """The fallback form: a YAML mapping of Name: {score, why}."""
     try:
-        data = yaml.safe_load(text)
+        data = memo.safe_load(text)
     except yaml.YAMLError as e:
         raise _Stopped("output-error", f"the scores are neither `Name: N | reason` lines "
                                        f"nor valid YAML: {e}")
@@ -674,7 +675,7 @@ def read_scores(doc: str, step_id: str) -> Optional[dict]:
     rr = latest_run(doc, step_id)
     if rr is None or not (rr / "scores.yaml").is_file():
         return None
-    return yaml.safe_load((rr / "scores.yaml").read_text())
+    return memo.safe_load((rr / "scores.yaml").read_text())
 
 
 # `Winner: B`, also `**Winner:** B`, `**Winner**: B`, `## Winner: B`, `- Winner: Version B.`
@@ -699,7 +700,7 @@ def _side(v) -> Optional[str]:
 def _judge_reply(text: str, order: str) -> dict:
     """One call's verdict: {winner, criteria, reasons}. Lines, or a YAML mapping with a criteria map or reasons list."""
     try:
-        data = yaml.safe_load(text)
+        data = memo.safe_load(text)
     except yaml.YAMLError:
         data = None
     if isinstance(data, dict):
@@ -776,7 +777,7 @@ def read_verdict(doc: str, step_id: str) -> Optional[dict]:
     rr = latest_run(doc, step_id)
     if rr is None or not (rr / "verdict.yaml").is_file():
         return None
-    return yaml.safe_load((rr / "verdict.yaml").read_text())
+    return memo.safe_load((rr / "verdict.yaml").read_text())
 
 
 def _edit(r: _Run) -> Document:
@@ -829,7 +830,7 @@ def _reuse_prior(r: _Run, fresh: bool, reproducible: bool) -> Optional[Document]
     prev = latest_run(r.doc, st.id)
     if not reproducible and prev is not None and not fresh:
         inputs = prev / "inputs.yaml"
-        recorded = (yaml.safe_load(inputs.read_text()) or {}) if inputs.exists() else {}
+        recorded = (memo.safe_load(inputs.read_text()) or {}) if inputs.exists() else {}
         now = step_inputs(r.doc, st.id)
         changed = [k for k in ("parent", "code", "step", "sources") if recorded.get(k) != now.get(k)]
         if not changed:

@@ -19,6 +19,11 @@ def normalize(value: str | None) -> str:
 
 
 def _git_name() -> str:
+    from dockitchen.engine import memo
+    return memo.remember(("git-name",), _read_git_name)     # once per read-only scope (engine/memo.py)
+
+
+def _read_git_name() -> str:
     try:
         r = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):

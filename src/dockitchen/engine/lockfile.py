@@ -20,6 +20,7 @@ import yaml
 
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.store import sha
+from dockitchen.engine import memo
 
 LOCK = 1
 NAME = "lock.yaml"
@@ -36,10 +37,10 @@ def _template(doc: str) -> dict | None:
     src = d / "source.yaml"
     if not src.is_file():
         return None
-    source = yaml.safe_load(src.read_text()) or {}
+    source = memo.safe_load(src.read_text()) or {}
     lines = sorted(f"{p.relative_to(d).as_posix()}:{sha(p.read_bytes())}" for p in d.rglob("*")
                    if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
-    tmpl = (yaml.safe_load((d / "template.yaml").read_text()) or {}) if (d / "template.yaml").is_file() else {}
+    tmpl = (memo.safe_load((d / "template.yaml").read_text()) or {}) if (d / "template.yaml").is_file() else {}
     return {"name": source.get("template") or tmpl.get("name") or "",
             "version": int(source.get("version") or tmpl.get("version") or 1),
             "snapshot": SNAPSHOT, "hash": sha("\n".join(lines))}
@@ -58,7 +59,7 @@ def _persona_refs(doc: str) -> set[str]:
         except WorkspaceError:          # a writing step with no persona and no workspace defaults.voice
             continue
     t = doc_paths(doc).root / SNAPSHOT / "template.yaml"
-    tmpl = (yaml.safe_load(t.read_text()) or {}) if t.is_file() else {}
+    tmpl = (memo.safe_load(t.read_text()) or {}) if t.is_file() else {}
     if tmpl.get("voice"):
         refs.add(str(tmpl["voice"]))
     review = tmpl.get("review") or {}
@@ -79,7 +80,7 @@ def _persona_hash(ref: str) -> str:
 def _destinations(doc: str) -> dict[str, str]:
     from dockitchen.engine.content import find
     f = doc_paths(doc).root / SNAPSHOT / "destinations.yaml"
-    rows = (yaml.safe_load(f.read_text()) or []) if f.is_file() else []
+    rows = (memo.safe_load(f.read_text()) or []) if f.is_file() else []
     names = sorted({str(r["name"] if isinstance(r, dict) else r) for r in rows if r})
     out = {}
     for name in names:

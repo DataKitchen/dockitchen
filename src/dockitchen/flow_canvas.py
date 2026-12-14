@@ -11,6 +11,7 @@ Steps made from an earlier brief (the seed changed since their run) and steps ad
 The engine calls build_canvas() after every command that writes current.md, so the files stay current.
 Reads only: writing/<doc>/recipe/, writing/<doc>/build/, writing/personas/. Writes only writing/<doc>/flow/.
 """
+import copy
 import difflib
 import hashlib
 import json
@@ -18,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
+from dockitchen.engine import memo
 
 HERE = Path(__file__).resolve().parent     # the package: flow_canvas.html
 from dockitchen.engine import ids, store  # noqa: E402
@@ -45,7 +46,7 @@ def sha(p: Path) -> str:
 
 def front(text: str):
     m = re.match(r"---\n(.*?)\n---\n?(.*)", text, re.S)
-    return (yaml.safe_load(m.group(1)) or {}, m.group(2).strip()) if m else ({}, text.strip())
+    return (memo.safe_load(m.group(1)) or {}, m.group(2).strip()) if m else ({}, text.strip())
 
 
 def runs_of(step_dir: Path):
@@ -198,11 +199,18 @@ def story(steps, nodes, frames, labels: dict | None = None):
 
 
 def _all_steps(doc: Path) -> dict:
+    def read_all() -> list:
+        out = []
+        for f in sorted((doc / "recipe" / "steps").glob("*.md")):
+            meta, body = front(f.read_text())
+            meta["body"] = body
+            meta["file"] = f
+            out.append(meta)
+        return out
+    # read once per build (engine/memo.py); each call gets its own copies
     steps = {}
-    for f in sorted((doc / "recipe" / "steps").glob("*.md")):
-        meta, body = front(f.read_text())
-        meta["body"] = body
-        meta["file"] = f
+    for meta in memo.remember(("canvas-steps", str(doc)), read_all):
+        meta = copy.deepcopy(meta)
         steps[meta["id"]] = meta
     return steps
 
@@ -223,7 +231,7 @@ def steps_in_order(doc: Path):
     `heads` from heads.yaml."""
     from dockitchen.engine import heads
     steps = _all_steps(doc)
-    cfg = {**(yaml.safe_load(read(state_file_for(doc))) or {}),      # read only: nothing here is written back
+    cfg = {**(memo.safe_load(read(state_file_for(doc))) or {}),      # read only: nothing here is written back
            "current": heads.main(doc), "heads": heads.heads(doc) or None}
     path, s = [], cfg.get("current")
     while s and s in steps:
@@ -276,7 +284,7 @@ def loop_groups(docname: str, drawn: set, lane_of: dict) -> list:
     if not d.is_dir():
         return []
     files = sorted(d.glob("*.yaml"))
-    recs = [r for r in (yaml.safe_load(f.read_text()) or {} for f in files) if r.get("kind") == "loop"]
+    recs = [r for r in (memo.safe_load(f.read_text()) or {} for f in files) if r.get("kind") == "loop"]
     if not recs:
         return []
     by_loop = {}
@@ -327,6 +335,20 @@ def picks_box(nodes: list, pick: str | None, lane_picks: list, lanes: list, curr
 
 
 def build(docname: str):
+    """The canvas's data (data.json). Reads only: one read-only scope, so each step file is read once (engine/memo.py)."""
+    with memo.scope():
+        return _build(docname)
+
+
+def light(docname: str) -> dict:
+    """What a document's state reads of its canvas (app/docstate.py), without the parts it never reads (the template
+    viewer, the prune plans, the out-of-date check, the Publish ovals): {doc, title, labels, timeline, nodes,
+    current}, each the same as build's."""
+    with memo.scope():
+        return _build(docname, light=True)
+
+
+def _build(docname: str, light: bool = False):
     doc = doc_paths(docname).root
     steps, cfg = steps_in_order(doc)
     labels = ids.labels(list(_all_steps(doc)))        # 1, 2, 3 in creation order (engine/ids.py): never renumber
@@ -352,6 +374,9 @@ def build(docname: str):
     col, prev_out, prev_doc_text, writer_persona, stale_from, pick, unrun_from = 0, None, None, None, None, None, None
 
     after_step = {}      # step id -> (col, prev_out, prev_doc_text, pick) after it: where a lane starts
+    # a light build leaves out the tab texts a state never reads: the call logs and the diffs
+    log = (lambda p: "") if light else (lambda p: call_table(read(p)))      # noqa: E731
+    diff = (lambda *a: "") if light else change_diff
 
     def one(st) -> bool:
         """Draw one step's boxes; False when the step has not run (the walk stops there)."""
@@ -363,7 +388,7 @@ def build(docname: str):
             return False
         earlier_runs = [r for r in runs_of(sdir) if r != run and ((r / "document.md").exists() or (r / "reviews").is_dir())]
         runs = earlier_runs + [run]
-        inputs = yaml.safe_load(read(run / "inputs.yaml")) or {}
+        inputs = memo.safe_load(read(run / "inputs.yaml")) or {}
         if stale_from is None and st.get("after") == "seed" and inputs.get("seed") and inputs["seed"] != sha(seed_now):
             stale_from = st
         stale = stale_from is not None
@@ -509,20 +534,20 @@ def build(docname: str):
                        title=(Path(code_rel).name + " runs") if no_model and code_rel else "Hand edit applied",
                        sub=f"{label} · no model call", summary="Code, not a model" if act == "python" else "Your edit, as typed",
                        tabs=[{"label": "Code" if act == "python" else "Your edit", "text": "```\n" + read(code_file) + "\n```" if code_file else st["body"], "edit": rel(code_file) if code_file and code_file.exists() else None},
-                             {"label": "Log", "text": call_table(read(run / 'call.md')), "edit": None}])
+                             {"label": "Log", "text": log(run / 'call.md'), "edit": None}])
         else:
             cid = node(id=f"{st['id']}-call", kind="model", x=x(col), y=base_y, h=220, title=f"{model} writes", **runtag,
                        sub=f"{label} · one model call", summary="System = persona, user = brief + instruction",
-                       tabs=[{"label": "Call", "text": call_table(read(run / 'call.md')), "edit": None},
+                       tabs=[{"label": "Call", "text": log(run / 'call.md'), "edit": None},
                              {"label": "Prompt sent", "text": userp, "edit": None}, {"label": "System prompt", "text": sysp, "edit": None}])
         for a, l in ins:
             if a: edge(a, cid, l)
         post = read(run / "document.md")
         tabs = [{"label": "Post", "text": post, "edit": "revise"}, {"label": "Writer's notes", "text": read(run / "notes.md"), "edit": None}]
         if len(runs) > 1:
-            tabs.append({"label": f"Changes since {attempt(runs[-2].name)}", "text": change_diff(read(runs[-2] / "document.md"), post, attempt(runs[-2].name), attempt(run.name)), "edit": None, "diff": True})
+            tabs.append({"label": f"Changes since {attempt(runs[-2].name)}", "text": diff(read(runs[-2] / "document.md"), post, attempt(runs[-2].name), attempt(run.name)), "edit": None, "diff": True})
         elif prev_doc_text is not None:
-            tabs.append({"label": "Changes in this step", "text": change_diff(prev_doc_text, post, "the draft before", step_no(st["id"]).lower()), "edit": None, "diff": True})
+            tabs.append({"label": "Changes in this step", "text": diff(prev_doc_text, post, "the draft before", step_no(st["id"]).lower()), "edit": None, "diff": True})
         for r in reversed(runs[:-1]):
             t = read(r / "document.md")
             if t.strip(): tabs.append({"label": f"Earlier {attempt(r.name)}", "text": t, "edit": None})
@@ -631,7 +656,7 @@ def build(docname: str):
         status, pending_calls = _planned(docname, steps, node, edge, frames, x, rel, seed_now,
                                          model_name(cfg.get("default_model", "")))
 
-    if status == "Up to date":     # steps the engine counts stale (a template or plugin change), not only a brief edit
+    if status == "Up to date" and not light:     # steps the engine counts stale (a template or plugin change), not only a brief edit
         try:
             from dockitchen.engine.replay import plan_stale
             plan = plan_stale(docname, "seed")
@@ -650,6 +675,9 @@ def build(docname: str):
                     docs_nodes[-1])
         mine["latest"] = True
     elif docs_nodes: docs_nodes[-1]["latest"] = True
+    if light:
+        return {"doc": docname, "title": _title(seed_now, docname, docs_nodes), "labels": labels, "timeline": timeline,
+                "nodes": nodes, "current": cfg.get("current")}
     lane_rows = []
     if lanes and docs_nodes:     # one Publish oval per version, in line at the right of the lanes
         from dockitchen import doc_kind
@@ -702,13 +730,7 @@ def build(docname: str):
     for n in nodes:     # plain step label for the reader header ("Step 7 · Review")
         sid = ids.step_of(n["id"])
         if sid: n["step_label"] = step_no(sid)
-    # header title: the latest draft's title; the brief's first line only before any draft exists
-    # (a seed starts with a marker comment, `<!-- template:post@1 part:brief -->`, which is not a title)
-    lines = [ln.strip() for ln in read(seed_now).splitlines() if ln.strip() and not ln.strip().startswith("<!--")]
-    title = (lines or [docname])[0].lstrip("# ").strip()
-    if docs_nodes:
-        h1 = re.search(r"^# (.+)$", (docs_nodes[-1]["tabs"][0].get("text") or ""), re.M)
-        if h1: title = h1.group(1).strip()
+    title = _title(seed_now, docname, docs_nodes)
     try:     # who reviews this document (the "Review this draft" button shows them and the call count): the template's panel
         from dockitchen.engine.cli import review_panel
         reviewers = review_panel(docname)
@@ -743,6 +765,17 @@ def build(docname: str):
     if groups:
         out["loops"] = groups
     return out
+
+
+def _title(seed_now: Path, docname: str, docs_nodes: list) -> str:
+    """The header title: the latest draft's title; the brief's first line only before any draft exists (a seed starts
+    with a marker comment, `<!-- template:post@1 part:brief -->`, which is not a title)."""
+    lines = [ln.strip() for ln in read(seed_now).splitlines() if ln.strip() and not ln.strip().startswith("<!--")]
+    title = (lines or [docname])[0].lstrip("# ").strip()
+    if docs_nodes:
+        h1 = re.search(r"^# (.+)$", (docs_nodes[-1]["tabs"][0].get("text") or ""), re.M)
+        if h1: title = h1.group(1).strip()
+    return title
 
 
 def _planned(docname, steps, node, edge, frames, x, rel, seed_now, model: str) -> tuple[str, int]:

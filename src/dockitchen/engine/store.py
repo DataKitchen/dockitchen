@@ -13,6 +13,7 @@ from dockitchen.engine.config import doc_paths
 from dockitchen.engine.document import Document
 from dockitchen.engine.graph import Graph, SEED
 from dockitchen.engine.steps import Step
+from dockitchen.engine import memo
 
 _SKIP = {"call.md", "inputs.yaml"}
 
@@ -44,7 +45,7 @@ def _split_call(text: str) -> tuple[dict, str]:
     m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
     if not m:
         return {}, text
-    return yaml.safe_load(m.group(1)) or {}, m.group(2)
+    return memo.safe_load(m.group(1)) or {}, m.group(2)
 
 
 def commit_run(doc: str, step_id: str, run_dir: Path, inputs: dict[str, str]) -> None:
@@ -107,7 +108,7 @@ def _inputs_of(doc: str, step_id: str) -> Optional[dict]:
     run = latest_run(doc, step_id)
     if run is None or not (run / "inputs.yaml").exists():
         return None
-    return yaml.safe_load((run / "inputs.yaml").read_text()) or {}
+    return memo.safe_load((run / "inputs.yaml").read_text()) or {}
 
 
 def stale_steps(doc: str, graph: Graph, current_inputs: dict[str, dict]) -> set[str]:
