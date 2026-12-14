@@ -2187,10 +2187,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     // a column to the right of the paragraph when it fits, else a row above its right edge (as Comment and Make rule did)
     const rc = b.getBoundingClientRect(), ib = ibody.getBoundingClientRect(), w = Math.max(...shown.map((x) => x.offsetWidth));
     const x = rc.right - ib.left + ibody.scrollLeft, y = rc.top - ib.top + ibody.scrollTop, roomy = x + 10 + w <= ibody.clientWidth - 4;
-    let right = x;
+    let right = x, top = y - 32;
     shown.forEach((btn, i) => {
       if (roomy) { btn.style.left = (x + 10) + 'px'; btn.style.top = (y + 34 * i) + 'px'; return; }
-      const left = right - btn.offsetWidth; btn.style.left = left + 'px'; btn.style.top = (y - 32) + 'px'; right = left - 6;
+      let left = right - btn.offsetWidth;
+      if (left < 0 && right !== x) { right = x; top -= 34; left = right - btn.offsetWidth; }   // a narrow panel: one more row above, never off the left edge
+      left = Math.max(0, left); btn.style.left = left + 'px'; btn.style.top = top + 'px'; right = left - 6;
     });
   }
   ibody.addEventListener('mouseover', (e) => { const b = e.target.closest && e.target.closest('.blk'); if (b && b !== pcmBlk) showPcm(b); });

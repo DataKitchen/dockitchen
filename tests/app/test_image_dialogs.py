@@ -25,35 +25,58 @@ HOLE = "a contract written as a YAML file"
 HOLES = f"<text># A title\n\n## Intro\n\nSome words.\n\n[image needed: {HOLE}]\n\n## FAQ\n\nA question.\n</text>"
 
 
-def _maker(f, doc: str) -> None:
+def _maker(f, doc: str, name: str = "acme-figure") -> None:
     snap = f.docs / doc / "recipe" / "template" / "template.yaml"
     t = yaml.safe_load(snap.read_text())
-    t["image_maker"] = "acme-figure"
+    t["image_maker"] = name
     snap.write_text(yaml.safe_dump(t, sort_keys=False))
+
+
+def _plugin(f, name: str, tail: str = ""):
+    """A test image maker: a 1x1 PNG after the target, max_calls 2. `tail` makes its code differ (its own approval)."""
+    d = f.root / "plugins" / name
+    d.mkdir(parents=True)
+    (d / "figure_step.py").write_text(open(FIGURE).read() + tail)
+    (d / "plugin.yaml").write_text(yaml.safe_dump({
+        "name": name, "api_version": 1, "kind": "step", "command": ["{python}", "figure_step.py"],
+        "files": ["figure_step.py"], "timeout": 60, "max_calls": 2}, sort_keys=False))
+    wf = f.root / workspace.FILE
+    wdata = yaml.safe_load(wf.read_text()) or {}
+    wdata.setdefault("plugins", {})[name] = str(d / "plugin.yaml")
+    wf.write_text(yaml.safe_dump(wdata, sort_keys=False))
+    return d
+
+
+def _holes(f, doc: str) -> None:
+    """A draft with one placeholder (img:1) after "Some words." (p1)."""
+    _js(f, "new", doc, "--template", "post", "--input", f"title={doc}", "--input", "audience=engineers")
+    jc.add_step(f, "s001", doc=doc, after="seed", action="draft", persona="writers/house", body="Draft.\n")
+    _answers(f, HOLES)
+    _js(f, "run", doc, "s001", "--no-review", "--no-steps")
 
 
 @pytest.fixture(scope="module")
 def iws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("imagedialogs"))
-    for doc in ("plain", "add-file", "add-url", "add-big", "made"):
+    for doc in ("plain", "add-file", "add-url", "add-big", "made", "fresh"):
         _drafted(f, doc)
-    _js(f, "new", "holes", "--template", "post", "--input", "title=holes", "--input", "audience=engineers")
-    jc.add_step(f, "s001", doc="holes", after="seed", action="draft", persona="writers/house", body="Draft.\n")
-    _answers(f, HOLES)
-    _js(f, "run", "holes", "s001", "--no-review", "--no-steps")
-    d = f.root / "plugins" / "acme-figure"          # the test image maker: a 1x1 PNG after the target, max_calls 2
-    d.mkdir(parents=True)
-    (d / "figure_step.py").write_text(open(FIGURE).read())
-    (d / "plugin.yaml").write_text(yaml.safe_dump({
-        "name": "acme-figure", "api_version": 1, "kind": "step", "command": ["{python}", "figure_step.py"],
-        "files": ["figure_step.py"], "timeout": 60, "max_calls": 2}, sort_keys=False))
-    wf = f.root / workspace.FILE
-    wdata = yaml.safe_load(wf.read_text()) or {}
-    wdata.setdefault("plugins", {})["acme-figure"] = str(d / "plugin.yaml")
-    wf.write_text(yaml.safe_dump(wdata, sort_keys=False))
-    for doc in ("made", "holes"):
+    for doc in ("holes", "holes-ro", "holes-stale", "holes-old"):
+        _holes(f, doc)
+    d = _plugin(f, "acme-figure")
+    _plugin(f, "acme-sketch", "# never approved: the app asks first\n")
+    for doc in ("made", "holes", "holes-ro", "holes-stale", "holes-old"):
         _maker(f, doc)
+    _maker(f, "fresh", "acme-sketch")
     _js(f, "trust", "approve", str(d / "plugin.yaml"), str(d / "figure_step.py"), "--yes")   # its code runs in the job
+    # read only: saved by a newer dockitchen; stale: the brief changed after the draft; old: a newer step on top
+    lock = f.docs / "holes-ro" / "recipe" / "lock.yaml"
+    lock.write_text(yaml.safe_dump({**((yaml.safe_load(lock.read_text()) if lock.is_file() else None) or {}), "saved_with": "dockitchen 99.0.0"}))
+    seed = f.docs / "holes-stale" / "recipe" / "seed.md"
+    seed.write_text(seed.read_text() + "\nAlso say who it is for.\n")
+    png = f.root / ".dockitchen" / "one.png"
+    png.parent.mkdir(exist_ok=True)
+    png.write_bytes(PNG)
+    _js(f, "add-image", "holes-old", "--target=p1", f"--file={png}", "--alt=One dot")
     f.responses.write_text("[]")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "image documents")):
@@ -212,3 +235,58 @@ def test_make_image_cost_line_then_job_shows_the_image(page, iproc, iws):
     assert job["status"] == "done", job
     got = wait_image(f, "A bar chart of sales")
     assert got["w"] > 0 and got["src"].startswith("images/out/made-"), got
+
+
+def test_make_image_with_an_unapproved_maker_asks_then_runs(page, iproc, iws):
+    """The first Make image with a maker nobody approved yet: the job stops on its code, the app's trust dialog asks,
+    Run it approves and starts the job again, and the image shows."""
+    f = open_settled(page, iproc, "/docs/fresh")
+    hover_p1(page, f)
+    f.click("button.pmi")
+    f.fill(".imgcf textarea.desc", "A pie chart of costs")
+    with page.expect_response(lambda r: r.url.endswith("/image.make")) as resp:
+        f.click(".imgcf button.pri")
+    assert resp.value.status == 200
+    dlg = page.locator("dialog.trustdlg")
+    dlg.wait_for(state="visible", timeout=60000)
+    assert "acme-sketch" in dlg.inner_text() or "figure_step.py" in dlg.inner_text()
+    page.get_by_role("button", name="Run it").click()
+    dlg.wait_for(state="hidden", timeout=30000)
+    got = wait_image(f, "A pie chart of costs")
+    assert got["w"] > 0 and got["src"].startswith("images/out/fresh-"), got
+
+
+@pytest.mark.parametrize("doc,path", [("holes-ro", "/docs/holes-ro"), ("holes-stale", "/docs/holes-stale"),
+                                      ("holes-old", "/docs/holes-old/steps/s001")])
+def test_no_image_buttons_where_the_draft_cannot_change(page, iproc, iws, doc, path):
+    f = open_settled(page, iproc, path)
+    f.wait_for_selector("#insp figure.imgmiss")                                 # the box shows, without its buttons
+    if doc == "holes-ro":
+        assert page.is_visible("#c-ro") and "Upgrade" in page.text_content("#c-ro")
+    elif doc == "holes-stale":
+        assert "earlier brief" in f.text_content("#cstate")
+    else:
+        assert f.evaluate("() => { const c = DKCanvas.current(); return c.node; }") == "s001-out"
+        assert "Older draft" in f.text_content("#cstate")
+    assert f.locator("#insp .imbtns").count() == 0
+    assert f.locator("#insp figure.imgmiss button").count() == 0
+    f.hover('#insp p.blk[data-pid="p1"]')
+    f.hover("#insp figure.imgmiss")
+    page.wait_for_timeout(300)
+    assert not shown(f, "button.pai") and not shown(f, "button.pmi")
+
+
+def test_buttons_stay_inside_a_narrow_panel(page, iproc, iws):
+    """On a very narrow panel (250px) the paragraph fills it, so the buttons go in a row above it: none past the left edge, none
+    over another."""
+    page.set_viewport_size({"width": 250, "height": 800})
+    f = open_settled(page, iproc, "/docs/made")
+    hover_p1(page, f)
+    boxes = f.evaluate("""() => { const ib = document.getElementById('ibody').getBoundingClientRect();
+      return [...document.querySelectorAll('.pcm, .pcr, .pai, .pmi')].filter((b) => !b.hidden)
+        .map((b) => { const r = b.getBoundingClientRect(); return [r.left - ib.left, r.top, r.right - ib.left, r.bottom]; }); }""")
+    assert len(boxes) >= 3, boxes
+    for i, a in enumerate(boxes):
+        assert a[0] >= 0, boxes
+        for b in boxes[i + 1:]:
+            assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], boxes
