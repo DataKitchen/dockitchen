@@ -65,6 +65,19 @@ def test_section_opens_and_fits(page, served, width):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
+@pytest.mark.parametrize("width", [390, 600, 759, 760, 1440])
+def test_instructions_panel_stays_on_screen(page, served, width):
+    """The open Instructions panel lies inside the viewport, 8 to 12px or more from each side (2026-12-14: at 390 it ran
+    off the left edge)."""
+    _open(page, served, width)
+    page.click("#howto > summary")
+    page.click("#hw-t-setup")
+    box = page.locator("#howto .hpanel").bounding_box()
+    assert box["x"] >= 8 and box["x"] + box["width"] <= width - 8, (width, box)
+    if width < 760:
+        assert box["x"] <= 12 and box["x"] + box["width"] >= width - 12, (width, box)
+
+
 def test_footer_without_documents(page, served):
     """An empty Library has no build date: the footer says no "Invalid Date" and names no "Writer" (2026-12-14)."""
     _open(page, served, 1440)

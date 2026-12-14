@@ -67,9 +67,11 @@ SRC = PKG.parent
 # Same day: instructions.html's Set up tab gives the same commands as the app and that section (the get_app install
 # line with --force, the two `claude plugin` lines, `dockitchen app`), and the Library's footer shows the newest
 # change's date only when there is one and no longer names "Writer" (page text only).
+# Same day: below 760px instructions.html's open panel hangs from the whole header, 10px from each side, so it stays on a
+# phone's screen (it was right-aligned to its button and ran off the left edge at 390); 760px and up unchanged (CSS only).
 ASSET_SHA256 = {
     "flow_canvas.html": "625555043621048f7f2dca03d2ea34359ff5815b5edd762dfc3d8ffe9239313f",
-    "instructions.html": "ce97c62234ecf4df23027beaf8e420725d0c86217041dbf1333665442491fa24",
+    "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
     "library.html": "879e9d1a463dd4149c5616c0b5bf7ef4d8c583fb78848f15dcb98e1b542e74a9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
