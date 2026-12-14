@@ -203,3 +203,27 @@ def test_linked_image_asset_is_not_copied(doc, tmp_path):
     assert "image asset img-x.png not copied to images/out" in (r.run_dir / "call.md").read_text()
     from dockitchen.engine.config import doc_paths
     assert not (doc_paths(doc).root / "images" / "out").exists()
+
+
+def _calls_step(doc, n):
+    return add(doc, "s002", after="s001", action="plugin", plugin="maker", extra={"params": {"mode": "calls", "calls": n}})
+
+
+def test_max_calls_is_enforced(doc, tmp_path):
+    """The manifest's max_calls is a ceiling, not only the app's estimate: a call past it gets a model error (2026-12-14)."""
+    _configure(tmp_path, max_calls=2)
+    _calls_step(doc, 3)
+    r = run_step(doc, "s002", FakeBackend(["one", "two", "three"]))
+    assert r.stop is None, r.stop
+    text = (r.run_dir / "document.md").read_text()
+    assert "CALL 1: one" in text and "CALL 2: two" in text
+    assert "CALL 3 REFUSED: plugin maker may make at most 2 model calls a run (max_calls in its manifest)" in text
+    assert r.calls == 2
+
+
+def test_no_max_calls_means_no_ceiling(doc, tmp_path):
+    _configure(tmp_path)
+    _calls_step(doc, 3)
+    r = run_step(doc, "s002", FakeBackend(["one", "two", "three"]))
+    assert r.stop is None, r.stop
+    assert "CALL 3: three" in (r.run_dir / "document.md").read_text()

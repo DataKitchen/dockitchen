@@ -1,5 +1,6 @@
 """A test step for Task 5 (tests/test_plugin_images.py). `params.mode`: exe (print sys.executable into the document),
-image (save img-x.png and reference it), anything else (leave the document alone)."""
+image (save img-x.png and reference it), calls (make `params.calls` model calls and write each answer or error),
+anything else (leave the document alone)."""
 import sys
 from pathlib import Path
 
@@ -27,6 +28,14 @@ def run(doc: str, ctx: step_api.StepContext) -> str:
         Path(ctx.run_dir, "img-x.png").write_bytes(PNG)
         ctx.add_asset("img-x.png")
         return doc.rstrip("\n") + "\n\n![X](img-x.png)\n"
+    if mode == "calls":
+        lines = []
+        for i in range(int(ctx.params.get("calls", 1))):
+            try:
+                lines.append(f"CALL {i + 1}: {ctx.model('system', f'call {i + 1}')}")
+            except step_api.ModelCallError as e:
+                lines.append(f"CALL {i + 1} REFUSED: {e}")
+        return doc.rstrip("\n") + "\n\n" + "\n\n".join(lines) + "\n"
     return doc
 
 

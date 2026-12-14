@@ -1027,7 +1027,8 @@ def plugin_answers(run: Path) -> list[str]:
 
 
 def plugin_max_calls(name: str) -> int:
-    """The step plugin's manifest `max_calls` (default 1): the most model calls one run may make, for the app's estimate."""
+    """The step plugin's manifest `max_calls` (default 1): the most model calls one run may make, for the app's estimate.
+    When the manifest sets it, the runner also refuses a call past it (a model error the step hears about)."""
     from dockitchen.plugins import registry
     try:
         n = registry.find("step", name).obj.get("max_calls")
@@ -1175,11 +1176,17 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
                                            f"{', '.join(secrets) or 'its empty list'})")
         secrets = [x for x in secrets if x in wanted]
 
-    answered = [0]
+    answered, asked = [0], [0]
+    ceiling = manifest.get("max_calls")       # a ceiling only when the manifest says it (a plugin without it: no limit)
+    ceiling = ceiling if type(ceiling) is int and ceiling >= 1 else None
 
     def model_cb(role: str, system: str, user: str, model: Optional[str]) -> str:
         if role not in ROLES:
             raise step_host.ModelError(f"unknown role {role!r}; one of {', '.join(ROLES)}")
+        asked[0] += 1
+        if ceiling is not None and asked[0] > ceiling:     # the app showed "up to N calls": never more (2026-12-14)
+            raise step_host.ModelError(f"plugin {st.plugin} may make at most {ceiling} model call"
+                                       f"{'' if ceiling == 1 else 's'} a run (max_calls in its manifest)")
         text = _call(r, backend, system, user, model=resolve_model(role, model or st.model)).text
         answered[0] += 1
         (r.run_dir / ANSWERS_DIR).mkdir(exist_ok=True)
