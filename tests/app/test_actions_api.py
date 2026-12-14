@@ -20,7 +20,7 @@ from .workspace import _answers, _drafted, _js, build_app_ws
 @pytest.fixture(scope="module")
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionsapi"))
-    for doc in ("prunable", "textdoc", "commented", "stopper"):
+    for doc in ("prunable", "textdoc", "commented", "stopper", "handpicked"):
         _drafted(f, doc)
     _drafted(f, "applied")                       # a review whose points an apply-review step already applied
     review = _js(f, "add", "applied", "review", "--reviewers", "editor")["step"]
@@ -28,6 +28,8 @@ def ws(tmp_path_factory):
     _js(f, "run", "applied", review, "--no-meta")
     _js(f, "add", "applied", "apply-review", f"--from-review={review}", "--body", "Cut the intro.")
     f.applied_review = review
+    st = f.docs / "handpicked" / "state.yaml"          # its meta-reviewer picks; the person applies (Task 16)
+    st.write_text(yaml.safe_dump({**(yaml.safe_load(st.read_text()) or {}), "auto_meta": False}))
     _drafted(f, "newer")
     lock = f.docs / "newer" / "recipe" / "lock.yaml"
     data = yaml.safe_load(lock.read_text()) if lock.is_file() else {}
@@ -204,6 +206,18 @@ def test_review(ws, app, started):
     assert job["tool"] == "review"
     assert job["calls"] == [["add", doc, "review", "--scope=document", "--after=s001"], ["run", doc, "{step}"]]
     assert job["estimate"] == out["estimate_calls"] == len(review_panel(doc)) + 2       # + the meta-review and apply
+
+
+def test_review_with_meta_auto_off_stops_at_the_meta_reviewers_picks(ws, app, started):
+    """auto_meta false: the run applies nothing; the meta-reviewer picks the points, so the person has switches set to
+    change before Rebuild (the review would otherwise stop at "Rebuild (0 picks)")."""
+    from dockitchen.engine.cli import review_panel
+    doc = "handpicked"
+    out = _ok(post(app, f"/api/docs/{doc}/review", {"step": "s001"}))
+    (job,) = started.jobs
+    assert job["calls"] == [["add", doc, "review", "--scope=document", "--after=s001"], ["run", doc, "{step}"],
+                            ["meta-review", doc, "{step}"]]
+    assert job["estimate"] == out["estimate_calls"] == len(review_panel(doc)) + 1        # + the meta-review
 
 
 def test_branch_plan_then_job(ws, app, started):
