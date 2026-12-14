@@ -61,6 +61,24 @@ The action's inputs:
 Secrets reach DocKitchen only as environment variables on the step. The action passes `mode` and `args` through the
 environment too, so a pull request's text can never become shell code. DocKitchen never prints a key.
 
+## Approve the code a workspace runs
+
+A workspace can run code: python steps, plugins, a `command` destination. On a computer, DocKitchen asks you first.
+A CI job cannot answer, so it refuses unapproved code and exits 2 (a replay exits 1). In a workspace you trust, set
+`DOCKITCHEN_TRUST=all` on the step. That covers `dockitchen test`, `dockitchen check-replay`, `dockitchen ci` and
+`dockitchen publish --pending`:
+
+```yaml
+- uses: ./.dockitchen-action
+  with:
+    mode: test
+  env:
+    DOCKITCHEN_TRUST: all
+```
+
+Set it only on a workspace whose pull requests you review: it lets every piece of code in the checkout run. Run
+`dockitchen audit` to see what that is. See [SECURITY.md](../../SECURITY.md).
+
 ## Test the templates on every pull request
 
 No secret is needed: the tests make no model call. The job writes the result table into the job summary and exits 1

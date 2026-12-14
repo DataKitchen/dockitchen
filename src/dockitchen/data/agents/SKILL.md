@@ -41,6 +41,17 @@ three documents in chat: `dockitchen status <doc>` on each, what each one shows 
 `dockitchen check-replay` to prove the recorded runs replay. Do not clone without the user's yes. The full tour is in
 `docs/how-to/start-from-the-example.md`.
 
+## The app
+
+`dockitchen app` serves the workspace as a local web app and prints `DocKitchen app: <link>`; the link's token is new
+each launch. While the app runs on this workspace, a step-making command prints `open: <link>` (JSON `url`): give the
+user that link to look at the step. Code a workspace runs (python steps, plugins, `command` destinations) needs the
+user's approval on their computer: `dockitchen audit` lists it without running it, `dockitchen trust list`,
+`trust approve` and `trust forget` manage approvals, and an unapproved item makes a command exit 2 with "unapproved
+code". Never approve for the user and never set `DOCKITCHEN_TRUST=all` yourself; ask. A destination with `runs:
+claude-session` is published from here, not from the app, and picks on a review that is already applied are changed
+here too.
+
 ## Rules that always apply
 
 - One chat request is one `add` and one `run`. Then show the result.

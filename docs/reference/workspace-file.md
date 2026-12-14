@@ -35,6 +35,14 @@ The personas folder (`writers/`, `reviewers/`, `judges/`, ...). Default: `person
 
 The publish destinations folder. Default: `destinations` at the workspace root.
 
+A destination file (`<destinations>/<name>.yaml`) also reads these keys, besides `label`, `how` and `settings`:
+
+- `runs`: who publishes to it. `server-queue` (the publish server, from a request), `local` (this computer, by
+  `dockitchen publish --to` or the app's Publish box) or `claude-session` (only from a Claude session; the app does
+  not publish it).
+- `preview`: `linkedin` shows the Publish box a LinkedIn preview of the text, cut with "…see more" at 210
+  characters. Default: no preview.
+
 When `$WRITER_DOCS` is set (a test sandbox), `$WRITER_DOCS/templates`, `$WRITER_DOCS/personas` and
 `$WRITER_DOCS/destinations` win over these three keys. Production never sets it.
 

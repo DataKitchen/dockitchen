@@ -680,6 +680,13 @@ branch version's instruction) goes to the command through a file. A note, a quot
 browser on the link unless `--no-browser`; `--port 0` (the default) lets the system pick a free port. Ctrl-C stops it
 (exit 0). Outside a workspace it exits 2. It takes no `--json`.
 
+The token belongs to this launch. A browser that has not opened the app's current link has no cookie for it, so an old
+link, or a step's `open:` link, shows the "open the new link" page (401): run `dockitchen app` again. The `site/`
+folder is checked at start: one added while the app runs is served from the next start. While the app runs on a
+workspace, each step-making command prints `open: <link>` before its result and adds `url` to its `--json`; with no
+app running on that workspace they print and add nothing. See
+[Start, review and publish from the app](../how-to/use-the-app.md).
+
 ## Security
 
 
