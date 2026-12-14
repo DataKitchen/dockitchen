@@ -4,7 +4,7 @@
 
 **Goal:** From the app's draft panel, a writer can Add image (file, paste or URL) or Make image (a description drawn by the workspace's maker plugin), and the image lands in `images/out/` through a recorded, replayable step.
 
-**Architecture:** Add image is a new CLI command, `add-image`, that stores the file and records an ordinary multi-block hand edit. Make image is an ordinary plugin step naming the workspace's `defaults.image_maker`. The engine gains three plugin capabilities: a `venv:` interpreter, `max_calls`, and copying image assets into `images/out/`. It also turns broken image requests from writing steps into placeholders. The app adds two routes and the canvas adds two buttons, two dialogs and a Missing image box.
+**Architecture:** Add image is a new CLI command, `add-image`, that stores the file and records an ordinary multi-block hand edit. Make image is an ordinary plugin step naming the document's image maker (its template's `image_maker:`, else the company-wide `defaults.image_maker`). The engine gains three plugin capabilities: a `venv:` interpreter, `max_calls`, and copying image assets into `images/out/`. It also turns broken image requests from writing steps into placeholders. The app adds two routes and the canvas adds two buttons, two dialogs and a Missing image box.
 
 **Tech Stack:** Python 3.11+ (engine, CLI, app server on the stdlib HTTP stack), vanilla JS in `flow_canvas.html` and `app/static/pages/*.js`, pytest + Playwright (`tests/app/`).
 
@@ -18,7 +18,7 @@
 - URL fetch: http/https only; every resolved address and every redirect target (at most 3) must be global (`ipaddress.ip_address(a).is_global`); timeout 20 s.
 - Added file name: `images/out/<doc>-<slug>.<ext>`, slug from the alt text (`[a-z0-9-]`, at most 40 chars), `-2`, `-3`… if taken.
 - Plugin image assets: `images/out/<doc>-<sha256 hex[:10]>.<ext>`.
-- Maker setting: `defaults.image_maker` (workspace file or org pack). Manifest `max_calls`: integer ≥ 1, default 1.
+- Maker setting: a template's top-level `image_maker: <plugin>` wins; else `defaults.image_maker` (workspace file or org pack); else none. Manifest `max_calls`: integer ≥ 1, default 1.
 - Placeholder form: `<!-- img:<name> placeholder -->` then `![<description>](pending)`.
 - A step command prints `step <id>: <folder>` and supports `--json` with a schema at `src/dockitchen/schemas/json/<command>.json` and a case in `tests/json_cases.py`.
 - Changing `flow_canvas.html` means updating its hash and adding a dated note in `tests/test_imports.py` (`ASSET_SHA256`).
@@ -151,15 +151,17 @@
 ### Task 6: The workspace's image maker in the document state
 
 **Files:**
+- Modify: `src/dockitchen/engine/template_schema.json` (top-level `image_maker`: string, a step plugin name, same pattern as other plugin names)
 - Modify: `src/dockitchen/app/docstate.py` (state gains `image_maker: {name, max_calls} | null`)
-- Modify: `src/dockitchen/data/agents/SKILL.md`, `skills/dockitchen/SKILL.md` (Images section: Add image / Make image, `add-image`, `defaults.image_maker`; drop "There is no image service yet")
+- Create or modify: an engine helper `image_maker_for(doc: str) -> str | None` (template's `image_maker`, else `settings().defaults.get("image_maker")`), used by docstate and Task 7
+- Modify: `src/dockitchen/data/agents/SKILL.md`, `skills/dockitchen/SKILL.md` (Images section: Add image / Make image, `add-image`, the template's `image_maker:` and company-wide `defaults.image_maker`; drop "There is no image service yet")
 - Test: `tests/app/test_docstate_images.py` (or the existing docstate test file)
 
 **Interfaces:**
 - Consumes: Task 5 `plugin_max_calls`.
-- Produces: `state.image_maker` in the doc state JSON the doc page reads; `null` when `defaults.image_maker` is unset or names no step plugin.
+- Produces: `image_maker_for(doc) -> str | None`; `state.image_maker` in the doc state JSON the doc page reads; `null` when neither the template nor `defaults.image_maker` names one, or the name is no step plugin.
 
-- [ ] **Step 1: Write the failing tests:** state without the default → `image_maker is None`; with `defaults: {image_maker: acme-figure}` and the plugin registered (`max_calls: 2`) → `{"name": "acme-figure", "max_calls": 2}`; naming an unknown plugin → `None`.
+- [ ] **Step 1: Write the failing tests:** state without the default → `image_maker is None`; with `defaults: {image_maker: acme-figure}` and the plugin registered (`max_calls: 2`) → `{"name": "acme-figure", "max_calls": 2}`; naming an unknown plugin → `None`; a template with `image_maker: acme-other` (registered) beats `defaults.image_maker: acme-figure` for documents from that template, and other documents still get `acme-figure`; a template `image_maker` with no workspace default works on its own; `dockitchen template check` (or the schema test) accepts the key and refuses a non-string.
 - [ ] **Step 2: Run** them. Expected: FAIL.
 - [ ] **Step 3: Implement** in docstate.
 - [ ] **Step 4: Run** them and `uv run pytest tests/test_agent_files.py -q` (the SKILL copies must stay identical). Expected: PASS.

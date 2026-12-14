@@ -23,7 +23,9 @@ blank gap. In practice writers then place every image by hand from a terminal.
 - A missing image is visible: a placeholder shows as a "Missing image" box with Add image and Make image on it, not
   a blank gap.
 - Make image on an image the maker made redraws it from a new description (a redo).
-- Works for any workspace. What Make image draws with is the workspace's choice (`defaults.image_maker`).
+- Works for any workspace. What Make image draws with is set in two places: a template's `image_maker:` (for the
+  documents made from it) or company-wide in `defaults.image_maker` (the workspace file or the org pack). The
+  template's wins; with neither, Make image is not offered. (Asked for 2026-12-14.)
 
 ## Non-goals
 
@@ -130,7 +132,8 @@ Both appear only where the draft panel can change the document today (latest dra
   most 3), must be public (not loopback, private, link-local, multicast, reserved); 20 s timeout; the same type and
   size checks on the bytes.
 - `POST /api/docs/{doc}/image.make`: `{target, description, where}`; a job of `add <doc> plugin --plugin <maker> …`
-  then `run`, with the estimate `max_calls`; 400 when the workspace has no `defaults.image_maker`.
+  then `run`, with the estimate `max_calls`; 400 when the document has no image maker (its template's
+  `image_maker:`, else `defaults.image_maker`).
 - Both 409 when the document was saved by a newer dockitchen, like the other actions; `can()` reports `image.add`
   always and `image.make` only with a maker, so the canvas shows the buttons accordingly.
 
