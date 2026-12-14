@@ -402,8 +402,10 @@
         "runs": {
           "enum": [
             "server-queue",
-            "claude-session"
-          ]
+            "claude-session",
+            "local"
+          ],
+          "description": "server-queue: the publish server runs it (publish --pending). claude-session: only a Claude session publishes it (never the app or publish --to). local: this machine publishes it by hand (publish --to, the app's Publish box) with the publisher `how` names."
         },
         "how": {
           "type": "string",
@@ -427,6 +429,12 @@
         "requires_panel": {
           "type": "boolean",
           "description": "true: a publish to this destination refuses unless a document review step with a run is on the published step's trail."
+        },
+        "preview": {
+          "enum": [
+            "linkedin"
+          ],
+          "description": "linkedin: the app's Publish box shows a LinkedIn preview of the text (plain text, the 3,000-character limit and the cut before \"see more\")."
         }
       }
     },

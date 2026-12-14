@@ -32,6 +32,17 @@
        "would-publish",
        "failed"
       ]
+     },
+     "problems": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "`publish <doc> --to <destination> --dry-run`: what the destination refuses (empty when it is ready); also under `record` in the envelope"
+     },
+     "preview": {
+      "type": "string",
+      "description": "a dry run's text of what the publish would do (left out when there are problems)"
      }
     },
     "required": [
@@ -109,7 +120,7 @@
     },
     "record": {
      "type": "object",
-     "description": "a publish step: the publisher's record (path, images and others); --to: the publish's result (process_one's keys: file, doc, target, status, step, path, copied, error and others). Left out for a publish step's --dry-run."
+     "description": "a publish step: the publisher's record (path, images and others); --to: the publish's result (process_one's keys: file, doc, target, status, step, path, copied, error and others). Left out for a publish step's --dry-run. A `--to --dry-run` record also has `problems` (list of str) and `preview` (str, left out when there are problems)."
     },
     "commit": {
      "type": "string",

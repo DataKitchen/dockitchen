@@ -80,8 +80,13 @@ def test_step_link_wins(page, proc, app_ws):
 def test_picks_state_opens_pick_box_and_action_matches(page, proc, app_ws):
     d, step = app_ws.docs_by_state["waiting-picks"], app_ws.review_step
     open_doc(page, proc, f"/docs/{d}")
+    label = page.evaluate("() => !!(DK.hostActions.rebuild && DK.hostActions.rebuild.label)")
+    page.evaluate("() => { window.__label = DK.hostActions.rebuild && DK.hostActions.rebuild.label; }")
     clear_actions(page)
-    page.evaluate("() => { window.__sent = []; DK.hostAction('rebuild', (p) => { window.__sent.push(p); return {}; }); }")
+    # a stub that keeps the real action's label hook (Task 10 owns the Rebuild label, 2026-12-13)
+    page.evaluate("() => { window.__sent = []; const f = (p) => { window.__sent.push(p); return {}; }; f.label = window.__label;"
+                  " DK.hostAction('rebuild', f); }")
+    assert label
     rerender(page)
     f = canvas(page)
     assert current(f)["node"] == f"{step}-pick" and f.is_visible("#insp.open")
