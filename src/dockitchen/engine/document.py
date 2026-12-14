@@ -257,12 +257,14 @@ class Document:
         return new
 
 
-_IMAGE_REQUEST_RE = re.compile(r"^\[image\b[^\]]*\]$", re.I)
+# "need" inside the brackets: `[Image credit: Getty]` and `[Image 1]` are prose, not requests (2026-12-14)
+_IMAGE_REQUEST_RE = re.compile(r"^\[image\b[^\]]*\bneed[^\]]*\]$", re.I)
 
 
 def image_requests_to_placeholders(doc: Document, used: set[str]) -> Document:
     """A model's image request (a `[image needed: ...]` paragraph, or an image whose path is a bracketed slot such as
-    `images/out/[image file needed]`) becomes a real placeholder element: `pending` path, a fresh `img:<n>` id (2026-12-14).
+    `images/out/[image file needed]`) becomes a real placeholder element: `pending` path, its own id kept (a `p<n>` id
+    renders `<!-- p:pN placeholder -->`, the 0.2.8 rule), a fresh `img:<n>` only when it has none (2026-12-14).
     `used`: ids taken elsewhere in the document's history, so new ids are never reused. Real images are untouched."""
     taken = set(used) | {e.id for e in doc.elements if e.id}
     n = max([int(m.group(1)) for x in taken if (m := re.fullmatch(r"img:(\d+)", x))], default=0)
@@ -277,6 +279,7 @@ def image_requests_to_placeholders(doc: Document, used: set[str]) -> Document:
         if alt is None:
             out.append(e)
             continue
-        n += 1
-        out.append(Element(f"img:{n}", "image", None, "", ImageRef("pending", alt, caption, True)))
+        if not e.id:
+            n += 1
+        out.append(Element(e.id or f"img:{n}", "image", None, "", ImageRef("pending", alt, caption, True)))
     return Document(out)

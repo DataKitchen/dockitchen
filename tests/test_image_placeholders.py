@@ -132,3 +132,58 @@ def test_recorded_step_keeps_its_saved_document(doc):
     from dockitchen.engine.store import sha
     p = build_prompt(st, Document.parse(DRAFT), "persona", None, "", None)
     assert p.template_hash == sha((TEMPLATE_DIR / "revise.md").read_text())
+
+
+# ---- final review fixes (2026-12-14) ----------------------------------------------------------------------------
+
+
+def test_image_with_paragraph_id_keeps_it():
+    """An image that took a paragraph's id keeps it as a placeholder (0.2.8 rule), and the marker round-trips."""
+    d = convert("<!-- p:p29 -->\n![A chart](images/out/[image file needed])\n")
+    e = d.elements[0]
+    assert (e.id, e.kind, e.image.placeholder, e.image.path) == ("p29", "image", True, "pending")
+    text = d.render()
+    assert text == "<!-- p:p29 placeholder -->\n![A chart](pending)\n"
+    back = Document.parse(text).elements[0]
+    assert (back.id, back.kind, back.image.placeholder, back.image.alt) == ("p29", "image", True, "A chart")
+
+
+def test_named_image_keeps_its_id():
+    d = convert("<!-- img:hero -->\n![The hero](images/out/[image needed])\n")
+    assert [(e.id, e.image.placeholder) for e in d.elements] == [("img:hero", True)]
+    assert d.render().startswith("<!-- img:hero placeholder -->\n")
+
+
+def test_request_paragraph_keeps_its_id():
+    d = convert("<!-- p:p28 -->\n[image needed: a map of the plants]\n\n[image needed: b]\n", used={"img:2"})
+    assert [(e.id, e.kind) for e in d.elements] == [("p28", "image"), ("img:3", "image")]
+    assert Document.parse(d.render()).elements[0].image.placeholder
+
+
+@pytest.mark.parametrize("text", ["[Image credit: Getty]", "[Image 1]", "[image: a chart]", "[images below]"])
+def test_bracketed_prose_without_need_stays_prose(text):
+    e = convert(text + "\n").elements[0]
+    assert (e.kind, e.text) == ("paragraph", text)
+
+
+@pytest.mark.parametrize("text,alt", [("[image needed: a chart]", "a chart"),
+                                      ("[Image file needed]", "Image file needed"),
+                                      ("[IMAGE NEEDED]", "IMAGE NEEDED"),
+                                      ("[image of the plant needed here]", "image of the plant needed here")])
+def test_requests_with_need_convert(text, alt):
+    e = convert(text + "\n").elements[0]
+    assert (e.kind, e.image.placeholder, e.image.alt) == ("image", True, alt)
+
+
+def test_document_revise_keeps_ids(doc):
+    """A document-scope revise (the other branch of the runner): a request on a marked paragraph keeps the paragraph's
+    id as a placeholder image, an unmarked request gets a fresh img id, and the saved document round-trips."""
+    add(doc, "s002", after="s001", action="revise", scope="document", body="add charts")
+    out = ("<text>\n<!-- t -->\n# Acme sales\n\n<!-- p:p2 -->\n[image needed: a bar chart of March sales]\n\n"
+           "Sales rose in March.\n\n[image needed: a map of the stores]\n</text>")
+    r = run_step(doc, "s002", FakeBackend([out]))
+    assert r.stop is None, r.stop
+    d = latest_document(doc, "s002")
+    imgs = [(e.id, e.image.placeholder, e.image.alt) for e in d.elements if e.kind == "image"]
+    assert imgs == [("p2", True, "a bar chart of March sales"), ("img:1", True, "a map of the stores")]
+    assert "<!-- p:p2 placeholder -->\n![a bar chart of March sales](pending)" in d.render()
