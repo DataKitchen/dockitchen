@@ -1035,12 +1035,13 @@ def plugin_max_calls(name: str) -> int:
 
 def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
     """(interpreter, PYTHONPATH) for a step plugin (2026-12-14). With no `venv:` the engine's own interpreter and no
-    PYTHONPATH; with one, the workspace's `venvs` entry (same lookup as template plugins) and PYTHONPATH = the folder
-    holding the dockitchen package plus the workspace's plugin_pythonpath. The manifest is trusted, so its venv name is."""
+    PYTHONPATH; with one, the workspace's `venvs` entry (same lookup as template plugins), trust-checked like a template
+    plugin's venv (trust.venv_items: binary, pyvenv.cfg, .pth, sitecustomize), and PYTHONPATH = a per-run shim folder
+    holding only copies of dockitchen/__init__.py and step_api.py (never the engine's site-packages, which would shadow
+    the venv's own packages) plus the workspace's plugin_pythonpath. _drop_shim removes the shim after the run."""
     name = manifest.get("venv")
     if not name:
         return None, []
-    import dockitchen
     from dockitchen.workspace import settings
     ws = settings()
     py = ws.venvs.get(str(name))
@@ -1050,26 +1051,38 @@ def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
     if not py.exists():
         raise _Stopped("python-error", f"plugin {r.step.plugin}: venv {str(name)!r} not found (looked for {py})")
     _trusted(r, lambda trust: trust.venv_items(str(name), py))     # the interpreter, as a template plugin's venv is
-    return str(py), [str(_package_shim(Path(dockitchen.__file__).resolve().parent))] + \
-        [str(p) for p in ws.plugin_pythonpath]
+    return str(py), [str(_make_shim(r.run_dir))] + [str(p) for p in ws.plugin_pythonpath]
 
 
-def _package_shim(pkg: Path) -> Path:
-    """A folder holding only `dockitchen` (a link to the package folder), for PYTHONPATH (2026-12-14): the package's real
-    parent may be the engine's whole site-packages, which would shadow the venv's own packages. Cached per path."""
-    import hashlib
-    import tempfile
-    shim = Path(tempfile.gettempdir()) / f"dockitchen-pp-{hashlib.sha256(str(pkg).encode()).hexdigest()[:12]}"
-    link = shim / "dockitchen"
-    if link.resolve() != pkg:
-        shim.mkdir(parents=True, exist_ok=True)
-        if link.is_symlink() or link.exists():
-            link.unlink() if link.is_symlink() else shutil.rmtree(link)
-        try:
-            link.symlink_to(pkg, target_is_directory=True)
-        except OSError:
-            shutil.copytree(pkg, link)             # no symlinks (Windows without the privilege)
+SHIM_FILES = ("__init__.py", "step_api.py")        # all `import dockitchen.step_api` needs; both import only the stdlib
+
+
+def _make_shim(run_dir: Path) -> Path:
+    """<run_dir>/.pyshim/dockitchen/ with plain copies of SHIM_FILES: no links, no shared temp state."""
+    import dockitchen
+    shim = Path(run_dir) / ".pyshim"
+    (shim / "dockitchen").mkdir(parents=True, exist_ok=True)
+    pkg = Path(dockitchen.__file__).resolve().parent
+    for f in SHIM_FILES:
+        shutil.copyfile(pkg / f, shim / "dockitchen" / f)
     return shim
+
+
+def _drop_shim(run_dir: Path) -> None:
+    """Remove what _make_shim made (only those files), so the run folder keeps none of it."""
+    pkg = Path(run_dir) / ".pyshim" / "dockitchen"
+    for f in SHIM_FILES:
+        (pkg / f).unlink(missing_ok=True)
+    for d in (pkg / "__pycache__",):
+        if d.is_dir():
+            for f in d.iterdir():
+                f.unlink()
+            d.rmdir()
+    for d in (pkg, pkg.parent):
+        try:
+            d.rmdir()
+        except OSError:
+            pass
 
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
@@ -1146,9 +1159,12 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
     job = {"document": r.parent.render(), "target": st.target, "note": st.body,
            "params": dict(st.extra.get("params") or {}), "sources": _doc_sources(r.doc),
            "run_dir": str(r.run_dir.resolve()), "doc_root": str(doc_paths(r.doc).root.resolve())}
-    res = step_host.run_plugin_step({**manifest, "secrets": secrets}, job, model_cb=model_cb,
-                                    timeout=manifest.get("timeout") or step_host.DEFAULT_TIMEOUT,
-                                    python=python, pythonpath=pythonpath)
+    try:
+        res = step_host.run_plugin_step({**manifest, "secrets": secrets}, job, model_cb=model_cb,
+                                        timeout=manifest.get("timeout") or step_host.DEFAULT_TIMEOUT,
+                                        python=python, pythonpath=pythonpath)
+    finally:
+        _drop_shim(r.run_dir)
     r.lines += ["log:"] + [f"  {m}" for m in res.logs]
     if not res.ok:
         tail = "\n".join(res.stderr_tail)

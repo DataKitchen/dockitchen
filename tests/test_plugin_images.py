@@ -131,7 +131,7 @@ def test_plugin_pythonpath_holds_only_dockitchen(doc, tmp_path, monkeypatch):
                     ignore=shutil.ignore_patterns("__pycache__"))
     (site / "acmepkg").mkdir()
     (site / "acmepkg" / "__init__.py").write_text("")
-    monkeypatch.setattr(dockitchen, "__file__", str(site / "dockitchen" / "__init__.py"))
+    monkeypatch.setattr(dockitchen, "__file__", str(site / "dockitchen" / "__init__.py"))   # parent holds acmepkg
     link = tmp_path / "alt" / "bin" / "python"
     link.parent.mkdir(parents=True)
     link.symlink_to(sys.executable)
@@ -141,6 +141,7 @@ def test_plugin_pythonpath_holds_only_dockitchen(doc, tmp_path, monkeypatch):
     r = run_step(doc, "s002", FakeBackend([]))
     assert r.stop is None, r.stop
     assert "ACMEPKG hidden dockitchen.step_api" in (r.run_dir / "document.md").read_text()
+    assert not (r.run_dir / ".pyshim").exists()        # the per-run shim is gone, so never a saved output
 
 
 @pytest.mark.trust_gate
@@ -183,3 +184,22 @@ def test_non_image_asset_stays_and_unsaved_image_is_left_alone(doc, tmp_path):
 def test_max_calls_rejects_bool(tmp_path):
     _configure(tmp_path, max_calls=True)
     assert plugin_max_calls("maker") == 1
+
+
+def test_linked_image_asset_is_not_copied(doc, tmp_path):
+    """An image asset that is a symlink (to a file outside the run folder) stays where it is; the run log says why."""
+    _configure(tmp_path)
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"\x89PNG secret")
+    d = tmp_path / "maker-plugin"
+    (d / "maker_step.py").write_text((d / "maker_step.py").read_text().replace(
+        'Path(ctx.run_dir, "img-x.png").write_bytes(PNG)',
+        f'Path(ctx.run_dir, "img-x.png").symlink_to({str(outside)!r})'))
+    _step(doc, "image")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    text = (r.run_dir / "document.md").read_text()
+    assert "images/out" not in text
+    assert "image asset img-x.png not copied to images/out" in (r.run_dir / "call.md").read_text()
+    from dockitchen.engine.config import doc_paths
+    assert not (doc_paths(doc).root / "images" / "out").exists()
