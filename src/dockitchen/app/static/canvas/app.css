@@ -48,7 +48,7 @@
 }
 
 /* The inspector (text panel) uses the app chrome: chrome tokens, system font, 8px corners, underline tabs */
-[data-host="app"] .insp { position: absolute; top: 0; right: 0; bottom: 0; width: min(100%, clamp(560px, 52vw, 900px)); background: var(--surface); border-left: 1px solid var(--line-strong);
+[data-host="app"] .insp { position: absolute; top: 0; right: 0; bottom: 0; width: min(100%, max(560px, 60vw)); background: var(--surface); border-left: 1px solid var(--line-strong);
   box-shadow: var(--shadow); display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); z-index: 6; visibility: hidden; transform: translateX(105%); transition: none;
   --bg: var(--ac-bg); --surface: var(--ac-surface); --sunken: var(--ac-sunken); --fg: var(--ac-fg); --muted: var(--ac-muted); --line: var(--ac-line); --line-strong: var(--ac-line-strong);
   --accent: var(--ac-accent); --accent-hover: var(--ac-accent-hover); --accent-soft: var(--ac-accent-soft); --on-accent: var(--ac-on-accent); --ring: var(--ac-ring); --mono: var(--ac-mono);

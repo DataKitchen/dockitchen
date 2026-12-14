@@ -327,7 +327,7 @@ Rules for every row:
 | Loop from here | `loop` | "loop this until the AI score is under 0.3" | `dockitchen loop <doc> <step> --until "ai_score < 0.3" [--max-rounds N] [--panel …]`, then `--yes` | Plan and `ceiling:`, go |
 | Branch from here | `branch` | "make a shorter cut" | `dockitchen branch <doc> <step> --version "<name>: <instruction>" … [--version-set …] [--then …] [--pick …]`, then `--yes` | Plan and `ceiling:`, go |
 | Pick this version | `pick` | "pick the warm version" | `dockitchen checkout <doc> <version name>` | No model call |
-| Collapse history (bottom bar) | none (view) | "show me the whole history" | A per-browser setting kept in that viewer's page; Claude cannot change it. `dockitchen status <doc>` lists every step | None |
+| Collapse history (bottom bar) | none (view) | "show me the whole history" | A view choice: every canvas opens collapsed, Show full history unfolds it; Claude cannot change it. `dockitchen status <doc>` lists every step | None |
 
 ## Looking around
 

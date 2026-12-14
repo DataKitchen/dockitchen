@@ -3,3 +3,21 @@
 .ac .srow .val-lines .mono { overflow-wrap: anywhere; }
 .ac .srow .err { margin-top: 0; }
 .ac .savebar + .err, .ac .panel > div > .err { padding: 0 16px 12px; text-align: right; }
+/* Edit in place: the Edit button sits at the row's end; the editor opens below its row */
+.ac .edbtn { margin-left: auto; flex: none; }
+.ac .srow .val:has(> .edbtn) { display: flex; gap: 12px; align-items: flex-start; }
+.ac td.edcell { text-align: right; width: 1%; white-space: nowrap; }
+.ac .edrow > td { padding: 0 12px 12px; }
+.ac .edbox { padding: 0 16px 14px; }
+.ac .editor { display: grid; gap: 8px; }
+.ac .editor { max-width: 880px; }                     /* a readable line, not the panel's full width */
+.ac .editor .edwhere { margin: 0; font-size: 12.5px; }
+.ac .editor .edwhere .mono { font-size: 12px; overflow-wrap: anywhere; }
+
+.ac .editor .edtext { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 14.5px; line-height: 1.6; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); resize: vertical; min-height: 160px; }
+.ac .editor .savebar { padding: 0; border: 0; gap: 8px; }
+.ac .edwrap > .srow { border-bottom: 0; }            /* the row and its editor share one line below them */
+.ac .edwrap { border-bottom: 1px solid var(--line); }
+.ac .edwrap:last-child { border-bottom: 0; }
+.ac .editor .edtext.code { font-family: var(--mono); font-size: 13px; line-height: 1.5; }

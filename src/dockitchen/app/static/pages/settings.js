@@ -1,6 +1,6 @@
-/* Settings (Step 2.5, Task 6): the mockup's renderSettings. Reviewers, voices and image styles are read-only lists
-   from the org pack; the only edits are the writer and judge models (saved to dockitchen.workspace.yaml) and the
-   Pull and Push buttons. Everything from the workspace reaches the page through DK.el (textContent), never as HTML. */
+/* Settings (Step 2.5, Task 6): the mockup's renderSettings. Reviewers, voices and image styles come from the workspace
+   and its org pack; each has an Edit button that opens its text in place (saved and committed by `template
+   apply-edit`). The writer and judge models are saved to dockitchen.workspace.yaml; Pull and Push run sync. Everything from the workspace reaches the page through DK.el (textContent), never as HTML. */
 (function () {
   'use strict';
   var el = DK.el;
@@ -43,7 +43,7 @@
   function header() {
     var ph = el('div', 'ph'), h = el('div');
     h.append(el('h1', null, 'Settings'),
-      el('p', null, 'Saved to dockitchen.workspace.yaml in this workspace. Reviewers, voices and image styles come from the org pack.'));
+      el('p', null, 'Models are saved to dockitchen.workspace.yaml. Reviewers, voices and image styles come from the org pack: Edit saves and commits the file.'));
     ph.append(h);
     return ph;
   }
@@ -74,13 +74,15 @@
     // Reviewers
     if (s.reviewers.length) {
       var t = el('table'), hr = el('tr');
-      hr.append(el('th', null, 'Reviewer'), el('th', null, 'Reads as'), el('th', 'hide-sm', 'Used by'));
+      hr.append(el('th', null, 'Reviewer'), el('th', null, 'Reads as'), el('th', 'hide-sm', 'Used by'), el('th', null, ''));
       var th = el('thead'); th.append(hr); t.append(th);
       var tb = el('tbody');
       s.reviewers.forEach(function (r) {
         var tr = el('tr');
-        tr.append(el('td', null, r.label), el('td', 'sub', r.who), el('td', 'hide-sm sub', r.used_by || 'No template yet'));
-        tb.append(tr);
+        var ed = el('td', 'edcell'), er = el('tr', 'edrow'), ec = el('td'); ec.colSpan = 4; er.append(ec); er.hidden = true;
+        ed.append(editButton('reviewer', r.name, r.label, ec, function () { er.hidden = false; }, function () { er.hidden = true; }));
+        tr.append(el('td', null, r.label), el('td', 'sub', r.who), el('td', 'hide-sm sub', r.used_by || 'No template yet'), ed);
+        tb.append(tr, er);
       });
       t.append(tb);
       var w = el('div', 'tablewrap'); w.append(t);
@@ -91,11 +93,11 @@
     // Voices
     section(grid, 'Voices', s.voices.length ? s.voices.map(function (v, i) {
       var note = v.note ? v.note + (/[.!?]$/.test(v.note) ? ' ' : '. ') : '';     // its own sentence before the size
-      return srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']);
+      return editable(srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']), 'voice', v.name, v.label);
     }) : [empty('No voices yet', 'Add one to the org pack to write documents in it.')]);
     // Image styles
     section(grid, 'Image styles', s.image_styles.length ? s.image_styles.map(function (st) {
-      return srow(st.label, st.used_by ? 'Used by ' + st.used_by : null, [st.note || '']);
+      return editable(srow(st.label, st.used_by ? 'Used by ' + st.used_by : null, [st.note || '']), 'image_style', st.name, st.label);
     }) : [empty('No image styles yet', 'Add one to the org pack to use images in documents.')]);
     // Connections
     var gitRow = gitBlock(s.git);
@@ -107,6 +109,71 @@
       srow('Models', 'Used by every template unless it names its own', models.nodes),
       srow('Model access', null, [access])
     ], models.foot);
+  }
+
+  // ---- Edit: a reviewer, voice or image style's text, in place ----
+  var KIND_WORD = { reviewer: 'reviewer', voice: 'voice', image_style: 'image style' };
+  function editable(row, kind, name, label) {          // a .srow with an Edit button and its editor below it
+    var wrap = el('div', 'edwrap'), box = el('div', 'edbox'); box.hidden = true;
+    row.querySelector('.val').append(editButton(kind, name, label, box, function () { box.hidden = false; }, function () { box.hidden = true; }));
+    wrap.append(row, box);
+    return wrap;
+  }
+  function editButton(kind, name, label, holder, show, hide) {
+    var b = el('button', 'btn sm edbtn', 'Edit'); b.type = 'button';
+    b.setAttribute('aria-label', 'Edit ' + KIND_WORD[kind] + ' ' + label);
+    b.onclick = function () {
+      if (b.getAttribute('aria-expanded') === 'true') return;
+      b.setAttribute('aria-expanded', 'true'); b.disabled = true;
+      holder.replaceChildren(el('p', 'sub', 'Loading…')); show();
+      DK.api('/api/settings/item', { method: 'POST', body: { kind: kind, name: name } }).then(function (it) {
+        holder.replaceChildren(editor(kind, label, it, close));
+        var ta = holder.querySelector('textarea');
+        if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(0, 0); ta.scrollTop = 0; }   // open at the top
+      }, function (e) {
+        holder.replaceChildren(el('p', 'err', e.error || 'The text could not be read.'));
+        b.disabled = false; b.setAttribute('aria-expanded', 'false');
+      });
+    };
+    function close() { holder.replaceChildren(); hide(); b.disabled = false; b.setAttribute('aria-expanded', 'false'); b.focus(); }
+    return b;
+  }
+  function editor(kind, label, it, close) {
+    var f = el('div', 'editor'), ta = el('textarea', 'edtext' + (kind === 'image_style' ? ' code' : ''));
+    var where = el('p', 'sub edwhere');
+    where.append(el('span', 'mono', it.path || ''), document.createTextNode(
+      kind === 'image_style' ? ' · YAML settings. Saving checks and commits it; images drawn from now on use it.'
+                             : ' · Saving commits it; every template that uses this ' + KIND_WORD[kind] + ' uses the new text from its next step.'));
+    ta.value = it.text; ta.spellcheck = kind !== 'image_style';
+    ta.setAttribute('aria-label', 'Text of ' + KIND_WORD[kind] + ' ' + label);
+    ta.rows = Math.min(28, Math.max(8, it.text.split('\n').length + 1));
+    var bar = el('div', 'savebar'), msg = el('span', 'sub', 'No changes');
+    msg.setAttribute('role', 'status');
+    var cancel = el('button', 'btn', 'Close'), save = el('button', 'btn pri', 'Save');
+    cancel.type = save.type = 'button'; save.disabled = true;
+    var err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert');
+    var base = it.sha, savedText = it.text;
+    ta.oninput = function () {
+      var ch = ta.value !== savedText; save.disabled = !ch; err.hidden = true;
+      msg.textContent = ch ? 'Unsaved changes' : 'No changes';
+      cancel.textContent = ch ? 'Discard changes' : 'Close';            // say what Close does to typed text
+    };
+    cancel.onclick = close;                  // drops unsaved changes; the file is untouched
+    save.onclick = function () {
+      save.disabled = cancel.disabled = true; err.hidden = true; msg.textContent = 'Saving…';
+      DK.api('/api/settings/item/save', { method: 'POST', body: { kind: kind, name: it.name, text: ta.value, base_sha: base } }).then(function (r) {
+        base = r.sha; savedText = r.text; ta.value = r.text; cancel.disabled = false; cancel.textContent = 'Close';
+        msg.textContent = (r.commit ? 'Saved and committed (' + r.commit + (r.pushed ? ', pushed' : '') + ')' : 'Saved') + ' at ' + clock();
+        if (r.note) { err.textContent = r.note; err.hidden = false; err.className = 'sub'; }
+        if (gitLine) refreshLine(gitLine);
+      }, function (e) {
+        err.className = 'err'; err.textContent = e.error || 'The text could not be saved.'; err.hidden = false;
+        msg.textContent = 'Unsaved changes'; save.disabled = false; cancel.disabled = false;
+      });
+    };
+    bar.append(msg, cancel, save);
+    f.append(where, ta, bar, err);
+    return f;
   }
 
   // ---- Git: the status line, Pull and Push ----

@@ -373,7 +373,7 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .hint { position: absolute; left: 14px; bottom: 14px; font-size: 12px; color: var(--muted); background: var(--surface);
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; z-index: 3; max-width: calc(100% - 250px); }
 
-.insp { position: absolute; top: 0; right: 0; bottom: 0; width: min(100%, clamp(560px, 52vw, 900px)); background: var(--surface); border-left: 1px solid var(--line);
+.insp { position: absolute; top: 0; right: 0; bottom: 0; width: min(100%, max(560px, 60vw));   /* an open draft takes 60% of the screen */ background: var(--surface); border-left: 1px solid var(--line);
   box-shadow: -10px 0 30px rgba(0,0,0,.12); display: grid; grid-template-rows: auto auto auto 1fr; z-index: 6; transform: translateX(105%); transition: transform .22s ease; }
 .insp.open { transform: none; }
 .insp.full { width: 100%; }
@@ -881,9 +881,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     collapsed = on; try { localStorage.setItem(HKEY + D.doc, on ? '1' : '0'); } catch (e) {}
     rerender(); if (!keepView) { touched = false; fit(); }
   }
-  function initCollapsed() {
-    let v = null; try { v = localStorage.getItem(HKEY + D.doc); } catch (e) {}
-    collapsed = v === null ? D.frames.length > 6 : v === '1';
+  let collapsedFor = null;                 // the document the first-open fold was set for
+  function initCollapsed() {               // every first open starts folded (2026-12-14); a reload of data keeps the choice
+    if (collapsedFor === D.doc) return;
+    collapsedFor = D.doc; collapsed = true;
   }
   function rerender() {
     world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
