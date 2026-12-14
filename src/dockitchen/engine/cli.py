@@ -547,9 +547,12 @@ def cmd_add_image(args) -> int:
         stored.unlink(missing_ok=True)
         if step_id is not None:  # the edit step was saved but did not run: take it back so no step points at the removed file
             try:
-                main(["drop", doc, step_id])
+                dropped = main(["drop", doc, step_id]) == OK
             except Exception:
-                pass
+                dropped = False
+            if not dropped:
+                print(f"warning: the step {step_id} could not be taken back and is still in {doc}; drop it by hand",
+                      file=sys.stderr)
         raise
     print(f"added {rel}")
     jsonout.put(image=rel)      # `path` is the step folder, as for every step command (stepcmd.finish)

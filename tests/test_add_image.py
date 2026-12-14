@@ -180,3 +180,42 @@ def test_add_image_url_not_public_leaves_nothing(drafted):
     code, out = drafted("add-image", DOC, "--target", "p2", "--url", "http://127.0.0.1:9/a.png", "--alt", "Local")
     assert code == 2 and out.strip()
     assert stored() == [] and get_current(DOC) == "s001" and len(list_steps(DOC)) == 1
+
+
+def test_add_image_after_a_placeholder_keeps_it(drafted, png):
+    code, out = drafted("add-image", DOC, "--target", "img:hero", "--where", "after", "--file", png, "--alt", "Chart")
+    assert code == 0, out
+    d = current_doc()
+    i = d.ids().index("img:hero")
+    assert d.get("img:hero").image.placeholder and d.get("img:hero").image.path == "pending"
+    nxt = d.elements[i + 1]
+    assert nxt.kind == "image" and nxt.image.path == f"images/out/{DOC}-chart.png" and not nxt.image.placeholder
+
+
+def test_add_image_run_failure_drops_the_step(drafted, png, monkeypatch):
+    from dockitchen.engine import cli as cli_mod
+    real = cli_mod.main
+    monkeypatch.setattr(cli_mod, "main", lambda argv: 2 if argv[0] == "run" else real(argv))
+    code, out = drafted("add-image", DOC, "--target", "p2", "--file", png, "--alt", "Chart")
+    assert code == 2 and "taken out again" in out
+    assert stored() == [] and [s.id for s in list_steps(DOC)] == ["s001"] and get_current(DOC) == "s001"
+
+
+def test_add_image_drop_failure_is_said(drafted, png, monkeypatch):
+    from dockitchen.engine import cli as cli_mod
+    real = cli_mod.main
+    monkeypatch.setattr(cli_mod, "main", lambda argv: 2 if argv[0] in ("run", "drop") else real(argv))
+    code, out = drafted("add-image", DOC, "--target", "p2", "--file", png, "--alt", "Chart")
+    assert code == 2 and "step s002 could not be taken back" in out and stored() == []
+
+
+def test_add_image_json_has_image_and_step(tmp_path):
+    import json_cases
+    f = json_cases.build(tmp_path)
+    argv = json_cases.CASES["add-image"](f)
+    code, out, err = json_cases.run_json(argv, f.env, f.root)
+    assert code == 0, out + err
+    obj = json.loads(out)
+    assert obj["image"] == "images/out/alpha-a-chart.png" and obj["step"] not in ("", "s001", "seed") and obj["code"] == 0
+    assert (f.docs / json_cases.DOC / "images/out/alpha-a-chart.png").is_file()
+    assert obj["lines"][-1].startswith(f"step {obj['step']}: ")

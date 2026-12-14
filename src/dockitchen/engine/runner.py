@@ -825,6 +825,9 @@ def _edit(r: _Run) -> Document:
         for e in new:
             e.id = ""
         new[0].id = st.target
+        ti, ni = target_el.image, new[0].image
+        if target_el.kind == "image" and ti and ti.placeholder and new[0].kind == "image" and ni and ni.path == ti.path:
+            ni.placeholder = True       # a placeholder kept as the first block of an edit stays one (2026-12-14)
         if _SUB_RE.fullmatch(st.target):
             new = [Element(st.target, "paragraph", None, " ".join(body.split()))]
     _replace_scope(d, st, new)
