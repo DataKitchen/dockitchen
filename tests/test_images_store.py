@@ -1,0 +1,202 @@
+"""Image store and the URL fetch that refuses non-public addresses (images from the app, Task 2, 2026-12-14)."""
+from __future__ import annotations
+
+import http.server
+import socket
+import ssl
+import threading
+
+import pytest
+
+from dockitchen import images_store
+from dockitchen.images_store import ImageInputError, fetch_url, sniff_type, store_image
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+PUBLIC_IP = "93.184.216.34"  # a global address the fake resolver hands out; connections to it reach the test server
+
+
+def _info(*ips):
+    return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 80)) for ip in ips]
+
+
+def _fake_resolve(table):
+    def resolve(host, port, *a, **k):
+        if host not in table:
+            raise socket.gaierror(f"unknown host {host}")
+        return _info(*table[host])
+    return resolve
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """A 127.0.0.1 server; `routes` maps a path to (status, headers, body). Connections to PUBLIC_IP go to it."""
+    routes, seen = {}, []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Host")))
+            status, headers, body = routes.get(self.path, (404, {}, b""))
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = httpd.server_address[1]
+    real = images_store._create_connection
+
+    def route(addr, *a, **k):  # the test's stand-in for the network: PUBLIC_IP is this server
+        ip, p = addr
+        return real(("127.0.0.1" if ip == PUBLIC_IP else ip, p), *a, **k)
+
+    monkeypatch.setattr(images_store, "_create_connection", route)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield port, routes, seen
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_sniff_types():
+    assert sniff_type(PNG) == "png"
+    assert sniff_type(b"\xff\xd8\xff\xe0" + b"\x00" * 16) == "jpg"
+    assert sniff_type(b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 16) == "webp"
+    assert sniff_type(b"GIF89a" + b"\x00" * 16) == "gif"
+    assert sniff_type(b"GIF87a" + b"\x00" * 16) == "gif"
+    assert sniff_type(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>') is None
+    assert sniff_type(b"\x13\x37random bytes") is None
+    assert sniff_type(b"") is None
+
+
+def test_store_image_names_and_suffix(tmp_path):
+    assert store_image(tmp_path, "doc", "Six clauses, one YAML file", PNG) == "images/out/doc-six-clauses-one-yaml-file.png"
+    assert (tmp_path / "images/out/doc-six-clauses-one-yaml-file.png").read_bytes() == PNG
+    assert store_image(tmp_path, "doc", "Six clauses, one YAML file", PNG) == "images/out/doc-six-clauses-one-yaml-file-2.png"
+    assert store_image(tmp_path, "doc", "Six clauses, one YAML file", PNG) == "images/out/doc-six-clauses-one-yaml-file-3.png"
+    assert store_image(tmp_path, "doc", "!!!", PNG) == "images/out/doc-image.png"
+    assert store_image(tmp_path, "doc", "x", b"\xff\xd8\xff\xe0" + b"\x00" * 8) == "images/out/doc-x.jpg"
+    long = store_image(tmp_path, "doc", "a" * 30 + " " + "b" * 30, PNG)
+    slug = long[len("images/out/doc-"):-len(".png")]
+    assert len(slug) <= 40 and not slug.endswith("-") and set(slug) <= set("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def test_store_refuses_unknown_and_too_big(tmp_path):
+    with pytest.raises(ImageInputError, match="not a PNG, JPEG, WebP or GIF"):
+        store_image(tmp_path, "doc", "svg", b'<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    with pytest.raises(ImageInputError, match="larger than 10 MB"):
+        store_image(tmp_path, "doc", "big", PNG + b"\x00" * (10_000_001 - len(PNG)))
+    assert not (tmp_path / "images/out").exists() or not any((tmp_path / "images/out").iterdir())
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://x", "gopher://x/", "javascript:alert(1)", "//x/y.png"])
+def test_fetch_refuses_bad_scheme(url):
+    def resolve(*a, **k):
+        raise AssertionError("a refused scheme must not be resolved")
+    with pytest.raises(ImageInputError, match="only http and https URLs"):
+        fetch_url(url, resolve=resolve)
+
+
+def test_fetch_refuses_private_redirect(server):
+    port, routes, seen = server
+    routes["/start.png"] = (302, {"Location": f"http://127.0.0.1:{port}/x.png"}, b"")
+    routes["/x.png"] = (200, {}, PNG)
+    resolve = _fake_resolve({"acme.example": [PUBLIC_IP], "127.0.0.1": ["127.0.0.1"]})
+    with pytest.raises(ImageInputError, match="not a public address"):
+        fetch_url(f"http://acme.example:{port}/start.png", resolve=resolve)
+    assert [p for p, _ in seen] == ["/start.png"]  # the private target was never requested
+
+
+def test_fetch_refuses_relative_redirect_to_private_host(server):
+    port, routes, seen = server
+    routes["/start.png"] = (301, {"Location": f"//intranet.acme:{port}/x.png"}, b"")
+    resolve = _fake_resolve({"acme.example": [PUBLIC_IP], "intranet.acme": ["192.168.1.7"]})
+    with pytest.raises(ImageInputError, match="not a public address"):
+        fetch_url(f"http://acme.example:{port}/start.png", resolve=resolve)
+
+
+def test_fetch_refuses_redirect_to_bad_scheme(server):
+    port, routes, _ = server
+    routes["/start.png"] = (302, {"Location": "file:///etc/passwd"}, b"")
+    with pytest.raises(ImageInputError, match="only http and https URLs"):
+        fetch_url(f"http://acme.example:{port}/start.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}))
+
+
+def test_fetch_refuses_too_many_redirects(server):
+    port, routes, seen = server
+    for i in range(5):
+        routes[f"/r{i}"] = (302, {"Location": f"/r{i + 1}"}, b"")
+    with pytest.raises(ImageInputError, match="redirect"):
+        fetch_url(f"http://acme.example:{port}/r0", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}))
+    assert len(seen) == 4  # the first request and three redirects
+
+
+@pytest.mark.parametrize("ips", [
+    [PUBLIC_IP, "10.0.0.5"], ["127.0.0.1"], ["169.254.169.254"], ["::1"], ["::ffff:127.0.0.1"], ["fe80::1"],
+    ["224.0.0.1"], ["ff0e::1"], ["0.0.0.0"], ["100.64.0.1"], ["240.0.0.1"], ["64:ff9b::7f00:1"], ["::127.0.0.1"],
+])
+def test_fetch_refuses_mixed_resolution(ips):
+    with pytest.raises(ImageInputError, match="not a public address"):
+        fetch_url("http://acme.example/x.png", resolve=_fake_resolve({"acme.example": ips}))
+
+
+def test_fetch_refuses_unresolvable():
+    with pytest.raises(ImageInputError):
+        fetch_url("http://nowhere.acme/x.png", resolve=_fake_resolve({}))
+
+
+def test_fetch_ok(server):
+    port, routes, seen = server
+    routes["/x.png"] = (200, {"Content-Type": "image/png"}, PNG)
+    assert fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]})) == PNG
+    assert seen == [("/x.png", f"acme.example:{port}")]  # Host is the name, though the connection went to the IP
+
+
+def test_fetch_follows_public_redirect(server):
+    port, routes, _ = server
+    routes["/old.png"] = (301, {"Location": "/x.png"}, b"")
+    routes["/x.png"] = (200, {}, PNG)
+    assert fetch_url(f"http://acme.example:{port}/old.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]})) == PNG
+
+
+def test_fetch_http_error_and_size(server):
+    port, routes, _ = server
+    routes["/big.png"] = (200, {}, PNG + b"\x00" * 100)
+    resolve = _fake_resolve({"acme.example": [PUBLIC_IP]})
+    with pytest.raises(ImageInputError, match="the URL answered 404"):
+        fetch_url(f"http://acme.example:{port}/missing.png", resolve=resolve)
+    with pytest.raises(ImageInputError, match="larger than"):
+        fetch_url(f"http://acme.example:{port}/big.png", resolve=resolve, max_bytes=50)
+
+
+def test_fetch_timeout(monkeypatch):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)  # accepts the connection in the backlog and never answers
+    port = listener.getsockname()[1]
+    real = images_store._create_connection
+    monkeypatch.setattr(images_store, "_create_connection", lambda addr, *a, **k: real(("127.0.0.1", port), *a, **k))
+    try:
+        with pytest.raises(ImageInputError, match="did not answer within 0.5 s"):
+            fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}),
+                      timeout=0.5)
+    finally:
+        listener.close()
+
+
+def test_https_connection_pins_address_and_keeps_name(monkeypatch):
+    opened = []
+
+    class FakeCtx:
+        def wrap_socket(self, sock, server_hostname):
+            opened.append(server_hostname)
+            raise ssl.SSLError("stop here")
+
+    monkeypatch.setattr(images_store, "_create_connection", lambda addr, *a, **k: opened.append(addr) or object())
+    monkeypatch.setattr(images_store.ssl, "create_default_context", lambda: FakeCtx())
+    with pytest.raises(ImageInputError, match="could not fetch"):
+        fetch_url("https://acme.example/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}))
+    assert opened == [(PUBLIC_IP, 443), "acme.example"]
