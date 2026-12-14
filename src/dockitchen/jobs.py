@@ -5,7 +5,8 @@ can start one, return at once, and poll it. `dockitchen job list | status <id> |
 A job is a list of CLI calls run one after another, each as `python -m dockitchen --json <call>` in the workspace.
 Before a call runs, `{step}` in its arguments becomes the `step` the call before put in its JSON object, and
 `{file:<name>}` the path of a file the job was started with (free text: a body with newlines, quotes or `$(...)` is
-written to a file and never passes through argv quoting or a shell). The job stops after a call that exits 2.
+written to a file and never passes through argv quoting or a shell). The job stops after a call that exits 2 (a job
+started with `stop_on=1` also after a call that exits 1, a stop: its later calls must not run on top of it).
 Substitution applies to every argument of a call, so a caller must never put user text in an argument: text that
 happens to contain `{step}` or `{file:x}` would be changed. User text goes in a file (MCP tools: Design call 5).
 
@@ -218,8 +219,9 @@ def _check_calls(calls) -> list[list[str]]:
 
 
 def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
-          estimate_calls: int | None = None) -> dict:
-    """Write a job and start its worker: `{job, status, doc, estimate_calls}`. JobError when a live job already has
+          estimate_calls: int | None = None, stop_on: int = 2) -> dict:
+    """Write a job and start its worker (`stop_on`: the exit code from which the job runs no further call, 1 or 2):
+    `{job, status, doc, estimate_calls}`. JobError when a live job already has
     `doc`, or the calls or file names are malformed."""
     root = Path(root).resolve()
     calls = _check_calls(calls)
@@ -243,7 +245,7 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
         (d / "log.txt").write_text("", encoding="utf-8")
         job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": "running", "pid": None,
                "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
-               "start_head": _head(root, doc)}
+               "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {})}
         _write(d / "job.json", job)
         env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root), PROGRESS_ENV: "1"}
         try:
@@ -323,7 +325,7 @@ def run(job_id: str, root: Path | None = None) -> int:
     step = path = None
     with (d / "log.txt").open("a", encoding="utf-8") as log:
         try:
-            step, path, code, obj = _calls(d, root, calls, log, alive, job.get("doc"))
+            step, path, code, obj = _calls(d, root, calls, log, alive, job.get("doc"), job.get("stop_on") == 1)
         except Exception as e:  # noqa: BLE001 - the job must end failed, not stay running
             obj, code = {"error": f"the job's worker failed: {type(e).__name__}: {e}", "code": 2}, 2
             log.write(f"--- {obj['error']}\n")
@@ -339,7 +341,8 @@ def run(job_id: str, root: Path | None = None) -> int:
     return code
 
 
-def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None) -> tuple:
+def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None,
+           stop_at_1: bool = False) -> tuple:
     """Run the calls in order, logging to `log`: (step, path, last exit code, last object). Before each call the
     document's steps are noted in job.json; after it, the steps it added join `added_steps`."""
     step, path, code, obj = None, None, 0, {"error": "the job ran no call", "code": 2}
@@ -373,7 +376,7 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         log.flush()
         _update(d, step=step, path=path, added_steps=added, ran_steps=ran, steps_before_call=None,
                 call_started_at=None)
-        if code == 2:
+        if code == 2 or (stop_at_1 and code == 1):
             break
     return step, path, code, obj
 
@@ -568,7 +571,25 @@ def list_jobs(root: Path | None = None) -> list[dict]:
 # --- cancel ---
 
 def _ps() -> list[tuple[int, int, int]]:
-    """(pid, ppid, pgid) of every live process (zombies left out), POSIX `ps`; [] when it cannot be read."""
+    """(pid, ppid, pgid) of every live process (zombies left out): from /proc where there is one (Linux; needs no
+    `ps`, which slim images lack), else POSIX `ps`; [] when neither can be read."""
+    proc = Path("/proc")
+    if (proc / "self" / "stat").is_file():
+        rows = []
+        for d in proc.iterdir():
+            if not d.name.isdigit():
+                continue
+            try:
+                text = (d / "stat").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            fields = text[text.rfind(")") + 2:].split()     # after "pid (comm) ": state ppid pgrp ...
+            if len(fields) >= 3 and fields[0] not in ("Z", "X"):
+                try:
+                    rows.append((int(d.name), int(fields[1]), int(fields[2])))
+                except ValueError:
+                    continue
+        return rows
     try:
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True,
                              timeout=10, stdin=subprocess.DEVNULL).stdout
@@ -583,6 +604,24 @@ def _ps() -> list[tuple[int, int, int]]:
             except ValueError:
                 continue
     return rows
+
+
+def _argv(pid: int) -> list[str] | None:
+    """A live process's full command line: /proc/<pid>/cmdline (its exact argv) where there is one, else
+    `ps -ww` (never cut to a terminal's width) split on spaces; None when it cannot be read."""
+    f = Path("/proc") / str(pid) / "cmdline"
+    if Path("/proc/self/cmdline").is_file():
+        try:
+            raw = f.read_bytes()
+        except OSError:
+            return None
+        return raw.decode("utf-8", errors="replace").rstrip("\0").split("\0") if raw else None
+    try:
+        p = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.split() if p.returncode == 0 and p.stdout.strip() else None
 
 
 def _tree(group: int, known: set[int] = frozenset()) -> dict[int, int]:
@@ -637,26 +676,19 @@ def _kill_posix(group: int) -> None:
 
 def _is_our_group(job: dict, d: Path, pid: int) -> bool:
     """Is process group `pid` the job's worker's? Its `.alive` lock is still held (a second read), and either `pid`
-    lives, leads its own group and runs `dockitchen job run <id>`, or (the worker gone, a call it lent the lock to
-    still running) a member of group `pid` runs dockitchen. Windows: the lock alone (no process groups there)."""
+    lives, leads its own group and its command line ends in `job run <id>` (the worker, however it was launched:
+    `-m dockitchen` or portable.dockitchen_cmd's `-c` launcher), or (the worker gone, a call it lent the lock to still
+    running) a member of group `pid` runs dockitchen. Windows: the lock alone (no process groups there)."""
     if not portable.lock_held(d / ALIVE):
         return False
     if portable.WINDOWS:
         return True
-    try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True, text=True, timeout=10,
-                             stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
-    rows = []
-    for ln in out.splitlines():
-        parts = ln.split(None, 2)
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
-            rows.append((int(parts[0]), int(parts[1]), parts[2]))
+    rows = _ps()
     worker = next((r for r in rows if r[0] == pid), None)
     if worker is not None:
-        return worker[1] == pid and f"job run {job.get('id')}" in worker[2]
-    return any(pgid == pid and "dockitchen" in cmd for _, pgid, cmd in rows)
+        argv = _argv(pid)
+        return worker[2] == pid and bool(argv) and argv[-3:] == ["job", "run", str(job.get("id"))]
+    return any(pgid == pid and any("dockitchen" in a for a in (_argv(p) or [])) for p, _, pgid in rows)
 
 
 def _kill(job: dict, d: Path) -> bool:

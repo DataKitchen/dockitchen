@@ -99,8 +99,9 @@ def _git_top(folder: Path) -> Path | None:
 
 
 def _syncs(cmd: str, args: argparse.Namespace) -> bool:
-    """`publish --pending` commits and pushes each request itself (publish_queue.process_pending)."""
-    return not (cmd == "publish" and getattr(args, "pending", False))
+    """`publish --pending` commits and pushes each request itself (publish_queue.process_pending); a `publish --dry-run`
+    writes nothing, so it neither pulls nor commits (the app checks a destination with one before every Publish)."""
+    return not (cmd == "publish" and (getattr(args, "pending", False) or getattr(args, "dry_run", False)))
 
 
 def own_paths(cmd: str, args: argparse.Namespace, docs: list[str], top: Path | None = None) -> list[Path]:

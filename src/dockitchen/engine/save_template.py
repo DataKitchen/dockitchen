@@ -1,6 +1,6 @@
 """`dockitchen save-template`: a new template from finished documents.
 
-    save-template <doc> <template> [--input KEY=TEXT]... [--extends T] [--yes]
+    save-template <doc> <template> [--input KEY=TEXT]... [--inputs-file F] [--extends T] [--yes]
     save-template --from <d1> <d2> [<d3>...] <template> [--extends T] [--yes]
 
 From one document: `brief.md` is the document's seed (template markers dropped) with each `--input`'s TEXT replaced by
@@ -174,6 +174,26 @@ def _assemble(name: str, doc: str, brief: str, inputs: list, shape: str, rules: 
     return {"name": name, "raw": raw, "files": files, "summary": ["new template"], "new": True}
 
 
+def read_inputs_file(path: str) -> dict[str, str]:
+    """A YAML map KEY -> TEXT, the same meaning as repeated `--input KEY=TEXT`: keys are stripped, an empty value
+    (`key:`) is the empty text as in `--input KEY=`, and a key holding `=` is refused (the flag would split it)."""
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        _bad(f"--inputs-file {path}: cannot read it as YAML: {e}")
+    if data is None:
+        return {}
+    if not isinstance(data, dict) or not all(isinstance(k, str) and (v is None or isinstance(v, str))
+                                             for k, v in data.items()):
+        _bad(f"--inputs-file {path} must be a YAML map of KEY: TEXT, every value text")
+    out: dict[str, str] = {}
+    for k, v in data.items():
+        if "=" in k:
+            _bad(f"--inputs-file {path}: the key {k!r} holds '=', which --input KEY=TEXT could not carry")
+        out[k.strip()] = "" if v is None else v
+    return out
+
+
 def plan_one(doc: str, name: str, pairs: list[str], extends: str | None) -> dict:
     _check_doc(doc)
     _check_name(name)
@@ -254,8 +274,8 @@ def _write(plan: dict, doc_note: str) -> dict:
 def cmd_save_template(args) -> int:
     names = list(args.names)
     if args.from_docs:
-        if args.input:
-            _bad("--input works with one document; --from asks the model for the shape and rules")
+        if args.input or args.inputs_file:
+            _bad("--input and --inputs-file work with one document; --from asks the model for the shape and rules")
         if len(names) < 3:
             _bad("--from needs at least two documents and then the template's name")
         docs, name = names[:-1], names[-1]
@@ -278,7 +298,8 @@ def cmd_save_template(args) -> int:
     else:
         if len(names) != 2:
             _bad("save-template takes <doc> <template> (or --from <d1> <d2>... <template>)")
-        plan = plan_one(names[0], names[1], args.input or [], args.extends)
+        pairs = [f"{k}={v}" for k, v in read_inputs_file(args.inputs_file).items()] if args.inputs_file else []
+        plan = plan_one(names[0], names[1], pairs + list(args.input or []), args.extends)
         note = names[0]
     text = yaml.safe_dump(plan["raw"], sort_keys=False, allow_unicode=True, width=120)
     if not args.yes:
@@ -300,6 +321,7 @@ def add_parser(sub) -> None:
                    help="the names are documents, then the template: the model writes the shape and rules")
     p.add_argument("--input", action="append", metavar="KEY=TEXT",
                    help="replace TEXT in the seed with {KEY}, a required input (repeatable)")
+    p.add_argument("--inputs-file", metavar="F", help="a YAML map KEY -> TEXT, the same as repeated --input")
     p.add_argument("--extends", metavar="T", help="the new template extends T")
     p.add_argument("--yes", action="store_true")
     p.set_defaults(fn=cmd_save_template)

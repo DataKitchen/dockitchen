@@ -83,9 +83,16 @@ def load_py_step(path: Path) -> PyStep:
     import sys
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
+    try:        # Step 2.5 Task 8: run the bytes the trust gate hashed, read once (not the file read again)
+        from dockitchen.trust import checked_bytes
+    except ImportError:         # the plugin host, without the dockitchen package: its parent checked the file
+        checked_bytes = None
     keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True   # no __pycache__ inside recipes or snapshots
     try:
-        spec.loader.exec_module(module)
+        if checked_bytes is None:
+            spec.loader.exec_module(module)
+        else:
+            exec(compile(checked_bytes(path), str(path), "exec"), module.__dict__)  # noqa: S102 - approved code
     finally:
         sys.dont_write_bytecode = keep
     fn = getattr(module, "run", None)
