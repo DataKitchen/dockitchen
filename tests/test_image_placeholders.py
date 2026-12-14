@@ -62,7 +62,8 @@ def test_ordinary_brackets_untouched():
 def test_prompts_carry_placeholder_rule():
     for action in ("draft", "revise", "rewrite", "apply-review"):
         st = Step(id="s002", after="s001", action=action, scope="paragraph" if action != "draft" else "document",
-                  target="p2" if action != "draft" else None, body="x", from_review="s003" if action == "apply-review" else None)
+                  target="p2" if action != "draft" else None, body="x", from_review="s003" if action == "apply-review" else None,
+                  extra={"placeholders": True})
         p = build_prompt(st, Document.parse(DRAFT), "persona", None, "", {"a": "1. x"} if action == "apply-review" else None)
         assert "<!-- img:<name> placeholder -->" in p.user, action
         assert "never an image line with an invented path" in p.user.lower(), action
@@ -187,3 +188,62 @@ def test_document_revise_keeps_ids(doc):
     imgs = [(e.id, e.image.placeholder, e.image.alt) for e in d.elements if e.kind == "image"]
     assert imgs == [("p2", True, "a bar chart of March sales"), ("img:1", True, "a map of the stores")]
     assert "<!-- p:p2 placeholder -->\n![a bar chart of March sales](pending)" in d.render()
+
+
+# ---- only steps recorded with `placeholders: true` get the rule and the clean-up (replay stays byte-for-byte) -----
+
+
+def _strip_flag(st):
+    """Make `st`'s file look as 0.2.8 wrote it: no `placeholders:` key."""
+    st.path.write_text(st.path.read_text().replace("placeholders: true\n", ""))
+    st.extra.pop("placeholders", None)
+
+
+def test_new_writing_steps_record_the_flag(doc):
+    for action in ("draft", "revise", "rewrite", "apply-review"):
+        st = add(doc, f"s1{len(action)}{action[:2]}", after="s001", action=action, scope="document",
+                 from_review="s009" if action == "apply-review" else None)
+        assert "placeholders: true" in st.path.read_text(), action
+    for action in ("review", "edit"):
+        st = add(doc, f"s2{action}", after="s001", action=action, scope="document", reviewers=["r"], base="x")
+        assert "placeholders" not in st.path.read_text(), action
+
+
+def test_resaving_an_old_step_never_adds_the_flag(doc):
+    st = add(doc, "s002", after="s001", action="revise", scope="paragraph", target="p2", body="x")
+    _strip_flag(st)
+    st.target = "p3"          # a replay decision (retarget) rewrites the file
+    save_step(st)
+    assert "placeholders" not in st.path.read_text()
+
+
+def test_old_step_prompt_has_no_rule_and_matches_without_it():
+    base = dict(id="s002", after="s001", action="revise", scope="paragraph", target="p2", body="x")
+    old = build_prompt(Step(**base), Document.parse(DRAFT), "persona", None, "", None)
+    new = build_prompt(Step(**base, extra={"placeholders": True}), Document.parse(DRAFT), "persona", None, "", None)
+    from dockitchen.engine.prompts import IMAGE_RULE
+    assert IMAGE_RULE not in old.user
+    assert new.user == old.user.rstrip("\n") + "\n\n" + IMAGE_RULE
+    assert old.template_hash == new.template_hash
+
+
+def test_old_step_output_is_not_cleaned(doc):
+    st = add(doc, "s002", after="s001", action="revise", scope="paragraph", target="p2", body="add a chart")
+    _strip_flag(st)
+    r = run_step(doc, "s002", FakeBackend([REQUEST]))
+    assert r.stop is None
+    d = latest_document(doc, "s002")
+    assert "[image needed: a bar chart of March sales]" in d.render()
+    assert not any(e.kind == "image" for e in d.elements)
+    assert "<!-- img:<name> placeholder -->" not in (r.run_dir / "prompt.md").read_text()
+
+
+def test_cli_add_records_the_flag(engine_env, monkeypatch, tmp_path):
+    from dockitchen.engine.cli import main
+    from dockitchen.engine.steps import list_steps
+    monkeypatch.setenv("WRITER_DOCS", str(tmp_path))
+    shutil.copytree(PERSONAS, tmp_path / "personas")
+    assert main(["new", "acme-flag"]) == 0
+    assert main(["add", "acme-flag", "draft", "--scope", "document", "--body", "Draft it."]) == 0
+    st = list_steps("acme-flag")[-1]
+    assert st.extra.get("placeholders") is True

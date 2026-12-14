@@ -34,6 +34,23 @@ def _git(root, *args):
 
 @pytest.fixture
 def recorded(monkeypatch, tmp_path):
+    yield from _record(monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def recorded_old(monkeypatch, tmp_path):
+    """`recorded` as 0.2.8 made it: its writing steps have no `placeholders:` key, so no image rule in their prompts."""
+    from dockitchen.engine import steps
+    from dockitchen.engine.prompts import IMAGE_RULE
+    monkeypatch.setattr(steps, "PLACEHOLDER_ACTIONS", frozenset(), raising=False)
+    for root in _record(monkeypatch, tmp_path):
+        for f in (root / "docs" / DOC / "build").glob("*/runs/*/prompt.md"):   # 0.2.8's prompts had no image rule
+            f.write_text(f.read_text().replace("\n\n" + IMAGE_RULE, ""))
+        _git(root, "commit", "-q", "-am", "as 0.2.8 recorded it", "--allow-empty")
+        yield root
+
+
+def _record(monkeypatch, tmp_path):
     """A git workspace (acme personas) with DOC recorded on the fake backend: a draft, one review round with three
     reviewers, the meta-review and its apply step. All of it is committed. Returns the workspace root."""
     from dockitchen import workspace
@@ -95,6 +112,25 @@ def test_check_replay_clean_doc_ok(recorded, capsys):
     assert code == 0, out
     assert f"{DOC}: ok (3 steps, 5 recorded answers)" in out
     assert "1 documents, 0 differ" in out
+
+
+def test_check_replay_old_document_has_no_prompt_change(recorded_old, capsys):
+    """A document recorded before the image rule (no `placeholders:` in its step files) replays with the same prompts
+    after the upgrade (2026-12-14)."""
+    steps_dir = recorded_old / "docs" / DOC / "recipe" / "steps"
+    assert not any("placeholders" in f.read_text() for f in steps_dir.glob("*.md"))
+    prompts = list((recorded_old / "docs" / DOC / "build").glob("*/runs/*/prompt.md"))
+    assert prompts and not any("placeholder -->" in f.read_text() for f in prompts)
+    code, out = _check(capsys, DOC)
+    assert code == 0, out
+    assert "prompt.md differs" not in out
+
+
+def test_new_document_records_the_flag_and_the_rule(recorded):
+    steps_dir = recorded / "docs" / DOC / "recipe" / "steps"
+    flagged = sorted(f.name for f in steps_dir.glob("*.md") if "placeholders: true" in f.read_text())
+    assert len(flagged) == 2 and not any("review.md" in n and "apply" not in n for n in flagged), flagged
+    assert any("placeholder -->" in f.read_text() for f in (recorded / "docs" / DOC / "build").glob("*/runs/*/prompt.md"))
 
 
 def test_check_replay_reports_prompt_change(recorded, capsys):

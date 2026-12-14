@@ -356,7 +356,10 @@ def _replace_scope(d: Document, step: Step, new: list[Element]) -> None:
 
 
 def _placeholders(r: _Run, d: Document) -> Document:
-    """A writing step's output with image requests turned into placeholders, before ids are finished (2026-12-14)."""
+    """A writing step's output with image requests turned into placeholders, before ids are finished (2026-12-14).
+    Only a step recorded with `placeholders: true`: an older step's output is kept as 0.2.8 made it."""
+    if not r.step.extra.get("placeholders"):
+        return d
     return image_requests_to_placeholders(d, _used_ids(r.doc, r.parent))
 
 
