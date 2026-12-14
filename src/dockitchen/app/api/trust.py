@@ -9,8 +9,8 @@ when there is one (the job whose worker ran the refused command, in any state: t
 ends; else the newest failed job that ended after it was
 asked and whose error says `unapproved code`). Approving takes only items that are pending now, each with the sha256
 it was recorded with: a file that changed since gets 409 "the file changed; look again" and nothing is approved. The
-approval is `dockitchen trust approve --sha ... --yes`, run as a command like every write. With `job`, the same job's
-calls start again as a new job.
+approval is `dockitchen trust approve --sha ... --yes`, run as a command like every write. With `job`, the steps that
+job added and did not run are dropped, and its calls start again as a new job.
 
 The `trust` watcher polls the pending folder and sends `trust {pending: <count>}` when it changes.
 """
@@ -101,6 +101,21 @@ def _ended(job_id: str, root: Path) -> bool:
         time.sleep(0.05)
 
 
+def _undo(root: Path, job: dict) -> None:
+    """Drop each step the refused job added whose run did not finish (newest first), as a cancel does, so its calls
+    start again on the document as it was: its `add` would otherwise hang a second step off the first, unrun one
+    ("parent ... has not run"). Each drop is `dockitchen drop`, a command like every write (Task 16)."""
+    doc = job.get("doc")
+    if not doc:
+        return
+    present = set(jobs.step_ids(root, doc))
+    for step in reversed([s for s in job.get("added_steps") or [] if isinstance(s, str)]):
+        if step in present and not jobs._run_finished(root, doc, step):
+            err = jobs._drop(root, doc, step)
+            if err:
+                raise ApiError(409, f"could not drop {step}, which the refused job added: {err}")
+
+
 def _restart(root: Path, job_id: str) -> str:
     """Start the calls of the finished job `job_id` again, with its files, as a new job."""
     d = root / jobs.DIR / job_id
@@ -110,6 +125,7 @@ def _restart(root: Path, job_id: str) -> str:
         raise ApiError(404, f"no job {job_id}") from None
     if not _ended(job_id, root):
         raise ApiError(409, f"job {job_id} is still running", job=job_id)
+    _undo(root, jobs._load(d))          # as it ended: the steps it added by then
     files = {}
     for f in sorted((d / "files").iterdir()) if (d / "files").is_dir() else []:
         if f.is_file() and jobs._plain_name(f.name):

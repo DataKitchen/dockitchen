@@ -146,3 +146,29 @@ def test_trust_dialog_cancel_keeps_it_pending(f, page):
         assert [i.sha256 for i in trust.pending(f.root)] == [sha] and not trust.store_path().exists()
     finally:
         proc.stop()
+
+
+def test_run_it_drops_the_step_the_refused_job_added_then_starts_it_again(f):
+    """A job that adds a step and runs it, refused at the run: Run it drops the step it added (its run never finished)
+    before the same calls start again, so the new job's `add` does not hang a second step off the first, unrun one
+    ("parent ... has not run"; Task 16)."""
+    calls = [["add", jc.DOC, "python", "--run=code/step.py", "--after=s001"], ["run", jc.DOC, "{step}"]]
+    first = jobs.start(f.root, "test", jc.DOC, calls, estimate_calls=0, stop_on=1)
+    deadline = time.monotonic() + 60
+    while jobs.status(first["job"], f.root)["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.1)
+    added = jobs.status(first["job"], f.root)["added_steps"]
+    assert jobs.status(first["job"], f.root)["status"] == "failed" and len(added) == 1
+    with running(f.root) as app:
+        pend = get(app, "/api/trust/pending").json()["pending"]
+        assert len(pend) == 1, (pend, (f.root / jobs.DIR / first["job"] / "log.txt").read_text())
+        [item] = pend
+        r = post(app, "/api/trust/approve", {"sha256": [item["sha256"]], "job": first["job"]})
+        assert r.status == 200, r.text()
+        again = r.json()["job"]
+        while jobs.status(again, f.root)["status"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.1)
+    st = jobs.status(again, f.root)
+    assert st["status"] == "done", st
+    assert added[0] not in jobs.step_ids(f.root, jc.DOC)                     # the refused job's step is gone
+    assert len(st["added_steps"]) == 1 and st["added_steps"][0] in jobs.step_ids(f.root, jc.DOC)
