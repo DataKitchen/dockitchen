@@ -393,6 +393,7 @@
   function workspaceLabel() {
     api('/api/workspace').then(function (w) {
       $('#ws-name').textContent = w.name || '';
+      var v = $('#app-ver'); if (v && w.version) { v.textContent = 'v' + w.version; v.parentNode.title = 'DocKitchen ' + w.version; }
       var g = w.git || {};
       $('#ws-state').textContent = g.branch ? g.branch + ' · ' + g.state : (g.state || '');
     }, function () { /* the label stays empty */ });
