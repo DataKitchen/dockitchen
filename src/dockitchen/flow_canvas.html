@@ -740,6 +740,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     let frames = D.frames.map((f) => Object.assign({}, f)), nodes = D.nodes.slice(), hidden = 0;
     const rep = {};                          // hidden node id -> the stub that stands for it
     const stubH = 240;
+    // An edited brief draws a second row below the history ("Not run yet": the edited seed and every step a replay
+    // reruns). That row is not part of the history fold: it keeps its own x and folds on its own below.
+    const staleRow = D.nodes.some((n) => n.id === 'pending-seed');
+    const inRow = (n) => staleRow && n.id.startsWith('pending-'), rowFrame = (f) => staleRow && f.dashed && /^Not run yet/.test(f.title || '');
     if (trunkFoldable()) {
       // A step's instruction box sits left of its frame and a review's "you decide" box right of it, so fold by x range:
       // everything between the Inputs frame and the first box of the kept step (its frame or its instruction box).
@@ -748,14 +752,26 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       const hx1 = Math.min(D.frames[k].x, ...D.nodes.filter((n) => pre && n.id.startsWith(pre)).map((n) => n.x));
       const stubX = D.frames[1].x + 40, shift = hx1 - (stubX + STUB_W + COL_GAP);
       const fk = D.frames[k], stubY = fk.y + fk.h / 2 - stubH / 2;
-      frames = D.frames.map((f, i) => Object.assign({}, f, i >= 1 && i < k ? { hidden: true } : i >= k ? { x: f.x - shift } : {}));
+      frames = D.frames.map((f, i) => Object.assign({}, f, rowFrame(f) ? {} : i >= 1 && i < k ? { hidden: true } : i >= k ? { x: f.x - shift } : {}));
       nodes = [];
       for (const n of D.nodes) {
+        if (inRow(n)) { nodes.push(n); continue; }
         if (n.x >= hx0 && n.x < hx1) { rep[n.id] = STUB; continue; }
         nodes.push(n.x >= hx1 ? Object.assign({}, n, { x: n.x - shift }) : n);
       }
       nodes.push({ id: STUB, kind: 'stub', x: stubX, y: stubY, w: STUB_W, h: stubH, count: k - 1, range: foldRange(stepNums(D.frames.slice(1, k))) });
       hidden += k - 1;
+    }
+    const row = staleRow ? D.nodes.filter((n) => inRow(n) && n.id !== 'pending-seed').sort((a, b) => a.x - b.x) : [];
+    if (row.length >= 4) {                   // the "Not run yet" row: keep the edited seed and the last two steps
+      const hide = row.slice(0, -2), keep0 = row[row.length - 2], sid = STUB + '-pending';
+      const stubX = hide[0].x, shift = keep0.x - (stubX + STUB_W + COL_GAP), gone = new Set(hide.map((n) => n.id));
+      nodes = nodes.filter((n) => !gone.has(n.id)).map((n) => inRow(n) && n.x >= keep0.x ? Object.assign({}, n, { x: n.x - shift }) : n);
+      for (const n of hide) rep[n.id] = sid;
+      nodes.push({ id: sid, kind: 'stub', x: stubX, y: hide[0].y + hide[0].h / 2 - stubH / 2, w: STUB_W, h: stubH,
+        count: hide.length, range: foldRange(stepNums(hide)) });
+      frames = frames.map((f) => rowFrame(f) ? Object.assign({}, f, { w: f.w - shift }) : f);
+      hidden += hide.length;
     }
     for (const lf of laneFolds()) {          // then each version lane: same fold, only that lane's boxes move
       const fk = frames[lf.keep], ks = frameStep(fk), pre = ks + '-', mine = (o) => o.lane === lf.lane;

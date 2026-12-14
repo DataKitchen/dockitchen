@@ -111,3 +111,21 @@ def test_glued_title_heading_and_marked_text_split_each():
 def test_hash_line_after_first_line_stays_paragraph():
     d = Document.parse("Some text.\n## not a heading\n")
     assert [(e.kind, e.text) for e in d.elements] == [("paragraph", "Some text.\n## not a heading")]
+
+
+def test_image_with_a_paragraph_id_round_trips():
+    """A paragraph edited into an image line keeps its id: it renders as `<!-- p:p28 -->` (before 0.2.8 it rendered as
+    `<!-- p28 -->`, which did not parse, so the marker became text and the image lost its id)."""
+    d = Document.parse("<!-- p:p28 -->\n![Six clauses](images/out/six.png)\n")
+    assert [(e.id, e.kind) for e in d.elements] == [("p28", "image")]
+    assert d.render() == "<!-- p:p28 -->\n![Six clauses](images/out/six.png)\n"
+    assert Document.parse(d.render()).render() == d.render()
+
+
+def test_pre_0_2_8_bare_image_markers_are_repaired():
+    """A bare `<!-- p29 -->` reads back as that id, and a stale one stacked under a newer marker is dropped."""
+    d = Document.parse("<!-- p29 -->\n![UI](images/out/ui.webp)\n")
+    assert [(e.id, e.kind) for e in d.elements] == [("p29", "image")]
+    d = Document.parse("<!-- p:p31 -->\n<!-- p29 -->\n![UI](images/out/ui.webp)\n")
+    assert [(e.id, e.kind, e.image.path) for e in d.elements] == [("p31", "image", "images/out/ui.webp")]
+    assert d.render() == "<!-- p:p31 -->\n![UI](images/out/ui.webp)\n"

@@ -10,7 +10,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal, Optional
 
-MARKER_RE = re.compile(r"^<!--\s*(t|h:\S+|p:\S+|img:\S+)(\s+placeholder)?\s*-->$")
+# `p\d+` alone: an image that kept a paragraph's id, written without `p:` before 0.2.8; read back as that id
+MARKER_RE = re.compile(r"^<!--\s*(t|h:\S+|p:\S+|img:\S+|p\d+)(\s+placeholder)?\s*-->$")
 IMG_RE = re.compile(r"^!\[(.*)\]\((.*)\)$")
 CAPTION_RE = re.compile(r"^\*Caption:\s?(.*)\*$")
 HEAD_RE = re.compile(r"^(#{1,3}) (.*)$")
@@ -40,8 +41,8 @@ def _slug(text: str) -> str:
 def _marker_for(e: Element) -> str:
     if not e.id:
         return ""
-    if e.kind == "paragraph":
-        body = "p:" + e.id
+    if e.kind == "paragraph" or (e.kind == "image" and re.fullmatch(r"p\d+", e.id)):
+        body = "p:" + e.id     # an image made by editing a paragraph keeps the paragraph's id, so it round-trips
     else:
         body = e.id
     if e.kind == "image" and e.image and e.image.placeholder:
@@ -102,6 +103,8 @@ class Document:
             m = MARKER_RE.match(lines[0].strip())
             if m:
                 lines = lines[1:]
+                while lines and MARKER_RE.match(lines[0].strip()):   # stale markers stacked under it (pre-0.2.8 images): the first one wins
+                    lines = lines[1:]
                 if not lines:  # marker alone: attaches to the next block
                     pending = m
                     continue

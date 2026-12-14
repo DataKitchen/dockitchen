@@ -41,6 +41,8 @@ body.docmode main.ac { display: none; }
 .brand { display: flex; align-items: center; flex: 0 0 auto; font-weight: 600; font-size: 15px; color: var(--fg); text-decoration: none; white-space: nowrap; }
 .ac a.brand { color: var(--fg); text-decoration: none; }
 .ac a.brand:hover { color: var(--accent); }
+.brand { position: relative; }
+.brand .ver { position: absolute; left: 0; top: calc(50% + 10px); font-size: 10px; line-height: 1; font-weight: 400; color: var(--muted); pointer-events: none; }   /* the app's version, small, under the name (it does not change the brand's box) */
 .ws { display: flex; flex-direction: column; justify-content: center; min-width: 0; white-space: nowrap; line-height: 1.25; }
 .ws b { font-weight: 600; }
 .ws small { color: var(--muted); font-size: 12px; }
