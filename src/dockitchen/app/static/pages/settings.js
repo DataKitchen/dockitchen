@@ -90,7 +90,7 @@
     }
     // Voices
     section(grid, 'Voices', s.voices.length ? s.voices.map(function (v, i) {
-      var note = v.note ? v.note + ' ' : '';
+      var note = v.note ? v.note + (/[.!?]$/.test(v.note) ? ' ' : '. ') : '';     // its own sentence before the size
       return srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']);
     }) : [empty('No voices yet', 'Add one to the org pack to write documents in it.')]);
     // Image styles

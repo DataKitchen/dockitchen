@@ -215,6 +215,8 @@ def test_settings_save_then_saved_line(page, own):
     assert visible_text(page, "#set-msg") == "No changes"
     labels = page.locator("#set-writer option").all_inner_texts()
     assert "Claude Sonnet 5.5" in labels and "Claude Opus 5.5" in labels
+    # a voice's note with no end stop still reads as its own sentence before the size (Task 16)
+    assert "house voice. 2 words of house rules." in page.locator(".panel", has_text="Voices").inner_text()
 
 
 def test_save_under_auto_sync_leaves_the_git_line_clean(page, _chromium, tmp_path):
