@@ -216,6 +216,22 @@
     return post(ctx.doc, 'prune', { step: p.step, yes: true }).then(function () { refreshDoc(ctx.doc); return {}; }, failed(ctx.doc));
   });
 
+  // ---- images (2026-12-14): after the canvas's own Add image / Make image dialogs, which show any error in place ----
+  // image.add: {target, alt, caption, where, file: {name, data_base64} | url}; no model call, so the draft refreshes now
+  DK.hostAction('image.add', function (p, ctx) {
+    var body = { target: p.target, alt: p.alt, where: p.where || null };
+    if (p.caption) body.caption = p.caption;
+    if (p.file) body.file = { name: p.file.name, data_base64: p.file.data_base64 }; else body.url = p.url;
+    return post(ctx.doc, 'image.add', body).then(function () { refreshDoc(ctx.doc); return { message: 'Image added.' }; }, failed(ctx.doc));
+  });
+  // image.make: {target, description, where}; a job of the document's image maker, the draft refreshes when it ends
+  DK.hostAction('image.make', function (p, ctx) {
+    return post(ctx.doc, 'image.make', { target: p.target, description: p.description, where: p.where || null }).then(function (r) {
+      started(ctx.doc, r);
+      return { message: 'The image is being made' + upTo(r.estimate_calls) + '. It shows here when it is done. Progress is in Jobs.' };
+    }, failed(ctx.doc));
+  });
+
   // ---- comments and claims (the text panel) ----
   DK.hostAction('comment.add', function (p, ctx) {
     var body = { body: p.body, step: p.step || null, target: p.target || null, quote: p.quote || null };
