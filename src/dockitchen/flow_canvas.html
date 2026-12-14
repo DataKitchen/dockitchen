@@ -2624,10 +2624,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     return { _id: c.id, doc: D.doc, node: n ? key(n) : '', tab, pid, text: String(c.body || ''), by: c.author || '', at: c.created_at || '',
       status: c.status === 'resolved' ? 'done' : 'open', quote: c.anchor_quote || '', step: c.step, parent: c.thread_parent || null, kind: c.kind || 'comment', host: c };
   }
-  let COMMENTS_ALL = [];
-  function loadComments() {
+  let COMMENTS_ALL = [], CSEQ = 0;
+  function loadComments() {   // lists overlap (a refresh, a reply): only the newest answer is shown
     if (!hostCan('comment.list')) { COMMENTS = []; COMMENTS_ALL = []; return Promise.resolve(); }
+    const n = ++CSEQ;
     return Promise.resolve(HOST.act('comment.list', {})).then((r) => {
+      if (n !== CSEQ) return;
       COMMENTS_ALL = ((r && r.comments) || []).filter((c) => c && typeof c === 'object').map(fromHost);
       COMMENTS = COMMENTS_ALL.filter((c) => c.node && !c.parent);       // replies are the thread's (panel-comments)
       badges(); refreshButton(); safeShow();

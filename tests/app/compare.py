@@ -74,7 +74,9 @@ def align_samples(app, mock) -> None:
     app.wait_for_selector("#jobsbtn[aria-label]", state="attached")   # and its first Jobs fetch, or it would overwrite the count
     label = mock.evaluate("() => [document.querySelector('.ws b').textContent, document.querySelector('.ws small').textContent,"
                           " document.querySelector('#jobcount').textContent, document.querySelector('#jobcount-s').textContent]")
-    app.evaluate("""([n, s, c, cs]) => { document.querySelector('#ws-name').textContent = n;
+    # a later Jobs fetch (its poll, a `jobs` event) would put the app's own count back under the comparison: from here
+    # the app keeps the sample count (the comparison is of the box, not of the count)
+    app.evaluate("""([n, s, c, cs]) => { DK.jobsSlot.setCount = () => {}; document.querySelector('#ws-name').textContent = n;
       document.querySelector('#ws-state').textContent = s; document.querySelector('#jobcount').textContent = c;
       document.querySelector('#jobcount-s').textContent = cs; }""", label)
 

@@ -104,7 +104,21 @@ def wait_done(page, doc: str, job: str, timeout: float = 90) -> dict:
         assert time.time() < deadline, f"the job on {doc} did not finish"
         time.sleep(0.4)
     page.wait_for_function("() => !(DK.jobs && DK.jobs.running && DK.jobs.running(%s))" % json.dumps(doc), timeout=30000)
+    settled(page)
     return state(page, doc)
+
+
+def open_settled(page, proc, path: str):
+    """open_doc, then the page's first load and refreshes have landed (a late one would redraw under the test)."""
+    f = open_doc(page, proc, path)
+    settled(page)
+    return f
+
+
+def settled(page) -> None:
+    """The refreshes the last change started have landed: no document refresh and no comment list in flight (each
+    redraws the open panel, which would take a confirm or a reply form away under the test)."""
+    page.wait_for_function("() => DK.docRefreshes() === 0 && DK.commentLists() === 0", timeout=30000)
 
 
 def agree(page, doc: str) -> dict:
@@ -127,7 +141,7 @@ def agree(page, doc: str) -> dict:
 def test_write_first_draft_from_top_bar(page, bproc, bws):
     doc = bws.docs_by_state["brief-only"]
     answers(bws, DRAFT)
-    f = open_doc(page, bproc, f"/docs/{doc}")
+    f = open_settled(page, bproc, f"/docs/{doc}")
     assert bar(page)["rb"] == "Write the first draft"
     page.click("#c-rb")
     c = confirm(f)
@@ -147,7 +161,7 @@ def test_write_first_draft_from_top_bar(page, bproc, bws):
 
 def test_edit_then_rebuild_n_changes(page, bproc, bws):
     doc = "edit-me"
-    f = open_doc(page, bproc, f"/docs/{doc}")
+    f = open_settled(page, bproc, f"/docs/{doc}")
     assert bar(page)["rb"] == "Rebuild" and page.get_attribute("#c-rb", "aria-disabled") == "true"
     p = f.locator("#insp p.blk.ed").first
     p.click()
@@ -172,7 +186,7 @@ def test_edit_then_rebuild_n_changes(page, bproc, bws):
 
 def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
     doc = bws.docs_by_state["waiting-picks"]
-    f = open_doc(page, bproc, f"/docs/{doc}")
+    f = open_settled(page, bproc, f"/docs/{doc}")
     assert bar(page)["rb"] == "Rebuild (2 picks)"
     f.locator("#insp .swrow input[type=checkbox]").first.uncheck()
     page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (1 pick)'")
@@ -204,7 +218,7 @@ def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
 def test_review_from_text_panel(page, bproc, bws):
     """Run reviews: the reviewers, the meta-reviewer, then its picks applied as a new version (one job)."""
     doc = "review-me"
-    f = open_doc(page, bproc, f"/docs/{doc}")
+    f = open_settled(page, bproc, f"/docs/{doc}")
     n = int(re.match(r"\d+", f.text_content(".revbar .revtxt span")).group(0))
     answers(bws, *([REVIEW] * n), META, DRAFT)
     f.click(".revbar button.btn.pri")
@@ -219,7 +233,7 @@ def test_review_from_text_panel(page, bproc, bws):
 
 def test_branch_then_pick_version(page, bproc, bws):
     doc = "branch-me"
-    f = open_doc(page, bproc, f"/docs/{doc}")
+    f = open_settled(page, bproc, f"/docs/{doc}")
     answers(bws, DRAFT, DRAFT)
     # what the canvas's Branch dialog sends (the dialog is the canvas's own); the app then asks with the CLI's ceiling
     f.evaluate("""() => { window.__res = null; window.__DK_HOST__.act('branch', { step: 's001', then: 'none', pick: '', ceiling: 99,
@@ -255,24 +269,30 @@ def test_branch_then_pick_version(page, bproc, bws):
 
 def test_comment_add_reply_resolve_in_panel(page, bproc, bws):
     doc = "comment-me"
-    f = open_doc(page, bproc, f"/docs/{doc}")
-    f.hover("#insp p.blk")
-    f.click("button.pcm")
+    f = open_settled(page, bproc, f"/docs/{doc}")
+    settled(page)                     # a redraw under the mouse would move the one Comment button to another block
+    f.hover('#insp p.blk[data-pid="p1"]')
+    f.wait_for_selector('button.pcm[aria-label="Comment on paragraph 1"]:not([hidden])')
+    f.click('button.pcm[aria-label="Comment on paragraph 1"]')
     f.fill(".cform textarea", "Make it shorter.")
     f.click(".cform button[type=submit]")
     # the canvas's inline note is the comment; the thread below shows what it is on, the replies and the buttons
     f.wait_for_selector("#insp .cm:not(.dkthread) p:has-text('Make it shorter.')")
     f.wait_for_selector(".dkthreads .dkthread")
+    settled(page)
     assert f.text_content(".dkthreads h3") == "Comments on this step (1 open)"
     assert f.text_content(".dkthread .who") == "On p1 · You"
     assert "Make it shorter." not in f.text_content(".dkthread")
     page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (1 change)'")
+    settled(page)
     f.click(".dkthread button:has-text('Reply')")
     f.fill(".dkrform textarea", "Shorter how?")
     f.click(".dkrform button[type=submit]")
     f.wait_for_selector(".dkthread .dkreply:has-text('Shorter how?')")
+    settled(page)
     f.click(".dkthread button:has-text('Resolve')")
     f.wait_for_selector(".dkthread.done")
+    settled(page)
     assert "resolved" in f.text_content(".dkthread.done .who")
     assert f.locator(".dkthread.done button:has-text('Resolve')").count() == 0
     page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild'")   # nothing left to send
@@ -284,7 +304,7 @@ def test_comment_add_reply_resolve_in_panel(page, bproc, bws):
 def test_comment_action_button_only_on_the_inline_note(page, bproc, bws):
     """A DKCanvas.commentActions button ("Make this a rule" and the like) shows once: on the canvas's inline note of an
     open comment, never again on the thread below (which keeps Reply and Resolve), and not once it is resolved."""
-    f = open_doc(page, bproc, "/docs/comment-act")
+    f = open_settled(page, bproc, "/docs/comment-act")
     f.wait_for_selector(".dkthreads .dkthread")
     f.evaluate("() => DKCanvas.commentActions.add({ label: 'Try this action', run() { window.__ran = 1; } })")
     f.wait_for_selector("#insp button:has-text('Try this action')")
@@ -303,7 +323,7 @@ def test_comment_action_button_only_on_the_inline_note(page, bproc, bws):
 
 def test_claim_line_and_unclaim(page, bproc, bws):
     doc = "claim-me"
-    f = open_doc(page, bproc, f"/docs/{doc}")
+    f = open_settled(page, bproc, f"/docs/{doc}")
     f.wait_for_selector(".dkclaim:has-text('No one is working on this.')")
     f.click(".dkclaim button:has-text('Claim')")
     f.wait_for_selector(".dkclaim:has-text('is working on this until')")
@@ -317,7 +337,7 @@ def test_claim_line_and_unclaim(page, bproc, bws):
 def test_hostile_comment_text(page, bproc, bws):
     """Review Focus 3: a comment with markup, RTL, emoji and a long unbroken word shows as text, at 390 px too."""
     set_viewport(page, 390)
-    f = open_doc(page, bproc, "/docs/hostile")
+    f = open_settled(page, bproc, "/docs/hostile")
     f.wait_for_selector(".dkthreads .dkthread")
     body = f.text_content("#insp .cm:not(.dkthread) p")         # the canvas's inline note shows the body
     assert body.startswith('<img src=x onerror="parent.__pwned=1"><script>') and "שלום עולם 🚀" in body
@@ -334,7 +354,7 @@ def test_hostile_comment_text(page, bproc, bws):
 
 def test_status_panel_action_agree_after_each(page, bproc, bws):
     doc = "seq"
-    f = open_doc(page, bproc, f"/docs/{doc}")
+    f = open_settled(page, bproc, f"/docs/{doc}")
     assert agree(page, doc)["key"] == "brief"
     answers(bws, DRAFT)                                              # 1. the first draft
     page.click("#c-rb")
@@ -384,7 +404,7 @@ def test_status_panel_action_agree_after_each(page, bproc, bws):
 def test_like_mockup_shots(page, bproc, bws, view):
     width = 1440
     if view in ("confirm", "picks"):
-        f = open_doc(page, bproc, "/docs/picks-shot")
+        f = open_settled(page, bproc, "/docs/picks-shot")
         mock = mockup_page(page, "doc-release-notes-larder-1-4", width)
         mock.wait_for_selector("#c-insp.open")
         if view == "confirm":
@@ -403,7 +423,7 @@ def test_like_mockup_shots(page, bproc, bws, view):
             sw = ["width", "height"]
             assert styles(f, "#insp .swrow .swtoggle", sw) == styles(mock, "#c-insp .swrow .swtoggle", sw)
     else:
-        f = open_doc(page, bproc, "/docs/comment-shot")
+        f = open_settled(page, bproc, "/docs/comment-shot")
         f.wait_for_selector(".dkthreads .dkthread")
         mock = mockup_page(page, "doc-answer-what-larder-checks", width)
         mock.wait_for_selector("#c-insp.open")

@@ -50,8 +50,10 @@ SRC = PKG.parent
 # one, as the built-in "Make this a rule" (page behaviour only).
 # 2026-12-13 (Step 2.5 Task 12): a destination with `runs: local` is worded as published from this machine (flow_canvas.html's
 # Publish box help and confirm line, template_viewer.html's destination help), not as the git publish queue (page text only).
+# Task 10 follow-up (2026-12-13): in app mode, of overlapping comment lists only the newest answer is shown (page
+# behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "7351b05af13941426a88cf45ffeb8face43e93c18407ec47366fd4f48bcde9a5",
+    "flow_canvas.html": "bd54aa7737eb859c004b07899f84520f309b0c4a6da124d46023594b60c40372",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

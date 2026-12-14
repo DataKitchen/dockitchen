@@ -126,14 +126,20 @@
   }
 
   // ---- live: a doc event for this document refreshes the bar and the canvas's data, without a reload ----
+  // Refreshes overlap (a job's end, a publish, a comment): only the newest one's data reaches the canvas, so an older
+  // answer that lands late never puts stale data back. DK.docRefreshes() is how many are in flight (the tests wait on 0).
+  var refreshSeq = 0, refreshing = 0;
+  DK.docRefreshes = function () { return refreshing; };
   function refresh(st) {
+    var n = ++refreshSeq;
+    refreshing++;
     return loadState(st).then(function () {
-      if (S !== st || !st.host._data.length) return;
+      if (S !== st || !st.host._data.length || n !== refreshSeq) return;
       return DK.api(canvasBase(st) + 'data.json').then(function (d) {
-        if (S !== st) return;
+        if (S !== st || n !== refreshSeq) return;
         st.host._data.slice().forEach(function (cb) { try { cb(d); } catch (e) { if (window.console) console.error(e); } });
       });
-    }).catch(function (e) { if (window.console) console.warn(e); });
+    }).catch(function (e) { if (window.console) console.warn(e); }).then(function () { refreshing--; });
   }
 
   // the frame asks for its host; any other window (a stale frame) gets none
@@ -163,7 +169,9 @@
       S = st;
       st.host = makeHost(st);
       DK.api('/api/workspace').then(function (w) { st.host.user = (w && w.user) || ''; }, function () {});
+      refreshing++;                        // the first load counts as a refresh in flight too (DK.docRefreshes)
       st.ready = loadState(st);
+      st.ready.then(function () { refreshing--; }, function () { refreshing--; });
       st.ready.catch(function (e) { failed(view, st, e); });
       var frame = el('iframe', 'cv');
       frame.title = 'Document flow';
