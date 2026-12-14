@@ -4,8 +4,9 @@
     POST /api/trust/approve     {sha256: [<sha256>, ...], job?: <id>} -> {approved: [<sha256>...], job: <id>|null}
 
 `pending` is what this workspace refused (`.dockitchen/trust/pending/`), each shown as it is on disk now (kind, path,
-preview read again; a record whose file is gone or changed since is left out: the next run asks again), each with the failed job that asked for it
-when there is one (the job whose worker ran the refused command, else the newest failed job that ended after it was
+preview read again; a record whose file is gone or changed since is left out: the next run asks again), each with the job that asked for it
+when there is one (the job whose worker ran the refused command, in any state: the record is written before that job
+ends; else the newest failed job that ended after it was
 asked and whose error says `unapproved code`). Approving takes only items that are pending now, each with the sha256
 it was recorded with: a file that changed since gets 409 "the file changed; look again" and nothing is approved. The
 approval is `dockitchen trust approve --sha ... --yes`, run as a command like every write. With `job`, the same job's
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 from dockitchen import jobs, trust
@@ -27,24 +29,24 @@ SHA = re.compile(r"[0-9a-f]{64}")
 MAX_ITEMS = 500
 
 
-def _job_for(root: Path, rec: dict, failed: list[dict]) -> str | None:
-    for j in failed:
+def _job_for(root: Path, rec: dict, all_jobs: list[dict]) -> str | None:
+    for j in all_jobs:          # the job whose worker ran the refused command: still running while it ends
         if rec.get("ppid") and j.get("pid") == rec.get("ppid"):
             return j["id"]
     asked = str(rec.get("asked_at") or "")
-    for j in failed:                    # newest first
+    for j in (j for j in all_jobs if j.get("status") == "failed"):        # newest first
         if str(j.get("finished_at") or "") >= asked and "unapproved code" in str(j.get("error") or ""):
             return j["id"]
     return None
 
 
-def _failed_jobs(root: Path) -> list[dict]:
+def _jobs(root: Path) -> list[dict]:
     d = root / jobs.DIR
     out = []
     for f in d.glob("*/job.json") if d.is_dir() else []:
         try:
             job = json.loads(f.read_text(encoding="utf-8"))
-            if job.get("status") != "failed" or not jobs.ID_RE.fullmatch(str(job.get("id"))):
+            if not jobs.ID_RE.fullmatch(str(job.get("id"))):
                 continue
             res = f.with_name("result.json")
             job["error"] = json.loads(res.read_text(encoding="utf-8")).get("error") if res.is_file() else None
@@ -59,7 +61,7 @@ def pending(req: Request) -> dict:
     with bridge.reads():
         root = bridge.root()
         recs = trust.pending_records(root)
-        failed = _failed_jobs(root) if recs else []
+        found = _jobs(root) if recs else []
         out = []
         for rec in recs:
             item = trust.current(rec)       # what is on disk now, never the record's own words
@@ -67,7 +69,7 @@ def pending(req: Request) -> dict:
                 continue                    # gone or changed since it was asked for: the next run asks again
             out.append({"sha256": item.sha256, "kind": item.kind, "name": item.name, "path": item.path,
                         "source": item.source, "preview": item.preview, "asked_at": rec.get("asked_at"),
-                        "job": _job_for(root, rec, failed)})
+                        "job": _job_for(root, rec, found)})
     return {"pending": out}
 
 
@@ -80,6 +82,25 @@ def _shas(body) -> list[str]:
     return list(dict.fromkeys(shas))
 
 
+END_WAIT = 30.0        # seconds a refused job may take to end: its command has already exited 2
+
+
+def _ended(job_id: str, root: Path) -> bool:
+    """Wait for the job to end. The refusal is recorded before the command exits and the worker marks the job
+    failed, so a person can say Run it while the refused job is still ending; its restart waits for that, on the
+    job's own status (never a pid)."""
+    deadline = time.monotonic() + END_WAIT
+    while True:
+        try:
+            if jobs.status(job_id, root)["status"] != "running":
+                return True
+        except jobs.JobError:
+            return True             # gone: _restart says so
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
 def _restart(root: Path, job_id: str) -> str:
     """Start the calls of the finished job `job_id` again, with its files, as a new job."""
     d = root / jobs.DIR / job_id
@@ -87,7 +108,7 @@ def _restart(root: Path, job_id: str) -> str:
         job = json.loads((d / "job.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise ApiError(404, f"no job {job_id}") from None
-    if job.get("status") == "running":
+    if not _ended(job_id, root):
         raise ApiError(409, f"job {job_id} is still running", job=job_id)
     files = {}
     for f in sorted((d / "files").iterdir()) if (d / "files").is_dir() else []:
