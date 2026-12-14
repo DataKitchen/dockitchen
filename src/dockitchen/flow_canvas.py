@@ -950,7 +950,10 @@ def build_canvas(docname: str) -> Path:
     ws_root = workspace_settings().root
     rel = lambda f: f.relative_to(ws_root).as_posix()   # workspace-relative: same files.json on every machine
     files = {"data.json": rel(out / "data.json")}
-    for m in set(re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", json.dumps(data))):
+    text = json.dumps(data)
+    media = set(re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", text))
+    media |= set(re.findall(r'<(?:video|img)\b[^>]*?\bsrc=\\"([^"\\]+)\\"', text))   # HTML videos and images (quotes escaped in JSON)
+    for m in media:
         f = (root / m).resolve()
         if root in f.parents and f.exists() and not re.match(r"[a-z]+:", m): files[m] = rel(f)
     (out / "files.json").write_text(json.dumps(files, indent=1))

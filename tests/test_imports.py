@@ -75,8 +75,11 @@ SRC = PKG.parent
 # 2026-12-14 (0.2.3): flow_canvas.html opens every canvas with its history collapsed (no longer kept per browser) and
 # its text panel takes 60% of the window (was 52%, capped at 900px); library.html's "Get the DocKitchen app" box has a
 # light warm background and an amber edge (CSS only).
+# 2026-12-14 (0.2.6): flow_canvas.html shows a `<video ... src="videos/x.mp4">` line as a player (relative files only,
+# like images; card previews show "Video: <name>"), and an HTML `<img src=... align="right" width="50%">` line as
+# a figure floated right at that width.
 ASSET_SHA256 = {
-    "flow_canvas.html": "29cf526f51cd8ffd09b7216bdfd80e4b763c6807424449e305d50620a6f746d0",
+    "flow_canvas.html": "5d990042835373cef7e6aeb95f58bfbe43618befd577a3488651f85891cb6f9c",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
     "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
