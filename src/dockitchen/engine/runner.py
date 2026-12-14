@@ -795,10 +795,13 @@ def _edit(r: _Run) -> Document:
     else:
         current = _target_text(r.parent.get(st.target))
     body = st.body.strip()
+    target_el = r.parent.get(st.target)
     r.prompt = "(edit step: no model call)\n"
     r.output = st.body
     incoming = edit_base(r.parent, st.scope, st.target)
-    if incoming != st.base:
+    legacy = st.scope not in ("section", "subsection") and target_el.kind == "image" and st.base == sha("")
+    # (2026-12-14) steps recorded before 0.2.9 hashed an image's empty text; they still apply to a whole image
+    if incoming != st.base and not legacy:
         raise _Stopped("edit-conflict",
                        f"the target {st.target} changed since the edit was made.\n"
                        f"base: {st.base}\nincoming: {incoming}\n\n"
@@ -806,7 +809,6 @@ def _edit(r: _Run) -> Document:
                        f"--- edit ---\n{body}\n")
     r.lines.append(f"edit applied on base {st.base}")
     d = copy.deepcopy(r.parent)
-    target_el = r.parent.get(st.target)
     if st.scope in ("section", "subsection"):
         new = Document.parse(body).elements
         _reject_reused_markers(r, new, set(r.parent.scope_ids(st.scope, st.target)))

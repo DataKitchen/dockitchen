@@ -81,3 +81,25 @@ def test_edit_base_of_image_is_its_rendered_block(doc):
     from dockitchen.engine.store import sha
     d = Document.parse(DRAFT)
     assert edit_base(d, "paragraph", "p3") == sha("![Old](images/out/old.png)")
+
+
+def test_edit_conflict_when_image_changed(doc):
+    add(doc, "s002", after="s001", action="edit", scope="paragraph", target="p3",
+        base="0123456789ab", body="![New](images/out/new.png)\n")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop.reason == "edit-conflict"
+
+
+def test_legacy_empty_base_on_image_still_applies(doc):
+    from dockitchen.engine.store import sha
+    add(doc, "s002", after="s001", action="edit", scope="paragraph", target="p3",
+        base=sha(""), body="![New](images/out/new.png)\n")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None
+    assert latest_document(doc, "s002").get("p3").image.path == "images/out/new.png"
+
+
+def test_edit_base_of_captioned_image_includes_caption(doc):
+    from dockitchen.engine.store import sha
+    d = Document.parse("<!-- p:p3 -->\n![Old](images/out/old.png)\n*Caption: Sales*\n")
+    assert edit_base(d, "paragraph", "p3") == sha("![Old](images/out/old.png)\n*Caption: Sales*")
