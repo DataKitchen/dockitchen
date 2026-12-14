@@ -2703,6 +2703,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   const CACTIONS = [];   // DKCanvas.commentActions: buttons the app adds to each comment
   function appNote(d, who, c) {
+    if (c._id) d.dataset.cid = c._id;   // the app's thread (static/canvas/comments.js) knows the comment is drawn here
     if (c.status !== 'done' && hostCan('rule')) { const r = el('button', 'mkrule', 'Make this a rule'); r.type = 'button'; r.onclick = () => appAct('rule', { comment: c._id }); who.append(r); }
     if (c.status !== 'done') for (const a of CACTIONS) { const x = el('button', null, a.label); x.type = 'button'; x.onclick = () => { try { a.run(c.host || c); } catch (e) { console.error(e); } }; who.append(x); }
     d.append(who, el('p', null, c.text)); return d;

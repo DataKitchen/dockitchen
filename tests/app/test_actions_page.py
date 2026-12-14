@@ -45,6 +45,8 @@ def bws(tmp_path_factory):
     _js(f, "comment", "add", "hostile", "--body", HOSTILE, "--step", "s001")
     _js(f, "comment", "add", "comment-shot", "--body", "Say who this is for.", "--step", "s001")
     _js(f, "comment", "add", "comment-act", "--body", "Name the reader.", "--step", "s001")
+    _js(f, "new", "brief-cm", "--template", "post", "--input", "title=Brief with a comment")
+    _js(f, "comment", "add", "brief-cm", "--body", "Say which release this is for.")       # on the brief, no paragraph
     f.responses.write_text("[]")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "more documents")):
@@ -319,6 +321,30 @@ def test_comment_action_button_only_on_the_inline_note(page, bproc, bws):
     f.wait_for_selector("#insp .cm.done:not(.dkthread)")
     f.wait_for_function("() => ![...document.querySelectorAll('#insp button')].some((b) => b.textContent === 'Try this action')")
     assert f.locator("#insp button:has-text('Try this action')").count() == 0
+
+
+def test_comment_the_canvas_draws_nowhere_shows_body_and_actions_in_its_thread(page, bproc, bws):
+    """A comment on the whole brief has no inline note in the brief's box: its thread shows the body and the comment
+    actions ("Make this a rule" and the like) instead, once; Reply and Resolve stay."""
+    f = open_settled(page, bproc, "/docs/brief-cm")
+    f.focus('.card[data-id="seed-brief"]')
+    page.keyboard.press("Enter")
+    f.wait_for_selector(".dkthreads .dkthread")
+    settled(page)
+    f.evaluate("() => DKCanvas.commentActions.add({ label: 'Try this action', run(c) { window.__ran = c.body; } })")
+    t = f.locator(".dkthread")
+    t.locator("button:has-text('Try this action')").wait_for()
+    assert f.locator("#insp .cm:not(.dkthread)").count() == 0                   # the canvas drew no note of it
+    assert t.locator(".dkbody").inner_text() == "Say which release this is for."
+    assert t.locator(".who").inner_text().startswith("On the whole text · You · ")
+    labels = [x.strip() for x in t.locator(".dkacts button").all_text_contents()]
+    assert labels.count("Try this action") == 1 and labels.count("Make this a rule") == 1
+    assert labels[:2] == ["Reply", "Resolve"]
+    t.locator("button:has-text('Try this action')").click()
+    assert f.evaluate("() => window.__ran") == "Say which release this is for."
+    t.locator("button:has-text('Make this a rule')").click()                     # the app's dialog, as from a note
+    page.wait_for_selector(".ac-dlg")
+    page.keyboard.press("Escape")
 
 
 def test_claim_line_and_unclaim(page, bproc, bws):
