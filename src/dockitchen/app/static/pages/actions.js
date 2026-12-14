@@ -227,11 +227,18 @@
   DK.hostAction('comment.resolve', function (p, ctx) {
     return post(ctx.doc, 'comment.resolve', { id: p.id }).catch(failed(ctx.doc));
   });
+  // only the newest list reaches the threads: an older answer that lands after it is dropped (requests overlap: a
+  // refresh asks while a reply or a resolve asks again). DK.commentLists() is how many are in flight (the tests wait on 0).
+  var listSeq = 0, listing = 0;
+  DK.commentLists = function () { return listing; };
   DK.hostAction('comment.list', function (p, ctx) {
+    var n = ++listSeq;
+    listing++;
     return post(ctx.doc, 'comment.list').then(function (r) {
-      DK.emit('comments', { doc: ctx.doc, comments: r.comments || [] });
+      listing--;
+      if (n === listSeq) DK.emit('comments', { doc: ctx.doc, comments: r.comments || [] });
       return r;
-    }, failed(ctx.doc));
+    }, function (e) { listing--; return failed(ctx.doc)(e); });
   });
   DK.hostAction('claim', function (p, ctx) { return post(ctx.doc, 'claim', p && p.hours ? { hours: p.hours } : {}).catch(failed(ctx.doc)); });
   DK.hostAction('unclaim', function (p, ctx) { return post(ctx.doc, 'unclaim').catch(failed(ctx.doc)); });
