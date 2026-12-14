@@ -216,3 +216,25 @@ def test_run_it_refused_by_a_running_job_drops_nothing(f):
         r = post(app, "/api/trust/approve", {"sha256": [item["sha256"]], "job": job})
         assert r.status == 409 and r.json()["job"] == d.name, r.text()
     assert added[0] in jobs.step_ids(f.root, jc.DOC)                              # nothing dropped
+
+
+def test_pending_never_names_an_old_job_whose_pid_was_reused(f):
+    """A job folder is kept after the job ends, so its pid can come back as the pid of a later refusing command's
+    parent. Only a job that started at or before the refusal and was running then (or ended at or after it) asked;
+    an old finished job with the same pid did not (final review, Important 1)."""
+    sha = _refused(f)
+    rec = json.loads((f.root / trust.PENDING / f"{sha}.json").read_text())
+    d = jobs.ensure_dir(f.root) / "j20200101-090000-0a0b0c"
+    (d / "files").mkdir(parents=True)
+    (d / "log.txt").write_text("")
+    (d / "job.json").write_text(json.dumps({"id": d.name, "tool": "publish", "doc": jc.DOC,
+                                            "calls": [["status", jc.DOC]], "status": "done", "pid": rec["ppid"],
+                                            "workspace": str(f.root), "started_at": "2020-01-01T09:00:00+00:00",
+                                            "finished_at": "2020-01-01T09:01:00+00:00", "code": 0,
+                                            "estimate_calls": 0}))
+    (d / "result.json").write_text(json.dumps({"error": None}))
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+        assert item["job"] is None
+        r = post(app, "/api/trust/approve", {"sha256": [sha], "job": d.name})
+        assert r.status == 400 and r.json()["error"] == "that job did not ask for this code"

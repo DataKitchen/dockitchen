@@ -5,8 +5,8 @@
 
 `pending` is what this workspace refused (`.dockitchen/trust/pending/`), each shown as it is on disk now (kind, path,
 preview read again; a record whose file is gone or changed since is left out: the next run asks again), each with the job that asked for it
-when there is one (the job whose worker ran the refused command, in any state: the record is written before that job
-ends; else the newest failed job that ended after it was
+when there is one (the job whose worker ran the refused command, in any state, if it had started by the time the code
+was asked for and was running then: the record is written before that job ends, and an old job's pid may be reused; else the newest failed job that ended after it was
 asked and whose error says `unapproved code`). Approving takes only items that are pending now, each with the sha256
 it was recorded with: a file that changed since gets 409 "the file changed; look again" and nothing is approved. The
 approval is `dockitchen trust approve --sha ... --yes`, run as a command like every write. With `job` (it must be
@@ -31,9 +31,22 @@ SHA = re.compile(r"[0-9a-f]{64}")
 MAX_ITEMS = 500
 
 
+def _live_at(job: dict, asked: float | None) -> bool:
+    """The job had started by the time the code was asked for and had not ended before it: running now, or ended at
+    or after `asked`. Job folders are kept, so an old job's pid may be today's worker's or shell's (pid reuse)."""
+    started = jobs._parse_time(job.get("started_at"))
+    if asked is None or started is None or started > asked:
+        return False
+    if job.get("status") == "running":
+        return True
+    finished = jobs._parse_time(job.get("finished_at"))
+    return finished is not None and finished >= asked
+
+
 def _job_for(root: Path, rec: dict, all_jobs: list[dict]) -> str | None:
+    asked_t = jobs._parse_time(rec.get("asked_at"))
     for j in all_jobs:          # the job whose worker ran the refused command: still running while it ends
-        if rec.get("ppid") and j.get("pid") == rec.get("ppid"):
+        if rec.get("ppid") and j.get("pid") == rec.get("ppid") and _live_at(j, asked_t):
             return j["id"]
     asked = str(rec.get("asked_at") or "")
     for j in (j for j in all_jobs if j.get("status") == "failed"):        # newest first
