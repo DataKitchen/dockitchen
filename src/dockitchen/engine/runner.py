@@ -611,7 +611,7 @@ def _score_lines(text: str) -> dict:
 def _score_yaml(text: str) -> dict:
     """The fallback form: a YAML mapping of Name: {score, why}."""
     try:
-        data = memo.safe_load(text)
+        data = yaml.safe_load(text)         # model output: a one-off, not cached
     except yaml.YAMLError as e:
         raise _Stopped("output-error", f"the scores are neither `Name: N | reason` lines "
                                        f"nor valid YAML: {e}")
@@ -700,7 +700,7 @@ def _side(v) -> Optional[str]:
 def _judge_reply(text: str, order: str) -> dict:
     """One call's verdict: {winner, criteria, reasons}. Lines, or a YAML mapping with a criteria map or reasons list."""
     try:
-        data = memo.safe_load(text)
+        data = yaml.safe_load(text)         # model output: a one-off, not cached
     except yaml.YAMLError:
         data = None
     if isinstance(data, dict):

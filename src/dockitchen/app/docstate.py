@@ -251,8 +251,12 @@ def clear_cache() -> None:
         _cache.clear()
 
 
+SKIP = frozenset({".git", ".venv", "node_modules", "__pycache__"})       # never read by a state or a canvas
+
+
 def _entries(top: Path) -> tuple[tuple, int]:
-    """(every entry under `top`, recursive, as (relative path, size, mtime_ns, ctime_ns, inode), the newest time)."""
+    """(every entry under `top`, recursive, as (relative path, size, mtime_ns, ctime_ns, inode), the newest time).
+    Folders named in SKIP are left out."""
     out: list[tuple] = []
     newest = 0
     try:
@@ -270,6 +274,8 @@ def _entries(top: Path) -> tuple[tuple, int]:
         except OSError:
             continue
         for e in found:
+            if e.name in SKIP:
+                continue
             try:
                 st = e.stat(follow_symlinks=True)
             except OSError:
@@ -297,6 +303,9 @@ def _workspace_signature() -> tuple[tuple, int]:
         folders += [*ws.plugins.values(), *ws.publishers.values(), *ws.procedures.values()]
         if ws.instructions is not None:
             folders.append(ws.instructions)
+        if ws.org_root is not None:     # the pack's own settings: labels, include_labels, kind_accent, ...
+            from dockitchen.orgpack import PACK_FILE
+            folders.append(ws.org_root / PACK_FILE)
         parts, newest = [], 0
         for f in [*folders, ws.root / FILE, userconfig.path().parent]:      # config.yaml and trust.yaml
             sig, n = _entries(Path(f))

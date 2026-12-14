@@ -263,9 +263,9 @@ def test_docbar_and_doc_menu_api(page, proc, app_ws):
     # the document page (Task 4) fills the bar itself once its canvas loads: let it, then take its canvas away
     page.wait_for_function("() => { const w = document.querySelector('iframe.cv')?.contentWindow;"
                            " return !!(w && w.__DK_HOST__ && w.document.querySelector('.card')); }")
-    # its first load and any refresh have landed (each writes the bar): nothing overwrites the bar set below
+    # its first load and any refresh have landed (each writes the bar); a canvas that has left the page never writes
+    # it again (doc.js attach: its late comment list used to, under load), so nothing overwrites the bar set below
     page.wait_for_function("() => DK.docRefreshes() === 0")
-    page.wait_for_timeout(300)
     page.evaluate("() => document.querySelector('iframe.cv').remove()")
     page.evaluate("""() => { window.__ran = [];
       DK.docbar.set({title: 'A title', status: {word: 'Draft ready', tone: 'ok'},
@@ -429,3 +429,21 @@ def test_shipped_static_files_stay_clean():
     for n in ("core.js", "icons.js"):
         text = (STATIC / n).read_text(encoding="utf-8")
         assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(", text), n
+
+
+def test_a_canvas_that_left_the_page_never_writes_the_bar(page, proc, app_ws):
+    """0.2.2: the canvas's late answers (its comment list, a refresh) after its frame is gone left the doc page's bar
+    showing that document again over a bar set since (test_docbar_and_doc_menu_api failed that way under load)."""
+    page.route("**/api/events", lambda r: r.fulfill(status=204, body=""))
+    open_app(page, proc, f"/docs/{app_ws.docs_by_state['draft-ready']}")
+    page.wait_for_function("() => { const w = document.querySelector('iframe.cv')?.contentWindow;"
+                           " return !!(w && w.__DK_HOST__ && w.document.querySelector('.card')); }")
+    page.wait_for_function("() => DK.docRefreshes() === 0")
+    page.evaluate("""() => { const f = document.querySelector('iframe.cv'); window.__cv = f.contentWindow.DKCanvas;
+      window.__writes = 0; const set = DK.docbar.set;
+      DK.docbar.set = function () { window.__writes++; return set.apply(this, arguments); };
+      f.remove(); DK.docbar.set({title: 'Mine'}); window.__writes = 0; }""")
+    # the gone canvas reloads its data and its comments: both answers land, and the bar stays as set
+    page.evaluate("() => window.__cv.refresh()")
+    assert page.evaluate("() => window.__writes") == 0
+    assert page.inner_text("#c-title") == "Mine"

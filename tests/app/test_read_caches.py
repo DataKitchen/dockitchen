@@ -274,3 +274,67 @@ def test_canvas_json_is_build_and_follows_changes(ws, counted):
     f = next(doc_paths(doc).steps_dir.glob("s002-*.md"))
     _same_tick(f, f.read_text().replace("Step 2.", "Step X."))
     assert "Step X." in docstate.canvas_json(doc).decode()
+
+
+def test_canvas_step_memo_is_dropped_by_a_step_write(ws):
+    from dockitchen import flow_canvas
+    from dockitchen.engine.config import doc_paths
+    doc = ws[1]
+    root = doc_paths(doc).root
+    with memo.scope():
+        before = flow_canvas._all_steps(root)
+        st = steps.list_steps(doc)[0]
+        st.body = "Changed in the scope.\n"
+        steps.save_step(st)
+        assert flow_canvas._all_steps(root)[st.id]["body"] == "Changed in the scope."
+        assert before[st.id]["body"] != "Changed in the scope."
+
+
+def test_skipped_folders_are_not_signed(tmp_path):
+    (tmp_path / "recipe").mkdir()
+    (tmp_path / "recipe" / "seed.md").write_text("x")
+    for name in docstate.SKIP:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "big").write_text("y")
+    names = [e[0] for e in docstate._entries(tmp_path)[0]]
+    assert "recipe/seed.md" in names
+    assert not any(n.split("/")[0] in docstate.SKIP for n in names)
+
+
+def test_org_pack_file_change_shows(tmp_workspace, monkeypatch):
+    """The pack's dockitchen.org.yaml (publish_labels, reviewer_labels, ...) is part of the signature: a same-size
+    rewrite with its mtime put back still drops the kept state and canvas."""
+    import yaml
+    from dockitchen import flow_canvas, workspace
+    root = tmp_workspace(docs="docs", org={"name": "acme", "path": "org/acme"})
+    pack = root / "org" / "acme" / "dockitchen.org.yaml"
+    pack.parent.mkdir(parents=True)
+    pack.write_text(yaml.safe_dump({"name": "acme", "publish_labels": {"page": "Acme page"}}))
+    d = root / "docs" / "brief"
+    (d / "recipe" / "steps").mkdir(parents=True)
+    (d / "recipe" / "seed.md").write_text("# Brief\n")
+    (d / "state.yaml").write_text("default_model: claude-sonnet-5-5\n")
+    workspace._load.cache_clear()
+    monkeypatch.setattr(docstate, "RACY_NS", 0)
+    docstate.clear_cache()
+    calls = {"state": 0, "build": 0}
+    real_state, real_build = docstate._state, flow_canvas.build
+
+    def counting_state(*a, **k):
+        calls["state"] += 1
+        return real_state(*a, **k)
+
+    def counting_build(*a, **k):
+        calls["build"] += 1
+        return real_build(*a, **k)
+    monkeypatch.setattr(docstate, "_state", counting_state)
+    monkeypatch.setattr(flow_canvas, "build", counting_build)
+    for _ in range(2):
+        docstate.state("brief", live_jobs=[])
+        docstate.canvas_json("brief")
+    assert calls == {"state": 1, "build": 1}        # kept
+    _same_tick(pack, pack.read_text().replace("Acme page", "Acme Page"))
+    workspace._load.cache_clear()
+    docstate.state("brief", live_jobs=[])
+    docstate.canvas_json("brief")
+    assert calls == {"state": 2, "build": 2}        # the pack changed: both again

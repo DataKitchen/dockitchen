@@ -207,9 +207,9 @@ def _all_steps(doc: Path) -> dict:
             meta["file"] = f
             out.append(meta)
         return out
-    # read once per build (engine/memo.py); each call gets its own copies
+    # read once per build (engine/memo.py; save_step and delete_step drop it); each call gets its own copies
     steps = {}
-    for meta in memo.remember(("canvas-steps", str(doc)), read_all):
+    for meta in memo.remember(("steps", "canvas", str(doc)), read_all):
         meta = copy.deepcopy(meta)
         steps[meta["id"]] = meta
     return steps

@@ -4,7 +4,9 @@ Two caches, both safe across the app server's threads:
 
 - `safe_load(text)`: `yaml.safe_load` of a string, cached by the string itself. The same text always parses to the
   same value, so a hit is never stale, whatever the file's mtime; each call gets its own deep copy, so a caller may
-  change what it gets. A text that does not parse is not cached (the error is raised again each time).
+  change what it gets. A text that does not parse is not cached (the error is raised again each time). Bounded:
+  MAX_ENTRIES texts and MAX_CHARS characters in all (least recently used go first); a text over MAX_TEXT is parsed
+  every time. Callers use it for the files they read; model output and other one-off texts call `yaml.safe_load`.
 - `scope()`: a per-call memo for one read-only computation (a canvas build, a document's state, a page's listing).
   Inside it, `remember(key, fn)` runs `fn` once per key; outside it, `fn` runs every time. The memo belongs to the
   thread (a context variable) and ends with the outermost `scope()`, so nothing outlives the call. Code that writes
