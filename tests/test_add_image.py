@@ -232,3 +232,13 @@ def test_add_image_json_has_image_and_step(tmp_path):
     assert obj["image"] == "images/out/alpha-a-chart.png" and obj["step"] not in ("", "s001", "seed") and obj["code"] == 0
     assert (f.docs / json_cases.DOC / "images/out/alpha-a-chart.png").is_file()
     assert obj["lines"][-1].startswith(f"step {obj['step']}: ")
+
+
+def test_add_image_after_names_the_shown_draft(drafted, png):
+    """--after: the draft the caller showed; any other than the current one is refused before anything is stored."""
+    code, out = drafted("add-image", DOC, "--target", "p2", "--after", "s000", "--file", png, "--alt", "Chart")
+    assert code != 0 and "the draft changed: s000 is not the current version (s001)" in out
+    assert stored() == [] and [s.id for s in list_steps(DOC)] == ["s001"]
+    code, out = drafted("add-image", DOC, "--target", "p2", "--after", "s001", "--file", png, "--alt", "Chart")
+    assert code == 0, out
+    assert get_current(DOC) == "s002" and list_steps(DOC)[-1].after == "s001"

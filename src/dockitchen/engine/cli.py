@@ -515,6 +515,8 @@ def cmd_add_image(args) -> int:
     if not alt:
         raise BadInput("the image needs a description (--alt)")
     cur = get_current(doc)
+    if args.after and args.after != cur:     # the caller showed another draft: the image would land on the wrong one
+        raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
     parent = store.latest_document(doc, cur)
     if parent is None:
         raise BadInput(f"{doc} has no draft yet, so there is nowhere to put the image")
@@ -2101,6 +2103,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--caption")
     p.add_argument("--caption-file", help="a UTF-8 file holding the caption")
     p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is an image, else after")
+    p.add_argument("--after", help="the draft (step) the image is for; refused when it is not the current one")
 
     p = cmd("run", cmd_run, "run one step")
     p.add_argument("--fresh", action="store_true")

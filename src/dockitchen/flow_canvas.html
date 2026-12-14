@@ -2237,6 +2237,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (!cur || !b) return;
     const pid = b.dataset.pid, isImg = b.tagName === 'FIGURE' || /^img:/.test(pid), add = kind === 'add';
     const desc = b.dataset.alt || '', hole = b.classList.contains('imgmiss');
+    const shown = stepKey(cur.n.id);   // the draft on screen: the server refuses (409) when it is no longer the current one
     const title = add ? 'Add an image' : 'Make an image';
     const { d, cf, close } = runDialog(title, from); d.classList.add('imgcf');
     const field = (text, input) => { const l = el('label', 'fl'); l.append(el('span', null, text), input); return l; };
@@ -2261,7 +2262,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       cf.append(field('What should the picture show?', dsc), wf, el('p', 'cost', 'Up to ' + callsText(makerCalls())), err);
       go.onclick = () => {
         const t = dsc.value.trim(); if (!t) return bad('Say what the picture should show.');
-        return sendIt('image.make', { target: pid, description: t, where: where() }, 'Starting…');
+        return sendIt('image.make', { target: pid, description: t, where: where(), step: shown }, 'Starting…');
       };
       cf.append(dlgRow(dlgBtn('Cancel', '', close), go)); dsc.focus(); return;
     }
@@ -2296,7 +2297,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       if (!file && !u) return bad('Choose a file, paste one or give its address.');
       if (!file && !/^https?:\/\/\S+$/i.test(u)) return bad('The address starts with http:// or https://.');
       if (!a) return bad('Say what the picture shows (alt text).');
-      const p = { target: pid, alt: a, caption: cap.value.trim(), where: where() };
+      const p = { target: pid, alt: a, caption: cap.value.trim(), where: where(), step: shown };
       if (file) p.file = file; else p.url = u;
       return sendIt('image.add', p, 'Adding…');
     };

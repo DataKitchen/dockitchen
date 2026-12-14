@@ -16,9 +16,9 @@
     POST /api/docs/{doc}/claim                 claim [--hours]
     POST /api/docs/{doc}/unclaim               unclaim
     POST /api/docs/{doc}/claims                claims (this document's)                 -> {claims}
-    POST /api/docs/{doc}/image.add             add-image --file|--url --alt-file [--caption-file] [--where]
+    POST /api/docs/{doc}/image.add             add-image --file|--url --alt-file [--caption-file] [--where] [--after]
                                                                                     -> {step, path, image}
-    POST /api/docs/{doc}/image.make       job  add plugin --plugin=<maker> --set where=…, run   the maker's max_calls
+    POST /api/docs/{doc}/image.make       job  add plugin --plugin=<maker> [--after] --set where=…, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
 text (a comment, a reply, a hand edit, the points, the versions' instructions) goes to the command in a file; the one
@@ -29,7 +29,8 @@ dockitchen takes no change (409); its comments and claims still list.
 `image.add` (2026-12-14) is the one route whose body may reach 14 MB (`security.body_limit`): `{target, alt,
 caption?, where?, file: {name, data_base64}} | {..., url}`. The upload is decoded and checked (at most 10 MB, a PNG,
 JPEG, WebP or GIF by its first bytes) before anything is written; its bytes go to the command as a file in a private
-folder that is removed when it ends, as do the description and caption. A target not in the current draft is 409.
+folder that is removed when it ends, as do the description and caption. A target not in the current draft is 409, and
+so is a `step` (the draft the canvas showed) that is no longer the current one.
 `image.make` runs the document's image maker (`runner.image_maker_for`: the template's, else the company-wide one);
 400 when there is none.
 """
@@ -63,7 +64,7 @@ CAPTION_MAX = 2000
 URL_MAX = 2048
 WHERE = re.compile(r"after|replace")
 _URL = re.compile(r"https?://[^\s\x00-\x1f\x7f]+", re.I)
-_NOT_IN_DRAFT = re.compile(r"^target \S+ is not in the current draft$")
+_NOT_IN_DRAFT = re.compile(r"^(target \S+ is not in the current draft$|the draft changed: )")
 
 
 # ---- checks ----
@@ -510,6 +511,7 @@ def image_add(req: Request) -> dict:
     if caption not in (None, ""):
         caption = _text("the caption", caption, CAPTION_MAX)
     where = _where(b.get("where"))
+    shown = None if b.get("step") is None else _ident("step", b.get("step"))    # the draft the canvas showed
     has_file, has_url = b.get("file") is not None, b.get("url") not in (None, "")
     if has_file == has_url:
         raise ApiError(400, "give the image as a file or a URL, not both and not neither")
@@ -525,6 +527,8 @@ def image_add(req: Request) -> dict:
         argv.append("--caption-file={file:caption.txt}")
     if where:
         argv.append(f"--where={where}")
+    if shown:
+        argv.append(f"--after={shown}")
     _no_live_job(doc)                   # the edit step would go on top of steps a running job is changing
     out = bridge.run_cli(argv, files, raise_on_error=False)
     if "error" in out:
@@ -542,8 +546,12 @@ def image_make(req: Request) -> dict:
     target = _ident("target", b.get("target"), ELEMENT)
     description = _text("the description", b.get("description"), INSTRUCTION_MAX)
     where = _where(b.get("where"))
+    shown = None if b.get("step") is None else _ident("step", b.get("step"))    # the draft the canvas showed
     from dockitchen.engine import runner
+    from dockitchen.engine.steps import get_current
     with bridge.reads():
+        if shown and shown != get_current(doc):
+            raise ApiError(409, f"the draft changed: {shown} is not the current version; reload it and try again")
         maker = runner.image_maker_for(doc)
         if maker is None:
             raise ApiError(400, "this document has no image maker")
@@ -552,6 +560,7 @@ def image_make(req: Request) -> dict:
     scope = "image" if target.startswith("img:") else "paragraph"
     # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
     where = where or ("replace" if scope == "image" else "after")
+    after = [f"--after={shown}"] if shown else []
     return _job("image.make", doc, [["add", doc, "plugin", f"--plugin={maker}", f"--scope={scope}", f"--target={target}",
-                                     "--set", f"where={where}", "--body-file={file:description.md}"],
+                                     *after, "--set", f"where={where}", "--body-file={file:description.md}"],
                                     ["run", doc, "{step}"]], {"description.md": description}, calls)

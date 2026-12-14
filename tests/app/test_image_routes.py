@@ -199,3 +199,26 @@ def test_image_make_checks(ws, app):
                         ({"target": "--x", "description": "x"}, "target")]:
         r = post(app, "/api/docs/made/image.make", body)
         assert r.status == 400 and words in r.json()["error"], (body, r.text)
+
+
+# ---------- the draft the canvas showed (2026-12-14) ----------
+
+def test_image_add_on_a_stale_draft_409(ws, app):
+    from dockitchen.engine.steps import get_current, list_steps
+    before, steps = _out(ws, "pics"), len(list_steps("pics"))
+    r = post(app, "/api/docs/pics/image.add", {"target": "p1", "alt": "X", "step": "s000",
+                                                "file": {"name": "x.png", "data_base64": _b64(PNG)}})
+    assert r.status == 409 and "the draft changed" in r.json()["error"], r.text
+    assert _out(ws, "pics") == before and len(list_steps("pics")) == steps
+    shown = get_current("pics")
+    r = post(app, "/api/docs/pics/image.add", {"target": "p1", "alt": "Shown draft", "step": shown,
+                                                "file": {"name": "x.png", "data_base64": _b64(PNG)}})
+    assert r.status == 200, r.text
+    assert list_steps("pics")[-1].after == shown
+
+
+def test_image_make_on_a_stale_draft_409(ws, app):
+    r = post(app, "/api/docs/made/image.make", {"target": "p1", "description": "A figure", "step": "s000"})
+    assert r.status == 409 and "the draft changed" in r.json()["error"], r.text
+    r = post(app, "/api/docs/made/image.make", {"target": "p1", "description": "A figure", "step": "../x"})
+    assert r.status == 400, r.text

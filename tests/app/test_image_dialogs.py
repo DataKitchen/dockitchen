@@ -229,7 +229,9 @@ def test_make_image_cost_line_then_job_shows_the_image(page, iproc, iws):
         f.click(".imgcf button.pri")
     out = resp.value.json()
     assert resp.value.status == 200 and out["job"], out
-    assert resp.value.request.post_data_json == {"target": "p1", "description": "A bar chart of sales", "where": "after"}
+    # step: the draft on screen, so a stale canvas gets a 409 instead of an image on another draft (2026-12-14)
+    assert resp.value.request.post_data_json == {"target": "p1", "description": "A bar chart of sales", "where": "after",
+                                                 "step": "s001"}
     wait_done(page, "made", out["job"])
     job = next(r for r in page.evaluate("() => DK.api('/api/jobs').then((r) => r.jobs)") if r["job"] == out["job"])
     assert job["status"] == "done", job
