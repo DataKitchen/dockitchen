@@ -23,6 +23,7 @@ from urllib.parse import quote, urljoin, urlsplit
 MAX_IMAGE_BYTES = 10_000_000
 _REDIRECTS = {301, 302, 303, 307, 308}
 _CHUNK = 64 * 1024
+CUT_OFF = "the URL's answer was cut off"
 _URL_SAFE = "/%?=&;:@!$'()*+,~-._"
 # The one place a socket is opened; tests point a fake public address at a local server through it (2026-12-14).
 _create_connection = socket.create_connection
@@ -126,9 +127,13 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
-def _shut(conn) -> None:
-    """The watchdog's blow: end a hop that is still talking at the deadline, even one dripping a byte at a time."""
-    sock = conn.sock  # None only before connect, which has its own timeout, or after close
+def _shut(conn, held: list) -> None:
+    """The watchdog's blow: end a hop that is still talking at the deadline, even one dripping a byte at a time.
+
+    It shuts the socket captured after the request, not `conn.sock`: getresponse() sets that to None on
+    `Connection: close`, while the response's makefile keeps the fd open and reading (review fix 2, 2026-12-14).
+    """
+    sock = held[0] if held else conn.sock  # conn.sock is None only before connect, which has its own timeout
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
@@ -153,19 +158,23 @@ def fetch_url(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: float = 20
         return left
 
     for hop in range(max_redirects + 1):
-        parts = urlsplit(url)
-        scheme = parts.scheme.lower()
-        if scheme not in ("http", "https") or not parts.hostname:
+        try:
+            parts = urlsplit(url)
+            scheme, hostname = parts.scheme.lower(), parts.hostname
+        except ValueError:  # e.g. "http://[::1/x"
+            raise ImageInputError(f"not a valid URL: {url[:200]!r}") from None
+        if scheme not in ("http", "https") or not hostname:
             raise ImageInputError(f"only http and https URLs can be fetched, not {url[:200]!r}")
         try:
             port = parts.port or (443 if scheme == "https" else 80)
         except ValueError:
             raise ImageInputError(f"the URL has a bad port: {url[:200]!r}") from None
-        host = parts.hostname
+        host = hostname
         ip = _checked_address(resolve, host, port)
         conn_cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
         conn = conn_cls(host, port, ip, remaining())
-        watchdog = threading.Timer(remaining(), _shut, (conn,))
+        held: list = []
+        watchdog = threading.Timer(remaining(), _shut, (conn, held))
         watchdog.daemon = True
         watchdog.start()
         try:
@@ -175,6 +184,7 @@ def fetch_url(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: float = 20
                 path += "?" + quote(parts.query, safe=_URL_SAFE)
             conn.request("GET", path, headers={"User-Agent": "dockitchen", "Accept": "image/*"})
             sock = conn.sock  # kept: getresponse() sets conn.sock to None when the server will close
+            held.append(sock)
             sock.settimeout(remaining())
             resp = conn.getresponse()
             if resp.status in _REDIRECTS:
@@ -197,9 +207,15 @@ def fetch_url(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: float = 20
                 body += chunk
             if len(body) > max_bytes:
                 raise ImageInputError(f"the image is larger than {_mb(max_bytes)}")
+            remaining()  # a read the watchdog cut short ends like a clean b"": past the deadline it is a timeout
+            if length and length.isdigit() and len(body) < int(length):
+                raise ImageInputError(CUT_OFF)
             return bytes(body)
         except ImageInputError:
             raise
+        except http.client.IncompleteRead:
+            remaining()
+            raise ImageInputError(CUT_OFF) from None
         except (socket.timeout, TimeoutError):
             raise ImageInputError(too_slow) from None
         except (OSError, UnicodeError, ValueError, http.client.HTTPException) as e:

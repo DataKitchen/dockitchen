@@ -1,6 +1,7 @@
 """Image store and the URL fetch that refuses non-public addresses (images from the app, Task 2, 2026-12-14)."""
 from __future__ import annotations
 
+import http.client
 import http.server
 import socket
 import ssl
@@ -287,3 +288,55 @@ def test_fetch_wraps_unicode_errors_from_the_request(monkeypatch):
     monkeypatch.setattr(images_store._PinnedHTTP, "request", boom)
     with pytest.raises(ImageInputError, match="could not fetch the URL"):
         fetch_url("http://acme.example/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}))
+
+
+_CHUNKED_CLOSE = b"HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+
+@pytest.mark.parametrize("label,head,drip", [
+    ("chunk-size line", _CHUNKED_CLOSE, b"0" * 30 + b"\r\n"),
+    ("trailers", _CHUNKED_CLOSE + b"4\r\nabcd\r\n0\r\n", b"X: y\r\n" * 10),
+    ("keep-alive trailers", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n", b"X: y\r\n" * 10),
+])
+def test_fetch_deadline_holds_for_chunked_drip(monkeypatch, label, head, drip):
+    # Connection: close makes getresponse() drop conn.sock; the watchdog must still reach the socket (2026-12-14).
+    listener, port = _raw_server(monkeypatch, _drip(head, drip, gap=0.1))
+    t = time.monotonic()
+    try:
+        with pytest.raises(ImageInputError, match="did not answer within 0.5 s"):
+            fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}),
+                      timeout=0.5)
+    finally:
+        listener.close()
+    assert time.monotonic() - t < 1.0, label
+
+
+def test_fetch_short_body_is_cut_off(monkeypatch):
+    head = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 20\r\n\r\n"
+    listener, port = _raw_server(monkeypatch, lambda c: c.sendall(head + PNG[:5]))
+    try:
+        with pytest.raises(ImageInputError, match="the URL's answer was cut off"):
+            fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}),
+                      timeout=5)
+    finally:
+        listener.close()
+
+
+def test_fetch_read_ended_by_the_watchdog_is_a_timeout(server, monkeypatch):
+    # The watchdog's shutdown can make read1 return a clean b"": past the deadline that is a timeout, not a body.
+    port, routes, _ = server
+    routes["/x.png"] = (200, {}, PNG)
+
+    def late_eof(self, n=-1):
+        time.sleep(0.6)
+        return b""
+    monkeypatch.setattr(http.client.HTTPResponse, "read1", late_eof)
+    with pytest.raises(ImageInputError, match="did not answer within 0.5 s"):
+        fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}),
+                  timeout=0.5)
+
+
+@pytest.mark.parametrize("url", ["http://[::1/x", "http://[not-an-ip]/x"])
+def test_fetch_refuses_malformed_url(url):
+    with pytest.raises(ImageInputError, match="not a valid URL"):
+        fetch_url(url, resolve=_fake_resolve({}))
