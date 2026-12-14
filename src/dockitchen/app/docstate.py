@@ -384,8 +384,9 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
         from dockitchen.engine import templates_lib as tl
         snap = tl.read_snapshot(doc)
         template = snap.name if snap is not None and snap.name else None
+        snap_template = snap.template if snap is not None else {}
     except Exception:  # noqa: BLE001 - a broken snapshot leaves the template out
-        template = None
+        template, snap_template = None, {}
 
     last_step = None
     if main != heads.SEED and main in by_id:
@@ -467,7 +468,7 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
         open_on = {"step": None, "panel": "diagram"}
 
     from dockitchen.engine import runner
-    maker = runner.image_maker_for(doc)
+    maker = runner.image_maker_for(doc, snap_template)
     image_maker = None if maker is None else {"name": maker, "max_calls": runner.plugin_max_calls(maker)}
 
     changed_by, changed_at = _last_change(root)

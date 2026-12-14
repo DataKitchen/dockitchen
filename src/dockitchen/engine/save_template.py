@@ -121,6 +121,8 @@ def _common(doc: str, name: str, files: dict) -> dict:
     snap = tl.read_snapshot(doc)
     if snap is not None and snap.kind:
         raw["kind"] = dict(snap.kind)
+    if snap is not None and snap.template.get("image_maker"):
+        raw["image_maker"] = snap.template["image_maker"]       # the document's Make image plugin travels with the template
     try:
         raw["voice"] = cli.writer_for(doc)
     except WorkspaceError:

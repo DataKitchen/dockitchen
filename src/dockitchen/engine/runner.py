@@ -1033,18 +1033,21 @@ def plugin_max_calls(name: str) -> int:
     return n if type(n) is int and n >= 1 else 1
 
 
-def image_maker_for(doc: str) -> Optional[str]:
+def image_maker_for(doc: str, template: Optional[dict] = None) -> Optional[str]:
     """The step plugin the document's Make image button runs (2026-12-14): the template snapshot's `image_maker`, else the
     workspace's (or org pack's) `defaults.image_maker`. None when neither is set or the name is no step plugin; a template
-    that names a missing maker never falls back to the company-wide one (that is a template error, `validate` says so)."""
+    that names a missing maker never falls back to the company-wide one (that is a template error, `validate` says so).
+    `template` is the snapshot's template data when the caller already read it (None reads it here)."""
     from dockitchen.engine import templates_lib as tl
     from dockitchen.plugins import registry
     from dockitchen.workspace import settings
-    try:
-        snap = tl.read_snapshot(doc)
-    except Exception:  # noqa: BLE001 - a broken snapshot is read as having no setting of its own
-        snap = None
-    name = ((snap.template if snap is not None else {}) or {}).get("image_maker")
+    if template is None:
+        try:
+            snap = tl.read_snapshot(doc)
+        except Exception:  # noqa: BLE001 - a broken snapshot is read as having no setting of its own
+            snap = None
+        template = snap.template if snap is not None else {}
+    name = (template or {}).get("image_maker")
     if not name:
         s = settings()
         name = (s.defaults.get("image_maker") if s is not None else None)

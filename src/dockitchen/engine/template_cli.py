@@ -383,7 +383,7 @@ def cmd_backfill(args) -> int:
 # -- apply-edit (a page's `templateedits` record) -------------------------------------------------------------------
 
 PAGE_PARTS = {"label", "description", "inputs", "brief", "includes", "rules", "meta", "panel", "destinations",
-              "required", "voice", "step_params", "step_settings", "examples"}
+              "required", "voice", "image_maker", "step_params", "step_settings", "examples"}
 # What a page may change of a loop or a branch template step (`step_settings`); code, ids and actions stay in git.
 STEP_SETTINGS = {"loop": {"until", "max_rounds", "panel"}, "branch": {"versions", "then", "pick"}}
 # Destination settings a page may set (an allow-list: site, slug, geo, audience and paths stay in the destination file,
@@ -514,6 +514,14 @@ def _check_record(rec: dict) -> list[str]:
                      or not doc_paths(x).state_file.is_file())]
     if "voice" in parts and parts["voice"] not in tl.voice_choices():
         errs.append(f"voice must be one of {', '.join(tl.voice_choices())}")
+    if "image_maker" in parts and parts["image_maker"]:      # "" or null clears it
+        from dockitchen.plugins import registry
+        try:
+            if not isinstance(parts["image_maker"], str):
+                raise registry.PluginError("image_maker", "must be a step plugin's name")
+            registry.find("step", parts["image_maker"])
+        except registry.PluginError as e:
+            errs.append(f"image_maker must be a step plugin's name or empty ({e})")
     if "includes" in parts and not (isinstance(parts["includes"], dict) and
                                     all(isinstance(k, str) and isinstance(v, str) for k, v in parts["includes"].items())):
         errs.append("includes must map a shared file to its text")
@@ -761,6 +769,14 @@ def plan_edit(rec: dict) -> dict:
     if "voice" in parts and parts["voice"] != owner_resolved.get("voice"):
         raw["voice"] = parts["voice"]
         summary.append("voice")
+    if "image_maker" in parts and (parts["image_maker"] or "") != (owner_resolved.get("image_maker") or ""):
+        if parts["image_maker"]:
+            raw["image_maker"] = parts["image_maker"]
+        elif owner_resolved.get("image_maker") and (parent or raw.get("extends")) and "image_maker" not in raw:
+            raw["image_maker"] = ""     # a child clears what its parent sets
+        else:
+            raw.pop("image_maker", None)
+        summary.append("image maker")
     if "panel" in parts and parts["panel"] != (owner_resolved.get("review") or {}).get("panel"):
         raw["review"] = {**(raw.get("review") or {}), "panel": list(parts["panel"])}
         summary.append("reviewer panel")
@@ -826,7 +842,7 @@ def _write_edit(plan: dict) -> list[Path]:
     tdir = root / plan["name"]
     tdir.mkdir(parents=True, exist_ok=True)
     order = ["name", "label", "description", "version", "extends", "kind", "inputs", "brief", "include", "rules",
-             "voice", "shape", "steps", "review", "images", "examples", "destinations"]
+             "voice", "image_maker", "shape", "steps", "review", "images", "examples", "destinations"]
     raw = {k: plan["raw"][k] for k in order if k in plan["raw"]}
     (tdir / "template.yaml").write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=120))
     written.append(tdir / "template.yaml")
