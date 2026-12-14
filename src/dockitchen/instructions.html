@@ -1,6 +1,6 @@
 <!-- Instructions dropdown, shared by the DocKitchen Library and every flow canvas (2026-12-01).
-     library.page_html puts it where the page has the INSTRUCTIONS placeholder comment, writes this package's version
-     into the install line, and adds the workspace's `instructions:` fragment as an extra tab (2026-12-10). -->
+     library.page_html puts it where the page has the INSTRUCTIONS placeholder comment, writes the install line for this
+     package's version and the plugin's marketplace (get_app.py, 2026-12-14), and adds the workspace's `instructions:` fragment as an extra tab (2026-12-10). -->
 <style>
 .howto { position: relative; display: inline-block; }
 .bar:has(.howto[open]), header:has(.howto[open]) { position: relative; z-index: 1000; }
@@ -98,12 +98,14 @@
     </section>
 
     <section class="hw-sec hw-setup" id="hw-setup" role="tabpanel" aria-labelledby="hw-t-setup" hidden>
-      <p>Clone your workspace's repo. The dockitchen repo is private, so let git use your GitHub login first, then install the <code>dockitchen</code> command:</p>
+      <p>Clone your workspace's repo. While the dockitchen repo is private, run <code>gh auth setup-git</code> first, so git can fetch it. This installs the <code>dockitchen</code> command, or brings it to this version:</p>
       <pre>gh auth setup-git
-uv tool install git+https://github.com/DataKitchen/dockitchen@v<!--DOCKITCHEN_VERSION--></pre>
-      <p>Start <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> in the workspace folder and install the DocKitchen plugin, which brings the skill and the <code>/dockitchen:new</code>, <code>/dockitchen:review</code> and <code>/dockitchen:open</code> commands:</p>
-      <pre>/plugin marketplace add DataKitchen/dockitchen
-/plugin install dockitchen@dockitchen</pre>
+<!--DOCKITCHEN_INSTALL_LINE--></pre>
+      <p>Add the DocKitchen plugin for <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>, then restart Claude Code and start it in the workspace folder. The plugin brings the skill and the <code>/dockitchen:new</code>, <code>/dockitchen:review</code> and <code>/dockitchen:open</code> commands:</p>
+      <pre>claude plugin marketplace add <!--DOCKITCHEN_MARKETPLACE-->
+claude plugin install dockitchen@dockitchen</pre>
+      <p>To work in the app instead, run this in the workspace folder. It prints a link and opens your browser on it:</p>
+      <pre>dockitchen app</pre>
       <p>Then use your workspace's pinned version: its <code>dockitchen.workspace.yaml</code> says which version it <code>requires:</code>, and its README ("Upgrading dockitchen") says how to install it, so the command, the plugin and the workspace run the same version.</p>
       <p class="muted">Canvases you publish start private: share them from the Share menu.</p>
     </section>

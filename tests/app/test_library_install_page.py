@@ -65,6 +65,26 @@ def test_section_opens_and_fits(page, served, width):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
+def test_footer_without_documents(page, served):
+    """An empty Library has no build date: the footer says no "Invalid Date" and names no "Writer" (2026-12-14)."""
+    _open(page, served, 1440)
+    page.wait_for_function("() => document.getElementById('foot').textContent.length > 0")
+    foot = page.inner_text("#foot")
+    assert foot == "The list is rebuilt when a document changes and shows here once it is republished."
+
+
+def test_footer_with_a_date(page, served):
+    data = library.OUT / "data.json"
+    import json
+    d = json.loads(data.read_text())
+    d["built"] = "2026-12-13T10:00+00:00"
+    data.write_text(json.dumps(d))
+    _open(page, served, 1440)
+    page.wait_for_function("() => document.getElementById('foot').textContent.length > 0")
+    foot = page.inner_text("#foot")
+    assert foot.startswith("Newest change ") and "2026" in foot and "Invalid" not in foot and "Writer" not in foot
+
+
 def test_screenshots(page, served):
     out = os.environ.get("DK_LIBRARY_SHOTS")
     if not out:
@@ -78,3 +98,9 @@ def test_screenshots(page, served):
             page.screenshot(path=str(Path(out) / f"library-top-{width}-{scheme}-open.png"))
             page.click("#getapp > summary")
             page.screenshot(path=str(Path(out) / f"library-top-{width}-{scheme}-closed.png"))
+            page.click("#howto > summary")
+            page.click("#hw-t-setup")
+            page.locator("#howto .hpanel").screenshot(path=str(Path(out) / f"instructions-setup-{width}-{scheme}.png"))
+            page.keyboard.press("Escape")
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            page.screenshot(path=str(Path(out) / f"library-footer-{width}-{scheme}.png"))

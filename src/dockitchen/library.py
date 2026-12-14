@@ -327,13 +327,12 @@ def library_page() -> str:
 
 
 def instructions_html() -> str:
-    """The Instructions panel: the package's generic text, with this package's version in its install line, plus the
+    """The Instructions panel: the package's generic text (page_html writes in its install line), plus the
     workspace's `instructions:` fragment as one more tab when that is set. The fragment may start with a
     `<!--tab: Label-->` comment naming its tab."""
     import html as _html
-    from dockitchen import __version__
     from dockitchen.workspace import WorkspaceError
-    panel = (HERE / "instructions.html").read_text().replace("<!--DOCKITCHEN_VERSION-->", __version__)
+    panel = (HERE / "instructions.html").read_text()      # page_html writes its install line and marketplace in
     tab = section = ""
     try:
         frag_path = workspace_settings().instructions

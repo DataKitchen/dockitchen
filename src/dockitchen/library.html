@@ -260,6 +260,9 @@ dockitchen trust approve --from-audit a.json</pre>
   let DOCS = [], DELETED = [], REQS = [], TEMPLATES = [], CHOICES = {}, INCLUDE_LABELS = {}, ACCENT = null, filt = '', unpub = false, q = '', DB = null, CM = null, ME = '';
   const labelOf = (name) => { const t = TEMPLATES.find((x) => x.name === name); return t ? (t.label || t.name) : ''; };
   const fmt = (iso) => { try { return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return iso; } };
+  // the footer (2026-12-14): the newest change's date only when there is one; the list is rebuilt when a document changes
+  const footLine = (built) => (built && !isNaN(new Date(built)) ? 'Newest change ' + fmt(built) + '. ' : '')
+    + 'The list is rebuilt when a document changes and shows here once it is republished.';
 
   const kindAccent = (k) => { try { return !!ACCENT && new RegExp(ACCENT).test(k); } catch (e) { return false; } };   // the workspace's kind_accent regex
   function card(r) {
@@ -378,7 +381,7 @@ dockitchen trust approve --from-audit a.json</pre>
   document.getElementById('theme').onclick = () => { const c = document.getElementById('theme').textContent.replace('Theme: ', ''); setTheme(THEMES[(THEMES.indexOf(c) + 1) % 3]); };
 
   fetch('data.json').then((r) => r.json()).then((d) => {
-    DOCS = d.docs || []; DELETED = d.deleted || []; TEMPLATES = d.templates || []; CHOICES = d.choices || {}; INCLUDE_LABELS = d.include_labels || {}; ACCENT = d.kind_accent || null; chips(); fillPicker(); document.getElementById('foot').textContent = 'List rebuilt ' + fmt(d.built) + '. It refreshes after every Writer run.'; render();
+    DOCS = d.docs || []; DELETED = d.deleted || []; TEMPLATES = d.templates || []; CHOICES = d.choices || {}; INCLUDE_LABELS = d.include_labels || {}; ACCENT = d.kind_accent || null; chips(); fillPicker(); document.getElementById('foot').textContent = footLine(d.built); render();
   }).catch(() => { document.getElementById('grid').replaceChildren(el('div', 'empty', 'Could not load the list.')); });
 
   // ---- New document: pick a template, fill its inputs (Writer templates, Phase 1) ----

@@ -64,10 +64,13 @@ SRC = PKG.parent
 # 2026-12-14 (0.2.2): library.html gets a closed "Get the DocKitchen app" section above the filters: the three ways to
 # work (the web Library, the installed app, Claude Code) and how to install, with the building package's version written
 # into its install line by library.page_html from get_app.py (page text only; static, no script, no request).
+# Same day: instructions.html's Set up tab gives the same commands as the app and that section (the get_app install
+# line with --force, the two `claude plugin` lines, `dockitchen app`), and the Library's footer shows the newest
+# change's date only when there is one and no longer names "Writer" (page text only).
 ASSET_SHA256 = {
     "flow_canvas.html": "625555043621048f7f2dca03d2ea34359ff5815b5edd762dfc3d8ffe9239313f",
-    "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
-    "library.html": "5ceadaf295268ec2a70cb7546109d57784d6f6304db87a42285bfeaca8e5ec8b",
+    "instructions.html": "ce97c62234ecf4df23027beaf8e420725d0c86217041dbf1333665442491fa24",
+    "library.html": "879e9d1a463dd4149c5616c0b5bf7ef4d8c583fb78848f15dcb98e1b542e74a9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
