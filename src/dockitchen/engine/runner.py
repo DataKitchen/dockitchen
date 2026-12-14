@@ -1033,6 +1033,30 @@ def plugin_max_calls(name: str) -> int:
     return n if type(n) is int and n >= 1 else 1
 
 
+def image_maker_for(doc: str) -> Optional[str]:
+    """The step plugin the document's Make image button runs (2026-12-14): the template snapshot's `image_maker`, else the
+    workspace's (or org pack's) `defaults.image_maker`. None when neither is set or the name is no step plugin; a template
+    that names a missing maker never falls back to the company-wide one (that is a template error, `validate` says so)."""
+    from dockitchen.engine import templates_lib as tl
+    from dockitchen.plugins import registry
+    from dockitchen.workspace import settings
+    try:
+        snap = tl.read_snapshot(doc)
+    except Exception:  # noqa: BLE001 - a broken snapshot is read as having no setting of its own
+        snap = None
+    name = ((snap.template if snap is not None else {}) or {}).get("image_maker")
+    if not name:
+        s = settings()
+        name = (s.defaults.get("image_maker") if s is not None else None)
+    if not name or not isinstance(name, str):
+        return None
+    try:
+        registry.find("step", name)
+    except registry.PluginError:
+        return None
+    return name
+
+
 def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
     """(interpreter, PYTHONPATH) for a step plugin (2026-12-14). With no `venv:` the engine's own interpreter and no
     PYTHONPATH; with one, the workspace's `venvs` entry (same lookup as template plugins), trust-checked like a template

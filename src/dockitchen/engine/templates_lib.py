@@ -556,6 +556,12 @@ def validate(t: dict) -> list[str]:
         errs.append(f"meta-review persona {meta['persona']!r} not found under writing/personas/")
     if t.get("voice") and not writer_skill(t["voice"]).is_file():
         errs.append(f"voice {t['voice']!r} not found under personas/{t['voice']}/ or skills/ (beside personas/)")
+    if t.get("image_maker"):
+        from dockitchen.plugins import registry
+        try:
+            registry.find("step", str(t["image_maker"]))
+        except registry.PluginError as e:
+            errs.append(f"image_maker {t['image_maker']!r} is not a step plugin ({e})")
     try:
         dests = resolve_destinations(t)
     except TemplateError as e:
@@ -967,7 +973,7 @@ def snapshot_vs_today(snap: Snapshot) -> dict:
     # examples: the list of example documents, not their text (a published post keeps changing; that is no new version)
     if list(snap.template.get("examples") or []) != list(today.get("examples") or []):
         changed.append("examples")
-    for k in ("label", "description", "inputs", "rules", "voice", "shape", "steps", "review", "images", "kind"):
+    for k in ("label", "description", "inputs", "rules", "voice", "image_maker", "shape", "steps", "review", "images", "kind"):
         if snap.template.get(k) != today.get(k):
             changed.append(k)
     if snap.destinations != resolve_destinations(today):

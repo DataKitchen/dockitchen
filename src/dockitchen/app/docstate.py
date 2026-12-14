@@ -91,6 +91,7 @@ class DocState:
     open_on: dict = field(default_factory=lambda: {"step": None, "panel": "diagram"})
     job: dict | None = None
     problem: str | None = None
+    image_maker: dict | None = None     # {name, max_calls}: the plugin the Make image button runs; None hides the button
 
 
 def as_json(s: DocState) -> dict:
@@ -465,8 +466,12 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
     else:
         open_on = {"step": None, "panel": "diagram"}
 
+    from dockitchen.engine import runner
+    maker = runner.image_maker_for(doc)
+    image_maker = None if maker is None else {"name": maker, "max_calls": runner.plugin_max_calls(maker)}
+
     changed_by, changed_at = _last_change(root)
     return DocState(doc=doc, title=str(data.get("title") or doc), template=template, key=key, word=word, tone=tone,
                     guide=guide, action=action, last_step=last_step, words=words, published=published,
                     changed_by=changed_by, changed_at=changed_at, saved_with=saved_with, read_only=read_only,
-                    versions=versions, open_on=open_on, job=job, problem=None)
+                    versions=versions, open_on=open_on, job=job, problem=None, image_maker=image_maker)

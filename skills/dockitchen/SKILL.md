@@ -431,7 +431,15 @@ user asks for a fresh one with `run --fresh`.
 
 ## Images
 
-There is no image service yet. Put a placeholder in the text (any writing step can, or the user can):
+A document gets images three ways. In the app, **Add image** puts a file or a URL into a placeholder or the text; from
+the command line, `dockitchen add-image <doc> --target <img:name or p-id> --alt "..." --file <path>` (or `--url <https://...>`)
+does the same. **Make image** asks the workspace's image maker to draw one. The maker is a step plugin: a template names it
+with a top-level `image_maker: <plugin-name>`, which wins for documents made from that template, and the workspace file
+or org pack names one for every document with `defaults.image_maker: <plugin-name>`. With neither (or a name that is no
+step plugin) the app shows no Make image button. A plugin's `max_calls` (default 1) is the most model calls one run
+makes, shown as the estimate. Image files land in `images/out/`.
+
+A placeholder in the text (any writing step can add one, or the user can) marks where a picture goes:
 
 ```
 <!-- img:hero placeholder -->
@@ -440,8 +448,8 @@ There is no image service yet. Put a placeholder in the text (any writing step c
 ```
 
 `status` lists open placeholders. A draft, revise, or rewrite step on an image fails with "no image backend configured"
-unless it is a Python step that makes the file. Tell the user that plainly and offer a Python step (a chart, a crop) if
-it fits.
+unless it is a Python step that makes the file. With no image maker set, tell the user that plainly and offer Add image
+or a Python step (a chart, a crop) if it fits.
 
 Run a design review on a document's images at the end: `dockitchen add <doc> review --scope document --reviewers
 design-reviewer`. A reviewer whose first line is `sees-images: true` gets read-only access to the document's image
