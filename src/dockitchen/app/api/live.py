@@ -3,8 +3,9 @@
 Registers the watcher's scanners (`watch.register`). Each scan is a cheap signature of names, sizes and mtimes: it
 never opens a file. What changed becomes an event on `GET /api/events`:
 
-    <docs>/*/ state.yaml, heads.yaml, published.json, recipe/, build/*/ and build/*/runs/*, comments/, and
+    <docs>/*/ state.yaml, heads.yaml, published.json, recipe/, comments/, and
     .claims/<doc>.yaml                              -> `doc {doc}` per changed document, `docs` when the set changes
+    <docs>/*/build/*/ and build/*/runs/* (every 3 s)  -> `doc {doc}`
     templates/ and the org pack's templates/        -> `templates`
     dockitchen.workspace.yaml, .git/HEAD, .git/refs -> `settings` and `docs`
     site/ (or a document's published.json)          -> the site is built again (Design call 12), then `site`
@@ -13,7 +14,9 @@ So a step run from the CLI, a teammate's `git pull` or a job's worker shows in t
 
 The folders to watch (the documents folder, the template layers, the git folders) come from the workspace's settings,
 read once into `_layout` and again only when `dockitchen.workspace.yaml` or the app's root changes: a scan itself
-reads no file. The site is rebuilt on a thread of its own, so the other scanners never wait for a build.
+reads no file. The site is rebuilt on a thread of its own, so the other scanners never wait for a build. Only a site
+the app serves is rebuilt: a `site/` folder that appears after the app started is served after the next app start
+(the site listener and its `Site:` line belong to the app's start-up).
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ from dockitchen.engine.config import OLD_STATE, STATE, is_doc
 DOC_FILES = (STATE, OLD_STATE, "heads.yaml", "published.json")
 DOC_TREES = ("recipe", "comments")
 EVERY = 1.0         # seconds between scans (Design call 6)
+RUNS_EVERY = 3.0    # seconds between scans of build/*/runs (larger, and a run's end also changes state files)
 
 
 @dataclass(frozen=True)
@@ -147,24 +151,34 @@ def _level(p: Path) -> tuple:
 
 
 def doc_signature(folder: Path, claims: Path) -> tuple:
+    """The light part of a document's signature: its state files, recipe/, comments/ and claim (`build/` is
+    `scan_runs`', on a slower clock)."""
     return (tuple(_stat(folder / n) for n in DOC_FILES), tuple(_tree(folder / t) for t in DOC_TREES),
-            _build(folder / "build"), _stat(claims / f"{folder.name}.yaml"))
+            _stat(claims / f"{folder.name}.yaml"))
+
+
+def _doc_folders() -> list[Path]:
+    try:
+        with os.scandir(layout().docs) as it:
+            folders = [Path(e.path) for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")]
+    except OSError:
+        return []
+    return [f for f in sorted(folders) if is_doc(f)]
 
 
 def scan_docs() -> dict:
     """{document: signature} for every document folder (one holding state.yaml or writer.yaml)."""
-    lay = layout()
-    claims = lay.root / ".claims"
-    out = {}
-    try:
-        with os.scandir(lay.docs) as it:
-            folders = [Path(e.path) for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")]
-    except OSError:
-        return out
-    for f in sorted(folders):
-        if is_doc(f):
-            out[f.name] = doc_signature(f, claims)
-    return out
+    claims = layout().root / ".claims"
+    return {f.name: doc_signature(f, claims) for f in _doc_folders()}
+
+
+def scan_runs() -> dict:
+    """{document: its build/<step>/ and build/<step>/runs/* entries}: the heavier part, scanned every RUNS_EVERY."""
+    return {f.name: _build(f / "build") for f in _doc_folders()}
+
+
+def runs_changed(old: dict, new: dict) -> list[tuple[str, dict]]:
+    return [("doc", {"doc": d}) for d in sorted(set(old) & set(new)) if old[d] != new[d]]
 
 
 def docs_changed(old: dict, new: dict) -> list[tuple[str, dict]]:
@@ -215,13 +229,9 @@ _site_due = False
 _site_thread: threading.Thread | None = None
 
 
-def _site_out() -> Path | None:
-    """The folder the app's site listener serves (site.serve), or None when the app serves no site."""
-    for httpd in list(site._servers.values()):
-        out = getattr(httpd.RequestHandlerClass, "out", None)
-        if out is not None:
-            return Path(out)
-    return None
+def _site_out(root: Path | None = None) -> Path | None:
+    """The folder the app's site listener serves for this workspace, or None when the app serves no site."""
+    return site.served_out(root or bridge.root())
 
 
 def _site_worker(root: Path) -> None:
@@ -232,7 +242,7 @@ def _site_worker(root: Path) -> None:
                 _site_thread = None
                 return
             _site_due = False
-        out = _site_out()
+        out = _site_out(root)
         if out is not None:
             site.build(root, out)
         events.publish("site")
@@ -264,6 +274,7 @@ def _rooted(scan, on_change):
 
 
 watch.register("live-docs", *_rooted(scan_docs, docs_changed), every=EVERY)
+watch.register("live-runs", *_rooted(scan_runs, runs_changed), every=RUNS_EVERY)
 watch.register("live-templates", *_rooted(scan_templates, lambda old, new: [("templates", {})]), every=EVERY)
 watch.register("live-settings", *_rooted(scan_settings, settings_changed), every=EVERY)
 watch.register("live-site", *_rooted(scan_site, site_changed), every=EVERY)

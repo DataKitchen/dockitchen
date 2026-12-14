@@ -95,7 +95,8 @@ def lproc(_chromium, lws):
 # ---------- the scanners (no browser) ----------
 
 def test_scanner_reads_no_contents(ws_env, monkeypatch):
-    for scan in (live.scan_docs, live.scan_templates, live.scan_settings, live.scan_site):
+    scans = (live.scan_docs, live.scan_runs, live.scan_templates, live.scan_settings, live.scan_site)
+    for scan in scans:
         scan()                          # the layout is read once, before the scans that count
     reads: list[str] = []
 
@@ -108,12 +109,13 @@ def test_scanner_reads_no_contents(ws_env, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", refuse("read_bytes"))
     monkeypatch.setattr(Path, "open", refuse("Path.open"))
     monkeypatch.setattr(builtins, "open", refuse("open"))
-    sigs = [scan() for scan in (live.scan_docs, live.scan_templates, live.scan_settings, live.scan_site)]
+    sigs = [scan() for scan in scans]
     monkeypatch.undo()
     assert reads == []
     docs = sigs[0]
     assert {"alpha", "fresh", "pulled"} <= set(docs)
-    assert sigs[1] and sigs[2][0] is not None and sigs[2][1]      # templates, the workspace file, git HEAD/refs
+    assert set(sigs[1]) == set(docs)                               # build/ of each document
+    assert sigs[2] and sigs[3][0] is not None and sigs[3][1]      # templates, the workspace file, git HEAD/refs
 
 
 def test_scanner_events(ws_env):
@@ -128,6 +130,9 @@ def test_scanner_events(ws_env):
         assert live.docs_changed(after, gone) == [("doc", {"doc": "alpha"}), ("docs", {})]
     finally:
         claim.unlink()
+    runs = live.scan_runs()
+    changed = {**runs, "alpha": runs["alpha"] + (("s999", (), ()),)}
+    assert live.runs_changed(runs, changed) == [("doc", {"doc": "alpha"})]
     s = live.scan_settings()
     assert live.settings_changed(s, s) == [("settings", {}), ("docs", {})]
 
@@ -264,3 +269,36 @@ def test_page_redrawn_on_its_events_only(page, lproc):
     page.evaluate("() => DK.emit('settings', {})")
     page.wait_for_timeout(500)
     assert page.evaluate("document.querySelector('#main').firstElementChild === window.__first")
+
+
+def test_served_site_is_this_workspaces(tmp_path):
+    """site.served_out(root): the folder a listener serves for that workspace only."""
+    from dockitchen.app import site
+    a, b = tmp_path / "a", tmp_path / "b"
+    for r in (a, b):
+        (r / "out").mkdir(parents=True)
+        site._built[r.resolve()] = r / "out"
+    port = site.serve(a / "out")
+    try:
+        assert site.served_out(a) == a / "out"
+        assert site.served_out(b) is None                  # built, not served
+        assert site.served_out(tmp_path / "c") is None
+    finally:
+        site.stop(port)
+        for r in (a, b):
+            site._built.pop(r.resolve(), None)
+
+
+def test_theme_only_page_still_redrawn(page, lproc):
+    """A page that subscribed only to `theme` (not a data event) is still drawn again on its events."""
+    open_app(page, lproc, "/documents")
+    page.evaluate("""() => { window.__probe = 0;
+      DK.page('probe-live', { match: /^\\/probe-live\\/?$/, tab: 'documents', title: () => 'Probe',
+        render(main) { window.__probe++; DK.on('theme', () => {}); main.append(DK.el('p', null, 'probe')); } });
+      DK.go('/probe-live'); }""")
+    page.wait_for_function("() => window.__probe === 1")
+    assert page.evaluate("() => DK.current().subscribed") is False
+    _mark(page)
+    page.evaluate("() => DK.emit('docs', {})")
+    page.wait_for_function("() => window.__probe === 2")
+    _no_reload(page)

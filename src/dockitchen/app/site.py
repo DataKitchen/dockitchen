@@ -23,6 +23,7 @@ from dockitchen.app import security
 
 SITE = "site"
 _servers: dict[int, ThreadingHTTPServer] = {}
+_built: dict[Path, Path] = {}       # workspace root -> the folder its site was last built into (`build`)
 
 
 def make_root() -> Path:
@@ -43,11 +44,24 @@ def build(root: Path, out: Path) -> bool:
                        env=portable.dockitchen_env(env),
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                        encoding="utf-8", errors="replace")
+    _built[root.resolve()] = Path(out)
     if p.returncode != 0:
         last = (p.stderr.strip().splitlines() or [""])[-1][:300]
         print(f"dockitchen app: the site did not build (exit {p.returncode}): {last}", file=sys.stderr, flush=True)
         return False
     return True
+
+
+def served_out(root: Path) -> Path | None:
+    """The folder a site listener in this process serves for workspace `root` (Task 11 rebuilds into it), or None
+    when none serves that workspace's site."""
+    out = _built.get(Path(root).resolve())
+    if out is None:
+        return None
+    for httpd in list(_servers.values()):
+        if Path(getattr(httpd.RequestHandlerClass, "out", "")) == out:
+            return out
+    return None
 
 
 class _Handler(BaseHTTPRequestHandler):

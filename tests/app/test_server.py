@@ -253,8 +253,15 @@ def test_stale_app_json_ignored(ws):
     gone.wait()
     (d / "app.json").write_text(json.dumps({"pid": gone.pid, "port": 4321, "site_port": None}))
     assert command.app_link(ws) is None
-    (d / "app.json").write_text(json.dumps({"pid": os.getpid(), "port": 4321}))
-    assert command.app_link(ws) == "http://127.0.0.1:4321"
+    import socket
+    with socket.socket() as srv:            # a live pid and a port that accepts: an app
+        srv.bind(("127.0.0.1", 0))
+        srv.listen()
+        port = srv.getsockname()[1]
+        (d / "app.json").write_text(json.dumps({"pid": os.getpid(), "port": port}))
+        assert command.app_link(ws) == f"http://127.0.0.1:{port}"
+    # a live pid (reused by another process) but nothing on the port: not an app (Task 11)
+    assert command.app_link(ws) is None
     for bad in ("not json", "[]", json.dumps({"pid": os.getpid(), "port": "4321"}), json.dumps({"port": 1})):
         (d / "app.json").write_text(bad)
         assert command.app_link(ws) is None

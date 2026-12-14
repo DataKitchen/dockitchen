@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,15 @@ import pytest
 from dockitchen.cli import main
 
 SCHEMAS = Path(__file__).resolve().parents[1] / "src" / "dockitchen" / "schemas" / "json"
-PORT = 4321
+
+
+@pytest.fixture(scope="module")
+def listener():
+    """A port that accepts connections, as a running app's does."""
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(16)
+        yield srv.getsockname()[1]
 
 
 @pytest.fixture
@@ -30,11 +39,11 @@ def ws(template_ws, monkeypatch):
     return template_ws
 
 
-def app_json(root: Path, pid: int) -> Path:
+def app_json(root: Path, pid: int, port: int) -> Path:
     d = Path(root) / ".dockitchen" / "app"
     d.mkdir(parents=True, exist_ok=True)
     f = d / "app.json"
-    f.write_text(json.dumps({"pid": pid, "port": PORT, "site_port": None, "started_at": "2026-12-13T00:00:00+00:00",
+    f.write_text(json.dumps({"pid": pid, "port": port, "site_port": None, "started_at": "2026-12-13T00:00:00+00:00",
                              "version": "0"}))
     return f
 
@@ -57,25 +66,35 @@ def gone_pid() -> int:
     return p.pid
 
 
-def test_open_line_only_when_app_running(capsys, ws):
-    """No app.json, or a stale one: the output of `new` and `add` (plain and --json) is the same byte for byte."""
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_open_line_only_when_app_running(capsys, ws, listener):
+    """No app.json, a stale one (its pid gone), or one whose pid lives on in another process with nothing on its port:
+    the output of `new` and `add` (plain and --json) is the same byte for byte."""
     runs = {}
-    for case in ("none", "stale"):
+    for case in ("none", "stale", "reused-pid"):
         shutil.rmtree(ws["root"] / "docs" / "demo", ignore_errors=True)
         if case == "stale":
-            app_json(ws["root"], gone_pid())
+            app_json(ws["root"], gone_pid(), listener)
+        if case == "reused-pid":
+            app_json(ws["root"], os.getpid(), free_port())
         a = new_demo(capsys, ws)
         b = call(capsys, ws, "add", "demo", "draft", "--body", "Draft it.")
         c = call(capsys, ws, "add", "demo", "revise", "--body", "Shorter.", "--json")
         runs[case] = (a, b, c)
-    assert runs["none"] == runs["stale"]
+    assert runs["none"] == runs["stale"] == runs["reused-pid"]
     for code, out, _ in runs["none"][:2]:
         assert code == 0 and "open:" not in out
     assert "url" not in json.loads(runs["none"][2][1])
 
 
-def test_open_line_before_step_line(capsys, ws):
-    app_json(ws["root"], os.getpid())
+def test_open_line_before_step_line(capsys, ws, listener):
+    PORT = listener
+    app_json(ws["root"], os.getpid(), PORT)
     code, out, err = new_demo(capsys, ws)
     assert code == 0, out + err
     lines = out.rstrip("\n").splitlines()
@@ -88,8 +107,9 @@ def test_open_line_before_step_line(capsys, ws):
     assert lines[-2:] == [f"open: http://127.0.0.1:{PORT}/docs/demo/steps/s001", "step s001: docs/demo/build/s001"]
 
 
-def test_url_in_json(capsys, ws):
-    app_json(ws["root"], os.getpid())
+def test_url_in_json(capsys, ws, listener):
+    PORT = listener
+    app_json(ws["root"], os.getpid(), PORT)
     assert new_demo(capsys, ws)[0] == 0
     code, out, _ = call(capsys, ws, "add", "demo", "draft", "--body", "Draft it.", "--json")
     data = json.loads(out)
@@ -100,8 +120,8 @@ def test_url_in_json(capsys, ws):
     jsonschema.validate(data, json.loads((SCHEMAS / "add.json").read_text()))
 
 
-def test_no_open_line_for_a_deleted_document(capsys, ws):
-    app_json(ws["root"], os.getpid())
+def test_no_open_line_for_a_deleted_document(capsys, ws, listener):
+    app_json(ws["root"], os.getpid(), listener)
     assert new_demo(capsys, ws)[0] == 0
     code, out, _ = call(capsys, ws, "delete", "demo", "--yes", "--json")
     data = json.loads(out)
@@ -120,3 +140,16 @@ def test_every_step_making_schema_allows_url():
             assert p["url"]["type"] == "string", name
         for b in branches:
             assert "url" not in b.get("required", []), name
+
+
+def test_link_failure_never_costs_the_step_line(capsys, ws, listener, monkeypatch):
+    from dockitchen.app import command
+
+    def broken(root):
+        raise RuntimeError("app.json exploded")
+    app_json(ws["root"], os.getpid(), listener)
+    monkeypatch.setattr(command, "app_link", broken)
+    code, out, err = new_demo(capsys, ws)
+    assert code == 0
+    assert out.rstrip("\n").splitlines()[-1] == "step seed: docs/demo/recipe"
+    assert "open:" not in out and "no step line" not in err
