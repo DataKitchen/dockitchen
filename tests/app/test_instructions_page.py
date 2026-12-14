@@ -19,9 +19,9 @@ from .test_settings_page import HOSTILE, make_ws, own_server
 ROOT = Path(__file__).resolve().parents[2]
 JS = ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "instructions.js"
 TOPICS = ["new", "install", "start", "first-document", "review", "publish", "code-approval", "claude-code",
-          "how-it-fits", "help"]
+          "mcp", "how-it-fits", "help"]
 NAV = ["New to DocKitchen", "Install", "Start the app", "A first document", "Review and change", "Publish",
-       "Code approval", "Use it from Claude Code", "How it fits together", "Help"]
+       "Code approval", "Use it from Claude Code", "MCP tools", "How it fits together", "Help"]
 
 CURRENT = "() => { const a = document.querySelector('.itoc a[aria-current]'); return a && a.dataset.topic; }"
 IS_CURRENT = "(t) => { const a = document.querySelector('.itoc a[aria-current]'); return !!a && a.dataset.topic === t; }"
@@ -302,7 +302,8 @@ def test_visible_code_drops_what_only_a_screen_reader_gets():
 def test_page_buttons_are_the_apps():
     """Every **bold** name in the text is a label the app or its canvas shows on screen (N stands for a number)."""
     code = _app_code()
-    words = {"To review:", "To write and publish:", "Never approve code you do not recognise."}
+    words = {"To review:", "To write and publish:", "Never approve code you do not recognise.",
+             "Claude Code with the plugin:", "Claude Code without the plugin:", "Claude Desktop:"}
     for label in sorted(set(re.findall(r"\*\*([^*]+)\*\*", _text())) - words):
         if "(N " in label:
             stem = label.split("(N ")[0] + "("
@@ -321,6 +322,19 @@ def test_review_wording_is_the_docs():
     assert want.replace("for Rebuild.", "for **Rebuild**.").replace("'", "\\'") in _text()
     # with the meta-reviewer applying on its own (the default) a review makes the new version itself
     assert "picks the points worth applying and makes a new version from them" in _text()
+
+
+def test_mcp_topic_lists_every_tool():
+    """The MCP topic names each tool the server serves, once, and no tool it does not serve."""
+    from dockitchen.mcp_tools import TOOLS
+    text = _text()
+    start = text.index("{ id: 'mcp'")
+    topic = text[start:text.index("{ id: 'how-it-fits'", start)]
+    rows = re.findall(r"\['`([a-z_]+)`',", topic)
+    assert sorted(rows) == sorted(TOOLS), set(rows) ^ set(TOOLS)
+    assert len(rows) == len(set(rows))
+    cmd = "claude mcp add --transport stdio dockitchen -- dockitchen mcp"
+    assert cmd in topic and cmd in _docs()
 
 
 def test_generic_text():
