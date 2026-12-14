@@ -491,6 +491,13 @@ def _one_line(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("[", "(").replace("]", ")")).strip()
 
 
+def _text_file(path: str, opt: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise BadInput(f"{opt}: {path} could not be read as text ({type(e).__name__})")
+
+
 def cmd_add_image(args) -> int:
     """Put a file's or a URL's image into the document as a hand edit (2026-12-14): store it under images/out/, then
     add an edit step (no model call) that replaces the target or adds the image after it, and run it."""
@@ -498,7 +505,13 @@ def cmd_add_image(args) -> int:
     doc = args.doc
     if (args.file is None) == (args.url is None):
         raise BadInput("give the image as --file or --url, not both and not neither")
-    alt = _one_line(args.alt or "")
+    if args.alt is not None and args.alt_file is not None:
+        raise BadInput("give the description as --alt or --alt-file, not both")
+    if args.caption is not None and args.caption_file is not None:
+        raise BadInput("give the caption as --caption or --caption-file, not both")
+    # the app passes free text in files, never in argv (2026-12-14)
+    alt = _one_line(_text_file(args.alt_file, "--alt-file") if args.alt_file is not None else (args.alt or ""))
+    caption = _text_file(args.caption_file, "--caption-file") if args.caption_file is not None else args.caption
     if not alt:
         raise BadInput("the image needs a description (--alt)")
     cur = get_current(doc)
@@ -528,8 +541,8 @@ def cmd_add_image(args) -> int:
     except images_store.ImageInputError as e:
         raise BadInput(str(e))
     block = f"![{alt}]({rel})\n"
-    if args.caption and _one_line(args.caption):
-        block += f"*Caption: {_one_line(args.caption)}*\n"
+    if caption and _one_line(caption):
+        block += f"*Caption: {_one_line(caption)}*\n"
     body = block if where == "replace" else _target_text(el) + "\n\n" + block
     stored = doc_paths(doc).root / rel
     step_id = None
@@ -2083,8 +2096,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--target", required=True, help="the paragraph or image id the image goes after or replaces")
     p.add_argument("--file", help="the image file (PNG, JPEG, WebP or GIF)")
     p.add_argument("--url", help="a public http(s) URL of the image")
-    p.add_argument("--alt", required=True, help="what the image shows")
+    p.add_argument("--alt", help="what the image shows (or --alt-file)")
+    p.add_argument("--alt-file", help="a UTF-8 file holding the description")
     p.add_argument("--caption")
+    p.add_argument("--caption-file", help="a UTF-8 file holding the caption")
     p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is an image, else after")
 
     p = cmd("run", cmd_run, "run one step")

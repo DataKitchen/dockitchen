@@ -9,7 +9,8 @@ The plugin registry's entry points are not cleared: installed packages do not ch
 Every write is a CLI command in a child process, its own outermost command (auto-sync, claims and notifications as
 when a person types it):
 - `run_cli(argv, files)`: `mcp_tools.run_sync`, the argv as JSON on the child's stdin (never on a command line), free
-  text in `files` (name -> text) referred to as `{file:<name>}`; at most `mcp_tools.TIMEOUT` seconds.
+  text in `files` (name -> text, or bytes for an upload) referred to as `{file:<name>}`, in a folder only this user
+  can read, removed when the command ends; at most `mcp_tools.TIMEOUT` seconds.
 - `start_job(tool, doc, calls, files, estimate_calls)`: `jobs.start`, a background job; one live job per document
   (a second → 409 naming the first). A job's calls are on its worker's command line and in job.json: they carry
   identifiers and `{file:<name>}` only, the text in the job's files.
@@ -65,12 +66,13 @@ def check(kind: str, value) -> str:
     return value
 
 
-def _check_files(argv: list[str], files: dict[str, str]) -> None:
+def _check_files(argv: list[str], files: dict[str, str | bytes]) -> None:
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
         raise ApiError(500, "internal: a command is a non-empty list of strings")
     for name, text in files.items():
-        if not jobs._plain_name(name) or not isinstance(text, str):
-            raise ApiError(500, f"internal: a file needs a plain name and text: {name!r}")
+        # bytes only for a synchronous command's upload (image.add, 2026-12-14); a job's files stay text
+        if not jobs._plain_name(name) or not isinstance(text, (str, bytes)):
+            raise ApiError(500, f"internal: a file needs a plain name and text or bytes: {name!r}")
     for a in argv:
         if "\x00" in a:
             raise ApiError(400, "an argument may not hold a NUL character")
@@ -79,7 +81,7 @@ def _check_files(argv: list[str], files: dict[str, str]) -> None:
                 raise ApiError(500, f"internal: {m.group(0)} cannot be resolved")
 
 
-def run_cli(argv: list[str], files: dict[str, str] | None = None, raise_on_error: bool = True) -> dict:
+def run_cli(argv: list[str], files: dict[str, str | bytes] | None = None, raise_on_error: bool = True) -> dict:
     """Run `dockitchen --json <argv>` in a child process: the command's JSON object. An object with `error` raises
     ApiError (400 when the command exited 2, else 409) unless `raise_on_error=False`."""
     files = dict(files or {})

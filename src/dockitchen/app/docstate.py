@@ -42,7 +42,7 @@ from dockitchen import __version__
 from dockitchen.engine import memo
 
 WORDS = {"draft": "Drafting", "review": "Review running", "publish": "Publishing", "rebuild": "Rebuilding",
-         "apply_points": "Rebuilding"}
+         "apply_points": "Rebuilding", "image.make": "Making an image"}
 RUNNING_WORD = "Running"
 GUIDE = {
     "running": "Running now. Progress is in Jobs.",

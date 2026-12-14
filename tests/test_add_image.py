@@ -79,6 +79,19 @@ def test_add_image_caption(drafted, png):
     assert d.elements[d.ids().index("p2") + 1].image.caption == "Sales by month"
 
 
+def test_add_image_alt_and_caption_from_files(drafted, png, tmp_path):
+    """The app passes free text in files, never in argv (2026-12-14)."""
+    (tmp_path / "alt.txt").write_text("Sales\nby [month]\n")
+    (tmp_path / "cap.txt").write_text("Up in March\n")
+    code, out = drafted("add-image", DOC, "--target", "p2", "--file", png, "--alt-file", tmp_path / "alt.txt",
+                        "--caption-file", tmp_path / "cap.txt")
+    assert code == 0, out
+    img = current_doc().elements[current_doc().ids().index("p2") + 1].image
+    assert img.alt == "Sales by (month)" and img.caption == "Up in March"
+    code, out = drafted("add-image", DOC, "--target", "p2", "--file", png, "--alt", "A", "--alt-file", tmp_path / "alt.txt")
+    assert code == 2 and "--alt or --alt-file" in out
+
+
 def test_add_image_replaces_placeholder(drafted, png):
     code, out = drafted("status", DOC)
     assert "open placeholders: img:hero" in out
