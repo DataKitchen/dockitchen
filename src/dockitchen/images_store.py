@@ -15,13 +15,15 @@ import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 MAX_IMAGE_BYTES = 10_000_000
 _REDIRECTS = {301, 302, 303, 307, 308}
 _CHUNK = 64 * 1024
+_URL_SAFE = "/%?=&;:@!$'()*+,~-._"
 # The one place a socket is opened; tests point a fake public address at a local server through it (2026-12-14).
 _create_connection = socket.create_connection
 
@@ -124,11 +126,32 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
+def _shut(conn) -> None:
+    """The watchdog's blow: end a hop that is still talking at the deadline, even one dripping a byte at a time."""
+    sock = conn.sock  # None only before connect, which has its own timeout, or after close
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 def fetch_url(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: float = 20, resolve=socket.getaddrinfo,
               max_redirects: int = 3) -> bytes:
-    """GET `url` and return at most `max_bytes` of body; refuses non-http(s), non-public addresses and slow answers."""
+    """GET `url` and return at most `max_bytes` of body; refuses non-http(s), non-public addresses and slow answers.
+
+    `timeout` bounds the whole fetch, redirects included: each recv gets only the time left, and a watchdog shuts the
+    socket at the deadline, so a server dripping bytes (headers or body) cannot stretch it (review fix, 2026-12-14).
+    """
     deadline = time.monotonic() + timeout
     too_slow = f"the URL did not answer within {timeout:g} s"
+
+    def remaining() -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ImageInputError(too_slow)
+        return left
+
     for hop in range(max_redirects + 1):
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
@@ -141,12 +164,18 @@ def fetch_url(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: float = 20
         host = parts.hostname
         ip = _checked_address(resolve, host, port)
         conn_cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
-        conn = conn_cls(host, port, ip, max(0.1, deadline - time.monotonic()))
+        conn = conn_cls(host, port, ip, remaining())
+        watchdog = threading.Timer(remaining(), _shut, (conn,))
+        watchdog.daemon = True
+        watchdog.start()
         try:
-            path = parts.path or "/"
+            # Non-ASCII paths go out percent-encoded (http.client would raise UnicodeEncodeError); existing %xx stay.
+            path = quote(parts.path or "/", safe=_URL_SAFE)
             if parts.query:
-                path += "?" + parts.query
+                path += "?" + quote(parts.query, safe=_URL_SAFE)
             conn.request("GET", path, headers={"User-Agent": "dockitchen", "Accept": "image/*"})
+            sock = conn.sock  # kept: getresponse() sets conn.sock to None when the server will close
+            sock.settimeout(remaining())
             resp = conn.getresponse()
             if resp.status in _REDIRECTS:
                 location = resp.getheader("Location")
@@ -160,20 +189,24 @@ def fetch_url(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: float = 20
             if length and length.isdigit() and int(length) > max_bytes:
                 raise ImageInputError(f"the image is larger than {_mb(max_bytes)}")
             body = bytearray()
-            while len(body) <= max_bytes:
-                if time.monotonic() > deadline:
-                    raise ImageInputError(too_slow)
-                chunk = resp.read(min(_CHUNK, max_bytes + 1 - len(body)))
+            while len(body) <= max_bytes and not resp.isclosed():  # closed = the whole body is in, fd released
+                sock.settimeout(remaining())
+                chunk = resp.read1(min(_CHUNK, max_bytes + 1 - len(body)))  # one recv, so the timeout above holds
                 if not chunk:
                     break
                 body += chunk
             if len(body) > max_bytes:
                 raise ImageInputError(f"the image is larger than {_mb(max_bytes)}")
             return bytes(body)
+        except ImageInputError:
+            raise
         except (socket.timeout, TimeoutError):
             raise ImageInputError(too_slow) from None
-        except (OSError, http.client.HTTPException) as e:
+        except (OSError, UnicodeError, ValueError, http.client.HTTPException) as e:
+            if time.monotonic() >= deadline:  # the watchdog shut the socket: report it as the timeout it is
+                raise ImageInputError(too_slow) from None
             raise ImageInputError(f"could not fetch the URL: {e}") from None
         finally:
+            watchdog.cancel()
             conn.close()
     raise ImageInputError(f"the URL redirected more than {max_redirects} times")

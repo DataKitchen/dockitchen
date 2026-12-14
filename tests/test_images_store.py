@@ -5,6 +5,7 @@ import http.server
 import socket
 import ssl
 import threading
+import time
 
 import pytest
 
@@ -50,9 +51,10 @@ def server(monkeypatch):
     port = httpd.server_address[1]
     real = images_store._create_connection
 
-    def route(addr, *a, **k):  # the test's stand-in for the network: PUBLIC_IP is this server
+    def route(addr, *a, **k):  # the test's stand-in for the network: PUBLIC_IP is this server, nothing else is dialled
         ip, p = addr
-        return real(("127.0.0.1" if ip == PUBLIC_IP else ip, p), *a, **k)
+        assert ip == PUBLIC_IP, f"test tried to dial {ip}"
+        return real(("127.0.0.1", p), *a, **k)
 
     monkeypatch.setattr(images_store, "_create_connection", route)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -144,7 +146,7 @@ def test_fetch_refuses_mixed_resolution(ips):
 
 
 def test_fetch_refuses_unresolvable():
-    with pytest.raises(ImageInputError):
+    with pytest.raises(ImageInputError, match="could not resolve nowhere.acme"):
         fetch_url("http://nowhere.acme/x.png", resolve=_fake_resolve({}))
 
 
@@ -178,7 +180,7 @@ def test_fetch_timeout(monkeypatch):
     listener.listen(1)  # accepts the connection in the backlog and never answers
     port = listener.getsockname()[1]
     real = images_store._create_connection
-    monkeypatch.setattr(images_store, "_create_connection", lambda addr, *a, **k: real(("127.0.0.1", port), *a, **k))
+    monkeypatch.setattr(images_store, "_create_connection", _only_public(real, port))
     try:
         with pytest.raises(ImageInputError, match="did not answer within 0.5 s"):
             fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}),
@@ -191,12 +193,97 @@ def test_https_connection_pins_address_and_keeps_name(monkeypatch):
     opened = []
 
     class FakeCtx:
+        real = ssl.create_default_context()  # what the code asked for; the asserts below check it verifies
+
         def wrap_socket(self, sock, server_hostname):
             opened.append(server_hostname)
             raise ssl.SSLError("stop here")
 
     monkeypatch.setattr(images_store, "_create_connection", lambda addr, *a, **k: opened.append(addr) or object())
-    monkeypatch.setattr(images_store.ssl, "create_default_context", lambda: FakeCtx())
+    made = []
+    monkeypatch.setattr(images_store.ssl, "create_default_context", lambda: made.append(FakeCtx()) or made[-1])
     with pytest.raises(ImageInputError, match="could not fetch"):
         fetch_url("https://acme.example/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}))
     assert opened == [(PUBLIC_IP, 443), "acme.example"]
+    ctx = made[0].real
+    assert ctx.check_hostname is True and ctx.verify_mode == ssl.CERT_REQUIRED
+
+
+def _only_public(real, port):
+    def dial(addr, *a, **k):
+        assert addr[0] == PUBLIC_IP, f"test tried to dial {addr[0]}"
+        return real(("127.0.0.1", port), *a, **k)
+    return dial
+
+
+def _raw_server(monkeypatch, answer):
+    """A one-shot socket server running `answer(conn)` after reading the request; PUBLIC_IP dials reach it."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+
+    def serve():
+        try:
+            c, _ = listener.accept()
+            c.recv(65536)
+            answer(c)
+            c.close()
+        except OSError:
+            pass
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(images_store, "_create_connection", _only_public(images_store._create_connection, port))
+    return listener, port
+
+
+def _drip(head: bytes, body: bytes, gap: float = 0.2):
+    """Send `head` at once, then `body` one byte every `gap` seconds: each recv returns quickly, none times out."""
+    def answer(c):
+        try:
+            c.sendall(head)
+            for b in body:
+                time.sleep(gap)
+                c.sendall(bytes([b]))
+        except OSError:
+            pass
+    return answer
+
+
+@pytest.mark.parametrize("dripping", ["body", "headers"])
+def test_fetch_whole_timeout_holds_against_a_drip(monkeypatch, dripping):
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n"
+    answer = _drip(head, b"x" * 20) if dripping == "body" else _drip(b"", head)
+    listener, port = _raw_server(monkeypatch, answer)
+    t = time.monotonic()
+    try:
+        with pytest.raises(ImageInputError, match="did not answer within 0.5 s"):
+            fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}),
+                      timeout=0.5)
+    finally:
+        listener.close()
+    assert time.monotonic() - t < 1.0
+
+
+def test_fetch_non_ascii_url(server):
+    port, routes, seen = server
+    routes["/caf%C3%A9.png?w=caf%C3%A9"] = (200, {}, PNG)
+    got = fetch_url(f"http://acme.example:{port}/café.png?w=café", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}))
+    assert got == PNG and seen[0][0] == "/caf%C3%A9.png?w=caf%C3%A9"
+
+
+def test_fetch_wraps_protocol_errors(monkeypatch):
+    listener, port = _raw_server(monkeypatch, lambda c: c.sendall(b"\xff\xfe not http at all\r\n\r\n"))
+    try:
+        with pytest.raises(ImageInputError, match="could not fetch the URL"):
+            fetch_url(f"http://acme.example:{port}/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}),
+                      timeout=5)
+    finally:
+        listener.close()
+
+
+def test_fetch_wraps_unicode_errors_from_the_request(monkeypatch):
+    def boom(self, *a, **k):
+        raise UnicodeEncodeError("ascii", "é", 0, 1, "ordinal not in range(128)")
+    monkeypatch.setattr(images_store._PinnedHTTP, "request", boom)
+    with pytest.raises(ImageInputError, match="could not fetch the URL"):
+        fetch_url("http://acme.example/x.png", resolve=_fake_resolve({"acme.example": [PUBLIC_IP]}))
