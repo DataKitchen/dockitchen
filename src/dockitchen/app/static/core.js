@@ -11,8 +11,9 @@
    - Stubs (documents, templates, settings, instructions, doc) fill the five routes until a real page of that name
      registers; resolve() tries every real page before any stub, so a stub never beats a real page.
    - DK.current() -> {name, params, spec, subscribed} describes the page on screen (null before the first route).
-     `subscribed` is true when the page called DK.on while it rendered. Live updates (Task 11) re-draw the current
-     page with DK.rerender() unless `spec.live === false` or `subscribed` (the page handles its own events).
+     `subscribed` is true when the page called DK.on for a data event (doc, docs, templates, settings, site) while it
+     rendered; `handles[type]` names those events. Live updates (Task 11) re-draw the current page with DK.rerender()
+     on its events unless `spec.live === false` or it handles that event itself (theme, route, jobs do not count).
    - The document bar is cleared on every route; a page sets it again in render. */
 (function () {
   'use strict';
@@ -38,9 +39,11 @@
 
   // ---------- events: local (DK.emit) and the server's stream (/api/events) share one registry ----------
   var listeners = {}, source = null, sourceTypes = {};
+  // the workspace's data events (live updates, Task 11): a page that subscribes to one handles it itself
+  var DATA_EVENTS = { doc: true, docs: true, templates: true, settings: true, site: true };
   function on(type, fn) {
     (listeners[type] = listeners[type] || []).push(fn);
-    if (rendering) rendering.subscribed = true;
+    if (rendering && DATA_EVENTS[type]) { rendering.subscribed = true; rendering.handles[type] = true; }
     if (type !== 'theme' && type !== 'route') connect(type);
   }
   function off(type, fn) {
@@ -327,7 +330,7 @@
     main.replaceChildren();
     if (!hit) hit = { spec: notFound, params: [] };
     var spec = hit.spec;
-    hit.name = spec.name; hit.subscribed = false;
+    hit.name = spec.name; hit.subscribed = false; hit.handles = {};
     current = hit;
     document.body.classList.toggle('docmode', !!spec.docmode);
     view.hidden = !spec.docmode;
