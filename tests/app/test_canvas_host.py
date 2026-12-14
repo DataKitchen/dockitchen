@@ -60,7 +60,7 @@ def _page_source(which: str) -> str:
     r = subprocess.run(["git", "show", f"{which}:src/dockitchen/flow_canvas.html"], cwd=ROOT, capture_output=True,
                        text=True)
     if r.returncode:
-        pytest.skip(f"{which} is not in this clone")
+        pytest.skip(f"{which} is not in this clone (git fetch --tags to compare the canvas with it)")
     return r.stdout
 
 
@@ -174,12 +174,9 @@ def test_claude_mode_edits_publish_prune_metapicks_unchanged(page, served, app_w
     colls = [c for c, _, _ in now]
     for c in ("edits", "publish", "prunereq", "metapicks"):
         assert c in colls, (c, now)
+    _page_source("v0.1.0")        # skips, with its reason, when this clone has no v0.1.0 tag to compare with
     old_page = page.context.new_page()
     old_page.dk_allowed = page.dk_allowed
-    try:
-        _page_source("v0.1.0")
-    except pytest.skip.Exception:
-        return
     then = _more_writes(old_page, served, "v0.1.0", app_ws.review_step)
     old_page.close()
     # first write of each collection: the same operation and the same fields as 0.1.0
