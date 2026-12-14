@@ -17,7 +17,7 @@ inputs:
     description: Model backend for ci (sets WRITER_BACKEND); empty keeps the workspace default
     default: ""
   trust:
-    description: "Whether the workspace's own code runs without asking: all (default), ask or refuse. Sets DOCKITCHEN_TRUST"
+    description: "Whether the workspace's own code runs without asking: all (default) or refuse. Sets DOCKITCHEN_TRUST"
     default: all
 runs:
   using: composite

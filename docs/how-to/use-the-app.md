@@ -17,12 +17,12 @@ Press Ctrl-C to stop.
 Your browser opens on the link. Use `--no-browser` to open it yourself, and `--port N` to choose the port.
 
 - The link has a token, and the token is new each time the app starts. An old link, or a link from a step command, does
-  not work in a browser that has not opened the app's current link. It shows the "open the new link" page. Run
-  `dockitchen app` again, or open the link the running app printed.
+  not work in a browser that has not opened the app's current link. It shows a page that says to open the app with the link `dockitchen app` printed, and that after a restart the link is
+  new. Run `dockitchen app` again, or open the link the running app printed.
 - The app listens on this computer only. Nobody else can open the link.
 - The `Site:` line shows only when the workspace has a `site/` folder. It is a preview of the built site. A `site/`
   folder you add after the app starts is served from the next start.
-- Press Ctrl-C to stop the app. Jobs that are running go on.
+- Press Ctrl-C to stop the app. A job that is running is not stopped: it runs in its own process and goes on. Its result shows in Jobs the next time you start the app.
 
 While the app runs on a workspace, the commands that make a step print one more line, `open: <link>`, and their
 `--json` output has a `url`. The link opens the app on that step. It prints nothing extra when the app is not running.
@@ -56,8 +56,8 @@ for what comes next:
   edits, comments and switched points. It asks "Rebuild with these changes?" first.
 - Nothing, while a job runs. The bar shows progress and **Cancel**.
 
-In the text panel you can edit a paragraph, comment on it, switch review points on or off, ask for a review (**Review this draft**), and **Pick this version**
-when a document has more than one. Hand edits make no model call.
+In the text panel you can edit a paragraph, comment on it, switch review points on or off, ask for a review (**Review this draft**), and **Pick this
+version** when a document has more than one. Hand edits make no model call.
 
 A document saved with a newer dockitchen opens read only. The bar says "Saved with dockitchen X. Upgrade to edit."
 
@@ -95,7 +95,8 @@ A Python venv is approved as a whole install. Approving a file never approves a 
 To see all the code and every host a workspace uses, without running any of it, run `dockitchen audit`.
 
 CI and servers cannot answer. A job that runs workspace code there sets `DOCKITCHEN_TRUST=all`, and that includes
-`dockitchen check-replay`. A step that is refused during a replay exits 1.
+`dockitchen check-replay`. The GitHub Action already sets it by default; see
+[Run DocKitchen in CI](run-dockitchen-in-ci.md). A step that is refused during a replay exits 1.
 
 ## Settings and Instructions
 
