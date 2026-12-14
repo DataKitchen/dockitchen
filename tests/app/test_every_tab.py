@@ -86,6 +86,9 @@ def test_every_tab(page, proc, app_ws, view):
         page.wait_for_timeout(150)
         if width == 390:
             _no_overflow(page, view)
+        if view == "publish" and width == 390:      # on a phone the box's text lines up with its title (the mockup's 16 px)
+            left = "(s) => document.querySelector(s).getBoundingClientRect().left"
+            assert page.evaluate(left, ".pubpanel .what") == page.evaluate(left, ".pubpanel h2"), width
         mock = _open_mock(page, view, width)
         a, m = shot_pair(f"every-{view}", page, mock, width)
         assert a.stat().st_size > 1000 and m.stat().st_size > 1000

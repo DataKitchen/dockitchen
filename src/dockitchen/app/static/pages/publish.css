@@ -50,4 +50,3 @@
 .pubpanel .publist .pubrow { font-size: 13.5px; line-height: 1.45; border-left: 3px solid var(--line); padding: 4px 10px; overflow-wrap: anywhere; }
 .pubpanel .publist .pubrow.done { border-left-color: var(--accent); }
 .pubpanel .publist .pubrow.wait { border-left-color: var(--warn); }
-@media (max-width: 640px) { .pubpanel .pbody { padding: 12px; } }
