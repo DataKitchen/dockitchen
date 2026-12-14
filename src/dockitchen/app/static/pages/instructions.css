@@ -30,7 +30,7 @@
 .ac .itable { margin: 4px 0 12px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .ac .itable table { table-layout: fixed; }
 .ac .itable td, .ac .itable tbody th { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; font-size: 13.5px; line-height: 1.5; }
-.ac .itable tbody th { font-weight: 600; color: var(--fg); }
+.ac .itable tbody th { font-weight: 600; color: var(--fg); background: none; }
 .ac .itable thead th { color: var(--fg); font-weight: 600; font-size: 13px; white-space: normal; }
 .ac .itable tbody tr:last-child td, .ac .itable tbody tr:last-child th { border-bottom: 0; }
 .ac table.cmp thead th:first-child, .ac table.cmp tbody th { width: 120px; }
@@ -49,6 +49,8 @@
 .ac .dgm .arr { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; color: var(--line-strong); padding: 4px 0; }
 .ac .dgm .arr svg { flex: none; width: 16px; height: 32px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .ac .dgm .arr.side svg { width: 28px; height: 16px; }
+.ac .dgm .arr.aside { position: relative; }
+.ac .dgm .arr.aside small { position: absolute; left: calc(50% + 14px); top: 0; bottom: 0; display: flex; align-items: center; white-space: nowrap; }
 .ac .dgm .arr small { color: var(--muted); font-size: 12.5px; line-height: 1.35; max-width: 340px; }
 .ac .dcap { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 

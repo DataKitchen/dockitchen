@@ -79,8 +79,8 @@
     if (col === '1 / -1') n.classList.add('wide');
     return n;
   }
-  function arrow(kind, label, col) {
-    var a = el('div', 'arr ' + kind);
+  function arrow(kind, label, col, cls) {          // cls 'aside': the label sits beside a narrow arrow, over the next columns
+    var a = el('div', 'arr ' + kind + (cls ? ' ' + cls : ''));
     a.append(arrowSvg(kind));
     if (label) a.append(el('small', null, label));
     if (col) a.style.gridColumn = col;
@@ -165,21 +165,20 @@
     } },
     { id: 'review', nav: 'Review and change', title: 'Review and change', build: function (s) {
       s.append(
-        P('**Review this draft** sits at the top of every draft. It sends the draft to every reviewer on the panel. A meta-reviewer then reads all the reviews and picks the points worth applying. It costs one model call per reviewer, plus two, and asks first.'),
-        P('Open the review box to see the points. The picks start switched on. Switch any point on or off, then press **Rebuild (N picks)** in the top bar. The rebuild applies exactly the points you left on.'),
-        P('When the template\'s `review.meta.auto` is `false` (or the document\'s `auto_meta`), **Review this draft** still runs the meta-reviewer after the reviewers, so its picks start switched on; only applying them waits for **Rebuild**.'),
+        P('**Review this draft** sits at the top of every draft. It sends the draft to every reviewer on the panel. A meta-reviewer then reads all the reviews, picks the points worth applying and makes a new version from them. The bar says what it costs in model calls, and it asks first.'),
+        P('Open the review box to see every point and the ones the meta-reviewer picked. Picks on a review that is already applied do not change in the app. Ask Claude to change them.'),
+        P('When the template\'s `review.meta.auto` is `false` (or the document\'s `auto_meta`), **Review this draft** still runs the meta-reviewer after the reviewers, so its picks start switched on; only applying them waits for **Rebuild**. Switch any point on or off, then press **Rebuild (N picks)** in the top bar. The rebuild applies exactly the points you left on.'),
         H3('Edits and comments'),
         P('On the latest draft, click into the text to edit it, or press **Comment** beside a paragraph. Hand edits need no model call. With changes waiting, the button reads **Rebuild (N changes)**. It asks "Rebuild with these changes?" first, then makes a new version and reruns the steps after it.'),
         P('A comment that should hold for every document made from the template can become a rule: press **Make this a rule** on the comment, then **Add rule**.'),
         H3('Versions'),
         P('To try another direction, hover a box on the flow, press ⋯ and choose **Branch from here…**. Give each version its own instruction, for example a shorter cut. The dialog shows the cost, and **Run the branch** starts it. Each version gets its own lane on the flow.'),
-        P('Press **Pick this version** on the one you want. The others stay for reference.'),
-        P('Picks on a review that is already applied do not change in the app. Ask Claude to change them.')
+        P('Press **Pick this version** on the one you want. The others stay for reference.')
       );
     } },
     { id: 'publish', nav: 'Publish', title: 'Publish', build: function (s) {
       s.append(
-        P('Press **Publish…** in the top bar, or open the Publish box at the end of the flow. Pick **Where to publish**, add **Notes (optional)** and any settings, such as the slug. Press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the text as it will look.'),
+        P('Press **Publish…** in the top bar, or open the Publish box at the end of the flow. Pick where the current version goes, add **Notes (optional)** and any settings, such as the slug. Press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the text as it will look.'),
         P('Where the publish happens depends on the destination\'s `runs` setting:'),
         UL(['`runs: local`: the app publishes it from this computer.',
             '`runs: server-queue`: the app sends a request to the queue, and the publish server publishes it. The result shows when it is done.',
@@ -191,7 +190,7 @@
     { id: 'code-approval', nav: 'Code approval', title: 'Code approval', build: function (s) {
       s.append(
         P('A workspace can hold code: a Python step, a plugin, or a command that a destination runs. DocKitchen runs such code only after you approve it on your computer. Installed packages and DocKitchen\'s own code never ask.'),
-        P('When a job needs code nobody approved yet, the app shows "This document runs code from <source>" with the first lines of the code. Read it. **Run it** approves exactly what is shown and starts the job again. **Cancel** leaves it unapproved.'),
+        P('When a job needs code that nobody approved on this computer, the command refuses to run it. The app then asks in a dialog, "This document runs code from <source>", with each file and its first lines. Read them. **Run it** approves exactly what is shown and starts the job again. **Cancel** keeps it waiting.'),
         P('An approval follows the file\'s content. A copy of the same file does not ask again. A file that changed asks again.'),
         H3('From the terminal'),
         UL(['`dockitchen audit` lists all the code in the workspace and every host DocKitchen talks to. It runs none of it.',
@@ -205,7 +204,7 @@
         P('With the plugin [installed](#install), Claude Code knows how to drive DocKitchen. Start it in your workspace folder.'),
         H3('Commands'),
         UL(['`/dockitchen:new <template> <what the document is about>` starts a document from a template.',
-            '`/dockitchen:review <doc>` runs a review round on a document.',
+            '`/dockitchen:review <doc> [step] [reviewers]` runs a review round on a document, on a step and with reviewers when you name them.',
             '`/dockitchen:open <doc>` prints a document\'s canvas link.']),
         H3('Plain words'),
         P('Or just ask. For example:'),
@@ -214,7 +213,7 @@
           ['"p1 is too slow"', 'Takes it as a comment on paragraph 1 and rewrites the paragraph.'],
           ['"apply engineer 2 and buyer 1"', 'Applies those two review points.'],
           ['"try a shorter version"', 'Makes a second version to compare.'],
-          ['"go back to s4"', 'Goes back to step s4.'],
+          ['"go back to s004"', 'Opens step s004 to work from (`dockitchen checkout`). Nothing is deleted.'],
           ['"publish it"', 'Publishes the document.']
         ]),
         P('Claude shows each change as a diff, and asks before anything that costs many model calls or removes work.'),
@@ -227,19 +226,19 @@
         H3('The big picture'),
         diagram('dgm-big', 'Diagram: the big picture', [
           node('The app', 'on your computer', null, '1'), node('Claude Code', 'the plugin', null, '3'), node('Web canvases and Library', 'on claude.ai, through Claude', null, '5'),
-          arrow('down', null, '1'), arrow('down', null, '3'), arrow('down', null, '5'),
+          arrow('both', null, '1'), arrow('both', null, '3'), arrow('both', null, '5'),
           node('One workspace folder', 'documents, templates and every step, kept in git', 'hub', wide),
           arrow('both', 'steps in, results recorded', wide),
           node('The engine', 'runs each step with the AI model', null, wide),
           arrow('down', 'publish', wide),
           node('Destinations', 'a site, a file or another tool', null, wide)
-        ], 'In words: there are three ways in: the app, Claude Code, and the web canvases and Library. Each one turns a request into steps in one workspace folder kept in git. The engine runs each step with the AI model and records the result in the workspace. When a document is ready, it is published to its destinations.'),
+        ], 'In words: there are three ways in: the app, Claude Code, and the web canvases and Library. Each one turns a request into steps in one workspace folder kept in git, and results and live updates come back the same way. The engine runs each step with the AI model and records the result in the workspace. When a document is ready, it is published to its destinations.'),
         H3('Who does what'),
         diagram('dgm-who', 'Diagram: who does what', [
           node('claude.ai', 'shared canvases and the Library', null, wide),
           arrow('both', 'Claude publishes the pages; comments and requests come back to Claude', wide),
           node('Your laptop', 'the app and Claude Code, on your copy of the workspace', null, wide),
-          arrow('both', 'push and pull', wide),
+          arrow('both', 'push and pull', '3', 'aside'),
           node('Teammates', 'their laptops', null, '1'), arrow('side', null, '2'),
           node('Git', 'keeps everyone in sync', 'hub', '3'), arrow('side', null, '4'),
           node('A server', 'optional: publishes from the queue on a schedule', 'opt', '5')
@@ -249,7 +248,7 @@
     { id: 'help', nav: 'Help', title: 'Help', build: function (s) {
       var dl = el('dl', 'faq');
       [['The page asks you to open the app with its link', 'The app restarted, so its link is new. Open the link the running app printed, or run `dockitchen app` again.'],
-       ['A job waits with "This document runs code from …"', 'The document needs code nobody approved on this computer. See [Code approval](#code-approval).'],
+       ['A dialog says "This document runs code from …"', 'A job needs code nobody approved on this computer, so the command refused to run it. See [Code approval](#code-approval).'],
        ['A message says "this workspace requires dockitchen …"', 'The workspace\'s `requires` asks for another version. Install it with the line under [Install](#install), then start the app again.'],
        ['A document says "Saved with dockitchen X. Upgrade to edit."', 'A newer version saved it. It opens read only until you upgrade.'],
        ['A job failed', 'Open **Jobs**. The failed job says why. Fix the cause, then start it again.']

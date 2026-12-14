@@ -138,6 +138,18 @@ def test_diagrams_have_accessible_names_and_text(page, proc):
     assert "Diagram: the big picture" in snap
 
 
+@pytest.mark.parametrize("width", [390, 1440])
+def test_push_and_pull_points_at_git(page, proc, width):
+    set_viewport(page, width)
+    guide(page, proc)
+    got = page.evaluate("""() => { const g = document.querySelector('#dgm-who .node.hub').getBoundingClientRect();
+        const a = document.querySelector('#dgm-who .arr.aside svg').getBoundingClientRect();
+        const l = document.querySelector('#dgm-who .arr.aside small').getBoundingClientRect();
+        const d = document.querySelector('#dgm-who').getBoundingClientRect();
+        return [a.left + a.width / 2 - (g.left + g.width / 2), l.right <= d.right, l.left >= a.right]; }""")
+    assert abs(got[0]) <= 1 and got[1] and got[2], got
+
+
 @pytest.mark.parametrize("width", [390, 960, 1440])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_no_overflow_and_both_themes(page, proc, width, theme):
@@ -247,7 +259,7 @@ def test_page_commands_are_the_documented_ones():
         words = [w for w in c.split() if not w.startswith("<")]
         sub = " ".join(w for w in words[1:3] if not w.startswith("-"))
         if sub:
-            assert f"### `dockitchen {sub.split()[0]}" in docs, c
+            assert re.search(rf"`dockitchen {sub.split()[0]}[ `]", docs), c        # a heading or a documented use
         for flag in (w for w in words if w.startswith("--")):
             assert flag in docs, (c, flag)
     for flag in ("--no-browser", "--port N"):
@@ -257,15 +269,39 @@ def test_page_commands_are_the_documented_ones():
     for c in slash:
         name = c.split()[0].split(":")[1]
         hint = re.search(r'argument-hint: "(.*)"', (ROOT / "commands" / f"{name}.md").read_text()).group(1)
-        assert hint.split()[0] in c, (c, hint)
+        assert c.startswith(f"/dockitchen:{name} {hint}"), (c, hint)
     assert "dockitchen app" in docs and "Ctrl-C" in docs
 
 
+# text a reader never sees: accessible names, tooltips, screen-reader-only elements
+HIDDEN = [r"setAttribute\(\s*'aria-label'\s*,[^;]*", r"aria-label=\"[^\"]*\"", r"\.title\s*=[^;]*", r"title=\"[^\"]*\"",
+          r"el\(\s*'[a-z0-9]+'\s*,\s*'sr'\s*,\s*'[^']*'\s*\)"]
+
+
+def visible_code(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/|<!--.*?-->", "", text, flags=re.S)
+    text = re.sub(r"(?m)(^|\s)//[^\n]*", r"\1", text)
+    for pat in HIDDEN:
+        text = re.sub(pat, "", text)
+    return text
+
+
+def _app_code() -> str:
+    files = list((ROOT / "src" / "dockitchen" / "app" / "static").rglob("*.js")) + [ROOT / "src" / "dockitchen" / "flow_canvas.html"]
+    return visible_code("\n".join(p.read_text(encoding="utf-8") for p in files if p.name != "instructions.js"))
+
+
+def test_visible_code_drops_what_only_a_screen_reader_gets():
+    code = _app_code()
+    for hidden in ("Where to publish", "LinkedIn preview", "Actions for "):
+        assert hidden not in code, hidden
+    for shown in ("Comment", "Run it", "Notes (optional)", "Pick this version"):
+        assert shown in code, shown
+
+
 def test_page_buttons_are_the_apps():
-    """Every **bold** name in the text is a label the app or its canvas shows (N stands for a number)."""
-    code = "\n".join(p.read_text(encoding="utf-8") for p in
-                     list((ROOT / "src" / "dockitchen" / "app" / "static").rglob("*.js"))
-                     + [ROOT / "src" / "dockitchen" / "flow_canvas.html"] if p.name != "instructions.js")
+    """Every **bold** name in the text is a label the app or its canvas shows on screen (N stands for a number)."""
+    code = _app_code()
     words = {"To review:", "To write and publish:", "Never approve code you do not recognise."}
     for label in sorted(set(re.findall(r"\*\*([^*]+)\*\*", _text())) - words):
         if "(N " in label:
@@ -283,6 +319,8 @@ def test_review_wording_is_the_docs():
             "for Rebuild.")
     assert want in " ".join(doc.split())
     assert want.replace("for Rebuild.", "for **Rebuild**.").replace("'", "\\'") in _text()
+    # with the meta-reviewer applying on its own (the default) a review makes the new version itself
+    assert "picks the points worth applying and makes a new version from them" in _text()
 
 
 def test_generic_text():
