@@ -327,6 +327,8 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .metabadge { display: inline-block; font: 700 10.5px/1 var(--mono); padding: 3px 6px; border-radius: 5px; margin-right: 6px; vertical-align: 1px; background: var(--model-soft); color: var(--model); }
 .metabadge.no { background: transparent; color: var(--muted); border: 1px dashed var(--line); }
 .md .fig { margin: 14px 0 4px; } .md .fig img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
+.md .fig.fright { float: right; margin: 4px 0 12px 18px; } .md h1 + .fig.fright, .md .fig.fright + * { margin-top: 4px; }
+.md .fig video { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); background: #000; }
 .md .figcap { font-size: .85em; color: var(--muted); margin: 0 0 14px; font-style: italic; }
 .card .bd .fig { margin: 0 0 8px; } .card .bd .fig img { border-radius: 6px; }
 .md code { font: .9em var(--mono); background: var(--file-soft); padding: 0 .25em; border-radius: 4px; }
@@ -657,6 +659,22 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         rows.slice(head ? 2 : 0).forEach((r) => { if (isSep(r)) return; const tr = el('tr'); cells(r).forEach((c) => { const td = el('td'); inline(td, c); tr.append(td); }); tbody.append(tr); });
         tb.append(tbody); wrapT.append(tb); box.append(reader ? tag(wrapT) : wrapT);
         list = para = null; n += rows.length; k = j - 1; continue;
+      }
+      const hm = line.trim().match(/^<img\b[^>]*\bsrc="([^"]+)"[^>]*>$/i);
+      if (hm) {   // an HTML image (align="right" floats it, width="N%" sizes it): relative files only, like ![...]()
+        const f = el('figure', 'fig'), ok = !/^[a-z]+:|^\/\/|\.\./i.test(hm[1]);
+        const alt = (line.match(/\balt="([^"]*)"/i) || [])[1] || '', w = (line.match(/\bwidth="(\d{1,3})%"/i) || [])[1];
+        if (/\balign="right"/i.test(line)) f.classList.add('fright');
+        if (w && !limit) f.style.width = Math.min(100, Number(w)) + '%';
+        if (ok) { const img = el('img'); img.src = hm[1]; img.alt = alt; img.loading = 'lazy'; f.append(img); } else f.append(el('div', 'marker', alt));
+        box.append(reader ? tag(f) : f); list = para = null; n += 3; continue;
+      }
+      const vm = line.trim().match(/^<video\b[^>]*\bsrc="([^"]+)"[^>]*>(?:[^<]*<\/video>)?$/i);
+      if (vm) {   // an embedded video: a relative file only (published beside the page, like images)
+        const f = el('figure', 'fig vid'), ok = !/^[a-z]+:|^\/\/|\.\./i.test(vm[1]);
+        if (ok && !limit) { const v = el('video'); v.src = vm[1]; v.controls = true; v.preload = 'metadata'; v.playsInline = true; f.append(v); }
+        else f.append(el('div', 'marker', 'Video: ' + vm[1].split('/').pop()));
+        box.append(reader ? tag(f) : f); list = para = null; n += 3; continue;
       }
       const cap = line.match(/^\*Caption:\s*(.*)\*$/);
       if (cap) { const c = el('div', 'figcap', cap[1]); box.append(c); list = para = null; continue; }

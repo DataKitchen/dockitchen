@@ -206,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, app: App, method: str, path: str, query: dict, body: dict | None, nonce: str) -> None:
         if path.startswith("/api/"):
             handler, params = routes.match(method, path)
-            return self._result(handler(Request(method, path, params, query, body, app, nonce)), nonce, api=True)
+            return self._result(handler(Request(method, path, params, query, body, app, nonce, self.headers.get('Range', ''))), nonce, api=True)
         if path.startswith("/static/"):
             if method not in security.SAFE:
                 raise ApiError(405, f"{method} is not allowed here")
@@ -217,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
             if e.status != 404:
                 raise
         else:
-            return self._result(handler(Request(method, path, params, query, body, app, nonce)), nonce, api=False)
+            return self._result(handler(Request(method, path, params, query, body, app, nonce, self.headers.get('Range', ''))), nonce, api=False)
         if method in security.SAFE and routes.page(path) is not None:
             return self._send(200, _shell(app).encode("utf-8"), "text/html; charset=utf-8", nonce, api=False,
                               extra={"Cache-Control": "no-store"})
@@ -239,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(out, Stream):
             return self._stream(out, nonce)
         if isinstance(out, Raw):
-            return self._send(200, out.body, out.content_type, nonce, api=api, extra=out.headers)
+            return self._send(out.status, out.body, out.content_type, nonce, api=api, extra=out.headers)
         if isinstance(out, tuple):
             status, obj = out
             return self._json(status, obj, nonce)

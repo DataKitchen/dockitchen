@@ -22,6 +22,7 @@ from dockitchen.app.routes import ApiError, Raw, Request, route
 
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
           ".svg": "image/svg+xml"}
+VIDEOS = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime"}
 SVG_CSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
 _FONTS = re.compile(r'<link\b[^>]*fonts\.googleapis\.com[^>]*>\s*', re.I)
 _APP_START = '<div class="app">'
@@ -94,7 +95,7 @@ def canvas_data(req: Request) -> Raw:
 def canvas_file(req: Request) -> Raw:
     rel = req.params["path"]
     ext = Path(rel).suffix.lower()
-    if ext not in IMAGES:
+    if ext not in IMAGES and ext not in VIDEOS:
         raise ApiError(404, "no such file")
     with bridge.reads():
         root = _existing(req.params["doc"]).resolve()
@@ -103,6 +104,25 @@ def canvas_file(req: Request) -> Raw:
             raise ApiError(404, "no such file")
         body = target.read_bytes()
     headers = {"Cache-Control": "no-cache"}
+    if ext in VIDEOS:
+        return _video(body, VIDEOS[ext], req.range, headers)
     if ext == ".svg":
         headers["Content-Security-Policy"] = SVG_CSP
     return Raw(body, IMAGES[ext], headers)
+
+
+def _video(body: bytes, ctype: str, rng: str, headers: dict) -> Raw:
+    """A video, whole or one byte range (Safari plays an mp4 only from 206 answers; every browser needs them to seek)."""
+    size = len(body)
+    headers = {**headers, "Accept-Ranges": "bytes"}
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", rng.strip())
+    if not m or (m.group(1) == "" and m.group(2) == ""):
+        return Raw(body, ctype, headers)
+    if m.group(1) == "":                       # the last N bytes
+        start, end = max(0, size - int(m.group(2))), size - 1
+    else:
+        start = int(m.group(1))
+        end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+    if start >= size or start > end:
+        return Raw(b"", ctype, {**headers, "Content-Range": f"bytes */{size}"}, status=416)
+    return Raw(body[start:end + 1], ctype, {**headers, "Content-Range": f"bytes {start}-{end}/{size}"}, status=206)

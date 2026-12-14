@@ -46,6 +46,7 @@ class Request:
     body: dict | None
     server: Any             # the running server.App: root, port, static, site_port
     nonce: str = ""         # this response's CSP nonce (the server also adds it to every <script> of HTML it serves)
+    range: str = ""         # the request's Range header (videos are served in parts)
 
 
 @dataclass
@@ -53,6 +54,7 @@ class Raw:
     body: bytes
     content_type: str
     headers: dict = field(default_factory=dict)
+    status: int = 200
 
 
 @dataclass

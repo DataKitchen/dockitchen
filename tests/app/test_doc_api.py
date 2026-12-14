@@ -38,6 +38,8 @@ def ws(tmp_path_factory):
     d = f.docs / "draft"
     (d / "img").mkdir()
     (d / "img" / "fig.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    (d / "videos").mkdir()
+    (d / "videos" / "clip.mp4").write_bytes(VIDEO)
     (d / "pic.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
     (d / "notes.py").write_text("print('no')\n")
     (f.root / "secret.png").write_bytes(b"\x89PNG outside")
@@ -104,6 +106,23 @@ def test_files_only_inside_doc(app, path):
 def test_image_inside_doc_served(app):
     r = get(app, "/docs/draft/canvas/img/fig.png")
     assert r.status == 200 and r.header("Content-Type") == "image/png" and r.body.startswith(b"\x89PNG")
+
+
+VIDEO = bytes(range(256)) * 4      # 1024 bytes
+
+
+def test_video_served_whole_and_in_ranges(app):
+    r = get(app, "/docs/draft/canvas/videos/clip.mp4")
+    assert r.status == 200 and r.header("Content-Type") == "video/mp4" and r.body == VIDEO
+    assert r.header("Accept-Ranges") == "bytes"
+    r = get(app, "/docs/draft/canvas/videos/clip.mp4", headers={"Range": "bytes=0-1"})
+    assert r.status == 206 and r.body == VIDEO[:2] and r.header("Content-Range") == "bytes 0-1/1024"
+    r = get(app, "/docs/draft/canvas/videos/clip.mp4", headers={"Range": "bytes=1000-"})
+    assert r.status == 206 and r.body == VIDEO[1000:] and r.header("Content-Range") == "bytes 1000-1023/1024"
+    r = get(app, "/docs/draft/canvas/videos/clip.mp4", headers={"Range": "bytes=-24"})
+    assert r.status == 206 and r.body == VIDEO[-24:]
+    r = get(app, "/docs/draft/canvas/videos/clip.mp4", headers={"Range": "bytes=2000-"})
+    assert r.status == 416 and r.header("Content-Range") == "bytes */1024" and r.body == b""
 
 
 def test_svg_sandboxed(app):
