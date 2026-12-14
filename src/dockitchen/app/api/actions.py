@@ -214,11 +214,19 @@ def rebuild(req: Request) -> dict:
     calls: list[list[str]] = []
     files: dict[str, str] = {}
     model_steps = 0
+    checked = [(_ident("step", e.get("step")), _ident("target", e.get("target"), ELEMENT), _text("an edit", e.get("text")))
+               for e in edits]
+    # the edits grouped by draft (first-seen order, each draft's own order kept): `{step}` only knows the call before,
+    # so each draft's edits must run together for every edit to chain onto the last edit on its own draft (A, B, A ->
+    # A, A, B)
+    first = {}
+    for step, _t, _x in checked:
+        first.setdefault(step, len(first))
+    checked.sort(key=lambda e: first[e[0]])
     previous = None
-    for n, e in enumerate(edits, 1):
-        step, target = _ident("step", e.get("step")), _ident("target", e.get("target"), ELEMENT)
-        files[f"edit-{n}.md"] = _text("an edit", e.get("text"))
-        # an edit on the same draft as the one before follows it (the step that one made); else it goes on its own draft
+    for n, (step, target, text) in enumerate(checked, 1):
+        files[f"edit-{n}.md"] = text
+        # the second and later edits on a draft follow the step the one before made; the first goes on the draft
         after = "--after={step}" if step == previous else f"--after={step}"
         previous = step
         calls += [["add", doc, "edit", "--scope=paragraph", f"--target={target}", after,

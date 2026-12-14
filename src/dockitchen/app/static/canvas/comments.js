@@ -2,8 +2,8 @@
 
    panel-top:      "<who> is working on this until HH:MM" with Unclaim (your own claim), or Claim when no one is.
    panel-comments: the threads on the open box's step. The canvas's own inline note is the comment (its author, time
-                   and body); a thread here shows only what it is on ("On p3"), the replies, then Reply, Resolve
-                   and each DKCanvas.commentActions button.
+                   and body, and its DKCanvas.commentActions buttons); a thread here shows only what it is on
+                   ("On p3 · author"), the replies, then Reply and Resolve.
    Everything goes through the host (window.__DK_HOST__.act: claims, claim, unclaim, comment.reply, comment.resolve);
    the comments are the list the canvas last asked the host for (the app's `comments` event). Workspace text only ever
    goes in through textContent. This file runs before host.js, so the host is read when it is needed. */
@@ -18,7 +18,6 @@
   var open = null;           // the open box: {node, step}
   var list = null;           // the document's comments (CLI objects), the last list
   var claimRow;              // this document's claim, null when none; undefined until the first answer
-  var extra = [];            // DKCanvas.commentActions buttons
   var replying = null;       // the comment id whose reply form is open
 
   function host() { return window.__DK_HOST__ || null; }
@@ -29,15 +28,8 @@
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
   function btn(text, cls, run) { var b = el('button', 'btn sm' + (cls ? ' ' + cls : ''), text); b.type = 'button'; b.onclick = run; return b; }
 
-  // DKCanvas.commentActions has no list to read, so this file wraps `add` to learn the buttons. Canvas scripts are
-  // injected sorted by file name and run in that order: a static/canvas/*.js whose name sorts before "comments.js"
-  // registers before the wrap and its button shows only on the canvas's inline notes, not on these threads. Name such
-  // a file after "comments.js" (or register from DOMContentLoaded, which runs after every deferred script).
-  var add0 = cv.commentActions.add;
-  cv.commentActions.add = function (a) {
-    if (a && a.label && typeof a.run === 'function') { extra.push(a); draw(); }
-    return add0.call(cv.commentActions, a);
-  };
+  // DKCanvas.commentActions buttons ("Make this a rule" and the like) show on the canvas's inline note only, never
+  // again on these threads (ruling, 2026-12-13): this file does not wrap or read them.
 
   function clock(d) { return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
   function day(d) { return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
@@ -126,7 +118,6 @@
       });
       sb.dataset.k = 'resolve-' + c.id; acts.append(sb);
     }
-    extra.forEach(function (a) { acts.append(btn(a.label, '', function () { try { a.run(c); } catch (e) { if (window.console) console.error(e); } })); });
     if (acts.childNodes.length) d.append(acts);
     if (replying === c.id && !done) d.append(replyForm(c));
     return d;

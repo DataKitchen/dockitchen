@@ -38,12 +38,13 @@ def _picks(f, doc: str) -> str:
 @pytest.fixture(scope="module")
 def bws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionspage"))
-    for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot"):
+    for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot", "comment-act"):
         _drafted(f, doc)
     _picks(f, "picks-shot")
     _js(f, "new", "seq", "--template", "post", "--input", "title=In sequence")
     _js(f, "comment", "add", "hostile", "--body", HOSTILE, "--step", "s001")
     _js(f, "comment", "add", "comment-shot", "--body", "Say who this is for.", "--step", "s001")
+    _js(f, "comment", "add", "comment-act", "--body", "Name the reader.", "--step", "s001")
     f.responses.write_text("[]")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "more documents")):
@@ -278,6 +279,26 @@ def test_comment_add_reply_resolve_in_panel(page, bproc, bws):
     listed = page.evaluate("(d) => DK.api('/api/docs/' + d + '/comment.list', { method: 'POST', body: {} })", doc)["comments"]
     top = next(c for c in listed if not c.get("thread_parent"))
     assert top["status"] == "resolved" and any(c.get("thread_parent") == top["id"] for c in listed)
+
+
+def test_comment_action_button_only_on_the_inline_note(page, bproc, bws):
+    """A DKCanvas.commentActions button ("Make this a rule" and the like) shows once: on the canvas's inline note of an
+    open comment, never again on the thread below (which keeps Reply and Resolve), and not once it is resolved."""
+    f = open_doc(page, bproc, "/docs/comment-act")
+    f.wait_for_selector(".dkthreads .dkthread")
+    f.evaluate("() => DKCanvas.commentActions.add({ label: 'Try this action', run() { window.__ran = 1; } })")
+    f.wait_for_selector("#insp button:has-text('Try this action')")
+    page.wait_for_timeout(300)
+    assert f.locator("#insp button:has-text('Try this action')").count() == 1
+    assert f.locator("#insp .cm:not(.dkthread) button:has-text('Try this action')").count() == 1
+    assert f.locator(".dkthread button:has-text('Try this action')").count() == 0
+    assert [t.strip() for t in f.locator(".dkthread .dkacts button").all_text_contents()] == ["Reply", "Resolve"]
+    # resolved: no comment action on its note any more, and the note redraws without a reload
+    f.click(".dkthread button:has-text('Resolve')")
+    f.wait_for_selector(".dkthread.done")
+    f.wait_for_selector("#insp .cm.done:not(.dkthread)")
+    f.wait_for_function("() => ![...document.querySelectorAll('#insp button')].some((b) => b.textContent === 'Try this action')")
+    assert f.locator("#insp button:has-text('Try this action')").count() == 0
 
 
 def test_claim_line_and_unclaim(page, bproc, bws):

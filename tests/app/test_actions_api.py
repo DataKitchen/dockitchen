@@ -135,6 +135,20 @@ def test_rebuild_edits_on_two_drafts(ws, app, started):
     assert job["estimate"] is None                      # hand edits only: no model call
 
 
+def test_rebuild_interleaved_edits_chain_per_draft(ws, app, started):
+    """Edits A, B, A: the second A edit chains onto the first A edit (the edits run grouped by draft)."""
+    doc = "commented"
+    _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
+        {"step": "s001", "target": "p1", "text": "a1"}, {"step": "s002", "target": "p1", "text": "b1"},
+        {"step": "s001", "target": "p2", "text": "a2"}]}))
+    (job,) = started.jobs
+    adds = [c for c in job["calls"] if c[:3] == ["add", doc, "edit"]]
+    afters = [next(a for a in c if a.startswith("--after=")) for c in adds]
+    texts = [job["files"][next(a for a in c if a.startswith("--body-file="))[len("--body-file={file:"):-1]]
+             for c in adds]
+    assert list(zip(afters, texts)) == [("--after=s001", "a1"), ("--after={step}", "a2"), ("--after=s002", "b1")]
+
+
 def test_rebuild_with_comments_and_picks_order(ws, app, started):
     doc, review = ws.docs_by_state["waiting-picks"], ws.review_step
     c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Tighter.", "step": "s001"}))["comment"]
