@@ -103,7 +103,7 @@ def build_prompt(step: Step, parent: Document, persona_text: str,
                                  "and </text>. Put anything else after </text>.\n")
     if step.action != "review" and step.extra.get("placeholders"):
         # Added after the template is read, so the template files and their hashes stay as they are; only steps whose
-        # file says `placeholders: true` (made since 0.2.9), so an older step's prompt is byte-for-byte (2026-12-14).
+        # file says `placeholders: true` (made after 0.2.8), so an older step's prompt is byte-for-byte (2026-12-14).
         user = user.rstrip("\n") + "\n\n" + IMAGE_RULE
     if examples:     # a template's examples (Stage 2), appended so the prompt templates and their hashes stay as they are
         user = user.rstrip("\n") + "\n\n" + examples

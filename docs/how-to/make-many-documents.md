@@ -75,8 +75,8 @@ $ dockitchen save-template install-the-tool tool-howto --input title="Install th
 # saved template tool-howto v1 in .../templates/tool-howto; committed ...
 ```
 
-The new template also takes the document's `##` headings as its shape, and its steps, review panel, voice and
-publish destinations. With several good documents, `dockitchen save-template --from <doc> <doc> ... <template>` asks
+The new template also takes the document's `##` headings as its shape, and its steps, review panel, voice, image
+maker (`image_maker:`, what the app's Make image runs) and publish destinations. With several good documents, `dockitchen save-template --from <doc> <doc> ... <template>` asks
 the model once for the shape and rules they share.
 
 ## Pick the examples

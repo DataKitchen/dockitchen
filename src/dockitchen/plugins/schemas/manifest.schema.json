@@ -23,6 +23,6 @@
     "venv": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
              "description": "step: the name of an interpreter in the workspace's `venvs:` the command's {python} runs in"},
     "max_calls": {"type": "integer", "minimum": 1,
-                  "description": "step: the most model calls one run may make (default 1); the app's estimate reads it"}
+                  "description": "step: the most model calls one run may make; a call past it gets a model_error. The app's estimate reads it (1 when unset, and unset means no ceiling)"}
   }
 }

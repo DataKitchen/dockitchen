@@ -132,7 +132,11 @@ def test_agents_md_commands_are_real(tmp_path):
     body.write_text("1. Cut the intro.\n")
     review = "<text>1. [high] Cut the intro.</text>"
     draft = f"<text>{json_cases.DRAFT}</text>"
-    state = {"doc": "beta", "template": "post", "target": "blog", "version": "s001", "file": str(body)}
+    png = tmp_path / "chart.png"        # add-image's file: a 1x1 PNG, on the draft's first paragraph (2026-12-14)
+    png.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478"
+                                  "9c6360000002000001e221bc330000000049454e44ae426082"))
+    state = {"doc": "beta", "template": "post", "target": "blog", "version": "s001", "file": str(body),
+             "id": "p1", "image": str(png)}
     ran = []
 
     def go(cmd, responses=None):

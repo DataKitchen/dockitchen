@@ -30,7 +30,7 @@ TARGET_FORMS = {
     "image": (re.compile(r"img:\S+"), "img:<name>"),
 }
 POSITION_RE = re.compile(r"start|end|after:h:\S+")
-# Writing steps made since 0.2.9 record `placeholders: true`: only they get the image rule in their prompt and the
+# Writing steps made after 0.2.8 record `placeholders: true`: only they get the image rule in their prompt and the
 # placeholder clean-up, so a step recorded before replays byte-for-byte (check-replay compares prompt.md) (2026-12-14)
 PLACEHOLDER_ACTIONS = frozenset({"draft", "revise", "rewrite", "apply-review"})
 

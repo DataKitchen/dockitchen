@@ -136,6 +136,12 @@ Workspace defaults for the engine, as a map. Default: `{}`.
   app's **Review this draft** still runs the meta-review to get the picks, and only the apply waits for Rebuild.
 - `models: {template: <model>}`: the model `dockitchen save-template --from` asks for a template's shape and rules.
   Unset, it uses the engine's judge model.
+- `image_maker: <step plugin>`: the step plugin the app's **Make image** runs, company-wide (newer than 0.2.8). It names a plugin
+  from `plugins:`, an installed entry point or a bundled one (`dockitchen plugins` lists them). A template's top-level
+  `image_maker:` wins over it. A document reads its template's setting from its template snapshot
+  (`recipe/template/`), so adding `image_maker:` to a template reaches documents made earlier only after their
+  template is upgraded (`dockitchen template upgrade`); `defaults.image_maker` reaches every document at once. With
+  neither, the app shows no Make image button. The org pack's `defaults` may set it too; the workspace file wins.
 
 ### `audiences`
 

@@ -17,7 +17,7 @@ A step manifest (plugin.yaml, an entry point's STEP dict or a bundled dict):
     files: [shout.py]                   # hashed with the manifest into the step's `code` input
     secrets: [SHOUT_TOKEN]              # the only keys the step sees, as env vars (a step file may narrow them)
     venv: alt                           # a name in the workspace's `venvs:`; {python} becomes that interpreter
-    max_calls: 2                        # the most model calls a run may make (default 1)
+    max_calls: 2                        # the most model calls a run may make (enforced; the app shows 1 when unset)
     timeout: 600                        # seconds, model callbacks included; the process group is killed after it
     reproducible: true                  # false: a rerun reuses the prior run unless its inputs changed
 
