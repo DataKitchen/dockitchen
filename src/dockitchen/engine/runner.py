@@ -24,7 +24,7 @@ from dockitchen.backends import BackendError, Completion
 from dockitchen.backends.images import NoImageBackend, get_image_backend
 from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths, docs_root
-from dockitchen.engine.document import Document, Element
+from dockitchen.engine.document import Document, Element, image_requests_to_placeholders
 from dockitchen.engine.guard import run_guard
 from dockitchen.engine.locks import load_locks
 from dockitchen.engine.personas import Persona, load_persona, run_check
@@ -355,6 +355,11 @@ def _replace_scope(d: Document, step: Step, new: list[Element]) -> None:
         d.replace(step.target, new)
 
 
+def _placeholders(r: _Run, d: Document) -> Document:
+    """A writing step's output with image requests turned into placeholders, before ids are finished (2026-12-14)."""
+    return image_requests_to_placeholders(d, _used_ids(r.doc, r.parent))
+
+
 def _finish_ids(r: _Run, d: Document, draft_document: bool = False) -> None:
     used = _used_ids(r.doc, r.parent)
     if draft_document:
@@ -446,7 +451,7 @@ def _text_action(r: _Run, backend) -> Document:
     except OutputError as e:
         raise _Stopped("output-error", str(e))
     if st.scope == "document":
-        d = result
+        d = _placeholders(r, result)
         allowed = {"t"} | set(r.parent.ids())
         if st.action == "draft" and previous is not None:
             allowed |= set(previous.ids())
@@ -454,6 +459,7 @@ def _text_action(r: _Run, backend) -> Document:
         _finish_ids(r, d, draft_document=True)
     else:
         d = copy.deepcopy(r.parent)
+        result = _placeholders(r, Document(result)).elements
         if st.action == "draft" and st.scope == "section":
             allowed = {st.target}
             if previous is not None and st.target in previous.ids():
