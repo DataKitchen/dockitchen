@@ -40,7 +40,7 @@ The object has exactly these two keys. `error` is one sentence; stderr holds the
 
 Anything a child process writes (git, a step, a plugin) goes to stderr, so stdout stays one object. `--json` may stand
 anywhere before `--`. Four commands have no `--json`: `hook` (it must stay silent), `mcp` (stdout is the protocol),
-`job run` (the worker of a background job) and `app` (its stdout is the link line).
+`job run` (the worker of a background job) and `app` (its stdout is the link line, and it runs until stopped).
 
 ## Step-making commands
 
@@ -57,6 +57,8 @@ root (`<docs>/<doc>/build/<id>`; `<docs>/<doc>/recipe` for `seed`), or absolute 
 the root. The line is printed on exit 0 and 1. With `--json` the same facts are the keys `doc`, `step` and `path`.
 When `git.sync` is `auto`, `commit` (the sha) and `pushed` are there too. A push that did not happen is also in
 `warnings`.
+While `dockitchen app` runs on the workspace, the line `open: <link>` comes just before `step <id>: <folder>`, and
+`--json` adds `url` (the same link, which opens the app on that step). With no app running neither is there.
 
 ## Every command's keys
 

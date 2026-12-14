@@ -46,7 +46,9 @@ def test_action_yml_is_composite_bash_from_action_path():
     assert all("${{" not in s["run"] for s in runs), "an input is interpolated into a script (injection)"
     assert call["env"] == {"DOCKITCHEN_MODE": "${{ inputs.mode }}", "DOCKITCHEN_ARGS": "${{ inputs.args }}","DOCKITCHEN_GIT_NAME": "${{ inputs.git-name }}",
                            "DOCKITCHEN_GIT_EMAIL": "${{ inputs.git-email }}",
-                           "DOCKITCHEN_CI_BACKEND": "${{ inputs.backend }}"}
+                           "DOCKITCHEN_CI_BACKEND": "${{ inputs.backend }}",
+                           "DOCKITCHEN_TRUST": "${{ inputs.trust }}"}
+    assert ins["trust"]["default"] == "all"
 
 
 def test_action_yml_in_leak_scan():

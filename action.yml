@@ -16,6 +16,9 @@ inputs:
   backend:
     description: Model backend for ci (sets WRITER_BACKEND); empty keeps the workspace default
     default: ""
+  trust:
+    description: "Whether the workspace's own code runs without asking: all (default) or refuse. Sets DOCKITCHEN_TRUST"
+    default: all
 runs:
   using: composite
   steps:
@@ -32,3 +35,4 @@ runs:
         DOCKITCHEN_GIT_NAME: ${{ inputs.git-name }}
         DOCKITCHEN_GIT_EMAIL: ${{ inputs.git-email }}
         DOCKITCHEN_CI_BACKEND: ${{ inputs.backend }}
+        DOCKITCHEN_TRUST: ${{ inputs.trust }}
