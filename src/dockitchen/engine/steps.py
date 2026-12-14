@@ -30,6 +30,9 @@ TARGET_FORMS = {
     "image": (re.compile(r"img:\S+"), "img:<name>"),
 }
 POSITION_RE = re.compile(r"start|end|after:h:\S+")
+# Writing steps made after 0.2.8 record `placeholders: true`: only they get the image rule in their prompt and the
+# placeholder clean-up, so a step recorded before replays byte-for-byte (check-replay compares prompt.md) (2026-12-14)
+PLACEHOLDER_ACTIONS = frozenset({"draft", "revise", "rewrite", "apply-review"})
 
 
 @dataclass
@@ -79,6 +82,8 @@ def save_step(step: Step) -> None:
         raise ValueError(f"step {step.id} has no path")
     if ids.is_new_id(step.id) and not step.path.exists() and "by" not in step.extra:
         step.extra["by"] = made_by()      # a new step only: an old step's file is never rewritten for it
+    if step.action in PLACEHOLDER_ACTIONS and not step.path.exists() and "placeholders" not in step.extra:
+        step.extra["placeholders"] = True     # a new file only (every way a step is made comes here); never an old one
     meta = {}
     for k in KEY_ORDER:
         v = getattr(step, k)

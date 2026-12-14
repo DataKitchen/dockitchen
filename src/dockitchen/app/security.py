@@ -9,7 +9,8 @@ request passes `check`, in this order:
 3. `Sec-Fetch-Site`, when sent, is `same-origin` or `none`, and `Origin`, when sent, is this app's (else 403);
 4. the cookie holds the token (else 401: "open the app with the link `dockitchen app` printed");
 5. every method but GET and HEAD also needs `Origin` present, `Content-Type: application/json`, the header
-   `X-DocKitchen-Token` equal to the token (CSRF), and a body of at most 1 MiB (413).
+   `X-DocKitchen-Token` equal to the token (CSRF), and a body of at most `body_limit(path)` bytes (413): 1 MiB, but
+   14 MB for exactly `/api/docs/<doc>/image.add` (an upload: 10 MB of image as base64).
 
 Tokens are compared with `hmac.compare_digest`. A security header sent twice is refused (400). Every response carries
 `headers(nonce, api)`; the server adds the response's nonce to every `<script>` tag of the HTML it serves
@@ -26,6 +27,8 @@ from urllib.parse import parse_qs
 
 TOKEN_HEADER = "X-DocKitchen-Token"
 MAX_BODY = 1024 * 1024          # bytes in a request body
+IMAGE_ADD_BODY = 14_000_000     # bytes in an image.add body: 10 MB of image as base64 (4/3) plus the JSON (2026-12-14)
+_IMAGE_ADD = re.compile(r"/api/docs/[a-z0-9][a-z0-9-]*/image\.add")    # a document name, as mcp_tools.DOC
 SAFE = ("GET", "HEAD")
 CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
@@ -108,6 +111,11 @@ def set_cookie(token: str, port: int) -> str:
     return f"{cookie_name(port)}={token}; HttpOnly; SameSite=Strict; Path=/"
 
 
+def body_limit(path: str) -> int:
+    """The most bytes a request body to `path` may have: `IMAGE_ADD_BODY` only for exactly `/api/docs/<doc>/image.add`."""
+    return IMAGE_ADD_BODY if _IMAGE_ADD.fullmatch(path) else MAX_BODY
+
+
 def check(method: str, path: str, headers: Mapping[str, str], token: str, port: int, *,
           cookie_required: bool = True) -> tuple[int, str] | None:
     """None when the request may go on, else (status, one-line reason). `cookie_required=False` only for the
@@ -140,8 +148,9 @@ def check(method: str, path: str, headers: Mapping[str, str], token: str, port: 
     length = h.get("content-length", "0").strip()
     if not length.isdigit():
         return 400, "Content-Length is not a number"
-    if int(length) > MAX_BODY:
-        return 413, f"the body is larger than {MAX_BODY} bytes"
+    limit = body_limit(path)
+    if int(length) > limit:
+        return 413, f"the body is larger than {limit} bytes"
     return None
 
 

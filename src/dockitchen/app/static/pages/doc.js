@@ -7,8 +7,8 @@
 
    The canvas host (window.__DK_HOST__ inside the frame):
      mode 'app', readOnly, readOnlyText, openOn {step, panel}, theme, wait ("Wait: <word>" while a job runs), user,
-     data() -> Promise<data.json>, onData(cb), onTheme(cb), can(name), act(name, payload) -> Promise<object>,
-     attach(DKCanvas).
+     imageMaker ({name, max_calls} or null), data() -> Promise<data.json>, onData(cb), onTheme(cb), can(name),
+     act(name, payload) -> Promise<object>, attach(DKCanvas).
    act(name, payload) runs DK.hostActions[name](payload, {doc, state, canvas}); a name with no registered action makes
    can() false and the canvas hides its control. A handler resolves {cancelled: true} when the person cancels its own
    confirm (the canvas then keeps its unsent changes). Comment and claim names also need the document's
@@ -31,13 +31,14 @@
     if (!st || !st.state || st.state.key === 'broken' || !handler(name)) return false;
     if (/^comment\./.test(name) && !st.state.comments_enabled && !isRead(name)) return false;
     if (/^(claim|unclaim|claims)$/.test(name) && !st.state.claims_enabled && !isRead(name)) return false;
+    if (name === 'image.make' && !st.state.image_maker) return false;     // Make image needs the document's maker (2026-12-14)
     return !st.state.read_only || !!isRead(name);
   }
 
   function makeHost(st) {
     var dataCbs = [], themeCbs = [];
     var host = {
-      mode: 'app', readOnly: false, readOnlyText: '', openOn: { step: st.step, panel: st.step ? 'text' : 'diagram' },
+      mode: 'app', readOnly: false, readOnlyText: '', imageMaker: null, openOn: { step: st.step, panel: st.step ? 'text' : 'diagram' },
       theme: DK.theme.get(), wait: '', user: '',
       data: function () { return st.ready.then(function () { return DK.api(canvasBase(st) + 'data.json'); }); },
       onData: function (cb) { dataCbs.push(cb); },
@@ -74,6 +75,7 @@
       st.state = s;
       var h = st.host;
       h.readOnly = !!s.read_only; h.readOnlyText = s.read_only ? s.guide : '';
+      h.imageMaker = s.image_maker || null;      // {name, max_calls}: Make image's "Up to N model calls" (2026-12-14)
       h.openOn = s.open_on || { step: null, panel: 'diagram' };
       h.wait = s.key === 'running' ? 'Wait: ' + s.word : '';
       document.title = (s.title || st.doc) + ' · DocKitchen';

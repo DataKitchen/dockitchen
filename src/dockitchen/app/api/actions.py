@@ -16,15 +16,28 @@
     POST /api/docs/{doc}/claim                 claim [--hours]
     POST /api/docs/{doc}/unclaim               unclaim
     POST /api/docs/{doc}/claims                claims (this document's)                 -> {claims}
+    POST /api/docs/{doc}/image.add             add-image --file|--url --alt-file [--caption-file] [--where] [--after]
+                                                                                    -> {step, path, image}
+    POST /api/docs/{doc}/image.make       job  add plugin --plugin=<maker> [--after] --set where=…, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
 text (a comment, a reply, a hand edit, the points, the versions' instructions) goes to the command in a file; the one
 text passed as an option value is a comment's quote (at most 500 characters), on a synchronous call whose argv travels
 on stdin (`bridge.run_cli`). A job's `tool` names the action, so `docstate` words it. A document saved with a newer
 dockitchen takes no change (409); its comments and claims still list.
+
+`image.add` (2026-12-14) is the one route whose body may reach 14 MB (`security.body_limit`): `{target, alt,
+caption?, where?, file: {name, data_base64}} | {..., url}`. The upload is decoded and checked (at most 10 MB, a PNG,
+JPEG, WebP or GIF by its first bytes) before anything is written; its bytes go to the command as a file in a private
+folder that is removed when it ends, as do the description and caption. A target not in the current draft is 409, and
+so is a `step` (the draft the canvas showed) that is no longer the current one.
+`image.make` runs the document's image maker (`runner.image_maker_for`: the template's, else the company-wide one);
+400 when there is none.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 
 import yaml
@@ -46,6 +59,12 @@ INSTRUCTION_MAX = 4000      # characters in a version's instruction
 QUOTE_MAX = 500
 MAX_EDITS = 200
 MAX_VERSIONS = 8
+ALT_MAX = 1000              # characters in an image's description
+CAPTION_MAX = 2000
+URL_MAX = 2048
+WHERE = re.compile(r"after|replace")
+_URL = re.compile(r"https?://[^\s\x00-\x1f\x7f]+", re.I)
+_NOT_IN_DRAFT = re.compile(r"^(target \S+ is not in the current draft$|the draft changed: )")
 
 
 # ---- checks ----
@@ -440,3 +459,108 @@ def claims(req: Request) -> dict:
     doc = _doc(req, write=False)
     out = bridge.run_cli(["claims"])
     return {"claims": [c for c in out.get("claims") or [] if isinstance(c, dict) and c.get("doc") == doc]}
+
+
+# ---- images (2026-12-14) ----
+
+def _where(value) -> str | None:
+    if value is None or value == "":
+        return None
+    return _ident("where", value, WHERE)
+
+
+def _upload(value) -> bytes:
+    """The upload's bytes, checked before anything is written: base64, at most 10 MB, a PNG, JPEG, WebP or GIF."""
+    from dockitchen import images_store
+    if not isinstance(value, dict) or not isinstance(value.get("data_base64"), str):
+        raise ApiError(400, "file must be {name, data_base64}")
+    name = value.get("name")
+    if name is not None and (not isinstance(name, str) or len(name) > 255):
+        raise ApiError(400, "the file's name is not valid")
+    raw = value["data_base64"]
+    if len(raw) > (images_store.MAX_IMAGE_BYTES // 3 + 1) * 4 + 4:     # its decoded size is over the limit for sure
+        raise ApiError(400, f"the image is larger than {images_store._mb(images_store.MAX_IMAGE_BYTES)}")
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError(400, "the file is not base64") from None
+    if len(data) > images_store.MAX_IMAGE_BYTES:
+        raise ApiError(400, f"the image is larger than {images_store._mb(images_store.MAX_IMAGE_BYTES)}")
+    if images_store.sniff_type(data) is None:
+        raise ApiError(400, "the file is not a PNG, JPEG, WebP or GIF")
+    return data
+
+
+def _url(value) -> str:
+    """An http(s) URL on one line; the command fetches it and checks every address it resolves to is public."""
+    if not isinstance(value, str) or len(value) > URL_MAX or not _URL.fullmatch(value):
+        raise ApiError(400, "the URL must be an http or https address")
+    # {file:...} would be swapped for a local path (with the account name) and sent to the host; {step} cannot resolve
+    if _PLACEHOLDER.search(value):
+        raise ApiError(400, "the URL may not hold {step} or {file:...}")
+    return value
+
+
+@route("POST", "/api/docs/{doc}/image.add")
+def image_add(req: Request) -> dict:
+    """`{target, alt, caption?, where?, file: {name, data_base64}} | {..., url}` -> `{step, path, image}`."""
+    doc, b = _doc(req), _body(req)
+    target = _ident("target", b.get("target"), ELEMENT)
+    alt = _text("the description", b.get("alt"), ALT_MAX)
+    caption = b.get("caption")
+    if caption not in (None, ""):
+        caption = _text("the caption", caption, CAPTION_MAX)
+    where = _where(b.get("where"))
+    shown = None if b.get("step") is None else _ident("step", b.get("step"))    # the draft the canvas showed
+    has_file, has_url = b.get("file") is not None, b.get("url") not in (None, "")
+    if has_file == has_url:
+        raise ApiError(400, "give the image as a file or a URL, not both and not neither")
+    files: dict[str, str | bytes] = {"alt.txt": alt}
+    argv = ["add-image", doc, f"--target={target}", "--alt-file={file:alt.txt}"]
+    if has_file:
+        files["image.bin"] = _upload(b["file"])
+        argv.append("--file={file:image.bin}")
+    else:
+        argv.append(f"--url={_url(b['url'])}")
+    if caption:
+        files["caption.txt"] = caption
+        argv.append("--caption-file={file:caption.txt}")
+    if where:
+        argv.append(f"--where={where}")
+    if shown:
+        argv.append(f"--after={shown}")
+    _no_live_job(doc)                   # the edit step would go on top of steps a running job is changing
+    out = bridge.run_cli(argv, files, raise_on_error=False)
+    if "error" in out:
+        err = str(out["error"])
+        # the draft changed under the canvas (the target is gone): a conflict, not a bad request
+        status = 409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400
+        raise ApiError(status, err)
+    return {"step": out.get("step"), "path": out.get("path"), "image": out.get("image")}
+
+
+@route("POST", "/api/docs/{doc}/image.make")
+def image_make(req: Request) -> dict:
+    """`{target, description, where?}`: a job of the document's image maker, its estimate the maker's `max_calls`."""
+    doc, b = _doc(req), _body(req)
+    target = _ident("target", b.get("target"), ELEMENT)
+    description = _text("the description", b.get("description"), INSTRUCTION_MAX)
+    where = _where(b.get("where"))
+    shown = None if b.get("step") is None else _ident("step", b.get("step"))    # the draft the canvas showed
+    from dockitchen.engine import runner
+    from dockitchen.engine.steps import get_current
+    with bridge.reads():
+        if shown and shown != get_current(doc):
+            raise ApiError(409, f"the draft changed: {shown} is not the current version; reload it and try again")
+        maker = runner.image_maker_for(doc)
+        if maker is None:
+            raise ApiError(400, "this document has no image maker")
+        maker = _ident("image maker", maker, NAME)      # checked before it goes anywhere, the estimate included
+        calls = runner.plugin_max_calls(maker)
+    scope = "image" if target.startswith("img:") else "paragraph"
+    # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
+    where = where or ("replace" if scope == "image" else "after")
+    after = [f"--after={shown}"] if shown else []
+    return _job("image.make", doc, [["add", doc, "plugin", f"--plugin={maker}", f"--scope={scope}", f"--target={target}",
+                                     *after, "--set", f"where={where}", "--body-file={file:description.md}"],
+                                    ["run", doc, "{step}"]], {"description.md": description}, calls)

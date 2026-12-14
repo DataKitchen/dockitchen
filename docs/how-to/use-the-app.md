@@ -66,6 +66,27 @@ A document saved with a newer dockitchen opens read only. The bar says "Saved wi
 
 Picks on a review that is already applied are not changed in the app. Ask Claude to change them.
 
+## Images
+
+On the latest draft, when it can change (not read only, not made from an earlier brief), **Add image** and **Make
+image** sit beside **Comment** on the paragraph or image you point at.
+
+- **Add image**: drop a file, paste one, or give its address (http or https; it must be a public address). PNG, JPEG,
+  WebP or GIF, up to 10 MB. Alt text is required; the caption is optional. **Where**: after the paragraph, or on an
+  image after it or in its place (the default). No model call: it is a hand edit step, and the file is saved in the
+  document's `images/out/` folder.
+- **Make image**: say what the picture should show. The dialog says "Up to N model calls" for the document's image
+  maker, and it never makes more. It runs as a job; the image shows when the job is done. The first time a maker's
+  code runs, the app asks you to trust it (**Run it**). The button shows only when the document has an image maker
+  (its template's `image_maker`, or `defaults.image_maker` in the workspace file or org pack). Make image on a picture
+  the maker made draws it again from the new description.
+
+If the draft changed after the page showed it (someone else's step, say), either button answers "the draft changed"
+and changes nothing; reload and try again.
+
+A picture the writer could not make shows as a dashed **Missing image** box with its description and the same two
+buttons. Either one replaces the box by default.
+
 ## Jobs
 
 **Jobs** (top right) lists the drafts, reviews, rebuilds and publishes you started, running first. Each shows its

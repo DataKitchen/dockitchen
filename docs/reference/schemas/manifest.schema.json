@@ -19,6 +19,10 @@
     "module": {"type": "string", "description": "destination (required): a .py file, relative to the manifest, that defines DESTINATION (a class or an object with validate, preview and publish)"},
     "files": {"type": "array", "items": {"type": "string"},
               "description": "step: files (relative to the manifest's folder) hashed with the manifest into the step's code input"},
-    "reproducible": {"type": "boolean", "description": "step: false reuses the prior run unless its inputs changed"}
+    "reproducible": {"type": "boolean", "description": "step: false reuses the prior run unless its inputs changed"},
+    "venv": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+             "description": "step: the name of an interpreter in the workspace's `venvs:` the command's {python} runs in"},
+    "max_calls": {"type": "integer", "minimum": 1,
+                  "description": "step: the most model calls one run may make; a call past it gets a model_error. The app's estimate reads it (1 when unset, and unset means no ceiling)"}
   }
 }

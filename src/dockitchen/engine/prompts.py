@@ -27,6 +27,11 @@ class Prompt:
     template_hash: str
 
 
+IMAGE_RULE = ("When the text needs an image you cannot supply, write a placeholder: a marker line "
+              "<!-- img:<name> placeholder --> then ![<what the image shows>](pending). Write that, never an image line "
+              "with an invented path and never a bare [image needed] paragraph.")
+
+
 def _fill(template: str, values: dict[str, str]) -> str:
     # One pass, so placeholder-like text inside inserted values is never re-expanded.
     return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), ""), template)
@@ -96,6 +101,10 @@ def build_prompt(step: Step, parent: Document, persona_text: str,
         if cut >= 0:
             user = user[:cut] + ("Answer in the format your instructions give. Put the whole answer between <text> "
                                  "and </text>. Put anything else after </text>.\n")
+    if step.action != "review" and step.extra.get("placeholders"):
+        # Added after the template is read, so the template files and their hashes stay as they are; only steps whose
+        # file says `placeholders: true` (made after 0.2.8), so an older step's prompt is byte-for-byte (2026-12-14).
+        user = user.rstrip("\n") + "\n\n" + IMAGE_RULE
     if examples:     # a template's examples (Stage 2), appended so the prompt templates and their hashes stay as they are
         user = user.rstrip("\n") + "\n\n" + examples
     return Prompt(system=persona_text, user=user, template_hash=sha(template))

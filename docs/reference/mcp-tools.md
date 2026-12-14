@@ -51,6 +51,10 @@ Arguments in more detail:
 - `request_publish` `settings` is an object of publish settings such as `slug`, `description` and `tags`.
 - `comment_add` `request: true` needs `assign`, a list of people.
 
+Images have no tool yet. To put in an image you have, run `dockitchen add-image`; to have the document's image maker
+draw one, `dockitchen add <doc> plugin --plugin <maker> ...` then `dockitchen run` (see
+[Make an image maker](../how-to/write-a-step.md#make-an-image-maker); `dockitchen status <doc>` names the maker).
+
 ## Background jobs
 
 A step-making tool starts a job and answers `{job, status, doc, estimate_calls, next}` at once. `draft`, `run_step`,

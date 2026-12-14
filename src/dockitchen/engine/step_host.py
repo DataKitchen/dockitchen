@@ -16,6 +16,8 @@ A step manifest (plugin.yaml, an entry point's STEP dict or a bundled dict):
                                         # manifest's folder resolves to it
     files: [shout.py]                   # hashed with the manifest into the step's `code` input
     secrets: [SHOUT_TOKEN]              # the only keys the step sees, as env vars (a step file may narrow them)
+    venv: alt                           # a name in the workspace's `venvs:`; {python} becomes that interpreter
+    max_calls: 2                        # the most model calls a run may make (enforced; the app shows 1 when unset)
     timeout: 600                        # seconds, model callbacks included; the process group is killed after it
     reproducible: true                  # false: a rerun reuses the prior run unless its inputs changed
 
@@ -84,12 +86,13 @@ def manifest_dir(manifest: dict) -> Optional[Path]:
     return Path(p).resolve().parent if p else None
 
 
-def command(manifest: dict) -> list[str]:
-    """The argv: "{python}" is sys.executable; an entry naming a file in the manifest's folder becomes its path."""
+def command(manifest: dict, python: Optional[str] = None) -> list[str]:
+    """The argv: "{python}" is `python` (a workspace venv's interpreter) or sys.executable; an entry naming a file in
+    the manifest's folder becomes its path."""
     folder = manifest_dir(manifest)
     out = []
     for arg in manifest.get("command") or []:
-        arg = str(arg).replace("{python}", sys.executable)
+        arg = str(arg).replace("{python}", python or sys.executable)
         if folder is not None and not Path(arg).is_absolute() and (folder / arg).is_file():
             arg = str(folder / arg)
         out.append(arg)
@@ -124,6 +127,14 @@ def minimal_env(secrets: list[str]) -> dict[str, str]:
             env[name] = value
     if portable.WINDOWS:
         env["PYTHONUTF8"] = "1"        # a Python step reads and writes UTF-8 whatever the console code page
+    return env
+
+
+def plugin_env(secrets: list[str], pythonpath: list[str]) -> dict[str, str]:
+    """minimal_env plus PYTHONPATH, so a step run in another venv can import dockitchen.step_api (2026-12-14)."""
+    env = minimal_env(secrets)
+    if pythonpath:
+        env["PYTHONPATH"] = os.pathsep.join(str(p) for p in pythonpath)
     return env
 
 
@@ -162,24 +173,26 @@ def _check_message(msg, schemas: dict) -> Optional[str]:
 
 
 def run_plugin_step(manifest: dict, job: dict, *, model_cb: ModelCallback,
-                    timeout: Optional[float] = None) -> StepResult:
+                    timeout: Optional[float] = None, python: Optional[str] = None,
+                    pythonpath: Optional[list[str]] = None) -> StepResult:
     """Run one step plugin. `job` holds the job line's fields except `type` and `api_version` (document, target, note,
     params, sources, run_dir, doc_root); `secrets` is filled from the manifest. `timeout` defaults to the manifest's
-    `timeout:`, else 600 s. See the module docstring for what raises and what is returned."""
+    `timeout:`, else 600 s; `python` replaces {python} in the command and `pythonpath` goes on PYTHONPATH. See the module docstring for what raises and what is returned."""
     from dockitchen.plugins.registry import API_VERSION
     secrets = [str(s) for s in manifest.get("secrets") or []]
     limit = float(timeout if timeout is not None else manifest.get("timeout") or DEFAULT_TIMEOUT)
     run_dir = Path(job["run_dir"])
     schemas = _schemas()
     res = StepResult()
-    argv = command(manifest)
+    argv = command(manifest, python)
     if not argv:
         res.error = "the manifest has no command"
         return res
     job_line = json.dumps({"type": "job", "api_version": API_VERSION, **job, "secrets": secrets}) + "\n"
     try:
         proc = portable.popen_group(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", cwd=str(run_dir), env=minimal_env(secrets))
+                                text=True, encoding="utf-8", cwd=str(run_dir),
+                                env=plugin_env(secrets, pythonpath or []))
     except OSError as e:
         res.error = f"could not start {argv[0]}: {e}"
         return res

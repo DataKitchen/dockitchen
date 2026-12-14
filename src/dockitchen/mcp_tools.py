@@ -399,15 +399,19 @@ def _substitute(argv: list[str], folder: Path | None) -> list[str]:
     return [jobs._SUB.sub(one, a) for a in argv]
 
 
-def run_sync(argv: list[str], root: Path, files: dict[str, str]) -> dict:
-    """Run `dockitchen --json <argv>` in a child process (argv on its stdin); its JSON object."""
+def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes]) -> dict:
+    """Run `dockitchen --json <argv>` in a child process (argv on its stdin); its JSON object. `files` are text, or
+    bytes (the app's image upload), in a folder only this user can read, removed when the command ends."""
     folder = None
     try:
         if files:
             folder = _state_dir(root) / secrets.token_hex(8)
-            folder.mkdir()
+            folder.mkdir(mode=0o700)
             for name, text in files.items():
-                (folder / name).write_bytes(text.encode("utf-8"))
+                data = text if isinstance(text, bytes) else text.encode("utf-8")
+                fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
         argv = _substitute(argv, folder)
         proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env=_env(root),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None)

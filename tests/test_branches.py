@@ -52,8 +52,8 @@ def test_branch_makes_versions_and_heads(doc, picks):
     assert all(s.after == "s001" and s.scope == "document" for s in made)
     assert made[1].body.strip() == "Cut for health commercial leaders."
     assert made[0].persona == "writers/acme-writer"
-    assert [s.extra for s in made] == [{"branch": "s001", "version": "acme"},
-                                       {"branch": "s001", "version": "health"}]
+    assert [s.extra for s in made] == [{"branch": "s001", "version": "acme", "placeholders": True},
+                                       {"branch": "s001", "version": "health", "placeholders": True}]
     assert "Cut for health commercial leaders." in latest_document(D, made[1].id).render()
     h = branches.heads(D)
     assert h["acme"]["step"] == made[0].id and h["acme"]["slug"] == D
@@ -75,7 +75,7 @@ def test_then_review_runs_per_version(doc, picks):
     steps = by_id()
     for name in ("acme", "health"):
         ap = steps[out["versions"][name]]
-        assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": name}
+        assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": name, "placeholders": True}
         rv = steps[ap.after]
         assert rv.action == "review" and rv.reviewers == REVIEWERS
         assert rv.extra == {"branch": "s001", "version": name}
@@ -427,7 +427,7 @@ def test_resume_finishes_a_versions_review_round_that_stopped(doc, picks):
     assert again["error"] is None, again
     steps = by_id()
     ap = steps[again["versions"]["health"]]
-    assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": "health"}
+    assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": "health", "placeholders": True}
     rv = steps[ap.after]
     assert rv.action == "review" and rv.after == root and latest_document(D, ap.id) is not None
     assert len([s for s in steps.values() if s.action == "review" and s.extra.get("version") == "health"]) == 1

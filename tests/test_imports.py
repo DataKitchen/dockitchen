@@ -82,8 +82,16 @@ SRC = PKG.parent
 # into one "N steps hidden" card in the lane (never cutting a loop), and the Publish ovals move in after the folds.
 # Same day (0.2.8): an edited brief's "Not run yet" row is left out of the history fold (it was hidden and its frame
 # thrown 27,000px left, so Fit zoomed the canvas blank) and folds on its own: the edited seed, one card, the last two.
+# 2026-12-14 (images from the app, Task 8): in the app, flow_canvas.html shows Add image and Make image beside the
+# hovered draft paragraph's Comment (Make image only when the host's can() says so), their dialogs (file, paste or
+# URL with alt text, caption and where; a description with "Up to N model calls"), and renders a `pending` image as a
+# dashed Missing image box with the same two buttons (claude.ai mode: the box only, no buttons).
+# Same day (Task 8 review): above a paragraph with no room to its right, the buttons' row starts a second row above
+# instead of running off the panel's left edge (the column beside a paragraph and the resting layout are unchanged).
+# Same day (final review): the Add image and Make image dialogs send the step of the draft on screen, so the server
+# refuses (409) an image for a draft that is no longer the current one instead of placing it on another.
 ASSET_SHA256 = {
-    "flow_canvas.html": "b5b6be4178ce39edabbc1c8e014514125845621895f7ff393c1b979994a4222d",
+    "flow_canvas.html": "19aad71d9c13858286f84c4c6fcdc74254d45931607611673b55eac72343bd22",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
     "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

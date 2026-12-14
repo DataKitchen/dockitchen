@@ -68,6 +68,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | Command | Schema file | Keys |
 | --- | --- | --- |
 | `add` | `add.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `add-image` | `add-image.json` | `doc`, `step`, `path`, `url`, `image` (the stored file), `commit`, `pushed` |
 | `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `audit` | `audit.json` | `workspace`, `runs_code`, `hosts`, `notes` |
 | `batch` | `batch.json` | `doc`, `step`, `path`, `calls`, `stop`, `created`, `failed`, `commit`, `pushed` |
@@ -131,7 +132,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `site build` | `site-build.json` | `pages`, `out` |
 | `site check` | `site-check.json` | `ok`, `problems`, `unchecked` |
 | `site workflow` | `site-workflow.json` | (none) |
-| `status` | `status.json` | `doc`, `current`, `main`, `steps`, `placeholders`, `problems` |
+| `status` | `status.json` | `doc`, `current`, `main`, `steps`, `placeholders`, `image_maker`, `problems` |
 | `sync` | `sync.json` | `branch`, `pulled`, `pushed`, `ahead`, `behind` |
 | `template adopt` | `template-adopt.json` | `doc`, `template`, `version`, `mode`, `from`, `stale`, `replay_calls` |
 | `template apply-edit` | `template-apply-edit.json` | `template`, `version`, `commit`, `pushed`, `changed`, `files`, `push_error`, `note`, `rebuilt`, `switch` |

@@ -24,7 +24,7 @@ from dockitchen.backends import BackendError, Completion
 from dockitchen.backends.images import NoImageBackend, get_image_backend
 from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths, docs_root
-from dockitchen.engine.document import Document, Element
+from dockitchen.engine.document import Document, Element, image_requests_to_placeholders
 from dockitchen.engine.guard import run_guard
 from dockitchen.engine.locks import load_locks
 from dockitchen.engine.personas import Persona, load_persona, run_check
@@ -292,7 +292,14 @@ def edit_base(doc: Document, scope: str, target: str) -> str:
     """The hash an edit step's `base:` must hold: the target as it was when edited."""
     if scope in ("section", "subsection"):
         return sha(Document(elements=[doc.get(i) for i in doc.scope_ids(scope, target)]).render())
-    return sha(doc.get(target).text)
+    return sha(_target_text(doc.get(target)))
+
+
+def _target_text(el: Element) -> str:
+    """What an edit of one element starts from: its text, or an image's block without the marker (2026-12-14)."""
+    if el.kind == "image" and el.image:
+        return Document(elements=[Element("", "image", None, "", el.image)]).render().rstrip("\n")
+    return el.text
 
 
 def _root_rel(doc: str, run_dir: Path, name: str) -> str:
@@ -346,6 +353,14 @@ def _replace_scope(d: Document, step: Step, new: list[Element]) -> None:
         d.elements[i:i + len(ids)] = new
     else:
         d.replace(step.target, new)
+
+
+def _placeholders(r: _Run, d: Document) -> Document:
+    """A writing step's output with image requests turned into placeholders, before ids are finished (2026-12-14).
+    Only a step recorded with `placeholders: true`: an older step's output is kept as 0.2.8 made it."""
+    if not r.step.extra.get("placeholders"):
+        return d
+    return image_requests_to_placeholders(d, _used_ids(r.doc, r.parent))
 
 
 def _finish_ids(r: _Run, d: Document, draft_document: bool = False) -> None:
@@ -439,7 +454,7 @@ def _text_action(r: _Run, backend) -> Document:
     except OutputError as e:
         raise _Stopped("output-error", str(e))
     if st.scope == "document":
-        d = result
+        d = _placeholders(r, result)
         allowed = {"t"} | set(r.parent.ids())
         if st.action == "draft" and previous is not None:
             allowed |= set(previous.ids())
@@ -447,6 +462,7 @@ def _text_action(r: _Run, backend) -> Document:
         _finish_ids(r, d, draft_document=True)
     else:
         d = copy.deepcopy(r.parent)
+        result = _placeholders(r, Document(result)).elements
         if st.action == "draft" and st.scope == "section":
             allowed = {st.target}
             if previous is not None and st.target in previous.ids():
@@ -786,12 +802,15 @@ def _edit(r: _Run) -> Document:
     if st.scope in ("section", "subsection"):
         current = Document(elements=[r.parent.get(i) for i in r.parent.scope_ids(st.scope, st.target)]).render()
     else:
-        current = r.parent.get(st.target).text
+        current = _target_text(r.parent.get(st.target))
     body = st.body.strip()
+    target_el = r.parent.get(st.target)
     r.prompt = "(edit step: no model call)\n"
     r.output = st.body
     incoming = edit_base(r.parent, st.scope, st.target)
-    if incoming != st.base:
+    legacy = st.scope not in ("section", "subsection") and target_el.kind == "image" and st.base == sha("")
+    # (2026-12-14) steps recorded before 0.2.9 hashed an image's empty text; they still apply to a whole image
+    if incoming != st.base and not legacy:
         raise _Stopped("edit-conflict",
                        f"the target {st.target} changed since the edit was made.\n"
                        f"base: {st.base}\nincoming: {incoming}\n\n"
@@ -799,7 +818,6 @@ def _edit(r: _Run) -> Document:
                        f"--- edit ---\n{body}\n")
     r.lines.append(f"edit applied on base {st.base}")
     d = copy.deepcopy(r.parent)
-    target_el = r.parent.get(st.target)
     if st.scope in ("section", "subsection"):
         new = Document.parse(body).elements
         _reject_reused_markers(r, new, set(r.parent.scope_ids(st.scope, st.target)))
@@ -816,6 +834,9 @@ def _edit(r: _Run) -> Document:
         for e in new:
             e.id = ""
         new[0].id = st.target
+        ti, ni = target_el.image, new[0].image
+        if target_el.kind == "image" and ti and ti.placeholder and new[0].kind == "image" and ni and ni.path == ti.path:
+            ni.placeholder = True       # a placeholder kept as the first block of an edit stays one (2026-12-14)
         if _SUB_RE.fullmatch(st.target):
             new = [Element(st.target, "paragraph", None, " ".join(body.split()))]
     _replace_scope(d, st, new)
@@ -1005,6 +1026,124 @@ def plugin_answers(run: Path) -> list[str]:
     return [f.read_text() for f in sorted(files, key=lambda f: int(f.stem))]
 
 
+def plugin_max_calls(name: str) -> int:
+    """The step plugin's manifest `max_calls` (default 1): the most model calls one run may make, for the app's estimate.
+    When the manifest sets it, the runner also refuses a call past it (a model error the step hears about)."""
+    from dockitchen.plugins import registry
+    try:
+        n = registry.find("step", name).obj.get("max_calls")
+    except (registry.PluginError, AttributeError):
+        return 1
+    return n if type(n) is int and n >= 1 else 1
+
+
+def image_maker_for(doc: str, template: Optional[dict] = None) -> Optional[str]:
+    """The step plugin the document's Make image button runs (2026-12-14): the template snapshot's `image_maker`, else the
+    workspace's (or org pack's) `defaults.image_maker`. None when neither is set or the name is no step plugin; a template
+    that names a missing maker never falls back to the company-wide one (that is a template error, `validate` says so).
+    `template` is the snapshot's template data when the caller already read it (None reads it here)."""
+    from dockitchen.engine import templates_lib as tl
+    from dockitchen.plugins import registry
+    from dockitchen.workspace import settings
+    if template is None:
+        try:
+            snap = tl.read_snapshot(doc)
+        except Exception:  # noqa: BLE001 - a broken snapshot is read as having no setting of its own
+            snap = None
+        template = snap.template if snap is not None else {}
+    name = (template or {}).get("image_maker")
+    if not name:
+        s = settings()
+        name = (s.defaults.get("image_maker") if s is not None else None)
+    if not name or not isinstance(name, str):
+        return None
+    try:
+        registry.find("step", name)
+    except registry.PluginError:
+        return None
+    return name
+
+
+def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
+    """(interpreter, PYTHONPATH) for a step plugin (2026-12-14). With no `venv:` the engine's own interpreter and no
+    PYTHONPATH; with one, the workspace's `venvs` entry (same lookup as template plugins), trust-checked like a template
+    plugin's venv (trust.venv_items: binary, pyvenv.cfg, .pth, sitecustomize), and PYTHONPATH = a per-run shim folder
+    holding only copies of dockitchen/__init__.py and step_api.py (never the engine's site-packages, which would shadow
+    the venv's own packages) plus the workspace's plugin_pythonpath. _drop_shim removes the shim after the run."""
+    name = manifest.get("venv")
+    if not name:
+        return None, []
+    from dockitchen.workspace import settings
+    ws = settings()
+    py = ws.venvs.get(str(name))
+    if py is None:
+        raise _Stopped("python-error", f"plugin {r.step.plugin}: venv {str(name)!r} is not set in this workspace "
+                                       f"(known: {', '.join(ws.venvs) or 'none'})")
+    if not py.exists():
+        raise _Stopped("python-error", f"plugin {r.step.plugin}: venv {str(name)!r} not found (looked for {py})")
+    _trusted(r, lambda trust: trust.venv_items(str(name), py))     # the interpreter, as a template plugin's venv is
+    return str(py), [str(_make_shim(r.run_dir))] + [str(p) for p in ws.plugin_pythonpath]
+
+
+SHIM_FILES = ("__init__.py", "step_api.py")        # all `import dockitchen.step_api` needs; both import only the stdlib
+
+
+def _make_shim(run_dir: Path) -> Path:
+    """<run_dir>/.pyshim/dockitchen/ with plain copies of SHIM_FILES: no links, no shared temp state."""
+    import dockitchen
+    shim = Path(run_dir) / ".pyshim"
+    (shim / "dockitchen").mkdir(parents=True, exist_ok=True)
+    pkg = Path(dockitchen.__file__).resolve().parent
+    for f in SHIM_FILES:
+        shutil.copyfile(pkg / f, shim / "dockitchen" / f)
+    return shim
+
+
+def _drop_shim(run_dir: Path) -> None:
+    """Remove what _make_shim made (only those files), so the run folder keeps none of it."""
+    pkg = Path(run_dir) / ".pyshim" / "dockitchen"
+    for f in SHIM_FILES:
+        (pkg / f).unlink(missing_ok=True)
+    for d in (pkg / "__pycache__",):
+        if d.is_dir():
+            for f in d.iterdir():
+                f.unlink()
+            d.rmdir()
+    for d in (pkg, pkg.parent):
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+
+
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+
+
+def _images_to_out(r: _Run, d: Document, ctx: Ctx) -> None:
+    """Image elements pointing at one of the step's saved image assets get the file copied to
+    images/out/<doc>-<sha256[:10]>.<ext> and repointed there, so it survives and is committed (2026-12-14). Same name
+    means same bytes, so an existing file is left alone."""
+    import hashlib
+    import shutil
+    root = doc_paths(r.doc).root
+    saved = {_root_rel(r.doc, r.run_dir, n): n for n in ctx.saved if n.lower().endswith(IMAGE_EXTS)}
+    for e in d.elements:
+        if e.kind != "image" or not e.image or e.image.path not in saved:
+            continue
+        src = r.run_dir / saved[e.image.path]
+        if src.is_symlink() or not src.resolve().is_relative_to(r.run_dir.resolve()):
+            r.lines.append(f"image asset {saved[e.image.path]} not copied to images/out: "
+                           f"a link or outside the run folder")
+            continue
+        ext = src.suffix.lower()
+        rel = f"images/out/{r.doc}-{hashlib.sha256(src.read_bytes()).hexdigest()[:10]}{ext}"
+        dest = root / rel
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+        e.image.path = rel
+
+
 def _plugin(r: _Run, backend, fresh: bool) -> Document:
     """Run a step plugin as a subprocess (engine/step_host.py). Its model lines go through _call like any model call
     of the engine: a `call N:` block in call.md, the answer in model-answers/<n>.md (so replay counts and check-replay
@@ -1024,6 +1163,9 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
         return reused
     _trusted(r, lambda trust: trust.step_plugin_items(str(st.plugin), plugin.source, manifest))
     r.lines.append(f"code {step_host.code_hash(manifest)}")
+    python, pythonpath = _plugin_python(r, manifest)
+    if python:
+        r.lines.append(f"interpreter {python}")
     secrets = [str(x) for x in manifest.get("secrets") or []]
     if st.extra.get("secrets") is not None:
         wanted = [str(x) for x in st.extra.get("secrets") or []]
@@ -1034,11 +1176,17 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
                                            f"{', '.join(secrets) or 'its empty list'})")
         secrets = [x for x in secrets if x in wanted]
 
-    answered = [0]
+    answered, asked = [0], [0]
+    ceiling = manifest.get("max_calls")       # a ceiling only when the manifest says it (a plugin without it: no limit)
+    ceiling = ceiling if type(ceiling) is int and ceiling >= 1 else None
 
     def model_cb(role: str, system: str, user: str, model: Optional[str]) -> str:
         if role not in ROLES:
             raise step_host.ModelError(f"unknown role {role!r}; one of {', '.join(ROLES)}")
+        asked[0] += 1
+        if ceiling is not None and asked[0] > ceiling:     # the app showed "up to N calls": never more (2026-12-14)
+            raise step_host.ModelError(f"plugin {st.plugin} may make at most {ceiling} model call"
+                                       f"{'' if ceiling == 1 else 's'} a run (max_calls in its manifest)")
         text = _call(r, backend, system, user, model=resolve_model(role, model or st.model)).text
         answered[0] += 1
         (r.run_dir / ANSWERS_DIR).mkdir(exist_ok=True)
@@ -1048,8 +1196,12 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
     job = {"document": r.parent.render(), "target": st.target, "note": st.body,
            "params": dict(st.extra.get("params") or {}), "sources": _doc_sources(r.doc),
            "run_dir": str(r.run_dir.resolve()), "doc_root": str(doc_paths(r.doc).root.resolve())}
-    res = step_host.run_plugin_step({**manifest, "secrets": secrets}, job, model_cb=model_cb,
-                                    timeout=manifest.get("timeout") or step_host.DEFAULT_TIMEOUT)
+    try:
+        res = step_host.run_plugin_step({**manifest, "secrets": secrets}, job, model_cb=model_cb,
+                                        timeout=manifest.get("timeout") or step_host.DEFAULT_TIMEOUT,
+                                        python=python, pythonpath=pythonpath)
+    finally:
+        _drop_shim(r.run_dir)
     r.lines += ["log:"] + [f"  {m}" for m in res.logs]
     if not res.ok:
         tail = "\n".join(res.stderr_tail)
@@ -1074,6 +1226,7 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
     ctx = Ctx(r.run_dir)
     ctx.saved = list(res.assets)
     _link_saved_images(r, d, ctx)
+    _images_to_out(r, d, ctx)
     r.output = "\n".join(res.logs) + ("\n" if res.logs else "")
     _finish_ids(r, d, draft_document=st.scope == "document")
     return d

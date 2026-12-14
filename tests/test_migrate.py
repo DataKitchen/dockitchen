@@ -396,3 +396,14 @@ def test_upgrade_rewrites_lock(tmp_path, monkeypatch, capsys):
     assert code == 0, out + err
     lock = yaml.safe_load((root / "fresh" / "recipe" / "lock.yaml").read_text())
     assert lock["template"]["version"] == 4 and "reviewers/skeptic" in lock["personas"]
+
+
+def test_status_never_fails_on_the_image_maker_lookup(docs, capsys):
+    """status names the image maker (2026-12-14); a lookup that cannot run (here: no workspace file found from the
+    document) reads as no maker, never as a failed status."""
+    import json
+    make_doc(docs, "delta", state=None)
+    assert run(capsys, "migrate", "delta", "--no-commit")[0] == 0
+    code, out, err = run(capsys, "status", "delta", "--json")
+    assert code == 0, err
+    assert json.loads(out)["image_maker"] is None

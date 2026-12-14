@@ -129,6 +129,53 @@ shows the tail of its stderr; nothing from the run is committed. This is not a s
 A plugin step goes stale when its manifest or a file in its `files:` list changes, and when a file in the document's
 `sources/` folder changes. `reproducible: false` makes a rerun reuse the prior run unless its inputs changed.
 
+A step that needs packages the engine's Python lacks (a browser driver, say) names a workspace interpreter with
+`venv: alt` in its manifest; the workspace's `venvs:` map says where `alt` lives, and `{python}` in `command` becomes
+it. The engine checks that interpreter like any other code it runs (`dockitchen trust`). `PYTHONPATH` then holds a
+per-run folder with only `dockitchen/__init__.py` and `step_api.py` in it, plus the workspace's `plugin_pythonpath`:
+`import dockitchen.step_api` works there, and nothing else of dockitchen is importable (the venv's own packages are
+never shadowed by the engine's). The folder is removed after the run.
+
+`max_calls: 2` says a run makes at most two model calls (default 1). It is a ceiling: when the manifest sets it, a
+call past it gets a `model_error` (`step_api.ModelCallError` in Python) and the step goes on without it. The app shows
+it as "Up to N model calls" before a run. A manifest without the key has no ceiling.
+
+When a step saves a PNG, JPEG, WebP or GIF (`ctx.add_asset`) and returns an image element that points at it, the
+engine copies the file to `images/out/<doc>-<sha10>.<ext>` (the first 10 hex digits of the file's sha256) and points
+the element there, so the image is part of the document and gets committed. Other files stay in the run folder.
+
+## Make an image maker
+
+The app's **Make image** runs the document's image maker: a step plugin named by the template's top-level
+`image_maker:`, else by `defaults.image_maker` in the workspace file or the org pack (the template's wins). With
+neither, the app shows no Make image button. Make image adds and runs a step like this one:
+
+```yaml
+---
+id: s261214120000-acme
+after: s261214110000-acme
+action: plugin
+plugin: acme-figure
+scope: paragraph        # image when the target is img:<name>
+target: p4              # p<n>, or img:<name> (a named image or placeholder)
+params: {where: after}  # after: the image goes after the target; replace: it takes the target's place
+---
+A bar chart of March sales by region
+```
+
+The maker gets `ctx.target` (`p<n>` or `img:<name>`), `ctx.note` (the description the writer typed) and
+`ctx.params["where"]` (`after` or `replace`; the app's default is `replace` on an image, `after` on a paragraph). It
+returns the whole document with the image placed: the target's block, then the image line after it, or the image line
+in the target's place. It saves the picture in its run folder and records it with `ctx.add_asset("figure.png")`, and
+the image line points at that file (`![A bar chart of March sales by region](figure.png)`); the engine copies it to
+`images/out/`, as above. Keep the target's id marker on the block you keep, so the next steps still find it.
+
+A maker that asks the model to write a figure (HTML, say) and renders it names its interpreter with `venv:` and its
+ceiling with `max_calls:`. If its rendering is not byte-for-byte the same each time (a browser's PNG usually is not),
+set `reproducible: false` in the manifest: a replay then reuses the image it made instead of making a new one and
+counting the document as changed. A rerun with `--fresh` makes a new picture with a new file name; the old file in
+`images/out/` stays until you delete it.
+
 ## Not Python
 
 Any program works. Read one JSON line from stdin (the `job`), write JSON lines to stdout, end with exactly one

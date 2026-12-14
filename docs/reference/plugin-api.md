@@ -64,11 +64,34 @@ published as [manifest.schema.json](schemas/manifest.schema.json).
 | `secrets` | step | the environment variable names of the only keys the step sees |
 | `timeout` | step | seconds, at least 1; default 600. The step's process group is killed after it, model calls included |
 | `reproducible` | step | `false`: a rerun reuses the prior run unless its inputs changed |
+| `venv` | step | a name in the workspace's `venvs:` map; `{python}` in `command` becomes that interpreter (trust-checked like other code). `PYTHONPATH` carries a per-run folder holding only `dockitchen/__init__.py` and `step_api.py` (so only `dockitchen.step_api` is importable; never the engine's site-packages) plus the workspace's `plugin_pythonpath`. An unknown name stops the step |
+| `max_calls` | step | integer, at least 1: the most model calls one run may make. When set, a call past it gets a `model_error` and the step goes on; the app shows it as "Up to N model calls" (unset: no ceiling, and the app shows 1) |
 | `module` | destination | required; a `.py` file, relative to the manifest, that defines `DESTINATION` |
 | `contract_settings` | destination | settings the contract check uses for a dry run |
 
 A plugin step goes stale when its manifest or a listed file changes, and when a file in the document's `sources/`
 folder changes.
+
+Image assets: after a step, an image element whose path is one of the step's saved assets (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) is copied to `images/out/<doc>-<first 10 hex of the file's sha256>.<ext>` in the document's folder and repointed there, so the picture survives `build/` and is committed. Other assets stay in the run folder.
+
+### Image makers
+
+The app's **Make image** runs the document's image maker: the step plugin named by the template's top-level
+`image_maker:`, else by `defaults.image_maker` (workspace file or org pack). It adds a plugin step and runs it:
+
+| Step field | Value |
+| --- | --- |
+| `plugin` | the maker's name |
+| `scope`, `target` | `paragraph` and `p<n>`, or `image` and `img:<name>` (a named image or placeholder) |
+| `params.where` | `after` (the image goes after the target) or `replace` (it takes the target's place) |
+| body (`note`) | the description the writer typed |
+
+The maker returns the whole document with the image placed, its image line pointing at a PNG, JPEG, WebP or GIF it
+saved in `run_dir` and recorded with `asset`; the engine copies that file to `images/out/<doc>-<sha10>.<ext>` as
+above. A maker whose rendering is not byte-stable should say `reproducible: false`, so a replay reuses its image; a
+`--fresh` rerun writes a new file and leaves the old one in `images/out/`. The CLI equivalent is `dockitchen add <doc>
+plugin --plugin <maker> --scope paragraph|image --target <id> --set where=after|replace --body-file <file>`, then
+`dockitchen run <doc> <step>`.
 
 ## The wire protocol
 

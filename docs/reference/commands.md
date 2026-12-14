@@ -247,6 +247,21 @@ Then `dockitchen run <doc> <step>` runs it; the plugin sees the document, the ta
 document. Use `--unreproducible` when the plugin reads something outside the workspace: replay and `check-replay` then
 reuse its last output.
 
+### `dockitchen add-image`
+
+`dockitchen add-image <doc> --target ID (--file PATH | --url URL) (--alt TEXT | --alt-file PATH) [--caption TEXT |
+--caption-file PATH] [--where after|replace] [--after STEP]` puts an image into the current draft. The image must be a PNG, JPEG, WebP
+or GIF of at most 10 MB (sniffed from its first bytes; SVG is refused). It is stored as `images/out/<doc>-<slug>.<ext>`
+(the slug comes from `--alt`; `-2`, `-3` if taken), then an `edit` step (no model call) puts it in and runs. `--target`
+is a paragraph or image id of the draft, or a named placeholder (`img:hero`). `--where after` adds the image after the
+target; `replace` swaps the target for it; the default is `replace` when the target is an image, else `after`. A `--url`
+must be http or https and resolve only to public addresses (so are its redirects, at most 3). Any refusal exits 2,
+stores no file and adds no step; if the step cannot be added or run, the stored file is removed again. Under `--json`
+the object has the usual step fields (`path` is the step folder) and `image`, the stored file. `--alt-file` and
+`--caption-file` read the text from a UTF-8 file (the app passes free text that way). `--after STEP` names the draft
+the caller showed; when it is not the current one the command refuses ("the draft changed") and changes nothing (the
+app sends it, and answers 409).
+
 ### `dockitchen docs`
 
 `dockitchen docs [--json]` lists the workspace's documents, one line each: `<doc>  <template>  main <step>  current
@@ -652,7 +667,7 @@ CLI, Cursor, VS Code and Gemini CLI, and the [MCP tools reference](mcp-tools.md)
 JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
 plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`), so the
 `dockitchen` command must be on the PATH that the client sees: install it with
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.8` (after `gh auth setup-git` while the repo is private).
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.9` (after `gh auth setup-git` while the repo is private).
 `dockitchen --workspace <name> mcp` serves a named workspace from any folder, for a client that has no working folder. A line that is not UTF-8
 or is longer than 4 MiB (its newline not counted) gets a parse error (-32700), and the server goes on.
 
@@ -784,7 +799,7 @@ DocKitchen supports Windows with Python 3.10 or later. In 0.1.0, the GitHub Acti
 yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.8`); `git` must be on `PATH`, as must `gh` or `glab` for the
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.9`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
