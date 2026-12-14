@@ -137,14 +137,14 @@ def test_menu_items_and_disabled_delete(docs, app_ws):
           label: b.firstChild.textContent, sub: (b.querySelector('small') || {}).textContent || '',
           disabled: b.getAttribute('aria-disabled') === 'true', danger: b.classList.contains('del')}))""")
     items = menu(names["draft-ready"])
-    assert [i["label"] for i in items] == ["Open", "Delete…"]
-    assert items[1]["danger"] and not items[1]["disabled"]
+    assert [i["label"] for i in items] == ["Open", "Make another like this", "Save as template…", "Delete…"]
+    assert items[3]["danger"] and not items[3]["disabled"]
     assert page.eval_on_selector("#main tr.row button[aria-expanded=true]", "(b) => b.getAttribute('aria-label')").startswith("Actions for ")
     page.keyboard.press("Escape")
     assert page.locator("#main .menu").count() == 0
     items = menu(names["published"])
-    assert items[1]["label"] == "Delete…" and items[1]["disabled"]
-    assert items[1]["sub"] == "Published documents cannot be deleted"
+    assert items[3]["label"] == "Delete…" and items[3]["disabled"]
+    assert items[3]["sub"] == "Published documents cannot be deleted"
     page.locator("#main .menu button", has_text="Delete").click(force=True)  # disabled: nothing happens
     assert page.locator("#main .cfrow").count() == 0
     page.keyboard.press("Escape")

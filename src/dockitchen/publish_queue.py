@@ -144,14 +144,37 @@ def _own_slug(doc: str, head: str, slug) -> None:
                          f"{h.get('slug') or doc} (leave slug out, or name one of its own)")
 
 
+def _direct(target: str) -> tuple[str, dict] | None:
+    """(publisher, settings) of a destination this machine publishes by hand (`runs: local`: `publish --to`, the app's
+    Publish box) when its `how` names a publisher that loads here; None for anything else. A `claude-session`
+    destination (Google Docs, a calendar) is never published from here, however its `how` loads. The destination file
+    is read once."""
+    from dockitchen.engine import templates_lib as tl
+    from dockitchen.publishers import get_publisher
+    if target not in tl.list_destinations():
+        return None
+    d = tl.load_destination(target)
+    if d["runs"] != "local":
+        return None
+    try:
+        get_publisher(d["how"])
+    except ValueError:
+        return None
+    return d["how"], dict(d.get("settings") or {})
+
+
 def resolve(doc: str, target: str, request_settings: dict | None = None, head: str | None = None,
-            step: str | None = None) -> dict:
+            step: str | None = None, direct: bool = False) -> dict:
     """{publisher, settings}: destination file -> the document's template snapshot (its `set`) -> the request ->
     slug and description defaults. For a version (`head`), the slug defaults to the version's slug, the description
     comes from the request's pinned `step` (else the version's step now), and `head` is set so the publish records
     it in published.json."""
     from dockitchen.engine import templates_lib as tl
     tg = targets()
+    if target not in tg and direct:                          # a publish by hand (the app's Publish box), not the queue
+        found = _direct(target)
+        if found:
+            tg = {**tg, target: found}
     if target not in tg:
         raise SystemExit(f"target must be one of {', '.join(tg)} (Google Docs need an interactive session)")
     publisher, base = tg[target]
@@ -415,6 +438,57 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     return out
 
 
+def _unapproved(publisher: str, settings: dict) -> list:
+    """The code this destination would run that nobody approved (trust.py), without loading or asking: a destination
+    plugin file (the workspace's `publishers:` map or a `plugins:` manifest) and a `command` argv. [] under
+    DOCKITCHEN_TRUST=all. Bundled and installed destinations are trusted by install."""
+    import os
+    from pathlib import Path
+    from dockitchen import trust
+    from dockitchen.workspace import current
+    if (os.environ.get(trust.ENV) or "").strip().lower() == "all":
+        return []
+    items = []
+    ws = current()
+    known = dict(ws.publishers) if ws is not None else {}
+    try:
+        if publisher in known:
+            items = trust.destination_file_items(known[publisher])
+        elif publisher == "command" and isinstance(settings.get("argv"), list) and settings["argv"] \
+                and all(isinstance(a, str) for a in settings["argv"]):
+            items = [trust.command_destination_item(settings["argv"], settings)]
+        else:
+            from dockitchen.plugins import registry
+            obj = registry.find("destination", publisher).obj
+            if isinstance(obj, dict) and obj.get("module"):
+                items = trust.destination_file_items(Path(obj.get("_path", "")).parent / str(obj["module"]))
+    except Exception:  # noqa: BLE001 - what cannot be named here is judged when it loads
+        return []
+    return [i for i in items if not trust.approved(i)]
+
+
+def _dry_check(doc: str, step: str, publisher: str, settings: dict) -> tuple[list[str], str | None]:
+    """What a dry run adds (2026-12-13, additive): the destination's own problems (`validate`, then what `preview`
+    refuses) and its preview text. Nothing is written and nothing runs; a destination that cannot load is a problem."""
+    from dockitchen.engine import store
+    from dockitchen.engine.config import doc_paths
+    from dockitchen.publishers import get_publisher
+    s = dict(settings)
+    s.setdefault("doc_root", str(doc_paths(doc).root))
+    unapproved = _unapproved(publisher, s)
+    if unapproved:                       # check mode: no prompt, nothing loaded or run
+        return [f"Needs approval: {i.path}" for i in unapproved], None
+    try:
+        dest = get_publisher(publisher)
+        problems = [str(x) for x in dest.validate(s)]
+        parent = store.latest_document(doc, step) if step and step != "seed" else None
+        if parent is None:
+            return problems + ["there is no draft to publish yet"], None
+        return (problems, None) if problems else ([], str(dest.preview(parent, s)))
+    except Exception as e:  # noqa: BLE001 - a destination that does not load or preview is a problem to show
+        return [str(e) or type(e).__name__], None
+
+
 def _now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -432,15 +506,17 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
             raise SystemExit(f"no step {step} in {doc}; name one of its steps or leave it out")
     head, step = _infer_head(doc, step)
     step = step or _main_step(doc)
-    r = resolve(doc, target, settings, head=head, step=step if head else None)
+    r = resolve(doc, target, settings, head=head, step=step if head else None, direct=True)
     pinned = step if step and step != "seed" else None
     result = {"file": None, "doc": doc, "target": target}
     problem = panel_problem(doc, pinned or _main_step(doc), _destination(target))
     if problem:
         return {**result, "status": "failed", "error": problem}
     if dry_run:
+        problems, preview = _dry_check(doc, pinned or _main_step(doc), r["publisher"], r["settings"])
         return {**result, "status": "would-publish", "publisher": r["publisher"], "settings": r["settings"],
-                **({"step": pinned} if pinned else {})}
+                **({"step": pinned} if pinned else {}), "problems": problems,
+                **({"preview": preview} if preview is not None else {})}
     out = _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({}), result)
     _notify(out, None)
     return out

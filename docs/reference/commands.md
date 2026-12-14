@@ -346,13 +346,27 @@ exist or are not valid refuse the whole batch before anything is created (exit 2
 required input, a stopped draft) is reported and the other rows go on; the last line is `<n> done, <m> failed`, and
 the command exits 1 when any row failed.
 
+### `dockitchen again` and `dockitchen template rule add`
+
+`dockitchen again <doc> <new-doc> [--input KEY=VALUE]... [--inputs-file F]` makes a new document on the same template
+as `<doc>`, with `<doc>`'s inputs copied and the given ones replacing them (`title` and `question` are not copied: a
+new document needs its own). `--inputs-file F` is a YAML map `KEY: TEXT` with the meaning of repeated `--input`; the
+result is byte for byte what the same flags give, and a flag wins over the file.
+
+`dockitchen template rule add <template> (<rule> | --rule-file F) [--by NAME]` adds a must/never line to a template
+and commits it. `--rule-file F` reads the line from `F` (trailing newlines dropped) so free text need not travel on
+the command line; give the rule or the file, not both.
+
 ### `dockitchen save-template`
 
-`dockitchen save-template <doc> <template> [--input KEY=TEXT]... [--extends T] [--yes]` makes a new template from one
+`dockitchen save-template <doc> <template> [--input KEY=TEXT]... [--inputs-file F] [--extends T] [--yes]` makes a new template from one
 document:
 
 - `brief.md` is the document's seed, without the template markers. Each `--input KEY=TEXT` replaces `TEXT` in it with
   `{KEY}` and adds `KEY` as a required input. Text the seed does not contain is an error (exit 2).
+  `--inputs-file F` reads the same pairs from a YAML map `KEY: TEXT` (every value text), so the text never has to
+  travel on the command line; the result is byte for byte what the same `--input` flags give. Pairs from the file
+  come first, then the flags.
 - `shape.md` lists the `##` headings of the document's `main` version, in order. The template's own
   `shape.required` is empty; the sections its destinations require are added, or the template would not load.
 - The steps come from the document's template snapshot (their instruction files are copied into the new folder), the
@@ -538,9 +552,13 @@ A request the queue refuses (a setting it does not allow, an unknown target) is 
 others, so a daily job does not fail on it for ever.
 
 `dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...] [--dry-run]` does one publish by hand
-with the queue's rules: the destination must run as `server-queue`, `--set` takes only the keys a request may set,
-and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0 done, 1 failed, 2 bad
-arguments.
+with the queue's rules: the destination runs as `server-queue`, or as `local` when its `how` is a publisher this machine has (the app's
+Publish box uses that for a destination the server queue does not run); a `claude-session` destination is never
+published from here. `--set` takes only the keys a request may set (`--set-file KEY=FILE` is the same with the value
+read from a file), and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0
+done, 1 failed, 2 bad arguments. With `--dry-run` nothing is written, nothing is pulled or committed, and the result
+(`record` in `--json`) also has `problems` (what the destination refuses; empty when it is ready) and `preview` (what
+the publish would do; left out when there are problems).
 
 A request records `saved_with: dockitchen <version>`, the version that made it. The queue refuses a request made by a
 newer version than its own with `saved with dockitchen X; upgrade the server to dockitchen X` and marks it `failed`, like

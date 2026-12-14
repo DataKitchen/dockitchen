@@ -571,7 +571,25 @@ def list_jobs(root: Path | None = None) -> list[dict]:
 # --- cancel ---
 
 def _ps() -> list[tuple[int, int, int]]:
-    """(pid, ppid, pgid) of every live process (zombies left out), POSIX `ps`; [] when it cannot be read."""
+    """(pid, ppid, pgid) of every live process (zombies left out): from /proc where there is one (Linux; needs no
+    `ps`, which slim images lack), else POSIX `ps`; [] when neither can be read."""
+    proc = Path("/proc")
+    if (proc / "self" / "stat").is_file():
+        rows = []
+        for d in proc.iterdir():
+            if not d.name.isdigit():
+                continue
+            try:
+                text = (d / "stat").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            fields = text[text.rfind(")") + 2:].split()     # after "pid (comm) ": state ppid pgrp ...
+            if len(fields) >= 3 and fields[0] not in ("Z", "X"):
+                try:
+                    rows.append((int(d.name), int(fields[1]), int(fields[2])))
+                except ValueError:
+                    continue
+        return rows
     try:
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True,
                              timeout=10, stdin=subprocess.DEVNULL).stdout
@@ -586,6 +604,24 @@ def _ps() -> list[tuple[int, int, int]]:
             except ValueError:
                 continue
     return rows
+
+
+def _argv(pid: int) -> list[str] | None:
+    """A live process's full command line: /proc/<pid>/cmdline (its exact argv) where there is one, else
+    `ps -ww` (never cut to a terminal's width) split on spaces; None when it cannot be read."""
+    f = Path("/proc") / str(pid) / "cmdline"
+    if Path("/proc/self/cmdline").is_file():
+        try:
+            raw = f.read_bytes()
+        except OSError:
+            return None
+        return raw.decode("utf-8", errors="replace").rstrip("\0").split("\0") if raw else None
+    try:
+        p = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.split() if p.returncode == 0 and p.stdout.strip() else None
 
 
 def _tree(group: int, known: set[int] = frozenset()) -> dict[int, int]:
@@ -640,26 +676,19 @@ def _kill_posix(group: int) -> None:
 
 def _is_our_group(job: dict, d: Path, pid: int) -> bool:
     """Is process group `pid` the job's worker's? Its `.alive` lock is still held (a second read), and either `pid`
-    lives, leads its own group and runs `dockitchen job run <id>`, or (the worker gone, a call it lent the lock to
-    still running) a member of group `pid` runs dockitchen. Windows: the lock alone (no process groups there)."""
+    lives, leads its own group and its command line ends in `job run <id>` (the worker, however it was launched:
+    `-m dockitchen` or portable.dockitchen_cmd's `-c` launcher), or (the worker gone, a call it lent the lock to still
+    running) a member of group `pid` runs dockitchen. Windows: the lock alone (no process groups there)."""
     if not portable.lock_held(d / ALIVE):
         return False
     if portable.WINDOWS:
         return True
-    try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True, text=True, timeout=10,
-                             stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
-    rows = []
-    for ln in out.splitlines():
-        parts = ln.split(None, 2)
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
-            rows.append((int(parts[0]), int(parts[1]), parts[2]))
+    rows = _ps()
     worker = next((r for r in rows if r[0] == pid), None)
     if worker is not None:
-        return worker[1] == pid and f"job run {job.get('id')}" in worker[2]
-    return any(pgid == pid and "dockitchen" in cmd for _, pgid, cmd in rows)
+        argv = _argv(pid)
+        return worker[2] == pid and bool(argv) and argv[-3:] == ["job", "run", str(job.get("id"))]
+    return any(pgid == pid and any("dockitchen" in a for a in (_argv(p) or [])) for p, _, pgid in rows)
 
 
 def _kill(job: dict, d: Path) -> bool:

@@ -247,6 +247,22 @@ def _settings(pairs: list[str]) -> dict:
     return out
 
 
+def _file_settings(pairs: list[str]) -> dict:
+    """`--set-file KEY=FILE`: the same as `--set KEY=VALUE` with the value read from the file as UTF-8 (a job passes
+    free text this way: never in a command's arguments)."""
+    out = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise BadInput(f"--set-file needs key=file, got {pair!r}")
+        k, path = pair.split("=", 1)
+        try:
+            text = Path(path).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise BadInput(f"--set-file {k.strip()}: cannot read {path}: {e}") from None
+        out[k.strip()] = _setting_value(k.strip(), text)
+    return out
+
+
 def _parse_ref(ref: str) -> tuple[str, Optional[str]]:
     """`step`, `step@3`, `step@003` or `step@3-ana-261211142233` -> (step, run or None); a number is padded to the
     old `003` form, and `_run_dir` also finds the new run with that number."""
@@ -1394,6 +1410,8 @@ def cmd_publish(args) -> int:
         raise BadInput("--no-pull and --no-push go with --pending")
     if not args.to and args.set:
         raise BadInput("--set goes with --to")
+    if not args.to and args.set_file:
+        raise BadInput("--set-file goes with --to")
     if not args.pending and args.json:
         raise BadInput("--json goes with --pending")
     if args.pending:
@@ -1401,7 +1419,8 @@ def cmd_publish(args) -> int:
     if args.to:
         from dockitchen import publish_queue
         try:
-            r = publish_queue.publish_to(args.doc, args.to, _settings(args.set), step=args.step,
+            r = publish_queue.publish_to(args.doc, args.to, {**_settings(args.set), **_file_settings(args.set_file)},
+                                         step=args.step,
                                          dry_run=args.dry_run)
         except SystemExit as e:
             raise BadInput(str(e)) from None
@@ -2025,6 +2044,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="with --pending: print the results as one JSON list")
     p.add_argument("--to", metavar="DESTINATION", help="publish the document to this queue destination by hand")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="with --to: a setting a request may set")
+    p.add_argument("--set-file", action="append", metavar="KEY=FILE",
+                   help="with --to: like --set, the value read from FILE (free text)")
     p.set_defaults(fn=cmd_publish, check_args=_publish_args(p))
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")
