@@ -9,7 +9,8 @@ Serves the workspace on 127.0.0.1 only (port 0, the default: the OS picks one) a
 The link's token is new each launch and is printed nowhere else. The browser opens on the link unless
 `--no-browser`. While it runs, `.dockitchen/app/app.json` (a folder that ignores itself) holds `{pid, port, site_port,
 started_at, version}` (never the token) so other commands can link into the app (`app_link`). Ctrl-C stops it,
-removes app.json and exits 0. Outside a workspace: exit 2. `--json` is not taken (its stdout is the link line).
+removes app.json (or, when another app on the workspace wrote it before and still runs, names that app again; never
+one a later app wrote) and exits 0. Outside a workspace: exit 2. `--json` is not taken (its stdout is the link line).
 """
 from __future__ import annotations
 
@@ -79,14 +80,30 @@ def _write(root: Path, app) -> Path:
     return f
 
 
-def _remove(root: Path) -> None:
-    """Remove app.json when it is this process's (a second app on the workspace may have written its own)."""
+def _live_record(root: Path) -> dict | None:
+    """app.json as it is now when it names an app that is still running (app_link), else None."""
     data = _read(root)
-    if data and data.get("pid") == os.getpid():
-        try:
-            (Path(root) / DIR / FILE).unlink()
-        except OSError:
-            pass
+    return data if data and app_link(root) else None
+
+
+def _remove(root: Path, app, previous: dict | None = None) -> None:
+    """On stop: when app.json still names this app (its pid and port; a second app on the workspace may have written
+    its own since), put back `previous` (the record of the app that ran here before this one wrote app.json) if that
+    app still runs, else remove the file."""
+    data = _read(root)
+    if not data or data.get("pid") != os.getpid() or data.get("port") != app.port:
+        return
+    f = Path(root) / DIR / FILE
+    try:
+        if previous and previous.get("port") != app.port:
+            tmp = f.with_name(f"{FILE}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(previous, indent=1) + "\n", encoding="utf-8")
+            os.replace(tmp, f)
+            if app_link(root):
+                return
+        f.unlink()
+    except OSError:
+        pass
 
 
 _stopping = False
@@ -133,8 +150,10 @@ def main(argv: list[str] | None = None) -> int:
             signal.signal(sig, _stop)
         except (ValueError, OSError):       # not the main thread
             pass
+    previous = None
     try:
         app.start()
+        previous = _live_record(root)
         _write(root, app)
         print(f"DocKitchen app: {app.link}", flush=True)
         if app.site_url:
@@ -153,5 +172,5 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         _stopping_now()             # a second Ctrl-C while stopping must not leave files behind
         app.stop()
-        _remove(root)
+        _remove(root, app, previous)
     return 0

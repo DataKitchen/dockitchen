@@ -395,3 +395,26 @@ def test_a_burst_of_connections_is_served(app):
         return get(app, "/static/core.js").status
     with ThreadPoolExecutor(40) as pool:
         assert set(pool.map(fetch, range(40))) == {200}
+
+
+def test_stopping_app_leaves_the_other_apps_app_json(ws):
+    """Two apps on one workspace: the one that stops removes app.json only when it still names it (pid and port), and
+    the app that wrote it before, still running, is named again, so its `open:` links stay (final review, Minor 10)."""
+    import socket
+    from types import SimpleNamespace
+    with socket.socket() as sa, socket.socket() as sb:
+        for s in (sa, sb):
+            s.bind(("127.0.0.1", 0))
+            s.listen()
+        a = SimpleNamespace(port=sa.getsockname()[1], site_port=None)
+        b = SimpleNamespace(port=sb.getsockname()[1], site_port=None)
+        before_a = command._live_record(ws)
+        command._write(ws, a)
+        before_b = command._live_record(ws)
+        command._write(ws, b)
+        command._remove(ws, a, before_a)            # same pid (one process here), another port: not a's file
+        assert command.app_link(ws) == f"http://127.0.0.1:{b.port}"
+        command._remove(ws, b, before_b)            # b's file: a, still running, is named again
+        assert command.app_link(ws) == f"http://127.0.0.1:{a.port}"
+        command._remove(ws, a, before_a)
+        assert not (ws / command.DIR / command.FILE).exists()
