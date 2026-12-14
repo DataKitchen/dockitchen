@@ -129,6 +129,14 @@ shows the tail of its stderr; nothing from the run is committed. This is not a s
 A plugin step goes stale when its manifest or a file in its `files:` list changes, and when a file in the document's
 `sources/` folder changes. `reproducible: false` makes a rerun reuse the prior run unless its inputs changed.
 
+A step that needs packages the engine's Python lacks (a browser driver, say) names a workspace interpreter with
+`venv: alt` in its manifest; the workspace's `venvs:` map says where `alt` lives, and `{python}` in `command` becomes
+it. The engine puts the folder holding the `dockitchen` package and the workspace's `plugin_pythonpath` on
+`PYTHONPATH`, so `import dockitchen.step_api` works there. `max_calls: 2` says a run makes at most two model calls
+(default 1); the app uses it for its estimate. When a step saves a PNG, JPEG, WebP or GIF and returns an image
+element that points at it, the engine copies the file to `images/out/<doc>-<sha10>.<ext>` and points the element
+there, so the image is part of the document and gets committed.
+
 ## Not Python
 
 Any program works. Read one JSON line from stdin (the `job`), write JSON lines to stdout, end with exactly one

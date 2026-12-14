@@ -1023,6 +1023,60 @@ def plugin_answers(run: Path) -> list[str]:
     return [f.read_text() for f in sorted(files, key=lambda f: int(f.stem))]
 
 
+def plugin_max_calls(name: str) -> int:
+    """The step plugin's manifest `max_calls` (default 1): the most model calls one run may make, for the app's estimate."""
+    from dockitchen.plugins import registry
+    try:
+        n = registry.find("step", name).obj.get("max_calls")
+    except (registry.PluginError, AttributeError):
+        return 1
+    return n if isinstance(n, int) and n >= 1 else 1
+
+
+def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
+    """(interpreter, PYTHONPATH) for a step plugin (2026-12-14). With no `venv:` the engine's own interpreter and no
+    PYTHONPATH; with one, the workspace's `venvs` entry (same lookup as template plugins) and PYTHONPATH = the folder
+    holding the dockitchen package plus the workspace's plugin_pythonpath. The manifest is trusted, so its venv name is."""
+    name = manifest.get("venv")
+    if not name:
+        return None, []
+    import dockitchen
+    from dockitchen.workspace import settings
+    ws = settings()
+    py = ws.venvs.get(str(name))
+    if py is None:
+        raise _Stopped("python-error", f"plugin {r.step.plugin}: venv {str(name)!r} is not set in this workspace "
+                                       f"(known: {', '.join(ws.venvs) or 'none'})")
+    if not py.exists():
+        raise _Stopped("python-error", f"plugin {r.step.plugin}: venv {str(name)!r} not found (looked for {py})")
+    pkg_parent = Path(dockitchen.__file__).resolve().parent.parent
+    return str(py), [str(pkg_parent)] + [str(p) for p in ws.plugin_pythonpath]
+
+
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+
+
+def _images_to_out(r: _Run, d: Document, ctx: Ctx) -> None:
+    """Image elements pointing at one of the step's saved image assets get the file copied to
+    images/out/<doc>-<sha256[:10]>.<ext> and repointed there, so it survives and is committed (2026-12-14). Same name
+    means same bytes, so an existing file is left alone."""
+    import hashlib
+    import shutil
+    root = doc_paths(r.doc).root
+    saved = {_root_rel(r.doc, r.run_dir, n): n for n in ctx.saved if n.lower().endswith(IMAGE_EXTS)}
+    for e in d.elements:
+        if e.kind != "image" or not e.image or e.image.path not in saved:
+            continue
+        src = r.run_dir / saved[e.image.path]
+        ext = src.suffix.lower()
+        rel = f"images/out/{r.doc}-{hashlib.sha256(src.read_bytes()).hexdigest()[:10]}{ext}"
+        dest = root / rel
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+        e.image.path = rel
+
+
 def _plugin(r: _Run, backend, fresh: bool) -> Document:
     """Run a step plugin as a subprocess (engine/step_host.py). Its model lines go through _call like any model call
     of the engine: a `call N:` block in call.md, the answer in model-answers/<n>.md (so replay counts and check-replay
@@ -1042,6 +1096,9 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
         return reused
     _trusted(r, lambda trust: trust.step_plugin_items(str(st.plugin), plugin.source, manifest))
     r.lines.append(f"code {step_host.code_hash(manifest)}")
+    python, pythonpath = _plugin_python(r, manifest)
+    if python:
+        r.lines.append(f"interpreter {python}")
     secrets = [str(x) for x in manifest.get("secrets") or []]
     if st.extra.get("secrets") is not None:
         wanted = [str(x) for x in st.extra.get("secrets") or []]
@@ -1067,7 +1124,8 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
            "params": dict(st.extra.get("params") or {}), "sources": _doc_sources(r.doc),
            "run_dir": str(r.run_dir.resolve()), "doc_root": str(doc_paths(r.doc).root.resolve())}
     res = step_host.run_plugin_step({**manifest, "secrets": secrets}, job, model_cb=model_cb,
-                                    timeout=manifest.get("timeout") or step_host.DEFAULT_TIMEOUT)
+                                    timeout=manifest.get("timeout") or step_host.DEFAULT_TIMEOUT,
+                                    python=python, pythonpath=pythonpath)
     r.lines += ["log:"] + [f"  {m}" for m in res.logs]
     if not res.ok:
         tail = "\n".join(res.stderr_tail)
@@ -1092,6 +1150,7 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
     ctx = Ctx(r.run_dir)
     ctx.saved = list(res.assets)
     _link_saved_images(r, d, ctx)
+    _images_to_out(r, d, ctx)
     r.output = "\n".join(res.logs) + ("\n" if res.logs else "")
     _finish_ids(r, d, draft_document=st.scope == "document")
     return d

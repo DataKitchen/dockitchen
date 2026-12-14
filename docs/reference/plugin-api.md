@@ -64,6 +64,8 @@ published as [manifest.schema.json](schemas/manifest.schema.json).
 | `secrets` | step | the environment variable names of the only keys the step sees |
 | `timeout` | step | seconds, at least 1; default 600. The step's process group is killed after it, model calls included |
 | `reproducible` | step | `false`: a rerun reuses the prior run unless its inputs changed |
+| `venv` | step | a name in the workspace's `venvs:` map; `{python}` in `command` becomes that interpreter, and `PYTHONPATH` carries the folder holding the `dockitchen` package plus the workspace's `plugin_pythonpath`, so the step can `import dockitchen.step_api` without dockitchen installed there. An unknown name stops the step |
+| `max_calls` | step | integer, at least 1 (default 1): the most model calls one run makes; the app's cost estimate reads it |
 | `module` | destination | required; a `.py` file, relative to the manifest, that defines `DESTINATION` |
 | `contract_settings` | destination | settings the contract check uses for a dry run |
 
@@ -180,3 +182,5 @@ assert contract.check_backend("my-backend") == []
 Copies of the published JSON Schemas are in [`schemas/`](schemas/): `manifest.schema.json`,
 `step-message.schema.json`, `findings.schema.json` and `template.schema.json` (the template file). A test keeps them
 equal to the files in the package, `dockitchen/plugins/schemas/` and `dockitchen/engine/template_schema.json`.
+
+Image assets: after a step, an image element whose path is one of the step's saved assets (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) is copied to `images/out/<doc>-<first 10 hex of the file's sha256>.<ext>` in the document's folder and repointed there, so the picture survives `build/` and is committed. Other assets stay in the run folder.

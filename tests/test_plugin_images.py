@@ -1,0 +1,113 @@
+"""Step plugins may name a workspace venv and max_calls; their image assets land in images/out/ (2026-12-14)."""
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from dockitchen import workspace
+from dockitchen.backends.fake import FakeBackend
+from dockitchen.engine.runner import plugin_max_calls, run_step
+from dockitchen.engine.store import commit_run, new_run
+from engine_helpers import SAMPLE, add
+
+pytestmark = pytest.mark.usefixtures("engine_env")
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "steps_images"
+
+
+def _workspace_file() -> Path:
+    return Path(os.environ["DOCKITCHEN_WORKSPACE"]) / workspace.FILE
+
+
+def _configure(tmp_path, **manifest) -> None:
+    """Register the maker plugin (its manifest extended with `manifest`) in the workspace's `plugins:` map."""
+    d = tmp_path / "maker-plugin"
+    d.mkdir(exist_ok=True)
+    (d / "maker_step.py").write_text((FIXTURE / "maker_step.py").read_text())
+    base = {"name": "maker", "api_version": 1, "kind": "step", "command": ["{python}", "maker_step.py"],
+            "files": ["maker_step.py"], "timeout": 60}
+    (d / "plugin.yaml").write_text(yaml.safe_dump({**base, **manifest}, sort_keys=False))
+    data = yaml.safe_load(_workspace_file().read_text()) or {}
+    data.setdefault("plugins", {})["maker"] = str(d / "plugin.yaml")
+    _workspace_file().write_text(yaml.safe_dump(data, sort_keys=False))
+    workspace._load.cache_clear()
+
+
+def _venvs(**venvs) -> None:
+    data = yaml.safe_load(_workspace_file().read_text()) or {}
+    data["venvs"] = {k: str(v) for k, v in venvs.items()}
+    _workspace_file().write_text(yaml.safe_dump(data, sort_keys=False))
+    workspace._load.cache_clear()
+
+
+@pytest.fixture
+def doc(tmp_doc):
+    add(tmp_doc, "s001", after="seed", action="draft")
+    run = new_run(tmp_doc, "s001")
+    (run / "document.md").write_text(SAMPLE)
+    commit_run(tmp_doc, "s001", run, {})
+    return tmp_doc
+
+
+def _step(doc, mode):
+    return add(doc, "s002", after="s001", action="plugin", plugin="maker", extra={"params": {"mode": mode}})
+
+
+def test_plugin_runs_in_named_venv(doc, tmp_path):
+    link = tmp_path / "alt" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    _configure(tmp_path, venv="alt")
+    _venvs(alt=link)
+    _step(doc, "exe")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    assert f"INTERPRETER {link}" in (r.run_dir / "document.md").read_text()
+    assert f"interpreter {link}" in (r.run_dir / "call.md").read_text()
+
+
+def test_plugin_missing_venv_stops(doc, tmp_path):
+    _configure(tmp_path, venv="nope")
+    _venvs(alt=sys.executable)
+    _step(doc, "exe")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is not None and r.stop.reason == "python-error"
+    assert "venv 'nope' is not set in this workspace (known: alt)" in r.stop.detail
+
+
+def test_plugin_step_api_importable_in_venv(doc, tmp_path):
+    """A fresh venv with no dockitchen installed: the step still imports dockitchen.step_api through PYTHONPATH."""
+    venv = tmp_path / "fresh"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    py = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    probe = subprocess.run([str(py), "-c", "import dockitchen"], capture_output=True)
+    assert probe.returncode != 0, "the venv must not have dockitchen installed"
+    _configure(tmp_path, venv="fresh")
+    _venvs(fresh=py)
+    _step(doc, "exe")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    assert f"INTERPRETER {py}" in (r.run_dir / "document.md").read_text()
+
+
+def test_plugin_image_asset_lands_in_images_out(doc, tmp_path):
+    _configure(tmp_path)
+    _step(doc, "image")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    data = (r.run_dir / "img-x.png").read_bytes()
+    rel = f"images/out/{doc}-{hashlib.sha256(data).hexdigest()[:10]}.png"
+    assert f"![X]({rel})" in (r.run_dir / "document.md").read_text()
+    from dockitchen.engine.config import doc_paths
+    assert (doc_paths(doc).root / rel).read_bytes() == data
+
+
+def test_max_calls_default_and_set(tmp_path):
+    _configure(tmp_path)
+    assert plugin_max_calls("maker") == 1
+    _configure(tmp_path, max_calls=2)
+    assert plugin_max_calls("maker") == 2
+    assert plugin_max_calls("no-such-plugin") == 1
