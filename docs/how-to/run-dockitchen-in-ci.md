@@ -64,20 +64,21 @@ environment too, so a pull request's text can never become shell code. DocKitche
 ## Approve the code a workspace runs
 
 A workspace can run code: python steps, plugins, a `command` destination. On a computer, DocKitchen asks you first.
-A CI job cannot answer, so it refuses unapproved code and exits 2 (a replay exits 1). In a workspace you trust, set
-`DOCKITCHEN_TRUST=all` on the step. That covers `dockitchen test`, `dockitchen check-replay`, `dockitchen ci` and
-`dockitchen publish --pending`:
+A CI job cannot answer, so it refuses unapproved code and exits 2 (a replay exits 1).
+
+The action checks the repo's own code, so it sets `DOCKITCHEN_TRUST=all` for the DocKitchen commands it runs
+(`test`, `publish`, `ci`). To opt out, set its `trust` input to `refuse` (or `ask`); the default is `all`:
 
 ```yaml
 - uses: ./.dockitchen-action
   with:
     mode: test
-  env:
-    DOCKITCHEN_TRUST: all
+    trust: refuse
 ```
 
-Set it only on a workspace whose pull requests you review: it lets every piece of code in the checkout run. Run
-`dockitchen audit` to see what that is. See [SECURITY.md](../../SECURITY.md).
+If you call `dockitchen` yourself in a workflow (`dockitchen check-replay`, say), set `DOCKITCHEN_TRUST=all` on that
+step with `env:`. Do it only for a workspace whose pull requests you review: it lets every piece of code in the
+checkout run. Run `dockitchen audit` to see what that is. See [SECURITY.md](../../SECURITY.md).
 
 ## Test the templates on every pull request
 

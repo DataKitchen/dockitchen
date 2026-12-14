@@ -56,7 +56,7 @@ for what comes next:
   edits, comments and switched points. It asks "Rebuild with these changes?" first.
 - Nothing, while a job runs. The bar shows progress and **Cancel**.
 
-In the text panel you can edit a paragraph, comment on it, switch review points on or off, and **Pick this version**
+In the text panel you can edit a paragraph, comment on it, switch review points on or off, ask for a review (**Review this draft**), and **Pick this version**
 when a document has more than one. Hand edits make no model call.
 
 A document saved with a newer dockitchen opens read only. The bar says "Saved with dockitchen X. Upgrade to edit."
