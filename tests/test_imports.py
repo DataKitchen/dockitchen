@@ -58,8 +58,11 @@ SRC = PKG.parent
 # Task 16 follow-up (2026-12-13, both modes, by the controller's ruling): "Review this draft" counts its reviewers and
 # calls in the singular or plural, and says what a review does when the meta-reviewer does not apply on its own
 # (`auto_meta` in the canvas data); the Delete, Locked, Loop, Branch and Pick dialogs lose their eyebrow line.
+# Final review fix (2026-12-13, Minor 13): with no reviewers listed and no meta-review call (claude mode, auto off)
+# "Review this draft" says "one model call per reviewer", not "about 0 model calls" (page text only; every other case
+# unchanged in both modes).
 ASSET_SHA256 = {
-    "flow_canvas.html": "382c7e4a31a3c1296745f320ec792dfb37251880d07d736d58d4b2f402a27077",
+    "flow_canvas.html": "625555043621048f7f2dca03d2ea34359ff5815b5edd762dfc3d8ffe9239313f",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

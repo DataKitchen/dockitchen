@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import json
 import subprocess
 import threading
 from pathlib import Path
@@ -198,3 +199,19 @@ def test_app_mode_hides_own_header_theme_instructions(page, proc):
     assert page.locator("link[href*='fonts.googleapis']").count() == 0
     # read only without the app around it: no comment box, no review button, no pick buttons
     assert page.locator(".overall textarea, .revbar, .lanebtn").count() == 0
+
+
+def test_claude_mode_review_bar_without_reviewers_names_no_zero_calls(page, served):
+    """Claude mode, the meta-reviewer not applying on its own and no reviewers listed in the data (the workspace's
+    whole panel runs): the bar says a call per reviewer, never "about 0 model calls" (final review, Minor 13)."""
+    site, _ = served
+    d = site / "no-reviewers"
+    d.mkdir(exist_ok=True)
+    data = json.loads((site / "draft-ready" / "data.json").read_text())
+    (d / "data.json").write_text(json.dumps({**data, "doc": data["doc"], "reviewers": [], "auto_meta": False}))
+    _open(page, served, "current", "no-reviewers")
+    span = page.text_content(".revbar .revtxt span")
+    assert span.startswith("All reviewers, then you pick the points ") and span.endswith(" one model call per reviewer"), span
+    page.click(".revbar .btn.pri")
+    line = page.text_content(".revconfirm span")
+    assert line.endswith("? One model call per reviewer.") and "0 model calls" not in line, line

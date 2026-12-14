@@ -2150,9 +2150,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const calls = revs.length + (auto ? 2 : APP ? 1 : 0), who = revs.length ? plural(revs.length, 'reviewer') : 'All reviewers';
     const does = auto ? who + ', then the meta-reviewer makes a new version'
       : APP ? who + ', then the meta-reviewer picks the points; nothing changes until you press Rebuild' : who + ', then you pick the points';
+    // no reviewers listed and no meta-review call (claude mode, auto off): the whole panel runs, a call per reviewer
+    const cost = calls ? 'about ' + plural(calls, 'model call') : 'one model call per reviewer';
     const box = el('section', 'revbar'); box.setAttribute('aria-label', 'Review this draft');
     const txt = el('div', 'revtxt');
-    txt.append(el('b', null, 'Review this draft'), el('span', null, does + ' · about ' + plural(calls, 'model call')));
+    txt.append(el('b', null, 'Review this draft'), el('span', null, does + ' · ' + cost));
     txt.title = revs.map(reviewerName).join(', ');
     const pending = REVREQ.find((r) => r.doc === D.doc && r.step === step && (r.status === 'requested' || r.status === 'running'));
     const wt = waitText();
@@ -2161,7 +2163,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const cf = el('div', 'revconfirm'); cf.hidden = true;
     go.onclick = () => {
       cf.replaceChildren(el('span', null, 'Run ' + (revs.length ? plural(revs.length, 'reviewer') : 'every reviewer') + (auto || APP ? ' and the meta-review' : '')
-        + ' on the draft after ' + (n.step_label || step).toLowerCase() + '? About ' + plural(calls, 'model call') + '.'));
+        + ' on the draft after ' + (n.step_label || step).toLowerCase() + '? ' + cost[0].toUpperCase() + cost.slice(1) + '.'));
       const yes = el('button', 'btn pri', 'Yes, run reviews'), no = el('button', 'btn', 'Cancel'); yes.type = no.type = 'button';
       no.onclick = () => { cf.hidden = true; go.focus(); };
       yes.onclick = async () => {
