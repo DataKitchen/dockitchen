@@ -44,11 +44,13 @@ front of running code, never part of what a run records.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import sys
 import tempfile
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -376,6 +378,17 @@ def approved(item: CodeItem) -> bool:
     return any(item.sha256 in a and _family(a[item.sha256].get("kind")) == want for a in _approvals())
 
 
+@contextlib.contextmanager
+def _store_lock():
+    """Held around each read-change-write of trust.yaml, so an approval in the app and one at a terminal at the same
+    moment both persist (`portable.file_lock`: flock on POSIX, msvcrt on Windows)."""
+    from dockitchen import portable
+    f = store_path()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with portable.file_lock(f.with_name(f".{STORE}.lock")):
+        yield
+
+
 def _save(entries: dict) -> None:
     f = store_path()
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -397,12 +410,13 @@ def _now() -> str:
 
 def approve(items: list[CodeItem], by: str) -> None:
     """Remember each item (its sha256 and real path) and drop it from the workspace's pending folder."""
-    entries = _read(store_path())
-    for i in items:
-        entry = entries.get(i.sha256) or {}
-        entries[i.sha256] = {"path": i.path, "paths": sorted(set(_paths(entry)) | {i.path}), "kind": i.kind,
-                             "source": i.source, "approved_at": _now(), "by": by}
-    _save(entries)
+    with _store_lock():
+        entries = _read(store_path())
+        for i in items:
+            entry = entries.get(i.sha256) or {}
+            entries[i.sha256] = {"path": i.path, "paths": sorted(set(_paths(entry)) | {i.path}), "kind": i.kind,
+                                 "source": i.source, "approved_at": _now(), "by": by}
+        _save(entries)
     root = _root()
     if root is not None:
         for i in items:
@@ -415,14 +429,15 @@ def forget(sha: str) -> list[str]:
     sha = sha.strip().lower()
     if len(sha) < 6:
         raise ValueError("name at least 6 characters of the sha256 (dockitchen trust list shows 12)")
-    entries = _read(store_path())
-    hits = [k for k in entries if k.startswith(sha)]
-    if not hits:
-        raise ValueError(f"no approval {sha}")
-    if len(hits) > 1:
-        raise ValueError(f"{sha} names {len(hits)} approvals; give more of the sha256")
-    del entries[hits[0]]
-    _save(entries)
+    with _store_lock():
+        entries = _read(store_path())
+        hits = [k for k in entries if k.startswith(sha)]
+        if not hits:
+            raise ValueError(f"no approval {sha}")
+        if len(hits) > 1:
+            raise ValueError(f"{sha} names {len(hits)} approvals; give more of the sha256")
+        del entries[hits[0]]
+        _save(entries)
     return hits
 
 
@@ -452,9 +467,13 @@ def _write_pending(items: list[CodeItem], argv: dict[str, list[str]] | None = No
         record = {**asdict(i), "asked_at": _now(), "ppid": os.getppid()}
         if i.kind == "command-destination" and argv and i.sha256 in argv:
             record["argv"] = argv[i.sha256]
-        tmp = d / f".{i.sha256}.tmp"
-        tmp.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(tmp, d / f"{i.sha256}.json")
+        tmp = d / f".{i.sha256}.{os.getpid()}.{uuid.uuid4().hex}.tmp"     # never shared with another process
+        try:
+            tmp.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            os.replace(tmp, d / f"{i.sha256}.json")
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
 
 def pending_records(root: Path) -> list[dict]:

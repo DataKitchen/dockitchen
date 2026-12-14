@@ -277,10 +277,55 @@ def test_trust_file_allows(doc, capsys, monkeypatch, tmp_path):
 def test_global_trust_all_flag(doc, capsys, monkeypatch):
     monkeypatch.delenv(trust.ENV, raising=False)
     _python_step(doc)
+    from dockitchen import cli
+    seen = []
+    real = cli._main
+    monkeypatch.setattr(cli, "_main", lambda argv: (seen.append(os.environ.get(trust.ENV)), real(argv))[1])
     code, out, err = _cli(capsys, "--trust-all", "run", doc, "s002")
     assert code == 0 and "warning: DOCKITCHEN_TRUST=all" in err
-    assert os.environ[trust.ENV] == "all"          # child commands inherit it
+    assert seen == ["all"]                          # set for the run: child commands inherit it
+    assert trust.ENV not in os.environ              # and gone after it: an in-process caller keeps its own setting
     assert (latest_run(doc, "s002") / "ran.txt").exists()
+    monkeypatch.setenv(trust.ENV, "refuse")
+    assert _cli(capsys, "--trust-all", "status", doc)[0] == 0 and os.environ[trust.ENV] == "refuse"
+
+
+def test_pending_temp_file_is_per_process(doc, capsys):
+    """Each refusal writes its pending record through its own temp file: another process's (or a stale) temp file of
+    the same item never makes the refusal fail (final review, Minor 3)."""
+    code_file = _python_step(doc)
+    sha = hashlib.sha256(code_file.read_bytes()).hexdigest()
+    (_ws() / trust.PENDING / f".{sha}.tmp").mkdir(parents=True)     # the old shared name, taken
+    code, out, err = _cli(capsys, "run", doc, "s002")
+    assert code == 2 and "unapproved code: python-step" in err, err
+    assert [p.name for p in _pending()] == [f"{sha}.json"]
+    assert [p.name for p in (_ws() / trust.PENDING).glob(".*.tmp") if p.is_file()] == []
+
+
+def test_concurrent_approvals_both_persist(tmp_path, monkeypatch):
+    """Two approvals at once (the app and a terminal) each read, change and write trust.yaml under one lock: neither
+    is lost (final review, Minor 4)."""
+    import threading
+    import time as _time
+    files = []
+    for n in range(2):
+        f = tmp_path / f"s{n}.py"
+        f.write_text(f"x = {n}\n")
+        files.append(trust.item_for_file("python-step", str(f), "workspace"))
+    real_read = trust._read
+
+    def slow_read(path):            # both read before either writes, unless a lock keeps them apart
+        out = real_read(path)
+        _time.sleep(0.3)
+        return out
+    monkeypatch.setattr(trust, "_read", slow_read)
+    threads = [threading.Thread(target=trust.approve, args=([i], "test")) for i in files]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    monkeypatch.setattr(trust, "_read", real_read)
+    assert all(trust.approved(i) for i in files)
 
 
 def test_approve_from_audit_list(doc, capsys, tmp_path):
