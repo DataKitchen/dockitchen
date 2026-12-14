@@ -211,6 +211,7 @@ def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
     agree(page, doc)
     # the review's picks are applied now: its switches are greyed, with the line that says why
     f = canvas(page)
+    f.evaluate("() => { const b = document.getElementById('histbtn'); if (!b.hidden && b.getAttribute('aria-pressed') === 'true') b.click(); }")
     f.focus('.card[data-id$="-pick"]')                              # the open panel covers the card: use the keyboard
     page.keyboard.press("Enter")
     f.wait_for_selector("#insp .dkapplied")
@@ -243,6 +244,7 @@ def test_review_from_text_panel(page, bproc, bws):
     assert s["key"] == "draft" and s["last_step"]["id"] != "s001"
     agree(page, doc)
     f = canvas(page)
+    f.evaluate("() => { const b = document.getElementById('histbtn'); if (!b.hidden && b.getAttribute('aria-pressed') === 'true') b.click(); }")
     assert f.locator(".card:has-text('Meta-reviewer picks the points')").count() == 1
 
 

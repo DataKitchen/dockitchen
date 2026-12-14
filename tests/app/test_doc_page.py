@@ -67,6 +67,8 @@ def test_opens_on_current_text(page, proc, app_ws):
     assert f.evaluate("() => document.activeElement === document.body")        # no focus ring on load
     assert not f.is_visible("#story")                                          # What happened starts hidden
     assert bar(page)["status"] == "Draft ready"
+    # the history starts collapsed on every first open, whatever this browser chose before
+    assert f.evaluate("() => { const b = document.getElementById('histbtn'); return b.hidden || b.getAttribute('aria-pressed') === 'true'; }")
 
 
 def test_step_link_wins(page, proc, app_ws):
@@ -332,6 +334,8 @@ def test_like_mockup_shots(page, proc, app_ws, width):
     # the text panel: full width on a phone, beside the diagram on a desktop
     pw = box(f, "#insp")[2]
     assert (abs(pw - width) <= 1) if width <= 560 else (pw < width)
+    if width >= 1000:                                                          # an open draft takes 60% of the screen
+        assert abs(pw - 0.6 * box(f, "html")[2]) <= 2, pw
     mock.close()
     if width == 1440:
         brief = mockup_page(page, "doc-answer-run-larder-in-ci", width)

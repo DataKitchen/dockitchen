@@ -128,6 +128,60 @@ def test_settings_models_post(api, f):
     assert yaml.safe_load((f.root / FILE).read_text()) == saved
 
 
+def test_settings_item_edit_saves_and_commits(api, f):
+    s = get(api, "/api/settings").json()
+    assert s["reviewers"][0]["name"] == "editor" and s["voices"][0]["name"] == "writers/house"
+    r = post(api, "/api/settings/item", {"kind": "reviewer", "name": "editor"})
+    assert r.status == 200, r.text
+    it = r.json()
+    assert it["text"].strip() and len(it["sha"]) >= 6 and it["path"].endswith("reviewers/editor.md")
+    assert not it["path"].startswith("/")
+    new = it["text"].rstrip() + "\nAlso check every number.\n"
+    r = post(api, "/api/settings/item/save", {"kind": "reviewer", "name": "editor", "text": new, "base_sha": it["sha"]})
+    assert r.status == 200, r.text
+    out = r.json()
+    assert "Also check every number." in out["text"] and out["sha"] != it["sha"] and out["commit"]
+    assert "Reviewer: editor" in git(f.root, "log", "-1", "--format=%s")
+    # the page's old text is refused: someone saved since it was read
+    r = post(api, "/api/settings/item/save", {"kind": "reviewer", "name": "editor", "text": new + "x\n", "base_sha": it["sha"]})
+    assert r.status == 400 and "changed since" in r.json()["error"]
+    # a voice
+    v = post(api, "/api/settings/item", {"kind": "voice", "name": "writers/house"}).json()
+    r = post(api, "/api/settings/item/save", {"kind": "voice", "name": "writers/house",
+                                              "text": v["text"].rstrip() + "\nShort words.\n", "base_sha": v["sha"]})
+    assert r.status == 200 and "Short words." in r.json()["text"], r.text
+
+
+def test_settings_item_refusals(api, f):
+    for body in ({"kind": "persona", "name": "editor"}, {"kind": "reviewer", "name": "../x"}, {"kind": "reviewer"}):
+        r = post(api, "/api/settings/item", body)
+        assert r.status == 400, body
+    assert post(api, "/api/settings/item", {"kind": "reviewer", "name": "nobody"}).status == 404
+    it = post(api, "/api/settings/item", {"kind": "reviewer", "name": "editor"}).json()
+    for body in ({"text": "", "base_sha": it["sha"]}, {"text": "x"}, {"text": "x", "base_sha": "zz"}):
+        r = post(api, "/api/settings/item/save", {"kind": "reviewer", "name": "editor", **body})
+        assert r.status == 400, body
+    r = post(api, "/api/settings/item/save", {"kind": "reviewer", "name": "editor", "text": it["text"], "base_sha": it["sha"]})
+    assert r.status == 400 and "nothing changed" in r.json()["error"]
+
+
+def test_settings_edit_in_place(page, own):
+    fx, p = own
+    open_app(page, p, "/settings")
+    page.click("button[aria-label='Edit reviewer editor']")
+    ta = page.wait_for_selector("textarea.edtext")
+    ta.fill(ta.input_value().rstrip() + "\nBe brief.\n")
+    page.click(".editor .btn.pri")
+    page.wait_for_function("() => /Saved/.test(document.querySelector('.editor .savebar .sub').textContent)")
+    assert "Be brief." in (fx.root / git(fx.root, "ls-files", "*reviewers/editor.md").splitlines()[0]).read_text()
+    assert page.evaluate("() => document.querySelector('textarea.edtext').scrollTop") == 0
+    page.fill("textarea.edtext", "typed")
+    assert page.text_content(".editor .btn:not(.pri)") == "Discard changes"
+    page.click(".editor .btn:not(.pri)")
+    assert page.query_selector("textarea.edtext") is None
+    assert "Be brief." in (fx.root / git(fx.root, "ls-files", "*reviewers/editor.md").splitlines()[0]).read_text()
+
+
 def test_settings_models_post_refuses_a_flow_mapping(api, f):
     (f.root / FILE).write_text("defaults: {models: {writer: a}}\n")
     r = post(api, "/api/settings/models", {"writer": "claude-haiku-5-5"})

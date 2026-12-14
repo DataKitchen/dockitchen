@@ -58,7 +58,8 @@ for what comes next:
   after the reviewers, so its picks start switched on; only applying them waits for Rebuild.
 - Nothing, while a job runs. The bar shows progress and **Cancel**.
 
-In the text panel you can edit a paragraph, comment on it, switch review points on or off, ask for a review (**Review this draft**), and **Pick this
+The text panel takes 60% of the window (all of it on a phone). The flow opens with its history collapsed: the
+inputs and the latest steps show, and **Show full history** unfolds the rest. In the text panel you can edit a paragraph, comment on it, switch review points on or off, ask for a review (**Review this draft**), and **Pick this
 version** when a document has more than one. Hand edits make no model call.
 
 A document saved with a newer dockitchen opens read only. The bar says "Saved with dockitchen X. Upgrade to edit."
@@ -102,8 +103,11 @@ CI and servers cannot answer. A job that runs workspace code there sets `DOCKITC
 
 ## Settings and Instructions
 
-**Settings** shows the **Writer model** and **Judge model** (the two you can change, then **Save changes**), the
-voices, reviewers and image styles from the org pack (read only), and the git state with **Pull** and **Push**.
+**Settings** shows the **Writer model** and **Judge model** (change them, then **Save changes**), the voices,
+reviewers and image styles from the org pack, and the git state with **Pull** and **Push**. Press **Edit** on a voice,
+reviewer or image style to change its text in place, then **Save**: the file is checked and committed (and pushed under
+auto-sync), and templates use the new text from their next step. If someone saved the same file since you opened it,
+the save is refused: close it, open it again and redo your change.
 **Instructions** is a short guide to the app, and then the workspace's own instructions, if it has any.
 
 ## Leave it running or stop it

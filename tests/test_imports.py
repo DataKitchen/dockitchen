@@ -72,10 +72,13 @@ SRC = PKG.parent
 # Same day (review polish): library.html's "Get the DocKitchen app" summary shows a link-coloured title and a Show / Hide
 # word picked by CSS from [open] (no script), and install step 4 says the approve command shows each item and asks
 # (page text only).
+# 2026-12-14 (0.2.3): flow_canvas.html opens every canvas with its history collapsed (no longer kept per browser) and
+# its text panel takes 60% of the window (was 52%, capped at 900px); library.html's "Get the DocKitchen app" box has a
+# light warm background and an amber edge (CSS only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "625555043621048f7f2dca03d2ea34359ff5815b5edd762dfc3d8ffe9239313f",
+    "flow_canvas.html": "29cf526f51cd8ffd09b7216bdfd80e4b763c6807424449e305d50620a6f746d0",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
-    "library.html": "e3bf45dbe2d9e86c611f7f2415f01861bffb599f0ebf12b6d5b39e65f579d372",
+    "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",

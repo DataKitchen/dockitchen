@@ -11,10 +11,10 @@ it. Every command is `dockitchen <command> ...`, run from inside the workspace (
 
 ## Before anything
 
-Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.2.2.
+Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.2.3.
 
 - If the shell says `dockitchen` is not found, tell the user to install it with
-  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.2` (or `uv tool install --editable <path>` for a
+  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.3` (or `uv tool install --editable <path>` for a
   local checkout), and stop. The repo is private: if git asks for credentials, run `gh auth setup-git` first.
 - If its `version` is not this skill's version, tell the user both versions and how to bring them in line:
   `uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>` for the command, and
@@ -327,7 +327,7 @@ Rules for every row:
 | Loop from here | `loop` | "loop this until the AI score is under 0.3" | `dockitchen loop <doc> <step> --until "ai_score < 0.3" [--max-rounds N] [--panel …]`, then `--yes` | Plan and `ceiling:`, go |
 | Branch from here | `branch` | "make a shorter cut" | `dockitchen branch <doc> <step> --version "<name>: <instruction>" … [--version-set …] [--then …] [--pick …]`, then `--yes` | Plan and `ceiling:`, go |
 | Pick this version | `pick` | "pick the warm version" | `dockitchen checkout <doc> <version name>` | No model call |
-| Collapse history (bottom bar) | none (view) | "show me the whole history" | A per-browser setting kept in that viewer's page; Claude cannot change it. `dockitchen status <doc>` lists every step | None |
+| Collapse history (bottom bar) | none (view) | "show me the whole history" | A view choice: every canvas opens collapsed, Show full history unfolds it; Claude cannot change it. `dockitchen status <doc>` lists every step | None |
 
 ## Looking around
 
