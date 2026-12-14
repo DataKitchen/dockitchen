@@ -60,11 +60,14 @@ class AppProc:
             self._readers.append(t)
 
 
-def app_server(ws: Path, env: dict) -> AppProc:
-    """Start the app on workspace `ws` with `env` added to the environment; returns once it printed its link."""
+def app_server(ws: Path, env: dict, new_session: bool = False) -> AppProc:
+    """Start the app on workspace `ws` with `env` added to the environment; returns once it printed its link.
+    `new_session`: the app leads its own process group, as a command typed in a terminal does (Ctrl-C there signals
+    the whole group: `os.killpg(proc.proc.pid, SIGINT)`)."""
     full = {**os.environ, **env, "PYTHONUNBUFFERED": "1", "DOCKITCHEN_WORKSPACE": str(ws)}
     p = subprocess.Popen([sys.executable, "-m", "dockitchen", "app", "--no-browser", "--port", "0"], cwd=ws, env=full,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                         start_new_session=new_session)
     lines: list[str] = []
     link = site = None
     while True:
