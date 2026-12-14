@@ -1710,29 +1710,50 @@ def _branch_versions(version_args, sets):
     return versions
 
 
-def _version_args(args) -> list[str]:
-    """The `name: instruction` of every --version, then of every entry of --versions-file (a YAML mapping of
-    name -> instruction: free text that never passes through argv)."""
-    out = list(args.version or [])
-    if getattr(args, "versions_file", None):
-        f = Path(args.versions_file)
-        try:
-            if f.stat().st_size > VERSIONS_FILE_MAX:
-                raise BadInput(f"--versions-file {args.versions_file} is over {VERSIONS_FILE_MAX // 1000000} MB")
-            data = yaml.safe_load(f.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
-            raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}") from None
-        if not isinstance(data, dict) or not data or not all(
-                isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
-            raise BadInput("--versions-file must hold a YAML mapping of version name -> instruction")
-        bad = [k for k in data if not VERSION_NAME_RE.match(k)]
-        if bad:
-            raise BadInput(f"--versions-file: bad version name {bad[0][:40]!r}: lower-case letters, digits and -, "
-                           f"at most 40, starting with a letter or digit")
-        out += [f"{k}: {v}" for k, v in data.items()]
+def _versions_file(args) -> list[tuple[str, str, Optional[str]]]:
+    """(name, instruction, label or None) of every entry of --versions-file: a YAML mapping of name -> instruction, or
+    name -> {instruction: ..., label: ...} (free text that never passes through argv)."""
+    if not getattr(args, "versions_file", None):
+        return []
+    f = Path(args.versions_file)
+    try:
+        if f.stat().st_size > VERSIONS_FILE_MAX:
+            raise BadInput(f"--versions-file {args.versions_file} is over {VERSIONS_FILE_MAX // 1000000} MB")
+        data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        raise BadInput(f"--versions-file {args.versions_file}: {type(e).__name__}") from None
+    shape = ("--versions-file must hold a YAML mapping of version name -> instruction (or -> {instruction, "
+             "label})")
+    if not isinstance(data, dict) or not data or not all(isinstance(k, str) for k in data):
+        raise BadInput(shape)
+    bad = [k for k in data if not VERSION_NAME_RE.match(k)]
+    if bad:
+        raise BadInput(f"--versions-file: bad version name {bad[0][:40]!r}: lower-case letters, digits and -, "
+                       f"at most 40, starting with a letter or digit")
+    out = []
+    for k, v in data.items():
+        if isinstance(v, str):
+            out.append((k, v, None))
+        elif isinstance(v, dict) and isinstance(v.get("instruction"), str) and set(v) <= {"instruction", "label"} \
+                and (v.get("label") is None or isinstance(v["label"], str)):
+            label = " ".join(str(v.get("label") or "").split())[:VERSION_LABEL_MAX] or None
+            out.append((k, v["instruction"], label))
+        else:
+            raise BadInput(shape)
     return out
 
 
+def _version_args(args) -> list[str]:
+    """The `name: instruction` of every --version, then of every entry of --versions-file."""
+    return list(args.version or []) + [f"{k}: {v}" for k, v, _ in _versions_file(args)]
+
+
+def _version_label_sets(args) -> list[str]:
+    """The labels --versions-file gives, as `--version-set name.label=...` values (before the command line's own)."""
+    return [f"{k}.label={label}" for k, _, label in _versions_file(args) if label]
+
+
+VERSION_LABEL_MAX = 120
 VERSIONS_FILE_MAX = 1_000_000
 VERSION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
@@ -1796,7 +1817,7 @@ def cmd_branch(args) -> int:
     version_args = _version_args(args)
     if args.resume and not version_args:
         return _cmd_branch_resume_template(args)
-    versions = _branch_versions(version_args, args.version_set)
+    versions = _branch_versions(version_args, _version_label_sets(args) + list(args.version_set or []))
     then = _parse_then(args.then)
     try:
         plan = plan_branch(doc, args.step, versions, then, args.pick, resume=args.resume)
@@ -2031,7 +2052,7 @@ def _parser() -> argparse.ArgumentParser:
     p = cmd("branch", cmd_branch, "make named versions from a step")
     p.add_argument("--version", action="append", metavar='"name: instruction"')
     p.add_argument("--versions-file", metavar="FILE",
-                   help="a YAML mapping of version name -> instruction (as --version, read from a file)")
+                   help="a YAML mapping of version name -> instruction, or -> {instruction, label} (as --version, read from a file)")
     p.add_argument("--version-set", action="append", metavar="name.key=value",
                    help="key: label, voice, panel (comma list) or destination")
     p.add_argument("--then", help="review (default), none, loop:<until>[:<rounds>]")

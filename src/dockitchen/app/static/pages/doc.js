@@ -83,13 +83,9 @@
     var s = st.state, a = s && s.action;
     if (!a || s.read_only || !handler(a.key)) return null;
     var run = function () { var cv = canvasOf(st); if (cv) cv.send(a.key); else st.host.act(a.key, {}).catch(function () {}); };
-    if (a.key !== 'rebuild') return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
-    var c = (st.changes && st.changes.counts) || null;
-    if (!c) return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
-    var mine = c.edits + c.comments;
-    if (s.key === 'picks') return { label: 'Rebuild (' + DK.plural(c.picks, 'pick') + (mine ? ', ' + DK.plural(mine, 'change') : '') + ')', primary: true, disabled: false, run: run };
-    var n = mine + c.flips;
-    if (n) return { label: 'Rebuild (' + DK.plural(n, 'change') + ')', primary: true, disabled: false, run: run };
+    // the action's own label hook (Task 10's rebuild: "Rebuild (N changes)" from the canvas's unsent changes)
+    var fn = handler(a.key), own = typeof fn.label === 'function' ? fn.label(s, (st.changes && st.changes.counts) || null) : null;
+    if (own) return { label: own.label, primary: !!own.primary, disabled: own.disabled || false, run: run };
     return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
   }
 

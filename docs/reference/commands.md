@@ -271,7 +271,8 @@ document's panel (the template's), the same panel the review after a draft uses.
 name.key=value] [--then review|none|loop:<until>[:<rounds>]] [--pick human|judge] [--resume] [--yes]` tries several
 versions from one step. `--versions-file FILE` reads the versions from a YAML file, a mapping of version name to its
 instruction, so an instruction with quotes, a `$` or several lines needs no escaping; use it in place of `--version`
-(the MCP `branch` tool does). Without `--yes` it shows the plan and the model-call count and changes nothing.
+(the MCP `branch` tool does). A version's value may also be a mapping, `name: {instruction: ..., label: ...}`, to give
+its label (shown on the canvas) without a `--version-set`; a plain string still means the instruction. Without `--yes` it shows the plan and the model-call count and changes nothing.
 
 ### `dockitchen comment add`
 

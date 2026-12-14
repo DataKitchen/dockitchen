@@ -94,8 +94,9 @@ def run_cli(argv: list[str], files: dict[str, str] | None = None, raise_on_error
 
 
 def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
-              estimate_calls: int | None = None) -> dict:
-    """Start a background job: `{job, status, doc, estimate_calls}`. A live job on `doc` → ApiError 409
+              estimate_calls: int | None = None, stop_on: int = 2) -> dict:
+    """Start a background job (`stop_on=1`: no call runs after one that stops, exit 1):
+    `{job, status, doc, estimate_calls}`. A live job on `doc` → ApiError 409
     `{"error": "job <id> is still running on <doc>", "job": "<id>"}`."""
     files = dict(files or {})
     if doc is not None:
@@ -116,7 +117,7 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
                 elif m.group(1) not in files:
                     raise ApiError(400, f"{m.group(0)} names a file this job was not given")
     try:
-        return jobs.start(root(), tool, doc, calls, files, estimate_calls)
+        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on)
     except jobs.JobError as e:
         m = _STILL_RUNNING.match(str(e))
         if m:
