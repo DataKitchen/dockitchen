@@ -745,7 +745,7 @@ window.WriterTV = (() => {
     const wrap = el('div');
     ds.forEach((d, i) => {
       const c = el('div', 'tv-dest'); c.append(el('b', null, (d.label || d.name) + (i === 0 ? ' · pre-selected' : '')));
-      c.append(el('div', 'tv-help', d.runs === 'claude-session' ? 'Made by Claude when you press Publish (it needs the connector).' : d.runs === 'server-queue' ? 'Goes live on the website within about 20 minutes of Publish.' : plainDesc(d.description)));
+      c.append(el('div', 'tv-help', d.runs === 'claude-session' ? 'Made by Claude when you press Publish (it needs the connector).' : d.runs === 'server-queue' ? 'Goes live on the website within about 20 minutes of Publish.' : d.runs === 'local' ? 'Publishes when you press Publish in the app.' : plainDesc(d.description)));
       const keys = Object.keys(d.settings || {}).filter((k) => !TECHSET.includes(k));
       if (keys.length) { const dl = el('dl', 'tv-kv'); keys.forEach((k) => dl.append(el('dt', null, setLabel(k)), el('dd', null, k === 'draft' ? (isLive(d.settings[k]) ? 'Yes' : 'No, a draft') : fmtV(d.settings[k])))); c.append(dl); }
       const req = arr(d.requires).length ? d.requires : arr((choiceDest(d.name) || {}).requires);

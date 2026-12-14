@@ -538,9 +538,13 @@ A request the queue refuses (a setting it does not allow, an unknown target) is 
 others, so a daily job does not fail on it for ever.
 
 `dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...] [--dry-run]` does one publish by hand
-with the queue's rules: the destination must run as `server-queue`, `--set` takes only the keys a request may set,
-and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0 done, 1 failed, 2 bad
-arguments.
+with the queue's rules: the destination runs as `server-queue`, or as `local` when its `how` is a publisher this machine has (the app's
+Publish box uses that for a destination the server queue does not run); a `claude-session` destination is never
+published from here. `--set` takes only the keys a request may set (`--set-file KEY=FILE` is the same with the value
+read from a file), and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0
+done, 1 failed, 2 bad arguments. With `--dry-run` nothing is written, nothing is pulled or committed, and the result
+(`record` in `--json`) also has `problems` (what the destination refuses; empty when it is ready) and `preview` (what
+the publish would do; left out when there are problems).
 
 A request records `saved_with: dockitchen <version>`, the version that made it. The queue refuses a request made by a
 newer version than its own with `saved with dockitchen X; upgrade the server to dockitchen X` and marks it `failed`, like
