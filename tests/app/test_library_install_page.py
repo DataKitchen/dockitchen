@@ -54,10 +54,13 @@ def _open(page, url: str, width: int, scheme: str = "light"):
 @pytest.mark.parametrize("width", [390, 1440])
 def test_section_opens_and_fits(page, served, width):
     _open(page, served, width)
+    toggle = "getComputedStyle(document.querySelector('.ga-toggle'), '::after').content"
     assert page.evaluate("document.getElementById('getapp').open") is False
     assert not page.is_visible("#ga-install-line")
+    assert page.evaluate(toggle) == '"Show"'
     page.click("#getapp > summary")
     assert page.is_visible("#ga-install-line")
+    assert page.evaluate(toggle) == '"Hide"'
     assert page.inner_text("#ga-install-line") == INSTALL
     assert page.locator(".ga-ways h3").all_inner_texts() == ["The web Library", "The installed app", "Claude Code"]
     tops = [b["y"] for b in (h.bounding_box() for h in page.locator(".ga-ways h3").all())]
