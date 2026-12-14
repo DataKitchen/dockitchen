@@ -494,6 +494,9 @@ def _url(value) -> str:
     """An http(s) URL on one line; the command fetches it and checks every address it resolves to is public."""
     if not isinstance(value, str) or len(value) > URL_MAX or not _URL.fullmatch(value):
         raise ApiError(400, "the URL must be an http or https address")
+    # {file:...} would be swapped for a local path (with the account name) and sent to the host; {step} cannot resolve
+    if _PLACEHOLDER.search(value):
+        raise ApiError(400, "the URL may not hold {step} or {file:...}")
     return value
 
 
@@ -542,10 +545,10 @@ def image_make(req: Request) -> dict:
     from dockitchen.engine import runner
     with bridge.reads():
         maker = runner.image_maker_for(doc)
-        calls = runner.plugin_max_calls(maker) if maker else 0
-    if maker is None:
-        raise ApiError(400, "this document has no image maker")
-    maker = _ident("image maker", maker, NAME)
+        if maker is None:
+            raise ApiError(400, "this document has no image maker")
+        maker = _ident("image maker", maker, NAME)      # checked before it goes anywhere, the estimate included
+        calls = runner.plugin_max_calls(maker)
     scope = "image" if target.startswith("img:") else "paragraph"
     # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
     where = where or ("replace" if scope == "image" else "after")

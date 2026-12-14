@@ -111,6 +111,8 @@ def test_image_add_refuses_bad_input_before_anything_runs(ws, app):
         ({"target": "p1", "alt": "X", "where": "before", "file": {"name": "x.png", "data_base64": _b64(PNG)}}, "where"),
         ({"target": "p1", "alt": "X", "url": "ftp://images.example.test/a.png"}, "http or https"),
         ({"target": "p1", "alt": "X", "url": "--help"}, "http or https"),
+        ({"target": "p1", "alt": "X", "url": "http://images.example.test/{file:alt.txt}"}, "{file:...}"),
+        ({"target": "p1", "alt": "X", "url": "http://images.example.test/{step}.png"}, "{step}"),
     ]
     for body, words in cases:
         r = post(app, "/api/docs/pics/image.add", body)
@@ -140,7 +142,8 @@ def test_image_add_too_large(ws, app):
 def test_body_limit_only_for_image_add():
     assert security.body_limit("/api/docs/pics/image.add") == 14_000_000
     for path in ("/api/docs/pics/image.make", "/api/docs/pics/draft", "/api/docs/a/b/image.add",
-                 "/api/docs/pics/image.add/x", "/api/workspace"):
+                 "/api/docs/pics/image.add/x", "/api/workspace", "/api/docs/../image.add", "/api/docs/Pics/image.add",
+                 "/api/docs/-pics/image.add"):
         assert security.body_limit(path) == security.MAX_BODY, path
 
 

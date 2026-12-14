@@ -68,6 +68,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | Command | Schema file | Keys |
 | --- | --- | --- |
 | `add` | `add.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `add-image` | `add-image.json` | `doc`, `step`, `path`, `url`, `image` (the stored file), `commit`, `pushed` |
 | `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `audit` | `audit.json` | `workspace`, `runs_code`, `hosts`, `notes` |
 | `batch` | `batch.json` | `doc`, `step`, `path`, `calls`, `stop`, `created`, `failed`, `commit`, `pushed` |

@@ -28,7 +28,7 @@ from urllib.parse import parse_qs
 TOKEN_HEADER = "X-DocKitchen-Token"
 MAX_BODY = 1024 * 1024          # bytes in a request body
 IMAGE_ADD_BODY = 14_000_000     # bytes in an image.add body: 10 MB of image as base64 (4/3) plus the JSON (2026-12-14)
-_IMAGE_ADD = re.compile(r"/api/docs/[^/]+/image\.add")
+_IMAGE_ADD = re.compile(r"/api/docs/[a-z0-9][a-z0-9-]*/image\.add")    # a document name, as mcp_tools.DOC
 SAFE = ("GET", "HEAD")
 CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
