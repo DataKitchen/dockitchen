@@ -338,7 +338,11 @@ def test_like_redraw_keeps_again_and_checks_the_template(page, br):
     assert page.locator("#main form.form").count() == 0
 
 
-def test_resolved_comment_has_no_rule_button(page, br, br_ws):
+def _rule_count(ws) -> int:
+    return len([r for r in yaml.safe_load((ws.root / "org" / "templates" / "post" / "template.yaml").read_text()).get("rules") or [] if "second paragraph" in r])
+
+
+def test_resolved_comment_is_refused_with_a_line(page, br, br_ws):
     _cli(br_ws, "comment", "add", jc.DOC, "--body", "Cut the second paragraph.")
     listed = _cli(br_ws, "comment", "list", jc.DOC)
     items = listed["comments"] if isinstance(listed, dict) else listed
@@ -356,11 +360,13 @@ def test_resolved_comment_has_no_rule_button(page, br, br_ws):
             if btn.count():
                 break
         page.wait_for_timeout(100)
-    notes = frame.locator("p", has_text="Cut the second paragraph.")
-    assert notes.count() >= 1 and frame.locator("p", has_text="Never promise a delivery date.").count() >= 1
-    every = frame.locator("button", has_text="Make this a rule")
-    page.wait_for_timeout(200)
-    assert every.count() == 2 and btn.count() == 1                       # one hidden (resolved), one shown (open)
+    note = frame.locator("p", has_text="Cut the second paragraph.").first
+    note.wait_for()
+    note.locator("xpath=preceding-sibling::*[1]").get_by_role("button", name="Make this a rule").click()
+    dlg = page.locator(".ac-dlg")
+    dlg.wait_for()
+    assert "This comment is resolved." in dlg.inner_text() and dlg.locator("textarea").count() == 0
+    assert _rule_count(br_ws) == 0                                        # nothing was added
 
 
 # ---------- the mockup ----------

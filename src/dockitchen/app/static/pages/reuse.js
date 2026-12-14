@@ -142,5 +142,5 @@
       });
     }, function (e) { note("Can't make a rule", e.error || 'The document could not be read.'); });
   }
-  DK.reuse = { ruleDialog: ruleDialog, saveAsTemplate: saveAsTemplate };
+  DK.reuse = { note: note, ruleDialog: ruleDialog, saveAsTemplate: saveAsTemplate };
 })();
