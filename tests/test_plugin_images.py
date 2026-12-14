@@ -227,3 +227,23 @@ def test_no_max_calls_means_no_ceiling(doc, tmp_path):
     r = run_step(doc, "s002", FakeBackend(["one", "two", "three"]))
     assert r.stop is None, r.stop
     assert "CALL 3: three" in (r.run_dir / "document.md").read_text()
+
+
+def test_status_names_the_image_maker(tmp_doc, tmp_path, capsys):
+    """`status` says which plugin Make image runs, so an agent can find the maker's name (2026-12-14)."""
+    import json
+    from dockitchen.cli import main
+    doc = "acme-maker"
+    assert main(["new", doc]) == 0
+    capsys.readouterr()
+    assert main(["status", doc, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["image_maker"] is None
+    _configure(tmp_path, max_calls=2)
+    data = yaml.safe_load(_workspace_file().read_text())
+    data.setdefault("defaults", {})["image_maker"] = "maker"
+    _workspace_file().write_text(yaml.safe_dump(data, sort_keys=False))
+    workspace._load.cache_clear()
+    assert main(["status", doc]) == 0
+    assert "image maker: maker (up to 2 model calls)" in capsys.readouterr().out
+    assert main(["status", doc, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["image_maker"] == "maker"

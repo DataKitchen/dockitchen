@@ -1200,6 +1200,10 @@ def cmd_status(args) -> int:
     open_ph = [e.id for e in (d.elements if d else []) if e.kind == "image" and e.image
                and e.image.placeholder]
     print(f"open placeholders: {', '.join(open_ph) if open_ph else '(none)'}")
+    from dockitchen.engine.runner import image_maker_for, plugin_max_calls
+    maker = image_maker_for(doc)        # what Make image runs (`add <doc> plugin --plugin <maker>`), 2026-12-14
+    if maker:
+        print(f"image maker: {maker} (up to {plugin_max_calls(maker)} model call{'' if plugin_max_calls(maker) == 1 else 's'})")
     bad = [p for s in steps for p in store.tampered(doc, s.id)]
     if bad:
         print("tampered build files (do not edit build/ by hand):")
@@ -1212,7 +1216,8 @@ def cmd_status(args) -> int:
         for e in errs:
             print(f"  {e}")
         problems += [f"validation error: {e}" for e in errs]
-    jsonout.put(doc=doc, current=cur, main=heads.main(doc), steps=rows, placeholders=open_ph, problems=problems)
+    jsonout.put(doc=doc, current=cur, main=heads.main(doc), steps=rows, placeholders=open_ph, image_maker=maker,
+                problems=problems)
     return code
 
 

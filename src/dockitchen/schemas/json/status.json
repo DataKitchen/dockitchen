@@ -91,6 +91,13 @@
    },
    "description": "the image placeholders still open in the current step's document"
   },
+  "image_maker": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the step plugin the app's Make image runs for this document (its template's `image_maker`, else `defaults.image_maker`); null when there is none"
+  },
   "problems": {
    "type": "array",
    "items": {
@@ -108,6 +115,7 @@
   "main",
   "steps",
   "placeholders",
+  "image_maker",
   "problems"
  ]
 }
