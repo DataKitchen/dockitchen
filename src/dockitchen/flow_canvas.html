@@ -715,33 +715,80 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     }
     return k;
   }
-  function collapsible() { return D.frames.length > 2 && keepFrom() - 1 >= 2; }   // at least two steps to hide
+  // A version lane folds too (2026-12-14): its own steps before its last two go into one stub inside the lane.
+  // Returns [{lane, hide: [frame indexes], keep: frame index}] for the lanes with at least two steps to hide.
+  function laneFolds() {
+    const out = [];
+    for (const ln of D.lanes || []) {
+      const li = D.frames.map((f, i) => i).filter((i) => D.frames[i].lane === ln.name && frameStep(D.frames[i]));
+      let k = li.length - 2;
+      for (let guard = 0; guard < 20 && k > 0 && D.loops; guard++) {      // a loop is never cut in two
+        const L = D.loops.find((x) => x.steps.includes(frameStep(D.frames[li[k]]))); if (!L) break;
+        const j = li.findIndex((i) => L.steps.includes(frameStep(D.frames[i]))); if (!(j >= 0) || j >= k) break; k = j;
+      }
+      if (k >= 2) out.push({ lane: ln.name, hide: li.slice(0, k), keep: li[k] });
+    }
+    return out;
+  }
+  const trunkFoldable = () => D.frames.length > 2 && keepFrom() - 1 >= 2;
+  function collapsible() { return trunkFoldable() || laneFolds().length > 0; }   // at least two steps to hide somewhere
   function view() { return foldLoops(historyView()); }
+  const stepNums = (fs) => fs.map((f) => (f.title.match(/^Step (\d+)/) || [])[1]).filter(Boolean);
+  const foldRange = (nums) => nums.length ? (nums.length > 1 ? `Steps ${nums[0]} to ${nums[nums.length - 1]}` : `Step ${nums[0]}`) : '';
   function historyView() {
     if (!collapsed || !collapsible()) return { frames: D.frames.map((f) => Object.assign({}, f)), nodes: D.nodes, edges: D.edges, hidden: 0 };
-    // A step's instruction box sits left of its frame and a review's "you decide" box right of it, so fold by x range:
-    // everything between the Inputs frame and the first box of the kept step (its frame or its instruction box).
-    const k = keepFrom(), f0 = D.frames[0], hx0 = f0.x + f0.w;
-    const ks = frameStep(D.frames[k]), pre = ks ? ks + '-' : null;
-    const hx1 = Math.min(D.frames[k].x, ...D.nodes.filter((n) => pre && n.id.startsWith(pre)).map((n) => n.x));
-    const stubX = D.frames[1].x + 40, shift = hx1 - (stubX + STUB_W + COL_GAP);
-    const fk = D.frames[k], stubH = 240, stubY = fk.y + fk.h / 2 - stubH / 2;
-    const nums = D.frames.slice(1, k).map((f) => (f.title.match(/^Step (\d+)/) || [])[1]).filter(Boolean);
-    const frames = D.frames.map((f, i) => Object.assign({}, f, i >= 1 && i < k ? { hidden: true } : i >= k ? { x: f.x - shift } : {}));
-    const hid = new Set(), nodes = [];
-    for (const n of D.nodes) {
-      if (n.x >= hx0 && n.x < hx1) { hid.add(n.id); continue; }
-      nodes.push(n.x >= hx1 ? Object.assign({}, n, { x: n.x - shift }) : n);
+    let frames = D.frames.map((f) => Object.assign({}, f)), nodes = D.nodes.slice(), hidden = 0;
+    const rep = {};                          // hidden node id -> the stub that stands for it
+    const stubH = 240;
+    if (trunkFoldable()) {
+      // A step's instruction box sits left of its frame and a review's "you decide" box right of it, so fold by x range:
+      // everything between the Inputs frame and the first box of the kept step (its frame or its instruction box).
+      const k = keepFrom(), f0 = D.frames[0], hx0 = f0.x + f0.w;
+      const ks = frameStep(D.frames[k]), pre = ks ? ks + '-' : null;
+      const hx1 = Math.min(D.frames[k].x, ...D.nodes.filter((n) => pre && n.id.startsWith(pre)).map((n) => n.x));
+      const stubX = D.frames[1].x + 40, shift = hx1 - (stubX + STUB_W + COL_GAP);
+      const fk = D.frames[k], stubY = fk.y + fk.h / 2 - stubH / 2;
+      frames = D.frames.map((f, i) => Object.assign({}, f, i >= 1 && i < k ? { hidden: true } : i >= k ? { x: f.x - shift } : {}));
+      nodes = [];
+      for (const n of D.nodes) {
+        if (n.x >= hx0 && n.x < hx1) { rep[n.id] = STUB; continue; }
+        nodes.push(n.x >= hx1 ? Object.assign({}, n, { x: n.x - shift }) : n);
+      }
+      nodes.push({ id: STUB, kind: 'stub', x: stubX, y: stubY, w: STUB_W, h: stubH, count: k - 1, range: foldRange(stepNums(D.frames.slice(1, k))) });
+      hidden += k - 1;
     }
-    nodes.push({ id: STUB, kind: 'stub', x: stubX, y: stubY, w: STUB_W, h: stubH, count: k - 1,
-      range: nums.length ? (nums.length > 1 ? `Steps ${nums[0]} to ${nums[nums.length - 1]}` : `Step ${nums[0]}`) : '' });
+    for (const lf of laneFolds()) {          // then each version lane: same fold, only that lane's boxes move
+      const fk = frames[lf.keep], ks = frameStep(fk), pre = ks + '-', mine = (o) => o.lane === lf.lane;
+      const hx1 = Math.min(fk.x, ...nodes.filter((n) => mine(n) && n.id.startsWith(pre)).map((n) => n.x));
+      const sid = STUB + '-' + lf.lane, stubX = frames[lf.hide[0]].x + 40, shift = hx1 - (stubX + STUB_W + COL_GAP);
+      const hideSet = new Set(lf.hide);
+      frames = frames.map((f, i) => hideSet.has(i) ? Object.assign({}, f, { hidden: true }) : !f.hidden && mine(f) && f.x >= hx1 ? Object.assign({}, f, { x: f.x - shift }) : f);
+      const kept = [];
+      for (const n of nodes) {
+        if (!mine(n)) { kept.push(n); continue; }
+        if (n.x < hx1) { rep[n.id] = sid; continue; }
+        kept.push(Object.assign({}, n, { x: n.x - shift }));
+      }
+      kept.push({ id: sid, kind: 'stub', lane: lf.lane, x: stubX, y: fk.y + fk.h / 2 - stubH / 2, w: STUB_W, h: stubH,
+        count: lf.hide.length, range: foldRange(stepNums(lf.hide.map((i) => D.frames[i]))) });
+      nodes = kept; hidden += lf.hide.length;
+    }
+    if (laneFolds().length) {   // the Publish ovals share one column right of the lanes: move it in after the folds
+      const isPub = (n) => n.kind === 'publish' && n.lane, right = (ns) => Math.max(...ns.filter((n) => n.lane && !isPub(n)).map((n) => n.x + n.w));
+      const pub0 = D.nodes.find(isPub);
+      if (pub0) {
+        const px = right(nodes) + (pub0.x - right(D.nodes)), fx = {};   // keep the gap the server drew
+        nodes = nodes.map((n) => { if (!isPub(n)) return n; fx[n.lane] = px - n.x; return Object.assign({}, n, { x: px }); });
+        frames = frames.map((f) => !f.hidden && f.lane && f.title === 'Publish' && fx[f.lane] ? Object.assign({}, f, { x: f.x + fx[f.lane] }) : f);
+      }
+    }
     const seen = new Set(), edges = [];
     for (const e of D.edges) {
-      const a = hid.has(e.from) ? STUB : e.from, b = hid.has(e.to) ? STUB : e.to;
+      const a = rep[e.from] || e.from, b = rep[e.to] || e.to;
       if (a === b) continue; const key = a + '>' + b; if (seen.has(key)) continue; seen.add(key);
       edges.push(a === e.from && b === e.to ? e : { from: a, to: b, dashed: e.dashed });
     }
-    return { frames, nodes, edges, hidden: k - 1 };
+    return { frames, nodes, edges, hidden };
   }
   // ---- loops (2026-12-09): a loop's steps fold into one box with its numbers; the box opens the rounds ----
   // D.loops = [{id, kind, label, before, after, rounds, stopped, best, steps, lane}]; open loops are remembered per viewer.

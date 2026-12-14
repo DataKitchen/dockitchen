@@ -78,8 +78,10 @@ SRC = PKG.parent
 # 2026-12-14 (0.2.6): flow_canvas.html shows a `<video ... src="videos/x.mp4">` line as a player (relative files only,
 # like images; card previews show "Video: <name>"), and an HTML `<img src=... align="right" width="50%">` line as
 # a figure floated right at that width.
+# Same day: flow_canvas.html's Collapse history also folds each version lane: a lane's steps before its last two go
+# into one "N steps hidden" card in the lane (never cutting a loop), and the Publish ovals move in after the folds.
 ASSET_SHA256 = {
-    "flow_canvas.html": "5d990042835373cef7e6aeb95f58bfbe43618befd577a3488651f85891cb6f9c",
+    "flow_canvas.html": "e5827d27100c426bb9d958d3867d85750972508c4176ff7ec9ebbef2a5c7e756",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
     "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
