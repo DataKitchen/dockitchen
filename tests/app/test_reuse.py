@@ -161,6 +161,14 @@ def test_rule_text_never_in_argv(api_ws, api, monkeypatch):
     assert rule in page["rules"] and page["version"] == before + 1
 
 
+def test_rule_is_recorded_by_the_user(api_ws, api):
+    import subprocess
+    r = post(api, "/api/docs/src-doc/rule", {"text": "Always name the reader."})
+    assert r.status == 200, r.text
+    msg = subprocess.run(["git", "log", "-5", "--format=%B"], cwd=api_ws.root, capture_output=True, text=True).stdout
+    assert '"by": "pat"' in msg, msg
+
+
 def test_rule_errors(api_ws, api):
     assert post(api, "/api/docs/src-doc/rule", {"text": "  "}).status == 400
     assert post(api, "/api/docs/src-doc/rule", {"text": "x" * 2001}).status == 400
@@ -269,7 +277,7 @@ def test_dialog_escape_closes_and_returns_focus(page, br):
 
 
 def _open_doc_with_comments(page, br, br_ws):
-    comments = _cli(br_ws, "comment", "list", jc.DOC)
+    comments = _cli(br_ws, "comment", "list", jc.DOC, "--all")
     items = comments["comments"] if isinstance(comments, dict) else comments
     open_app(page, br, "/documents")
     page.wait_for_selector("#main tr.row")
@@ -307,6 +315,52 @@ def test_make_this_a_rule_bumps_version(page, br, br_ws):
     page.get_by_text("Rule added").wait_for()
     got = yaml.safe_load((br_ws.root / "org" / "templates" / "post" / "template.yaml").read_text())
     assert got["version"] == before + 1 and "Never promise a delivery date, or a price." in got["rules"]
+
+
+def test_like_redraw_keeps_again_and_checks_the_template(page, br):
+    open_app(page, br, "/templates/post?like=src-doc")
+    page.wait_for_selector("#main form.form")
+    page.fill("#main [name=title]", "After a redraw")
+    page.evaluate("DK.emit('templates', {})")                        # another session changed a template
+    page.wait_for_function("document.querySelector('#main [name=title]') && document.querySelector('#main [name=title]').value === 'After a redraw'")
+    assert page.input_value("#main [name=audience]") == SEED_AUDIENCE
+    with page.expect_request("**/api/docs/src-doc/again") as req:
+        page.get_by_role("button", name="Save brief only").click()
+    assert req.value.method == "POST"
+    page.wait_for_url("**/docs/after-a-redraw")
+    # the document was made with `post`: another template's page turns to it, an unknown document is refused
+    open_app(page, br, "/templates/notes?like=src-doc")
+    page.wait_for_url("**/templates/post?like=src-doc")
+    page.wait_for_selector("#main form.form")
+    open_app(page, br, "/templates/post?like=no-such-doc")
+    page.wait_for_selector("#main .empty")
+    assert "Can't make another like no-such-doc" in page.inner_text("#main")
+    assert page.locator("#main form.form").count() == 0
+
+
+def test_resolved_comment_has_no_rule_button(page, br, br_ws):
+    _cli(br_ws, "comment", "add", jc.DOC, "--body", "Cut the second paragraph.")
+    listed = _cli(br_ws, "comment", "list", jc.DOC)
+    items = listed["comments"] if isinstance(listed, dict) else listed
+    done = next(c for c in items if c["body"] == "Cut the second paragraph.")
+    _cli(br_ws, "comment", "resolve", jc.DOC, done["id"])
+    frame = _open_doc_with_comments(page, br, br_ws)
+    frame.locator("body").wait_for()
+    btn = frame.get_by_role("button", name="Make this a rule")
+    for _ in range(40):
+        if btn.count():
+            break
+        for node in frame.locator(".card").all()[:6]:
+            node.click(force=True)
+            page.wait_for_timeout(150)
+            if btn.count():
+                break
+        page.wait_for_timeout(100)
+    notes = frame.locator("p", has_text="Cut the second paragraph.")
+    assert notes.count() >= 1 and frame.locator("p", has_text="Never promise a delivery date.").count() >= 1
+    every = frame.locator("button", has_text="Make this a rule")
+    page.wait_for_timeout(200)
+    assert every.count() == 2 and btn.count() == 1                       # one hidden (resolved), one shown (open)
 
 
 # ---------- the mockup ----------

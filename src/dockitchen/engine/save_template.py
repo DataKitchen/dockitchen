@@ -175,16 +175,23 @@ def _assemble(name: str, doc: str, brief: str, inputs: list, shape: str, rules: 
 
 
 def read_inputs_file(path: str) -> dict[str, str]:
-    """A YAML map KEY -> TEXT (every value text), the same meaning as repeated `--input KEY=TEXT`."""
+    """A YAML map KEY -> TEXT, the same meaning as repeated `--input KEY=TEXT`: keys are stripped, an empty value
+    (`key:`) is the empty text as in `--input KEY=`, and a key holding `=` is refused (the flag would split it)."""
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         _bad(f"--inputs-file {path}: cannot read it as YAML: {e}")
     if data is None:
         return {}
-    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
+    if not isinstance(data, dict) or not all(isinstance(k, str) and (v is None or isinstance(v, str))
+                                             for k, v in data.items()):
         _bad(f"--inputs-file {path} must be a YAML map of KEY: TEXT, every value text")
-    return dict(data)
+    out: dict[str, str] = {}
+    for k, v in data.items():
+        if "=" in k:
+            _bad(f"--inputs-file {path}: the key {k!r} holds '=', which --input KEY=TEXT could not carry")
+        out[k.strip()] = "" if v is None else v
+    return out
 
 
 def plan_one(doc: str, name: str, pairs: list[str], extends: str | None) -> dict:

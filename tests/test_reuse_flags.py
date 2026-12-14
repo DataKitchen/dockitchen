@@ -134,3 +134,25 @@ def test_rule_file_empty_or_missing(template_ws, capsys, tmp_path):
     assert code == 2 and "empty" in out
     code, out = run(capsys, "template", "rule", "add", "post", "--rule-file", str(tmp_path / "no"), "--no-git")
     assert code == 2 and "cannot read" in out
+
+
+def test_inputs_file_reads_like_the_flags(template_ws, capsys, tmp_path):
+    drafted(template_ws, capsys, "alpha")
+    f = tmp_path / "in.yaml"
+    f.write_text("' title ': A new title\naudience:\n")                    # a padded key; an empty value
+    assert run(capsys, "again", "alpha", "by-file", "--inputs-file", str(f))[0] == 0
+    assert run(capsys, "again", "alpha", "by-flags", "--input", " title =A new title", "--input", "audience=")[0] == 0
+    a, b = recipe(template_ws, "by-flags"), recipe(template_ws, "by-file")
+    assert a and a == b
+    assert yaml.safe_load(a["inputs.yaml"]) == {"title": "A new title", "audience": ""}
+
+
+def test_inputs_file_key_with_equals_is_refused(template_ws, capsys, tmp_path):
+    drafted(template_ws, capsys, "alpha")
+    f = tmp_path / "in.yaml"
+    f.write_text(yaml.safe_dump({"a=b": "Because."}))
+    for argv in (["save-template", "alpha", "nope", "--inputs-file", str(f), "--yes"],
+                 ["again", "alpha", "nope", "--inputs-file", str(f)]):
+        code, out = run(capsys, *argv)
+        assert code == 2 and "holds '='" in out, out
+    assert not (template_ws["docs"] / "templates" / "nope").exists()
