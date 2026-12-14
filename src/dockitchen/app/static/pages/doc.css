@@ -1,0 +1,5 @@
+/* The document view (Step 2.5, Task 4): the canvas frame fills the space under the top bar */
+#v-doc > iframe.cv { display: block; width: 100%; border: 0; background: var(--bg); }
+#v-doc > .docmiss { margin: 48px auto; max-width: 560px; }
+/* "Saved with dockitchen X. Upgrade to edit." beside the status chip */
+.top .docbar .roline { color: var(--warn); font-weight: 500; }

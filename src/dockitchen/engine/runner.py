@@ -373,6 +373,8 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
     except BackendError as e:
         detail = str(e) + (f"\n\nstderr:\n{e.stderr}" if e.stderr else "")
         raise _Stopped("backend-error", detail)
+    from dockitchen.engine import progress      # a job's progress line on stderr; recorded nowhere
+    progress.model_call_done(getattr(c, "duration_s", 0) or 0)
     r.lines += [f"call {r.calls}: backend {getattr(backend, 'name', type(backend).__name__)}",
                 f"  command: {c.command!r}",
                 f"  model: {c.model}",
@@ -411,6 +413,7 @@ def _text_action(r: _Run, backend) -> Document:
     st = r.step
     _check_target(r)
     persona = _personas(r)[0]
+    _trusted(r, lambda trust: trust.voice_check_items(persona.check_script))   # its check.py runs after the call
     seed = doc_paths(r.doc).seed
     previous = latest_document(r.doc, st.id) if st.action == "draft" else None
     reviews = None
@@ -568,6 +571,7 @@ def _guard(r: _Run) -> Document:
     if incumbent is None:
         raise RuntimeError(f"against step {st.against} has not run")
     persona = _personas(r)[0]
+    _trusted(r, lambda trust: trust.voice_check_items(persona.check_script))      # the guard runs its check.py
     locks = load_locks(r.doc)
     cand_step = next((s for s in list_steps(r.doc) if s.id == st.after), None)
     points = [cand_step.body] if cand_step and cand_step.body.strip() else []
@@ -851,6 +855,23 @@ def is_reproducible(step: Step) -> bool:
     return True
 
 
+def _trusted(r: _Run, items_of) -> None:
+    """Code from outside the package runs only once approved (Step 2.5 Task 8, dockitchen/trust.py): `items_of(trust)`
+    names it. A refusal leaves no run behind: the run folder made for it goes (with its step's folders when they are
+    left empty) and TrustRefused goes up to the command. Nothing about trust is written into the run."""
+    from dockitchen import trust
+    try:
+        trust.require(items_of(trust))
+    except trust.TrustRefused:
+        shutil.rmtree(r.run_dir, ignore_errors=True)
+        for d in (r.run_dir.parent, r.run_dir.parent.parent):      # runs/, then the step's folder
+            try:
+                d.rmdir()
+            except OSError:
+                break
+        raise
+
+
 def _python(r: _Run, fresh: bool) -> Document:
     st = r.step
     _check_target(r)
@@ -859,6 +880,7 @@ def _python(r: _Run, fresh: bool) -> Document:
     reused = _reuse_prior(r, fresh, st.reproducible)
     if reused is not None:
         return reused
+    _trusted(r, lambda trust: trust.python_step_items(r.doc, st.run, path))
     r.lines.append(f"code {st.run} {_code_hash(r.doc, st)}")
     ctx = Ctx(r.run_dir, params=st.extra.get("params"), doc_root=doc_paths(r.doc).root)
     if st.extra.get("uses"):        # an earlier step's output, e.g. the section summaries the images are drawn from
@@ -905,6 +927,7 @@ def _python_in_venv(r: _Run, path: Path, ctx: Ctx) -> Document:
     if py is None or not py.exists():
         raise _Stopped("python-error", f"{st.run}: venv {name!r} not found (known: {', '.join(ws.venvs)}; "
                                        f"looked for {py})")
+    _trusted(r, lambda trust: trust.venv_items(name, py))
     job, res = r.run_dir / "plugin-job.json", r.run_dir / "plugin-result.json"
     job.write_text(json.dumps({"plugin": str(path), "doc_text": r.parent.render(), "target": st.target,
                                "note": st.body, "params": ctx.params, "run_dir": str(r.run_dir),
@@ -998,6 +1021,7 @@ def _plugin(r: _Run, backend, fresh: bool) -> Document:
     reused = _reuse_prior(r, fresh, is_reproducible(st))
     if reused is not None:
         return reused
+    _trusted(r, lambda trust: trust.step_plugin_items(str(st.plugin), plugin.source, manifest))
     r.lines.append(f"code {step_host.code_hash(manifest)}")
     secrets = [str(x) for x in manifest.get("secrets") or []]
     if st.extra.get("secrets") is not None:

@@ -1,0 +1,198 @@
+/* The document view (Step 2.5, Task 4; Design calls 7-9): /docs/<doc> and /docs/<doc>/steps/<step>.
+
+   The canvas (flow_canvas.html) runs in a same-origin frame at /docs/<doc>/canvas/; its static/canvas/host.js asks
+   DK.canvasHost(window) for the bridge below. The top bar shows the title, the status chip, the action due now and
+   "Publish…", all from GET /api/docs/<doc> (docstate), so the Documents status, the chip, the action and the panel
+   the canvas opens on agree. A `doc` event for this document refreshes the bar and the canvas's data in place.
+
+   The canvas host (window.__DK_HOST__ inside the frame):
+     mode 'app', readOnly, readOnlyText, openOn {step, panel}, theme, wait ("Wait: <word>" while a job runs), user,
+     data() -> Promise<data.json>, onData(cb), onTheme(cb), can(name), act(name, payload) -> Promise<object>,
+     attach(DKCanvas).
+   act(name, payload) runs DK.hostActions[name](payload, {doc, state, canvas}); a name with no registered action makes
+   can() false and the canvas hides its control. A handler resolves {cancelled: true} when the person cancels its own
+   confirm (the canvas then keeps its unsent changes). Comment and claim names also need the document's
+   comments_enabled / claims_enabled; a read-only document can only list. */
+(function () {
+  'use strict';
+  var DK = window.DK, el = DK.el;
+  var S = null;           // the open document: {doc, step, state, frame, canvas, changes, host, ...}
+  function isRead(name) { return name === 'comment.list' || name === 'claims'; }   // allowed on a read-only document
+
+  function enc(s) { return encodeURIComponent(s); }
+  // a registered action: an own property that is a function (never one inherited, like `constructor`)
+  function handler(name) {
+    var A = DK.hostActions;
+    return typeof name === 'string' && Object.prototype.hasOwnProperty.call(A, name) && typeof A[name] === 'function' ? A[name] : null;
+  }
+  function canvasOf(st) { return st && st.canvas; }
+
+  function can(st, name) {
+    if (!st || !st.state || st.state.key === 'broken' || !handler(name)) return false;
+    if (/^comment\./.test(name) && !st.state.comments_enabled && !isRead(name)) return false;
+    if (/^(claim|unclaim|claims)$/.test(name) && !st.state.claims_enabled && !isRead(name)) return false;
+    return !st.state.read_only || !!isRead(name);
+  }
+
+  function makeHost(st) {
+    var dataCbs = [], themeCbs = [];
+    var host = {
+      mode: 'app', readOnly: false, readOnlyText: '', openOn: { step: st.step, panel: st.step ? 'text' : 'diagram' },
+      theme: DK.theme.get(), wait: '', user: '',
+      data: function () { return st.ready.then(function () { return DK.api(canvasBase(st) + 'data.json'); }); },
+      onData: function (cb) { dataCbs.push(cb); },
+      onTheme: function (cb) { themeCbs.push(cb); },
+      can: function (name) { return can(st, name); },
+      act: function (name, payload) {
+        if (!can(st, name)) return Promise.reject({ error: 'This build of the app cannot do that.' });
+        var fn = handler(name);
+        return Promise.resolve().then(function () {
+          return fn(Object.assign({}, payload || {}), { doc: st.doc, state: st.state, canvas: st.canvas });
+        }).then(function (r) { return r && typeof r === 'object' ? r : {}; });
+      },
+      attach: function (cv) {
+        st.canvas = cv;
+        cv.on('data', function (d) { st.hasPublish = !!(d && (d.nodes || []).some(function (n) { return n.kind === 'publish'; })); bar(st); });
+        cv.on('changes', function (c) { st.changes = c; bar(st); });
+        meta(st);
+      }
+    };
+    host._data = dataCbs; host._theme = themeCbs;
+    return host;
+  }
+
+  function canvasBase(st) { return '/docs/' + enc(st.doc) + '/canvas/'; }
+
+  // ---- the state: top bar, the host's view of it, the canvas's bottom-bar meta ----
+  function loadState(st) {
+    var q = st.step ? '?step=' + enc(st.step) : '';
+    return DK.api('/api/docs/' + enc(st.doc) + q).then(function (s) {
+      if (S !== st) return s;
+      st.state = s;
+      var h = st.host;
+      h.readOnly = !!s.read_only; h.readOnlyText = s.read_only ? s.guide : '';
+      h.openOn = s.open_on || { step: null, panel: 'diagram' };
+      h.wait = s.key === 'running' ? 'Wait: ' + s.word : '';
+      document.title = (s.title || st.doc) + ' · DocKitchen';
+      bar(st); meta(st);
+      return s;
+    });
+  }
+
+  function actionFor(st) {
+    var s = st.state, a = s && s.action;
+    if (!a || s.read_only || !handler(a.key)) return null;
+    var run = function () { var cv = canvasOf(st); if (cv) cv.send(a.key); else st.host.act(a.key, {}).catch(function () {}); };
+    // the action's own label hook (Task 10's rebuild: "Rebuild (N changes)" from the canvas's unsent changes)
+    var fn = handler(a.key), own = typeof fn.label === 'function' ? fn.label(s, (st.changes && st.changes.counts) || null) : null;
+    if (own) return { label: own.label, primary: !!own.primary, disabled: own.disabled || false, run: run };
+    return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
+  }
+
+  function bar(st) {
+    if (S !== st || !st.state) return;
+    var s = st.state, pub = st.hasPublish && can(st, 'publish') && s.key !== 'brief';
+    DK.docbar.set({
+      title: s.title || st.doc,
+      status: { word: s.word, tone: s.tone },
+      action: actionFor(st),
+      publish: { visible: !!pub, label: 'Publish…', primary: s.key === 'changed', disabled: s.key === 'running' ? 'Wait: ' + s.word : false,
+        run: function () { st.host.act('publish', {}).catch(function (e) { if (window.console) console.warn(e); }); } }
+    });
+    var ro = document.getElementById('c-ro');
+    if (s.read_only) {
+      if (!ro) { ro = el('span', 'jprog roline'); ro.id = 'c-ro'; var chip = document.getElementById('c-status'); chip.parentNode.insertBefore(ro, chip.nextSibling); }
+      ro.textContent = s.guide; ro.title = s.guide;
+    } else if (ro) ro.remove();
+  }
+
+  function when(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function meta(st) {   // "<template> · <last step> · <n> words · Changed by <who>, <when>" in the canvas's bottom bar
+    var cv = canvasOf(st), s = st.state;
+    if (!cv || !s) return;
+    var box = cv.slot('footer-meta'), doc = box.ownerDocument, parts = [];
+    if (s.template) parts.push(s.template);
+    if (s.last_step && s.last_step.label) parts.push(s.last_step.label);
+    if (typeof s.words === 'number') parts.push(s.words.toLocaleString('en-US') + ' words');
+    var w = s.changed_at ? when(s.changed_at) : '';
+    if (s.changed_by || w) parts.push('Changed' + (s.changed_by ? ' by ' + s.changed_by : '') + (w ? (s.changed_by ? ', ' : ' ') + w : ''));
+    box.replaceChildren.apply(box, parts.map(function (t) { var sp = doc.createElement('span'); sp.textContent = t; return sp; }));
+    box.title = parts.join(' · ');
+  }
+
+  // ---- live: a doc event for this document refreshes the bar and the canvas's data, without a reload ----
+  // Refreshes overlap (a job's end, a publish, a comment): only the newest one's data reaches the canvas, so an older
+  // answer that lands late never puts stale data back. DK.docRefreshes() is how many are in flight (the tests wait on 0).
+  var refreshSeq = 0, refreshing = 0;
+  DK.docRefreshes = function () { return refreshing; };
+  function refresh(st) {
+    var n = ++refreshSeq;
+    refreshing++;
+    return loadState(st).then(function () {
+      if (S !== st || !st.host._data.length || n !== refreshSeq) return;
+      return DK.api(canvasBase(st) + 'data.json').then(function (d) {
+        if (S !== st || n !== refreshSeq) return;
+        st.host._data.slice().forEach(function (cb) { try { cb(d); } catch (e) { if (window.console) console.error(e); } });
+      });
+    }).catch(function (e) { if (window.console) console.warn(e); }).then(function () { refreshing--; });
+  }
+
+  // the frame asks for its host; any other window (a stale frame) gets none
+  DK.canvasHost = function (win) {
+    return S && S.frame && S.frame.contentWindow === win ? S.host : null;
+  };
+
+  function failed(view, st, e) {
+    if (S !== st) return;
+    var missing = e && e.status === 404;
+    var box = el('div', 'ac docmiss');
+    box.append(DK.emptyState(missing ? 'No such document' : 'This document could not be opened',
+      missing ? 'It is not in this workspace. Open Documents to pick one.' : ((e && e.error) || 'Reload the page.')));
+    view.replaceChildren(box);
+    DK.docbar.set({ title: st.doc, status: null, action: null, publish: null });
+  }
+
+  DK.page('doc', {
+    match: /^\/docs\/([^/]+)(?:\/steps\/([^/]+))?\/?$/,
+    tab: 'documents',
+    docmode: true,
+    live: false,
+    title: function (p) { return p[0]; },
+    render: function (main, params) {
+      var view = DK.docView, st = { doc: params[0], step: params[1] || null, state: null, canvas: null, changes: null, hasPublish: false };
+      if (S) leave();
+      S = st;
+      st.host = makeHost(st);
+      DK.api('/api/workspace').then(function (w) { st.host.user = (w && w.user) || ''; }, function () {});
+      refreshing++;                        // the first load counts as a refresh in flight too (DK.docRefreshes)
+      st.ready = loadState(st);
+      st.ready.then(function () { refreshing--; }, function () { refreshing--; });
+      st.ready.catch(function (e) { failed(view, st, e); });
+      var frame = el('iframe', 'cv');
+      frame.title = 'Document flow';
+      frame.src = canvasBase(st);
+      st.frame = frame;
+      view.replaceChildren(frame);
+      st.onDoc = function (d) { if (S === st && d && d.doc === st.doc) refresh(st); };
+      st.onTheme = function (t) { st.host.theme = t; st.host._theme.slice().forEach(function (cb) { try { cb(t); } catch (e) { /* a closed frame */ } }); };
+      DK.on('doc', st.onDoc);
+      DK.on('theme', st.onTheme);
+    },
+    leave: leave
+  });
+
+  function leave() {
+    var st = S;
+    if (!st) return;
+    S = null;
+    DK.off('doc', st.onDoc);
+    DK.off('theme', st.onTheme);
+    var ro = document.getElementById('c-ro'); if (ro) ro.remove();
+    if (st.frame) st.frame.remove();
+  }
+})();

@@ -1403,10 +1403,26 @@ def cmd_upgrade(args) -> int:
     return OK
 
 
+def _read_rule(args) -> str:
+    """The rule: the positional text, or (--rule-file) the file's text with its trailing newlines dropped."""
+    if (args.rule is None) == (args.rule_file is None):
+        _bad("give the rule as text or as --rule-file FILE, not both and not neither")
+    if args.rule is not None:
+        return args.rule
+    try:
+        text = Path(args.rule_file).read_text(encoding="utf-8").rstrip("\r\n")
+    except (OSError, UnicodeDecodeError) as e:
+        _bad(f"--rule-file {args.rule_file}: cannot read it: {e}")
+    if not text.strip():
+        _bad(f"--rule-file {args.rule_file} is empty")
+    return text
+
+
 def cmd_rule_add(args) -> int:
+    rule = _read_rule(args)
     rec = {"action": "save", "template": args.name, "base_version": tl.raw_template(args.name)["version"],
            "by": args.by or "chat", "store": "chat",
-           "parts": {"rules": list(tl.resolve(args.name).get("rules") or []) + [args.rule]}}
+           "parts": {"rules": list(tl.resolve(args.name).get("rules") or []) + [rule]}}
     out = apply_edit(rec, git=not args.no_git, rebuild=not args.no_rebuild)
     print(json.dumps(out, indent=1))
     jsonout.put(**out)
@@ -1421,11 +1437,14 @@ def cmd_again(args) -> int:
         _bad(f"{args.doc} has no template; `again` needs one (template adopt first)")
     f = doc_paths(args.doc).recipe / "inputs.yaml"
     given = (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
+    from dockitchen.engine.save_template import read_inputs_file
+    new = read_inputs_file(args.inputs_file) if args.inputs_file else {}      # same meaning as repeated --input
     for pair in args.input or []:
         k, _, v = pair.partition("=")
-        given[k.strip()] = v
+        new[k.strip()] = v
+    given.update(new)
     for k in ("title", "question"):     # a new document needs its own title
-        if k in given and not any(p.startswith(k + "=") for p in args.input or []):
+        if k in given and k not in new:
             given.pop(k)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.new_doc) or args.new_doc in tl.RESERVED:
         _bad(f"document name {args.new_doc!r}: use lowercase letters, digits and dashes")
@@ -1463,7 +1482,8 @@ def add_parsers(sub) -> None:
     q = ts.add_parser("diff"); q.add_argument("doc"); q.set_defaults(fn=cmd_diff)
     q = ts.add_parser("upgrade"); q.add_argument("doc"); q.add_argument("--yes", action="store_true")
     q.set_defaults(fn=cmd_upgrade)
-    q = ts.add_parser("rule"); q.add_argument("op", choices=["add"]); q.add_argument("name"); q.add_argument("rule")
+    q = ts.add_parser("rule"); q.add_argument("op", choices=["add"]); q.add_argument("name"); q.add_argument("rule", nargs="?")
+    q.add_argument("--rule-file", metavar="FILE", help="read the rule's text from FILE instead of the command line")
     q.add_argument("--by"); q.add_argument("--no-git", action="store_true"); q.add_argument("--no-rebuild", action="store_true")
     q.set_defaults(fn=cmd_rule_add)
 
@@ -1474,4 +1494,5 @@ def add_parsers(sub) -> None:
     p.set_defaults(fn=cmd_canvases)
     p = sub.add_parser("again", help="a new document on the same template as <doc>")
     p.add_argument("doc"); p.add_argument("new_doc"); p.add_argument("--input", action="append", metavar="KEY=VALUE")
+    p.add_argument("--inputs-file", metavar="F", help="a YAML map KEY -> TEXT, the same as repeated --input")
     p.set_defaults(fn=cmd_again)

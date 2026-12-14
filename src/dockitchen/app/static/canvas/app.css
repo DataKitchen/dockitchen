@@ -1,0 +1,159 @@
+/* The canvas inside the app (Step 2.5, Task 4; Design call 8). Loaded only by the app's canvas page
+   (<html data-host="app">), after the canvas's own styles. The diagram, its cards and the Publish oval keep the
+   canvas's look; the canvas's header, Theme and help give way to the app's top bar; the bottom bar holds the
+   document's meta and the colour key; the text panel takes the app's chrome (the design mockup's ".cv .insp" rules,
+   its lines 400-413 and 425-547, scoped here to [data-host="app"]). */
+
+/* The app's tokens, so the text panel can use them (the same values as static/app.css) */
+:root[data-host="app"] {
+  --ac-bg: #f6f7f6; --ac-surface: #ffffff; --ac-sunken: #f0f2f1; --ac-fg: #17211c; --ac-muted: #56645d; --ac-line: #dde3df; --ac-line-strong: #86928b;
+  --ac-accent: #137742; --ac-accent-hover: #0f6337; --ac-accent-soft: #e7f2eb; --ac-on-accent: #ffffff; --ac-ring: #137742;
+  --ac-warn: #8a5300; --ac-warn-soft: #fbf1df;
+  --font: -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", sans-serif;
+  --ac-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root[data-host="app"]:not([data-theme="light"]) {
+  --ac-bg: #111613; --ac-surface: #181f1b; --ac-sunken: #141a17; --ac-fg: #e5ede8; --ac-muted: #9aaaa1; --ac-line: #2a342f; --ac-line-strong: #62716a;
+  --ac-accent: #4cbf7f; --ac-accent-hover: #63cf92; --ac-accent-soft: #1b2f23; --ac-on-accent: #0c1a12; --ac-ring: #4cbf7f;
+  --ac-warn: #e5b45f; --ac-warn-soft: #2f2615; } }
+:root[data-host="app"][data-theme="dark"] {
+  --ac-bg: #111613; --ac-surface: #181f1b; --ac-sunken: #141a17; --ac-fg: #e5ede8; --ac-muted: #9aaaa1; --ac-line: #2a342f; --ac-line-strong: #62716a;
+  --ac-accent: #4cbf7f; --ac-accent-hover: #63cf92; --ac-accent-soft: #1b2f23; --ac-on-accent: #0c1a12; --ac-ring: #4cbf7f;
+  --ac-warn: #e5b45f; --ac-warn-soft: #2f2615; }
+
+/* The app's top bar replaces the canvas's header (title, Theme, Instructions, its Rebuild) and the help */
+[data-host="app"] .app { grid-template-rows: minmax(0, 1fr) auto; }
+[data-host="app"] .bar, [data-host="app"] .helpbtn, [data-host="app"] #welcome, [data-host="app"] #confirm { display: none !important; }
+[data-host="app"] .dkslot:empty { display: none; }
+[data-host="app"].dk-empty .minimap, [data-host="app"].dk-empty .zoomctl, [data-host="app"].dk-empty #storybtn { display: none !important; }
+
+/* Bottom bar: the document's meta, the colour key, What happened, history, zoom */
+[data-host="app"] .zfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 5px 16px; background: var(--surface); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); z-index: 5; }
+[data-host="app"] .zfoot .hint { display: none; }
+[data-host="app"] .zfoot .fmeta { flex: 1 1 260px; min-width: 0; display: flex; flex-wrap: wrap; font-size: 12px; line-height: 1.45; color: var(--muted); }
+[data-host="app"] .zfoot .fmeta > span { white-space: nowrap; }
+[data-host="app"] .zfoot .fmeta > span:not(:last-child)::after { content: "·"; margin: 0 6px; }   /* a wrapped line ends on the dot */
+[data-host="app"] .zfoot .fkey { display: flex; flex-wrap: nowrap; gap: 10px; flex: none; font-size: 11.5px; color: var(--muted); }
+[data-host="app"] .zfoot .fkey span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+[data-host="app"] .zfoot .fkey i { width: 12px; height: 12px; border-radius: 2px; border: 2px solid; flex: none; }
+@media (max-width: 1180px) { [data-host="app"] .zfoot .fkey { display: none !important; } }
+[data-host="app"] .zoomctl { display: flex; align-items: center; gap: 8px; }
+[data-host="app"] .zfoot .tools button + button { border-left: 1px solid var(--edge); }
+[data-host="app"] .zfoot .tools, [data-host="app"] .zfoot .btn { border-color: var(--edge); }
+[data-host="app"] .zfoot .zslider input { width: 120px; }
+@media (max-width: 640px) {
+  [data-host="app"] .minimap, [data-host="app"] .zslider, [data-host="app"] #z100, [data-host="app"] .zoomv { display: none !important; }
+  [data-host="app"] .zfoot { gap: 6px 8px; justify-content: flex-end; padding: 5px 12px; }
+  [data-host="app"] .zfoot .fmeta { flex: 1 1 100%; }
+}
+
+/* The inspector (text panel) uses the app chrome: chrome tokens, system font, 8px corners, underline tabs */
+[data-host="app"] .insp { position: absolute; top: 0; right: 0; bottom: 0; width: min(100%, clamp(560px, 52vw, 900px)); background: var(--surface); border-left: 1px solid var(--line-strong);
+  box-shadow: var(--shadow); display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); z-index: 6; visibility: hidden; transform: translateX(105%); transition: none;
+  --bg: var(--ac-bg); --surface: var(--ac-surface); --sunken: var(--ac-sunken); --fg: var(--ac-fg); --muted: var(--ac-muted); --line: var(--ac-line); --line-strong: var(--ac-line-strong);
+  --accent: var(--ac-accent); --accent-hover: var(--ac-accent-hover); --accent-soft: var(--ac-accent-soft); --on-accent: var(--ac-on-accent); --ring: var(--ac-ring); --mono: var(--ac-mono);
+  --amber: var(--ac-warn); --amber-soft: var(--ac-warn-soft); --brand: var(--ac-accent); --display: var(--font); --body: var(--font); --shadow: 0 2px 8px rgba(0,0,0,.08);
+  font-family: var(--font); color: var(--fg); }
+[data-host="app"] .insp.open { transform: none; visibility: visible; }
+[data-host="app"] .insp.full { width: 100%; }
+[data-host="app"] .insp .ih { padding: 12px 16px 10px; display: grid; gap: 2px; border-bottom: 1px solid var(--line); background: var(--surface); }
+[data-host="app"] .insp .ih .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+[data-host="app"] .insp h2 { margin: 0; font: 600 16px/1.3 var(--font); flex: 1; min-width: 0; }
+[data-host="app"] .insp h2:focus { outline: none; }
+[data-host="app"] .insp h2:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+[data-host="app"] .insp .x { height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); border-radius: 8px; cursor: pointer; font: 500 13px var(--font); white-space: nowrap; }
+[data-host="app"] .insp .x:hover:not(:disabled) { background: var(--sunken); }
+[data-host="app"] .insp .x:disabled { opacity: .55; cursor: not-allowed; }
+[data-host="app"] .insp .meta { font-size: 12.5px; color: var(--muted); font-family: var(--font); }
+[data-host="app"] .insp .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+[data-host="app"] .insp .tabs button { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); border-radius: 0; padding: 10px 10px 8px; font: 500 13.5px var(--font); cursor: pointer; }
+[data-host="app"] .insp .tabs button:hover { color: var(--fg); }
+[data-host="app"] .insp .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; background: none; }
+[data-host="app"] .insp .tabs button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+[data-host="app"] .insp .btn { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); border-radius: 8px; font: 500 13.5px var(--font); cursor: pointer; }
+[data-host="app"] .insp .btn:hover:not(:disabled) { background: var(--sunken); }
+[data-host="app"] .insp .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+[data-host="app"] .insp .btn.pri:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+[data-host="app"] .insp .btn.big { height: 36px; padding: 0 16px; font-size: 14px; margin: 4px 0 8px; }
+[data-host="app"] .insp .btn:disabled { opacity: .55; cursor: not-allowed; }
+[data-host="app"] .insp button:focus-visible, [data-host="app"] .insp textarea:focus-visible, [data-host="app"] .insp input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+[data-host="app"] .insp .cstate { font-size: 12.5px; color: var(--muted); padding: 6px 16px 8px; }
+[data-host="app"] .insp .cstate .edc { color: var(--accent); font-weight: 600; }
+[data-host="app"] .insp #dkslot-panel-top { padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+[data-host="app"] .insp #dkslot-panel-top:empty { display: block; padding: 0; border: 0; }   /* keeps its grid row */
+[data-host="app"] .insp .ib { position: relative; overflow: auto; padding: 20px max(16px, 4vw) 60px; font-size: 14px; min-height: 0; }
+[data-host="app"] .insp .read { max-width: 760px; margin: 0 auto; font-size: 16.5px; line-height: 1.7; }
+[data-host="app"] .insp .read.post { max-width: 856px; padding-right: 96px; }
+[data-host="app"] .insp .read.wide { max-width: none; font-size: 14px; line-height: 1.55; }
+[data-host="app"] .insp .read h1 { font-size: 30px; } [data-host="app"] .insp .read h2 { font-size: 22px; margin-top: 1.4em; } [data-host="app"] .insp .read h3 { font-size: 18px; }
+[data-host="app"] .insp .md h1, [data-host="app"] .insp .md h2, [data-host="app"] .insp .md h3, [data-host="app"] .insp .md h4 { font-family: var(--display); line-height: 1.25; margin: .8em 0 .35em; }
+[data-host="app"] .insp .md p { margin: 0 0 .6em; } [data-host="app"] .insp .md ul, [data-host="app"] .insp .md ol { margin: 0 0 .6em; padding-left: 1.3em; } [data-host="app"] .insp .md li { margin: .15em 0; }
+[data-host="app"] .insp .md code { font: .9em var(--mono); background: var(--sunken); padding: 0 .25em; border-radius: 4px; }
+[data-host="app"] .insp .md pre { font: 13px/1.45 var(--mono); background: var(--sunken); padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-host="app"] .insp .md .add { background: color-mix(in srgb, var(--accent) 18%, transparent); display: block; }
+[data-host="app"] .insp .md .del { background: color-mix(in srgb, #d24a3c 16%, transparent); display: block; text-decoration: line-through; opacity: .8; }
+[data-host="app"] .insp .blk { position: relative; border-radius: 6px; transition: background .12s; }
+[data-host="app"] .insp .blk:hover, [data-host="app"] .insp .blk.hascm { background: color-mix(in srgb, var(--amber) 7%, transparent); }
+[data-host="app"] .insp .blk.hascm { box-shadow: inset 3px 0 0 var(--amber); }
+[data-host="app"] .insp .blk.ed { cursor: text; outline: none; }
+[data-host="app"] .insp .blk.ed:hover { background: transparent; box-shadow: 0 0 0 1px var(--line); }
+[data-host="app"] .insp .blk.ed:focus { background: var(--surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent); }
+[data-host="app"] .insp .blk.edited { box-shadow: inset 3px 0 0 var(--accent); }
+[data-host="app"] .insp .btools { position: absolute; top: 2px; left: calc(100% + 10px); display: flex; gap: 4px; opacity: 0; }
+[data-host="app"] .insp .blk:hover .btools, [data-host="app"] .insp .blk:focus-within .btools, [data-host="app"] .insp .blk.picked .btools { opacity: 1; }
+[data-host="app"] .insp .cbtn, [data-host="app"] .insp .pcm { height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; box-shadow: none; }
+[data-host="app"] .insp .cbtn:hover, [data-host="app"] .insp .pcm:hover { background: var(--sunken); }
+@media (hover: none) { [data-host="app"] .insp .btools { opacity: 1; } }
+[data-host="app"] .insp .cm { border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 8px; padding: 8px 10px; background: var(--amber-soft); display: grid; gap: 4px; margin: 4px 0 12px; font-size: 14px; line-height: 1.5; }
+[data-host="app"] .insp .cm.done { opacity: .6; border-left-color: var(--accent); background: var(--accent-soft); }
+[data-host="app"] .insp .cm .who { font: 500 11.5px var(--mono); color: var(--muted); }
+[data-host="app"] .insp .cm p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-host="app"] .insp .cform { display: grid; gap: 6px; margin: 6px 0 14px; }
+[data-host="app"] .insp .cform textarea, [data-host="app"] .insp .overall textarea { font: 14px/1.5 var(--font); padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: var(--surface); color: var(--fg); min-height: 72px; resize: vertical; width: 100%; }
+[data-host="app"] .insp .cform .row, [data-host="app"] .insp .overall .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+[data-host="app"] .insp .cform .row span, [data-host="app"] .insp .overall .ohelp { margin-right: auto; font-size: 12px; color: var(--muted); }
+[data-host="app"] .insp .revbar { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 0 0 12px; background: var(--sunken); }
+[data-host="app"] .insp .revbar .revtxt { display: grid; gap: 2px; font-size: 13px; color: var(--muted); line-height: 1.45; } [data-host="app"] .insp .revbar .revtxt b { font: 600 14px var(--font); color: var(--fg); }
+[data-host="app"] .insp .revconfirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13.5px; line-height: 1.45; }
+[data-host="app"] .insp .revconfirm .row { display: flex; gap: 8px; }
+[data-host="app"] .insp .overall { border: 1px solid var(--line); border-radius: 8px; padding: 0; margin: 0 0 22px; background: var(--surface); font-size: 14px; line-height: 1.5; }
+[data-host="app"] .insp .overall > summary { cursor: pointer; font: 600 14px var(--font); list-style: none; padding: 10px 16px; display: flex; align-items: center; gap: 8px; border-radius: 8px; margin: 0; }
+[data-host="app"] .insp .overall > summary:hover { background: var(--sunken); }
+[data-host="app"] .insp .overall > summary::-webkit-details-marker { display: none; }
+[data-host="app"] .insp .overall > summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); flex: none; }
+[data-host="app"] .insp .overall[open] > summary::before { content: ""; transform: rotate(45deg); }
+[data-host="app"] .insp .overall[open] > summary { border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--sunken); }
+[data-host="app"] .insp .overall:not([open]) { padding: 0; border-width: 1px; }
+[data-host="app"] .insp .overall > form, [data-host="app"] .insp .overall > .cm { margin: 12px 16px; }
+[data-host="app"] .insp .overall > form { display: grid; gap: 8px; }
+[data-host="app"] .insp .overall textarea { border-color: var(--line-strong) !important; }
+[data-host="app"] .insp .sw h3 { margin: 18px 0 6px; font: 600 14px var(--font); }
+[data-host="app"] .insp .swhelp { color: var(--muted); font-size: 14px; line-height: 1.5; }
+[data-host="app"] .insp .swrow { display: grid; grid-template-columns: 52px 1fr; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: var(--surface); }
+[data-host="app"] .insp .swrow.on { border-color: var(--accent); background: var(--accent-soft); }
+[data-host="app"] .insp .swrow.changed { box-shadow: inset 4px 0 0 var(--amber); }
+[data-host="app"] .insp .swtoggle .knob { background: var(--line-strong); }
+[data-host="app"] .insp .swtoggle input:checked + .knob { background: var(--brand); }
+[data-host="app"] .insp .swtoggle input:focus-visible + .knob { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a switch that cannot change (read only, no Rebuild in this app, a box gone stale) looks it */
+[data-host="app"] .insp .swtoggle input:disabled + .knob { opacity: .55; cursor: not-allowed; }
+[data-host="app"] .insp .swtoggle:has(input:disabled), [data-host="app"] .insp .swtoggle input:disabled { cursor: not-allowed; }
+[data-host="app"] .insp .swmain { min-width: 0; display: grid; gap: 4px; font-size: 14px; line-height: 1.5; }
+[data-host="app"] .insp .swstate { font: 600 11px var(--mono); color: var(--muted); margin-left: auto; }
+[data-host="app"] .insp .swrow.changed .swstate { color: var(--amber); }
+[data-host="app"] .insp .sev-medium { background: var(--amber-soft); color: var(--amber); } [data-host="app"] .insp .sev-low { background: var(--sunken); color: var(--muted); }
+[data-host="app"] .insp .pubopt { border-radius: 8px; font-size: 14px; line-height: 1.45; }
+[data-host="app"] .insp .pubopt b { font: 600 14px var(--font); }
+[data-host="app"] .insp .publist .pubrow { line-height: 1.45; }
+[data-host="app"] .confirm .cfbox { max-height: calc(100% - 32px); overflow: auto; }
+[data-host="app"] .confirm .cfbox ul { font-size: 14px; }
+@media (max-width: 1100px) { [data-host="app"] .insp .btools { position: absolute; display: flex; left: calc(100% + 6px); opacity: 0; } [data-host="app"] .insp .read.post { padding-right: 90px; } }
+@media (max-width: 700px) { [data-host="app"] .insp .read.post { padding-right: 0; } [data-host="app"] .insp .btools { position: static; display: inline-flex; margin-left: 8px; opacity: 1; } }
+@media (max-width: 640px) {
+  [data-host="app"] .insp .ih h2 { flex: 1 1 100%; } [data-host="app"] .insp .x { padding: 4px 8px; font-size: 13px; }
+  [data-host="app"] .insp .read { font-size: 15.5px; }
+}
+
+/* Zoomed out, a card's title is cut at two lines: on hover or keyboard focus it shows in full (a long template step
+   label on a brief-only document's plan, Task 16). The card keeps its size; its summary gives way. */
+[data-host="app"] .world.far .card:is(:hover, :focus-visible) h3 { display: block; -webkit-line-clamp: unset; overflow: visible; }

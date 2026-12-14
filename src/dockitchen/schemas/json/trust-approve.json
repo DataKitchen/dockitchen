@@ -1,0 +1,96 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "trust approve",
+ "description": "`dockitchen trust approve <path>... | --pending | --from-audit <file> | --sha <sha256> [--yes] --json`: approve code as it is now.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "approved": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "the sha256 of the file's bytes (a command destination: of the canonical JSON {argv, destination})"
+     },
+     "kind": {
+      "enum": [
+       "python-step",
+       "step-plugin",
+       "backend-plugin",
+       "destination-plugin",
+       "command-destination",
+       "venv"
+      ],
+      "description": "what kind of code it is"
+     },
+     "name": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string",
+      "description": "workspace, pack:<name>, template:<name> or document:<doc>"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file's real path (a command destination: its destination file, else the document's folder)"
+     }
+    },
+    "required": [
+     "kind",
+     "name",
+     "path",
+     "sha256",
+     "source"
+    ]
+   },
+   "description": "what was approved"
+  },
+  "refused": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "reason"
+    ]
+   },
+   "description": "what was not: a file that changed or cannot be read"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "approved",
+  "refused"
+ ]
+}

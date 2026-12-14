@@ -19,6 +19,7 @@ dockitchen = "dockitchen.cli:main"
 dev = [
     "jsonschema>=4.26.0",
     "mcp>=2.3.0",
+    "playwright>=1.66.0",
     "pytest",
     "pytest-xdist",
     "ruff",

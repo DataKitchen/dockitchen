@@ -1,0 +1,125 @@
+"""The app's bridge to the workspace (Step 2.5, Design calls 4 and 5).
+
+Reads run in this process under one lock (`reads()`), which first clears the engine's module caches so a read after
+a pull sees the new files. Reads write nothing: no `flow_canvas.build_canvas`, `library.build`,
+`library.canvas_status` or `library.thumb`. The caches cleared (`grep -n "lru_cache\\|_cache\\b\\|_CACHE"` and the
+module-level memos): `workspace._load` (the workspace settings, per root) and `library._TIMES` (git times of runs).
+The plugin registry's entry points are not cleared: installed packages do not change with a pull.
+
+Every write is a CLI command in a child process, its own outermost command (auto-sync, claims and notifications as
+when a person types it):
+- `run_cli(argv, files)`: `mcp_tools.run_sync`, the argv as JSON on the child's stdin (never on a command line), free
+  text in `files` (name -> text) referred to as `{file:<name>}`; at most `mcp_tools.TIMEOUT` seconds.
+- `start_job(tool, doc, calls, files, estimate_calls)`: `jobs.start`, a background job; one live job per document
+  (a second → 409 naming the first). A job's calls are on its worker's command line and in job.json: they carry
+  identifiers and `{file:<name>}` only, the text in the job's files.
+Identifiers from a request are checked with `check(kind, value)` against `routes.PARAMS` before anything runs.
+"""
+from __future__ import annotations
+
+import re
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+from dockitchen import jobs, mcp_tools
+from dockitchen.app.routes import PARAMS, ApiError
+
+_lock = threading.RLock()
+_root: Path | None = None
+_STILL_RUNNING = re.compile(r"job (\S+) is still running on ")
+
+
+def set_root(root: Path) -> None:
+    global _root
+    _root = Path(root).resolve()
+
+
+def root() -> Path:
+    if _root is None:
+        raise RuntimeError("the app's workspace root is not set (bridge.set_root)")
+    return _root
+
+
+def clear_caches() -> None:
+    from dockitchen import library, workspace
+    workspace._load.cache_clear()
+    library._TIMES = None
+
+
+@contextmanager
+def reads() -> Iterator[None]:
+    """Hold the read lock (one reader at a time in this process) with fresh module caches."""
+    with _lock:
+        clear_caches()
+        yield
+
+
+def check(kind: str, value) -> str:
+    """`value` when it matches the pattern of `kind` (a `routes.PARAMS` key), else ApiError 400."""
+    if kind not in PARAMS:
+        raise ValueError(f"no pattern for {kind!r}")
+    if not isinstance(value, str) or not re.fullmatch(PARAMS[kind], value):
+        raise ApiError(400, f"{kind} is not valid")
+    return value
+
+
+def _check_files(argv: list[str], files: dict[str, str]) -> None:
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        raise ApiError(500, "internal: a command is a non-empty list of strings")
+    for name, text in files.items():
+        if not jobs._plain_name(name) or not isinstance(text, str):
+            raise ApiError(500, f"internal: a file needs a plain name and text: {name!r}")
+    for a in argv:
+        if "\x00" in a:
+            raise ApiError(400, "an argument may not hold a NUL character")
+        for m in jobs._SUB.finditer(a):
+            if m.group(0) == "{step}" or m.group(1) not in files:
+                raise ApiError(500, f"internal: {m.group(0)} cannot be resolved")
+
+
+def run_cli(argv: list[str], files: dict[str, str] | None = None, raise_on_error: bool = True) -> dict:
+    """Run `dockitchen --json <argv>` in a child process: the command's JSON object. An object with `error` raises
+    ApiError (400 when the command exited 2, else 409) unless `raise_on_error=False`."""
+    files = dict(files or {})
+    _check_files(argv, files)
+    try:
+        obj = mcp_tools.run_sync(list(argv), root(), files)
+    except (mcp_tools.ArgError, OSError) as e:
+        raise ApiError(500, f"the command could not run: {e}") from None
+    if "error" in obj and raise_on_error:
+        raise ApiError(400 if obj.get("code") == 2 else 409, str(obj["error"]))
+    return obj
+
+
+def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
+              estimate_calls: int | None = None, stop_on: int = 2) -> dict:
+    """Start a background job (`stop_on=1`: no call runs after one that stops, exit 1):
+    `{job, status, doc, estimate_calls}`. A live job on `doc` → ApiError 409
+    `{"error": "job <id> is still running on <doc>", "job": "<id>"}`."""
+    files = dict(files or {})
+    if doc is not None:
+        check("doc", doc)
+    if not isinstance(calls, list) or not calls:
+        raise ApiError(500, "internal: a job needs at least one call")
+    for n, call in enumerate(calls):
+        if not isinstance(call, list) or not call or not all(isinstance(a, str) for a in call):
+            raise ApiError(500, "internal: a job's call is a non-empty list of strings")
+        for a in call:
+            if "\x00" in a or "\n" in a or "\r" in a:
+                raise ApiError(500, "internal: free text goes in a job's files, never in its calls")
+            for m in jobs._SUB.finditer(a):
+                if m.group(0) == "{step}":
+                    # jobs.py fills {step} from the call before, so the first call has nothing to fill it from
+                    if n == 0:
+                        raise ApiError(400, "{step} needs a call before it, to give the step")
+                elif m.group(1) not in files:
+                    raise ApiError(400, f"{m.group(0)} names a file this job was not given")
+    try:
+        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on)
+    except jobs.JobError as e:
+        m = _STILL_RUNNING.match(str(e))
+        if m:
+            raise ApiError(409, str(e), job=m.group(1)) from None
+        raise ApiError(400, str(e)) from None

@@ -1,0 +1,1656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DocKitchen app mockup</title>
+<meta name="claude:search" content="A clickable mockup of a local web app for a document tool. It has a documents table, a flow canvas that opens on the latest draft's text with the diagram beside it, a templates page with an inputs form, settings, and a jobs panel with progress, time left and cancel. Works offline, in light and dark.">
+<style>
+/* ===================== App chrome (checked against the no-slop-ui checklist) ===================== */
+:root {
+  --bg: #f6f7f6; --surface: #ffffff; --sunken: #f0f2f1; --fg: #17211c; --muted: #56645d; --line: #dde3df; --line-strong: #86928b;
+  --accent: #137742; --accent-hover: #0f6337; --accent-soft: #e7f2eb; --on-accent: #ffffff;
+  --warn: #8a5300; --warn-soft: #fbf1df; --danger: #b42318; --danger-soft: #fdecea; --info: #3d5a9e; --info-soft: #eaeef8;
+  --ring: #137742; --shadow: 0 2px 8px rgba(0,0,0,.08);
+  --font: -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+  /* aliases resolved on :root, so the inspector inside the canvas can use the chrome tokens */
+  --ac-bg: var(--bg); --ac-surface: var(--surface); --ac-sunken: var(--sunken); --ac-fg: var(--fg); --ac-muted: var(--muted); --ac-line: var(--line); --ac-line-strong: var(--line-strong);
+  --ac-accent: var(--accent); --ac-accent-hover: var(--accent-hover); --ac-accent-soft: var(--accent-soft); --ac-on-accent: var(--on-accent); --ac-ring: var(--ring); --ac-mono: var(--mono);
+  --ac-warn: var(--warn); --ac-warn-soft: var(--warn-soft);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111613; --surface: #181f1b; --sunken: #141a17; --fg: #e5ede8; --muted: #9aaaa1; --line: #2a342f; --line-strong: #62716a;
+  --accent: #4cbf7f; --accent-hover: #63cf92; --accent-soft: #1b2f23; --on-accent: #0c1a12;
+  --warn: #e5b45f; --warn-soft: #2f2615; --danger: #f08a7e; --danger-soft: #331b18; --info: #9db4ec; --info-soft: #1e2740;
+  --ring: #4cbf7f; --shadow: 0 2px 8px rgba(0,0,0,.3); color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #111613; --surface: #181f1b; --sunken: #141a17; --fg: #e5ede8; --muted: #9aaaa1; --line: #2a342f; --line-strong: #62716a;
+  --accent: #4cbf7f; --accent-hover: #63cf92; --accent-soft: #1b2f23; --on-accent: #0c1a12;
+  --warn: #e5b45f; --warn-soft: #2f2615; --danger: #f08a7e; --danger-soft: #331b18; --info: #9db4ec; --info-soft: #1e2740;
+  --ring: #4cbf7f; --shadow: 0 2px 8px rgba(0,0,0,.3); color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--font); }
+body.docmode { overflow: hidden; display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+body.docmode > .top { flex: none; }
+body.docmode main.ac { display: none; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ac a { color: var(--accent); text-underline-offset: 2px; }
+.ac button, .ac input, .ac select, .ac textarea { font: inherit; color: inherit; }
+.ac :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ac code, .ac .mono { font-family: var(--mono); font-size: 12.5px; }
+
+/* Header: workspace, tabs with an underline indicator, Jobs */
+.top { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.top .in { display: flex; align-items: stretch; gap: 20px; padding: 0 24px; height: 52px; }
+.brand { display: flex; align-items: center; flex: 0 0 auto; font-weight: 600; font-size: 15px; color: var(--fg); text-decoration: none; white-space: nowrap; }
+.ac a.brand { color: var(--fg); text-decoration: none; }
+.ac a.brand:hover { color: var(--accent); }
+.ws { display: flex; flex-direction: column; justify-content: center; min-width: 0; white-space: nowrap; line-height: 1.25; }
+.ws b { font-weight: 600; }
+.ws small { color: var(--muted); font-size: 12px; }
+.ac .tabs { display: flex; gap: 4px; min-width: 0; }
+.ac .tabs a { display: flex; align-items: center; padding: 0 12px; color: var(--muted); text-decoration: none; font-weight: 500;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color .15s ease; white-space: nowrap; }
+.ac .tabs a:hover { color: var(--fg); }
+.ac .tabs a[aria-current="page"] { color: var(--fg); border-bottom-color: var(--accent); }
+.ac .tabs button { display: flex; align-items: center; padding: 0 12px; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font: inherit; font-weight: 500; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.ac .tabs button:hover, .ac .tabs button[aria-expanded="true"] { color: var(--fg); }
+/* Instructions page: one readable column */
+.ac .prose { max-width: 70ch; }
+.ac .prose h2 { margin: 24px 0 6px; font-size: 16px; line-height: 1.35; font-weight: 600; }
+.ac .prose h2:first-of-type { margin-top: 8px; }
+.ac .prose p, .ac .prose ul { margin: 0 0 10px; line-height: 1.6; }
+.ac .prose ul { padding-left: 20px; } .ac .prose li { margin-bottom: 4px; }
+.jobsbtn { margin-left: auto; align-self: center; }
+.themebtn { align-self: center; }
+.ac .btn.icon { width: 34px; padding: 0; }
+.ac .btn.icon svg { width: 18px; height: 18px; }
+.top .jprog { flex: 0 1 auto; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.jobsbtn .n { color: var(--muted); font-weight: 400; }
+.jobsbtn .ns { display: none; color: var(--muted); font-weight: 400; }
+
+main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
+.ac .ph { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px; margin-bottom: 16px; }
+.ac .ph > div:first-child { min-width: 0; }
+.ac .ph h1 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; }
+.ac .ph p { margin: 2px 0 0; color: var(--muted); }
+.ac .ph .acts { margin: 12px 0 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.ac .crumb { font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+.ac .crumb a { color: var(--muted); }
+
+/* One button style: 8px corners; solid for the main action, outline for the rest */
+.ac .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font-weight: 500; cursor: pointer; white-space: nowrap; text-decoration: none;
+  transition: background-color .15s ease, border-color .15s ease; }
+.ac .btn:hover { background: var(--sunken); }
+.ac .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.ac .btn.pri:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.ac .btn.danger { color: var(--danger); border-color: var(--danger); }
+.ac .btn.sm { height: 28px; padding: 0 10px; font-size: 13px; }
+.ac .btn:disabled, .ac .btn[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.ac .btn.pri:disabled:hover { background: var(--accent); }
+.ac input[type=search], .ac input[type=text], .ac select, .ac textarea { height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); max-width: 100%; }
+.ac textarea { height: auto; min-height: 88px; padding: 8px 10px; resize: vertical; width: 100%; line-height: 1.5; }
+.ac input[type=text] { width: 100%; }
+.ac input:focus-visible, .ac select:focus-visible, .ac textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; border-color: var(--ring); }
+
+/* Toolbar with labels above each control */
+.ac .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
+.ac .ctl { display: grid; gap: 4px; }
+.ac .ctl > span { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.ac .toolbar input[type=search] { width: 260px; }
+.ac .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; height: 34px; }
+.ac .seg button { border: 0; background: var(--surface); padding: 0 12px; cursor: pointer; color: var(--muted); }
+.ac .seg button + button { border-left: 1px solid var(--line-strong); }
+.ac .seg button[aria-pressed="true"] { background: var(--sunken); color: var(--fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.ac .count { color: var(--muted); font-size: 13px; margin-left: auto; padding-bottom: 7px; }
+
+/* Panels and tables */
+.ac .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.ac .panel > h2, .ac .panel > header { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.ac .panel > header .r { margin-left: auto; font-weight: 400; color: var(--muted); font-size: 13px; }
+.ac .pbody { padding: 12px 16px; }
+.ac .pbody > p { margin: 0 0 8px; }
+.ac .pbody > p:last-child { margin-bottom: 0; }
+.ac table { width: 100%; border-collapse: collapse; }
+.ac th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12.5px; padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--sunken); }
+.ac td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ac tbody tr:last-child td { border-bottom: 0; }
+.ac tbody tr.row { cursor: pointer; }
+.ac tbody tr.row:hover td { background: var(--sunken); }
+.ac td.num, .ac th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ac .t1 { font-weight: 600; color: var(--fg); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ac td.tcol { min-width: 190px; max-width: 420px; }
+.ac .t1:hover { text-decoration: underline; }
+.ac .sub { color: var(--muted); font-size: 13px; }
+.ac .guide { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.ac td.nw { white-space: nowrap; }
+.ac .tablewrap { overflow-x: auto; }
+.ac .only-sm { display: none; }
+.ac .url { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.ac a.purl { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.ac .only-sm a.purl { max-width: 100%; }
+
+/* Status: words first, colour second */
+.ac .st { display: inline-block; font-size: 13px; padding: 1px 8px; border-radius: 6px; border: 1px solid transparent; white-space: nowrap; }
+.ac .st.ok { color: var(--accent); background: var(--accent-soft); }
+.ac .st.wait { color: var(--warn); background: var(--warn-soft); }
+.ac .st.idle { color: var(--muted); background: var(--sunken); border-color: var(--line); }
+.ac .st.run { color: var(--info); background: var(--info-soft); }
+
+/* Row menu */
+.ac .menuwrap { position: relative; display: inline-block; }
+.ac .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 15; min-width: 240px; background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 8px; box-shadow: var(--shadow); padding: 4px; display: grid; text-align: left; }
+.ac .menu button { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.ac .menu button:hover, .ac .menu button:focus-visible { background: var(--sunken); outline: none; }
+.ac .menu button.del { color: var(--danger); }
+.ac .menu button[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+.ac .menu small { display: block; color: var(--muted); font-size: 12px; }
+.ac .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.ac .cfrow td { background: var(--danger-soft); }
+.ac .cfrow .in { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ac .cfrow .in .bt { margin-left: auto; display: flex; gap: 8px; }
+
+/* Jobs panel */
+.jobs { position: fixed; right: 16px; top: 60px; /* JS anchors it under the Jobs button */ z-index: 30; width: min(440px, calc(100vw - 32px)); box-shadow: var(--shadow); max-height: calc(100vh - 80px); overflow: auto; }
+.ac .job { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+.ac .job:last-child { border-bottom: 0; }
+.ac .job .l1 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ac .job .l1 b { font-weight: 600; }
+.ac .job .l1 .r { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ac .pbar { height: 8px; border-radius: 4px; background: var(--sunken); border: 1px solid var(--line); overflow: hidden; }
+.ac .pbar > i { display: block; height: 100%; background: var(--accent); transition: width .2s ease; }
+.ac .job .l3 { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.ac .job .l3 .btn { margin-left: auto; }
+.ac .empty { padding: 28px 16px; text-align: center; color: var(--muted); }
+.ac .empty b { display: block; color: var(--fg); margin-bottom: 4px; font-size: 15px; }
+.ac .empty .btn { margin-top: 12px; }
+
+/* Templates */
+.ac .tgrid { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 16px; align-items: start; }
+.ac .stack { display: grid; gap: 16px; min-width: 0; }
+.ac .tlist { display: grid; }
+.ac .titem { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--fg); }
+.ac .titem:last-child { border-bottom: 0; }
+.ac .titem:hover { background: var(--sunken); }
+.ac .titem[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.ac .titem .tn { font-weight: 600; }
+.ac .titem .tv { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; }
+.ac .titem .td { grid-column: 1 / -1; }
+.ac .titem .ts { grid-column: 1 / -1; font-size: 13px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 8px; margin: 2px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ac .titem .ts b { font-weight: 500; color: var(--fg); }
+.ac .titem .tm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--muted); font-size: 13px; }
+.ac .form { display: grid; gap: 14px; padding: 16px; }
+.ac .field { display: grid; gap: 4px; }
+.ac .field > span { font-weight: 500; }
+.ac .field small { color: var(--muted); font-size: 12.5px; }
+.ac .srow .field select { justify-self: start; min-width: 240px; }
+.ac .req { color: var(--danger); }
+.ac .estimate { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+.ac .err { margin: 0; color: var(--danger); font-size: 13px; }
+.ac .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13.5px; }
+.ac .kv dt { color: var(--muted); } .ac .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ac ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.ac ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.ac blockquote { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--line-strong); }
+
+/* Settings */
+.ac .sgrid { display: grid; gap: 16px; }
+.ac .srow { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 6px 16px; padding: 12px 16px; border-bottom: 1px solid var(--line); align-items: start; }
+.ac .srow:last-child { border-bottom: 0; }
+.ac .srow > .lab { font-weight: 500; padding-top: 6px; }
+.ac .srow > .lab small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; }
+.ac .srow .val { min-width: 0; display: grid; gap: 6px; }
+.ac .inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ac .savebar { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--line); }
+.ac .savebar .sub { margin-right: auto; }
+
+@media (max-width: 1100px) { .ac .tgrid { grid-template-columns: minmax(0, 1fr); } .ac a.purl { max-width: 130px; } .ac td.tcol { min-width: 170px; } }
+@media (max-width: 760px) {
+  main.ac { padding: 16px; }
+  .top .in { padding: 0 12px; gap: 10px; }
+  .ws b { display: none; }
+  .ws small { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+  .ws { flex: 0 1 auto; min-width: 0; max-width: 64px; }
+  .jobsbtn { padding: 0 10px !important; }
+  .jobsbtn .n { display: none; }
+  .jobsbtn .ns { display: inline; }
+  .ac .hide-sm { display: none; }
+  .ac .only-sm { display: block; }
+  .ac .toolbar input[type=search] { width: 100%; }
+  .ac .toolbar .ctl { flex: 1 1 100%; }
+  .ac .toolbar .ctl.fit { flex: 0 1 auto; }
+  .ac .count { margin-left: 0; flex: 1 1 100%; padding: 0; }
+  .ac .st { white-space: normal; }
+  .ac td, .ac th { padding-left: 8px; padding-right: 8px; }
+  .ac .srow { grid-template-columns: minmax(0, 1fr); }
+  .ac .srow > .lab { padding-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .ac * { transition: none !important; } }
+
+/* Top bar, document part: breadcrumb, status badge, the due action and Publish */
+.top .docbar { display: none; }
+body.docmode .top .docbar { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 10px; }
+.top .dcrumb { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; font-size: 14px; white-space: nowrap; }
+.top .dcrumb a { color: var(--muted); flex: none; }
+.top .dcrumb a:hover { color: var(--fg); }
+.top .dcrumb .sep { color: var(--muted); flex: none; }
+.top .dcrumb .dtitle { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.top .docbar .st { flex: 0 0 auto; min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.top .dacts { display: flex; gap: 8px; margin-left: auto; flex: none; }
+.ac .btn[aria-disabled="true"]:hover { background: var(--surface); }
+body.docmode .top .ws { display: none; }
+@media (min-width: 1600px) { body.docmode .top .ws { display: flex; } }
+/* Section tabs fold into one Menu button on narrow screens (JS sets .folded) */
+.navwrap { position: relative; display: flex; align-items: stretch; flex: none; }
+.top .menubtn { display: none; align-self: center; }
+.top .menubtn svg { width: 16px; height: 16px; }
+.top.folded .menubtn { display: inline-flex; }
+.top.folded .navwrap { align-items: center; }
+.top.folded .tabs { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 25; min-width: 200px; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
+.top.folded.menuopen .tabs { display: flex; }
+.top.folded .tabs a { padding: 8px 10px; border-bottom: 0; margin: 0; border-radius: 6px; color: var(--fg); }
+.top.folded .tabs a:hover, .top.folded .tabs a:focus-visible { background: var(--sunken); }
+.top.folded .tabs a[aria-current="page"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.top.folded .tabs a:focus-visible { outline-offset: -2px; }
+@media (max-width: 1600px) { body.docmode .jobsbtn .n { display: none; } body.docmode .jobsbtn .ns { display: inline; } }
+/* Small screens: the document part takes its own row under the app row */
+@media (max-width: 1000px) {
+  body.docmode .top .in { flex-wrap: wrap; height: auto; min-height: 52px; row-gap: 0; }
+  body.docmode .top .brand, body.docmode .top .navwrap { height: 52px; }
+  body.docmode .top .docbar { order: 10; flex: 1 1 100%; flex-wrap: wrap; gap: 6px 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 700px) {
+  .top .dcrumb { flex: 1 1 100%; }
+  .top .docbar .st { max-width: calc(100% - 250px); }
+  .top .dacts { margin-left: auto; }
+}
+@media (max-width: 760px) { .brand { font-size: 14px; } }
+
+/* ===================== Canvas: the current DocKitchen canvas look (exempt from the checklist) ===================== */
+.cv {
+  --bg: #eef1ef; --grid: #c9d2cc; --surface: #ffffff; --fg: #17211c; --muted: #5b6962; --line: #9fb0a6; --edge: #7d8f85;
+  --accent: #138549; --accent-soft: #e4f2e9; --model: #3d5a9e; --model-soft: #e8edf8; --amber: #a2600a; --amber-soft: #fbf0dc;
+  --review: #7a4fa0; --review-soft: #f1eaf8; --file: #5b6962; --file-soft: #f2f5f3; --frame: rgba(23,33,28,.035);
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 6px 18px rgba(0,0,0,.06);
+  --brand: #137742; --brand-deep: #0d4f2c; --brand-ink: #0f2a1b; --sage: #A9D08D; --bar-fg: #ffffff; --bar-muted: #cfe6c0;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color: var(--fg); font: 14px/1.5 var(--body);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cv {
+  --bg: #0e1411; --grid: #26322c; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #3d4d45; --edge: #6f8379;
+  --accent: #4ccf85; --accent-soft: #173023; --model: #9db4ec; --model-soft: #24345f; --amber: #e8b45a; --amber-soft: #36290f;
+  --review: #c4a2e6; --review-soft: #2a1f38; --file: #8a9a92; --file-soft: #262e2a; --frame: rgba(255,255,255,.025);
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); } }
+:root[data-theme="dark"] .cv {
+  --bg: #0e1411; --grid: #26322c; --surface: #17201b; --fg: #e5ede8; --muted: #9aaaa1; --line: #3d4d45; --edge: #6f8379;
+  --accent: #4ccf85; --accent-soft: #173023; --model: #9db4ec; --model-soft: #24345f; --amber: #e8b45a; --amber-soft: #36290f;
+  --review: #c4a2e6; --review-soft: #2a1f38; --file: #8a9a92; --file-soft: #262e2a; --frame: rgba(255,255,255,.025);
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); }
+#v-doc { flex: 1 1 auto; min-height: 0; background: var(--bg); display: flex; flex-direction: column; }
+#v-doc > .cv { flex: 1 1 auto; min-height: 0; }
+.cv .capp { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
+.cv button { font-family: var(--body); }
+
+.cv .viewport { position: relative; overflow: hidden; touch-action: none; cursor: grab; min-height: 0;
+  background-color: var(--bg); background-image: radial-gradient(var(--grid) 1px, transparent 1px); }
+.cv .viewport.drag { cursor: grabbing; }
+.cv .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.cv svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.cv .edges path { fill: none; stroke: var(--edge); stroke-width: 2; }
+.cv .edges path.dash { stroke-dasharray: 7 6; opacity: .8; }
+.cv .frame { position: absolute; border-radius: 14px; background: var(--frame); border: 1px solid var(--line); }
+.cv .frame .ft { position: absolute; left: 14px; font: 600 13px/1 var(--display); color: var(--muted); white-space: nowrap;
+  font-size: clamp(13px, calc(13px / var(--s, 1)), 56px); top: calc(-1 * clamp(26px, calc(22px / var(--s, 1)), 76px)); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.cv .frame.lane { border-width: 2px; border-color: var(--brand); background: color-mix(in srgb, var(--brand) 4%, transparent); }
+.cv .frame.lane > .ft { color: var(--brand-ink); display: flex; gap: 8px; align-items: center; overflow: visible; }
+:root[data-theme="dark"] .cv .frame.lane > .ft { color: var(--fg); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cv .frame.lane > .ft { color: var(--fg); } }
+.cv .frame.lane.notpicked { border-style: dashed; border-color: var(--line); background: var(--frame); }
+.cv .lanechip { font: 700 clamp(11px, calc(10px / var(--s, 1)), 26px)/1 var(--mono); padding: .35em .6em; border-radius: 999px; background: var(--sage); color: var(--brand-ink); letter-spacing: .03em; }
+.cv .lanechip.np { background: var(--file-soft); color: var(--muted); border: 1px solid var(--line); }
+.cv .lanebtn { position: absolute; z-index: 3; transform-origin: 100% 100%; transform: scale(clamp(1, calc(1 / var(--s, 1)), 3)); translate: -100% -100%;
+  height: 30px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--brand); background: var(--surface); color: var(--brand); font: 600 12.5px var(--body); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow); }
+.cv .lanebtn:hover { background: var(--accent-soft); }
+.cv .lanebtn:disabled { background: var(--sage); color: var(--brand-ink); border-color: var(--sage); cursor: default; box-shadow: none; }
+:root[data-theme="dark"] .cv .lanebtn:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cv .lanebtn:not(:disabled) { color: var(--accent); border-color: var(--accent); } }
+
+.cv .card { position: absolute; background: var(--surface); border: 2px solid var(--file); border-radius: 12px; box-shadow: var(--shadow);
+  display: grid; grid-template-rows: auto 1fr; overflow: hidden; cursor: pointer; transition: box-shadow .15s; }
+.cv .card:hover { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent), var(--shadow); }
+.cv .card.sel { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow); }
+.cv .card:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.cv .card.pending { border-style: dashed; opacity: .9; background-image: repeating-linear-gradient(45deg, transparent 0 10px, color-mix(in srgb, var(--amber) 10%, transparent) 10px 20px); }
+.cv .card .hd { padding: 10px 12px 8px; display: grid; gap: 2px; border-bottom: 1px solid var(--line); }
+.cv .card .kind { font: 500 10.5px/1 var(--mono); letter-spacing: .07em; text-transform: uppercase; }
+.cv .card h3 { margin: 0; font: 600 15px/1.25 var(--body); font-size: clamp(15px, calc(13px / var(--s, 1)), 42px); }
+.cv .card .sum { font: 600 12.5px/1.3 var(--body); color: var(--fg); margin-top: 2px; font-size: clamp(12.5px, calc(11px / var(--s, 1)), 28px); }
+.cv .card .bd { padding: 10px 12px; font-size: 12.5px; line-height: 1.45; overflow: hidden; position: relative; color: var(--fg); }
+.cv .card .bd::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(transparent, var(--surface)); }
+.cv .k-file { border-color: var(--file); } .cv .k-file .kind { color: var(--file); } .cv .k-file .hd { background: var(--file-soft); }
+.cv .k-model { border-color: var(--model); } .cv .k-model .kind { color: var(--model); } .cv .k-model .hd { background: var(--model-soft); }
+.cv .k-review { border-color: var(--review); } .cv .k-review .kind { color: var(--review); } .cv .k-review .hd { background: var(--review-soft); }
+.cv .card.k-doc { border-color: var(--brand); border-width: 3px; background: var(--brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 18%, transparent), var(--shadow); }
+.cv .card.k-doc .hd { background: var(--brand); border-bottom-color: rgba(255,255,255,.25); }
+.cv .card.k-doc .bd { color: #fff; }
+.cv .card.k-doc .bd::after { background: linear-gradient(transparent, var(--brand)); }
+.cv .card.k-doc .bd code { color: #fff; background: rgba(255,255,255,.12); }
+.cv .card.k-doc .hd .kind, .cv .card.k-doc .hd h3, .cv .card.k-doc .hd .sum { color: #fff; }
+.cv .card.k-doc.latest { box-shadow: 0 0 0 6px var(--sage), 0 0 0 9px var(--brand), var(--shadow); }
+.cv .card.k-doc.pending { background: var(--surface); border-color: var(--brand); }
+.cv .card.k-doc.pending .hd { background: var(--accent-soft); } .cv .card.k-doc.pending .hd h3, .cv .card.k-doc.pending .hd .sum { color: var(--fg); } .cv .card.k-doc.pending .hd .kind { color: var(--brand); }
+.cv .card.k-publish { border-radius: 999px; border: 3px solid var(--brand); background: var(--sage); display: flex; align-items: center; justify-content: center; text-align: center;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--brand) 20%, transparent), var(--shadow); }
+.cv .card.k-publish .hd { background: transparent; border-bottom: none; padding: 0; justify-items: center; }
+.cv .card.k-publish .kindrow, .cv .card.k-publish .bd, .cv .card.k-publish .sum { display: none; }
+.cv .card.k-publish .hd h3 { font: 700 40px/1 var(--display); color: var(--brand-ink); font-size: clamp(30px, calc(14px / var(--s, 1)), 52px); }
+.cv .card.k-publish .pubfrom { display: block; font: 600 clamp(12px, calc(10px / var(--s, 1)), 18px)/1.2 var(--mono); color: var(--brand-ink); margin-top: 4px; white-space: nowrap; }
+.cv .card.k-publish.done { background: var(--brand); } .cv .card.k-publish.done .hd h3, .cv .card.k-publish.done .pubfrom { color: #fff; }
+.cv .card.k-stub { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; text-align: center;
+  border: 2px dashed var(--muted); background: var(--frame); color: var(--fg); font: inherit; }
+.cv .card.k-stub b { font: 700 40px/1.1 var(--display); }
+.cv .card.k-stub span { font-size: 22px; color: var(--muted); }
+.cv .card.k-stub em { font: 600 22px/1 var(--body); font-style: normal; color: #fff; background: var(--brand); border-radius: 999px; padding: 12px 22px; }
+.cv .kindrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cv .pill { font: 600 10px/1 var(--mono); padding: 3px 6px; border-radius: 999px; letter-spacing: .03em; }
+.cv .pill.now { background: var(--accent); color: #fff; } .cv .pill.old { background: var(--file-soft); color: var(--muted); border: 1px solid var(--line); }
+.cv .pill.pend { background: transparent; color: var(--amber); border: 1px dashed var(--amber); }
+.cv .pill.latest { background: var(--sage); color: var(--brand-ink); }
+.cv .k-doc .pill.old { background: rgba(255,255,255,.15); color: #fff; border-color: rgba(255,255,255,.35); }
+:root[data-theme="dark"] .cv .pill.now { color: var(--brand-ink); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cv .pill.now { color: var(--brand-ink); } }
+.cv .tplline { display: block; width: fit-content; max-width: 100%; margin: 0 0 4px; padding: 3px 8px; border-radius: 12px; border: 1px solid var(--brand); background: var(--accent-soft); color: var(--brand);
+  font: 600 clamp(12px, calc(11px / var(--s, 1)), 26px)/1.3 var(--body); cursor: pointer; text-align: left; }
+:root[data-theme="dark"] .cv .tplline { color: var(--accent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cv .tplline { color: var(--accent); } }
+.cv .world.mid .card .bd { opacity: .35; }
+.cv .world.far .card .bd { visibility: hidden; }
+.cv .world.far .card:not(.k-publish):not(.k-stub) { grid-template-rows: 1fr 0; }
+.cv .world.far .card:not(.k-publish):not(.k-stub) .hd { align-content: center; border-bottom: 0; }
+.cv .world.far .card h3 { line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cv .world.far .card .sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv .world.far .card .kindrow, .cv .world.far .tplline { display: none; }
+
+.cv .story { position: absolute; left: 0; top: 0; bottom: 0; width: 310px; z-index: 4; background: var(--surface); border-right: 1px solid var(--line); overflow-y: auto; padding: 14px 14px 60px; box-shadow: 6px 0 18px rgba(0,0,0,.06); }
+.cv .story h2 { margin: 0 0 10px; font: 600 16px var(--display); }
+.cv .story ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.cv .story li button { all: unset; box-sizing: border-box; display: grid; gap: 3px; width: 100%; padding: 9px 10px 9px 26px; border-radius: 8px; cursor: pointer; position: relative; font-size: 13px; line-height: 1.45; color: var(--fg); }
+.cv .story li button:hover { background: var(--accent-soft); }
+.cv .story li button:focus-visible { outline: 2px solid var(--accent); }
+.cv .story li button::before { content: ""; position: absolute; left: 9px; top: 13px; width: 9px; height: 9px; border-radius: 50%; background: var(--brand); }
+.cv .story li.review button::before { background: var(--review); }
+.cv .story li.pending button::before { background: transparent; border: 1px dashed var(--amber); }
+.cv .story li:not(:last-child) button::after { content: ""; position: absolute; left: 13px; top: 24px; bottom: -6px; width: 1px; background: var(--line); }
+.cv .story .sl { font: 600 12.5px var(--body); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.cv .story .delta { font: 600 11px var(--mono); color: var(--muted); }
+.cv .story .delta.up { color: var(--brand); } .cv .story .delta.down { color: var(--amber); }
+.cv .story .lt { font: 700 10px var(--mono); background: var(--sage); color: var(--brand-ink); padding: 2px 5px; border-radius: 4px; }
+.cv .story .stx { color: var(--muted); }
+.cv .minimap { position: absolute; right: 14px; bottom: 14px; width: 160px; height: 104px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); cursor: pointer; z-index: 3; }
+
+.cv .zfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 5px 16px; background: var(--surface); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); z-index: 5; }
+.cv .zfoot .hint { display: none; }
+.cv .zfoot .fmeta { flex: 1 1 260px; min-width: 0; display: flex; flex-wrap: wrap; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.cv .zfoot .fmeta > span { white-space: nowrap; }
+.cv .zfoot .fmeta > span + span::before { content: "·"; margin: 0 6px; }
+.cv .zfoot .fkey { display: flex; gap: 10px; flex: none; font-size: 11.5px; color: var(--muted); }
+.cv .zfoot .fkey span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.cv .zfoot .fkey i { width: 12px; height: 12px; border-radius: 2px; border: 2px solid; flex: none; }
+@media (max-width: 1180px) { .cv .zfoot .fkey { display: none !important; } }
+.cv .zoomctl { display: flex; align-items: center; gap: 8px; }
+.cv .tools { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.cv .tools button { font: 500 13px/1 var(--body); border: 0; background: var(--surface); color: var(--fg); padding: 5px 10px; cursor: pointer; }
+.cv .tools button + button { border-left: 1px solid var(--edge); }
+.cv .zfoot .tools, .cv .zfoot .btn { border-color: var(--edge); }
+.cv .tools button:hover { background: var(--file-soft); }
+.cv .zslider { display: inline-flex; align-items: center; }
+.cv .zslider input { width: 120px; accent-color: var(--accent); }
+.cv .zoomv { font: 500 12px/1 var(--mono); color: var(--muted); min-width: 44px; text-align: center; }
+.cv .btn { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 8px; padding: 6px 12px; font: 500 13px var(--body); cursor: pointer; white-space: nowrap; }
+.cv .btn.pri { background: var(--brand); border-color: var(--brand); color: #fff; }
+.cv .btn:disabled { opacity: .6; cursor: default; }
+.cv .btn.big { padding: 11px 22px; font-size: 15px; margin: 4px 0 8px; }
+.cv .storybtn[aria-pressed="true"] { background: var(--sage); border-color: var(--sage); color: var(--brand-ink); }
+.cv button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* The inspector (text panel) uses the app chrome: chrome tokens, system font, 8px corners, underline tabs */
+.cv .insp { position: absolute; top: 0; right: 0; bottom: 0; width: min(100%, clamp(560px, 52vw, 900px)); background: var(--surface); border-left: 1px solid var(--line-strong);
+  box-shadow: var(--shadow); display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); z-index: 6; visibility: hidden; transform: translateX(105%);
+  --bg: var(--ac-bg); --surface: var(--ac-surface); --sunken: var(--ac-sunken); --fg: var(--ac-fg); --muted: var(--ac-muted); --line: var(--ac-line); --line-strong: var(--ac-line-strong);
+  --accent: var(--ac-accent); --accent-hover: var(--ac-accent-hover); --accent-soft: var(--ac-accent-soft); --on-accent: var(--ac-on-accent); --ring: var(--ac-ring); --mono: var(--ac-mono);
+  --amber: var(--ac-warn); --amber-soft: var(--ac-warn-soft); --brand: var(--ac-accent); --display: var(--font); --body: var(--font); --shadow: 0 2px 8px rgba(0,0,0,.08);
+  font-family: var(--font); color: var(--fg); }
+.cv .insp.open { transform: none; visibility: visible; }
+.cv .insp.full { width: 100%; }
+.cv .insp .ih { padding: 12px 16px 10px; display: grid; gap: 2px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.cv .insp .ih .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cv .insp h2 { margin: 0; font: 600 16px/1.3 var(--font); flex: 1; min-width: 0; }
+.cv .insp h2:focus { outline: none; }
+.cv .insp h2:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.cv .insp .x { height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); border-radius: 8px; cursor: pointer; font: 500 13px var(--font); white-space: nowrap; }
+.cv .insp .x:hover:not(:disabled) { background: var(--sunken); }
+.cv .insp .x:disabled { opacity: .55; cursor: not-allowed; }
+.cv .insp .meta { font-size: 12.5px; color: var(--muted); }
+.cv .insp .itabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.cv .insp .itabs button { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); border-radius: 0; padding: 10px 10px 8px; font: 500 13.5px var(--font); cursor: pointer; }
+.cv .insp .itabs button:hover { color: var(--fg); }
+.cv .insp .itabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.cv .insp .itabs button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.cv .insp .btn { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); border-radius: 8px; font: 500 13.5px var(--font); }
+.cv .insp .btn:hover:not(:disabled) { background: var(--sunken); }
+.cv .insp .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.cv .insp .btn.pri:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.cv .insp .btn.big { height: 36px; padding: 0 16px; font-size: 14px; margin: 4px 0 8px; }
+.cv .insp .btn:disabled { opacity: .55; cursor: not-allowed; }
+.cv .insp button:focus-visible, .cv .insp textarea:focus-visible, .cv .insp input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.cv .cstate { font-size: 12.5px; color: var(--muted); padding: 6px 16px 8px; }
+.cv .cstate .edc { color: var(--accent); font-weight: 600; }
+.cv .insp .ib { position: relative; overflow: auto; padding: 20px max(16px, 4vw) 60px; font-size: 14px; min-height: 0; }
+.cv .read { max-width: 760px; margin: 0 auto; font-size: 16.5px; line-height: 1.7; }
+.cv .insp .read.post { max-width: 856px; padding-right: 96px; }
+.cv .read.wide { max-width: none; font-size: 14px; line-height: 1.55; }
+.cv .read h1 { font-size: 30px; } .cv .read h2 { font-size: 22px; margin-top: 1.4em; } .cv .read h3 { font-size: 18px; }
+.cv .md h1, .cv .md h2, .cv .md h3, .cv .md h4 { font-family: var(--display); line-height: 1.25; margin: .8em 0 .35em; }
+.cv .card .md h1 { font-size: 1.35em; } .cv .card .md h2 { font-size: 1.15em; } .cv .card .md h3 { font-size: 1.02em; }
+.cv .md p { margin: 0 0 .6em; } .cv .md ul, .cv .md ol { margin: 0 0 .6em; padding-left: 1.3em; } .cv .md li { margin: .15em 0; }
+.cv .md code { font: .9em var(--mono); background: var(--file-soft); padding: 0 .25em; border-radius: 4px; }
+.cv .md pre { font: 12px/1.45 var(--mono); background: var(--file-soft); padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv .read pre { font-size: 13px; }
+.cv .md .add { background: color-mix(in srgb, var(--accent) 18%, transparent); display: block; }
+.cv .md .del { background: color-mix(in srgb, #d24a3c 16%, transparent); display: block; text-decoration: line-through; opacity: .8; }
+.cv .blk { position: relative; border-radius: 6px; transition: background .12s; }
+.cv .blk:hover, .cv .blk.hascm { background: color-mix(in srgb, var(--amber) 7%, transparent); }
+.cv .blk.hascm { box-shadow: inset 3px 0 0 var(--amber); }
+.cv .blk.ed { cursor: text; outline: none; }
+.cv .blk.ed:hover { background: transparent; box-shadow: 0 0 0 1px var(--line); }
+.cv .blk.ed:focus { background: var(--surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent); }
+.cv .blk.edited { box-shadow: inset 3px 0 0 var(--accent); }
+.cv .btools { position: absolute; top: 2px; left: calc(100% + 10px); display: flex; gap: 4px; opacity: 0; }
+.cv .blkw { position: relative; }
+.cv .blkw:hover .btools, .cv .blkw:focus-within .btools { opacity: 1; }
+.cv .cbtn { height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; }
+.cv .cbtn:hover { background: var(--sunken); }
+@media (hover: none) { .cv .btools { opacity: 1; } }
+.cv .cm { border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 8px; padding: 8px 10px; background: var(--amber-soft); display: grid; gap: 4px; margin: 4px 0 12px; font-size: 14px; line-height: 1.5; }
+.cv .cm .who { font: 500 11.5px var(--mono); color: var(--muted); }
+.cv .cm p { margin: 0; white-space: pre-wrap; }
+.cv .cform { display: grid; gap: 6px; margin: 6px 0 14px; }
+.cv .cform textarea, .cv .overall textarea, .cv .pubnote textarea { font: 14px/1.5 var(--body); padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: var(--surface); color: var(--fg); min-height: 72px; resize: vertical; width: 100%; }
+.cv .cform .row, .cv .overall .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+.cv .cform .row span, .cv .overall .ohelp { margin-right: auto; font-size: 12px; color: var(--muted); }
+.cv .revbar { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 0 0 12px; background: var(--sunken); }
+.cv .revbar .revtxt { display: grid; gap: 2px; font-size: 13px; color: var(--muted); line-height: 1.45; } .cv .revbar .revtxt b { font: 600 14px var(--font); color: var(--fg); }
+.cv .revconfirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13.5px; line-height: 1.45; }
+.cv .revconfirm .row { display: flex; gap: 8px; }
+.cv .overall { border: 1px solid var(--line); border-radius: 8px; padding: 0; margin: 0 0 22px; background: var(--surface); font-size: 14px; line-height: 1.5; }
+.cv .overall > summary { cursor: pointer; font: 600 14px var(--font); list-style: none; padding: 10px 16px; display: flex; align-items: center; gap: 8px; border-radius: 8px; }
+.cv .overall > summary:hover { background: var(--sunken); }
+.cv .overall > summary::-webkit-details-marker { display: none; }
+.cv .overall > summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); flex: none; }
+.cv .overall[open] > summary::before { transform: rotate(45deg); }
+.cv .overall[open] > summary { border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--sunken); }
+.cv .overall > form, .cv .overall > .cm { margin: 12px 16px; }
+.cv .overall > form { display: grid; gap: 8px; }
+.cv .overall textarea { border-color: var(--line-strong) !important; }
+.cv .sw h3 { margin: 18px 0 6px; font: 600 14px var(--font); }
+.cv .swhelp { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.cv .swrow { display: grid; grid-template-columns: 52px 1fr; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: var(--surface); }
+.cv .swrow.on { border-color: var(--accent); background: var(--accent-soft); }
+.cv .swrow.changed { box-shadow: inset 4px 0 0 var(--amber); }
+.cv .swtoggle { position: relative; width: 44px; height: 24px; margin-top: 2px; cursor: pointer; display: inline-block; }
+.cv .swtoggle input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.cv .swtoggle .knob { position: absolute; inset: 0; border-radius: 99px; background: var(--line-strong); transition: background .15s; pointer-events: none; }
+.cv .swtoggle .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.cv .swtoggle input:checked + .knob { background: var(--brand); } .cv .swtoggle input:checked + .knob::after { transform: translateX(20px); }
+.cv .swtoggle input:focus-visible + .knob { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cv .swmain { min-width: 0; display: grid; gap: 4px; font-size: 14px; line-height: 1.5; }
+.cv .swhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cv .swstate { font: 600 11px var(--mono); color: var(--muted); margin-left: auto; }
+.cv .swrow.changed .swstate { color: var(--amber); }
+.cv .sev { display: inline-block; font: 700 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .05em; padding: 3px 6px; border-radius: 5px; margin-right: 6px; vertical-align: 1px; }
+.cv .sev-high { background: #b42318; color: #fff; } .cv .sev-medium { background: var(--amber-soft); color: var(--amber); } .cv .sev-low { background: var(--file-soft); color: var(--muted); }
+.cv .plist2 { margin: 0; padding-left: 1.4em; font-size: 15px; line-height: 1.6; } .cv .plist2 li { margin: 0 0 10px; }
+.cv .pubopts { display: grid; gap: 10px; margin: 6px 0 18px; border: 0; padding: 0; }
+.cv .pubopt { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--surface); cursor: pointer; font-size: 14px; line-height: 1.45; }
+.cv .pubopt.sel { border: 2px solid var(--brand); background: var(--accent-soft); padding: 11px 13px; }
+.cv .pubopt input { margin: 3px 0 0; accent-color: var(--brand); width: 17px; height: 17px; }
+.cv .pubopt .pubtxt { display: grid; gap: 3px; } .cv .pubopt b { font: 600 14px var(--font); } .cv .pubopt .pubtxt > span { font-size: 13px; color: var(--muted); }
+.cv .pubopt .tag { font: 500 12px var(--font); color: var(--muted); margin-left: 8px; }
+.cv .pubnote { display: grid; gap: 6px; font-size: 14px; margin-bottom: 8px; }
+.cv .pubnote textarea { border-color: var(--line); min-height: 54px; }
+.cv .pubconfirm { border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px 14px; margin: 8px 0 16px; background: var(--accent-soft); font-size: 14px; line-height: 1.5; }
+.cv .pubconfirm p { margin: 0 0 10px; } .cv .pubconfirm .row { display: flex; gap: 8px; justify-content: flex-end; }
+.cv .publist { display: grid; gap: 8px; margin-top: 10px; } .cv .publist .pubrow { font-size: 13.5px; line-height: 1.45; border-left: 3px solid var(--line); padding: 4px 10px; }
+.cv .publist .pubrow.done { border-left-color: var(--brand); }
+.cv .confirm { position: absolute; inset: 0; background: rgba(10,20,15,.35); z-index: 9; display: grid; place-items: center; padding: 16px; }
+.cv .cfbox { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 20px 22px; width: min(560px, 100%); display: grid; gap: 10px; border-top: 5px solid var(--brand); max-height: calc(100% - 32px); overflow: auto; }
+.cv .cfbox h2 { margin: 0; font: 600 20px/1.2 var(--display); } .cv .cfbox p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.cv .cfbox ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; } .cv .cfbox .row { display: flex; gap: 8px; justify-content: flex-end; }
+@media (max-width: 1100px) { .cv .btools { left: calc(100% + 6px); } .cv .insp .read.post { padding-right: 90px; } }
+@media (max-width: 900px) { .cv .story { width: min(310px, 85vw); } }
+@media (max-width: 640px) {
+  .cv .minimap, .cv .zslider, .cv .zfoot .hint, .cv #c-z100, .cv .zoomv { display: none !important; }
+  .cv .zfoot { flex-wrap: wrap; gap: 6px 8px; justify-content: flex-end; padding: 5px 12px; }
+  .cv .zfoot .fmeta { flex: 1 1 100%; }
+  .cv .insp .ih h2 { flex: 1 1 100%; } .cv .insp .x { padding: 4px 8px; font-size: 13px; }
+  .cv .read { font-size: 15.5px; }
+}
+@media (prefers-reduced-motion: reduce) { .cv .card { transition: none; } }
+</style>
+</head>
+<body>
+<header class="ac top">
+  <div class="in">
+    <a class="brand" href="#documents">DocKitchen</a>
+    <div class="ws"><b>example-site</b><small>Mockup — sample data</small></div>
+    <div class="navwrap" id="navwrap">
+    <button class="btn menubtn" id="menubtn" type="button" aria-expanded="false" aria-controls="navtabs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Menu</button>
+    <nav class="tabs" id="navtabs" aria-label="Sections">
+      <a href="#documents" data-tab="documents">Documents</a>
+      <a href="#templates" data-tab="templates">Templates</a>
+      <a href="#settings" data-tab="settings">Settings</a>
+      <a href="#instructions" data-tab="instructions">Instructions</a>
+    </nav>
+    </div>
+    <div class="docbar" id="docbar">
+      <div class="dcrumb"><span class="dtitle" id="c-title"></span></div>
+      <span class="st idle" id="c-status"></span>
+      <span class="jprog" id="c-jprog" hidden></span>
+      <div class="dacts">
+        <button type="button" class="btn" id="c-jcancel" hidden>Cancel</button>
+        <button type="button" class="btn" id="c-rb"></button>
+        <button type="button" class="btn" id="c-pub">Publish…</button>
+      </div>
+    </div>
+    <button class="btn jobsbtn" id="jobsbtn" type="button" aria-expanded="false" aria-controls="jobs">Jobs <span class="n" id="jobcount"></span><span class="ns" id="jobcount-s"></span></button>
+    <button class="btn icon themebtn" id="c-theme" type="button" aria-label="Theme: auto" title="Theme: auto"></button>
+  </div>
+</header>
+
+<div class="ac"><section class="panel jobs" id="jobs" hidden aria-labelledby="jobs-h">
+  <header><span id="jobs-h">Jobs</span><span class="r">On this machine</span></header>
+  <div id="joblist"></div>
+</section></div>
+
+<main class="ac" id="main">
+<section id="v-documents" data-view="documents">
+  <div class="ph">
+    <div><h1>Documents</h1><p>Every document in this workspace. Open one to see its flow and its latest text.</p><div class="acts"><a class="btn pri" href="#templates">New document</a></div></div>
+  </div>
+  <div class="toolbar">
+    <label class="ctl"><span>Search</span><input type="search" id="q" placeholder="Title or template"></label>
+    <label class="ctl fit"><span>Template</span><select id="ftpl"><option value="">All templates</option></select></label>
+    <div class="ctl fit"><span id="pubseg-l">Published</span>
+      <div class="seg" role="group" aria-labelledby="pubseg-l">
+        <button type="button" data-p="" aria-pressed="true">All</button>
+        <button type="button" data-p="pub" aria-pressed="false">Yes</button>
+        <button type="button" data-p="unpub" aria-pressed="false">No</button>
+      </div>
+    </div>
+    <span class="count" id="count" aria-live="polite"></span>
+  </div>
+  <div class="panel tablewrap">
+    <table>
+      <thead><tr><th>Title</th><th class="hide-sm">Template</th><th>Status</th><th class="hide-sm">Last step</th><th class="num hide-sm">Words</th><th class="hide-sm">Published</th><th class="hide-sm">Changed</th><th><span class="sr">Actions</span></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</section>
+
+<section id="v-instructions" data-view="instructions" hidden>
+  <div class="ph"><div><h1>Instructions</h1><p>How to start, review and publish a document in this app.</p></div></div>
+  <div class="prose">
+    <h2>Getting started</h2>
+    <p>Every document starts from a template. Open <a href="#templates">Templates</a>, pick one, and fill in its inputs form. Save the brief only, or write the first draft right away.</p>
+    <p><a href="#documents">Documents</a> lists every document in this workspace with its template, status, last step, word count and published page. The line under each title says what to do next. Click a title to open the document.</p>
+    <h2>The document flow</h2>
+    <p>A document opens on the text of its current version. Close the text panel to see the flow: how the document was made, read left to right.</p>
+    <ul>
+      <li>Grey boxes are inputs: the brief, the writer persona, each step's instruction.</li>
+      <li>Blue boxes are model calls. Open one to see the exact prompt that was sent.</li>
+      <li>Green boxes are the document after a step. Dashed boxes have not run yet.</li>
+    </ul>
+    <p>Click a box to read it. Scroll or pinch to zoom, drag to pan, and press Fit to see everything. A link to a step opens the document at that step.</p>
+    <h2>Editing and comments</h2>
+    <p>On the latest draft, click into the text to edit it, or press Comment beside a paragraph. Hand edits need no model call. When you have changes, the top bar shows Rebuild with the number of changes. Rebuild makes a new version and reruns the steps after it.</p>
+    <h2>Reviews and picks</h2>
+    <p>A review sends the draft to several reviewers. Each one lists numbered points with a severity. A meta-reviewer then reads all the reviews and picks the points worth applying.</p>
+    <p>Open the review box to see the points. Its picks start switched on. Switch any point on or off, then press Rebuild: the apply step uses exactly your list.</p>
+    <p>To compare two directions, make a second version, for example a shorter cut. Each version has its own lane on the flow. Press Pick this version on the one you want; the other stays for reference.</p>
+    <h2>Publishing</h2>
+    <p>Press Publish in the top bar, or open the Publish box at the end of the flow. Choose where to publish, then confirm. The published page and its address show on Documents. After you change a published document, its status reads "Changed since publish" until you publish again.</p>
+    <h2>Jobs</h2>
+    <p>Model calls and publishing run as jobs in the background. The Jobs button in the top bar shows each job's progress, time left and a Cancel button. You can keep working while a job runs; the new step shows on the flow when it is done.</p>
+  </div>
+</section>
+<section id="v-templates" data-view="templates" hidden></section>
+<section id="v-settings" data-view="settings" hidden></section>
+</main>
+
+<!-- The document view: the canvas as it looks today, under the app header -->
+<section id="v-doc" data-view="doc" hidden aria-label="Document">
+  <div class="cv" aria-label="Document flow">
+  <div class="capp">
+    <div class="viewport" id="c-vp">
+      <aside class="story" id="c-story" aria-label="What happened, step by step"><h2>What happened</h2><ol id="c-storylist"></ol></aside>
+      <div class="world" id="c-world"><svg class="edges" id="c-edges"></svg></div>
+      <canvas class="minimap" id="c-mini" width="400" height="260" aria-label="Minimap: press Enter to fit the whole flow" tabindex="0" role="button"></canvas>
+      <div class="confirm" id="c-confirm" hidden role="dialog" aria-modal="true" aria-labelledby="c-cft">
+        <div class="cfbox"><h2 id="c-cft">Rebuild with these changes?</h2><ul id="c-cflist"></ul><p id="c-cfcost"></p>
+          <p>The model makes the changes and reruns the steps after them. The new step shows here when it is done. Progress is in Jobs.</p>
+          <div class="row"><button type="button" class="btn" id="c-cfno">Cancel</button><button type="button" class="btn pri" id="c-cfgo">Rebuild now</button></div></div>
+      </div>
+      <aside class="insp" id="c-insp" aria-label="Box details">
+        <div class="ih"><div class="row"><h2 id="c-ititle" tabindex="-1"></h2><button type="button" class="x" id="c-iprev" aria-label="Previous draft">‹ Draft</button><button type="button" class="x" id="c-inext" aria-label="Next draft">Draft ›</button><button type="button" class="x" id="c-ifull">Full screen</button><button type="button" class="x" id="c-iclose">Close</button></div><div class="meta" id="c-imeta"></div></div>
+        <div class="itabs" id="c-itabs" role="tablist"></div>
+        <div class="cstate" id="c-cstate"></div>
+        <div class="ib md" id="c-ibody" role="tabpanel"></div>
+      </aside>
+    </div>
+    <footer class="zfoot">
+      <div class="fmeta" id="c-meta"></div>
+      <div class="fkey" aria-label="Box colours">
+        <span><i style="border-color:var(--file);background:var(--file-soft)"></i>Input</span>
+        <span><i style="border-color:var(--model);background:var(--model-soft)"></i>Model call</span>
+        <span><i style="border-color:var(--brand);background:var(--brand)"></i>Draft</span>
+        <span><i style="border-color:var(--review);background:var(--review-soft)"></i>Review</span>
+        <span id="c-lgver" hidden><i style="border-color:var(--sage);background:var(--brand)"></i>Version</span>
+      </div>
+      <span class="hint" id="c-hint">Scroll or pinch to zoom · drag to pan · click a box to read, edit and comment</span>
+      <button type="button" class="btn storybtn" id="c-storybtn" aria-pressed="true">What happened</button>
+      <button type="button" class="btn" id="c-histbtn" hidden>Show full history</button>
+      <div class="zoomctl" role="group" aria-label="Zoom">
+        <div class="tools"><button type="button" id="c-zout" aria-label="Zoom out">−</button><button type="button" id="c-zin" aria-label="Zoom in">+</button><button type="button" id="c-zfit">Fit</button><button type="button" id="c-z100">Reset zoom</button></div>
+        <label class="zslider"><span class="sr">Zoom</span><input type="range" id="c-zr" min="0" max="100" step="1" value="50"></label>
+        <span class="zoomv" id="c-zv">100%</span>
+      </div>
+    </footer>
+  </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; };
+  const store = { get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} } };
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+
+  // ================= Theme =================
+  const getTheme = () => document.documentElement.dataset.theme || 'auto';
+  function setTheme(t) {
+    if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    store.set('dkm-theme', t); themeIcon();
+    if (CV.active()) CV.mini();
+  }
+
+  const ICONS = {
+    light: '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4"/></svg>',
+    dark: '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M16.5 12.3A7 7 0 0 1 7.7 3.5a7 7 0 1 0 8.8 8.8z"/></svg>',
+    auto: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/></svg>'
+  };
+  function themeIcon() { const t = getTheme(), b = $('#c-theme'); b.innerHTML = ICONS[t]; b.setAttribute('aria-label', 'Theme: ' + t); b.title = 'Theme: ' + t + ' (click to change)'; }
+
+  // ================= Sample content: the example-site workspace =================
+  const BRIEF_CI = 'Write a page for the DocKitchen Labs website that answers one question about Larder.\n\n**The question (the page title):** How do I run Larder in CI?\n\n**Who asks it:** Someone who already runs Larder on their laptop and wants a broken runbook to fail the build. They can edit their CI configuration.\n\n**What the answer must cover:**\n\n- In CI, run `larder check runbooks/` as a job step. Exit code 1 fails the job. Exit code 2 is a usage error.\n- The CI machine needs Python 3.10 or later and Docker or Podman for the sandbox.\n- Since Larder 1.4: `--changed` checks only the runbooks that changed since `origin/main`.\n- Since Larder 1.4: `--format junit` writes a JUnit XML report.\n- Since Larder 1.4: `--env-file <path>` passes variables into the sandbox.\n\n**Pages it may link to:** /answers/what-does-larder-check/';
+  const BRIEF_CHECKS = 'Write a page for the DocKitchen Labs website that answers one question about Larder.\n\n**The question (the page title):** What does Larder check in a runbook?\n\n**Who asks it:** Someone who keeps a team\'s runbooks and wants to know what a passing Larder check proves before they rely on it.\n\n**What the answer must cover:**\n\n- Each `##` heading is a step; its shell code blocks run in order in a throwaway container.\n- A step fails on any exit code other than 0, or after 300 seconds.\n- Blocks marked `manual` are skipped.\n- What a pass does not prove.';
+  const BRIEF_RN = 'Write the release notes for Larder 1.4 for the people who run it.\n\n**The changes, from the fact sheet:**\n\n- `larder check --changed` checks only the runbooks that changed since the main branch.\n- `--format junit` writes a JUnit XML report.\n- Every step has a default timeout of 300 seconds.\n- `--env-file` passes variables into the sandbox.\n- Fixed: output without a trailing newline.\n- Larder now needs Python 3.10 or later.';
+  const BRIEF_VS = 'Write a page for the DocKitchen Labs website that answers one question about Larder.\n\n**The question (the page title):** Should I use Larder or shell tests?\n\n**Who asks it:** Someone who already has a few shell scripts that test their runbooks and wonders whether Larder adds anything.\n\n**What the answer must cover:** what Larder does that a hand-written script does not (one sandbox per runbook, per-step reports, timeouts, `--changed` in CI), and when a script is enough.';
+  const PERSONA = '# Writing editor\n\nPlain words. Short sentences. Second person, active voice.\n\nSay "use", not "leverage". Say what a command does, not what it "enables".\n\nNo em dashes. Never invent a user, a company, a number or a quote. Leave a bracketed slot such as `[fact needed: ...]` instead.';
+  const INSTR = { draft: 'Write the first draft from the brief. Follow the template\'s shape: an Answer section first, a FAQ last.', review: 'Each reviewer reads the whole draft and lists numbered points with a severity: high, medium or low.', apply: 'Apply the picked review points. Change only what they ask for. Keep the paragraph markers.', short: 'Make a shorter cut of the draft: the Answer, one example and the FAQ. Aim for about 400 words.', tighten: 'Tighten the examples: one command per block, and say what each one prints.', publish: 'Check the shape for the website, then write the page to site/answers/.' };
+
+  const T_CHECKS_1 = '# What does Larder check in a runbook?\n\n## Answer\n\nLarder runs the shell commands in your runbooks and tells you which ones fail. Each `##` heading is a step, and each step runs in a container.\n\n## What Larder runs\n\nA runbook is a Markdown file. The shell code blocks under each heading are that step\'s commands. Larder runs them in order.\n\n## When a step fails\n\nA step fails when a command exits with a code other than 0. [fact needed: what the report shows]\n\n## FAQ\n\n**Does Larder skip any code blocks?** Yes. It skips blocks marked `manual`.';
+  const T_CHECKS_F = '# What does Larder check in a runbook?\n\n## Answer\n\nLarder checks that the commands in your runbooks still run. It treats each `##` heading in a Markdown file as a step, runs that step\'s shell code blocks in order inside a throwaway container, and fails the step when a command exits with a code other than 0. A pass means every command ran and exited 0.\n\n## What Larder runs\n\nA runbook, for Larder, is a Markdown file. Each `##` heading is a step. The shell code blocks under the heading are that step\'s commands.\n\nLarder runs each step\'s commands in order. It does this in a sandbox: a container started for that runbook and removed after it. Nothing runs on the machine that called Larder.\n\nA step fails when one of its commands exits with a code other than 0. Larder stops that runbook at the first failing step and moves on to the next runbook. A step that runs longer than 300 seconds also fails, and the report marks it as timed out. To change the limit, set `timeout=<seconds>` in a code block\'s info string, or pass `--timeout <seconds>` for a whole run.\n\nFor each failing step, the report gives you the runbook file, the step heading, the command, its exit code, and the last 20 lines of its output.\n\nLarder skips any code block whose info string says `manual`. Use it for steps a person must do by hand, such as approving a change.\n\nTo try it, install Larder, then point it at your runbooks. It needs Python 3.10 or later, plus Docker or Podman for the sandbox.\n\n~~~sh\npipx install larder\nlarder check runbooks/\n~~~\n\nLarder exits 0 when every step passes, 1 when any step fails, and 2 for a usage error, such as a bad flag or no Docker or Podman found.\n\n## What a passing check does not prove\n\nA pass means every command exited 0. It does not mean each step did the right thing.\n\nIf your runbook says `systemctl restart queue-worker` and the command exits 0, the step passes, even if restarting that service was never the fix. Larder does not check the prose around your commands, and it does not fix runbooks.\n\n## FAQ\n\n**Does Larder skip any code blocks?** Yes. It skips blocks marked `manual`.\n\n**Can a step run longer than 300 seconds?** Yes. Set `timeout=600` on its code block, or `--timeout 0` to turn the limit off.';
+  const T_CHECKS_3 = T_CHECKS_F.replace(' Nothing runs on the machine that called Larder.', '').replace('\n\nLarder exits 0 when every step passes, 1 when any step fails, and 2 for a usage error, such as a bad flag or no Docker or Podman found.', '');
+  const T_RN = '# Larder 1.4\n\nLarder 1.4 lets you check only the runbooks a pull request touched, writes a JUnit report your CI can show, and puts a 300-second limit on every step. It was released on 2026-12-10.\n\n## Highlights\n\n### Check only the runbooks that changed\n\n`larder check --changed` checks only the runbooks that changed since the main branch. It compares with `origin/main` by default. In CI, this turns a full run into a run of the files a pull request touched.\n\n~~~sh\nlarder check --changed\n~~~\n\n### JUnit XML report\n\n`--format junit` writes the results as a JUnit XML report. Most CI systems show that format as a test report. Larder writes it to `larder-report.xml`, or to the path you give with `--output`.\n\n### Step timeouts\n\nA step that hangs no longer hangs your run. Every step now has a default timeout of 300 seconds. A step that runs longer fails and is reported as timed out.\n\n### Pass variables into the sandbox\n\n`--env-file` passes the variables in a file into the sandbox. Their values never appear in the report.\n\n### Fixed: output without a trailing newline\n\nWhen a command\'s output did not end with a newline, its last line ran into the next line of the report. Each report line now stays on its own line.\n\n## Upgrade\n\n~~~sh\npipx upgrade larder\n~~~\n\n- **Slow steps now fail.** A step that takes longer than 300 seconds now fails. Set `timeout=` on its code block, or run with `--timeout 0`.\n- **Python 3.10 or later.** Larder 1.4 no longer runs on Python 3.9.';
+  const T_RN_3 = T_RN.replace('It was released on 2026-12-10.', 'Two changes need work before you upgrade: steps now time out after 300 seconds, and Larder needs Python 3.10 or later. It was released on 2026-12-10.');
+  const T_VS_1 = '# Should I use Larder or shell tests?\n\n## Answer\n\nLarder runs the commands in your runbooks the way a shell test would, but it gives each runbook its own sandbox, reports the step that failed, and stops hung steps after 300 seconds. If you have three runbooks and a script that already runs them, the script may be enough.\n\n## What a shell test does\n\nA shell test is a script you write and keep. It runs what you tell it to, on the machine it runs on.\n\n## What Larder adds\n\n- One throwaway container per runbook.\n- A report per failing step: file, heading, command, exit code, last 20 lines.\n- A 300-second limit on every step.\n- `--changed` in CI, so a pull request checks only the runbooks it touched.\n\n## When a script is enough\n\nWhen you have a handful of runbooks, they never change, and you read the script\'s output yourself.\n\n## FAQ\n\n**Can I keep my scripts?** Yes. Larder reads the runbooks, not your scripts.';
+  const T_VS_3 = T_VS_1.replace('It runs what you tell it to, on the machine it runs on.', 'It runs what you tell it to, on the machine it runs on, and it reports what you made it report. When a runbook changes, the script has to change too.');
+  const T_VS_4 = T_VS_3.replace('## When a script is enough', 'An example: `larder check runbooks/deploy.md` prints one line per step and the exit code of each command.\n\n## When a script is enough');
+  const T_VS_5 = '# Should I use Larder or shell tests?\n\n## Answer\n\nUse Larder when your runbooks change and more than one person keeps them. It runs each runbook in its own sandbox, names the step that failed, and stops hung steps after 300 seconds. A script you wrote is enough for a few runbooks that rarely change.\n\n## The difference in one run\n\n~~~sh\nlarder check --changed\n~~~\n\nIn CI this checks only the runbooks the pull request touched and fails the job on a broken step.\n\n## FAQ\n\n**Can I keep my scripts?** Yes. Larder reads the runbooks, not your scripts.\n\n**Does it need Docker?** Docker or Podman, for the sandbox.';
+
+  const RP = (reviewer, num, sev, text, picked) => ({ key: reviewer + ':' + num, reviewer, num, sev, text, picked });
+  const POINTS_RN = [
+    RP('business', 1, 'high', 'The opening says what changed but not why it matters, or that two of the three changes need action.', true),
+    RP('business', 2, 'high', 'The Python 3.10 requirement and the step timeout can break pipelines, and they come last.', true),
+    RP('business', 3, 'high', 'The Python 3.9 move is the largest upgrade task and has no size or owner.', false),
+    RP('business', 4, 'medium', 'The 300-second limit is stated but not sized: which runbooks will start failing?', true),
+    RP('business', 5, 'medium', 'The CI benefit of --changed is implied, not stated.', false),
+    RP('business', 6, 'medium', '"Sandbox" is not defined for a manager.', true),
+    RP('business', 7, 'low', 'The page ends on a command followed by two caveats.', true),
+    RP('technical', 1, 'high', '"Their values never appear in the report" has no mechanism. What if a step echoes a variable?', true),
+    RP('technical', 2, 'medium', '--changed needs origin/main locally. Shallow CI checkouts may not have it.', false),
+    RP('technical', 3, 'medium', 'No exit code or sample output for a timed-out step.', true),
+    RP('technical', 4, 'medium', 'The upgrade command comes before the Python check.', true),
+    RP('technical', 5, 'low', '--output appears only in prose, never in an example.', true),
+    RP('technical', 6, 'low', '"Most CI systems" is loose. Name two or cut it.', false),
+    RP('editor', 1, 'high', 'Put the Python check before the upgrade command.', true),
+    RP('editor', 2, 'high', 'The claim about secrets in the report needs a limit or a mechanism.', false),
+    RP('editor', 3, 'medium', 'The opening leaves out --env-file.', true),
+    RP('editor', 4, 'medium', 'The --env-file format (NAME=value per line?) is never given.', true),
+    RP('editor', 5, 'low', '"Runbooks" switches to "files" in one sentence.', false),
+    RP('editor', 6, 'low', '"Most CI systems" is vague.', false),
+    RP('editor', 7, 'low', 'The bold lead repeats the first sentence.', false)
+  ];
+  const genPoints = (seed) => ['business', 'technical', 'editor'].flatMap((r, ri) => [
+    RP(r, 1, ri === 1 ? 'medium' : 'high', ['The Answer does not say what a pass proves in one sentence.', 'No exit codes are given for a timed-out step.', 'The FAQ repeats the Answer.'][(ri + seed) % 3], true),
+    RP(r, 2, 'medium', ['The example comes before the reader knows why they need it.', 'The sandbox needs Docker or Podman; say which comes first.', 'Two headings say the same thing.'][(ri + seed) % 3], ri !== 2),
+    RP(r, 3, 'low', ['"Throwaway" and "sandbox" name the same thing. Pick one.', 'Name the report file.', 'The last paragraph ends on a caveat.'][(ri + seed) % 3], false)
+  ]);
+
+  const REVIEWERS = [['business', 'Business reader'], ['technical', 'Technical reader'], ['editor', 'Editor']];
+  const TEMPLATES = [
+    { name: 'answer-page', label: 'Larder answer page', v: 1, desc: 'One question a Larder user asks, answered on the DocKitchen Labs website.',
+      dest: 'DocKitchen Labs website', reviewers: 'Business reader, Technical reader, Editor', meta: 'The meta-reviewer applies up to 5 picks on its own', calls: 'about 9 model calls',
+      extends: 'answer-base (org pack dockitchen-labs)', rules: ['The first sentence of the Answer names Larder.', 'Use only facts from the brief and the Larder fact sheet.'],
+      shape: 'An Answer section first, a FAQ last. The Answer stays under 120 words.',
+      steps: ['Draft from the brief', 'Review by 3 reviewers', 'Meta-reviewer picks up to 5 points', 'Apply the picks', 'Publish to the website'],
+      sample: 'Larder checks that the commands in your runbooks still run. It treats each ## heading in a Markdown file as a step and fails the step when a command exits with a code other than 0.',
+      inputs: [ { k: 'question', l: 'The question the page answers', type: 'line', req: true, hint: 'Ends with "?"' },
+                { k: 'brief', l: 'What the answer must cover', type: 'text', req: true },
+                { k: 'links', l: 'Pages on the site the answer may link to', type: 'list', hint: 'One per line. Optional.' } ] },
+    { name: 'release-notes', label: 'Larder release notes', v: 1, desc: 'What changed in one Larder version and how to upgrade, for the people who run it.',
+      dest: null, reviewers: 'Business reader, Technical reader, Editor', meta: 'It stops after the review so you can pick points', calls: 'about 5 model calls, then your picks',
+      extends: null, rules: ['Name Larder and the version in the first sentence.', 'Breaking changes go in the Upgrade section.'],
+      shape: 'An opening paragraph, Highlights with one heading per change, then Upgrade.',
+      steps: ['Draft from the brief and the fact sheet', 'Review by 3 reviewers', 'You pick the points', 'Apply your picks'],
+      sample: 'Larder 1.4 lets you check only the runbooks a pull request touched, writes a JUnit report your CI can show, and puts a 300-second limit on every step.',
+      inputs: [ { k: 'version', l: 'The Larder version', type: 'line', req: true, hint: 'For example 1.5' },
+                { k: 'changes', l: 'The changes, from the fact sheet', type: 'text', req: true } ] }
+  ];
+  const tplOf = (name) => TEMPLATES.find((t) => t.name === name) || TEMPLATES[0];
+
+  // state: published | picks | rebuilt | brief | drafting | drafted | versions
+  const DOCS = [
+    { id: 'answer-what-larder-checks', title: 'What does Larder check in a runbook?', tpl: 'answer-page', state: 'published', collapse: true,
+      pub: { where: 'DocKitchen Labs website', url: '/answers/what-does-larder-check/', at: 'Dec 12, 12:19' }, by: 'labs', when: 'Dec 12, 12:19' },
+    { id: 'release-notes-larder-1-4', title: 'Larder 1.4', tpl: 'release-notes', state: 'picks', pub: null, by: 'labs', when: 'Dec 12, 01:40' },
+    { id: 'larder-or-shell-tests', title: 'Should I use Larder or shell tests?', tpl: 'answer-page', state: 'versions', picked: 'short', reviewing: true, pub: null, by: 'sam', when: 'Dec 12, 16:52' },
+    { id: 'answer-run-larder-in-ci', title: 'How do I run Larder in CI?', tpl: 'answer-page', state: 'brief', pub: null, by: 'labs', when: 'Dec 12, 22:04' },
+    { id: 'answer-larder-ci-secrets-proxy', title: 'How do I run Larder in CI when my runbooks need secrets, a private container registry and a self-hosted runner behind a proxy?', tpl: 'answer-page', state: 'brief', pub: null, by: 'sam', when: 'Dec 11, 17:30',
+      brief: 'Write a page for the DocKitchen Labs website that answers one question about Larder.\n\n**The question (the page title):** How do I run Larder in CI when my runbooks need secrets, a private container registry and a self-hosted runner behind a proxy?\n\n**Who asks it:** A platform engineer whose CI runners cannot reach the internet directly.\n\n**What the answer must cover:** `--env-file` for secrets, pulling the sandbox image from a private registry, and the proxy variables the sandbox needs.' }
+  ];
+  const SITE = 'https://labs.example.com';   // the live site the DocKitchen Labs website destination writes to
+  const UI = {};   // per document: comments, edits, flips (what Rebuild would send)
+  const ui = (id) => UI[id] || (UI[id] = { comments: [], edits: new Set(), flips: {}, overall: [] });
+  const changes = (id) => { const u = ui(id); return u.comments.length + u.overall.length + u.edits.size + Object.keys(u.flips).length; };
+  const docById = (id) => DOCS.find((d) => d.id === id);
+  // a review is done and its picks wait for the user: the status, the open panel and the top-bar action all follow this
+  const awaitingPicks = (d) => d.state === 'picks' || (d.state === 'versions' && d.reviewed && !d.picksApplied);
+
+  // ================= Flow builder: the canvas's boxes, lines, frames, lanes and story =================
+  const PITCH = 530;
+  function buildFlow(doc) {
+    const F = { nodes: [], edges: [], groups: {}, lanes: [], timeline: [], steps: [], drafts: [] };
+    let col = 0, yo = 0, lane = null, prev = null, prevPick = null;
+    const N = (o) => { o.w = o.w || 380; o.y = (o.y || 0) + yo; o.lane = lane; F.nodes.push(o); return o; };
+    const E = (a, b, dashed) => { if (a && b) F.edges.push({ from: a, to: b, dashed: !!dashed }); };
+    const G = (key, title) => { F.groups[key] = { title, lane }; };
+    const num = (sid) => sid.slice(1);
+    const call = (title, sub) => [{ label: 'Call', text: '**Model:** Claude Sonnet 5.5\n\n**System prompt:** the writer persona (Writing editor)\n\n**User prompt:** ' + sub }, { label: 'Prompt sent', pre: 'SYSTEM\n' + PERSONA + '\n\nUSER\n' + sub }];
+    const B = {
+      inputs(brief) {
+        G('in', 'Inputs');
+        N({ id: 'in-brief', group: 'in', kind: 'file', col: 0, y: 0, h: 230, title: 'Brief (seed)', summary: Math.round(brief.length / 6) + ' words', sid: 'seed', tpl: true, tabs: [{ label: 'Seed', text: brief }] });
+        N({ id: 'in-persona', group: 'in', kind: 'file', col: 0, y: 300, h: 230, title: 'Writing editor', summary: '5,318 words of house rules', sid: 'seed', tabs: [{ label: 'System prompt', text: PERSONA }] });
+        N({ id: 's1-step', group: 'in', kind: 'file', col: 0, y: 600, h: 200, title: 'Step 1: Draft', summary: 'Instruction for this step', sid: 's1', tabs: [{ label: 'Instruction', text: INSTR.draft }] });
+        col = 1;
+      },
+      draft(sid, o) {
+        G(sid, 'Step ' + num(sid) + ' · Draft  ·  1 model call'); F.steps.push(sid);
+        const c = N({ id: sid + '-call', group: sid, kind: 'model', col, y: 300, h: 220, title: 'Claude Sonnet 5.5 writes', summary: o.pending ? o.pending : 'System = persona, user = brief + instruction', sid, pending: !!o.pending, tabs: o.pending ? [{ label: 'What happens', text: 'Claude Sonnet 5.5 writes the first draft from the brief, the persona and the step instruction. One model call.' }] : call('', 'the brief + the instruction for step 1') });
+        E('in-brief', c.id); E('in-persona', c.id); E('s1-step', c.id);
+        const out = N({ id: sid + '-out', group: sid, kind: 'doc', col: col + 1, y: 270, h: 280, title: o.pending ? 'First draft (not run)' : 'Draft after step ' + num(sid), summary: o.pending ? 'Not run yet' : o.words + ' words · ' + o.sections + ' sections', sid, pending: !!o.pending, text: o.text,
+          tabs: o.pending ? [{ label: 'What happens', text: 'The first draft appears here. When it exists, this document opens on its text.' }] : [{ label: 'Post', post: true, text: o.text }, { label: "Writer's notes", text: 'Wrote ' + o.words + ' words from the brief. No previous draft existed.' }] });
+        E(c.id, out.id); col += 2;
+        if (!o.pending) { prev = out.id; F.drafts.push(out); }
+        F.timeline.push({ sid, label: 'Step ' + num(sid) + ' · Draft', text: o.pending ? (o.pending === 'Not run yet' ? 'Not run yet. Press Write the first draft in the bar.' : o.pending + '.') : 'Wrote ' + o.words + ' words from the brief.', kind: o.pending ? 'pending' : 'doc' });
+      },
+      apply(sid, o) {
+        G(sid, 'Step ' + num(sid) + ' · ' + o.label + '  ·  1 model call'); F.steps.push(sid);
+        const s = N({ id: sid + '-step', group: sid, kind: 'file', col, y: 0, h: 220, title: 'Step ' + num(sid) + ': ' + o.label, summary: 'Instruction for this step', sid, tabs: [{ label: 'Instruction', text: o.instr }] });
+        const c = N({ id: sid + '-call', group: sid, kind: 'model', col: col + 1, y: 300, h: 220, title: 'Claude Sonnet 5.5 writes', summary: 'System = persona, user = draft + instruction', sid, tabs: call('', 'the draft + ' + (o.from || 'the instruction')) });
+        const out = N({ id: sid + '-out', group: sid, kind: 'doc', col: col + 2, y: 270, h: 280, title: 'Draft after step ' + num(sid), summary: o.words + ' words · ' + o.sections + ' sections', sid, text: o.text,
+          tabs: [{ label: 'Post', post: true, text: o.text }, { label: "Writer's notes", text: o.note || 'Applied the instruction.' }, { label: 'Changes in this step', diff: o.diff || [] }] });
+        E(prevPick || prev, s.id); E(s.id, c.id); E(prev, c.id); E(c.id, out.id); col += 3; prev = out.id; prevPick = null; F.drafts.push(out);
+        F.timeline.push({ sid, label: 'Step ' + num(sid) + ' · ' + o.label, text: o.note || '', delta: o.delta, kind: 'doc' });
+      },
+      review(sid, o) {
+        G(sid, 'Step ' + num(sid) + ' · Review  ·  3 model calls'); F.steps.push(sid);
+        const s = N({ id: sid + '-step', group: sid, kind: 'file', col, y: 310, h: 220, title: 'Step ' + num(sid) + ': Review', summary: '3 reviewers', sid, tabs: [{ label: 'Instruction', text: INSTR.review }] });
+        E(prev, s.id);
+        const pts = o.points || [];
+        const pk = N({ id: sid + '-pick', group: sid, kind: 'model', col: col + 3, y: 310, h: 220, title: 'Meta-reviewer picks the points', sid,
+          summary: o.running ? 'Waits for the reviews' : pts.filter((p) => p.picked).length + ' of ' + pts.length + ' points picked', pending: !!o.running, pick: true, points: pts,
+          tabs: o.running ? [{ label: 'What happens', text: 'When the three reviews are in, Claude Opus 5.5 picks the points worth applying. You can switch any point on or off.' }]
+            : [{ label: 'Your picks', switches: true }, { label: 'Decision', text: o.decision || 'Picked the points that change what a reader does. Skipped wording points the editor already covers.' }, { label: 'How it works', text: 'The meta-reviewer reads all three reviews and picks points. Its picks start switched on. Switch any point on or off, then press Rebuild: the apply step runs with exactly your list.' }] });
+        REVIEWERS.forEach(([r, label], i) => {
+          const run = o.running && i >= o.running;
+          const c = N({ id: sid + '-' + r + '-call', group: sid, kind: 'model', col: col + 1, y: i * 300, h: 230, title: label, summary: run ? 'Running now' : 'Reviewer persona + the whole post', sid, pending: run, tabs: run ? [{ label: 'What happens', text: 'This reviewer is reading the draft now. Progress is in Jobs.' }] : [{ label: 'Reviewer persona', text: '# ' + label + '\n\nRead the whole draft as a ' + label.toLowerCase() + ' would. List numbered points with a severity.' }, { label: 'Prompt sent', pre: 'Review this draft as the ' + label.toLowerCase() + '.' }] });
+          const mine = pts.filter((p) => p.reviewer === r);
+          const rv = N({ id: sid + '-' + r + '-out', group: sid, kind: 'review', col: col + 2, y: i * 300, h: 230, title: 'Review: ' + label.toLowerCase(), sid, pending: run, points: mine,
+            summary: run ? 'Not in yet' : mine.length + ' points · ' + mine.filter((p) => p.sev === 'high').length + ' high', tabs: run ? [{ label: 'What happens', text: 'The review points appear here when the reviewer is done.' }] : [{ label: 'Review points', points: true }] });
+          E(s.id, c.id); E(c.id, rv.id); E(rv.id, pk.id, run);
+        });
+        col += 4; prevPick = pk.id;
+        F.timeline.push({ sid, label: 'Step ' + num(sid) + ' · Review', text: o.running ? o.running + ' of 3 reviewers done. Running now.' : '3 reviewers, ' + pts.length + ' points (' + pts.filter((p) => p.sev === 'high').length + ' high). The meta-reviewer picked ' + pts.filter((p) => p.picked).length + '.', kind: o.running ? 'pending' : 'review' });
+      },
+      pendingApply() {
+        G('next', 'Next step · not run');
+        N({ id: 'next-apply', group: 'next', kind: 'model', col, y: 300, h: 200, title: 'Next draft (not run)', summary: 'Built from the points you switch on', sid: 'next', pending: true, tabs: [{ label: 'What happens', text: 'Press Rebuild in the bar. Claude Sonnet 5.5 applies the points you switched on and writes the next draft. One model call.' }] });
+        E(prevPick, 'next-apply', true); col += 1;
+      },
+      publish(o) {
+        const id = lane ? 'publish-' + lane : 'publish';
+        if (!lane) G('pub', 'Publish');
+        N({ id, group: lane ? null : 'pub', kind: 'publish', col, y: 355, h: 110, w: 240, title: 'Publish', sid: 'publish', pubLine: o && o.line, done: o && o.done, tabs: [{ label: 'Publish', publish: true }] });
+        E(prev, id, true); col += 1;
+      },
+      lanes(list) {
+        const c0 = col, p0 = prev; let top = 0;
+        list.forEach((ln) => {
+          col = c0; prev = p0; prevPick = null; lane = ln.name; yo = top;
+          F.lanes.push(ln); ln.fn(B);
+          const ys = F.nodes.filter((n) => n.lane === ln.name).map((n) => n.y + n.h);
+          top = Math.max(...ys) + 300;
+        });
+        lane = null; yo = 0;
+      }
+    };
+    const s = doc.state;
+    if (doc.id === 'answer-what-larder-checks') {
+      B.inputs(BRIEF_CHECKS);
+      B.draft('s1', { words: 636, sections: 6, text: T_CHECKS_1 });
+      B.review('s2', { points: genPoints(0) });
+      B.apply('s3', { label: 'Apply review points', instr: INSTR.apply, words: 709, sections: 6, text: T_CHECKS_3, delta: 73, note: 'Applied the meta-reviewer\'s picks: the Answer now says what a pass proves.', diff: [['+', 'A pass means every command ran and exited 0.']] });
+      B.review('s4', { points: genPoints(1) });
+      B.apply('s5', { label: 'Apply review points', instr: INSTR.apply, words: 701, sections: 6, text: T_CHECKS_F, delta: -8, note: 'Cut the [fact needed] slot. Kept "Nothing runs on the machine that called Larder."', diff: [['-', '[fact needed: what the report shows]'], ['+', 'For each failing step, the report gives you the runbook file, the step heading, the command, its exit code, and the last 20 lines of its output.']] });
+      B.apply('s6', { label: 'Publish', instr: INSTR.publish, words: 701, sections: 6, text: T_CHECKS_F, delta: 0, note: 'Checked the shape for the website. No changes.' });
+      extra(B, doc);
+      B.publish({ line: 'DocKitchen Labs website · Dec 12', done: true });
+    } else if (doc.id === 'release-notes-larder-1-4') {
+      B.inputs(BRIEF_RN);
+      B.draft('s1', { words: 384, sections: 2, text: T_RN });
+      B.review('s2', { points: POINTS_RN });
+      if (s === 'picks') B.pendingApply();
+      else B.apply('s3', { label: 'Apply review points', instr: INSTR.apply, words: 412, sections: 2, text: T_RN_3, delta: 28, note: 'Applied your 12 picks: the breaking changes are now in the opening.' });
+      extra(B, doc);
+      B.publish({ line: 'no destination yet' });
+    } else if (doc.id === 'larder-or-shell-tests') {
+      B.inputs(BRIEF_VS);
+      B.draft('s1', { words: 588, sections: 5, text: T_VS_1 });
+      B.review('s2', { points: genPoints(2) });
+      B.apply('s3', { label: 'Apply review points', instr: INSTR.apply, words: 812, sections: 5, text: T_VS_3, delta: 224, note: 'Applied the meta-reviewer\'s 6 picks.' });
+      B.lanes([
+        { name: 'main', label: 'Main', fn: (b) => { b.apply('s4', { label: 'Tighten the examples', instr: INSTR.tighten, words: 791, sections: 5, text: T_VS_4, delta: -21, note: 'One command per block; each says what it prints.' }); b.publish({ line: 'not yet' }); } },
+        { name: 'short', label: 'Short', fn: (b) => { b.apply('s5', { label: 'Shorter cut', instr: INSTR.short, words: 430, sections: 3, text: T_VS_5, delta: -382, note: 'Kept the Answer, one example and the FAQ.' }); if (doc.reviewing) b.review('s6', { points: [], running: doc.reviewDone || 2 }); else if (doc.reviewed) { b.review('s6', { points: genPoints(1) }); if (awaitingPicks(doc)) b.pendingApply(); } extra(b, doc); b.publish({ line: 'not yet' }); } }
+      ]);
+      F.lanes.forEach((l) => { l.picked = l.name === doc.picked; });
+    } else {
+      B.inputs(doc.brief || BRIEF_CI);
+      if (s === 'brief' || s === 'drafting') B.draft('s1', { pending: s === 'drafting' ? 'Running now · see Jobs' : 'Not run yet' });
+      else B.draft('s1', { words: 512, sections: 5, text: T_CI });
+      extra(B, doc);
+      B.publish({ line: 'not yet' });
+    }
+    // the current version: the last draft of the picked lane, else the last draft
+    const pickedDrafts = F.lanes.length ? F.drafts.filter((n) => !n.lane || n.lane === doc.picked) : F.drafts;
+    F.current = pickedDrafts.length ? pickedDrafts[pickedDrafts.length - 1] : null;
+    if (F.current) { F.current.latest = true; const t = F.timeline.find((x) => x.sid === F.current.sid); if (t) t.latest = true; }
+    return F;
+  }
+  function extra(B, doc) {   // steps added in this session by Rebuild
+    (doc.extra || []).forEach((x) => B.apply(x.sid, { label: 'Apply your comments', instr: 'Apply the comments and edits from the canvas.', words: x.words, sections: x.sections, text: x.text, delta: x.delta, note: 'Applied ' + plural(x.n, 'change') + ' from the canvas.' }));
+  }
+  const T_CI = '# How do I run Larder in CI?\n\n## Answer\n\nLarder runs in CI as one job step: `larder check runbooks/`. It exits 1 when a runbook step fails, so a broken runbook fails the build.\n\n## Set up the job\n\nThe CI machine needs Python 3.10 or later and Docker or Podman.\n\n~~~sh\npipx install larder\nlarder check runbooks/\n~~~\n\n## Check only what changed\n\nSince Larder 1.4, `larder check --changed` checks only the runbooks that changed since `origin/main`.\n\n## FAQ\n\n**What does exit code 2 mean?** A usage error, such as a bad flag or no Docker or Podman found.';
+
+  // Derived table fields
+  function docInfo(d) {
+    const F = buildFlow(d), cur = F.current;
+    const job = JOBS.find((j) => j.docId === d.id && j.state === 'running');
+    let status, guide;
+    if (job) { status = ['run', job.statusWord]; guide = 'Running now · ' + leftText(job) + '. Progress is in Jobs.'; }
+    else if (d.state === 'published' && !(d.extra || []).length) { status = ['ok', 'Published']; guide = 'Published. Change a paragraph and rebuild to update the page.'; }
+    else if (d.state === 'published') { status = ['wait', 'Changed since publish']; guide = 'Publish again to update the page.'; }
+    else if (d.state === 'picks') { status = ['wait', 'Waiting for your picks']; guide = 'Next: pick review points, then rebuild.'; }
+    else if (d.state === 'brief') { status = ['idle', 'Brief only']; guide = 'Next: write the first draft. One model call.'; }
+    else if (awaitingPicks(d)) { status = ['wait', 'Waiting for your picks']; guide = 'Next: check the picks on the Short version, then rebuild.'; }
+    else if (d.state === 'versions') { status = ['idle', '2 versions']; guide = 'Short is the picked version.'; }
+    else { status = ['ok', 'Draft ready']; guide = 'Next: run a review.'; }
+    const last = F.timeline.filter((t) => t.kind !== 'pending' && (!F.lanes.length || true)).pop();
+    const inPicked = new Set(F.nodes.filter((n) => !n.lane || n.lane === d.picked).map((n) => n.sid)); const lastFor = F.timeline.filter((t) => t.kind !== 'pending' && inPicked.has(t.sid)).pop();
+    const show = d.state === 'versions' ? lastFor : last;
+    return { F, status, guide, words: cur ? Number(String(cur.summary).split(' ')[0]) : 0, last: show ? { sid: show.sid, label: show.label + (d.state === 'versions' ? ' (' + ((F.lanes.find((l) => l.name === d.picked) || {}).label || '') + ')' : '') } : null };
+  }
+
+  // ================= Jobs =================
+  const JOBS = [];
+  let jobSeq = 0;
+  const leftText = (j) => { const s = Math.max(1, Math.round((100 - j.pct) / j.rate)); return s >= 90 ? 'about ' + Math.round(s / 60) + ' min left' : 'about ' + s + ' s left'; };
+  function addJob(o) { const j = Object.assign({ id: 'j' + (++jobSeq), pct: 0, state: 'running', startedAt: clock() }, o); JOBS.unshift(j); renderJobs(); refreshAll(); return j; }
+  function clock() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  function renderJobs() {
+    const box = $('#joblist'); box.replaceChildren();
+    const running = JOBS.filter((j) => j.state === 'running').length;
+    $('#jobcount').textContent = running ? '· ' + running + ' running' : '· none running'; $('#jobcount-s').textContent = running ? String(running) : ''; $('#jobsbtn').setAttribute('aria-label', 'Jobs, ' + (running ? running + ' running' : 'none running'));
+    if (!JOBS.length) { const e = el('div', 'empty'); e.append(el('b', null, 'No jobs'), el('span', null, 'Drafts, reviews and publishes you start show here with their progress.')); box.append(e); return; }
+    JOBS.forEach((j) => {
+      const row = el('div', 'job');
+      const l1 = el('div', 'l1'); l1.append(el('b', null, j.label), el('span', null, j.docTitle));
+      l1.append(el('span', 'r', j.state === 'running' ? leftText(j) : j.state === 'done' ? 'Done at ' + j.endedAt : 'Cancelled'));
+      row.append(l1);
+      if (j.state === 'running') {
+        const bar = el('div', 'pbar'); bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100');
+        bar.setAttribute('aria-valuenow', String(Math.round(j.pct))); bar.setAttribute('aria-valuetext', Math.round(j.pct) + '%, ' + leftText(j)); bar.setAttribute('aria-label', j.label + ': ' + j.docTitle);
+        const fill = el('i'); fill.style.width = j.pct + '%'; bar.append(fill); row.append(bar);
+      }
+      const l3 = el('div', 'l3');
+      l3.append(el('span', null, j.state === 'running' ? (typeof j.detail === 'function' ? j.detail(j) : j.detail) : j.state === 'done' ? j.doneText : 'Stopped. Nothing was saved.'));
+      if (j.state === 'running') { const c = el('button', 'btn sm', 'Cancel'); c.type = 'button'; c.onclick = () => cancelJob(j); l3.append(c); }
+      else { const a = el('a', 'btn sm', 'Open'); a.href = '#doc-' + j.docId; l3.append(a); }
+      row.append(l3); box.append(row);
+    });
+  }
+  function cancelJob(j) { j.state = 'cancelled'; if (j.onCancel) j.onCancel(); renderJobs(); refreshAll(true); }
+  setInterval(() => {
+    let changed = false;
+    JOBS.forEach((j) => { if (j.state !== 'running') return; j.pct = Math.min(100, j.pct + j.rate); changed = true;
+      if (j.onTick) j.onTick(j);
+      if (j.pct >= 100) { j.state = 'done'; j.endedAt = clock(); if (j.onDone) j.onDone(); refreshAll(true); } });
+    if (!changed) return;
+    renderJobs();
+    if (!$('#v-documents').hidden) renderDocs();
+    CV.tickStatus();
+  }, 1000);
+  $('#jobsbtn').onclick = (e) => { e.stopPropagation(); toggleJobs(); };
+  function placeJobs() {   // under the Jobs button, right edges lined up, kept on screen
+    const p = $('#jobs'), r = $('#jobsbtn').getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+    const right = Math.max(16, Math.min(window.innerWidth - r.right, window.innerWidth - w - 16));
+    p.style.top = Math.round(r.bottom + 6) + 'px'; p.style.right = Math.round(right) + 'px'; p.style.maxHeight = 'calc(100vh - ' + Math.round(r.bottom + 22) + 'px)';
+  }
+  function toggleJobs(force) { const p = $('#jobs'), open = force != null ? force : p.hidden; if (open) placeJobs(); p.hidden = !open; $('#jobsbtn').setAttribute('aria-expanded', String(open)); }
+  window.addEventListener('resize', () => { if (!$('#jobs').hidden) placeJobs(); });
+  document.addEventListener('click', (e) => { if (!$('#jobs').hidden && !e.target.closest('#jobs, #jobsbtn')) toggleJobs(false); if (!e.target.closest('.menuwrap')) closeMenus(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!$('#jobs').hidden) { toggleJobs(false); $('#jobsbtn').focus(); } closeMenus(); } });
+
+  // ================= Documents =================
+  let q = '', ftpl = '', fpub = '';
+  TEMPLATES.forEach((t) => { const o = el('option', null, t.label); o.value = t.name; $('#ftpl').append(o); });
+  function closeMenus() { $$('.menu').forEach((m) => m.remove()); $$('[aria-haspopup][aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false')); }
+  function rowMenu(d, btn) {
+    closeMenus(); btn.setAttribute('aria-expanded', 'true');
+    const m = el('div', 'menu'); m.setAttribute('role', 'menu');
+    const add = (txt, sub, cls, fn, disabled) => { const b = el('button', cls || null, txt); b.type = 'button'; b.setAttribute('role', 'menuitem');
+      if (sub) b.append(el('small', null, sub)); if (disabled) b.setAttribute('aria-disabled', 'true'); else b.onclick = (e) => { e.stopPropagation(); closeMenus(); fn(); }; m.append(b); };
+    add('Open', null, null, () => { location.hash = '#doc-' + d.id; });
+    add('Make another like this', 'Same template, new inputs', null, () => { location.hash = '#templates-' + d.tpl; });
+    m.append(el('hr'));
+    if (d.pub) add('Delete', 'Published documents cannot be deleted', 'del', null, true);
+    else add('Delete…', 'Removes the document and its drafts', 'del', () => confirmDelete(d));
+    btn.parentNode.append(m); m.querySelector('button').focus();
+    m.addEventListener('keydown', (e) => { const items = $$('button:not([aria-disabled])', m), i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); } if (e.key === 'Escape') { closeMenus(); btn.focus(); } });
+  }
+  function confirmDelete(d) {
+    const tr = $('tr[data-id="' + d.id + '"]'); if (!tr) return;
+    const cf = el('tr', 'cfrow'), td = el('td'); td.colSpan = 8;
+    const p = el('div', 'in'); p.append(el('span', null, 'Delete "' + d.title + '" and all its drafts? It was never published. You can get it back from git.'));
+    const sp = el('span', 'bt'), no = el('button', 'btn sm', 'Cancel'), yes = el('button', 'btn sm danger', 'Delete document');
+    no.type = yes.type = 'button'; no.onclick = () => cf.remove();
+    yes.onclick = () => { DOCS.splice(DOCS.indexOf(d), 1); JOBS.filter((j) => j.docId === d.id && j.state === 'running').forEach((j) => { j.state = 'cancelled'; }); renderJobs(); renderDocs(); };
+    sp.append(no, yes); p.append(sp); td.append(p); cf.append(td); tr.after(cf); no.focus();
+  }
+  function liveLink(d) {   // the published page on the live site; opens outside the app
+    const href = SITE + d.pub.url, l = el('a', 'url purl', d.pub.url); l.href = href; l.target = '_blank'; l.rel = 'noopener'; l.title = href + ' (opens in a new tab)'; return l;
+  }
+  function renderDocs() {
+    const body = $('#rows'); body.replaceChildren();
+    const list = DOCS.filter((d) => (!q || (d.title + ' ' + tplOf(d.tpl).label).toLowerCase().includes(q)) && (!ftpl || d.tpl === ftpl) && (!fpub || (fpub === 'pub' ? !!d.pub : !d.pub)));
+    list.forEach((d) => {
+      const I = docInfo(d), tr = el('tr', 'row'); tr.dataset.id = d.id;
+      const t = el('td', 'tcol'); const a = el('a', 't1', d.title); a.href = '#doc-' + d.id; a.title = d.title; t.append(a, el('div', 'guide', I.guide));
+      if (d.pub) { const m = el('div', 'only-sm sub'); m.append(liveLink(d)); t.append(m); }
+      const st = el('td'); st.append(el('span', 'st ' + I.status[0], I.status[1]));
+      const lastTd = el('td', 'hide-sm sub');
+      if (I.last) { const l = el('a', null, I.last.label); l.href = '#doc-' + d.id + '-' + I.last.sid; l.title = 'Open the document at this step'; lastTd.append(l); } else lastTd.append('Brief saved');
+      const pub = el('td', 'hide-sm');
+      if (d.pub) { pub.append(el('div', null, d.pub.where), liveLink(d)); } else pub.append(el('span', 'sub', 'Not published'));
+      const act = el('td'); act.style.textAlign = 'right'; const w = el('div', 'menuwrap'); const mb = el('button', 'btn sm', '⋯'); mb.type = 'button';
+      mb.setAttribute('aria-haspopup', 'menu'); mb.setAttribute('aria-expanded', 'false'); mb.setAttribute('aria-label', 'Actions for ' + d.title);
+      mb.onclick = (e) => { e.stopPropagation(); if (mb.getAttribute('aria-expanded') === 'true') closeMenus(); else rowMenu(d, mb); }; w.append(mb); act.append(w);
+      const c = (txt, cls) => el('td', cls, txt);
+      const ch = el('td', 'hide-sm sub nw'); ch.append(el('div', null, d.by), el('div', null, d.when));
+      tr.append(t, c(tplOf(d.tpl).label, 'hide-sm nw'), st, lastTd, c(I.words ? I.words.toLocaleString('en-US') : '—', 'num hide-sm'), pub, ch, act);
+      tr.onclick = (e) => { if (!e.target.closest('a,button,.menu')) location.hash = '#doc-' + d.id; };
+      body.append(tr);
+    });
+    if (!list.length) { const tr = el('tr'), td = el('td'); td.colSpan = 8; const e = el('div', 'empty');
+      e.append(el('b', null, DOCS.length ? 'No documents match' : 'No documents yet'), el('span', null, DOCS.length ? 'Clear the search or the filters.' : 'Start one from a template.'));
+      if (!DOCS.length) { const b = el('a', 'btn pri', 'Choose a template'); b.href = '#templates'; e.append(el('br'), b); }
+      td.append(e); tr.append(td); body.append(tr); }
+    $('#count').textContent = list.length === DOCS.length ? plural(DOCS.length, 'document') : list.length + ' of ' + DOCS.length + ' documents';
+  }
+  $('#q').oninput = (e) => { q = e.target.value.trim().toLowerCase(); renderDocs(); };
+  $('#ftpl').onchange = (e) => { ftpl = e.target.value; renderDocs(); };
+  $$('.seg [data-p]').forEach((b) => b.onclick = () => { fpub = b.dataset.p; $$('.seg [data-p]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); renderDocs(); });
+
+  // ================= Templates =================
+  function renderTemplates(name) {
+    const v = $('#v-templates'); v.replaceChildren();
+    const t = name ? tplOf(name) : null;
+    const ph = el('div', 'ph'), hd = el('div');
+    if (t) { const cr = el('div', 'crumb'); const a = el('a', null, 'Templates'); a.href = '#templates'; cr.append(a, ' /'); hd.append(cr, el('h1', null, t.label), el('p', null, t.desc)); }
+    else hd.append(el('h1', null, 'Templates'), el('p', null, 'A template sets the brief, the steps, the reviewers and where a document can publish. Pick one to start a document.'));
+    ph.append(hd); v.append(ph);
+    const grid = el('div', 'tgrid'), left = el('div', 'stack');
+    const lp = el('section', 'panel'); lp.append(el('h2', null, 'In this workspace')); const list = el('div', 'tlist');
+    TEMPLATES.forEach((x) => { const a = el('a', 'titem'); a.href = '#templates-' + x.name; if (t && t.name === x.name) a.setAttribute('aria-current', 'true');
+      const used = DOCS.filter((d) => d.tpl === x.name);
+      a.append(el('span', 'tn', x.label), el('span', 'tv', x.name + ' v' + x.v), el('span', 'td', x.desc));
+      const smp = el('span', 'ts'); smp.append(el('b', null, 'Sample output: '), x.sample); a.append(smp);
+      const m = el('span', 'tm'); m.append(el('span', null, used.length ? 'Used ' + plural(used.length, 'time') + ', last by ' + used[0].by : 'Not used yet'), el('span', null, x.dest ? 'Publishes to ' + x.dest : 'No destination')); a.append(m);
+      list.append(a); });
+    lp.append(list); left.append(lp);
+    if (t) {
+      const det = el('section', 'panel'); det.append(el('h2', null, 'How it works'));
+      const b = el('div', 'pbody'); const dl = el('dl', 'kv');
+      const row = (k, val) => { dl.append(el('dt', null, k)); const dd = el('dd'); if (typeof val === 'string') dd.textContent = val; else dd.append(val); dl.append(dd); };
+      const ol = el('ol', 'steps'); t.steps.forEach((s) => ol.append(el('li', null, s)));
+      row('Steps', ol); row('Reviewers', t.reviewers); row('Shape', t.shape);
+      const ul = el('ul', 'plain'); t.rules.forEach((r) => ul.append(el('li', null, r))); row('Rules', ul);
+      row('Destination', t.dest || 'None. Copy the text out by hand.'); if (t.extends) row('Extends', t.extends); row('Version', 'v' + t.v + ' · every document below is on v' + t.v);
+      b.append(dl); det.append(b); left.append(det);
+      const made = el('section', 'panel'); made.append(el('h2', null, 'Documents made from it'));
+      const used = DOCS.filter((d) => d.tpl === t.name);
+      if (!used.length) made.append(el('div', 'empty', 'None yet.'));
+      else { const tb = el('table'); const th = el('thead'); th.innerHTML = '<tr><th>Document</th><th>Status</th><th class="hide-sm">Version</th></tr>'; tb.append(th); const bd = el('tbody');
+        used.forEach((d) => { const I = docInfo(d), tr = el('tr'), a = el('a', 't1', d.title); a.href = '#doc-' + d.id; const c1 = el('td'); c1.append(a); const c2 = el('td'); c2.append(el('span', 'st ' + I.status[0], I.status[1])); tr.append(c1, c2, el('td', 'hide-sm sub', 'v' + t.v)); bd.append(tr); });
+        tb.append(bd); const w = el('div', 'tablewrap'); w.append(tb); made.append(w); }
+      left.append(made);
+      const smp = el('section', 'panel'); smp.append(el('h2', null, 'Sample output')); const sb = el('div', 'pbody'); sb.append(el('span', 'sub', 'From a document made with this template:'), el('blockquote', null, t.sample)); smp.append(sb); left.append(smp);
+    }
+    grid.append(left);
+    const fp = el('section', 'panel'); fp.setAttribute('aria-labelledby', 'tf-h');
+    if (!t) { const h = el('h2', null, 'Start a document'); h.id = 'tf-h'; fp.append(h); const e = el('div', 'pbody sub', 'Pick a template on the left to see its inputs form here.'); fp.append(e); }
+    else {
+      const h = el('h2', null, 'Start a document'); h.id = 'tf-h'; fp.append(h);
+      const form = el('form', 'form'); form.noValidate = true;
+      t.inputs.forEach((i) => { const lb = el('label', 'field'); const nm = el('span', null, i.l); if (i.req) { const r = el('span', 'req', ' *'); r.setAttribute('aria-hidden', 'true'); nm.append(r); }
+        lb.append(nm); if (i.hint) lb.append(el('small', null, i.hint));
+        const f = i.type === 'line' ? el('input') : el('textarea'); if (f.tagName === 'INPUT') f.type = 'text'; if (i.type === 'list') f.style.minHeight = '64px';
+        f.name = i.k; if (i.req) f.required = true; lb.append(f); form.append(lb); });
+      form.append(el('div', 'estimate', 'Starts with the first draft, then a review by ' + t.reviewers + '. ' + t.meta + '. Cost: ' + t.calls + '. Progress shows in Jobs.'));
+      const err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert'); form.append(err);
+      const row = el('div'); row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap';
+      const brief = el('button', 'btn', 'Save brief only'); brief.type = 'button';
+      const go = el('button', 'btn pri', 'Start document'); go.type = 'submit'; row.append(brief, go); form.append(row);
+      const submit = (onlyBrief) => { err.hidden = true; let title = '';
+        for (const i of t.inputs) { const f = form.elements[i.k], val = f.value.trim();
+          if (i.req && !val) { err.textContent = i.l + ' is required.'; err.hidden = false; f.focus(); return; }
+          if (i.k === 'question' && !val.endsWith('?')) { err.textContent = 'The question must end with "?".'; err.hidden = false; f.focus(); return; }
+          if (!title) title = i.k === 'version' ? 'Larder ' + val : val; }
+        let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'document'; while (docById(id)) id += '-2';
+        const d = { id, title, tpl: t.name, state: onlyBrief ? 'brief' : 'drafting', pub: null, by: 'you', when: 'Today, ' + clock() };
+        DOCS.unshift(d); if (!onlyBrief) startDraft(d); location.hash = '#doc-' + d.id; };
+      form.onsubmit = (e) => { e.preventDefault(); submit(false); }; brief.onclick = () => submit(true);
+      fp.append(form);
+    }
+    grid.append(fp); v.append(grid);
+  }
+  function startDraft(d) {
+    d.state = 'drafting';
+    addJob({ kind: 'draft', label: 'First draft', statusWord: 'Drafting', docId: d.id, docTitle: d.title, rate: 3.2, detail: 'Step 1 of 1 · Claude Sonnet 5.5 · 1 model call',
+      onDone: () => { d.state = 'drafted'; d.when = 'Today, ' + clock(); }, onCancel: () => { d.state = 'brief'; }, doneText: 'Draft written: 512 words.' });
+  }
+
+  // ================= Settings =================
+  const SETTINGS = { writer: 'Claude Sonnet 5.5', judge: 'Claude Opus 5.5' };
+  function renderSettings() {
+    const v = $('#v-settings'); v.replaceChildren();
+    const ph = el('div', 'ph'), h = el('div'); h.append(el('h1', null, 'Settings'), el('p', null, 'Saved to dockitchen.workspace.yaml in this workspace. Reviewers, voices and image styles come from the org pack.')); ph.append(h); v.append(ph);
+    const g = el('div', 'sgrid');
+    const sec = (title, rows, foot) => { const p = el('section', 'panel'); p.append(el('h2', null, title)); rows.forEach((r) => p.append(r)); if (foot) p.append(foot); g.append(p); return p; };
+    const srow = (label, help, val) => { const r = el('div', 'srow'), l = el('div', 'lab', label); if (help) l.append(el('small', null, help)); const vv = el('div', 'val'); (Array.isArray(val) ? val : [val]).forEach((x) => vv.append(typeof x === 'string' ? el('span', null, x) : x)); r.append(l, vv); return r; };
+    // Reviewers
+    const rt = el('table'); rt.innerHTML = '<thead><tr><th>Reviewer</th><th>Reads as</th><th class="hide-sm">Used by</th></tr></thead>';
+    const rb = el('tbody'); [['Business reader', 'A manager deciding whether to act', 'Both templates'], ['Technical reader', 'An engineer who will run the commands', 'Both templates'], ['Editor', 'House style and plain words', 'Both templates']].forEach((r) => { const tr = el('tr'); tr.append(el('td', null, r[0]), el('td', 'sub', r[1]), el('td', 'hide-sm sub', r[2])); rb.append(tr); });
+    rt.append(rb); const rw = el('div', 'tablewrap'); rw.append(rt);
+    sec('Reviewers', [rw]);
+    sec('Voices', [srow('Writing editor', 'The default voice', 'Plain words, short sentences, no em dashes. 5,318 words of house rules.')]);
+    const empty = el('div', 'empty'); empty.append(el('b', null, 'No image styles yet'), el('span', null, 'Add one to the org pack to use images in documents.'));
+    sec('Image styles', [empty]);
+    // Connections
+    const sel = (id, val, opts) => { const s = el('select'); s.id = id; opts.forEach((o) => { const op = el('option', null, o); if (o === val) op.selected = true; s.append(op); }); return s; };
+    const wl = el('label', 'field'); wl.append(el('span', null, 'Writer model'), sel('set-writer', SETTINGS.writer, ['Claude Sonnet 5.5', 'Claude Opus 5.5', 'Claude Haiku 5']));
+    const jl = el('label', 'field'); jl.append(el('span', null, 'Judge model'), el('small', null, 'The meta-reviewer and the AI score'), sel('set-judge', SETTINGS.judge, ['Claude Opus 5.5', 'Claude Sonnet 5.5']));
+    const foot = el('div', 'savebar'), msg = el('span', 'sub', 'No changes'), save = el('button', 'btn pri', 'Save changes'); save.type = 'button'; save.disabled = true;
+    const dirty = () => { const ch = $('#set-writer').value !== SETTINGS.writer || $('#set-judge').value !== SETTINGS.judge; save.disabled = !ch; msg.textContent = ch ? 'Unsaved changes' : 'No changes'; };
+    wl.querySelector('select').onchange = dirty; jl.querySelector('select').onchange = dirty;
+    save.onclick = () => { SETTINGS.writer = $('#set-writer').value; SETTINGS.judge = $('#set-judge').value; save.disabled = true; msg.textContent = 'Saved to dockitchen.workspace.yaml at ' + clock(); };
+    foot.append(msg, save);
+    const gitBtns = el('div', 'inline'); const pull = el('button', 'btn sm', 'Pull'), push = el('button', 'btn sm', 'Push'); pull.type = push.type = 'button';
+    const gitMsg = el('span', 'sub', 'Last pulled at 22:01'); pull.onclick = () => { gitMsg.textContent = 'Up to date with origin/main at ' + clock(); }; push.onclick = () => { gitMsg.textContent = 'Nothing to push. Commits are made when a step finishes.'; };
+    gitBtns.append(pull, push, gitMsg);
+    sec('Connections', [srow('Git', 'Where documents are saved', [el('span', 'mono', 'origin · main · clean'), gitBtns]), srow('Models', 'Used by every template unless it names its own', [wl, jl]), srow('Model access', null, 'The Claude Code session on this machine')], foot);
+    v.append(g);
+  }
+
+  // ================= Canvas (the document view) =================
+  const CV = (() => {
+    const vp = $('#c-vp'), world = $('#c-world'), svg = $('#c-edges'), mini = $('#c-mini'), mctx = mini.getContext('2d'), insp = $('#c-insp'), rb = $('#c-rb');
+    let D = null, F = null, V = null, scale = 1, tx = 0, ty = 0, MINS = 0.08, bounds = { x0: 0, y0: 0, x1: 1, y1: 1 }, collapsed = false, cur = null, storyOn = null, moved = false;
+    const byId = (id) => F.nodes.find((n) => n.id === id);
+    const pickNode = () => F.nodes.filter((n) => n.pick && !n.pending && (!n.lane || n.lane === D.picked)).pop() || null;
+    const pickCount = () => { const pn = pickNode(), u = ui(D.id); return pn ? pn.points.filter((p) => p.key in u.flips ? u.flips[p.key] : p.picked).length : 0; };
+    const KIND = { file: 'Input', model: 'Model call', doc: 'Draft', review: 'Review', publish: 'Publish' };
+
+    function md(text, limit, reader, latest) {
+      const frag = document.createDocumentFragment(); let list = null, pre = null, n = 0, bi = 0;
+      const inline = (node, s) => { s.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).forEach((part) => { if (!part) return;
+        if (/^`[^`]+`$/.test(part)) node.append(el('code', null, part.slice(1, -1))); else if (/^\*\*[^*]+\*\*$/.test(part)) node.append(el('b', null, part.slice(2, -2))); else node.append(part); }); };
+      const add = (e) => { n++; if (reader) { e.classList.add('blk'); e.dataset.pid = 'p' + (++bi); const w = el('div', 'blkw'); w.append(e); frag.append(w); return e; } frag.append(e); return e; };
+      for (const raw of String(text || '').split('\n')) {
+        if (limit && n > limit) break;
+        const line = raw.replace(/\s+$/, '');
+        if (pre) { if (/^(```|~~~)/.test(line)) pre = null; else pre.textContent += line + '\n'; continue; }
+        if (/^(```|~~~)/.test(line)) { pre = add(el('pre')); list = null; continue; }
+        if (!line.trim()) { list = null; continue; }
+        const h = line.match(/^(#{1,4})\s+(.*)$/); if (h) { const e = el('h' + h[1].length); inline(e, h[2]); add(e); list = null; continue; }
+        const li = line.match(/^\s*[-*]\s+(.*)$/);
+        if (li) { if (!list) { list = el('ul'); if (reader) add(list); else { frag.append(list); n++; } } const i = el('li'); inline(i, li[1]); list.append(i); continue; }
+        const p = el('p'); inline(p, line); add(p); list = null;
+      }
+      return frag;
+    }
+
+    // ---- layout with collapsed history ----
+    function view() {
+      let nodes = F.nodes.slice(), edges = F.edges.slice(), hide = new Set();
+      if (collapsed && F.steps.length > 2) {
+        const hs = F.steps.slice(0, -1); hs.forEach((s) => hide.add(s));
+        const hidden = nodes.filter((n) => hide.has(n.sid) && n.group !== 'in');
+        const maxC = Math.max(...hidden.map((n) => n.col)), later = nodes.filter((n) => !hide.has(n.sid) || n.group === 'in');
+        const minLater = Math.min(...later.filter((n) => n.col > maxC).map((n) => n.col));
+        const shift = minLater - 2;
+        nodes = later.map((n) => Object.assign({}, n, { col: n.col > maxC ? n.col - shift : n.col }));
+        const stub = { id: 'stub', kind: 'stub', col: 1, y: 270, h: 280, w: 380, count: hs.length, range: 'Steps 1 to ' + hs[hs.length - 1].slice(1) };
+        nodes.push(stub);
+        const keep = new Set(nodes.map((n) => n.id)), map = (id) => keep.has(id) ? id : 'stub', seen = new Set();
+        edges = edges.map((e) => ({ from: map(e.from), to: map(e.to), dashed: e.dashed })).filter((e) => { const k = e.from + '>' + e.to; if (e.from === e.to || seen.has(k)) return false; seen.add(k); return true; });
+      }
+      nodes.forEach((n) => { n.x = n.col * PITCH; });
+      const frames = [];
+      Object.entries(F.groups).forEach(([k, g]) => {
+        if (hide.has(k)) return;
+        const its = nodes.filter((n) => n.group === k); if (!its.length) return;
+        const x0 = Math.min(...its.map((n) => n.x)) - 40, x1 = Math.max(...its.map((n) => n.x + n.w)) + 40, y0 = Math.min(...its.map((n) => n.y)) - (k === 'in' ? 70 : 60), y1 = Math.max(...its.map((n) => n.y + n.h)) + 70;
+        frames.push({ key: k, title: g.title, x: x0, y: y0, w: x1 - x0, h: y1 - y0, lane: g.lane });
+      });
+      const lanes = F.lanes.map((ln) => {
+        const its = nodes.filter((n) => n.lane === ln.name).concat(frames.filter((f) => f.lane === ln.name));
+        const x0 = Math.min(...its.map((o) => o.x)) - 30, x1 = Math.max(...its.map((o) => o.x + o.w)) + 30, y0 = Math.min(...its.map((o) => o.y)) - 50, y1 = Math.max(...its.map((o) => o.y + o.h)) + 30;
+        return { ln, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      });
+      return { nodes, edges, frames, lanes };
+    }
+
+    function render() {
+      V = view(); world.querySelectorAll('.frame, .card, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
+      const xs = [], ys = [];
+      for (const f of V.frames) { const d = el('div', 'frame'); Object.assign(d.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' }); d.dataset.key = f.key; d.append(el('div', 'ft', f.title)); world.insertBefore(d, svg); xs.push(f.x, f.x + f.w); ys.push(f.y - 40, f.y + f.h); }
+      for (const L of V.lanes) {
+        const ln = L.ln, pk = ln.name === D.picked;
+        const d = el('div', 'frame lane' + (pk ? '' : ' notpicked')); Object.assign(d.style, { left: L.x + 'px', top: L.y + 'px', width: L.w + 'px', height: L.h + 'px' });
+        const ft = el('div', 'ft'); ft.append(el('span', null, 'Version · ' + ln.label)); if (pk) ft.append(el('span', 'lanechip', 'current')); else ft.append(el('span', 'lanechip np', 'not picked'));
+        d.append(ft); world.insertBefore(d, svg); xs.push(L.x, L.x + L.w); ys.push(L.y - 40, L.y + L.h);
+        const b = el('button', 'lanebtn', pk ? 'Picked ✓' : 'Pick this version'); b.type = 'button'; b.disabled = pk;
+        b.setAttribute('aria-label', pk ? ln.label + ' is the picked version' : 'Pick the ' + ln.label + ' version');
+        Object.assign(b.style, { left: (L.x + L.w) + 'px', top: (L.y - 8) + 'px' });
+        b.addEventListener('click', (e) => { e.stopPropagation(); if (!moved) askPick(ln); }); world.append(b);
+      }
+      $('#c-lgver').hidden = !F.lanes.length;
+      for (const n of V.nodes) {
+        xs.push(n.x, n.x + n.w); ys.push(n.y, n.y + n.h);
+        if (n.kind === 'stub') {
+          const c = el('button', 'card k-stub'); c.type = 'button'; c.dataset.id = n.id; Object.assign(c.style, { left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' });
+          c.append(el('b', null, n.count + ' steps hidden'), el('span', null, n.range), el('em', null, 'Show full history'));
+          c.addEventListener('click', () => { if (!moved) setCollapsed(false); }); world.append(c); continue;
+        }
+        const c = el('div', 'card k-' + n.kind + (n.pending ? ' pending' : '') + (n.latest ? ' latest' : '') + (n.done ? ' done' : '')); c.tabIndex = 0; c.dataset.id = n.id;
+        c.setAttribute('role', 'button'); c.setAttribute('aria-label', [n.sid && n.sid !== 'seed' ? 'Step ' + n.sid.slice(1) : '', KIND[n.kind], n.title, n.summary].filter(Boolean).join(', ') + '. Open to read.');
+        Object.assign(c.style, { left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' });
+        const hd = el('div', 'hd'), kr = el('div', 'kindrow'); kr.append(el('span', 'kind', KIND[n.kind]));
+        const pill = n.pending ? ['pend', /Running/.test(n.summary) ? 'running' : 'not run yet'] : n.kind === 'doc' ? (n.latest ? ['latest', 'Latest draft'] : ['old', 'earlier version']) : n.kind === 'publish' ? null : ['now', 'ran'];
+        if (pill) kr.append(el('span', 'pill ' + pill[0], pill[1]));
+        hd.append(kr, el('h3', null, n.title)); if (n.summary) hd.append(el('div', 'sum', n.summary));
+        if (n.kind === 'publish' && n.lane) hd.append(el('span', 'pubfrom', n.pubLine || ''));
+        const bd = el('div', 'bd md'); const first = (n.tabs || [])[0];
+        if (n.kind !== 'publish' && first) { if (first.text) bd.append(md(first.text, 14)); else if (first.points || n.points) { const ul = el('ul'); (n.points || []).slice(0, 4).forEach((p) => ul.append(el('li', null, p.sev + ': ' + p.text))); bd.append(ul); } else if (first.pre) bd.append(el('pre', null, first.pre.slice(0, 400))); }
+        c.append(hd, bd); world.append(c);
+        c.addEventListener('click', () => { if (!moved) open(n.id); });
+        c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(n.id); } });
+      }
+      bounds = { x0: Math.min(...xs) - 60, y0: Math.min(...ys) - 60, x1: Math.max(...xs) + 60, y1: Math.max(...ys) + 60 };
+      const NS = svg.namespaceURI;
+      svg.setAttribute('width', bounds.x1); svg.setAttribute('height', bounds.y1);
+      const defs = document.createElementNS(NS, 'defs'), mk = document.createElementNS(NS, 'marker');
+      [['id', 'c-arw'], ['viewBox', '0 0 10 10'], ['refX', '9'], ['refY', '5'], ['markerWidth', '8'], ['markerHeight', '8'], ['orient', 'auto-start-reverse']].forEach(([k, v]) => mk.setAttribute(k, v));
+      const tip = document.createElementNS(NS, 'path'); tip.setAttribute('d', 'M0,0 L10,5 L0,10 z'); tip.style.fill = 'var(--edge)'; tip.style.stroke = 'none'; mk.append(tip); defs.append(mk); svg.append(defs);
+      const at = (id) => V.nodes.find((n) => n.id === id);
+      for (const e of V.edges) {
+        const a = at(e.from), b = at(e.to); if (!a || !b) continue;
+        let x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2;
+        const down = b.x <= a.x; if (down) { x1 = a.x + a.w / 2; y1 = a.y + a.h; x2 = b.x + b.w / 2; y2 = b.y; }
+        const dx = Math.max(60, Math.abs(x2 - x1) / 2), p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', down ? `M${x1},${y1} C${x1},${y1 + 80} ${x2},${y2 - 80} ${x2},${y2 - 4}` : `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2 - 4},${y2}`);
+        p.setAttribute('marker-end', 'url(#c-arw)'); if (e.dashed) p.setAttribute('class', 'dash'); svg.append(p);
+      }
+      $('#c-histbtn').hidden = F.steps.length <= 2 || !D.collapse; $('#c-histbtn').textContent = collapsed ? 'Show full history' : 'Collapse history';
+      $('#c-hint').textContent = F.lanes.length ? 'Scroll or pinch to zoom · drag to pan · Pick this version sits on each lane' : 'Scroll or pinch to zoom · drag to pan · click a box to read, edit and comment';
+      if (cur) { const c = world.querySelector('.card[data-id="' + cur.id + '"]'); if (c) c.classList.add('sel'); }
+      apply();
+    }
+    function setCollapsed(on) { collapsed = on; render(); fit(); }
+    $('#c-histbtn').onclick = () => setCollapsed(!collapsed);
+
+    // ---- pan and zoom ----
+    function apply() {
+      world.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+      world.classList.toggle('far', scale < 0.5); world.classList.toggle('mid', scale >= 0.5 && scale < 0.7);
+      world.style.setProperty('--s', String(scale));
+      vp.style.backgroundSize = `${22 * scale}px ${22 * scale}px`; vp.style.backgroundPosition = `${tx}px ${ty}px`;
+      $('#c-zv').textContent = Math.round(scale * 100) + '%';
+      const zr = $('#c-zr'); if (document.activeElement !== zr) zr.value = String(Math.round(100 * Math.log(scale / MINS) / Math.log(2.5 / MINS)));
+      drawMini();
+    }
+    function area() {   // the part of the viewport not covered by the story panel or the open inspector
+      const r = vp.getBoundingClientRect(); let l = 0, rr = r.width;
+      const st = $('#c-story'); if (!st.hidden) { const w = st.getBoundingClientRect().width; if (r.width - w >= 320) l = w; }
+      if (insp.classList.contains('open')) { const w = insp.getBoundingClientRect().width; if (r.width - w - l >= 200) rr = r.width - w; else if (r.width - w >= 200) { l = 0; rr = r.width - w; } }
+      return { l, r: rr, w: rr - l, h: r.height };
+    }
+    function fit() {   // inspector open: the open card and its neighbours at a readable zoom; otherwise the whole flow
+      if (cur && insp.classList.contains('open') && V) {
+        const v = V.nodes.find((x) => x.id === cur.id), A = area();
+        if (v && A.w >= 50 && A.h >= 50) {
+          const ids = new Set([v.id]); V.edges.forEach((e) => { if (e.from === v.id) ids.add(e.to); if (e.to === v.id) ids.add(e.from); });
+          const g = V.nodes.filter((x) => ids.has(x.id) && (x.id === v.id || (x.lane === v.lane && Math.abs(x.y + x.h / 2 - v.y - v.h / 2) < 420)));
+          const x0 = Math.min(...g.map((x) => x.x)), x1 = Math.max(...g.map((x) => x.x + x.w)), y0 = Math.min(...g.map((x) => x.y)), y1 = Math.max(...g.map((x) => x.y + x.h));
+          const pad = 24, want = Math.min((A.w - 2 * pad) / (x1 - x0), (A.h - 2 * pad) / (y1 - y0)); scale = Math.min(1, Math.max(0.6, want));
+          MINS = Math.min(MINS, scale);
+          const fits = (x1 - x0) * scale <= A.w - 2 * pad && (y1 - y0) * scale <= A.h - 2 * pad;
+          const cx = fits ? (x0 + x1) / 2 : v.x + v.w / 2, cy = fits ? (y0 + y1) / 2 : v.y + v.h / 2;
+          tx = A.l + A.w / 2 - cx * scale; ty = A.h / 2 - cy * scale; apply(); return;
+        }
+      }
+      fitAll();
+    }
+    function fitAll() {
+      const A = area(), w = bounds.x1 - bounds.x0, h = bounds.y1 - bounds.y0; if (A.w < 50 || A.h < 50) return;
+      const want = Math.min(A.w / w, A.h / h) * 0.95; MINS = Math.min(0.08, Math.max(0.01, want)); scale = Math.min(2.5, Math.max(MINS, want));
+      tx = A.l + (A.w - w * scale) / 2 - bounds.x0 * scale; ty = (A.h - h * scale) / 2 - bounds.y0 * scale; apply();
+    }
+    function focusOn(n) {   // show a box (and its neighbours) in the space beside the inspector
+      const A = area(); if (A.w < 50) return;
+      const v = V.nodes.find((x) => x.id === n.id) || n;
+      scale = Math.max(MINS, Math.min(0.62, A.w / 1300)); if (A.w < 260) scale = Math.max(MINS, 0.25);
+      tx = A.l + A.w / 2 - (v.x + v.w / 2) * scale; ty = A.h / 2 - (v.y + v.h / 2) * scale; apply();
+    }
+    function zoomAt(f, cx, cy) { const ns = Math.min(2.5, Math.max(MINS, scale * f)); tx = cx - (cx - tx) * (ns / scale); ty = cy - (cy - ty) * (ns / scale); scale = ns; apply(); }
+    const center = () => { const r = vp.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
+    $('#c-zin').onclick = () => zoomAt(1.2, ...center()); $('#c-zout').onclick = () => zoomAt(1 / 1.2, ...center()); $('#c-zfit').onclick = fitAll;
+    $('#c-z100').onclick = () => { const [cx, cy] = center(); zoomAt(1 / scale, cx, cy); };
+    $('#c-zr').oninput = (e) => { const s = MINS * Math.pow(2.5 / MINS, Number(e.target.value) / 100); zoomAt(s / scale, ...center()); };
+    vp.addEventListener('wheel', (e) => { if (e.target.closest('.insp, .story')) return; e.preventDefault(); const r = vp.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+    let last = null;
+    vp.addEventListener('pointerdown', (e) => { if (e.target.closest('.insp, .minimap, .confirm, .story, .lanebtn, .tplline')) return; last = { x: e.clientX, y: e.clientY }; moved = false; });
+    window.addEventListener('pointermove', (e) => { if (!last) return; const dx = e.clientX - last.x, dy = e.clientY - last.y; if (!moved && Math.hypot(dx, dy) < 4) return; moved = true; vp.classList.add('drag'); tx += dx; ty += dy; last = { x: e.clientX, y: e.clientY }; apply(); });
+    window.addEventListener('pointerup', () => { last = null; vp.classList.remove('drag'); setTimeout(() => { moved = false; }, 0); });
+    function drawMini() {
+      if (!V || mini.offsetParent === null) return;
+      const W = mini.width, H = mini.height, w = bounds.x1 - bounds.x0, h = bounds.y1 - bounds.y0, s = Math.min(W / w, H / h) * 0.92;
+      const ox = (W - w * s) / 2 - bounds.x0 * s, oy = (H - h * s) / 2 - bounds.y0 * s, css = getComputedStyle($('#v-doc > .cv')), col = (v) => css.getPropertyValue(v).trim();
+      mctx.clearRect(0, 0, W, H);
+      for (const n of V.nodes) { mctx.fillStyle = col({ file: '--file', model: '--model', doc: '--brand', review: '--review', publish: '--brand', stub: '--muted' }[n.kind] || '--file'); mctx.globalAlpha = n.pending ? 0.45 : 0.85; mctx.fillRect(ox + n.x * s, oy + n.y * s, Math.max(2, n.w * s), Math.max(2, n.h * s)); }
+      mctx.globalAlpha = 1; const r = vp.getBoundingClientRect(); mctx.strokeStyle = col('--fg'); mctx.lineWidth = 2;
+      mctx.strokeRect(ox + (-tx / scale) * s, oy + (-ty / scale) * s, (r.width / scale) * s, (r.height / scale) * s);
+    }
+    mini.onclick = fitAll; mini.onkeydown = (e) => { if (e.key === 'Enter') fitAll(); };
+    if (window.ResizeObserver) new ResizeObserver(() => { if (D && !$('#v-doc').hidden) fit(); }).observe(vp);
+
+    // ---- story panel ----
+    function story() {
+      const ol = $('#c-storylist'); ol.replaceChildren();
+      F.timeline.forEach((r) => {
+        const li = el('li', r.kind), b = el('button'); b.type = 'button';
+        const sl = el('span', 'sl'); sl.append(el('span', null, r.label));
+        if (typeof r.delta === 'number') sl.append(el('span', 'delta ' + (r.delta > 0 ? 'up' : r.delta < 0 ? 'down' : ''), (r.delta > 0 ? '+' : '') + r.delta + ' words'));
+        if (r.latest) sl.append(el('span', 'lt', 'LATEST'));
+        b.append(sl, el('span', 'stx', String(r.text || '').replace(/\*\*|`/g, '')));
+        b.onclick = () => { if (collapsed && F.steps.slice(0, -1).includes(r.sid)) { collapsed = false; render(); } const n = F.nodes.find((x) => x.sid === r.sid && x.kind === 'doc') || F.nodes.find((x) => x.sid === r.sid); if (n) focusOn(n); };
+        li.append(b); ol.append(li);
+      });
+      if (storyOn == null) { const v = store.get('dkm-story'); storyOn = v ? v === '1' : window.innerWidth > 1000; }
+      $('#c-story').hidden = !storyOn; $('#c-storybtn').setAttribute('aria-pressed', String(storyOn));
+    }
+    $('#c-storybtn').onclick = () => { storyOn = !storyOn; store.set('dkm-story', storyOn ? '1' : '0'); $('#c-story').hidden = !storyOn; $('#c-storybtn').setAttribute('aria-pressed', String(storyOn)); if (cur) focusOn(byId(cur.id)); else fit(); };
+
+    // ---- the header button: status, or Rebuild when something is pending ----
+    function refreshButton() {
+      const job = JOBS.find((j) => j.docId === D.id && j.state === 'running'), n = changes(D.id), I = docInfo(D);
+      // meta line: template · status · current step · words · last changed by
+      const meta = $('#c-meta'); meta.replaceChildren();
+      const sb = $('#c-status'); sb.className = 'st ' + I.status[0]; sb.textContent = I.status[1]; sb.title = 'Status: ' + I.status[1];
+      meta.append(el('span', null, tplOf(D.tpl).label));
+      if (I.last) meta.append(el('span', null, I.last.label));
+      if (I.words) meta.append(el('span', null, I.words.toLocaleString('en-US') + ' words'));
+      meta.append(el('span', null, 'Changed by ' + D.by + ', ' + D.when)); meta.title = Array.from(meta.children).map((c) => c.textContent).join(' · ');
+      // actions: one solid button for the action due now, outline for the rest
+      rb.className = 'btn'; rb.removeAttribute('aria-disabled'); rb.title = ''; rb.hidden = !!job;
+      const jp = $('#c-jprog'), jc = $('#c-jcancel'); jp.hidden = jc.hidden = !job;
+      if (job) { jp.textContent = Math.round(job.pct) + '% · ' + leftText(job); jp.title = (typeof job.detail === 'function' ? job.detail(job) : job.detail) + ' · ' + leftText(job); jc.onclick = () => cancelJob(job); jc.setAttribute('aria-label', 'Cancel ' + job.label.toLowerCase()); }
+      if (job) { /* the action now is Cancel, beside the progress */ }
+      else if (awaitingPicks(D)) { const k = pickCount(), m = n - Object.keys(ui(D.id).flips).length; rb.textContent = 'Rebuild (' + plural(k, 'pick') + (m ? ', ' + plural(m, 'change') : '') + ')'; rb.classList.add('pri'); }
+      else if (n) { rb.textContent = 'Rebuild (' + plural(n, 'change') + ')'; rb.classList.add('pri'); }
+      else if (D.state === 'brief') { rb.textContent = 'Write the first draft'; rb.classList.add('pri'); }
+      else { rb.textContent = 'Rebuild'; rb.classList.add('idle'); rb.setAttribute('aria-disabled', 'true'); rb.title = 'Edit the text, comment or switch a point first'; }
+      const pubNode = F.nodes.find((x) => x.kind === 'publish' && (!x.lane || x.lane === D.picked));
+      pb.hidden = !pubNode || !F.current;
+      pb.className = 'btn' + (D.state === 'published' && (D.extra || []).length ? ' pri' : '');
+    }
+    const pb = $('#c-pub');
+    pb.onclick = () => { const p = F.nodes.find((x) => x.kind === 'publish' && (!x.lane || x.lane === D.picked)); if (p) { open(p.id); focusOn(p); } };
+    rb.onclick = (e) => {
+      if (rb.classList.contains('idle')) return;
+      const ul = $('#c-cflist'); ul.replaceChildren(); const u = ui(D.id);
+      if (D.state === 'brief' && !changes(D.id)) { $('#c-cft').textContent = 'Write the first draft?'; ul.append(el('li', null, 'Claude Sonnet 5.5 writes a draft from the brief.')); $('#c-cfcost').textContent = 'About 1 model call.'; $('#c-cfgo').textContent = 'Write it now'; }
+      else {
+        $('#c-cft').textContent = 'Rebuild with these changes?'; $('#c-cfgo').textContent = 'Rebuild now';
+        const add = (b, t) => { const li = el('li'); li.append(el('b', null, b), document.createTextNode(': ' + t)); ul.append(li); };
+        if (u.comments.length || u.overall.length) add(F.current ? F.current.title : 'Latest draft', plural(u.comments.length + u.overall.length, 'comment'));
+        if (u.edits.size) add(F.current ? F.current.title : 'Latest draft', plural(u.edits.size, 'hand edit') + ' (no model call)');
+        const fl = Object.keys(u.flips).length;
+        if (awaitingPicks(D)) add('Review points', plural(pickCount(), 'point') + ' switched on' + (fl ? ' (' + fl + ' changed from the meta-reviewer\'s picks)' : ', as the meta-reviewer picked') + '. The apply step uses exactly this list.');
+        else if (fl) add('Meta-reviewer picks', fl + ' switched from its picks. The apply step runs with your list.');
+        $('#c-cfcost').textContent = 'About ' + plural(1 + (D.state === 'picks' ? 0 : 0), 'model call') + '.';
+      }
+      $('#c-confirm').hidden = false; $('#c-cfgo').focus();
+    };
+    $('#c-cfno').onclick = () => { $('#c-confirm').hidden = true; rb.focus(); };
+    $('#c-confirm').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); $('#c-confirm').hidden = true; } });
+    $('#c-cfgo').onclick = () => {
+      $('#c-confirm').hidden = true; const d = D, u = ui(d.id), n = changes(d.id);
+      if (d.state === 'brief' && !n) { startDraft(d); reload(); return; }
+      const picks = d.state === 'picks', lanePicks = !picks && awaitingPicks(d), nn = lanePicks ? pickCount() : n;
+      addJob({ kind: 'rebuild', label: picks || lanePicks ? 'Apply your picks' : 'Rebuild', statusWord: 'Rebuilding', docId: d.id, docTitle: d.title, rate: 4, detail: 'Next step · Claude Sonnet 5.5 · 1 model call',
+        onDone: () => { UI[d.id] = null; d.when = 'Today, ' + clock();
+          if (picks) d.state = 'rebuilt';
+          else { if (lanePicks) d.picksApplied = true; const F2 = buildFlow(d), last = F2.drafts.filter((x) => !x.lane || x.lane === d.picked).pop(); const sids = F2.nodes.map((x) => Number(String(x.sid).slice(1)) || 0);
+            d.extra = (d.extra || []).concat([{ sid: 's' + (Math.max(...sids) + 1), words: Number(last.summary.split(' ')[0]) + 6, sections: 6, text: last.text, delta: 6, n: nn }]); }
+          reloadIf(d.id); },
+        doneText: 'New draft written.' });
+      reload();
+    };
+
+    // ---- inspector ----
+    function open(id, tabIndex, opts) {
+      const n = byId(id); if (!n) return; opts = opts || {};
+      cur = { id, i: tabIndex || 0 };
+      $$('.card.sel', world).forEach((c) => c.classList.remove('sel')); const c = world.querySelector('.card[data-id="' + id + '"]'); if (c) c.classList.add('sel');
+      $('#c-ititle').textContent = n.title;
+      const laneL = n.lane ? (F.lanes.find((l) => l.name === n.lane) || {}).label : '';
+      $('#c-imeta').textContent = n.kind === 'doc' ? [n.sid, laneL, n.pending ? 'not run yet' : n.latest ? 'Latest draft' : 'Earlier draft'].filter(Boolean).join(' · ')
+        : [n.sid && n.sid !== 'seed' && n.sid !== 'publish' && n.sid !== 'next' ? n.sid : '', laneL, KIND[n.kind], n.pending ? 'not run yet' : ''].filter(Boolean).join(' · ');
+      const drafts = F.drafts, di = drafts.indexOf(n);
+      $('#c-iprev').hidden = $('#c-inext').hidden = di < 0; $('#c-iprev').disabled = di <= 0; $('#c-inext').disabled = di < 0 || di >= drafts.length - 1;
+      $('#c-iprev').onclick = () => { if (di > 0) { open(drafts[di - 1].id); reveal(drafts[di - 1]); } };
+      $('#c-inext').onclick = () => { if (di < drafts.length - 1) { open(drafts[di + 1].id); reveal(drafts[di + 1]); } };
+      const tabs = $('#c-itabs'); tabs.replaceChildren();
+      (n.tabs || []).forEach((t, i) => { const b = el('button', null, t.label); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'c-ibody'); b.onclick = () => show(n, i); tabs.append(b); });
+      const wasOpen = insp.classList.contains('open');
+      insp.classList.add('open'); insp.inert = false; show(n, cur.i);
+      if (!wasOpen) {
+        if (!opts.noFocus) { const ae = document.activeElement; if (!ae || !ae.closest || !ae.closest('#c-insp')) $('#c-ititle').focus({ preventScroll: true }); }
+        fit();   // the inspector took space: refit the flow into what is left
+      }
+    }
+    function reveal(n) { const v = V.nodes.find((x) => x.id === n.id); if (!v) { if (collapsed) { collapsed = false; render(); } } fit(); }
+    function close() { insp.classList.remove('open'); insp.classList.remove('full'); insp.inert = true; cur = null; $$('.card.sel', world).forEach((c) => c.classList.remove('sel')); $('#c-ifull').textContent = 'Full screen'; fit(); }
+    $('#c-iclose').onclick = close;
+    $('#c-ifull').onclick = () => { const f = insp.classList.toggle('full'); $('#c-ifull').textContent = f ? 'Exit full screen' : 'Full screen'; };
+    function show(n, i) {
+      cur = { id: n.id, i };
+      $$('#c-itabs button').forEach((b, j) => b.setAttribute('aria-selected', String(i === j)));
+      const body = $('#c-ibody'); body.replaceChildren(); const t = (n.tabs || [])[i] || {};
+      const editable = t.post && n.latest && D.state !== 'versions' || (t.post && n.latest);
+      const wrap = el('div', 'read' + (t.diff || t.pre ? ' wide' : '') + (t.post ? ' post' : ''));
+      let what = 'Read only. To change it, comment on the box it came from.';
+      if (t.post) {
+        if (n.latest) { wrap.append(reviewBar(n), overallBox(n)); }
+        const art = el('div'); art.append(md(t.text, 0, true)); wrap.append(art);
+        decorate(art, n, editable);
+        what = n.latest ? 'Click the text to edit · Comment beside any paragraph · Rebuild makes a new version.' : 'Earlier draft. Press Next to reach the latest.';
+      } else if (t.switches) { wrap.append(switchList(n)); what = 'Switch points on or off for the next version (the meta-reviewer\'s picks start on). Then press Rebuild.'; }
+      else if (t.points) { const ol = el('ol', 'plist2'); (n.points || []).forEach((p) => { const li = el('li'); li.append(el('span', 'sev sev-' + p.sev, p.sev), document.createTextNode(p.text)); ol.append(li); }); wrap.append(ol); }
+      else if (t.publish) { wrap.append(publishPanel(n)); what = 'Pick where the current version goes. The publish runs as a job.'; }
+      else if (t.diff) { if (!t.diff.length) wrap.append(el('p', null, 'No changes from the draft before.')); else t.diff.forEach(([s, x]) => wrap.append(el('span', s === '+' ? 'add' : 'del', x))); }
+      else if (t.pre) wrap.append(el('pre', null, t.pre));
+      else wrap.append(md(t.text || 'Empty.', 0, false));
+      if (n.pending) what = 'Not run yet.';
+      body.append(wrap); body.scrollTop = 0;
+      const u = ui(D.id), cs = $('#c-cstate'); cs.replaceChildren(what);
+      if (t.post && n.latest && u.edits.size) { cs.append(' ', el('span', 'edc', plural(u.edits.size, 'paragraph') + ' edited')); }
+    }
+    function decorate(art, n, editable) {
+      const u = ui(D.id);
+      $$('.blk', art).forEach((b) => {
+        const w = b.parentNode, pid = b.dataset.pid;
+        if (editable && /^(P|LI)$/.test(b.tagName)) { b.contentEditable = 'true'; b.classList.add('ed'); b.spellcheck = true;
+          if (u.edits.has(pid)) b.classList.add('edited');
+          b.addEventListener('input', () => { if (!u.edits.has(pid)) { u.edits.add(pid); b.classList.add('edited'); refreshButton(); const cs = $('#c-cstate .edc'); if (cs) cs.textContent = plural(u.edits.size, 'paragraph') + ' edited'; else $('#c-cstate').append(' ', el('span', 'edc', plural(u.edits.size, 'paragraph') + ' edited')); } }); }
+        if (n.latest && /^(P|PRE|UL|H2|H3)$/.test(b.tagName)) {
+          const tools = el('div', 'btools'), cb = el('button', 'cbtn', 'Comment'); cb.type = 'button'; tools.append(cb); w.append(tools);
+          u.comments.filter((c) => c.pid === pid).forEach((c) => { b.classList.add('hascm'); w.append(note(c)); });
+          cb.onclick = () => { if (w.querySelector('.cform')) { w.querySelector('textarea').focus(); return; }
+            const f = el('form', 'cform'), ta = el('textarea'); ta.setAttribute('aria-label', 'Comment on this paragraph'); ta.placeholder = 'What should change here?';
+            const row = el('div', 'row'), no = el('button', 'btn', 'Cancel'), yes = el('button', 'btn pri', 'Save comment'); no.type = 'button'; yes.type = 'submit';
+            row.append(el('span', null, 'Goes into the next Rebuild'), no, yes); f.append(ta, row); w.append(f); ta.focus();
+            no.onclick = () => f.remove();
+            f.onsubmit = (e) => { e.preventDefault(); const tx2 = ta.value.trim(); if (!tx2) { ta.focus(); return; } const c = { pid, text: tx2, by: 'you', at: clock() }; u.comments.push(c); f.remove(); b.classList.add('hascm'); w.append(note(c)); refreshButton(); };
+          };
+        }
+      });
+    }
+    const note = (c) => { const d = el('div', 'cm'); d.append(el('div', 'who', c.by + ' · ' + c.at), el('p', null, c.text)); return d; };
+    function reviewBar(n) {
+      const box = el('section', 'revbar'); box.setAttribute('aria-label', 'Review this draft');
+      const txt = el('div', 'revtxt'); txt.append(el('b', null, 'Review this draft'), el('span', null, '3 reviewers, then the meta-reviewer makes a new version · about 5 model calls'));
+      const job = JOBS.find((j) => j.docId === D.id && j.state === 'running');
+      const go = el('button', 'btn pri', job ? job.statusWord : 'Run reviews'); go.type = 'button'; go.disabled = !!job;
+      const cf = el('div', 'revconfirm'); cf.hidden = true;
+      go.onclick = () => {
+        cf.replaceChildren(el('span', null, 'Run 3 reviewers and the meta-review on the draft after step ' + n.sid.slice(1) + '? About 5 model calls.'));
+        const row = el('div', 'row'), no = el('button', 'btn', 'Cancel'), yes = el('button', 'btn pri', 'Yes, run reviews'); no.type = yes.type = 'button';
+        no.onclick = () => { cf.hidden = true; go.focus(); };
+        yes.onclick = () => { const d = D; cf.hidden = true; go.disabled = true; go.textContent = 'Review running';
+          addJob({ kind: 'review', label: 'Review', statusWord: 'Review running', docId: d.id, docTitle: d.title, rate: 2.5, detail: '3 reviewers, then the meta-reviewer · Claude Sonnet 5.5', doneText: 'Review done. Open the document to see the picks.' }); refreshButton(); };
+        row.append(no, yes); cf.append(row); cf.hidden = false; yes.focus();
+      };
+      box.append(txt, go, cf); return box;
+    }
+    function overallBox(n) {
+      const u = ui(D.id), box = el('details', 'overall');
+      box.open = u.overall.length > 0; box.append(el('summary', null, 'Overall comments on this draft' + (u.overall.length ? ' (' + u.overall.length + ')' : '')));
+      u.overall.forEach((c) => box.append(note(c)));
+      const f = el('form'), ta = el('textarea'); ta.rows = 3; ta.placeholder = 'The whole document: tone, length, structure, audience, what is missing…'; ta.setAttribute('aria-label', 'Overall comment on this draft');
+      const row = el('div', 'row'), save = el('button', 'btn pri', 'Save comment'); save.type = 'submit'; row.append(el('span', 'ohelp', 'Goes into the next Rebuild with your paragraph comments.'), save);
+      f.append(ta, row); box.append(f);
+      f.onsubmit = (e) => { e.preventDefault(); const t = ta.value.trim(); if (!t) return; u.overall.push({ text: t, by: 'you', at: clock() }); refreshButton(); show(n, 0); };
+      return box;
+    }
+    function switchList(n) {
+      const u = ui(D.id), box = el('div', 'sw'), isOn = (p) => p.key in u.flips ? u.flips[p.key] : p.picked;
+      const ch = Object.keys(u.flips).length;
+      box.append(el('p', 'swhelp', 'Switched on points go into the next version. The meta-reviewer\'s picks start on; switch any point on or off, then press Rebuild. ' + (ch ? plural(ch, 'change') + ' from its picks so far.' : '')));
+      let lastRev = null;
+      (n.points || []).forEach((p) => {
+        if (p.reviewer !== lastRev) { box.append(el('h3', null, p.reviewer[0].toUpperCase() + p.reviewer.slice(1))); lastRev = p.reviewer; }
+        const on = isOn(p), row = el('div', 'swrow' + (on ? ' on' : '') + (on !== p.picked ? ' changed' : ''));
+        const lab = el('label', 'swtoggle'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on; cb.setAttribute('aria-label', (on ? 'Remove ' : 'Apply ') + p.reviewer + ' point ' + p.num);
+        cb.onchange = () => { if (cb.checked === p.picked) delete u.flips[p.key]; else u.flips[p.key] = cb.checked; refreshButton(); const st = $('#c-ibody').scrollTop; show(n, cur.i); $('#c-ibody').scrollTop = st; };
+        lab.append(cb, el('span', 'knob')); row.append(lab);
+        const main = el('div', 'swmain'), head = el('div', 'swhead');
+        head.append(el('span', 'sev sev-' + p.sev, p.sev), el('b', null, p.reviewer + ' ' + p.num), el('span', 'swstate', on !== p.picked ? (on ? 'you added it' : 'you removed it') : (p.picked ? 'meta picked' : 'meta skipped')));
+        main.append(head, el('div', null, p.text)); row.append(main); box.append(row);
+      });
+      return box;
+    }
+    function publishPanel(n) {
+      const box = el('div'), tpl = tplOf(D.tpl), ln = n.lane ? F.lanes.find((l) => l.name === n.lane) : null;
+      const curN = ln ? F.drafts.filter((x) => x.lane === ln.name).pop() : F.current;
+      box.append(el('p', 'swhelp', (ln ? 'Publishes the ' + ln.label + ' version (' + (curN ? curN.sid : '') + ').' : curN ? 'Publishes the latest draft (' + curN.sid + ', ' + curN.summary + ').' : 'There is no draft to publish yet.') + (ln && ln.name !== D.picked ? ' This version is not the picked one.' : '')));
+      const OPTS = tpl.dest ? [['labs-site', tpl.dest, 'A page on the example website: a Markdown file in site/, committed by a person.']] : [];
+      OPTS.push(['copy', 'Copy as Markdown', 'Puts the text on your clipboard. Nothing is recorded.']);
+      let choice = OPTS[0][0];
+      const fs = el('fieldset', 'pubopts'); fs.append(el('legend', 'sr', 'Where to publish'));
+      OPTS.forEach(([k, label, help], idx) => { const o = el('label', 'pubopt' + (idx === 0 ? ' sel' : '')), r = el('input'); r.type = 'radio'; r.name = 'c-pubt'; r.value = k; r.checked = idx === 0;
+        const txt = el('span', 'pubtxt'), b = el('b', null, label); if (idx === 0 && tpl.dest) b.append(el('span', 'tag', "Template's choice")); txt.append(b, el('span', null, help + (k === 'labs-site' && D.pub ? ' Published before (Dec 12): this replaces it.' : '')));
+        r.onchange = () => { choice = k; $$('.pubopt', fs).forEach((x) => x.classList.toggle('sel', x === o)); cf.hidden = true; }; o.append(r, txt); fs.append(o); });
+      box.append(fs);
+      const nl = el('label', 'pubnote'); nl.append(el('b', null, 'Notes (optional)')); const ta = el('textarea'); ta.placeholder = 'Slug, tags, date…'; nl.append(ta); box.append(nl);
+      const job = JOBS.find((j) => j.docId === D.id && j.state === 'running');
+      const go = el('button', 'btn pri big', job ? 'Wait: ' + job.statusWord.toLowerCase() : 'Publish'); go.type = 'button'; go.disabled = !curN || !!job;
+      const cf = el('div', 'pubconfirm'); cf.hidden = true;
+      go.onclick = () => {
+        const label = OPTS.find((x) => x[0] === choice)[1];
+        cf.replaceChildren(el('p', null, 'Publish ' + (ln ? 'the ' + ln.label + ' version' : 'the latest draft') + ' as ' + label + '?' + (choice === 'labs-site' && D.pub ? ' This overwrites what was published before.' : '')));
+        const row = el('div', 'row'), no = el('button', 'btn', 'Cancel'), yes = el('button', 'btn pri', 'Yes, publish'); no.type = yes.type = 'button';
+        no.onclick = () => { cf.hidden = true; go.focus(); };
+        yes.onclick = () => { const d = D;
+          if (choice === 'copy') { try { navigator.clipboard.writeText(curN.text).catch(() => {}); } catch (e) {} cf.replaceChildren(el('p', null, 'Copied to the clipboard.')); return; }
+          addJob({ kind: 'publish', label: 'Publish', statusWord: 'Publishing', docId: d.id, docTitle: d.title, rate: 6, detail: 'Shape checks, then write site/answers/ · no model call',
+            onDone: () => { d.pub = { where: label, url: '/answers/' + d.id.replace(/^answer-/, '') + '/', at: 'Today, ' + clock() }; d.state = d.state === 'published' ? 'published' : d.state; if (d.state === 'published') d.extra = d.extra && d.extra.length ? d.extra : d.extra; d.when = 'Today, ' + clock(); reloadIf(d.id); },
+            doneText: 'Published to ' + label + '.' });
+          cf.replaceChildren(el('p', null, 'Publishing. Progress is in Jobs; the result shows below when it is done.')); go.disabled = true; refreshButton(); };
+        row.append(no, yes); cf.append(row); cf.hidden = false; yes.focus();
+      };
+      box.append(go, cf);
+      const hist = el('div', 'publist'); if (D.pub && !ln) { const r = el('div', 'pubrow done'); r.textContent = 'Published ' + D.pub.at + ' to ' + D.pub.where + ' · ' + D.pub.url; hist.append(r); }
+      else hist.append(el('p', 'swhelp', ln ? 'Not published yet.' : 'Not published yet.'));
+      box.append(hist);
+      return box;
+    }
+    function askPick(ln) {
+      $('#c-cft').textContent = 'Pick the ' + ln.label + ' version?'; const ul = $('#c-cflist'); ul.replaceChildren(el('li', null, 'Publish and the Documents list follow the ' + ln.label + ' version.'), el('li', null, 'The other version stays on the canvas. Nothing is deleted.'));
+      $('#c-cfcost').textContent = 'No model calls.'; $('#c-cfgo').textContent = 'Pick ' + ln.label;
+      const prevGo = $('#c-cfgo').onclick;
+      $('#c-cfgo').onclick = () => { $('#c-confirm').hidden = true; D.picked = ln.name; D.when = 'Today, ' + clock(); $('#c-cfgo').onclick = prevGo; cur = null; reload(true); };
+      $('#c-cfno').onclick = () => { $('#c-confirm').hidden = true; $('#c-cfgo').onclick = prevGo; $('#c-cfno').onclick = () => { $('#c-confirm').hidden = true; }; };
+      $('#c-confirm').hidden = false; $('#c-cfgo').focus();
+    }
+
+    // ---- help ----
+    $('#c-theme').onclick = () => { const order = ['auto', 'light', 'dark']; setTheme(order[(order.indexOf(getTheme()) + 1) % 3]); };
+    document.addEventListener('keydown', (e) => {
+      if ($('#v-doc').hidden || e.key !== 'Escape') return;
+      if (!$('#c-confirm').hidden) { $('#c-confirm').hidden = true; return; }
+      if (e.target.closest && (e.target.closest('textarea,input') || e.target.isContentEditable)) return;
+      if (insp.classList.contains('open')) close();
+    });
+
+    // ---- load a document: the new default ----
+    function load(doc, step, fresh) {
+      const same = D && D.id === doc.id; D = doc; F = buildFlow(doc);
+      if (!same) { collapsed = !!doc.collapse; cur = null; }
+      if (!same || fresh) storyOn = false;   // What happened starts closed every time a document opens
+      $('#c-title').textContent = doc.title; $('#c-title').parentNode.title = doc.title; document.title = doc.title + ' · DocKitchen app mockup';
+      story(); render(); refreshButton();
+      $('#c-confirm').hidden = true;
+      let target = null, tab = 0;
+      if (step) {   // a step link wins: open that step's main box
+        const pool = F.nodes.filter((n) => n.sid === step);
+        target = pool.find((n) => n.kind === 'doc') || pool.find((n) => n.pick && !n.pending) || pool[0] || null;
+        if (target && collapsed && F.steps.slice(0, -1).includes(step)) { collapsed = false; render(); }
+      } else if (awaitingPicks(doc) && pickNode()) target = pickNode();   // picks wait: open on the meta-reviewer's picks
+      else if (F.current) target = F.current;   // a draft exists: open on the current version's text
+      if (target) { open(target.id, tab, { noFocus: true }); requestAnimationFrame(fit); }
+      else { insp.classList.remove('open'); insp.inert = true; cur = null; requestAnimationFrame(fit); }   // brief only: the diagram
+    }
+    function reload(keepOpen) { if (!D) return; const c = cur; F = buildFlow(D); story(); render(); refreshButton(); if (c && byId(c.id)) open(c.id, c.i); else if (keepOpen && F.current) { open(F.current.id); focusOn(F.current); } else if (c) close(); }
+    function reloadIf(id) {
+      if (!(D && D.id === id && !$('#v-doc').hidden)) return;
+      const c = cur, wasPicks = c && byId(c.id) && byId(c.id).pick; F = buildFlow(D); story(); render(); refreshButton();
+      const pn = awaitingPicks(D) ? pickNode() : null, busy = $('#c-ibody').contains(document.activeElement);
+      if (pn && (!c || c.id !== pn.id)) { open(pn.id, 0, { noFocus: true }); fit(); return; }   // a review finished: show its picks
+      if (!pn && wasPicks && F.current) { open(F.current.id, 0, { noFocus: true }); fit(); return; }   // the picks were applied: show the new draft
+      if (c && byId(c.id)) { if (!busy) open(c.id, c.i, { noFocus: true }); }
+      else if (F.current && D.state !== 'brief') { open(F.current.id, 0, { noFocus: true }); fit(); }
+    }
+    return { load, reload, reloadIf, active: () => !!D && !$('#v-doc').hidden, mini: drawMini, tickStatus: () => { if (D && !$('#v-doc').hidden) refreshButton(); }, refresh: () => { if (D && !$('#v-doc').hidden) reloadIf(D.id); } };
+  })();
+
+  function refreshAll() { if (!$('#v-documents').hidden) renderDocs(); CV.refresh(); }
+
+  // ================= Router: #documents, #templates, #templates-<name>, #settings, #doc-<name>, #doc-<name>-<step> =================
+  let lastView = null;
+  function route() {
+    const h = location.hash.replace(/^#/, '') || 'documents';
+    let view = 'documents', arg = null, step = null;
+    if (h === 'templates' || h === 'settings' || h === 'documents' || h === 'instructions') view = h;
+    else if (h.startsWith('templates-')) { view = 'templates'; arg = h.slice(10); }
+    else if (h.startsWith('doc-')) {
+      const rest = h.slice(4), d = DOCS.filter((x) => rest === x.id || rest.startsWith(x.id + '-')).sort((a, b) => b.id.length - a.id.length)[0];
+      if (d) { view = 'doc'; arg = d.id; step = rest.length > d.id.length ? rest.slice(d.id.length + 1) : null; }
+    }
+    $$('[data-view]').forEach((s) => { s.hidden = s.dataset.view !== view; });
+    document.body.classList.toggle('docmode', view === 'doc');
+    const tab = view === 'doc' ? 'documents' : view;
+    $$('.top .tabs a').forEach((a) => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    if (view === 'documents') { document.title = 'DocKitchen app mockup'; renderDocs(); }
+    if (view === 'templates') renderTemplates(arg && TEMPLATES.some((t) => t.name === arg) ? arg : null);
+    if (view === 'settings') renderSettings();
+    document.title = view === 'instructions' ? 'Instructions · DocKitchen app mockup' : 'DocKitchen app mockup';
+    if (view === 'doc') CV.load(docById(arg), step, lastView !== 'doc');
+    lastView = view;
+    setMenu(false); fold();
+  }
+  // ---- narrow screens: the section tabs fold into one Menu button ----
+  const TOP = $('.top'), MB = $('#menubtn');
+  function fold() { const f = window.innerWidth <= (document.body.classList.contains('docmode') ? 1280 : 960); TOP.classList.toggle('folded', f); if (!f) setMenu(false); }
+  function setMenu(open, focusFirst) { TOP.classList.toggle('menuopen', open); MB.setAttribute('aria-expanded', String(open)); if (open && focusFirst) { const a = $('#navtabs a[aria-current="page"]') || $('#navtabs a'); a.focus(); } }
+  MB.onclick = (e) => { e.stopPropagation(); setMenu(!TOP.classList.contains('menuopen'), e.detail === 0); };
+  $('#navwrap').addEventListener('keydown', (e) => {
+    if (!TOP.classList.contains('menuopen')) { if (e.key === 'ArrowDown' && e.target === MB) { e.preventDefault(); setMenu(true, true); } return; }
+    const links = $$('#navtabs a'), i = links.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.stopPropagation(); setMenu(false); MB.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); links[(i + 1) % links.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); links[(i - 1 + links.length) % links.length].focus(); }
+  });
+  $('#navwrap').addEventListener('focusout', (e) => { if (TOP.classList.contains('folded') && e.relatedTarget && !$('#navwrap').contains(e.relatedTarget)) setMenu(false); });
+  document.addEventListener('click', (e) => { if (TOP.classList.contains('menuopen') && !e.target.closest('#navwrap')) setMenu(false); });
+  window.addEventListener('resize', fold);
+  window.addEventListener('hashchange', () => { closeMenus(); route(); window.scrollTo(0, 0); });
+  // the review already running on the Short version when the page opens
+  const vs = docById('larder-or-shell-tests');
+  addJob({ kind: 'review', label: 'Review', statusWord: 'Review running', docId: vs.id, docTitle: vs.title, pct: 58, rate: 0.6,
+    detail: (j) => 'Step 6 on the Short version · ' + (j.pct < 80 ? '2' : '3') + ' of 3 reviewers done · Claude Sonnet 5.5',
+    onTick: (j) => { const k = j.pct < 80 ? 2 : 3; if (vs.reviewDone !== k) { vs.reviewDone = k; CV.reloadIf(vs.id); } },
+    onDone: () => { vs.reviewing = false; vs.reviewed = true; vs.when = 'Today, ' + clock(); }, onCancel: () => { vs.reviewing = false; },
+    doneText: '9 points from 3 reviewers. The meta-reviewer picked 5.' });
+
+  const t0 = store.get('dkm-theme'); if (t0 === 'light' || t0 === 'dark') document.documentElement.dataset.theme = t0; themeIcon();
+  renderJobs(); route();
+})();
+</script>
+</body>
+</html>

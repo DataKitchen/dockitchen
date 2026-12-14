@@ -323,3 +323,39 @@ def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():
     for word in ("comment add", "comment resolve", "dockitchen claim", "dockitchen unclaim", "step <id>: <folder>",
                  "--json", "job_status"):
         assert word in text, f"the skill does not mention {word}"
+
+
+# -- Step 2.5 Task 15: the app docs ---------------------------------------------------------------------------------------
+
+STEP_2_5_COMMANDS = ["app", "trust list", "trust approve", "trust forget", "audit", "sync", "job cancel"]
+APP_PAGE = HOWTO / "use-the-app.md"
+
+
+def test_two_five_pages_exist():
+    assert APP_PAGE.is_file()
+    assert "use-the-app.md" in (HOWTO / "start-from-the-example.md").read_text()
+    assert "docs/how-to/use-the-app.md" in (ROOT / "SECURITY.md").read_text()
+
+
+def test_two_five_commands_documented():
+    documented = COMMAND.findall(COMMANDS.read_text())
+    missing = [c for c in STEP_2_5_COMMANDS if c not in documented]
+    assert not missing, f"commands with no heading in {COMMANDS.name}: {missing}"
+    text = COMMANDS.read_text()
+    for word in ("open: <link>", "next start", "DOCKITCHEN_TRUST=all"):
+        assert word in text, f"commands.md does not say {word!r}"
+    assert "DOCKITCHEN_TRUST=all" in (HOWTO / "run-dockitchen-in-ci.md").read_text()
+    assert "preview" in WORKSPACE_FILE.read_text()
+
+
+def test_how_to_app_mentions_each_tab():
+    text = APP_PAGE.read_text()
+    for word in ("Documents", "Templates", "Settings", "Instructions", "Jobs", "Publish…", "claude-session",
+                 "dockitchen audit"):
+        assert word in text, f"the app page does not mention {word}"
+
+
+def test_skill_names_the_app_commands():
+    text = (ROOT / "skills" / "dockitchen" / "SKILL.md").read_text()
+    for word in ("dockitchen app", "dockitchen trust", "dockitchen audit", "open: <link>"):
+        assert word in text

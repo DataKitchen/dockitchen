@@ -1,0 +1,73 @@
+"""The app's core API (Step 2.5, Task 1): the workspace, the event stream and one document's state.
+
+    GET /api/workspace              {name, root, version, user, git: {branch, state}}
+    GET /api/events                 server-sent events (events.py)
+    GET /api/docs/{doc}/state       docstate.state(doc) as JSON (`?step=<id>`: the step a step link names)
+
+`git.state` is "clean", "<n> to push", "uncommitted changes" or "not a git repo" (branch null). Git is read with
+optional locks off, so reading never touches the index.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+from dockitchen.app import bridge, docstate, events
+from dockitchen.app.routes import Request, Stream, route
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    return subprocess.run(["git", "--no-optional-locks", *args], cwd=root, env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=30)
+
+
+def git_state(root: Path) -> dict:
+    try:
+        if _git(root, "rev-parse", "--is-inside-work-tree").stdout.strip() != "true":
+            return {"branch": None, "state": "not a git repo"}
+        branch = _git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() or "detached"
+        ahead = 0
+        if _git(root, "rev-parse", "-q", "--verify", "@{u}").returncode == 0:
+            ahead = int(_git(root, "rev-list", "--count", "@{u}..HEAD").stdout.strip() or 0)
+        if ahead:
+            return {"branch": branch, "state": f"{ahead} to push"}
+        dirty = _git(root, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+        return {"branch": branch, "state": "uncommitted changes" if dirty else "clean"}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"branch": None, "state": "not a git repo"}
+
+
+def _name(root: Path) -> str:
+    from dockitchen import userconfig
+    try:
+        for name, entry in userconfig.load()["workspaces"].items():
+            p = entry.get("path")
+            if p and Path(str(p)).expanduser().resolve() == root:
+                return name
+    except Exception:  # noqa: BLE001 - a broken user config still names the workspace by its folder
+        pass
+    return root.name
+
+
+@route("GET", "/api/workspace")
+def workspace(req: Request) -> dict:
+    from dockitchen import __version__, identity
+    root = bridge.root()
+    return {"name": _name(root), "root": str(root), "version": __version__, "user": identity.user(),
+            "git": git_state(root)}
+
+
+@route("GET", "/api/events")
+def stream(req: Request) -> Stream:
+    return Stream(events.stream(req.server.stopping))
+
+
+@route("GET", "/api/docs/{doc}/state")
+def doc_state(req: Request) -> dict:
+    step = req.query.get("step")
+    if step is not None:
+        bridge.check("step", step)
+    with bridge.reads():
+        return docstate.as_json(docstate.state(req.params["doc"], step=step))

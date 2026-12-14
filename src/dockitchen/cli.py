@@ -20,8 +20,12 @@ FORWARDING = {
     "view": ("view", "show a document's step graph (read-only; --open, --mermaid, --ascii)"),
     "review-points": ("review_points", "list a review step's numbered points (who, number, severity, picked)"),
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
-    "job": ("jobs", "background jobs: list | status <id> | result <id>"),
+    "job": ("jobs", "background jobs: list | status <id> | result <id> | cancel <id>"),
     "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),
+    "app": ("app.command", "open the local web app on 127.0.0.1 (prints its link)"),
+    "sync": ("sync_cmd", "pull (fast-forward only) and push the workspace's repo: --pull, --push"),
+    "trust": ("trust", "approve code from a workspace, template or org pack before it runs: list | approve | forget"),
+    "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it
@@ -64,7 +68,8 @@ HOOKS = {
 }
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
-NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp"}   # mcp: its tools say it
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp",   # mcp: its tools say it
+                     "audit"}     # audit: reads what is there, never fetches a pinned pack
 
 
 def _check_requires(argv: list[str]) -> None:
@@ -166,12 +171,16 @@ def main(argv: list[str] | None = None) -> int:
     from dockitchen import claims
     saved = os.environ.get(workspace.ENV)
     saved_respect = os.environ.get(claims.ENV_RESPECT)
+    saved_trust = os.environ.get("DOCKITCHEN_TRUST")      # trust.ENV, which --trust-all sets for this run
 
     def resolved_main(argv: list[str]) -> int:
         if flag is not None:        # the flag wins over $DOCKITCHEN_WORKSPACE; child processes inherit it
             os.environ[workspace.ENV] = str(workspace.resolve(flag))
         return _main(argv)
     try:
+        if "--trust-all" in (argv[:argv.index("--")] if "--" in argv else argv):    # sets DOCKITCHEN_TRUST=all
+            from dockitchen import trust
+            argv = trust.take_flag(argv)
         flag, argv = _take_workspace_flag(argv)
         respect, argv = _take_respect_claims(argv)
         if respect:                 # child processes inherit it
@@ -192,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
             os.environ.pop(claims.ENV_RESPECT, None)
         else:
             os.environ[claims.ENV_RESPECT] = saved_respect
+        if saved_trust is None:
+            os.environ.pop("DOCKITCHEN_TRUST", None)
+        else:
+            os.environ["DOCKITCHEN_TRUST"] = saved_trust
 
 
 def first_run_offer() -> int | None:

@@ -15,6 +15,33 @@ from pathlib import Path
 WINDOWS = sys.platform == "win32"
 
 
+# `python -m` and `python -c` put the current folder first on sys.path. A launch with the workspace (or a copy of it)
+# as the current folder would then import a `yaml.py` or `dockitchen/` planted there instead of the installed one.
+# This drops it before anything is imported (-P / PYTHONSAFEPATH need Python 3.11).
+_LAUNCH = "import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; from {mod} import {fn}; sys.exit({fn}())"
+LAUNCHER = _LAUNCH.format(mod="dockitchen.cli", fn="main")
+
+
+def dockitchen_cmd(*argv: str, module: str = "dockitchen.cli", fn: str = "main") -> list[str]:
+    """argv for `python -m dockitchen <argv>` (or another `module`'s `fn()`) that never imports from the current
+    folder: use it for every dockitchen this process starts, with `env=dockitchen_env(...)`."""
+    code = LAUNCHER if (module, fn) == ("dockitchen.cli", "main") else _LAUNCH.format(mod=module, fn=fn)
+    return [sys.executable, "-c", code, *argv]
+
+
+def dockitchen_env(env: dict | None = None) -> dict:
+    """A copy of `env` (default: this process's) for a `dockitchen_cmd` launch: PYTHONPATH keeps only its absolute
+    entries. Python turns an empty, `.` or relative entry (`$PYTHONPATH:/x` with PYTHONPATH unset gives one) into the
+    current folder, or a folder under it, before LAUNCHER runs, and imports `sitecustomize` from there at startup."""
+    out = dict(os.environ if env is None else env)
+    parts = [p for p in out.get("PYTHONPATH", "").split(os.pathsep) if p and os.path.isabs(p)]
+    if parts:
+        out["PYTHONPATH"] = os.pathsep.join(parts)
+    else:
+        out.pop("PYTHONPATH", None)
+    return out
+
+
 def exe(name: str) -> str:
     """The full path of a program on PATH (Windows needs it for `claude.cmd`), else the name unchanged."""
     return shutil.which(name) or name
@@ -83,6 +110,13 @@ def kill_group(proc: subprocess.Popen) -> None:
             proc.kill()
     except Exception:
         pass
+
+
+def signal_group(pgid: int, sig: int) -> None:
+    """Send `sig` to POSIX process group `pgid` (`os.killpg`). Windows has no process groups to signal: does nothing
+    there (stop a tree with `kill_group` or `taskkill /T`). Raises OSError as `os.killpg` does."""
+    if not WINDOWS:
+        os.killpg(pgid, sig)
 
 
 @contextlib.contextmanager
@@ -164,7 +198,7 @@ def utf8_rerun(argv: list[str]) -> int | None:
     code; None when no rerun is needed (not Windows, already UTF-8, or PYTHONUTF8=0 asks for the legacy code page)."""
     if not WINDOWS or _utf8_mode() or os.environ.get("PYTHONUTF8") == "0":
         return None
-    return subprocess.run([sys.executable, "-m", "dockitchen", *argv], env={**os.environ, "PYTHONUTF8": "1"}).returncode
+    return subprocess.run(dockitchen_cmd(*argv), env=dockitchen_env({**os.environ, "PYTHONUTF8": "1"})).returncode
 
 
 _STILL_ACTIVE = 259     # GetExitCodeProcess's code for a process that has not exited

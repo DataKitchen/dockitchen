@@ -1,0 +1,300 @@
+/* Documents page (Design call 3, Task 3): the table of every document in the workspace, the mockup's #v-documents.
+   Text from the workspace reaches the DOM only through DK.el (textContent). The page re-draws on the `docs`, `doc`
+   and `jobs` events (it subscribes itself, so the shell leaves it alone). The document menu items `Open` and
+   `Delete…` are registered here for every page that opens DK.docMenu. */
+(function () {
+  'use strict';
+  var el = DK.el;
+
+  // ---------- state kept across redraws ----------
+  var data = null;                 // the last /api/documents answer, null before the first
+  var loadError = null;
+  var byName = {};
+  var q = '', ftpl = '', fpub = '';
+  var confirming = null;           // the document whose delete confirm row is open
+  var handlers = [];
+  var seq = 0;
+  var ui = {};                     // the page's own nodes
+
+  // ---------- helpers ----------
+  function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function when(iso) {             // "Today, 14:32", "Yesterday, 09:05", "12 Dec, 16:40", "3 Mar 2026, 10:00"
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var now = new Date(), t = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    var day = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+    var diff = Math.round((day(now) - day(d)) / 86400000);
+    if (diff === 0) return 'Today, ' + t;
+    if (diff === 1) return 'Yesterday, ' + t;
+    var m = d.toLocaleString('en-GB', { month: 'short' });
+    return d.getDate() + ' ' + m + (d.getFullYear() === now.getFullYear() ? '' : ' ' + d.getFullYear()) + ', ' + t;
+  }
+  function liveHref(d, site) {     // where the published page can be opened from the app, or null
+    var u = d.published && d.published.url;
+    if (typeof u !== 'string' || !u) return null;
+    if (/^https?:\/\//i.test(u)) return u;
+    if (u.charAt(0) === '/' && site) return site.replace(/\/$/, '') + u;
+    return null;
+  }
+  function liveLink(d, site) {
+    var href = liveHref(d, site);
+    if (!href) return null;
+    var l = el('a', 'url purl', d.published.url);
+    l.href = href; l.target = '_blank'; l.rel = 'noopener';
+    l.title = href + ' (opens in a new tab)';
+    return l;
+  }
+  // The table's wrapper scrolls sideways, which would clip a menu opened on the last row: float it over the page,
+  // under the button (or above it when there is no room), and keep it with the button while the page scrolls
+  // (opening a menu moves focus, which can scroll a phone's page; that must not close it).
+  function floatMenu(btn) {
+    var m = btn.parentNode.querySelector('.menu');
+    if (!m) return;
+    m.style.position = 'fixed';
+    m.style.left = 'auto';
+    var place = function () {
+      if (!m.isConnected) { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); return; }
+      var r = btn.getBoundingClientRect();
+      m.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+      var top = r.bottom + 4;
+      if (top + m.offsetHeight > window.innerHeight - 8 && r.top - 4 - m.offsetHeight >= 8) top = r.top - 4 - m.offsetHeight;
+      m.style.top = Math.max(8, top) + 'px';
+    };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+  }
+  function menuOpen() { return !!document.querySelector('.ac .menu'); }
+
+  // ---------- the document menu (shared with the document page) ----------
+  DK.docMenu.add({ label: 'Open', order: 10, run: function (doc) { DK.go('/docs/' + encodeURIComponent(doc)); } });
+  DK.docMenu.add({
+    label: 'Delete…', order: 90, danger: true, sub: 'Removes the document and its drafts',
+    enabled: function (doc) {
+      var d = byName[doc];
+      return d && d.delete_block ? d.delete_block : true;
+    },
+    run: function (doc) {
+      if (byName[doc] && ui.body) confirmDelete(byName[doc]); else DK.go('/documents');
+    }
+  });
+
+  // ---------- table ----------
+  function filtered() {
+    var all = (data && data.documents) || [], needle = q.trim().toLowerCase();
+    return all.filter(function (d) {
+      if (needle && (d.title + ' ' + (d.template_label || '')).toLowerCase().indexOf(needle) < 0) return false;
+      if (ftpl && d.template !== ftpl) return false;
+      if (fpub === 'pub' && !d.published) return false;
+      if (fpub === 'unpub' && d.published) return false;
+      return true;
+    });
+  }
+
+  function row(d) {
+    var site = data.site_url, tr = el('tr', 'row'), link = liveLink(d, site);
+    tr.dataset.doc = d.doc;
+    var t = el('td', 'tcol'), a = el('a', 't1', d.title);
+    a.href = '/docs/' + encodeURIComponent(d.doc);
+    a.title = d.title;
+    t.append(a, el('div', 'guide', d.problem ? "Can't read this document: " + d.problem : d.guide));
+    if (link) { var m = el('div', 'only-sm sub'); m.append(liveLink(d, site)); t.append(m); }
+    var st = el('td'); st.append(el('span', 'st ' + d.tone, d.word));
+    var last = el('td', 'hide-sm sub');
+    if (d.last_step) {
+      var l = el('a', null, d.last_step.label);
+      l.href = '/docs/' + encodeURIComponent(d.doc) + '/steps/' + encodeURIComponent(d.last_step.id);
+      l.title = 'Open the document at this step';
+      last.append(l);
+    } else last.append(d.problem ? '—' : 'Brief saved');
+    var pub = el('td', 'hide-sm');
+    if (d.published) {
+      pub.append(el('div', null, d.published.label));
+      var pl = liveLink(d, site); if (pl) pub.append(pl);
+    } else pub.append(el('span', 'sub', 'Not published'));
+    var ch = el('td', 'hide-sm sub nw');
+    ch.append(el('div', null, d.changed_by || ''), el('div', null, when(d.changed_at)));
+    var act = el('td'); act.style.textAlign = 'right';
+    var w = el('div', 'menuwrap'), mb = el('button', 'btn sm', '⋯');
+    mb.type = 'button';
+    mb.setAttribute('aria-haspopup', 'menu');
+    mb.setAttribute('aria-expanded', 'false');
+    mb.setAttribute('aria-label', 'Actions for ' + d.title);
+    mb.onclick = function (e) {
+      e.stopPropagation();
+      if (mb.getAttribute('aria-expanded') === 'true') { DK.closeMenus(); return; }
+      DK.docMenu.open(mb, d.doc);
+      floatMenu(mb);
+    };
+    w.append(mb); act.append(w);
+    tr.append(t, el('td', 'hide-sm nw', d.template_label || '—'), st, last,
+              el('td', 'num hide-sm', d.words ? d.words.toLocaleString('en-US') : '—'), pub, ch, act);
+    tr.onclick = function (e) { if (!e.target.closest('a,button,.menu')) DK.go('/docs/' + encodeURIComponent(d.doc)); };
+    return tr;
+  }
+
+  function emptyRow(title, text, button) {
+    var tr = el('tr'), td = el('td'), e = el('div', 'empty');
+    td.colSpan = 8;
+    e.append(el('b', null, title), el('span', null, text));
+    if (button) { e.append(el('br')); var b = el('a', 'btn pri', 'Choose a template'); b.href = '/templates'; e.append(b); }
+    td.append(e); tr.append(td);
+    return tr;
+  }
+
+  function fillTemplates() {
+    var sel = ui.tpl, names = ((data && data.templates) || []).map(function (t) { return t.name; });
+    if (ftpl && names.indexOf(ftpl) < 0) ftpl = '';
+    var opts = [new Option('All templates', '')];
+    ((data && data.templates) || []).forEach(function (t) { opts.push(new Option(t.label, t.name)); });
+    sel.replaceChildren.apply(sel, opts);
+    sel.value = ftpl;
+  }
+
+  function draw() {
+    if (!ui.body) return;
+    var body = ui.body, count = ui.count;
+    body.replaceChildren();
+    if (loadError) {
+      body.append(emptyRow('Documents could not be loaded', loadError));
+      count.textContent = '';
+      return;
+    }
+    if (!data) { count.textContent = ''; return; }
+    byName = {};
+    data.documents.forEach(function (d) { byName[d.doc] = d; });
+    fillTemplates();
+    var all = data.documents, list = filtered();
+    list.forEach(function (d) { body.append(row(d)); });
+    if (!list.length) {
+      if (all.length) body.append(emptyRow('No documents match', 'Clear the search or the filters.'));
+      else body.append(emptyRow('No documents yet', 'Start one from a template.', true));
+    }
+    count.textContent = list.length === all.length ? plural(all.length, 'document') : list.length + ' of ' + all.length + ' documents';
+    if (confirming && byName[confirming]) showConfirm(byName[confirming], false);
+    else confirming = null;
+  }
+
+  // ---------- delete ----------
+  function showConfirm(d, focus) {
+    var tr = ui.body.querySelector('tr[data-doc="' + CSS.escape(d.doc) + '"]');
+    if (!tr) return;
+    var old = ui.body.querySelector('.cfrow');
+    if (old) old.remove();
+    confirming = d.doc;
+    var cf = el('tr', 'cfrow'), td = el('td'), p = el('div', 'in');
+    td.colSpan = 8;
+    p.append(el('span', null, 'Delete "' + d.title + '" and all its drafts? It was never published. You can get it back from git.'));
+    var bt = el('span', 'bt'), no = el('button', 'btn sm', 'Cancel'), yes = el('button', 'btn sm danger', 'Delete document');
+    no.type = yes.type = 'button';
+    var err = el('p', 'err sub'); err.setAttribute('role', 'alert'); err.hidden = true;
+    no.onclick = function () { confirming = null; cf.remove(); };
+    yes.onclick = function () {
+      yes.disabled = no.disabled = true;
+      err.hidden = true;
+      DK.api('/api/docs/' + encodeURIComponent(d.doc) + '/delete', { method: 'POST', body: {} }).then(function (r) {
+        confirming = null;
+        showNote(r && r.warnings && r.warnings.length ? 'Deleted "' + d.title + '". ' + r.warnings.join(' ') : '');
+        load();
+      }, function (e) {
+        yes.disabled = no.disabled = false;
+        err.textContent = (e && e.error) || 'The document could not be deleted.';
+        err.hidden = false;
+      });
+    };
+    bt.append(no, yes); p.append(bt, err); td.append(p); cf.append(td); tr.after(cf);
+    if (focus !== false) no.focus();
+  }
+  function showNote(text) {
+    if (!ui.note) return;
+    ui.note.textContent = text;
+    ui.note.hidden = !text;
+  }
+  function confirmDelete(d) { showConfirm(d, true); }
+
+  // ---------- loading ----------
+  function load() {
+    var mine = ++seq;
+    return DK.api('/api/documents').then(function (r) {
+      if (mine !== seq) return;
+      data = r; loadError = null;
+      redraw();
+    }, function (e) {
+      if (mine !== seq) return;
+      if (!data) { loadError = (e && e.error) || 'The documents could not be read.'; redraw(); }
+    });
+  }
+  function redraw() {              // never pull a menu out from under a hand
+    if (menuOpen()) { setTimeout(function () { if (ui.body) redraw(); }, 800); return; }
+    draw();
+  }
+
+  // ---------- page ----------
+  function render(main) {
+    var ph = el('div', 'ph'), head = el('div'), acts = el('div', 'acts'), nu = el('a', 'btn pri', 'New document');
+    nu.href = '/templates';
+    acts.append(nu);
+    head.append(el('h1', null, 'Documents'), el('p', null, 'Every document in this workspace. Open one to see its flow and its latest text.'), acts);
+    ph.append(head);
+
+    var tb = el('div', 'toolbar');
+    var c1 = el('label', 'ctl'), search = el('input');
+    search.type = 'search'; search.placeholder = 'Title or template'; search.value = q;
+    search.setAttribute('autocomplete', 'off');
+    c1.append(el('span', null, 'Search'), search);
+    var c2 = el('label', 'ctl fit'), sel = el('select');
+    c2.append(el('span', null, 'Template'), sel);
+    var c3 = el('div', 'ctl fit'), lab = el('span', null, 'Published'), seg = el('div', 'seg');
+    lab.id = 'pubseg-l';
+    seg.setAttribute('role', 'group'); seg.setAttribute('aria-labelledby', 'pubseg-l');
+    [['', 'All'], ['pub', 'Yes'], ['unpub', 'No']].forEach(function (o) {
+      var b = el('button', null, o[1]);
+      b.type = 'button'; b.dataset.p = o[0];
+      b.setAttribute('aria-pressed', String(fpub === o[0]));
+      b.onclick = function () {
+        fpub = o[0];
+        Array.prototype.forEach.call(seg.children, function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+        draw();
+      };
+      seg.append(b);
+    });
+    c3.append(lab, seg);
+    var count = el('span', 'count'); count.setAttribute('aria-live', 'polite');
+    tb.append(c1, c2, c3, count);
+
+    var wrap = el('div', 'panel tablewrap'), table = el('table'), thead = el('thead'), hr = el('tr'), body = el('tbody');
+    [['Title', ''], ['Template', 'hide-sm'], ['Status', ''], ['Last step', 'hide-sm'], ['Words', 'num hide-sm'],
+     ['Published', 'hide-sm'], ['Changed', 'hide-sm']].forEach(function (c) { hr.append(el('th', c[1] || null, c[0])); });
+    var last = el('th'), sr = el('span', 'sr', 'Actions');
+    last.append(sr); hr.append(last);
+    thead.append(hr); table.append(thead, body); wrap.append(table);
+    var note = el('p', 'sub note'); note.setAttribute('role', 'status'); note.hidden = true;
+    main.append(ph, tb, note, wrap);
+
+    ui = { note: note, body: body, count: count, tpl: sel, search: search };
+    search.oninput = function () { q = search.value; draw(); };
+    sel.onchange = function () { ftpl = sel.value; draw(); };
+
+    ['docs', 'doc', 'jobs'].forEach(function (type) {
+      var fn = function () { load(); };
+      DK.on(type, fn);
+      handlers.push([type, fn]);
+    });
+    if (data) draw();
+    load();
+  }
+  function leave() {
+    handlers.forEach(function (h) { DK.off(h[0], h[1]); });
+    handlers = [];
+    ui = {};
+    seq++;
+    confirming = null;
+  }
+
+  DK.page('documents', {
+    match: /^\/(?:documents)?\/?$/, tab: 'documents', render: render, leave: leave,
+    title: function () { return 'Documents'; }
+  });
+})();

@@ -35,6 +35,14 @@ The personas folder (`writers/`, `reviewers/`, `judges/`, ...). Default: `person
 
 The publish destinations folder. Default: `destinations` at the workspace root.
 
+A destination file (`<destinations>/<name>.yaml`) also reads these keys, besides `label`, `how` and `settings`:
+
+- `runs`: who publishes to it. `server-queue` (the publish server, from a request), `local` (this computer, by
+  `dockitchen publish --to` or the app's Publish box) or `claude-session` (only from a Claude session; the app does
+  not publish it).
+- `preview`: `linkedin` shows the Publish box a LinkedIn preview of the text, cut with "…see more" at 210
+  characters. Default: no preview.
+
 When `$WRITER_DOCS` is set (a test sandbox), `$WRITER_DOCS/templates`, `$WRITER_DOCS/personas` and
 `$WRITER_DOCS/destinations` win over these three keys. Production never sets it.
 
@@ -124,7 +132,8 @@ Workspace defaults for the engine, as a map. Default: `{}`.
   voice)`.
 - `meta_review: {persona, model, priorities, max_picks, auto}`: the meta-review settings before a template's
   `review.meta`. Unset keys keep the engine's defaults (`judges/meta-reviewer`, the engine's judge model, no
-  priorities, no cap, on).
+  priorities, no cap, on). With `auto` off a review round does not apply the meta-reviewer's picks on its own; the
+  app's **Review this draft** still runs the meta-review to get the picks, and only the apply waits for Rebuild.
 - `models: {template: <model>}`: the model `dockitchen save-template --from` asks for a template's shape and rules.
   Unset, it uses the engine's judge model.
 

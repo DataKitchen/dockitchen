@@ -3,7 +3,7 @@
 `dockitchen [--workspace <name|path>] [--json] [--respect-claims] <command> ...`. `--workspace` works with every
 command and may stand anywhere on the line; see [the user config](user-config.md) for how a workspace is chosen.
 
-- `--json` works with every command (not `hook`, `mcp` or `job run`) and may stand anywhere before `--`. Stdout is
+- `--json` works with every command (not `hook`, `mcp`, `job run` or `app`) and may stand anywhere before `--`. Stdout is
   then one JSON object: the command's own, or `{"error": "...", "code": 2}` when it fails. See
   [`--json` output](json-output.md) for each command's keys and schema file.
 - `--respect-claims` (or `DOCKITCHEN_RESPECT_CLAIMS=1`, which child processes inherit) makes a command that makes
@@ -91,6 +91,15 @@ over the keychain. `--test` makes one real call, which costs a few tokens: `max_
 one-word prompt for the CLIs. It prints the reply and the token counts, or `<backend> test failed: <reason>` and exit 1. `--model` picks the model
 (default: the writer model when it runs on this backend, else a small one; `litellm` and `codex-cli` need `--model`).
 
+`dockitchen connect model --set-role ROLE=MODEL` sets one model role for the whole workspace: it edits that one key
+under `defaults.models` in `dockitchen.workspace.yaml` as text and leaves every other byte, comments included, as it
+was. `ROLE` is one of `writer`, `reviewer`, `meta-review`, `design`, `template`, or `judge` (the same as `meta-review`,
+the judge model's role). It prints `defaults.models.<role>: <model>`. When `defaults.models` is not a plain block
+mapping (a `{...}` flow mapping, or an empty key) it exits 2 with `edit defaults.models in dockitchen.workspace.yaml
+by hand`. Under `git.sync: auto` it pulls first, commits only that file (`DocKitchen: set <role> model`) and pushes, as the other
+commands do; it refuses when the file already has uncommitted changes. With `git.sync: manual` it only writes the file.
+`--json` adds `commit` (the sha, or null). A `models:` role in your user config still wins over it.
+
 ### `dockitchen commit`
 
 `dockitchen commit -m <msg> [--requested-by <v>] [--push] <paths>...` commits exactly these paths in the workspace's
@@ -98,6 +107,15 @@ repo with your git identity. When `--requested-by` or `$DOCKITCHEN_REQUESTED_BY`
 `Requested-by: <v>` line (the flag wins). `--push` pushes the commit, but only when it is the one commit ahead of the
 upstream; otherwise it prints `not pushed: <n> other commits are waiting; push them yourself`. When nothing under the
 paths has changed (a command under `git.sync: auto` committed them already) it prints `nothing to commit` and exits 0.
+
+### `dockitchen sync`
+
+`dockitchen sync [--pull | --push]` brings the workspace's repo level with its remote; with neither flag it does both,
+pull first. Pull is fast-forward only (it never merges, and says why when it cannot). Push happens only when the branch
+is ahead of its upstream, and never forces: a rejected push gets one `pull --rebase` and one more push. It prints
+`pulled <n> commits` or `up to date`, then `pushed <n> commits` or `nothing to push`. With `--json` it adds `branch`,
+`pulled`, `pushed`, `ahead` and `behind` (the last two as they stand after the run). A workspace with no git remote
+exits 2 with `no remote`; so does a branch with no upstream.
 
 ## Org pack and checks
 
@@ -253,7 +271,8 @@ document's panel (the template's), the same panel the review after a draft uses.
 name.key=value] [--then review|none|loop:<until>[:<rounds>]] [--pick human|judge] [--resume] [--yes]` tries several
 versions from one step. `--versions-file FILE` reads the versions from a YAML file, a mapping of version name to its
 instruction, so an instruction with quotes, a `$` or several lines needs no escaping; use it in place of `--version`
-(the MCP `branch` tool does). Without `--yes` it shows the plan and the model-call count and changes nothing.
+(the MCP `branch` tool does). A version's value may also be a mapping, `name: {instruction: ..., label: ...}`, to give
+its label (shown on the canvas) without a `--version-set`; a plain string still means the instruction. Without `--yes` it shows the plan and the model-call count and changes nothing.
 
 ### `dockitchen comment add`
 
@@ -327,13 +346,27 @@ exist or are not valid refuse the whole batch before anything is created (exit 2
 required input, a stopped draft) is reported and the other rows go on; the last line is `<n> done, <m> failed`, and
 the command exits 1 when any row failed.
 
+### `dockitchen again` and `dockitchen template rule add`
+
+`dockitchen again <doc> <new-doc> [--input KEY=VALUE]... [--inputs-file F]` makes a new document on the same template
+as `<doc>`, with `<doc>`'s inputs copied and the given ones replacing them (`title` and `question` are not copied: a
+new document needs its own). `--inputs-file F` is a YAML map `KEY: TEXT` with the meaning of repeated `--input`; the
+result is byte for byte what the same flags give, and a flag wins over the file.
+
+`dockitchen template rule add <template> (<rule> | --rule-file F) [--by NAME]` adds a must/never line to a template
+and commits it. `--rule-file F` reads the line from `F` (trailing newlines dropped) so free text need not travel on
+the command line; give the rule or the file, not both.
+
 ### `dockitchen save-template`
 
-`dockitchen save-template <doc> <template> [--input KEY=TEXT]... [--extends T] [--yes]` makes a new template from one
+`dockitchen save-template <doc> <template> [--input KEY=TEXT]... [--inputs-file F] [--extends T] [--yes]` makes a new template from one
 document:
 
 - `brief.md` is the document's seed, without the template markers. Each `--input KEY=TEXT` replaces `TEXT` in it with
   `{KEY}` and adds `KEY` as a required input. Text the seed does not contain is an error (exit 2).
+  `--inputs-file F` reads the same pairs from a YAML map `KEY: TEXT` (every value text), so the text never has to
+  travel on the command line; the result is byte for byte what the same `--input` flags give. Pairs from the file
+  come first, then the flags.
 - `shape.md` lists the `##` headings of the document's `main` version, in order. The template's own
   `shape.required` is empty; the sections its destinations require are added, or the template would not load.
 - The steps come from the document's template snapshot (their instruction files are copied into the new folder), the
@@ -519,9 +552,13 @@ A request the queue refuses (a setting it does not allow, an unknown target) is 
 others, so a daily job does not fail on it for ever.
 
 `dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...] [--dry-run]` does one publish by hand
-with the queue's rules: the destination must run as `server-queue`, `--set` takes only the keys a request may set,
-and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0 done, 1 failed, 2 bad
-arguments.
+with the queue's rules: the destination runs as `server-queue`, or as `local` when its `how` is a publisher this machine has (the app's
+Publish box uses that for a destination the server queue does not run); a `claude-session` destination is never
+published from here. `--set` takes only the keys a request may set (`--set-file KEY=FILE` is the same with the value
+read from a file), and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0
+done, 1 failed, 2 bad arguments. With `--dry-run` nothing is written, nothing is pulled or committed, and the result
+(`record` in `--json`) also has `problems` (what the destination refuses; empty when it is ready) and `preview` (what
+the publish would do; left out when there are problems).
 
 A request records `saved_with: dockitchen <version>`, the version that made it. The queue refuses a request made by a
 newer version than its own with `saved with dockitchen X; upgrade the server to dockitchen X` and marks it `failed`, like
@@ -589,6 +626,23 @@ job's exit code (null until it has finished).
 with that command's exit code. With `--json` it prints that command's JSON object (a failed job's error object, exit
 2). A job still running prints its status (exit 0); a lost job exits 2.
 
+### `dockitchen job cancel`
+
+`dockitchen job cancel <id> [--json]` stops a running job. It marks the job `cancelled`, then waits (at most 60
+seconds) for a git commit, pull or push in progress to finish, so it never cuts one off. It stops the job's process
+and every process it started (a model backend's or a plugin's too), removes the half-written run folders of the
+command it cut off, and drops each step the job added whose run did not finish, newest first, so the document is as
+it was before the job, apart from the steps whose run finished. Each drop is its own command: under `git.sync: auto`
+it is its own commit, and commits the job made but had not pushed are pushed. A step that cannot be dropped is named
+in a warning. A job that has finished cannot be cancelled (exit 2); a `lost` job can: nothing is stopped (its process
+is gone), and what it left half done is dropped. `--json` puts `job`, `status` (`cancelled`) and `dropped`.
+
+While a job runs, each model call writes `dockitchen-progress: call done <seconds>` to its log. `job status` counts
+those lines: `done_calls`, `estimate_calls` (what its starter expected), `percent` (at most 95 until it is done, 100
+then), `left_s` (seconds left: the calls left times this job's seconds per call, else the mean of the last 20 finished
+jobs, else 30, less the time since the last call; at least 1), `label`, `added_steps` and `ran_steps` (the
+steps whose run finished during the job).
+
 ### `dockitchen mcp`
 
 See [Using it from AI tools](../how-to/use-it-from-ai-tools.md) for the client configuration of Claude Desktop, Codex
@@ -615,6 +669,101 @@ patterns, so none can start with `-`; free text (an instruction, review points, 
 branch version's instruction) goes to the command through a file. A note, a quote or a publish setting may not hold
 `{step}` or `{file:...}`. Outside any workspace the server still starts and lists its tools; each tool answers
 `no workspace: <why>`.
+
+## The app
+
+### `dockitchen app`
+
+`dockitchen app [--port N] [--no-browser]` serves the workspace as a local web app on 127.0.0.1 only and prints
+`DocKitchen app: http://127.0.0.1:<port>/?t=<token>` (a new token each launch; open the app with this link), then
+`Site: http://127.0.0.1:<port>/` when the workspace has a `site/` folder, then `Press Ctrl-C to stop.` It opens the
+browser on the link unless `--no-browser`; `--port 0` (the default) lets the system pick a free port. Ctrl-C stops it
+(exit 0). Outside a workspace it exits 2. It takes no `--json`.
+
+The token belongs to this launch. A browser that has not opened the app's current link has no cookie for it, so an old
+link, or a step's `open:` link, shows a 401 page that says to open the app with the link `dockitchen app` printed: run `dockitchen app` again. The `site/`
+folder is checked at start: one added while the app runs is served from the next start. While the app runs on a
+workspace, each step-making command prints `open: <link>` before its result and adds `url` to its `--json`; with no
+app running on that workspace they print and add nothing. See
+[Start, review and publish from the app](../how-to/use-the-app.md).
+
+## Security
+
+
+### `dockitchen trust list`
+
+Code from a workspace, a template or an org pack runs only after you approve it on your computer: a python step file
+and the code it can import (every .py in the document's recipe, its template snapshot included, or in the `actions`
+folder), a writer voice's `check.py` (a draft in that voice, a guard step, `dockitchen test`), a step plugin named by
+the workspace's or the org pack's `plugins:` map (its manifest and every .py in its folder and below; `dockitchen
+plugin check` asks too, since checking a step runs it), a destination plugin file (and the publisher files in its
+folder and below), a template plugin's `venv` (and the `plugin_pythonpath` folders' .py files), and a `command`
+destination's `argv` as the publish resolves it. Installed packages and DocKitchen's own code never ask. An approval
+is for a file's content, kept in `~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when
+that is set): a changed file asks again; moving or copying it does not (a new document's template copy runs without
+asking when the template's code was approved). A `command` destination's approval is for its name and argv together;
+a `venv`'s is for that venv (its path, `pyvenv.cfg`, interpreter, and the site-packages files that run at start:
+`.pth`, `sitecustomize.py`, `usercustomize.py`), so approving one venv never approves another. A venv is trusted as a
+whole install: a module changed inside it does not ask again. An approval is of one kind (a file, a command, a venv):
+a file's never approves a command or a venv with the same sha256. The code that runs is the bytes that were checked, read once. Approvals never go into a
+document, a prompt or a replay. Replay (`dockitchen replay`, `check-replay`) stops at a refused step like at any
+failed step: it exits 1, not 2.
+
+On a terminal the command that wants to run the code shows it and asks `Run it? [y/N]`. Anywhere else (the app's
+jobs, an MCP client, CI, `--json`) it refuses, exits 2 with `unapproved code: <kind> <path> (<source>); approve it with
+dockitchen trust approve <path>, or in the app`, and records the item in `.dockitchen/trust/pending/`. The app then
+shows "This document runs code from <source>" with the code's first lines; "Run it" approves it and starts the job
+again.
+
+`dockitchen trust list [--pending] [--json]` prints one line per approved file and per pending item:
+`<sha12>  <kind>  <source>  <path>  approved|pending`. `--pending` lists only what this workspace refused and nobody
+approved since. `--json` puts `items`, each `{sha256, kind, name, source, path, status}`.
+
+### `dockitchen trust approve`
+
+`dockitchen trust approve <path>... | --pending | --from-audit <file> [--yes] [--json]` shows each item (kind, source,
+path, sha and its first 40 lines) and approves it as it is now. `--pending` takes everything this workspace refused
+whose file is unchanged since; `--from-audit` takes the `runs_code` list of `dockitchen audit --json`, refusing an
+entry whose file changed since the audit. Without `--yes` it asks on a terminal and exits 2 anywhere else. `--json`
+puts `approved` (the items) and `refused` (`{path, reason}`).
+
+### `dockitchen trust forget`
+
+`dockitchen trust forget <sha> [--json]` forgets an approval (the sha256, or its first 12 characters as `trust list`
+shows them): the next run asks again. `--json` puts `forgot`.
+
+The global `--trust-all` (or `DOCKITCHEN_TRUST=all`) runs every piece of code without asking for this run and its
+child commands, with one warning on stderr: for CI and other non-interactive runs of a workspace you trust.
+`DOCKITCHEN_TRUST=refuse` never asks, also on a terminal. `DOCKITCHEN_TRUST_FILE=<path>` adds approvals from another
+file in the same format (read only).
+
+
+### `dockitchen audit`
+
+`dockitchen audit [--json]` lists everything in the workspace that can run code, and every network host DocKitchen
+will talk to. It writes nothing and syncs nothing, and it never imports or runs the code it lists. Like every
+command, it first checks the workspace's `requires`, which loads the org pack: a pinned pack that is not on this
+machine yet is fetched into the cache then. Outside a workspace it exits 2.
+
+`runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the
+workspace's `steps/*.py`, its `actions` and `plugin_pythonpath` folders, every `.py` in the template folders, a
+writer voice's `check.py`, each document's recipe python steps and every `.py` in its recipe), `step-plugin`,
+`backend-plugin` and `destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and its org pack
+with every `.py` beside each manifest or publisher file, installed entry points and the bundled code),
+`command-destination` (a destination, a template's `set:`, a document's template snapshot or a publish step that
+runs an `argv`, with the argv the publish resolves) and `venv` (the workspace's `venvs`). The source is `workspace`, `pack:<name>`, `template:<name>`,
+`document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by install; everything
+else asks before it runs.
+
+`talks to:` has one line per host, `<host>  <why>  (<from>)`, where `why` is `model` (the provider host of each
+model named: the roles' configured models, a step's, a template step's or a reviewer's `model:`, a document's
+recorded models; `anthropic` is `api.anthropic.com` or `$ANTHROPIC_BASE_URL`'s host, `litellm` the host of the
+model's provider or its base URL variable), `git` (each git remote's url and pushurl, after `insteadOf` rewrites), `org-pack` (the pack's repo), `destination` (a destination's URL) or `notify` (a `notify:` secret's URL). A
+line shows the host only, never a path or a query, where a webhook keeps its secret. `claude-cli` and `codex-cli`
+talk to their CLI's own hosts, which a `note:` line says; the `fake` backend talks to no one.
+
+With `--json`: `{workspace, runs_code: [{kind, name, path, source, sha256, runs, trusted_by_install}], hosts: [{host,
+port, why, from}], notes}`. `dockitchen trust approve --from-audit <file>` reads that `runs_code` list.
 
 ## Hooks
 

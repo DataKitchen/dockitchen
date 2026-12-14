@@ -1,0 +1,19 @@
+/* The trust prompt (Task 8): the mockup's confirm dialog (#c-confirm: centred box, title, list, a line of buttons on
+   the right) as a native modal dialog, with each item's first lines in a code block. */
+.ac.trustdlg { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg);
+  box-shadow: var(--shadow); padding: 20px 22px; width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+  overflow: auto; }
+.ac.trustdlg::backdrop { background: rgba(10, 20, 15, .35); }
+.ac.trustdlg h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.ac.trustdlg .why { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; }
+.ac.trustdlg .items { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.ac.trustdlg .items > li { min-width: 0; }
+.ac.trustdlg .what { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 14px; }
+.ac.trustdlg .kind { font-weight: 600; }
+.ac.trustdlg .path { overflow-wrap: anywhere; min-width: 0; flex: 1 1 100%; }
+.ac.trustdlg .meta { color: var(--muted); font-size: 12.5px; margin: 2px 0 6px; }
+.ac.trustdlg pre.code { margin: 0; padding: 8px 10px; background: var(--sunken); border: 1px solid var(--line);
+  border-radius: 6px; font: 12px/1.45 var(--mono); max-height: 240px; overflow: auto; white-space: pre; }
+.ac.trustdlg .err { margin: 0 0 12px; color: var(--danger); font-size: 13.5px; }
+.ac.trustdlg .row { display: flex; gap: 8px; justify-content: flex-end; }
+@media (max-width: 480px) { .ac.trustdlg { padding: 16px; } }

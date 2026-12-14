@@ -368,7 +368,7 @@ def _env(root: Path) -> dict:
     env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
     if portable.WINDOWS:
         env["PYTHONUTF8"] = "1"     # no re-run of the CLI with its argv (portable.utf8_rerun)
-    return env
+    return portable.dockitchen_env(env)
 
 
 def _object(stdout: str, code: int) -> dict:
@@ -409,7 +409,7 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str]) -> dict:
             for name, text in files.items():
                 (folder / name).write_bytes(text.encode("utf-8"))
         argv = _substitute(argv, folder)
-        proc = portable.popen_group([sys.executable, "-m", "dockitchen.mcp_tools"], cwd=root, env=_env(root),
+        proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env=_env(root),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None)
         try:
             out, _ = proc.communicate(json.dumps(["--json", *argv]).encode("utf-8"), timeout=TIMEOUT)

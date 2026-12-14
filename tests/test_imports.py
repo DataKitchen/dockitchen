@@ -41,11 +41,31 @@ SRC = PKG.parent
 # In the writer-app plan 2.5 "Look" change (2026-12-12) the canvas opens on the current version's text (an explicit
 # step link wins; "Waiting for your picks" opens on the picks), loses its header Template button and starts with "What
 # happened" closed (page behaviour only; the canvas is generated output, no recorded step input).
+# In Step 2.5 Task 4 (2026-12-13) flow_canvas.html gets an app mode, used only when the app serves it with
+# <html data-host="app">: a host bridge (window.__DK_HOST__ / window.DKCanvas), actions through HOST.act, slots, the
+# meta and colour key in the bottom bar. Served as a file or on claude.ai it runs exactly as before (page behaviour only).
+# Follow-up (2026-12-13): a draft box not written yet (a brief-only document's plan, from flow_canvas.build) is drawn
+# light with the draft's colour; CVL has no inherited names (page behaviour only).
+# Task 10 (2026-12-13): in app mode, DKCanvas.commentActions buttons show only on an open comment, never on a resolved
+# one, as the built-in "Make this a rule" (page behaviour only).
+# 2026-12-13 (Step 2.5 Task 12): a destination with `runs: local` is worded as published from this machine (flow_canvas.html's
+# Publish box help and confirm line, template_viewer.html's destination help), not as the git publish queue (page text only).
+# Task 10 follow-up (2026-12-13): in app mode, of overlapping comment lists only the newest answer is shown (page
+# behaviour only).
+# Task 16 (2026-12-13): in app mode, each inline comment note carries its comment's id (data-cid), so the app's thread
+# shows the body and the comment actions of a comment the canvas draws nowhere in the open box (page behaviour only;
+# claude mode unchanged).
+# Task 16 follow-up (2026-12-13, both modes, by the controller's ruling): "Review this draft" counts its reviewers and
+# calls in the singular or plural, and says what a review does when the meta-reviewer does not apply on its own
+# (`auto_meta` in the canvas data); the Delete, Locked, Loop, Branch and Pick dialogs lose their eyebrow line.
+# Final review fix (2026-12-13, Minor 13): with no reviewers listed and no meta-review call (claude mode, auto off)
+# "Review this draft" says "one model call per reviewer", not "about 0 model calls" (page text only; every other case
+# unchanged in both modes).
 ASSET_SHA256 = {
-    "flow_canvas.html": "6c2685bccfbb481a85acf13297d8ac37c3b85224d56e20d05c9b911056b23496",
+    "flow_canvas.html": "625555043621048f7f2dca03d2ea34359ff5815b5edd762dfc3d8ffe9239313f",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
-    "template_viewer.html": "eb550b031667e36cd5b9ae34365ed4e6d44cf76e85f788d52d6802b4dbeb605c",   # 2026-12-11: a pack base template's source label "(pack)"
+    "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

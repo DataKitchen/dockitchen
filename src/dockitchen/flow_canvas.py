@@ -587,6 +587,9 @@ def build(docname: str):
             edge(pk, nid, "your picks", dashed=True)
             if writer_persona: edge(writer_persona, nid, "system prompt", dashed=True)
 
+    first = not nodes and stale_from is None       # nothing has run (a brief only): the plan, drawn below
+    if first:
+        unrun_from = None
     # The open end: picks waiting, or the edited seed and the stale steps
     status, pending_calls = "Up to date", 0
     if lanes and lane_picks:
@@ -623,6 +626,10 @@ def build(docname: str):
                   else f"Not run yet: {pending_calls} model call{'s' if pending_calls != 1 else ''}")
         fx = -40 if stale_from is not None else x(c - len(steps[idx:])) - 40
         frames.append({"title": f"Not run yet  ·  {status}", "x": fx, "y": y0 - 70, "w": len(steps[idx:]) * (COL + GAP) - GAP + 80 + (COL + GAP if stale_from is not None else 0), "h": 370, "dashed": True})
+
+    if first:
+        status, pending_calls = _planned(docname, steps, node, edge, frames, x, rel, seed_now,
+                                         model_name(cfg.get("default_model", "")))
 
     if status == "Up to date":     # steps the engine counts stale (a template or plugin change), not only a brief edit
         try:
@@ -696,7 +703,9 @@ def build(docname: str):
         sid = ids.step_of(n["id"])
         if sid: n["step_label"] = step_no(sid)
     # header title: the latest draft's title; the brief's first line only before any draft exists
-    title = (read(seed_now).splitlines() or [docname])[0].lstrip("# ").strip()
+    # (a seed starts with a marker comment, `<!-- template:post@1 part:brief -->`, which is not a title)
+    lines = [ln.strip() for ln in read(seed_now).splitlines() if ln.strip() and not ln.strip().startswith("<!--")]
+    title = (lines or [docname])[0].lstrip("# ").strip()
     if docs_nodes:
         h1 = re.search(r"^# (.+)$", (docs_nodes[-1]["tabs"][0].get("text") or ""), re.M)
         if h1: title = h1.group(1).strip()
@@ -705,6 +714,11 @@ def build(docname: str):
         reviewers = review_panel(docname)
     except Exception:
         reviewers = []
+    try:     # does a review round end with the meta-reviewer applying its picks (the bar says what a review does)
+        from dockitchen.engine.cli import auto_meta
+        meta_auto = auto_meta(docname)
+    except Exception:
+        meta_auto = True
     try:     # "Delete from here" (2026-12-04): what deleting from each step removes, and what becomes current
         from dockitchen.engine.cli import prune_plan
         from dockitchen.engine.steps import list_steps as _ls
@@ -712,7 +726,7 @@ def build(docname: str):
     except Exception:
         prune = {}
     from dockitchen.library import page_labels
-    out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "template": template_data(docname), "prune": prune,
+    out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "auto_meta": meta_auto, "template": template_data(docname), "prune": prune,
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
            "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures(),
            **page_labels()}
@@ -729,6 +743,78 @@ def build(docname: str):
     if groups:
         out["loops"] = groups
     return out
+
+
+def _planned(docname, steps, node, edge, frames, x, rel, seed_now, model: str) -> tuple[str, int]:
+    """A document with a brief and nothing run yet (Step 2.5, 2026-12-13): what the first draft will do, as not-run
+    boxes. The inputs (the brief, the writer persona, the draft step's instruction), the first draft, the template's
+    steps after it, its review round, and the Publish oval when the template has a destination. Page data only: no
+    run, replay or hash reads it. Returns (status, model calls)."""
+    from dockitchen import doc_kind
+    from dockitchen.engine import templates_lib as tl
+    from dockitchen.engine.personas import engine_of as _eng
+    snap = tl.read_snapshot(docname)
+    tmpl = snap.template if snap is not None else {}
+    draft = next((st for st in steps if st.get("action") == "draft"), None)
+    persona_rel = step_persona(draft or {"persona": tmpl.get("voice") or ""})
+    persona_dir = ((writer_skill(persona_rel).parent if persona_rel.startswith("writers/") else find("personas", persona_rel))
+                   if persona_rel else None)
+    persona_file = (None if persona_dir is None else persona_dir if persona_dir.is_file()
+                    else next(iter(sorted(persona_dir.glob("*.md"))), None) if persona_dir.is_dir() else None)
+    sysp = read(persona_file) if persona_file else ""
+    seed = read(seed_now)
+    later = {"pending": True}
+    bid = node(id="seed-brief", kind="file", x=x(0), y=0, h=230, title="Brief (seed)", sub="recipe/seed.md",
+               summary=f"{words(seed):,} words", tabs=[{"label": "Seed", "text": seed, "edit": rel(seed_now)}])
+    pid = node(id="seed-persona", kind="file", x=x(0), y=300, h=230, title=persona_title(persona_rel) if persona_rel else "Writer persona",
+               sub="Writer persona = system prompt", summary=f"{words(sysp):,} words of house rules",
+               tabs=[{"label": "System prompt", "text": sysp, "edit": rel(persona_file) if persona_file else None}])
+    instr = (draft or {}).get("body") or "Write the first draft from the brief, in the template's shape."
+    sid = node(id=f"{draft['id']}-step" if draft else "first-step", kind="file", x=x(0), y=600, h=200, title="Step 1: Draft",
+               sub=f"recipe/steps/{draft['file'].name}" if draft else "not added yet", summary="Instruction for this step",
+               tabs=[{"label": "Instruction", "text": instr, "edit": rel(draft["file"]) if draft else None}])
+    frames.append({"title": "Inputs", "x": x(0) - 40, "y": -70, "w": COL + 80, "h": 940, "dashed": False})
+    what = "The first draft appears here. When it exists, this document opens on its text."
+    cid = node(id="first-call", kind="model", x=x(1), y=300, h=220, title=f"{model or 'The writer model'} writes", sub="Step 1 · Draft · not run yet", summary="Not run yet", **later,
+               tabs=[{"label": "What happens", "edit": None, "text": "One model call writes the first draft from the brief, "
+                      "the writer persona and the step instruction."}])
+    for a, lab in ((bid, "user prompt"), (pid, "system prompt"), (sid, "")):
+        edge(a, cid, lab)
+    out = node(id="first-out", kind="doc", x=x(2), y=270, h=280, title="First draft (not run)", sub="document.md · not run yet",
+               summary="Not run yet", tabs=[{"label": "What happens", "text": what, "edit": None}], **later)
+    edge(cid, out, "output", dashed=True)
+    frames.append({"title": "Step 1 · Draft  ·  1 model call", "x": x(1) - 40, "y": 210, "w": 2 * COL + GAP + 80, "h": 420, "dashed": True})
+    prev, col, calls = out, 3, 1
+    planned = [(f"{(s.get('label') or ACT.get(s.get('action'), s.get('action') or 'Step'))}",
+                snap.part(s.get("body")) if snap is not None else "", 1 if s.get("action") not in ("python", "edit") else 0)
+               for s in tmpl.get("steps") or [] if s.get("action") not in ("loop", "branch")]
+    panel = list((tmpl.get("review") or {}).get("panel") or [])
+    if panel:
+        n = sum(1 for r in panel if not _eng(r))
+        planned.append(("Review", "Reviewers:\n" + "\n".join(f"- {r}" for r in panel), n))
+    if panel and ((tmpl.get("review") or {}).get("meta") or {}).get("auto", True):
+        planned.append(("Meta-reviewer picks the points", "", 1))
+    for i, (label, body, n) in enumerate(planned, start=2):
+        nid = node(id=f"planned-{i}", kind="model", x=x(col), y=300, h=220, title=f"Step {i}: {label} (not run)",
+                   sub=f"{n} model call{'s' if n != 1 else ''}", summary="Runs after the first draft", **later,
+                   tabs=[{"label": "Step", "text": body or label, "edit": None}])
+        edge(prev, nid, "", dashed=True)
+        prev, col, calls = nid, col + 1, calls + n
+    if len(planned):
+        frames.append({"title": "Then  ·  not run yet", "x": x(3) - 40, "y": 230, "w": len(planned) * (COL + GAP) - GAP + 80,
+                       "h": 370, "dashed": True})
+    kinfo = doc_kind.for_doc(docname)
+    if kinfo["destinations"]:
+        px = x(col)
+        node(id="publish", kind="publish", x=px, y=355, w=240, h=110, title="Publish", summary="", suggest=kinfo["publish_target"],
+             destinations=kinfo["destinations"], tabs=[{"label": "Publish", "text": "", "edit": None, "publish": True}])
+        edge(prev, "publish", "", dashed=True)
+        frames.append({"title": "Publish", "x": px - 40, "y": 305, "w": 320, "h": 210, "dashed": False})
+    try:
+        calls = tl.call_count(tmpl)["total"] if tmpl else calls
+    except Exception:  # noqa: BLE001  (an odd template still draws)
+        pass
+    return f"Not run yet: {calls} model call{'s' if calls != 1 else ''}", calls
 
 
 def template_data(docname: str) -> dict:

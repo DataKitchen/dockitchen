@@ -146,6 +146,26 @@ def test_failed_call_stops_the_job(ws):
     assert "add alpha revise" not in (ws.root / jobs.DIR / started["job"] / "log.txt").read_text()
 
 
+@pytest.mark.parametrize("stop_on", [1, 2])
+def test_stop_on_1_ends_the_job_at_a_stop(ws, stop_on):
+    """A call that stops (exit 1: the fake backend has no answer) ends a `stop_on=1` job, whose code is then 1; by
+    default the job runs on after an exit 1, as before."""
+    ws.responses.write_text("[]")
+    started = jobs.start(ws.root, "revise", "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                      ["run", "alpha", "{step}", "--no-review", "--no-steps"],
+                                                      ["status", "alpha"]], stop_on=stop_on)
+    st = wait(started["job"], ws.root)
+    log = (ws.root / jobs.DIR / started["job"] / "log.txt").read_text()
+    assert "--- call 2 exit 1" in log, log
+    if stop_on == 1:
+        assert st["status"] == "done" and st["code"] == 1, st
+        assert "status alpha" not in log                                    # the call after the stop never ran
+    else:
+        assert st["status"] == "done" and st["code"] == 0, st
+        assert "--- call 3 exit 0" in log
+    assert ("stop_on" in json.loads((ws.root / jobs.DIR / started["job"] / "job.json").read_text())) == (stop_on == 1)
+
+
 def test_missing_step_for_substitution_fails(ws):
     started = jobs.start(ws.root, "x", "alpha", [["status", "alpha"], ["run", "alpha", "{step}"]])
     st = wait(started["job"], ws.root)
@@ -211,7 +231,8 @@ def test_status_progress_tail(ws):
     st = jobs.status(job_id, ws.root)
     assert st["status"] == "running" and st["progress"] == [f"line {i}" for i in range(4, 9)]
     assert set(st) == {"job", "tool", "doc", "status", "code", "started_at", "finished_at", "elapsed_s", "step",
-                       "path", "progress"}
+                       "path", "progress",
+                       "done_calls", "estimate_calls", "percent", "left_s", "label", "added_steps", "ran_steps"}   # 2.5 Task 7
     assert st["job"] == job_id and st["finished_at"] is None and st["elapsed_s"] >= 0
     assert jobs.result(job_id, ws.root) == {**st, "elapsed_s": jobs.result(job_id, ws.root)["elapsed_s"]}
 

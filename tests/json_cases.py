@@ -387,6 +387,40 @@ CASES.update({
     "claims": _claims_case,
 })
 
+# Step 2.5's commands: each task replaces only its own anchor line
+CASES.update({
+    # `sync` needs a remote: the lambda gives the case workspace a local bare one (idempotent), then runs `sync --pull`
+    "sync": lambda f: [[subprocess.run(a, cwd=cwd, env={**os.environ, **f.env}, capture_output=True, check=ck)
+                        for a, cwd, ck in (
+                            (["git", "init", "-q", "--bare", "remote.git"], f.root.parent, True),
+                            (["git", "remote", "add", "origin", str(f.root.parent / "remote.git")], f.root, False),
+                            (["git", "push", "-q", "-u", "origin", "main"], f.root, True))],
+                       ["sync", "--pull", "--json"]][1],
+
+
+    # 2.5 Task 7: a lost job (its worker gone mid-job, written by hand) is cancelled; nothing of it is left to drop
+    "job cancel": lambda f: ["job", "cancel", subprocess.run(
+        [sys.executable, "-c", "import json, sys\nfrom pathlib import Path\nfrom dockitchen import jobs\n"
+         "root = Path(sys.argv[1]); job = jobs.new_id(); d = jobs.ensure_dir(root) / job; d.mkdir()\n"
+         "(d / 'log.txt').write_text('')\n"
+         "(d / 'job.json').write_text(json.dumps({'id': job, 'tool': 'draft', 'doc': 'alpha', 'calls': [['status', "
+         "'alpha']], 'status': 'running', 'pid': None, 'started_at': '2026-12-13T10:00:00+00:00', 'workspace': "
+         "str(root), 'locked': True}))\nprint(job)", str(f.root)],
+        cwd=f.root, check=True, capture_output=True, text=True, env={**os.environ, **f.env}).stdout.strip(), "--json"],
+
+
+    # a python file to approve: written under the ignored state folder, so the workspace stays clean
+    "trust list": lambda f: ["trust", "list", "--json"],
+    "trust approve": lambda f: ["trust", "approve", [(f.root / ".dockitchen").mkdir(exist_ok=True),
+                                                     (f.root / ".dockitchen" / "step.py").write_text("def run(d, t, n, c):\n    return d\n"),
+                                                     str(f.root / ".dockitchen" / "step.py")][2], "--yes", "--json"],
+    "trust forget": lambda f: ["trust", "forget", json.loads(_must(CASES["trust approve"](f), f.env, f.root))[
+                               "approved"][0]["sha256"], "--json"],
+
+
+    "audit": lambda f: ["audit", "--json"],
+})
+
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)
 PUBLISH_FORMS: dict[str, Callable[[Fixture], list[str]]] = {
     "publish step": _publish_step_case,
