@@ -12,6 +12,17 @@ def run(doc: str, ctx: step_api.StepContext) -> str:
     mode = ctx.params.get("mode", "exe")
     if mode == "exe":
         return doc.rstrip("\n") + f"\n\nINTERPRETER {sys.executable} END\n"
+    if mode == "acme":
+        try:
+            import acmepkg  # noqa: F401
+            seen = "ACMEPKG visible"
+        except ImportError:
+            seen = "ACMEPKG hidden"
+        return doc.rstrip("\n") + f"\n\n{seen} {step_api.__name__}\n"
+    if mode == "assets":
+        Path(ctx.run_dir, "notes.txt").write_text("not an image\n")
+        ctx.add_asset("notes.txt")
+        return doc.rstrip("\n") + "\n\n![Y](elsewhere.png)\n"
     if mode == "image":
         Path(ctx.run_dir, "img-x.png").write_bytes(PNG)
         ctx.add_asset("img-x.png")

@@ -111,3 +111,75 @@ def test_max_calls_default_and_set(tmp_path):
     _configure(tmp_path, max_calls=2)
     assert plugin_max_calls("maker") == 2
     assert plugin_max_calls("no-such-plugin") == 1
+
+
+def test_plugin_venv_file_missing_stops(doc, tmp_path):
+    _configure(tmp_path, venv="alt")
+    _venvs(alt=tmp_path / "gone" / "bin" / "python")
+    _step(doc, "exe")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is not None and "venv 'alt' not found (looked for" in r.stop.detail
+
+
+def test_plugin_pythonpath_holds_only_dockitchen(doc, tmp_path, monkeypatch):
+    """The package's parent folder also holds another package: the venv's step cannot import it, but can import
+    dockitchen.step_api (a wheel install's parent is the whole site-packages, which would shadow the venv's own)."""
+    import shutil
+    import dockitchen
+    site = tmp_path / "site"
+    shutil.copytree(Path(dockitchen.__file__).parent, site / "dockitchen",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (site / "acmepkg").mkdir()
+    (site / "acmepkg" / "__init__.py").write_text("")
+    monkeypatch.setattr(dockitchen, "__file__", str(site / "dockitchen" / "__init__.py"))
+    link = tmp_path / "alt" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    _configure(tmp_path, venv="alt")
+    _venvs(alt=link)
+    _step(doc, "acme")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    assert "ACMEPKG hidden dockitchen.step_api" in (r.run_dir / "document.md").read_text()
+
+
+@pytest.mark.trust_gate
+def test_plugin_venv_is_trust_checked(doc, tmp_path):
+    from dockitchen import trust
+    link = tmp_path / "alt" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    cfg = tmp_path / "alt" / "pyvenv.cfg"
+    cfg.write_text(f"home = {Path(os.path.realpath(sys.executable)).parent}\n")
+    _configure(tmp_path, venv="alt")
+    _venvs(alt=link)
+    _step(doc, "exe")
+    with pytest.raises(trust.TrustRefused) as e:        # first the plugin's own files
+        run_step(doc, "s002", FakeBackend([]))
+    trust.approve(e.value.items, "pat")
+    with pytest.raises(trust.TrustRefused) as e:        # then the interpreter, as for a template plugin
+        run_step(doc, "s002", FakeBackend([]))
+    assert {i.kind for i in e.value.items} == {"venv"}
+    trust.approve(e.value.items, "pat")
+    assert run_step(doc, "s002", FakeBackend([])).stop is None
+    cfg.write_text(cfg.read_text() + "version = changed\n")                  # a changed venv asks again
+    with pytest.raises(trust.TrustRefused) as e:
+        run_step(doc, "s002", FakeBackend([]))
+    assert {i.kind for i in e.value.items} == {"venv"}
+
+
+def test_non_image_asset_stays_and_unsaved_image_is_left_alone(doc, tmp_path):
+    _configure(tmp_path)
+    _step(doc, "assets")
+    r = run_step(doc, "s002", FakeBackend([]))
+    assert r.stop is None, r.stop
+    text = (r.run_dir / "document.md").read_text()
+    assert "![Y](elsewhere.png)" in text and "images/out" not in text
+    assert (r.run_dir / "notes.txt").is_file()
+    from dockitchen.engine.config import doc_paths
+    assert not (doc_paths(doc).root / "images" / "out").exists()
+
+
+def test_max_calls_rejects_bool(tmp_path):
+    _configure(tmp_path, max_calls=True)
+    assert plugin_max_calls("maker") == 1

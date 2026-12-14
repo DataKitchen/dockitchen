@@ -1030,7 +1030,7 @@ def plugin_max_calls(name: str) -> int:
         n = registry.find("step", name).obj.get("max_calls")
     except (registry.PluginError, AttributeError):
         return 1
-    return n if isinstance(n, int) and n >= 1 else 1
+    return n if type(n) is int and n >= 1 else 1
 
 
 def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
@@ -1049,8 +1049,27 @@ def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
                                        f"(known: {', '.join(ws.venvs) or 'none'})")
     if not py.exists():
         raise _Stopped("python-error", f"plugin {r.step.plugin}: venv {str(name)!r} not found (looked for {py})")
-    pkg_parent = Path(dockitchen.__file__).resolve().parent.parent
-    return str(py), [str(pkg_parent)] + [str(p) for p in ws.plugin_pythonpath]
+    _trusted(r, lambda trust: trust.venv_items(str(name), py))     # the interpreter, as a template plugin's venv is
+    return str(py), [str(_package_shim(Path(dockitchen.__file__).resolve().parent))] + \
+        [str(p) for p in ws.plugin_pythonpath]
+
+
+def _package_shim(pkg: Path) -> Path:
+    """A folder holding only `dockitchen` (a link to the package folder), for PYTHONPATH (2026-12-14): the package's real
+    parent may be the engine's whole site-packages, which would shadow the venv's own packages. Cached per path."""
+    import hashlib
+    import tempfile
+    shim = Path(tempfile.gettempdir()) / f"dockitchen-pp-{hashlib.sha256(str(pkg).encode()).hexdigest()[:12]}"
+    link = shim / "dockitchen"
+    if link.resolve() != pkg:
+        shim.mkdir(parents=True, exist_ok=True)
+        if link.is_symlink() or link.exists():
+            link.unlink() if link.is_symlink() else shutil.rmtree(link)
+        try:
+            link.symlink_to(pkg, target_is_directory=True)
+        except OSError:
+            shutil.copytree(pkg, link)             # no symlinks (Windows without the privilege)
+    return shim
 
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
@@ -1068,6 +1087,10 @@ def _images_to_out(r: _Run, d: Document, ctx: Ctx) -> None:
         if e.kind != "image" or not e.image or e.image.path not in saved:
             continue
         src = r.run_dir / saved[e.image.path]
+        if src.is_symlink() or not src.resolve().is_relative_to(r.run_dir.resolve()):
+            r.lines.append(f"image asset {saved[e.image.path]} not copied to images/out: "
+                           f"a link or outside the run folder")
+            continue
         ext = src.suffix.lower()
         rel = f"images/out/{r.doc}-{hashlib.sha256(src.read_bytes()).hexdigest()[:10]}{ext}"
         dest = root / rel

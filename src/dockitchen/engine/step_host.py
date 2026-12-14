@@ -191,7 +191,8 @@ def run_plugin_step(manifest: dict, job: dict, *, model_cb: ModelCallback,
     job_line = json.dumps({"type": "job", "api_version": API_VERSION, **job, "secrets": secrets}) + "\n"
     try:
         proc = portable.popen_group(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", cwd=str(run_dir), env=plugin_env(secrets, pythonpath or []) if pythonpath else minimal_env(secrets))
+                                text=True, encoding="utf-8", cwd=str(run_dir),
+                                env=plugin_env(secrets, pythonpath or []))
     except OSError as e:
         res.error = f"could not start {argv[0]}: {e}"
         return res
