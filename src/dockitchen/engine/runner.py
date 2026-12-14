@@ -292,7 +292,14 @@ def edit_base(doc: Document, scope: str, target: str) -> str:
     """The hash an edit step's `base:` must hold: the target as it was when edited."""
     if scope in ("section", "subsection"):
         return sha(Document(elements=[doc.get(i) for i in doc.scope_ids(scope, target)]).render())
-    return sha(doc.get(target).text)
+    return sha(_target_text(doc.get(target)))
+
+
+def _target_text(el: Element) -> str:
+    """What an edit of one element starts from: its text, or an image's block without the marker (2026-12-14)."""
+    if el.kind == "image" and el.image:
+        return Document(elements=[Element("", "image", None, "", el.image)]).render().rstrip("\n")
+    return el.text
 
 
 def _root_rel(doc: str, run_dir: Path, name: str) -> str:
@@ -786,7 +793,7 @@ def _edit(r: _Run) -> Document:
     if st.scope in ("section", "subsection"):
         current = Document(elements=[r.parent.get(i) for i in r.parent.scope_ids(st.scope, st.target)]).render()
     else:
-        current = r.parent.get(st.target).text
+        current = _target_text(r.parent.get(st.target))
     body = st.body.strip()
     r.prompt = "(edit step: no model call)\n"
     r.output = st.body
