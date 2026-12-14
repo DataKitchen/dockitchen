@@ -327,13 +327,12 @@ def library_page() -> str:
 
 
 def instructions_html() -> str:
-    """The Instructions panel: the package's generic text, with this package's version in its install line, plus the
+    """The Instructions panel: the package's generic text (page_html writes in its install line), plus the
     workspace's `instructions:` fragment as one more tab when that is set. The fragment may start with a
     `<!--tab: Label-->` comment naming its tab."""
     import html as _html
-    from dockitchen import __version__
     from dockitchen.workspace import WorkspaceError
-    panel = (HERE / "instructions.html").read_text().replace("<!--DOCKITCHEN_VERSION-->", __version__)
+    panel = (HERE / "instructions.html").read_text()      # page_html writes its install line and marketplace in
     tab = section = ""
     try:
         frag_path = workspace_settings().instructions
@@ -355,12 +354,16 @@ def instructions_html() -> str:
 
 
 def page_html(template_file: Path) -> str:
-    """A page with the shared instructions and the template viewer inlined (one implementation for both pages)."""
+    """A page with the shared instructions and the template viewer inlined (one implementation for both pages). The
+    Library's "Get the DocKitchen app" section (0.2.2) gets its install line, for the version of the package that
+    built the page, and the plugin's marketplace from get_app."""
+    from dockitchen import __version__, get_app
     html = template_file.read_text().replace("<!--INSTRUCTIONS-->", instructions_html(), 1)
     viewer = HERE / "template_viewer.html"
     if viewer.exists():
         html = html.replace("<!--TEMPLATE_VIEWER-->", viewer.read_text(), 1)
-    return html
+    return (html.replace("<!--DOCKITCHEN_INSTALL_LINE-->", _esc.escape(get_app.install_line(__version__)))
+                .replace("<!--DOCKITCHEN_MARKETPLACE-->", _esc.escape(get_app.MARKETPLACE)))
 
 
 def _pending() -> Path:

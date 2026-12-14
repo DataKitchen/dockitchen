@@ -32,20 +32,21 @@ def test_without_a_fragment_only_the_generic_tabs(tmp_workspace, page):
     html = page_html(HERE / page)
     assert _tabs(html) == ["What DocKitchen does", "In the pages", "In Claude Code", "Set up"]
     assert 'id="hw-ws"' not in html and 'id="hw-t-ws"' not in html
-    assert "<!--WORKSPACE" not in html and "<!--DOCKITCHEN_VERSION-->" not in html
+    assert "<!--WORKSPACE" not in html and "<!--DOCKITCHEN_" not in html
 
 
 @pytest.mark.parametrize("page", PAGES)
 def test_install_line_names_this_version(tmp_workspace, page):
     tmp_workspace()
     html = page_html(HERE / page)
-    assert f"uv tool install git+https://github.com/DataKitchen/dockitchen@v{dockitchen.__version__}" in html
+    assert f"uv tool install --force git+https://github.com/DataKitchen/dockitchen@v{dockitchen.__version__}" in html
 
 
 def test_generic_text_covers_the_plugin_and_commands(tmp_workspace):
     tmp_workspace()
     html = page_html(HERE / "library.html")
-    for s in ("/plugin marketplace add DataKitchen/dockitchen", "/plugin install dockitchen@dockitchen",
+    for s in ("claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
+              "<pre>dockitchen app</pre>",
               "/dockitchen:dockitchen", "/dockitchen:new", "/dockitchen:review", "/dockitchen:open", "dockitchen view",
               "gh auth setup-git", "your workspace's server", "pinned version"):
         assert s in html, s
@@ -90,3 +91,22 @@ def test_canvas_build_inserts_the_fragment(tmp_workspace, monkeypatch):
     monkeypatch.setattr(flow_canvas, "build", lambda doc: {"nodes": []})
     out = flow_canvas.build_canvas("d")
     assert _tabs((out / "index.html").read_text())[-1] == "Our team"
+
+
+def test_three_places_carry_the_same_install_line(tmp_workspace):
+    """The app's Instructions page, the Library's "Get the DocKitchen app" section and the shared Instructions panel's
+    Set up tab give one install line and one pair of plugin lines (2026-12-14)."""
+    from dockitchen import get_app
+    tmp_workspace()
+    want = get_app.install_line(dockitchen.__version__)
+    plugin = (f"claude plugin marketplace add {get_app.MARKETPLACE}\nclaude plugin install dockitchen@dockitchen")
+    js = (HERE / "app" / "static" / "pages" / "instructions.js").read_text()
+    assert f"var REPO = '{get_app.REPO}';" in js and "return 'uv tool install --force git+' + REPO + '@v'" in js
+    assert f"'claude plugin marketplace add {get_app.MARKETPLACE}', 'claude plugin install dockitchen@dockitchen'" in js
+    page = page_html(HERE / "library.html")
+    section = page.split('<details class="getapp"', 1)[1].split("</details>", 1)[0]
+    setup = page.split('id="hw-setup"', 1)[1].split("</section>", 1)[0]
+    for part in (section, setup):
+        lines = [ln for pre in re.findall(r"<pre[^>]*>(.*?)</pre>", part, re.S) for ln in pre.splitlines()]
+        assert [ln for ln in lines if ln.startswith("uv tool install")] == [want]
+        assert plugin in part and "<pre>dockitchen app</pre>" in part

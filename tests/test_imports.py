@@ -61,10 +61,21 @@ SRC = PKG.parent
 # Final review fix (2026-12-13, Minor 13): with no reviewers listed and no meta-review call (claude mode, auto off)
 # "Review this draft" says "one model call per reviewer", not "about 0 model calls" (page text only; every other case
 # unchanged in both modes).
+# 2026-12-14 (0.2.2): library.html gets a closed "Get the DocKitchen app" section above the filters: the three ways to
+# work (the web Library, the installed app, Claude Code) and how to install, with the building package's version written
+# into its install line by library.page_html from get_app.py (page text only; static, no script, no request).
+# Same day: instructions.html's Set up tab gives the same commands as the app and that section (the get_app install
+# line with --force, the two `claude plugin` lines, `dockitchen app`), and the Library's footer shows the newest
+# change's date only when there is one and no longer names "Writer" (page text only).
+# Same day: below 760px instructions.html's open panel hangs from the whole header, 10px from each side, so it stays on a
+# phone's screen (it was right-aligned to its button and ran off the left edge at 390); 760px and up unchanged (CSS only).
+# Same day (review polish): library.html's "Get the DocKitchen app" summary shows a link-coloured title and a Show / Hide
+# word picked by CSS from [open] (no script), and install step 4 says the approve command shows each item and asks
+# (page text only).
 ASSET_SHA256 = {
     "flow_canvas.html": "625555043621048f7f2dca03d2ea34359ff5815b5edd762dfc3d8ffe9239313f",
-    "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
-    "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
+    "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
+    "library.html": "e3bf45dbe2d9e86c611f7f2415f01861bffb599f0ebf12b6d5b39e65f579d372",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
