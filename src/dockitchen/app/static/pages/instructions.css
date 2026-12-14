@@ -35,6 +35,10 @@
 .ac .itable tbody tr:last-child td, .ac .itable tbody tr:last-child th { border-bottom: 0; }
 .ac table.cmp thead th:first-child, .ac table.cmp tbody th { width: 120px; }
 .ac table.says thead th:first-child, .ac table.says tbody th { width: 44%; font-weight: 500; }
+.ac table.tools thead th:first-child, .ac table.tools tbody th { width: 160px; font-weight: 500; }
+.ac table.tools thead th:last-child { width: 34%; }
+.ac table.mcpcfg thead th:first-child, .ac table.mcpcfg tbody th { width: 110px; }
+.ac table.mcpcfg thead th:nth-child(2) { width: 30%; }
 
 /* Diagrams: boxes on a five-column grid (box, arrow, box, arrow, box), all colours from the theme */
 .ac .dfig { margin: 4px 0 16px; }

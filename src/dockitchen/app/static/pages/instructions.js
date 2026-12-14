@@ -217,7 +217,78 @@
           ['"publish it"', 'Publishes the document.']
         ]),
         P('Claude shows each change as a diff, and asks before anything that costs many model calls or removes work.'),
+        P('Behind the scenes the plugin uses the [MCP tools](#mcp), the same ones other AI tools can use.'),
         P('While the app runs on the same workspace, each step Claude makes prints an `open:` link that opens the app on that step, and the app updates live. Switch between Claude and the app at any time: both work on the same files.')
+      );
+    } },
+    { id: 'mcp', nav: 'MCP tools', title: 'MCP tools', build: function (s) {
+      var group = function (name, rows) {
+        s.append(H3(name), table('tools', name + ' tools', ['Tool', 'What it does', 'Arguments'], rows));
+      };
+      s.append(
+        P('`dockitchen mcp` serves the workspace to any AI tool that speaks the Model Context Protocol: Claude Code, Claude Desktop, Codex CLI, Cursor, VS Code and Gemini CLI. Each tool runs a `dockitchen` command with `--json` and answers its JSON. The same documents show here in the app, and the app updates live.'),
+        H3('Set it up'),
+        UL(['**Claude Code with the plugin:** nothing to do. The plugin starts the server.',
+            '**Claude Code without the plugin:** `claude mcp add --transport stdio dockitchen -- dockitchen mcp`. Add `--scope project` to write it to the project\'s `.mcp.json`.',
+            '**Claude Desktop:** it has no working folder, so name the workspace (`dockitchen workspace list` shows the names). Add this to `claude_desktop_config.json`, then restart Claude Desktop:']),
+        PRE(['{', '  "mcpServers": {', '    "dockitchen": {', '      "command": "dockitchen",', '      "args": ["--workspace", "<name>", "mcp"]', '    }', '  }', '}'], 'Claude Desktop entry'),
+        P('If it does not start, give the full path from `which dockitchen` as `command`.'),
+        table('mcpcfg', 'Where other tools keep the entry', ['Tool', 'File', 'Entry'], [
+          ['Codex CLI', '`~/.codex/config.toml`', '`[mcp_servers.dockitchen]` with `command = "dockitchen"` and `args = ["mcp"]`'],
+          ['Cursor', '`.cursor/mcp.json`', 'under `mcpServers`: `"dockitchen": {"command": "dockitchen", "args": ["mcp"]}`'],
+          ['VS Code', '`.vscode/mcp.json`', 'under `servers`: `"dockitchen": {"type": "stdio", "command": "dockitchen", "args": ["mcp"]}`'],
+          ['Gemini CLI', '`~/.gemini/settings.json`', 'under `mcpServers`: `"dockitchen": {"command": "dockitchen", "args": ["mcp"]}`']
+        ]),
+        P('The server finds the workspace like every command: the folder it starts in, `$DOCKITCHEN_WORKSPACE`, or `--workspace <name>` before `mcp`.')
+      );
+      group('Read', [
+        ['`workspace`', 'The workspace: its root, documents folder, version and settings.', 'none'],
+        ['`list_documents`', 'Every document: its template, main and current step, published targets, claim.', 'none'],
+        ['`status`', 'A document\'s steps, which are stale, and which is current.', '`doc`'],
+        ['`list_templates`', 'The templates a new document can start from.', 'none'],
+        ['`show_template`', 'A template\'s inputs, steps and review panel.', '`template`'],
+        ['`diff`', 'The change a step made, or the difference between two steps.', '`doc`, `a`, `b` (optional)'],
+        ['`review_points`', 'A review\'s numbered points: who made each, its severity and text, and whether the meta-reviewer picked it.', '`doc`, `step`']
+      ]);
+      group('Write', [
+        ['`new_document`', 'Start a document from a template, with its inputs.', '`doc`, `template`, `inputs` (optional)'],
+        ['`draft`', 'Draft the whole document from an instruction. Starts a job.', '`doc`, `instruction`'],
+        ['`run_step`', 'Run or re-run one step. Starts a job.', '`doc`, `step`, `no_review` (optional)'],
+        ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional)'],
+        ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`']
+      ]);
+      group('Versions', [
+        ['`branch`', 'Try versions from a step, each from its own instruction, then review or loop them and pick one.', '`doc`, `step`, `versions`, `then`, `pick`, `resume` (all optional), `yes`'],
+        ['`loop`', 'Review and revise from a step until a condition holds, such as `ai_score<0.3`.', '`doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`'],
+        ['`replay`', 'Re-run a step and everything after it.', '`doc`, `step`, `stale_only` (optional), `yes`'],
+        ['`pick_version`', 'Make a step or a named version the current one.', '`doc`, `version`']
+      ]);
+      group('Publish', [
+        ['`request_publish`', 'Ask for a publish, pinned to a step. The publish server processes it.', '`doc`, `target`, `step`, `settings` (all optional)']
+      ]);
+      group('Comments and claims', [
+        ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],
+        ['`comment_list`', 'List comments, open ones by default.', '`doc`, `all`, `resolved`, `assigned_to`, `requests` (all optional)'],
+        ['`comment_reply`', 'Reply to a comment.', '`doc`, `id`, `body`'],
+        ['`comment_resolve`', 'Mark a comment resolved.', '`doc`, `id`, `note` (optional)'],
+        ['`claim`', 'Tell others you are working on a document.', '`doc`, then optional `note`, `hours`, `force`'],
+        ['`unclaim`', 'Remove a claim.', '`doc`, `force` (optional)'],
+        ['`claims`', 'Every claim in the workspace.', 'none']
+      ]);
+      group('Jobs', [
+        ['`job_status`', 'A job\'s status (running, done, failed or lost) and its last log lines.', '`job`'],
+        ['`job_result`', 'A finished job\'s result: its step and path.', '`job`']
+      ]);
+      s.append(
+        H3('Long steps run as jobs'),
+        OL(['`draft`, `run_step`, `review` and `apply_points` start a job and answer at once with its id. The job also shows in **Jobs** here.',
+            'Call `job_status` until it is no longer `running`.',
+            'Call `job_result` for the step it made.']),
+        P('`branch`, `loop` and `replay` answer their plan and its model calls with `yes: false` and change nothing. They start a job only with `yes: true`, so the agent shows you the plan and asks first. One job runs on a document at a time.'),
+        H3('Safety'),
+        UL(['Arguments are data: a name cannot start with `-`, and free text goes through a file.',
+            'The server never prints a model key or a notification URL.',
+            'To make the step tools refuse a document someone else claimed, start the server with `--respect-claims` before `mcp`, or set `DOCKITCHEN_RESPECT_CLAIMS=1`.'])
       );
     } },
     { id: 'how-it-fits', nav: 'How it fits together', title: 'How it fits together', build: function (s) {
@@ -260,6 +331,7 @@
         UL(['`docs/how-to/use-the-app.md`: this app, page by page.',
             '`docs/how-to/use-it-from-ai-tools.md`: Claude Code and other AI tools.',
             '`docs/reference/commands.md`: every command.',
+            '`docs/reference/mcp-tools.md`: every MCP tool and its arguments.',
             '`SECURITY.md`: what runs code, and how approval works.'])
       );
     } }
