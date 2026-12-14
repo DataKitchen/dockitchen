@@ -254,6 +254,10 @@ def test_helpers_copy(app):
 
 
 def test_docbar_and_doc_menu_api(page, proc, app_ws):
+    # no live events: the workspace is shared with the other tests running beside this one, and a `doc` or `jobs`
+    # event from their changes refreshes the page, which writes the bar this test sets by hand (Task 16: it failed
+    # under -n 6 that way, never alone)
+    page.route("**/api/events", lambda r: r.fulfill(status=204, body=""))
     open_app(page, proc, f"/docs/{app_ws.docs_by_state['draft-ready']}")
     page.set_viewport_size({"width": 1440, "height": 800})
     # the document page (Task 4) fills the bar itself once its canvas loads: let it, then take its canvas away
