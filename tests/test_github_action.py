@@ -51,6 +51,15 @@ def test_action_yml_is_composite_bash_from_action_path():
     assert ins["trust"]["default"] == "all"
 
 
+def test_action_trust_defaults_to_all():
+    """SECURITY.md: the Action runs the repository's own code without asking unless its `trust` input says refuse."""
+    doc = yaml.safe_load((ROOT / "action.yml").read_text())
+    trust_in = doc["inputs"]["trust"]
+    assert trust_in["default"] == "all" and "refuse" in trust_in["description"]
+    [call] = [s for s in doc["runs"]["steps"] if "dockitchen github-action" in s.get("run", "")]
+    assert call["env"]["DOCKITCHEN_TRUST"] == "${{ inputs.trust }}"
+
+
 def test_action_yml_in_leak_scan():
     import test_leaks
     assert "action.yml" in test_leaks.SHIPPED

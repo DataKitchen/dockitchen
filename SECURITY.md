@@ -10,8 +10,8 @@ DocKitchen reads and writes these places, and no others:
 
 - the workspace: the folder holding `dockitchen.workspace.yaml`, its git repository, and the folders its workspace
   file names (`docs:`, `state:`, `templates:`, `personas:`, `destinations:`, `actions:`, `site_repo:`), which may sit
-  outside that folder. The state folder (`.dockitchen/` unless `state:` names another) holds the job files, the
-  app's files, the Library and pending approvals;
+  outside that folder. `<workspace>/.dockitchen/` always holds the job files, the app's files and pending approvals;
+  the state folder (`.dockitchen/` unless `state:` names another) holds the Library;
 - its cache: `$DOCKITCHEN_CACHE`, else `$XDG_CACHE_HOME/dockitchen`, else `~/.cache/dockitchen` (org pack checkouts);
 - the user config folder: `$XDG_CONFIG_HOME/dockitchen`, else `~/.config/dockitchen` (`config.yaml`, `trust.yaml`);
 - the system temp folder: `dockitchen view --open` writes its page there, and `dockitchen app` builds the site
@@ -37,18 +37,34 @@ DocKitchen reads and writes these places, and no others:
 ## Code DocKitchen runs
 
 Code that comes with the workspace asks before it runs: a python step file (the workspace's `steps/` and `actions`
-folder, a template's `plugins/`, a document's recipe), a step or backend plugin named by the `plugins:` map of the
-workspace or its org pack, a destination plugin file, a writer voice's `check.py` (a draft, a guard step,
-`dockitchen test`), a workspace venv, and the `argv` of a `command` destination; `dockitchen plugin check` asks
-before it runs a step plugin. On a terminal
-DocKitchen shows what will run and asks `Run it? [y/N]`; anywhere else it refuses (exit 2) and says how to approve
-it with `dockitchen trust approve` or in the app. <!-- claim: code-trust-boundary -->
+folder, a template's `plugins/`, a document's recipe), a step plugin named by the `plugins:` map of the workspace or
+its org pack, a destination plugin file, a writer voice's `check.py` (a draft, a guard step, `dockitchen test`), a
+workspace venv, and the `argv` of a `command` destination; `dockitchen plugin check` asks before it runs a step
+plugin. A backend can only be installed or bundled: the registry refuses a `kind: backend` manifest in the
+`plugins:` map. On a terminal DocKitchen shows what will run and asks `Run it? [y/N]`; anywhere else, unless an
+override below says otherwise, it refuses (exit 2) and says how to approve it with `dockitchen trust approve` or in
+the app. <!-- claim: code-trust-boundary -->
+
+These override the question, for one run or one machine:
+
+- `DOCKITCHEN_TRUST=all`, or the global flag `--trust-all` (for that one command and the commands it starts): run
+  unapproved code without asking, with one warning on stderr. <!-- claim: trust-all-override -->
+- `DOCKITCHEN_TRUST=refuse`: never ask, even on a terminal; refuse as anywhere else. <!-- claim: trust-refuse -->
+- `DOCKITCHEN_TRUST_FILE=<path>`: a file of extra approvals, in the format of `trust.yaml`, read and never written
+  (a team's list, for example). <!-- claim: trust-file -->
+
+The GitHub Action (`action.yml`) runs with `DOCKITCHEN_TRUST=all` by default, because nobody is there to answer: it
+runs the code in the repository it checks out. Set its input `trust: refuse` to make it refuse unapproved code
+instead. <!-- claim: action-trust-default -->
 
 An approval is for a file's content, wherever the file is: a changed file asks again; moving or copying it does not
 (a new document's copy of an approved template runs without asking). A `venv`'s approval is for that venv (its path,
 `pyvenv.cfg`, interpreter and the site-packages files that run at start), trusted as a whole install; a `command`
-destination's is for its name and argv. An approval of a file never approves a command or a venv. The code that runs
-is the bytes that were checked. Under replay a refused step stops the replay (exit 1).
+destination's is for its name and argv. An approval of a file never approves a command or a venv. A python step file
+and a destination plugin file run from the very bytes that were checked: one changed between the check and the load
+is refused. A voice's `check.py`, a step plugin's files and the modules a step imports are checked first and then
+read again from disk when they run, so a change in that moment is not caught. Under replay a refused step stops the
+replay (exit 1).
 <!-- claim: trust-change-asks-again -->
 
 Installed packages (entry points) and the code that ships with DocKitchen are trusted by install: they run without
