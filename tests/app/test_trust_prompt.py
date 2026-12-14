@@ -109,7 +109,11 @@ def test_trust_dialog_then_job_runs(f, page):
         pre = dlg.locator("pre.code")
         assert "def run(doc, target, note, ctx):" in pre.inner_text()
         assert pre.locator("script").count() == 0           # the code is text, never markup
-        assert jobs.status(started["job"], f.root)["status"] == "failed"
+        # The refusal is recorded before the refused job ends, so the dialog can be up while it still runs: the
+        # pending item already names that job (its worker ran the command), and Run it (clicked now, without waiting
+        # for the job to end) restarts it once it has ended.
+        [item] = page.evaluate("DK.api('/api/trust/pending')")["pending"]
+        assert item["job"] == started["job"]
         assert not _ran(f)
         page.get_by_role("button", name="Run it").click()
         dlg.wait_for(state="hidden", timeout=20000)
@@ -118,6 +122,7 @@ def test_trust_dialog_then_job_runs(f, page):
             time.sleep(0.3)
         assert _ran(f)
         assert trust.pending(f.root) == []
+        assert jobs.status(started["job"], f.root)["status"] == "failed"
         listed = json.loads(jc.run_json(["job", "list", "--json"], f.env, f.root)[1])["jobs"]
         assert [j["status"] for j in listed][-1] in ("running", "done")
     finally:
