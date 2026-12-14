@@ -24,8 +24,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dockitchen.app import bridge, events, site, watch
+from dockitchen.engine.config import OLD_STATE, STATE, is_doc
 
-DOC_FILES = ("state.yaml", "writer.yaml", "heads.yaml", "published.json")
+DOC_FILES = (STATE, OLD_STATE, "heads.yaml", "published.json")
 DOC_TREES = ("recipe", "comments")
 EVERY = 1.0         # seconds between scans (Design call 6)
 
@@ -161,7 +162,7 @@ def scan_docs() -> dict:
     except OSError:
         return out
     for f in sorted(folders):
-        if (f / "state.yaml").is_file() or (f / "writer.yaml").is_file():
+        if is_doc(f):
             out[f.name] = doc_signature(f, claims)
     return out
 
