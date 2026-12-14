@@ -18,10 +18,10 @@ from .test_settings_page import HOSTILE, make_ws, own_server
 
 ROOT = Path(__file__).resolve().parents[2]
 JS = ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "instructions.js"
-TOPICS = ["new", "install", "start", "first-document", "review", "publish", "code-approval", "claude-code",
+TOPICS = ["new", "install", "start", "first-document", "review", "publish", "code-approval", "security", "claude-code",
           "mcp", "how-it-fits", "help"]
 NAV = ["New to DocKitchen", "Install", "Start the app", "A first document", "Review and change", "Publish",
-       "Code approval", "Use it from Claude Code", "MCP tools", "How it fits together", "Help"]
+       "Code approval", "Security and privacy", "Use it from Claude Code", "MCP tools", "How it fits together", "Help"]
 
 CURRENT = "() => { const a = document.querySelector('.itoc a[aria-current]'); return a && a.dataset.topic; }"
 IS_CURRENT = "(t) => { const a = document.querySelector('.itoc a[aria-current]'); return !!a && a.dataset.topic === t; }"
@@ -335,6 +335,29 @@ def test_mcp_topic_lists_every_tool():
     assert len(rows) == len(set(rows))
     cmd = "claude mcp add --transport stdio dockitchen -- dockitchen mcp"
     assert cmd in topic and cmd in _docs()
+
+
+def test_security_topic_matches_security_md():
+    """Each security statement on the page is one SECURITY.md makes (and its tests keep true)."""
+    sec = " ".join((ROOT / "SECURITY.md").read_text(encoding="utf-8").split())
+    text = _text()
+    topic = text[text.index("{ id: 'security'"):text.index("{ id: 'claude-code'")]
+    for page_says, file_says in [
+        ("No telemetry", "It sends no telemetry: no usage data, no crash reports, no update check."),
+        ("your model provider, your git remotes, the org pack", "the model's provider, your git remotes, the org pack's repo, your destinations and your `notify:` URLs. `dockitchen audit` lists each one."),
+        ("the workspace, its cache, your config folder, the temp folder and the keychain", "the workspace folder and the folders its workspace file names, the cache, the user config folder, the temp folder and the keychain."),
+        ("read from the environment, then the OS keychain", "Keys are read from the environment, then the OS keychain."),
+        ("never written to a workspace, a template or a document", "They are not written to a workspace, a template or a document"),
+        ("Steps never get a model key.", "Backend keys are not passed to steps"),
+        ("127.0.0.1", "It listens on 127.0.0.1, never on another interface."),
+        ("Each start makes a new token", "Each launch makes a new random token."),
+        ("Model output never runs", "Model output never runs: no text a model writes becomes a command"),
+        ("There is no sandbox", "DocKitchen does not claim a sandbox"),
+        ("a container that sees only the workspace", "run it in a container that sees only the workspace."),
+        ("Report a vulnerability", 'choose "Report a vulnerability". Please do not open a public issue'),
+    ]:
+        assert page_says in topic, page_says
+        assert file_says in sec, file_says
 
 
 def test_generic_text():

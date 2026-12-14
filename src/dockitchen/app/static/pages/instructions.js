@@ -199,6 +199,30 @@
         P('**Never approve code you do not recognise.** Approved code runs with your full access to this computer.')
       );
     } },
+    { id: 'security', nav: 'Security and privacy', title: 'Security and privacy', build: function (s) {
+      s.append(
+        P('What DocKitchen sends, keeps and runs. Each point is a claim in [SECURITY.md](' + REPO + '/blob/main/SECURITY.md), and a test fails when one stops being true.'),
+        H3('Where your content goes'),
+        UL(['Only to the hosts you set up: your model provider, your git remotes, the org pack\'s repo, your destinations and your `notify:` URLs. `dockitchen audit` lists each one.',
+            'No telemetry: no usage data, no crash reports, no update check.',
+            'It writes only to the workspace, its cache, your config folder, the temp folder and the keychain.']),
+        H3('Keys'),
+        UL(['Model keys are read from the environment, then the OS keychain (`dockitchen connect model` stores one there).',
+            'A key is never written to a workspace, a template or a document, and never shown in the app, its output or `dockitchen audit`.',
+            'Steps never get a model key.']),
+        H3('This app'),
+        UL(['It listens on this computer only (127.0.0.1). Nobody else can open it.',
+            'Each start makes a new token, so only the link the app printed works.',
+            'Another website cannot read the app or make your browser change anything in it.']),
+        H3('Code'),
+        UL(['Model output never runs: no text a model writes becomes a command or a setting.',
+            'Code that comes with a workspace asks before it runs. See [Code approval](#code-approval).',
+            'Approved code and plugins run with your full access to this computer, like any package you install. There is no sandbox, so approve only code whose author you trust.',
+            'For the most caution, run DocKitchen in a container that sees only the workspace. `SECURITY.md` has the command.']),
+        H3('Report a problem'),
+        P('Use GitHub\'s private vulnerability reporting: on [DataKitchen/dockitchen](' + REPO + '), open the Security tab and choose "Report a vulnerability". Do not open a public issue. Include `dockitchen --version`, what you did and what happened.')
+      );
+    } },
     { id: 'claude-code', nav: 'Use it from Claude Code', title: 'Use it from Claude Code', build: function (s) {
       s.append(
         P('With the plugin [installed](#install), Claude Code knows how to drive DocKitchen. Start it in your workspace folder.'),
