@@ -247,6 +247,18 @@ Then `dockitchen run <doc> <step>` runs it; the plugin sees the document, the ta
 document. Use `--unreproducible` when the plugin reads something outside the workspace: replay and `check-replay` then
 reuse its last output.
 
+### `dockitchen add-image`
+
+`dockitchen add-image <doc> --target ID (--file PATH | --url URL) --alt TEXT [--caption TEXT] [--where after|replace]`
+puts an image into the current draft. The image must be a PNG, JPEG, WebP or GIF of at most 10 MB (sniffed from its first
+bytes; SVG is refused). It is stored as `images/out/<doc>-<slug>.<ext>` (the slug comes from `--alt`; `-2`, `-3` if
+taken), then an `edit` step (no model call) puts it in and runs. `--target` is a paragraph or image id of the draft, or a
+named placeholder (`img:hero`). `--where after` adds the image after the target; `replace` swaps the target for it; the
+default is `replace` when the target is an image, else `after`. A `--url` must be http or https and resolve only to
+public addresses (so are its redirects, at most 3). Any refusal exits 2, stores no file and adds no step; if the step
+cannot be added or run, the stored file is removed again. Under `--json` the object has the usual step fields (`path` is
+the step folder) and `image`, the stored file.
+
 ### `dockitchen docs`
 
 `dockitchen docs [--json]` lists the workspace's documents, one line each: `<doc>  <template>  main <step>  current

@@ -11,6 +11,7 @@ import difflib
 import re
 import shutil
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 from typing import Optional
@@ -21,7 +22,7 @@ from dockitchen.engine.config import doc_paths, write_state
 from dockitchen.engine.graph import SEED, Graph, GraphError, render_mermaid
 from dockitchen.engine.personas import load_persona
 from dockitchen.engine.runner import (DEFAULT_MODEL, WRITING, Stop, _is_image_making,
-                           _persona_refs, default_writer, edit_base, run_step, step_inputs)
+                           _persona_refs, _target_text, default_writer, edit_base, run_step, step_inputs)
 from dockitchen.engine.steps import (Step, delete_step, get_current, list_steps, new_step_path, next_step_id,
                           save_step, set_current, validate)
 from dockitchen.engine import replay as rp
@@ -482,6 +483,76 @@ def cmd_add(args) -> int:
     set_current(doc, step_id)
     _refresh(doc)
     print(st.path)
+    return OK
+
+
+def _one_line(text: str) -> str:
+    """Alt text and captions sit on one markdown line; `[` and `]` would end the alt text early."""
+    return re.sub(r"\s+", " ", text.replace("[", "(").replace("]", ")")).strip()
+
+
+def cmd_add_image(args) -> int:
+    """Put a file's or a URL's image into the document as a hand edit (2026-12-14): store it under images/out/, then
+    add an edit step (no model call) that replaces the target or adds the image after it, and run it."""
+    from dockitchen import images_store
+    doc = args.doc
+    if (args.file is None) == (args.url is None):
+        raise BadInput("give the image as --file or --url, not both and not neither")
+    alt = _one_line(args.alt or "")
+    if not alt:
+        raise BadInput("the image needs a description (--alt)")
+    cur = get_current(doc)
+    parent = store.latest_document(doc, cur)
+    if parent is None:
+        raise BadInput(f"{doc} has no draft yet, so there is nowhere to put the image")
+    target = args.target
+    try:
+        el = parent.get(target)
+    except KeyError:
+        el = None
+    if el is None:
+        raise BadInput(f"target {target} is not in the current draft")
+    where = args.where or ("replace" if el.kind == "image" else "after")
+    # an image with a paragraph id is edited as a paragraph; a named one (img:hero) as an image
+    scope = "image" if target.startswith("img:") else "paragraph"
+    try:
+        if args.file is not None:
+            f = Path(args.file)
+            if not f.is_file():
+                raise images_store.ImageInputError(f"the file {f.name} was not found")
+            with f.open("rb") as fh:
+                data = fh.read(images_store.MAX_IMAGE_BYTES + 1)  # one byte over is enough for store_image to say too big
+        else:
+            data = images_store.fetch_url(args.url)
+        rel = images_store.store_image(doc_paths(doc).root, doc, alt, data)
+    except images_store.ImageInputError as e:
+        raise BadInput(str(e))
+    block = f"![{alt}]({rel})\n"
+    if args.caption and _one_line(args.caption):
+        block += f"*Caption: {_one_line(args.caption)}*\n"
+    body = block if where == "replace" else _target_text(el) + "\n\n" + block
+    stored = doc_paths(doc).root / rel
+    step_id = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            bf = Path(tmp) / "body.md"
+            bf.write_text(body)
+            if main(["add", doc, "edit", "--scope", scope, "--target", target, "--after", cur,
+                     "--slug", "image-" + _slug(target), "--body-file", str(bf)]) != OK:
+                raise BadInput("the image could not be added to the document, so nothing was changed")
+        step_id = get_current(doc)
+        if main(["run", doc, step_id]) != OK:
+            raise BadInput("the image could not be placed in the document, so it was taken out again")
+    except BaseException:
+        stored.unlink(missing_ok=True)
+        if step_id is not None:  # the edit step was saved but did not run: take it back so no step points at the removed file
+            try:
+                main(["drop", doc, step_id])
+            except Exception:
+                pass
+        raise
+    print(f"added {rel}")
+    jsonout.put(image=rel)      # `path` is the step folder, as for every step command (stepcmd.finish)
     return OK
 
 
@@ -2004,6 +2075,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--set", action="append", metavar="KEY=VALUE",
                    help="publisher settings (slug, description, tags=a,b, date, site_repo), or a plugin step's params")
     body_args(p)
+
+    p = cmd("add-image", cmd_add_image, "put an image from a file or a URL into a document", step=False)
+    p.add_argument("--target", required=True, help="the paragraph or image id the image goes after or replaces")
+    p.add_argument("--file", help="the image file (PNG, JPEG, WebP or GIF)")
+    p.add_argument("--url", help="a public http(s) URL of the image")
+    p.add_argument("--alt", required=True, help="what the image shows")
+    p.add_argument("--caption")
+    p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is an image, else after")
 
     p = cmd("run", cmd_run, "run one step")
     p.add_argument("--fresh", action="store_true")

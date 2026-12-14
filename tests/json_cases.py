@@ -201,6 +201,12 @@ EDIT = {"scope": "paragraph", "target": "p1", "base": "0" * 64, "body": ""}
 
 # the step-making commands (engine/stepcmd.py STEP_MAKING); `publish` keeps its --pending case above, its other two
 # forms are PUBLISH_FORMS
+def _add_image_case(f: Fixture) -> list[str]:
+    img = f.root.parent / "chart.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    return ["add-image", DOC, "--target", "p1", "--file", str(img), "--alt", "A chart", "--json"]
+
+
 CASES.update({
     "new": lambda f: ["new", "beta", "--template", "post", "--input", "title=Beta", "--json"],
     "add": lambda f: ["add", DOC, "revise", "--body", "Shorter.", "--json"],
@@ -212,6 +218,7 @@ CASES.update({
     "again": lambda f: ["again", DOC, "gamma", "--input", "title=Gamma", "--json"],
     "batch": _batch_case,
     "checkout": lambda f: ["checkout", DOC, "seed", "--json"],
+    "add-image": _add_image_case,
     "drop": _with_step("revise", ["drop", DOC, "s002"], persona="writers/house", body="Shorter.\n"),
     "keep-edit": _with_step("edit", ["keep-edit", DOC, "s002"], **EDIT),
     "retarget": _with_step("edit", ["retarget", DOC, "s002", "p2"], **EDIT),
