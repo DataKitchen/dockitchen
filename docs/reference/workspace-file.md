@@ -132,7 +132,8 @@ Workspace defaults for the engine, as a map. Default: `{}`.
   voice)`.
 - `meta_review: {persona, model, priorities, max_picks, auto}`: the meta-review settings before a template's
   `review.meta`. Unset keys keep the engine's defaults (`judges/meta-reviewer`, the engine's judge model, no
-  priorities, no cap, on).
+  priorities, no cap, on). With `auto` off a review round does not apply the meta-reviewer's picks on its own; the
+  app's **Review this draft** still runs the meta-review to get the picks, and only the apply waits for Rebuild.
 - `models: {template: <model>}`: the model `dockitchen save-template --from` asks for a template's shape and rules.
   Unset, it uses the engine's judge model.
 

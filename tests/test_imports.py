@@ -55,8 +55,11 @@ SRC = PKG.parent
 # Task 16 (2026-12-13): in app mode, each inline comment note carries its comment's id (data-cid), so the app's thread
 # shows the body and the comment actions of a comment the canvas draws nowhere in the open box (page behaviour only;
 # claude mode unchanged).
+# Task 16 follow-up (2026-12-13, both modes, by the controller's ruling): "Review this draft" counts its reviewers and
+# calls in the singular or plural, and says what a review does when the meta-reviewer does not apply on its own
+# (`auto_meta` in the canvas data); the Delete, Locked, Loop, Branch and Pick dialogs lose their eyebrow line.
 ASSET_SHA256 = {
-    "flow_canvas.html": "9edb0dc92ffa2a44fe1e3d24e19159270330d6cde146f4b03bfc07671457669f",
+    "flow_canvas.html": "382c7e4a31a3c1296745f320ec792dfb37251880d07d736d58d4b2f402a27077",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
     "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

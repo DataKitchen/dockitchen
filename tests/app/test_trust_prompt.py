@@ -172,3 +172,47 @@ def test_run_it_drops_the_step_the_refused_job_added_then_starts_it_again(f):
     assert st["status"] == "done", st
     assert added[0] not in jobs.step_ids(f.root, jc.DOC)                     # the refused job's step is gone
     assert len(st["added_steps"]) == 1 and st["added_steps"][0] in jobs.step_ids(f.root, jc.DOC)
+
+
+def _refused_job(f: jc.Fixture) -> tuple[str, list[str]]:
+    """A job that adds a python step and runs it, refused at the run: its id and the steps it added."""
+    calls = [["add", jc.DOC, "python", "--run=code/step.py", "--after=s001"], ["run", jc.DOC, "{step}"]]
+    first = jobs.start(f.root, "test", jc.DOC, calls, estimate_calls=0, stop_on=1)
+    deadline = time.monotonic() + 60
+    while jobs.status(first["job"], f.root)["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.1)
+    st = jobs.status(first["job"], f.root)
+    assert st["status"] == "failed" and len(st["added_steps"]) == 1, st
+    return first["job"], st["added_steps"]
+
+
+def test_run_it_takes_only_the_job_that_asked(f):
+    """`job` must be the pending item's job: another job's id is refused (400) and nothing is approved or dropped."""
+    job, added = _refused_job(f)
+    other = jobs.start(f.root, "test", jc.DOC, [["status", jc.DOC]], estimate_calls=0)["job"]
+    deadline = time.monotonic() + 60
+    while jobs.status(other, f.root)["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.1)
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+        assert item["job"] == job
+        r = post(app, "/api/trust/approve", {"sha256": [item["sha256"]], "job": other})
+        assert r.status == 400 and r.json()["error"] == "that job did not ask for this code"
+        assert len(get(app, "/api/trust/pending").json()["pending"]) == 1          # not approved
+    assert added[0] in jobs.step_ids(f.root, jc.DOC)
+
+
+def test_run_it_refused_by_a_running_job_drops_nothing(f):
+    """Another job is running on the document: the restart would be refused (409), so the refused job's step stays."""
+    job, added = _refused_job(f)
+    d = jobs.ensure_dir(f.root) / "j20261213-090000-0a0b0c"
+    (d / "files").mkdir(parents=True)
+    (d / "log.txt").write_text("")
+    (d / "job.json").write_text(json.dumps({"id": d.name, "tool": "review", "doc": jc.DOC, "calls": [["status", jc.DOC]],
+                                            "status": "running", "pid": None, "workspace": str(f.root),
+                                            "started_at": jobs._now(), "estimate_calls": 2}))
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+        r = post(app, "/api/trust/approve", {"sha256": [item["sha256"]], "job": job})
+        assert r.status == 409 and r.json()["job"] == d.name, r.text()
+    assert added[0] in jobs.step_ids(f.root, jc.DOC)                              # nothing dropped

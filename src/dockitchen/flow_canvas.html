@@ -1133,7 +1133,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     box.replaceChildren(); box.hidden = false;
     const cf = el('div', 'cfbox'), n = pl.steps.length;
     const ttl = el('h2', null, `Delete ${sid} and everything after it?`); ttl.id = 'pcft';
-    cf.append(el('span', 'eyebrow', 'Are you sure?'), ttl, el('p', null, `${n === 1 ? 'This step and its drafts are' : 'These ' + n + ' steps and their drafts are'} removed:`));
+    cf.append(ttl, el('p', null, `${n === 1 ? 'This step and its drafts are' : 'These ' + n + ' steps and their drafts are'} removed:`));
     const ul = el('ul', 'plist'); for (const x of pl.steps) { const li = el('li'); li.append(el('code', null, x), el('span', null, D.lanes ? stepName(x) : stepTitle(x) || 'Step')); ul.append(li); } cf.append(ul);
     // the strip: a few kept steps, the step that becomes current, the cut, the steps that go
     const strip = el('div', 'pstrip'); strip.setAttribute('aria-label', 'The flow after the delete');
@@ -1216,7 +1216,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     box.replaceChildren(); box.hidden = false; PR.confirm = true; preview(sid);
     const cf = el('div', 'cfbox'), ttl = el('h2', null, `${sid} cannot be deleted`); ttl.id = 'lcft';
     const why = pl.blocked.charAt(0).toUpperCase() + pl.blocked.slice(1) + '.';
-    cf.append(el('span', 'eyebrow', 'Locked'), ttl, el('p', 'pgreen', why));
+    cf.append(ttl, el('p', 'pgreen', why));
     const strip = el('div', 'pstrip'), free = [], lanes = (D.lanes || []).filter((l) => l.steps.length);
     const isFree = (l) => { const fp = plan(l.steps[0]); return !!fp && !fp.blocked; }, heldL = lanes.filter((l) => !isFree(l));
     const before = heldL.length ? chainTo(heldL[0].from) : [];      // locked parts first: the steps before the branch, then the published version
@@ -1326,7 +1326,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 
   function askLoop(sid, from) {
     const { cf, close } = runDialog(`Loop from ${sid}`, from), panel = panelFor(sid);
-    cf.append(el('span', 'eyebrow', 'Loop from here'), el('h2', null, `Loop from ${sid}`),
+    cf.append(el('h2', null, `Loop from ${sid}`),
       el('p', null, 'Each round: the panel reviews, the meta-reviewer picks up to 8 points, Claude applies them. The loop stops when the target is met, after the last round, or when a round makes it worse. It keeps the best round, not the last.'));
     const t = el('fieldset', 'fset'); t.append(el('legend', null, 'Stop when'));
     const ai = el('input', 'inp sm'); ai.type = 'number'; ai.step = '0.05'; ai.min = '0.05'; ai.max = '0.95'; ai.value = '0.3'; ai.setAttribute('aria-label', 'AI score under');
@@ -1393,7 +1393,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function askBranch(sid, from) {
     const { cf, close } = runDialog(`Branch from ${sid}`, from);
-    cf.append(el('span', 'eyebrow', 'Branch from here'), el('h2', null, `Branch from ${sid}`),
+    cf.append(el('h2', null, `Branch from ${sid}`),
       el('p', null, `Each version is a rewrite of ${sid} with its own instruction. Each keeps its own history, its own reviews and its own Publish box.`));
     const vs = el('div'); vs.style.cssText = 'display:grid;gap:8px';
     const vc = choices().voices || {}, voices = [['', 'same as the document']].concat(Array.isArray(vc) ? vc.map((v) => [v, v]) : Object.entries(vc).map(([k, v]) => [k, (v && v.label) || k]));
@@ -1478,7 +1478,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function askPick(ln, from) {
     const others = (D.lanes || []).filter((l) => l !== ln).map((l) => l.label), one = others.length === 1;
     const { cf, close } = runDialog(`Pick ${ln.label}`, from);
-    cf.append(el('span', 'eyebrow', 'Pick this version'), el('h2', null, `Pick the ${ln.label} version?`),
+    cf.append(el('h2', null, `Pick the ${ln.label} version?`),
       el('p', null, `${ln.label} becomes the shared version (main): what this canvas, the Library and publishing show, for everyone. ${others.length > 2 ? others.slice(0, -1).join(', ') + ' and ' + others[others.length - 1] : others.join(' and ')} ${one ? 'is' : 'are'} marked "not picked". Nothing is deleted, and each version keeps its own Publish box.`),
       el('p', 'pgreen', 'No model calls.'));
     const go = dlgBtn(`Pick ${ln.label}`, 'pri', async () => {
@@ -2143,10 +2143,16 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const reviewerName = (r) => String(r).replace(/-/g, ' ');   // `skeptical-data-engineer` -> `skeptical data engineer`
   function reviewBar(n) {
     if (APP && !hostCan('review')) return document.createDocumentFragment();   // the app cannot run a review here
-    const revs = D.reviewers || [], calls = revs.length + 2, step = stepOf(n.id);
+    // what a review does (2026-12-13): with the meta-reviewer applying on its own (auto_meta, the default) it makes a
+    // new version; without, the app's job still has it pick the points and nothing changes until Rebuild, and from
+    // Claude the reviewers run alone and the person picks
+    const revs = D.reviewers || [], auto = D.auto_meta !== false, step = stepOf(n.id);
+    const calls = revs.length + (auto ? 2 : APP ? 1 : 0), who = revs.length ? plural(revs.length, 'reviewer') : 'All reviewers';
+    const does = auto ? who + ', then the meta-reviewer makes a new version'
+      : APP ? who + ', then the meta-reviewer picks the points; nothing changes until you press Rebuild' : who + ', then you pick the points';
     const box = el('section', 'revbar'); box.setAttribute('aria-label', 'Review this draft');
     const txt = el('div', 'revtxt');
-    txt.append(el('b', null, 'Review this draft'), el('span', null, (revs.length || 'All') + ' reviewers, then the meta-reviewer makes a new version · about ' + calls + ' model calls'));
+    txt.append(el('b', null, 'Review this draft'), el('span', null, does + ' · about ' + plural(calls, 'model call')));
     txt.title = revs.map(reviewerName).join(', ');
     const pending = REVREQ.find((r) => r.doc === D.doc && r.step === step && (r.status === 'requested' || r.status === 'running'));
     const wt = waitText();
@@ -2154,7 +2160,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (wt) go.title = asked(inflight());
     const cf = el('div', 'revconfirm'); cf.hidden = true;
     go.onclick = () => {
-      cf.replaceChildren(el('span', null, 'Run ' + revs.length + ' reviewers and the meta-review on the draft after ' + (n.step_label || step).toLowerCase() + '? About ' + calls + ' model calls.'));
+      cf.replaceChildren(el('span', null, 'Run ' + (revs.length ? plural(revs.length, 'reviewer') : 'every reviewer') + (auto || APP ? ' and the meta-review' : '')
+        + ' on the draft after ' + (n.step_label || step).toLowerCase() + '? About ' + plural(calls, 'model call') + '.'));
       const yes = el('button', 'btn pri', 'Yes, run reviews'), no = el('button', 'btn', 'Cancel'); yes.type = no.type = 'button';
       no.onclick = () => { cf.hidden = true; go.focus(); };
       yes.onclick = async () => {
@@ -2170,7 +2177,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
           ref = await DB.collection('reviewreq').add(req);
           const via = await reachClaude('review', `reviewreq/${ref.id}`, `Review ${D.doc}: run every reviewer and the meta-review on the draft after ${step} (reviewreq/${ref.id}).${follow('Review this draft')}`, rb);
           if (!via) throw new Error('no way to reach Claude');
-          cf.replaceChildren(el('span', null, 'Sent to Claude. The reviews and the new version appear on the canvas when they are done.'));
+          cf.replaceChildren(el('span', null, 'Sent to Claude. The reviews' + (auto ? ' and the new version' : '') + ' appear on the canvas when they are done.'));
         } catch (e) {
           yes.disabled = go.disabled = false; yes.textContent = 'Yes, run reviews';
           if (ref) DB.collection('reviewreq').doc(ref.id).set(Object.assign({}, req, { status: 'failed' })).catch(() => {});

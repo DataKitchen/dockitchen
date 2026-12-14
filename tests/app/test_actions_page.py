@@ -11,6 +11,7 @@ import subprocess
 import time
 
 import pytest
+import yaml
 
 from .browser import app_server
 from .compare import box, mockup_page, set_viewport, shot_pair, styles
@@ -38,8 +39,10 @@ def _picks(f, doc: str) -> str:
 @pytest.fixture(scope="module")
 def bws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionspage"))
-    for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot", "comment-act"):
+    for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot", "comment-act", "handpicked"):
         _drafted(f, doc)
+    st = f.docs / "handpicked" / "state.yaml"          # its meta-reviewer picks; the person applies
+    st.write_text(yaml.safe_dump({**(yaml.safe_load(st.read_text()) or {}), "auto_meta": False}))
     _picks(f, "picks-shot")
     _js(f, "new", "seq", "--template", "post", "--input", "title=In sequence")
     _js(f, "comment", "add", "hostile", "--body", HOSTILE, "--step", "s001")
@@ -216,6 +219,18 @@ def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
 
 
 # ---------- review ----------
+
+def test_review_bar_says_what_a_review_does(page, bproc, bws):
+    """One reviewer is "1 reviewer"; with the meta-reviewer applying on its own a review makes a new version, without
+    it the meta-reviewer only picks and nothing changes until Rebuild (one call fewer)."""
+    f = open_settled(page, bproc, "/docs/review-me")
+    assert f.text_content(".revbar .revtxt span") == "1 reviewer, then the meta-reviewer makes a new version · about 3 model calls"
+    f.click(".revbar button.btn.pri")
+    assert f.text_content(".revconfirm span").startswith("Run 1 reviewer and the meta-review on the draft after ")
+    f = open_settled(page, bproc, "/docs/handpicked")
+    assert f.text_content(".revbar .revtxt span") == ("1 reviewer, then the meta-reviewer picks the points; nothing changes"
+                                                      " until you press Rebuild · about 2 model calls")
+
 
 def test_review_from_text_panel(page, bproc, bws):
     """Run reviews: the reviewers, the meta-reviewer, then its picks applied as a new version (one job)."""

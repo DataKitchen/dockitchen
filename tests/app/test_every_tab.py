@@ -71,6 +71,14 @@ def _no_overflow(page, view: str) -> None:
             assert page.evaluate(f"() => {{ const e = document.querySelector('{sel}'); const r = e.getBoundingClientRect();"
                                  f" return e.scrollWidth <= e.clientWidth + 1 && r.right <= window.innerWidth + 1 && r.left >= -1; }}"), \
                 f"{view}: {sel} overflows at {page.viewport_size['width']} px"
+    cv = page.query_selector("iframe.cv")       # the canvas document: its own page and its open box stay in its frame
+    if cv is not None and cv.is_visible():
+        f = cv.content_frame()
+        assert f.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), \
+            f"{view}: the canvas scrolls sideways"
+        assert f.evaluate("() => { const e = document.querySelector('#insp.open'); if (!e) return true;"
+                          " const r = e.getBoundingClientRect(); return r.right <= window.innerWidth + 1 && r.left >= -1"
+                          " && e.scrollWidth <= e.clientWidth + 1; }"), f"{view}: the canvas's open box overflows"
 
 
 @pytest.mark.parametrize("view", VIEWS)

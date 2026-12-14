@@ -9,8 +9,10 @@ when there is one (the job whose worker ran the refused command, in any state: t
 ends; else the newest failed job that ended after it was
 asked and whose error says `unapproved code`). Approving takes only items that are pending now, each with the sha256
 it was recorded with: a file that changed since gets 409 "the file changed; look again" and nothing is approved. The
-approval is `dockitchen trust approve --sha ... --yes`, run as a command like every write. With `job`, the steps that
-job added and did not run are dropped, and its calls start again as a new job.
+approval is `dockitchen trust approve --sha ... --yes`, run as a command like every write. With `job` (it must be
+the job of one of the items, else 400), the steps that job added and did not run are dropped, and its calls start
+again as a new job; a restart that would be refused (that job, or another, still running on the document: 409) drops
+nothing.
 
 The `trust` watcher polls the pending folder and sends `trust {pending: <count>}` when it changes.
 """
@@ -125,6 +127,10 @@ def _restart(root: Path, job_id: str) -> str:
         raise ApiError(404, f"no job {job_id}") from None
     if not _ended(job_id, root):
         raise ApiError(409, f"job {job_id} is still running", job=job_id)
+    doc = job.get("doc")
+    live = jobs._live_on(root / jobs.DIR, doc) if doc else None
+    if live:                            # the start would be refused: say so before a step is dropped
+        raise ApiError(409, f"job {live} is still running on {doc}", job=live)
     _undo(root, jobs._load(d))          # as it ended: the steps it added by then
     files = {}
     for f in sorted((d / "files").iterdir()) if (d / "files").is_dir() else []:
@@ -150,6 +156,10 @@ def approve(req: Request) -> dict:
             now = trust.current(rec)
             if now is None or now.sha256 != sha:
                 raise ApiError(409, "the file changed; look again", sha256=sha)
+        if job is not None:             # only the job that asked for this code starts again (and loses its steps)
+            found = _jobs(root)
+            if job not in {_job_for(root, recs[sha], found) for sha in shas}:
+                raise ApiError(400, "that job did not ask for this code", job=job)
     argv = ["trust", "approve"]
     for sha in shas:
         argv += ["--sha", sha]

@@ -53,7 +53,9 @@ for what comes next:
 
 - **Write the first draft** for a document that has only a brief. It asks first and says how many model calls it takes.
 - **Rebuild (N picks)** after a review: apply the review points you picked. **Rebuild (N changes)** applies your
-  edits, comments and switched points. It asks "Rebuild with these changes?" first.
+  edits, comments and switched points. It asks "Rebuild with these changes?" first. When the template's
+  `review.meta.auto` is `false` (or the document's `auto_meta`), **Review this draft** still runs the meta-reviewer
+  after the reviewers, so its picks start switched on; only applying them waits for Rebuild.
 - Nothing, while a job runs. The bar shows progress and **Cancel**.
 
 In the text panel you can edit a paragraph, comment on it, switch review points on or off, ask for a review (**Review this draft**), and **Pick this
