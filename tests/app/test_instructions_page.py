@@ -1,0 +1,329 @@
+"""The Instructions page (0.2.1): a guide in topics with a topic list (a Topic select on phones) that marks the
+section on screen, `#<topic>` deep links, two accessible diagrams, and the workspace's own instructions last.
+The text's commands and button names are checked against the docs, the CLI and the app's code (no browser needed)."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+import dockitchen
+from dockitchen.workspace import FILE
+
+from .browser import open_app
+from .compare import SHOTS, set_viewport
+from .test_settings_page import HOSTILE, make_ws, own_server
+
+ROOT = Path(__file__).resolve().parents[2]
+JS = ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "instructions.js"
+TOPICS = ["new", "install", "start", "first-document", "review", "publish", "code-approval", "claude-code",
+          "how-it-fits", "help"]
+NAV = ["New to DocKitchen", "Install", "Start the app", "A first document", "Review and change", "Publish",
+       "Code approval", "Use it from Claude Code", "How it fits together", "Help"]
+
+CURRENT = "() => { const a = document.querySelector('.itoc a[aria-current]'); return a && a.dataset.topic; }"
+IS_CURRENT = "(t) => { const a = document.querySelector('.itoc a[aria-current]'); return !!a && a.dataset.topic === t; }"
+NO_OVERFLOW = "() => document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth"
+
+
+def guide(page, proc, path="/instructions"):
+    errors: list[str] = []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    open_app(page, proc, path)
+    page.wait_for_selector(".iguide section#help")
+    return errors
+
+
+def section_top(page, topic: str) -> float:
+    return page.evaluate("(id) => document.getElementById(id).getBoundingClientRect().top", topic)
+
+
+# ---------- the page ----------
+
+def test_every_topic_has_a_nav_entry_and_a_section(page, proc):
+    errors = guide(page, proc)
+    assert page.locator("#main h1").inner_text() == "Instructions"
+    assert page.evaluate("() => [...document.querySelectorAll('.iguide > section')].map((s) => s.id)") == TOPICS
+    links = page.locator(".itoc a")
+    assert links.all_inner_texts() == NAV
+    assert links.evaluate_all("(a) => a.map((x) => x.getAttribute('href'))") == ["#" + t for t in TOPICS]
+    assert page.evaluate("() => [...document.querySelectorAll('#itopic-select option')].map((o) => o.value)") == TOPICS
+    assert page.locator(".iguide > section > h2").all_inner_texts()[0] == "New to DocKitchen"
+    assert page.evaluate(CURRENT) == "new"
+    # the comparison table names the three ways in
+    assert page.locator("table.cmp thead th").all_inner_texts()[1:] == ["The installed app", "Claude Code", "The web version"]
+    assert errors == []
+
+
+def test_install_line_names_this_version(page, proc):
+    guide(page, proc)
+    want = f"uv tool install --force git+https://github.com/DataKitchen/dockitchen@v{dockitchen.__version__}"
+    page.wait_for_function("(w) => document.querySelector('#install pre.cmd code').textContent === w", arg=want)
+
+
+def test_hash_opens_its_section_also_after_reload(page, proc):
+    errors = guide(page, proc, "/instructions#publish")
+    page.wait_for_function(IS_CURRENT, arg="publish")
+    assert 0 <= section_top(page, "publish") <= 80
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.reload()
+    page.wait_for_selector(".iguide section#help")
+    page.wait_for_function("() => { const t = document.getElementById('publish').getBoundingClientRect().top; return t >= 0 && t <= 80; }")
+    assert page.evaluate(CURRENT) == "publish"
+    assert errors == []
+
+
+def test_topic_list_moves_marks_and_works_with_the_keyboard(page, proc):
+    guide(page, proc)
+    page.click(".itoc a[href='#code-approval']")
+    page.wait_for_function("() => location.hash === '#code-approval'")
+    assert page.evaluate("() => location.pathname") == "/instructions"          # the router never saw the click
+    assert page.evaluate(CURRENT) == "code-approval"
+    assert 0 <= section_top(page, "code-approval") <= 80
+    assert page.evaluate("() => document.activeElement.id") == "code-approval-h"
+    # keyboard: focus a topic link and press Enter
+    page.focus(".itoc a[href='#install']")
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => location.hash === '#install'")
+    assert page.evaluate(CURRENT) == "install"
+    assert 0 <= section_top(page, "install") <= 80
+    # an in-text link to another topic moves the same way; a link to another page goes through the router
+    page.click("#help dd a[href='#code-approval']")
+    page.wait_for_function("() => location.hash === '#code-approval'")
+    page.click("#first-document a[href='/templates']")
+    page.wait_for_function("() => document.documentElement.dataset.dkReady === 'templates'")
+
+
+def test_marking_follows_the_scroll(page, proc):
+    guide(page, proc)
+    for topic in ("review", "claude-code", "install"):
+        page.evaluate("(id) => window.scrollTo(0, window.scrollY + document.getElementById(id).getBoundingClientRect().top - 60)", topic)
+        page.mouse.wheel(0, 1)                                                     # the reader scrolls
+        page.wait_for_function(IS_CURRENT, arg=topic)
+    page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight)")
+    page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'help'")
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'new'")
+    assert page.locator(".itoc a[aria-current]").count() == 1
+
+
+def test_phone_has_a_topic_select(page, proc):
+    set_viewport(page, 390)
+    guide(page, proc)
+    assert not page.locator(".itoc").is_visible()
+    sel = page.locator("#itopic-select")
+    assert sel.is_visible() and page.locator("label.itopic").inner_text().startswith("Topic")
+    sel.select_option("how-it-fits")
+    page.wait_for_function("() => location.hash === '#how-it-fits'")
+    top = section_top(page, "how-it-fits")
+    bar = page.evaluate("() => document.querySelector('label.itopic').getBoundingClientRect().bottom")
+    assert bar - 1 <= top <= bar + 40, (top, bar)                                  # just under the sticky Topic bar
+    page.evaluate("() => window.scrollTo(0, window.scrollY + document.getElementById('publish').getBoundingClientRect().top - 120)")
+    page.mouse.wheel(0, 1)
+    page.wait_for_function("() => document.getElementById('itopic-select').value === 'publish'")
+    assert page.evaluate(NO_OVERFLOW)
+
+
+def test_diagrams_have_accessible_names_and_text(page, proc):
+    guide(page, proc)
+    figs = page.evaluate("""() => [...document.querySelectorAll('#how-it-fits [role=img]')].map((g) => ({
+        name: g.getAttribute('aria-label'), text: (document.getElementById(g.getAttribute('aria-describedby')) || {}).textContent || '',
+        svgHidden: [...g.querySelectorAll('svg')].every((s) => s.getAttribute('aria-hidden') === 'true') }))""")
+    assert [f["name"] for f in figs] == ["Diagram: the big picture", "Diagram: who does what"]
+    for f in figs:
+        assert len(f["text"]) > 80 and f["svgHidden"], f
+    snap = page.locator("#dgm-big").aria_snapshot()
+    assert "Diagram: the big picture" in snap
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_push_and_pull_points_at_git(page, proc, width):
+    set_viewport(page, width)
+    guide(page, proc)
+    got = page.evaluate("""() => { const g = document.querySelector('#dgm-who .node.hub').getBoundingClientRect();
+        const a = document.querySelector('#dgm-who .arr.aside svg').getBoundingClientRect();
+        const l = document.querySelector('#dgm-who .arr.aside small').getBoundingClientRect();
+        const d = document.querySelector('#dgm-who').getBoundingClientRect();
+        return [a.left + a.width / 2 - (g.left + g.width / 2), l.right <= d.right, l.left >= a.right]; }""")
+    assert abs(got[0]) <= 1 and got[1] and got[2], got
+
+
+@pytest.mark.parametrize("width", [390, 960, 1440])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_no_overflow_and_both_themes(page, proc, width, theme):
+    set_viewport(page, width)
+    errors = guide(page, proc)
+    page.evaluate("(t) => DK.theme.set(t)", theme)
+    assert page.evaluate(NO_OVERFLOW), f"the page scrolls sideways at {width}"
+    over = page.evaluate("""() => [...document.querySelectorAll('.iguide *')].filter((e) => {
+        if (e.closest('pre.cmd')) return false;            // a long command scrolls inside its own box
+        const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1; }).map((e) => e.tagName + '.' + e.className)""")
+    assert over == []
+    bg = page.evaluate("() => getComputedStyle(document.querySelector('.dgm .node')).backgroundColor")
+    assert bg == ("rgb(255, 255, 255)" if theme == "light" else "rgb(24, 31, 27)")     # --surface in each theme
+    hub = page.evaluate("() => getComputedStyle(document.querySelector('.dgm .node.hub')).borderTopColor")
+    assert hub == ("rgb(19, 119, 66)" if theme == "light" else "rgb(76, 191, 127)")    # --accent
+    SHOTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(SHOTS / f"instructions-guide-{width}-{theme}.png"), full_page=True)
+    assert errors == []
+
+
+def test_redraw_keeps_the_place(page, proc):
+    """A live re-draw (the `settings` event) keeps the reader where they were."""
+    guide(page, proc)
+    page.evaluate("() => window.scrollTo(0, window.scrollY + document.getElementById('review').getBoundingClientRect().top - 60)")
+    page.mouse.wheel(0, 1)
+    page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'review'")
+    y = page.evaluate("() => window.scrollY")
+    page.evaluate("() => { window.__first = document.querySelector('#main').firstElementChild; DK.emit('settings', {}); }")
+    page.wait_for_function("() => document.querySelector('#main').firstElementChild !== window.__first")
+    page.wait_for_function("(y) => Math.abs(window.scrollY - y) <= 2", arg=y)
+    page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'review'")
+
+
+# ---------- the workspace's own instructions ----------
+
+@pytest.fixture
+def own(_chromium, tmp_path):
+    fx = make_ws(tmp_path)
+    p = own_server(fx)
+    yield fx, p
+    p.stop()
+
+
+def test_workspace_section_is_last_and_text_only(page, own):
+    fx, proc = own
+    (fx.root / "ws.html").write_text(f"<!--tab: House rules-->\n<h2>Our rules</h2><p>Keep it short. {HOSTILE}</p>"
+                                     "<ul><li>One</li></ul>")
+    data = yaml.safe_load((fx.root / FILE).read_text())
+    data["instructions"] = "ws.html"
+    (fx.root / FILE).write_text(yaml.safe_dump(data))
+    guide(page, proc, "/instructions#workspace")
+    page.wait_for_selector(".iguide section#workspace h2.ws-instr")
+    assert page.locator(".itoc a").all_inner_texts() == NAV + ["In this workspace"]
+    assert page.evaluate("() => [...document.querySelectorAll('.iguide > section')].map((s) => s.id)") == TOPICS + ["workspace"]
+    sec = page.locator("section#workspace")
+    assert sec.locator("h3").all_inner_texts() == ["Our rules"]
+    assert sec.locator("p").all_inner_texts() == ["Keep it short."]           # the server keeps the text, drops tags
+    assert sec.locator("li").all_inner_texts() == ["One"]
+    assert page.evaluate("() => window.__pwned === undefined && document.querySelectorAll('#main img, #main script').length === 0")
+    page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'workspace'")
+
+
+def test_without_workspace_text(page, own):
+    fx, proc = own
+    guide(page, proc)
+    page.wait_for_timeout(200)
+    assert page.locator(".ws-instr, section#workspace").count() == 0
+    assert page.locator(".itoc a").all_inner_texts() == NAV
+
+
+# ---------- the text matches the docs, the CLI and the app (no browser) ----------
+
+def _text() -> str:
+    """The page's code without its comments and without rich()'s pattern (it holds backticks of its own)."""
+    code = re.sub(r"/\*.*?\*/", "", JS.read_text(encoding="utf-8"), flags=re.S)
+    return "\n".join(ln for ln in code.splitlines() if "var re =" not in ln)
+
+
+def _codes() -> list[str]:
+    """Every `code` span and every line of a PRE([...]) block in the page."""
+    text = _text()
+    spans = re.findall(r"`([^`]+)`", text)
+    for block in re.findall(r"PRE\(\[(.*?)\]", text, re.S):
+        spans += re.findall(r"'([^']*)'", block)
+    return spans
+
+
+def _docs() -> str:
+    parts = [ROOT / "docs" / "reference" / "commands.md", ROOT / "docs" / "how-to" / "use-the-app.md",
+             ROOT / "docs" / "how-to" / "use-it-from-ai-tools.md", ROOT / "skills" / "dockitchen" / "SKILL.md"]
+    return "\n".join(p.read_text(encoding="utf-8") for p in parts)
+
+
+def test_page_commands_are_the_documented_ones():
+    docs = _docs()
+    assert "uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>" in docs
+    assert "'uv tool install --force git+' + REPO + '@v'" in _text()
+    plugin = [c for c in _codes() if c.startswith("claude plugin")]
+    assert plugin == ["claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
+                      "claude plugin marketplace update dockitchen", "claude plugin update dockitchen@dockitchen"]
+    for c in plugin:
+        assert c in docs, c
+    commands = [c for c in _codes() if c.startswith("dockitchen ")]
+    assert {"dockitchen app", "dockitchen doctor", "dockitchen audit", "dockitchen trust list --pending",
+            "dockitchen trust approve <path>", "dockitchen trust approve --pending", "dockitchen --version"} <= set(commands)
+    for c in commands:
+        words = [w for w in c.split() if not w.startswith("<")]
+        sub = " ".join(w for w in words[1:3] if not w.startswith("-"))
+        if sub:
+            assert re.search(rf"`dockitchen {sub.split()[0]}[ `]", docs), c        # a heading or a documented use
+        for flag in (w for w in words if w.startswith("--")):
+            assert flag in docs, (c, flag)
+    for flag in ("--no-browser", "--port N"):
+        assert flag in docs
+    slash = [c for c in _codes() if c.startswith("/dockitchen:")]
+    assert [c.split()[0] for c in slash] == ["/dockitchen:new", "/dockitchen:review", "/dockitchen:open"]
+    for c in slash:
+        name = c.split()[0].split(":")[1]
+        hint = re.search(r'argument-hint: "(.*)"', (ROOT / "commands" / f"{name}.md").read_text()).group(1)
+        assert c.startswith(f"/dockitchen:{name} {hint}"), (c, hint)
+    assert "dockitchen app" in docs and "Ctrl-C" in docs
+
+
+# text a reader never sees: accessible names, tooltips, screen-reader-only elements
+HIDDEN = [r"setAttribute\(\s*'aria-label'\s*,[^;]*", r"aria-label=\"[^\"]*\"", r"\.title\s*=[^;]*", r"title=\"[^\"]*\"",
+          r"el\(\s*'[a-z0-9]+'\s*,\s*'sr'\s*,\s*'[^']*'\s*\)"]
+
+
+def visible_code(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/|<!--.*?-->", "", text, flags=re.S)
+    text = re.sub(r"(?m)(^|\s)//[^\n]*", r"\1", text)
+    for pat in HIDDEN:
+        text = re.sub(pat, "", text)
+    return text
+
+
+def _app_code() -> str:
+    files = list((ROOT / "src" / "dockitchen" / "app" / "static").rglob("*.js")) + [ROOT / "src" / "dockitchen" / "flow_canvas.html"]
+    return visible_code("\n".join(p.read_text(encoding="utf-8") for p in files if p.name != "instructions.js"))
+
+
+def test_visible_code_drops_what_only_a_screen_reader_gets():
+    code = _app_code()
+    for hidden in ("Where to publish", "LinkedIn preview", "Actions for "):
+        assert hidden not in code, hidden
+    for shown in ("Comment", "Run it", "Notes (optional)", "Pick this version"):
+        assert shown in code, shown
+
+
+def test_page_buttons_are_the_apps():
+    """Every **bold** name in the text is a label the app or its canvas shows on screen (N stands for a number)."""
+    code = _app_code()
+    words = {"To review:", "To write and publish:", "Never approve code you do not recognise."}
+    for label in sorted(set(re.findall(r"\*\*([^*]+)\*\*", _text())) - words):
+        if "(N " in label:
+            stem = label.split("(N ")[0] + "("
+            assert stem in code, label
+        else:
+            assert label in code, label
+
+
+def test_review_wording_is_the_docs():
+    """The auto-meta-off sentence is the docs' own."""
+    doc = (ROOT / "docs" / "how-to" / "use-the-app.md").read_text(encoding="utf-8")
+    want = ("When the template's `review.meta.auto` is `false` (or the document's `auto_meta`), **Review this draft** "
+            "still runs the meta-reviewer after the reviewers, so its picks start switched on; only applying them waits "
+            "for Rebuild.")
+    assert want in " ".join(doc.split())
+    assert want.replace("for Rebuild.", "for **Rebuild**.").replace("'", "\\'") in _text()
+    # with the meta-reviewer applying on its own (the default) a review makes the new version itself
+    assert "picks the points worth applying and makes a new version from them" in _text()
+
+
+def test_generic_text():
+    text = _text()
+    assert "DataKitchen" not in text.replace("DataKitchen/dockitchen", "")
+    assert "innerHTML" not in text

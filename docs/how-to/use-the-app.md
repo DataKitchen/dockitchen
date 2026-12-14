@@ -35,8 +35,8 @@ The **New document** button leads to the templates.
 
 A row shows "Can't read this document: <reason>" when its files are broken. The other documents still show.
 
-The **Actions** menu on each row has **Open**, **Make another like this**, **Copy as Markdown** and **Delete…**.
-Delete asks again before it removes anything.
+The **⋯** menu at the end of each row has **Open**, **Make another like this**, **Save as template…** and
+**Delete…**. Delete asks again before it removes anything.
 
 ## Templates
 
@@ -74,9 +74,9 @@ is done.
 
 ## Publish
 
-**Publish…** opens the Publish box. Pick **Where to publish**, add **Notes (optional)** and settings such as the
-slug, and press **Publish**, then **Yes, publish**. A destination with a preview, such as **LinkedIn preview**, shows
-the text as it will look.
+**Publish…** opens the Publish box. Pick where the current version goes, add **Notes (optional)** and settings such
+as the slug, and press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the
+text as it will look.
 
 Where a document goes depends on the destination's `runs` setting:
 
@@ -84,7 +84,7 @@ Where a document goes depends on the destination's `runs` setting:
 - `runs: server-queue`: the box requests it, and the publish server publishes it. The result shows when it is done.
 - `runs: claude-session`: the app does not publish it. Ask Claude to publish it from a Claude session.
 
-**Copy as Markdown** puts the text on your clipboard and records nothing.
+**Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.
 
 ## Code that asks first
 

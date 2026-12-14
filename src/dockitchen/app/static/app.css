@@ -51,12 +51,6 @@ body.docmode main.ac { display: none; }
 .ac .tabs a[aria-current="page"] { color: var(--fg); border-bottom-color: var(--accent); }
 .ac .tabs button { display: flex; align-items: center; padding: 0 12px; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font: inherit; font-weight: 500; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .ac .tabs button:hover, .ac .tabs button[aria-expanded="true"] { color: var(--fg); }
-/* Instructions page: one readable column */
-.ac .prose { max-width: 70ch; }
-.ac .prose h2 { margin: 24px 0 6px; font-size: 16px; line-height: 1.35; font-weight: 600; }
-.ac .prose h2:first-of-type { margin-top: 8px; }
-.ac .prose p, .ac .prose ul { margin: 0 0 10px; line-height: 1.6; }
-.ac .prose ul { padding-left: 20px; } .ac .prose li { margin-bottom: 4px; }
 .jobsbtn { margin-left: auto; align-self: center; }
 .themebtn { align-self: center; }
 .ac .btn.icon { width: 34px; padding: 0; }

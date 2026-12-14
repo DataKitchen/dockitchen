@@ -1,0 +1,83 @@
+/* Instructions (0.2.1): a topic list beside one readable column; on phones a Topic select instead of the list. */
+.ac .ilayout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
+.ac .imain { min-width: 0; }
+.ac .itoc { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow: auto; }
+.ac .itoc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); }
+.ac .itoc a { display: block; margin-left: -1px; padding: 6px 12px; border-left: 2px solid transparent; color: var(--muted);
+  text-decoration: none; font-size: 13.5px; line-height: 1.35; transition: color .15s ease; }
+.ac .itoc a:hover { color: var(--fg); }
+.ac .itoc a[aria-current] { color: var(--fg); font-weight: 500; border-left-color: var(--accent); }
+.ac .itoc a:focus-visible { outline-offset: -2px; }
+.ac .itopic { display: none; }
+
+/* The guide: one column of text, tables and diagrams */
+.ac .iguide { max-width: 760px; }
+.ac .iguide > section { scroll-margin-top: 72px; padding-bottom: 12px; }
+.ac .iguide > section + section { border-top: 1px solid var(--line); padding-top: 20px; }
+.ac .iguide h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.35; font-weight: 600; }
+.ac .iguide h2:focus { outline: none; }
+.ac .iguide h2:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ac .iguide h3 { margin: 18px 0 6px; font-size: 14.5px; line-height: 1.4; font-weight: 600; }
+.ac .iguide p, .ac .iguide ul, .ac .iguide ol { margin: 0 0 10px; line-height: 1.6; max-width: 70ch; }
+.ac .iguide ul, .ac .iguide ol { padding-left: 20px; }
+.ac .iguide li { margin-bottom: 4px; }
+.ac .iguide code { overflow-wrap: anywhere; }
+.ac .iguide pre.cmd { margin: 0 0 12px; padding: 10px 12px; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px;
+  overflow-x: auto; white-space: pre; font: 12.5px/1.6 var(--mono); }
+.ac .iguide pre.cmd code { overflow-wrap: normal; }
+
+/* Tables: the comparison and "You say / Claude" */
+.ac .itable { margin: 4px 0 12px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.ac .itable table { table-layout: fixed; }
+.ac .itable td, .ac .itable tbody th { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; font-size: 13.5px; line-height: 1.5; }
+.ac .itable tbody th { font-weight: 600; color: var(--fg); background: none; }
+.ac .itable thead th { color: var(--fg); font-weight: 600; font-size: 13px; white-space: normal; }
+.ac .itable tbody tr:last-child td, .ac .itable tbody tr:last-child th { border-bottom: 0; }
+.ac table.cmp thead th:first-child, .ac table.cmp tbody th { width: 120px; }
+.ac table.says thead th:first-child, .ac table.says tbody th { width: 44%; font-weight: 500; }
+
+/* Diagrams: boxes on a five-column grid (box, arrow, box, arrow, box), all colours from the theme */
+.ac .dfig { margin: 4px 0 16px; }
+.ac .dgm { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr) 28px minmax(0, 1fr); align-items: center;
+  padding: 16px; background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; }
+.ac .dgm .node { min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface);
+  text-align: center; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+.ac .dgm .node b { display: block; font-weight: 600; }
+.ac .dgm .node span { display: block; color: var(--muted); font-size: 12.5px; }
+.ac .dgm .node.hub { background: var(--accent-soft); border-color: var(--accent); }
+.ac .dgm .node.opt { border-style: dashed; }
+.ac .dgm .arr { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; color: var(--line-strong); padding: 4px 0; }
+.ac .dgm .arr svg { flex: none; width: 16px; height: 32px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ac .dgm .arr.side svg { width: 28px; height: 16px; }
+.ac .dgm .arr.aside { position: relative; }
+.ac .dgm .arr.aside small { position: absolute; left: calc(50% + 14px); top: 0; bottom: 0; display: flex; align-items: center; white-space: nowrap; }
+.ac .dgm .arr small { color: var(--muted); font-size: 12.5px; line-height: 1.35; max-width: 340px; }
+.ac .dcap { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+
+/* Help: question, then answer */
+.ac .faq { margin: 0 0 12px; }
+.ac .faq dt { font-weight: 600; margin-top: 12px; }
+.ac .faq dt:first-child { margin-top: 0; }
+.ac .faq dd { margin: 2px 0 0; line-height: 1.6; max-width: 70ch; }
+
+@media (max-width: 1100px) { .ac .ilayout { grid-template-columns: 180px minmax(0, 1fr); gap: 24px; } }
+@media (max-width: 760px) {
+  .ac .ilayout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .ac .itoc { display: none; }
+  .ac .itopic { position: sticky; top: 52px; z-index: 5; display: flex; align-items: center; gap: 10px; margin: -8px -16px 12px; padding: 8px 16px;
+    background: var(--bg); border-bottom: 1px solid var(--line); }
+  .ac .itopic span { font-weight: 500; flex: none; }
+  .ac .itopic select { flex: 1 1 auto; min-width: 0; }
+  .ac .iguide > section { scroll-margin-top: 112px; }
+  /* tables: one block per row, each cell under its column's name */
+  .ac .itable table, .ac .itable tbody, .ac .itable tr, .ac .itable td, .ac .itable tbody th { display: block; width: auto !important; }
+  .ac .itable thead { display: none; }
+  .ac .itable tr { border-bottom: 1px solid var(--line); padding: 8px 12px; }
+  .ac .itable tbody tr:last-child { border-bottom: 0; }
+  .ac .itable td, .ac .itable tbody th { border: 0; padding: 2px 0; }
+  .ac .itable td::before { content: attr(data-col) ": "; font-weight: 500; color: var(--muted); }
+  .ac .dgm { padding: 12px 8px; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr) 20px minmax(0, 1fr); }
+  .ac .dgm .node { padding: 6px 6px; font-size: 12.5px; }
+  .ac .dgm .node span { font-size: 12px; }
+  .ac .dgm .arr.side svg { width: 20px; }
+}

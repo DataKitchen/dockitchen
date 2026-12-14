@@ -1,5 +1,6 @@
-"""Settings and Instructions (Step 2.5, Task 6): the API (lists, models, Pull and Push, no secret), the two pages in a
-browser (save line, buttons, no-remote state, the mockup's text, hostile text) and screenshot pairs with the mockup."""
+"""Settings and Instructions (Step 2.5, Task 6): the API (lists, models, Pull and Push, no secret, the workspace's
+instructions as text), the Settings page in a browser (save line, buttons, no-remote state, hostile text) and
+screenshot pairs with the mockup. The Instructions page's browser tests are in test_instructions_page.py."""
 from __future__ import annotations
 
 import json
@@ -315,40 +316,6 @@ def test_settings_hostile_text_is_text(page, own):
     assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_instructions_copy_and_workspace_section(page, own):
-    fx, proc = own
-    (fx.root / "ws.html").write_text(f"<!--tab: House rules-->\n<h2>Our rules</h2><p>Keep it short. {HOSTILE}</p>"
-                                     "<ul><li>One</li></ul>")
-    data = yaml.safe_load((fx.root / FILE).read_text())
-    data["instructions"] = "ws.html"
-    (fx.root / FILE).write_text(yaml.safe_dump(data))
-    open_app(page, proc, "/instructions")
-    page.wait_for_selector(".prose .ws-instr")
-    mock = mockup_page(page, "instructions")
-    pick = """(root) => [...document.querySelectorAll(root + ' .prose h2, ' + root + ' .prose p, ' + root + ' .prose li')]
-        .map((e) => e.tagName.toLowerCase() + ': ' + e.textContent.replace(/\\s+/g, ' ').trim())"""
-    mocks = mock.evaluate(pick, "#v-instructions")
-    app = page.evaluate(pick, "#main")
-    cut = app.index("h2: In this workspace")
-    assert app[:cut] == mocks and len(mocks) == 19
-    assert app[cut:] == ["h2: In this workspace", "p: Keep it short.", "li: One"]
-    assert page.locator(".prose h3").all_inner_texts() == ["Our rules"]
-    assert page.evaluate("() => window.__pwned === undefined && document.querySelectorAll('#main img, #main script').length === 0")
-    assert page.locator("h1").inner_text() == "Instructions"
-    hrefs = page.locator(".prose a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
-    assert hrefs == ["/templates", "/documents"]
-    page.click(".prose a[href='/documents']")
-    page.wait_for_function("() => location.pathname === '/documents'")
-
-
-def test_instructions_without_workspace_text(page, own):
-    fx, proc = own
-    open_app(page, proc, "/instructions")
-    page.wait_for_selector(".prose h2")
-    page.wait_for_timeout(200)
-    assert page.locator(".ws-instr").count() == 0
-
-
 # ---------- like the mockup ----------
 
 def like(page, mock, sel, props):
@@ -384,18 +351,4 @@ def test_like_mockup_shots(page, proc, width):
     assert abs(a[2] - m[2]) <= 2 and abs(a[0] - m[0]) <= 2
     assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
     assert page.evaluate("() => !document.querySelector('.sgrid').matches(':empty')")
-    mock.close()
-
-
-@pytest.mark.parametrize("width", [1440, 760, 390])
-def test_instructions_like_mockup_shots(page, proc, width):
-    open_app(page, proc, "/instructions")
-    page.wait_for_selector(".prose h2")             # the real page, never the "not installed" stub
-    mock = mockup_page(page, "instructions", width)
-    set_viewport(page, width)
-    page.wait_for_timeout(100)
-    shot_pair("instructions", page, mock, width)
-    for sel in (".prose", ".prose h2", ".prose p", ".prose ul", ".ph h1"):
-        like(page, mock, sel, ["font-size", "line-height", "margin-top", "margin-bottom", "max-width", "font-weight"])
-    assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
     mock.close()
