@@ -1,7 +1,9 @@
 """Step-making commands (Step 2.4, Design call 3): every command that changes a document's steps ends, on exit 0 or 1,
 with one line `step <id>: <folder>`, the document's current step after the command and its folder, relative to the
 workspace root (`<docs>/<doc>/build/<id>`, `<docs>/<doc>/recipe` for seed; absolute when the documents folder is
-outside the root). Under `--json` the object carries `doc`, `step` and `path` instead of a link.
+outside the root). Under `--json` the object carries `doc`, `step` and `path` instead of a link. While `dockitchen app`
+runs on the workspace (app.command.app_link), one line `open: <app>/docs/<doc>/steps/<id>` comes just before the step
+line and `--json` adds `url`; with no app the output is unchanged (Step 2.5, Task 11).
 
 engine/cli.main calls `before` and `finish` around the command for every name in STEP_MAKING, and `after` between the
 command and `finish`. A command run inside another one in the same process (batch runs new, add and run) prints no
@@ -97,8 +99,9 @@ def _git_top(folder: Path) -> Path | None:
 
 
 def _syncs(cmd: str, args: argparse.Namespace) -> bool:
-    """`publish --pending` commits and pushes each request itself (publish_queue.process_pending)."""
-    return not (cmd == "publish" and getattr(args, "pending", False))
+    """`publish --pending` commits and pushes each request itself (publish_queue.process_pending); a `publish --dry-run`
+    writes nothing, so it neither pulls nor commits (the app checks a destination with one before every Publish)."""
+    return not (cmd == "publish" and (getattr(args, "pending", False) or getattr(args, "dry_run", False)))
 
 
 def own_paths(cmd: str, args: argparse.Namespace, docs: list[str], top: Path | None = None) -> list[Path]:
@@ -270,5 +273,26 @@ def _link(cmd: str, args: argparse.Namespace) -> None:
         return
     step = get_current(doc)
     path = step_folder(doc, step)
+    url = step_url(doc, step)
+    if url:
+        print(f"open: {url}")
     print(f"step {step}: {path}")
     jsonout.put(doc=doc, step=step, path=path)
+    if url:
+        jsonout.put(url=url)
+
+
+def step_url(doc: str, step: str) -> str | None:
+    """The step's page in the app running on this workspace (`<base>/docs/<doc>/steps/<step>`), or None when no app
+    runs (Step 2.5, Task 11: then the command's output stays as it was, byte for byte)."""
+    from urllib.parse import quote
+    try:
+        from dockitchen.app.command import app_link
+        from dockitchen.workspace import current
+        ws = current()
+        base = app_link(Path(ws.root)) if ws is not None else None
+    except Exception:  # noqa: BLE001 - the link is extra: nothing here may cost the step line
+        return None
+    if not base:
+        return None
+    return f"{base}/docs/{quote(doc, safe='')}/steps/{quote(step, safe='')}"

@@ -98,6 +98,8 @@ What DocKitchen does to limit the damage from a mistake, not from an attacker:
 - The site it builds goes in a new private folder in the system temp folder, with a name nobody can guess.
   <!-- claim: app-site-private -->
 
+How to use it: [Start, review and publish from the app](docs/how-to/use-the-app.md).
+
 ## Maximum caution
 
 To keep DocKitchen and every plugin away from the rest of your computer, run it in a container that sees only the

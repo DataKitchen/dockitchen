@@ -177,7 +177,7 @@
     return s + 'Cost: ' + t.calls_text + '. Progress shows in Jobs.';
   }
 
-  function formPanel(t, prefill) {
+  function formPanel(t, prefill, like) {
     var fp = el('section', 'panel'), h = el('h2', null, 'Start a document');
     h.id = 'tf-h';
     fp.setAttribute('aria-labelledby', 'tf-h');
@@ -243,7 +243,10 @@
       }
       busy = true;
       brief.disabled = go.disabled = true;
-      DK.api('/api/templates/' + encodeURIComponent(t.name) + '/start', { method: 'POST', body: { inputs: inputs, draft: draft } })
+      // "Make another like this" (?like=<doc>): the same form starts `again <doc> <new>`, so what the form does not
+      // name is copied from <doc>
+      var url = like ? '/api/docs/' + encodeURIComponent(like) + '/again' : '/api/templates/' + encodeURIComponent(t.name) + '/start';
+      DK.api(url, { method: 'POST', body: { inputs: inputs, draft: draft } })
         .then(function (r) { DK.go('/docs/' + encodeURIComponent(r.doc)); },
           function (e) {
             busy = false;
@@ -267,10 +270,14 @@
     var mine = ++seq;
     var wants = [DK.api('/api/templates')];
     if (name) wants.push(DK.api('/api/templates/' + encodeURIComponent(name)));
-    var likeUrl = name && like ? DK.api('/api/templates/' + encodeURIComponent(name) + '/like/' + encodeURIComponent(like)).then(function (r) { return r.inputs; }, function () { return null; }) : Promise.resolve(null);
+    var likeUrl = name && like ? DK.api('/api/templates/' + encodeURIComponent(name) + '/like/' + encodeURIComponent(like)).then(function (r) { return { r: r }; }, function (e) { return { e: e }; }) : Promise.resolve(null);
     Promise.all([Promise.all(wants.map(function (p) { return p.then(function (v) { return { v: v }; }, function (e) { return { e: e }; }); })), likeUrl]).then(function (res) {
       if (mine !== seq) return;
-      var got = res[0], prefill = keep || res[1];
+      var got = res[0], lk = res[1], prefill = keep || (lk && lk.r ? lk.r.inputs : null);
+      if (name && like && lk) {     // ?like=<doc> only fits the template the document was made with
+        if (lk.e) { main.replaceChildren(header(null, name), DK.emptyState("Can't make another like " + like, lk.e.error || 'Its inputs could not be read.')); return; }
+        if (lk.r.template && lk.r.template !== name) { DK.go('/templates/' + encodeURIComponent(lk.r.template) + '?like=' + encodeURIComponent(like), { replace: true }); return; }
+      }
       if (got[0].e) { main.replaceChildren(DK.emptyState('The templates could not be read', got[0].e.error || '')); return; }
       var templates = got[0].v.templates, t = null;
       if (name) {
@@ -284,7 +291,7 @@
       left.append(listPanel(templates, name));
       if (t && !t.error) detailPanels(t).forEach(function (p) { left.append(p); });
       else if (t && t.error) left.append(DK.emptyState("Can't read this template", t.error));
-      grid.append(left, formPanel(t, prefill));
+      grid.append(left, formPanel(t, prefill, name && like ? like : null));
       main.replaceChildren(header(t, name), grid);
       main.dataset.templatesDrawn = name || '';
     });
@@ -298,7 +305,7 @@
       var name = params[0] || null, like = new URLSearchParams(location.search).get('like');
       delete main.dataset.templatesDrawn;
       draw(main, name, like, null);
-      onTemplates = function () { draw(main, name, null, formValues(main)); };
+      onTemplates = function () { draw(main, name, like, formValues(main)); };
       DK.on('templates', onTemplates);
     },
     leave: function () {

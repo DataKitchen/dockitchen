@@ -259,6 +259,8 @@ def test_docbar_and_doc_menu_api(page, proc, app_ws):
     # the document page (Task 4) fills the bar itself once its canvas loads: let it, then take its canvas away
     page.wait_for_function("() => { const w = document.querySelector('iframe.cv')?.contentWindow;"
                            " return !!(w && w.__DK_HOST__ && w.document.querySelector('.card')); }")
+    # its first load and any refresh have landed (each writes the bar): nothing overwrites the bar set below
+    page.wait_for_function("() => DK.docRefreshes() === 0")
     page.wait_for_timeout(300)
     page.evaluate("() => document.querySelector('iframe.cv').remove()")
     page.evaluate("""() => { window.__ran = [];

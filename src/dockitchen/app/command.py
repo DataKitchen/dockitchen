@@ -44,7 +44,8 @@ def _read(root: Path) -> dict | None:
 
 def app_link(root: Path) -> str | None:
     """The base URL (`http://127.0.0.1:<port>`) of the app running on this workspace, or None when app.json is
-    missing or names a process that is gone (a stale file is ignored)."""
+    missing, names a process that is gone, or names a port nothing listens on (a stale file, also one whose pid was
+    reused, is ignored)."""
     from dockitchen import portable
     data = _read(root)
     if not data:
@@ -52,7 +53,19 @@ def app_link(root: Path) -> str | None:
     pid, port = data.get("pid"), data.get("port")
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536 or not portable.pid_alive(pid):
         return None
+    if not _listening(port):        # the pid may be reused by another process after the app died
+        return None
     return f"http://127.0.0.1:{port}"
+
+
+def _listening(port: int, timeout: float = 0.3) -> bool:
+    """Does something accept a connection on 127.0.0.1:<port>?"""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def _write(root: Path, app) -> Path:

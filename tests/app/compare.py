@@ -69,13 +69,14 @@ def _close(a, b, what: str, tol: float = TOLERANCE) -> None:
 
 
 def align_samples(app, mock) -> None:
-    """Give both pages the same workspace label and Jobs count, so box widths compare."""
+    """Give both pages the same workspace label and Jobs count, so box widths compare. The app's own values go into
+    the mockup, never the other way: the app draws these again whenever it likes (its Jobs fetch, a `docs` or `site`
+    event, a live redraw), always to the same values, and would overwrite a copy; the mockup's timers are stopped."""
     app.wait_for_function("() => document.querySelector('#ws-name').textContent !== ''")     # the app's own label has arrived
-    app.wait_for_selector("#jobsbtn[aria-label]", state="attached")   # and its first Jobs fetch, or it would overwrite the count
-    label = mock.evaluate("() => [document.querySelector('.ws b').textContent, document.querySelector('.ws small').textContent,"
-                          " document.querySelector('#jobcount').textContent, document.querySelector('#jobcount-s').textContent]")
-    app.evaluate("""([n, s, c, cs]) => { document.querySelector('#ws-name').textContent = n;
-      document.querySelector('#ws-state').textContent = s; document.querySelector('#jobcount').textContent = c;
+    label = app.evaluate("() => [document.querySelector('#ws-name').textContent, document.querySelector('#ws-state').textContent,"
+                         " document.querySelector('#jobcount').textContent, document.querySelector('#jobcount-s').textContent]")
+    mock.evaluate("""([n, s, c, cs]) => { document.querySelector('.ws b').textContent = n;
+      document.querySelector('.ws small').textContent = s; document.querySelector('#jobcount').textContent = c;
       document.querySelector('#jobcount-s').textContent = cs; }""", label)
 
 

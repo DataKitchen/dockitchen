@@ -1,0 +1,286 @@
+"""The Publish box's API (Step 2.5, Task 12).
+
+    GET  /api/docs/{doc}/publish[?head=<version>]
+         {step, head, label, picked, summary, destinations: [{name, label, help, template_choice, queue, checks:
+          [{ok, text}], would?, preview?, published_at?}], history: [{target, label, at, url, path, pending}]}
+         What a publish would send: `main`'s shown step, or the named version's step. Each destination's checks are the
+         problems of `dockitchen publish <doc> <step> --to <destination> --dry-run --json` (nothing is written), or one
+         "Ready" check. `preview` (a destination with `preview: linkedin`) is publishers/preview.linkedin of the text.
+    POST /api/docs/{doc}/publish   {target, head?, notes?}
+         A destination the server queue runs (`runs: server-queue`) → `publish-queue request` (a request file the publish
+         server processes): {queued: true, file, target, step}. `runs: local` → a job `publish` running
+         `publish <doc> <step> --to=<target> --set-file=<key>={file:note-<key>}...` (the notes are the job's files, never
+         its arguments): {queued: false, job, ...}. `runs: claude-session` is never published from here (409): the box
+         says to publish it from Claude, and its preview and plugin are never run. `notes` is "key: value" lines, only the
+         keys a request may set (publish_queue.REQUEST_ALLOWED); any other is refused naming it. Both go through the
+         publish CLI, so what it checks (the destination's rules, the trust gate) applies here too.
+
+Reading writes nothing: each check is a dry run (it neither pulls nor commits). Free text never travels in argv: the
+notes' values go as one `--set=key=value` each into a job's call or a request's stdin JSON, and a value may not hold
+`{step}` or `{file:...}`.
+"""
+from __future__ import annotations
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+from dockitchen.app import bridge, docstate, events
+from dockitchen.app.routes import ApiError, Request, route
+from dockitchen.publishers import preview as previews
+
+MAX_VALUE = 4000
+_NOTE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*?)\s*$")
+
+
+def parse_notes(text) -> dict:
+    """`key: value` lines → settings. Only publish_queue.REQUEST_ALLOWED keys; any other is refused naming it (400)."""
+    from dockitchen.publish_queue import REQUEST_ALLOWED
+    if text is None or text == "":
+        return {}
+    if not isinstance(text, str):
+        raise ApiError(400, "notes must be text")
+    out: dict[str, str] = {}
+    bad: list[str] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        m = _NOTE.match(line)
+        if not m:
+            raise ApiError(400, f'notes: write one "key: value" per line (for example slug: my-page); got "{line.strip()[:60]}"')
+        key, value = m.group(1).lower(), m.group(2)
+        if key not in REQUEST_ALLOWED:
+            bad.append(key)
+            continue
+        if len(value) > MAX_VALUE:
+            raise ApiError(400, f"notes: {key} is longer than {MAX_VALUE} characters")
+        if "\x00" in value or "{step}" in value or "{file:" in value:
+            raise ApiError(400, f"notes: {key} may not hold a NUL character, {{step}} or {{file:...}}")
+        if value[:1] in ("[", "{"):
+            try:
+                if isinstance(json.loads(value), (list, dict)):
+                    raise ApiError(400, f"notes: {key} is a plain value, not a list or object")
+            except ValueError:
+                pass
+        out[key] = re.sub(r"\s*,\s*", ",", value) if key == "tags" else value
+    if bad:
+        raise ApiError(400, f"a publish request may not set {', '.join(sorted(set(bad)))} (allowed: "
+                            f"{', '.join(sorted(REQUEST_ALLOWED))})")
+    return out
+
+
+def _sets(settings: dict) -> list[str]:
+    return [f"--set={k}={v}" for k, v in settings.items()]
+
+
+def _note_files(settings: dict) -> tuple[list[str], dict[str, str]]:
+    """A job's note settings: `--set-file=<key>={file:note-<key>}` arguments and the files holding the values."""
+    return ([f"--set-file={k}={{file:note-{k}}}" for k in settings],
+            {f"note-{k}": v for k, v in settings.items()})
+
+
+def _existing(doc: str) -> None:
+    from dockitchen.engine.config import doc_paths
+    if not (doc_paths(doc).root / "recipe" / "seed.md").is_file():
+        raise ApiError(404, f"no document {doc}")
+
+
+def _version(req_value) -> str | None:
+    return bridge.check("version", req_value) if req_value else None
+
+
+def _target_step(doc: str, st, head: str | None) -> tuple[str | None, str | None, str | None, bool]:
+    """(step, summary, label, picked): the step a publish sends, from the version named by `head` or `main`."""
+    if head:
+        v = next((v for v in st.versions if v["name"] == head), None)
+        if v is None or not v.get("step"):
+            raise ApiError(404, f"{doc} has no version {head}")
+        return v["step"], v["label"], v["label"], bool(v["picked"])
+    last = st.last_step
+    return (last["id"], last["label"], None, False) if last else (None, None, None, False)
+
+
+def _destination_rows(doc: str, head: str | None) -> list[dict]:
+    """Every destination the workspace has: the version's own first, then the template's (its first is the template's
+    choice), then the rest."""
+    from dockitchen.engine import branches, templates_lib as tl
+    names = tl.list_destinations()
+    snap = tl.read_snapshot(doc)
+    mine = [d["name"] for d in (snap.destinations if snap is not None else []) if d["name"] in names]
+    first = []
+    if head:
+        dest = (branches.heads(doc).get(head) or {}).get("destination")
+        if dest in names:
+            first = [dest]
+    order = list(dict.fromkeys(first + mine + names))
+    rows = []
+    for name in order:
+        try:
+            d = tl.load_destination(name)
+        except Exception as e:  # noqa: BLE001 - a destination file that does not read is a row with its problem
+            rows.append({"name": name, "label": name, "help": "", "how": "", "queue": False, "runs": "", "preview": None,
+                         "template_choice": False, "broken": f"This destination's file does not read: {e}"})
+            continue
+        label = str(d.get("label") or name)
+        rows.append({"name": name, "label": label,
+                     "help": str(d.get("description") or "").strip() or f"Publishes to {label}.",
+                     "how": str(d.get("how") or ""), "queue": d.get("runs") == "server-queue", "runs": d.get("runs"),
+                     "preview": d.get("preview"), "template_choice": bool(mine) and name == mine[0], "broken": None})
+    return rows
+
+
+def _check(doc: str, step: str, dest: str) -> dict:
+    """`publish <doc> <step> --to <dest> --dry-run --json`: {problems: [str], would: str|None}."""
+    obj = bridge.run_cli(["publish", doc, step, f"--to={dest}", "--dry-run"], raise_on_error=False)
+    if obj.get("error"):
+        return {"problems": [str(obj["error"]).strip()], "would": None}
+    rec = obj.get("record") if isinstance(obj.get("record"), dict) else {}
+    problems = [str(p) for p in rec.get("problems") or []]
+    if rec.get("status") == "failed" and rec.get("error"):
+        problems.append(str(rec["error"]))
+    return {"problems": problems, "would": rec.get("preview") if isinstance(rec.get("preview"), str) else None}
+
+
+_NEEDS = re.compile(r"^\w+ needs (\w+): (.*)$")
+
+
+def plain(problem: str, label: str) -> str:
+    """A destination's problem as a plain sentence: the common CLI refusals reworded, the rest as the destination said it."""
+    problem = " ".join(str(problem).split())
+    if problem.startswith("target must be one of"):
+        return f"{label} cannot be published from here. Ask whoever set up this workspace."
+    m = _NEEDS.match(problem)
+    if m:
+        return f"{label} is missing a setting: {m.group(1)} ({m.group(2)}). Add it to the destination's file."
+    if problem.startswith("unknown publisher"):
+        return f"{label} uses a publisher that is not installed here."
+    return problem
+
+
+def _history(doc: str) -> list[dict]:
+    from dockitchen.engine.config import doc_paths
+    from dockitchen.library import publish_label
+    import yaml
+    root = doc_paths(doc).root
+    rows = []
+    try:
+        recs = json.loads((root / "published.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        recs = {}
+    for key, rec in (recs.items() if isinstance(recs, dict) else []):
+        if not isinstance(rec, dict):
+            continue
+        base = str(key).split("@", 1)[0]
+        rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": rec.get("url"),
+                     "path": rec.get("path"), "head": rec.get("head"), "pending": False})
+    rows.sort(key=lambda r: str(r["at"] or ""), reverse=True)
+    for p in sorted((root / "publish_requests").glob("*.yaml"), reverse=True) if (root / "publish_requests").is_dir() else []:
+        try:
+            req = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        if isinstance(req, dict) and req.get("status") == "pending":
+            rows.insert(0, {"target": str(req.get("target")), "label": publish_label(str(req.get("target"))),
+                            "at": req.get("requested_at"), "url": None, "path": None, "head": req.get("head"),
+                            "pending": True})
+    return rows
+
+
+def _published_at(history: list[dict], how: str, head: str | None) -> str | None:
+    for r in history:
+        if not r["pending"] and r["target"].split(":", 1)[0] == how and (r.get("head") or None) == head:
+            return r["at"]
+    return None
+
+
+def _text(doc: str, step: str) -> str:
+    from dockitchen.engine import store
+    d = store.latest_document(doc, step)
+    return d.render() if d is not None else ""
+
+
+def _markdown(text: str) -> str:
+    """The draft's Markdown without its paragraph id markers (what Copy as Markdown puts on the clipboard)."""
+    return re.sub(r"^<!--.*?-->\s*$\n?", "", text, flags=re.M).strip() + "\n"
+
+
+@route("GET", "/api/docs/{doc}/publish")
+def info(req: Request) -> dict:
+    doc = req.params["doc"]
+    head = _version(req.query.get("head"))
+    with bridge.reads():
+        _existing(doc)
+        st = docstate.state(doc)
+        if st.key == "broken":
+            raise ApiError(409, st.guide)
+        step, summary, label, picked = _target_step(doc, st, head)
+        rows = _destination_rows(doc, head)
+        history = _history(doc)
+        text = _text(doc, step) if step else ""
+    checks: dict[str, dict] = {}
+    if step:
+        live = [r for r in rows if not r["broken"] and r["runs"] != "claude-session"]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for r, c in zip(live, pool.map(lambda r: _check(doc, step, r["name"]), live)):
+                checks[r["name"]] = c
+    out = []
+    for r in rows:
+        c = checks.get(r["name"], {"problems": [], "would": None})
+        claude = r["runs"] == "claude-session"
+        problems = ([r["broken"]] if r["broken"] else [f"Publish this from Claude: /dockitchen:publish {doc}"] if claude
+                    else [plain(p, r["label"]) for p in c["problems"]] if step else ["There is no draft to publish yet."])
+        row = {"name": r["name"], "label": r["label"], "help": r["help"], "template_choice": r["template_choice"],
+               "queue": r["queue"], "claude_only": claude,
+               "checks": [{"ok": False, "text": p} for p in problems] or [{"ok": True, "text": "Ready"}]}
+        if c["would"] and not problems:
+            row["would"] = c["would"]
+        if r["preview"] == "linkedin" and step and not claude and not r["broken"]:
+            row["preview"] = previews.linkedin(text)
+        at = _published_at(history, r["how"], head)
+        if at:
+            row["published_at"] = at
+        out.append(row)
+    words = len(re.sub(r"<!--.*?-->", "", text).split()) if step else None
+    sections = len(re.findall(r"^## ", text, flags=re.M)) if step else None
+    return {"step": step, "head": head, "label": label, "picked": picked, "summary": summary, "words": words,
+            "sections": sections, "markdown": _markdown(text) if step else "", "destinations": out,
+            "history": history, "read_only": st.read_only, "running": st.word if st.key == "running" else None}
+
+
+@route("POST", "/api/docs/{doc}/publish")
+def publish(req: Request) -> dict:
+    doc = req.params["doc"]
+    body = req.body or {}
+    target = bridge.check("target", body.get("target"))
+    head = _version(body.get("head"))
+    settings = parse_notes(body.get("notes"))
+    from dockitchen.engine import templates_lib as tl
+    with bridge.reads():
+        _existing(doc)
+        st = docstate.state(doc)
+        if st.read_only:
+            raise ApiError(409, st.guide)
+        step = _target_step(doc, st, head)[0]
+        try:
+            dest = tl.load_destination(target) if target in tl.list_destinations() else None
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(409, f"destination {target} does not read: {e}") from None
+    if dest is None:
+        raise ApiError(404, f"no destination {target}")
+    if not step:
+        raise ApiError(409, "There is no draft to publish yet.")
+    if dest.get("runs") != "claude-session":
+        problems = [plain(p, str(dest.get("label") or target)) for p in _check(doc, step, target)["problems"]]
+        if problems:
+            raise ApiError(409, f"{dest.get('label') or target} is not ready: {' '.join(problems)}", problems=problems)
+    if dest.get("runs") == "claude-session":
+        raise ApiError(409, f"{dest.get('label') or target} is published from Claude: /dockitchen:publish {doc}")
+    if dest.get("runs") == "server-queue":
+        head_args = [f"--head={head}"] if head else []
+        out = bridge.run_cli(["publish-queue", "request", doc, target, f"--step={step}", *head_args, *_sets(settings)])
+        events.publish("doc", doc=doc)
+        return {"queued": True, "file": out.get("file"), "target": target, "step": step, "head": head}
+    args, files = _note_files(settings)
+    job = bridge.start_job("publish", doc, [["publish", doc, step, f"--to={target}", *args]], files)
+    events.publish("jobs")
+    return {"queued": False, "target": target, "step": step, "head": head, **job}

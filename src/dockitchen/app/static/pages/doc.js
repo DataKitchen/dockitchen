@@ -83,13 +83,9 @@
     var s = st.state, a = s && s.action;
     if (!a || s.read_only || !handler(a.key)) return null;
     var run = function () { var cv = canvasOf(st); if (cv) cv.send(a.key); else st.host.act(a.key, {}).catch(function () {}); };
-    if (a.key !== 'rebuild') return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
-    var c = (st.changes && st.changes.counts) || null;
-    if (!c) return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
-    var mine = c.edits + c.comments;
-    if (s.key === 'picks') return { label: 'Rebuild (' + DK.plural(c.picks, 'pick') + (mine ? ', ' + DK.plural(mine, 'change') : '') + ')', primary: true, disabled: false, run: run };
-    var n = mine + c.flips;
-    if (n) return { label: 'Rebuild (' + DK.plural(n, 'change') + ')', primary: true, disabled: false, run: run };
+    // the action's own label hook (Task 10's rebuild: "Rebuild (N changes)" from the canvas's unsent changes)
+    var fn = handler(a.key), own = typeof fn.label === 'function' ? fn.label(s, (st.changes && st.changes.counts) || null) : null;
+    if (own) return { label: own.label, primary: !!own.primary, disabled: own.disabled || false, run: run };
     return { label: a.label, primary: a.primary, disabled: a.enabled ? false : (a.title || true), run: run };
   }
 
@@ -130,14 +126,20 @@
   }
 
   // ---- live: a doc event for this document refreshes the bar and the canvas's data, without a reload ----
+  // Refreshes overlap (a job's end, a publish, a comment): only the newest one's data reaches the canvas, so an older
+  // answer that lands late never puts stale data back. DK.docRefreshes() is how many are in flight (the tests wait on 0).
+  var refreshSeq = 0, refreshing = 0;
+  DK.docRefreshes = function () { return refreshing; };
   function refresh(st) {
+    var n = ++refreshSeq;
+    refreshing++;
     return loadState(st).then(function () {
-      if (S !== st || !st.host._data.length) return;
+      if (S !== st || !st.host._data.length || n !== refreshSeq) return;
       return DK.api(canvasBase(st) + 'data.json').then(function (d) {
-        if (S !== st) return;
+        if (S !== st || n !== refreshSeq) return;
         st.host._data.slice().forEach(function (cb) { try { cb(d); } catch (e) { if (window.console) console.error(e); } });
       });
-    }).catch(function (e) { if (window.console) console.warn(e); });
+    }).catch(function (e) { if (window.console) console.warn(e); }).then(function () { refreshing--; });
   }
 
   // the frame asks for its host; any other window (a stale frame) gets none
@@ -167,7 +169,9 @@
       S = st;
       st.host = makeHost(st);
       DK.api('/api/workspace').then(function (w) { st.host.user = (w && w.user) || ''; }, function () {});
+      refreshing++;                        // the first load counts as a refresh in flight too (DK.docRefreshes)
       st.ready = loadState(st);
+      st.ready.then(function () { refreshing--; }, function () { refreshing--; });
       st.ready.catch(function (e) { failed(view, st, e); });
       var frame = el('iframe', 'cv');
       frame.title = 'Document flow';

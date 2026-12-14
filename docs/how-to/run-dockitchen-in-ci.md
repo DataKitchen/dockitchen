@@ -57,9 +57,30 @@ The action's inputs:
 | `args` | extra arguments for the command, for example `--base main` | none |
 | `git-name`, `git-email` | the identity for the commits the action makes (set repo-locally, never globally) | `DocKitchen`, `dockitchen@users.noreply.github.com` |
 | `backend` | the model backend for `ci` (sets `WRITER_BACKEND`); empty keeps the workspace's | none |
+| `trust` | `all` or `refuse`: sets `DOCKITCHEN_TRUST` for the commands the action runs | `all` |
 
 Secrets reach DocKitchen only as environment variables on the step. The action passes `mode` and `args` through the
 environment too, so a pull request's text can never become shell code. DocKitchen never prints a key.
+
+## Approve the code a workspace runs
+
+A workspace can run code: python steps, plugins, a `command` destination. On a computer, DocKitchen asks you first.
+A CI job cannot answer, so it refuses unapproved code and exits 2 (a replay exits 1).
+
+The action checks the repo's own code, so it sets `DOCKITCHEN_TRUST=all` for the DocKitchen commands it runs
+(`test`, `publish`, `ci`). To opt out, set its `trust` input to `refuse`; the default is `all`. There is no terminal in CI, so any other value (`ask`)
+behaves like `refuse`:
+
+```yaml
+- uses: ./.dockitchen-action
+  with:
+    mode: test
+    trust: refuse
+```
+
+If you call `dockitchen` yourself in a workflow (`dockitchen check-replay`, say), set `DOCKITCHEN_TRUST=all` on that
+step with `env:`. Do it only for a workspace whose pull requests you review: it lets every piece of code in the
+checkout run. Run `dockitchen audit` to see what that is. See [SECURITY.md](../../SECURITY.md).
 
 ## Test the templates on every pull request
 
