@@ -355,12 +355,16 @@ def instructions_html() -> str:
 
 
 def page_html(template_file: Path) -> str:
-    """A page with the shared instructions and the template viewer inlined (one implementation for both pages)."""
+    """A page with the shared instructions and the template viewer inlined (one implementation for both pages). The
+    Library's "Get the DocKitchen app" section (0.2.2) gets its install line, for the version of the package that
+    built the page, and the plugin's marketplace from get_app."""
+    from dockitchen import __version__, get_app
     html = template_file.read_text().replace("<!--INSTRUCTIONS-->", instructions_html(), 1)
     viewer = HERE / "template_viewer.html"
     if viewer.exists():
         html = html.replace("<!--TEMPLATE_VIEWER-->", viewer.read_text(), 1)
-    return html
+    return (html.replace("<!--DOCKITCHEN_INSTALL_LINE-->", _esc.escape(get_app.install_line(__version__)))
+                .replace("<!--DOCKITCHEN_MARKETPLACE-->", _esc.escape(get_app.MARKETPLACE)))
 
 
 def _pending() -> Path:

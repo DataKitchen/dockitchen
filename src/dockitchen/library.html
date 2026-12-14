@@ -146,6 +146,34 @@ textarea { min-height: 150px; resize: vertical; }
 .finputs .req { color: var(--amber); font-weight: 700; }
 .finputs textarea.short { min-height: 70px; }
 @media (prefers-reduced-motion: reduce) { .card, .spin { transition: none; animation: none; } }
+/* Get the app (0.2.2): three ways to work and how to install. Static text; the build writes the install line and
+   the plugin's marketplace in (get_app.py). */
+.getapp { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 16px; }
+.getapp > summary { cursor: pointer; padding: 11px 14px; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; list-style: none; }
+.getapp > summary::-webkit-details-marker { display: none; }
+.getapp > summary::before { content: "\25B8"; color: var(--muted); width: 1em; flex: none; font-size: 15px; }
+.getapp[open] > summary::before { content: "\25BE"; }
+.getapp > summary b { font: 600 15px/1.3 var(--display); }
+.getapp > summary span { color: var(--muted); font-size: 13.5px; }
+.getapp > summary:hover b { color: var(--brand); }
+.getapp > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 10px; }
+.ga-body { border-top: 1px solid var(--line); padding: 4px 16px 16px; }
+.ga-body h2 { margin: 12px 0 6px; font: 600 15px/1.3 var(--display); }
+.ga-body h3 { margin: 0 0 4px; font: 600 14.5px/1.3 var(--display); }
+.ga-body p, .ga-body li { margin: 0 0 6px; font-size: 14px; }
+.ga-ways { list-style: none; margin: 8px 0 4px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ga-ways > li { margin: 0; padding: 2px 18px; border-left: 1px solid var(--line); }
+.ga-ways > li:first-child { padding-left: 0; border-left: 0; }
+.ga-ways > li:last-child { padding-right: 0; }
+.ga-steps { margin: 0; padding-left: 20px; max-width: 80ch; }
+.ga-steps li { padding-left: 2px; margin-bottom: 10px; }
+.getapp code, .getapp pre { font: 12.5px/1.5 var(--mono); background: var(--bg); border-radius: 6px; }
+.getapp code { padding: 1px 5px; overflow-wrap: anywhere; }
+.getapp pre { margin: 4px 0 6px; padding: 8px 10px; border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.getapp .muted { color: var(--muted); font-size: 13px; }
+@media (max-width: 820px) { .ga-ways { grid-template-columns: minmax(0, 1fr); }
+  .ga-ways > li, .ga-ways > li:first-child { padding: 10px 0 4px; border-left: 0; border-top: 1px solid var(--line); }
+  .ga-ways > li:first-child { border-top: 0; padding-top: 0; } }
 </style>
 </head>
 <body>
@@ -158,6 +186,47 @@ textarea { min-height: 150px; resize: vertical; }
   <div class="actions"><button class="themebtn" id="theme" type="button">Theme: auto</button><!--INSTRUCTIONS--><button class="btn primary" id="newbtn" type="button">+ New document</button></div>
 </div></header>
 <main>
+  <details class="getapp" id="getapp">
+    <summary><b>Get the DocKitchen app</b><span>Three ways to work: here in the browser, the app on your computer, or Claude Code. How to install.</span></summary>
+    <div class="ga-body">
+      <section aria-labelledby="ga-ways">
+        <h2 id="ga-ways">Three ways to work</h2>
+        <p>All three work on the same workspace: a folder of documents kept in git. A document you start in one way, you can review in another.</p>
+        <ul class="ga-ways">
+          <li><h3>The web Library</h3>
+            <p>This Library and each document's canvas, on claude.ai. Read, comment and ask Claude for changes.</p>
+            <p><b>Set up:</b> nothing. Open a shared link.</p>
+            <p class="muted">For reviewers and people following along. Pages update when they are republished.</p></li>
+          <li><h3>The installed app</h3>
+            <p><code>dockitchen app</code> runs it on your computer and opens it in your browser. It does everything: start from templates, review, rebuild, branch, publish.</p>
+            <p><b>Set up:</b> install once (below).</p>
+            <p class="muted">For people who make and publish documents. Live: a new step shows as soon as it is made.</p></li>
+          <li><h3>Claude Code</h3>
+            <p>The DocKitchen plugin, at the command line. Ask in plain words, or use <code>/dockitchen:new</code>, <code>/dockitchen:review</code> and <code>/dockitchen:open</code>.</p>
+            <p><b>Set up:</b> install the command and the plugin (below).</p>
+            <p class="muted">For people who like to work in chat or a terminal. Claude shows each new step and its diff.</p></li>
+        </ul>
+      </section>
+      <section aria-labelledby="ga-install">
+        <h2 id="ga-install">Install</h2>
+        <ol class="ga-steps">
+          <li>You need <code>uv</code>, <code>git</code> and a clone of your team's workspace repository. While the dockitchen repo is private, run <code>gh auth setup-git</code> first, so git can fetch it. This installs the <code>dockitchen</code> command, or brings it to this version:
+<pre id="ga-install-line"><!--DOCKITCHEN_INSTALL_LINE--></pre>
+            <span class="muted">Check it with <code>dockitchen --version</code>. Your workspace's <code>dockitchen.workspace.yaml</code> names the version it <code>requires:</code>.</span></li>
+          <li>To use DocKitchen from Claude Code, add the plugin, then restart Claude Code:
+<pre>claude plugin marketplace add <!--DOCKITCHEN_MARKETPLACE-->
+claude plugin install dockitchen@dockitchen</pre></li>
+          <li>In your workspace folder, start the app. It prints a link and opens your browser on it:
+<pre>dockitchen app</pre>
+            <span class="muted">The app listens on this computer only. Press Ctrl-C in the terminal to stop it.</span></li>
+          <li>The first time, approve the workspace's code. The app asks when a job needs it: read the code, then press <b>Run it</b>. Or approve it all from the terminal:
+<pre>dockitchen audit --json &gt; a.json
+dockitchen trust approve --from-audit a.json</pre>
+            <span class="muted">Never approve code you do not recognise. The app's <b>Instructions</b> page has the full guide.</span></li>
+        </ol>
+      </section>
+    </div>
+  </details>
   <div class="tools" role="toolbar" aria-label="Filter">
     <button class="chipbtn" data-k="" aria-pressed="true" type="button">All</button>
     <span id="kchips" style="display:contents"></span>

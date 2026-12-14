@@ -61,10 +61,13 @@ SRC = PKG.parent
 # Final review fix (2026-12-13, Minor 13): with no reviewers listed and no meta-review call (claude mode, auto off)
 # "Review this draft" says "one model call per reviewer", not "about 0 model calls" (page text only; every other case
 # unchanged in both modes).
+# 2026-12-14 (0.2.2): library.html gets a closed "Get the DocKitchen app" section above the filters: the three ways to
+# work (the web Library, the installed app, Claude Code) and how to install, with the building package's version written
+# into its install line by library.page_html from get_app.py (page text only; static, no script, no request).
 ASSET_SHA256 = {
     "flow_canvas.html": "625555043621048f7f2dca03d2ea34359ff5815b5edd762dfc3d8ffe9239313f",
     "instructions.html": "eb167fbf6fc4050aecd83e9395b1b48bff232197e3b1c3b775fa3f57a1109b22",
-    "library.html": "4025da482382dfe5c501fa56cb60e9e1e8efc7efbec3b8c9e4ec870a30cee78c",
+    "library.html": "5ceadaf295268ec2a70cb7546109d57784d6f6304db87a42285bfeaca8e5ec8b",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
