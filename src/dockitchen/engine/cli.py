@@ -1161,6 +1161,26 @@ def cmd_replay(args) -> int:
     return OK
 
 
+def _status_image_maker(doc: str) -> Optional[str]:
+    """What Make image runs (`add <doc> plugin --plugin <maker>`), for status (2026-12-14). Any failure of the lookup
+    (no workspace file, a broken snapshot or plugin entry) reads as no maker: status never fails because of it."""
+    from dockitchen.engine.runner import image_maker_for
+    try:
+        return image_maker_for(doc)
+    except Exception:  # noqa: BLE001 - status reports; the app's routes keep the lookup's own errors
+        return None
+
+
+def _declared_max_calls(name: str) -> Optional[int]:
+    """The maker manifest's own `max_calls` (an enforced ceiling), or None when it sets none (then there is no ceiling)."""
+    from dockitchen.plugins import registry
+    try:
+        n = registry.find("step", name).obj.get("max_calls")
+    except Exception:  # noqa: BLE001 - as above
+        return None
+    return n if type(n) is int and n >= 1 else None
+
+
 def cmd_status(args) -> int:
     doc = args.doc
     steps = list_steps(doc)
@@ -1200,10 +1220,10 @@ def cmd_status(args) -> int:
     open_ph = [e.id for e in (d.elements if d else []) if e.kind == "image" and e.image
                and e.image.placeholder]
     print(f"open placeholders: {', '.join(open_ph) if open_ph else '(none)'}")
-    from dockitchen.engine.runner import image_maker_for, plugin_max_calls
-    maker = image_maker_for(doc)        # what Make image runs (`add <doc> plugin --plugin <maker>`), 2026-12-14
+    maker = _status_image_maker(doc)
     if maker:
-        print(f"image maker: {maker} (up to {plugin_max_calls(maker)} model call{'' if plugin_max_calls(maker) == 1 else 's'})")
+        print(f"image maker: {maker}" + (f" (up to {maker_ceiling} model call{'' if maker_ceiling == 1 else 's'})"
+                                         if (maker_ceiling := _declared_max_calls(maker)) else ""))
     bad = [p for s in steps for p in store.tampered(doc, s.id)]
     if bad:
         print("tampered build files (do not edit build/ by hand):")

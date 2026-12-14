@@ -247,3 +247,18 @@ def test_status_names_the_image_maker(tmp_doc, tmp_path, capsys):
     assert "image maker: maker (up to 2 model calls)" in capsys.readouterr().out
     assert main(["status", doc, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["image_maker"] == "maker"
+
+
+def test_status_maker_without_max_calls_claims_no_ceiling(tmp_doc, tmp_path, capsys):
+    """A maker whose manifest sets no max_calls has no ceiling: status prints its name only."""
+    from dockitchen.cli import main
+    assert main(["new", "acme-free"]) == 0
+    _configure(tmp_path)
+    data = yaml.safe_load(_workspace_file().read_text())
+    data.setdefault("defaults", {})["image_maker"] = "maker"
+    _workspace_file().write_text(yaml.safe_dump(data, sort_keys=False))
+    workspace._load.cache_clear()
+    capsys.readouterr()
+    assert main(["status", "acme-free"]) == 0
+    out = capsys.readouterr().out
+    assert "image maker: maker\n" in out and "model call" not in out
