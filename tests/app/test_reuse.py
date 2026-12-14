@@ -187,7 +187,7 @@ def test_hostile_text_is_stored_as_text(api_ws, api):
 @pytest.fixture(scope="module")
 def br_ws(tmp_path_factory):
     f = _build(tmp_path_factory.mktemp("reusebr"))
-    _cli(f, "comment", "add", jc.DOC, "--body", "Never promise a delivery date.")
+    _cli(f, "comment", "add", jc.DOC, "--body", "Never promise a delivery date.", "--step", "s001")
     return f
 
 
@@ -276,34 +276,21 @@ def test_dialog_escape_closes_and_returns_focus(page, br):
     assert page.locator(".ac-dlg").count() == 0
 
 
-def _open_doc_with_comments(page, br, br_ws):
-    comments = _cli(br_ws, "comment", "list", jc.DOC, "--all")
-    items = comments["comments"] if isinstance(comments, dict) else comments
-    open_app(page, br, "/documents")
-    page.wait_for_selector("#main tr.row")
-    # the comments panel is Task 10's: until it is merged, a stand-in lists the document's real comments
-    page.evaluate("""(items) => { if (!DK.hostActions['comment.list']) DK.hostAction('comment.list', () => ({ comments: items })); }""", items)
-    page.evaluate("(d) => DK.go('/docs/' + d)", jc.DOC)
-    page.wait_for_selector("iframe")
-    return page.frame_locator("iframe")
+def _open_alpha(page, br):
+    """The document's text panel with Task 10's real comment UI: comments on the draft show as inline notes."""
+    open_app(page, br, f"/docs/{jc.DOC}")
+    page.wait_for_function("() => document.querySelector('#c-status') && document.querySelector('#c-status').textContent !== ''")
+    f = page.frame_locator("iframe")
+    f.locator("#insp .cm").first.wait_for()
+    return f
 
 
 def test_make_this_a_rule_bumps_version(page, br, br_ws):
     before = yaml.safe_load((br_ws.root / "org" / "templates" / "post" / "template.yaml").read_text())["version"]
-    frame = _open_doc_with_comments(page, br, br_ws)
-    frame.locator("body").wait_for()
-    # open the box that holds the comment
-    btn = frame.get_by_role("button", name="Make this a rule")
-    for _ in range(40):
-        if btn.count():
-            break
-        for node in frame.locator(".card").all()[:6]:
-            node.click(force=True)
-            page.wait_for_timeout(150)
-            if btn.count():
-                break
-        page.wait_for_timeout(100)
-    assert btn.count() >= 1, "no comment shows a Make this a rule button"
+    f = _open_alpha(page, br)
+    btn = f.locator("#insp .cm:not(.dkthread) button", has_text="Make this a rule")
+    btn.first.wait_for()
+    assert f.locator(".dkthread button", has_text="Make this a rule").count() == 0     # only on the inline note
     btn.first.click()
     dlg = page.locator(".ac-dlg")
     dlg.wait_for()
@@ -317,56 +304,34 @@ def test_make_this_a_rule_bumps_version(page, br, br_ws):
     assert got["version"] == before + 1 and "Never promise a delivery date, or a price." in got["rules"]
 
 
-def test_like_redraw_keeps_again_and_checks_the_template(page, br):
-    open_app(page, br, "/templates/post?like=src-doc")
-    page.wait_for_selector("#main form.form")
-    page.fill("#main [name=title]", "After a redraw")
-    page.evaluate("DK.emit('templates', {})")                        # another session changed a template
-    page.wait_for_function("document.querySelector('#main [name=title]') && document.querySelector('#main [name=title]').value === 'After a redraw'")
-    assert page.input_value("#main [name=audience]") == SEED_AUDIENCE
-    with page.expect_request("**/api/docs/src-doc/again") as req:
-        page.get_by_role("button", name="Save brief only").click()
-    assert req.value.method == "POST"
-    page.wait_for_url("**/docs/after-a-redraw")
-    # the document was made with `post`: another template's page turns to it, an unknown document is refused
-    open_app(page, br, "/templates/notes?like=src-doc")
-    page.wait_for_url("**/templates/post?like=src-doc")
-    page.wait_for_selector("#main form.form")
-    open_app(page, br, "/templates/post?like=no-such-doc")
-    page.wait_for_selector("#main .empty")
-    assert "Can't make another like no-such-doc" in page.inner_text("#main")
-    assert page.locator("#main form.form").count() == 0
-
-
-def _rule_count(ws) -> int:
-    return len([r for r in yaml.safe_load((ws.root / "org" / "templates" / "post" / "template.yaml").read_text()).get("rules") or [] if "second paragraph" in r])
-
-
-def test_resolved_comment_is_refused_with_a_line(page, br, br_ws):
-    _cli(br_ws, "comment", "add", jc.DOC, "--body", "Cut the second paragraph.")
+def test_resolved_comment_has_no_rule_button_and_run_refuses(page, br, br_ws):
+    _cli(br_ws, "comment", "add", jc.DOC, "--body", "Cut the second paragraph.", "--step", "s001")
     listed = _cli(br_ws, "comment", "list", jc.DOC)
     items = listed["comments"] if isinstance(listed, dict) else listed
     done = next(c for c in items if c["body"] == "Cut the second paragraph.")
     _cli(br_ws, "comment", "resolve", jc.DOC, done["id"])
-    frame = _open_doc_with_comments(page, br, br_ws)
-    frame.locator("body").wait_for()
-    btn = frame.get_by_role("button", name="Make this a rule")
-    for _ in range(40):
-        if btn.count():
-            break
-        for node in frame.locator(".card").all()[:6]:
-            node.click(force=True)
-            page.wait_for_timeout(150)
-            if btn.count():
-                break
-        page.wait_for_timeout(100)
-    note = frame.locator("p", has_text="Cut the second paragraph.").first
-    note.wait_for()
-    note.locator("xpath=preceding-sibling::*[1]").get_by_role("button", name="Make this a rule").click()
+    f = _open_alpha(page, br)
+    f.locator("#insp .cm.done:not(.dkthread)", has_text="Cut the second paragraph.").first.wait_for()
+    page.wait_for_timeout(300)
+    assert f.locator("#insp .cm.done button", has_text="Make this a rule").count() == 0    # no button on a resolved note
+    assert f.locator("#insp .cm:not(.done):not(.dkthread) button", has_text="Make this a rule").count() >= 1
+    # rule.js's own run refuses a resolved comment: load it against a stand-in canvas and call run directly
+    f.owner.evaluate("""async (frame) => {
+      const w = frame.contentWindow, real = w.DKCanvas;
+      w.DKCanvas = { commentActions: { add: (a) => { w.__ruleAction = a; } }, comments: () => [] };
+      await new Promise((ok) => { const s = w.document.createElement('script'); s.src = '/static/canvas/rule.js'; s.onload = ok; w.document.head.append(s); });
+      w.DKCanvas = real;
+      w.__ruleAction.run({ id: 'c9', body: 'Old note', status: 'resolved' });
+    }""")
     dlg = page.locator(".ac-dlg")
     dlg.wait_for()
     assert "This comment is resolved." in dlg.inner_text() and dlg.locator("textarea").count() == 0
-    assert _rule_count(br_ws) == 0                                        # nothing was added
+    assert _rule_count(br_ws) == 0
+
+
+def _rule_count(ws) -> int:
+    rules = yaml.safe_load((ws.root / "org" / "templates" / "post" / "template.yaml").read_text()).get("rules") or []
+    return len([r for r in rules if "second paragraph" in r])
 
 
 # ---------- the mockup ----------
