@@ -327,8 +327,9 @@ Rules for every row:
 | Loop from here | `loop` | "loop this until the AI score is under 0.3" | `dockitchen loop <doc> <step> --until "ai_score < 0.3" [--max-rounds N] [--panel …]`, then `--yes` | Plan and `ceiling:`, go |
 | Branch from here | `branch` | "make a shorter cut" | `dockitchen branch <doc> <step> --version "<name>: <instruction>" … [--version-set …] [--then …] [--pick …]`, then `--yes` | Plan and `ceiling:`, go |
 | Pick this version | `pick` | "pick the warm version" | `dockitchen checkout <doc> <version name>` | No model call |
-| Add image (draft panel, Missing image box) | `image.add` | "put this screenshot after p4", "use chart.png for the hero" | `dockitchen add-image <doc> --target <id> --alt "…" --file <path>` (or `--url`) `[--caption "…"] [--where after\|replace]` | No model call |
-| Make image (draft panel, Missing image box) | `image.make` | "draw a figure of the pipeline for img:hero" | `dockitchen add <doc> plugin --plugin <maker> --scope paragraph\|image --target <id> --set where=after\|replace --body-file <f>`, then `dockitchen run <doc> <step>` (maker: `dockitchen status <doc>`) | The maker's "up to N model calls", go |
+| Image > Use my own picture (draft panel's Image button, Missing image box's Add image…) | `image.add` | "put this screenshot after p4", "use chart.png for the hero" | `dockitchen add-image <doc> --target <id> --alt "…" --file <path>` (or `--url`) `[--caption "…"] [--where after\|replace]` | No model call |
+| Image > Make one (same dialog, with an image maker) | `image.make` | "draw a figure of the pipeline for img:hero" | `dockitchen make-image <doc> --target <id> [--where after\|replace] --body-file <f>`, then `dockitchen run <doc> <step>` (maker: `dockitchen status <doc>`) | The maker's "up to N model calls", go |
+| Image > Remove this image (same dialog, on a picture or placeholder) | `image.remove` | "take the hero image out" | `dockitchen remove-image <doc> --target <id>` | No model call |
 | Collapse history (bottom bar) | none (view) | "show me the whole history" | A view choice: every canvas opens collapsed, Show full history unfolds it; Claude cannot change it. `dockitchen status <doc>` lists every step | None |
 
 ## Looking around
@@ -434,8 +435,9 @@ user asks for a fresh one with `run --fresh`.
 ## Images
 
 A document gets images three ways: **Add image** (a file or a URL you already have), **Make image** (the workspace's
-image maker draws one from a description), or a Python step (a chart, a crop). The app has buttons for the first two;
-from chat use the commands below (an MCP client: the `add_image`, `make_image` and `remove_image` tools do the same).
+image maker draws one from a description), or a Python step (a chart, a crop). In the app, the draft panel's one
+**Image** button (and a Missing image box's **Add image…**) opens a dialog with "Use my own picture", "Make one" and,
+on a picture or placeholder, "Remove this image"; from chat use the commands below (an MCP client: the `add_image`, `make_image` and `remove_image` tools do the same).
 
 **Add image** (no model call): `dockitchen add-image <doc> --target <p-id or img:name> --alt "<what it shows>"
 --file <path>` (or `--url <https://...>`), with `--caption "..."` and `--where after|replace` when wanted (default:
@@ -450,7 +452,7 @@ is refused. The image's file stays under `images/`: other steps may refer to it.
 **Make image** (model calls): find the maker's name first. `dockitchen status <doc>` prints `image maker: <name> (up to
 N model calls)` (`image_maker` under `--json`; no line and `null` when there is none). It is the template's top-level
 `image_maker: <plugin-name>` (a document reads it from its template snapshot), else `defaults.image_maker` in the
-workspace file or org pack. With neither the app shows no Make image button; tell the user plainly and offer Add image
+workspace file or org pack. With neither the app's Image dialog has no "Make one"; tell the user plainly and offer Add image
 or a Python step. Say the call count (the maker's `max_calls`, a ceiling the engine enforces) and go only after the
 user's OK. Write the description to a file, then:
 
@@ -475,7 +477,7 @@ A placeholder in the text (any writing step can add one, or the user can) marks 
 ```
 
 `status` lists open placeholders. A writing step that needs a picture it cannot make writes such a placeholder, never an
-invented image path; in the app it shows as a Missing image box with Add image and Make image on it. A draft, revise,
+invented image path; in the app it shows as a Missing image box with one Add image… button. A draft, revise,
 or rewrite step on an image fails with "no image backend configured" unless it is a Python step that makes the file.
 
 Run a design review on a document's images at the end: `dockitchen add <doc> review --scope document --reviewers

@@ -90,11 +90,12 @@ SRC = PKG.parent
 # instead of running off the panel's left edge (the column beside a paragraph and the resting layout are unchanged).
 # Same day (final review): the Add image and Make image dialogs send the step of the draft on screen, so the server
 # refuses (409) an image for a draft that is no longer the current one instead of placing it on another.
-# 2026-12-14 (0.2.10): Remove image beside Add image / Make image on a hovered image (not a text paragraph or a video),
-# and a Remove button on the Missing image box; both ask in the canvas's own dialog (never a browser confirm) and send
-# the host's image.remove {target, step}.
+# 2026-12-14 (0.2.10): fewer buttons. The draft panel shows Comment and one Image button (same gating as Add image /
+# Make image had); its dialog offers "Use my own picture" (image.add), "Make one" (image.make, only with a maker) and,
+# on a picture or a placeholder, "Remove this image" (image.remove, confirmed by a second press inside the dialog, never
+# a browser confirm). The Missing image box has one "Add image…" button opening the same dialog; no hover Remove button.
 ASSET_SHA256 = {
-    "flow_canvas.html": "b9f9c0b5bc8c39b3f29aaf5d49a577ebabbb9acb87a44cd13250fca8851e0aee",
+    "flow_canvas.html": "3bf09c5ce5532507c76d9a8053beb3403c7ab6cf98926d83db8bbdb3f3b6d9ca",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
     "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

@@ -29,7 +29,7 @@ An argument with no "(optional)" is required. The last column says how the tool 
 | `loop` | Review and revise from a step until a condition holds. yes: false shows the plan; yes: true runs it as a background job. | `doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes` | `dockitchen loop <doc> <step> --until <until>` | job with `yes: true` |
 | `replay` | Re-run a step and everything after it. yes: false shows the plan; yes: true runs it as a background job. | `doc`, `step`, `stale_only` (optional), `yes` | `dockitchen replay <doc> <step>` | job with `yes: true` |
 | `pick_version` | Make a step or a named version the document's current one. | `doc`, `version` | `dockitchen checkout <doc> <version>` | at once |
-| `add_image` | Put an image you have into the document at the target: its bytes (`data`, base64) or an https `url`. No model call; an edit step puts it in the current draft at once. | `doc`, `target`, `alt`, `caption` (optional), `where` (optional), `step` (optional), and one of `url` or `data` | `dockitchen add-image <doc> --target <target> (--file \| --url)` | at once |
+| `add_image` | Put an image you have into the document at the target: its bytes (`data`, base64) or an https `url`. No model call; an edit step puts it in the current draft at once. | `doc`, `target`, `alt`, `caption` (optional), `where` (optional), `step` (optional), `filename` (optional, ignored), and one of `url` or `data` | `dockitchen add-image <doc> --target <target> (--file \| --url)` | at once |
 | `make_image` | Have the document's image maker draw an image from a description and put it at the target: adds the maker's step and runs it as a background job. | `doc`, `target`, `description`, `where` (optional), `step` (optional) | `dockitchen make-image <doc> --target <target>, then run` | starts a job |
 | `remove_image` | Take an image (or a Missing image placeholder) out of the document: an edit step with no model call, at once. A text paragraph is refused; the image's file stays. | `doc`, `target`, `step` (optional) | `dockitchen remove-image <doc> --target <target>` | at once |
 | `request_publish` | Ask for a publish: the request is pinned to a step and processed by the publish server. | `doc`, `target` (optional), `step` (optional), `settings` (optional) | `dockitchen publish-queue request <doc> [<target>]` | at once |
@@ -61,8 +61,10 @@ Arguments in more detail:
   the draft you looked at: when it is no longer the current one the tool is refused ("the draft changed") and nothing
   changes.
 - `add_image` takes exactly one of `url` (an https address, at most 2048 characters, that resolves only to public
-  addresses) and `data` (the image file as base64: a PNG, JPEG, WebP or GIF of at most 10 MB; SVG is refused). Bad
-  base64, an image over the limit, or both or neither of `url` and `data` is refused naming the field. `alt` and
+  addresses) and `data` (the image file as base64: a PNG, JPEG, WebP or GIF of at most 10 MB; SVG is refused). Line
+  breaks and a `data:image/...;base64,` prefix in `data` are fine. `filename` may be given and is ignored: the type
+  is sniffed from the bytes. Bad base64, an image over the limit, or both or neither of `url` and `data` is refused
+  naming the field. For a big picture `url` is the practical route: base64 makes the message a third larger. `alt` and
   `caption` go to the command through files. It answers the edit step (`step`, `path`) and `image`, the stored file
   under `images/out/`.
 - `make_image` runs the document's image maker: the template's `image_maker`, else `defaults.image_maker` in the

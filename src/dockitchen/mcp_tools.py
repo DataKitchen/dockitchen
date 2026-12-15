@@ -60,7 +60,10 @@ HTTPS = r"^https://[^\s\x00-\x1f\x7f]+$"         # an image's URL: https, one li
 URL_MAX = 2048
 ALT_MAX = 1000              # characters in an image's description (as the app's Add image)
 CAPTION_MAX = 2000
-DATA_MAX = (images_store.MAX_IMAGE_BYTES // 3 + 1) * 4 + 4    # base64 characters of the largest image
+DATA_RAW_MAX = (images_store.MAX_IMAGE_BYTES // 3 + 1) * 4 + 4    # base64 characters of the largest image
+DATA_MAX = DATA_RAW_MAX + DATA_RAW_MAX // 32 + 256      # slack for line breaks and a `data:<type>;base64,` prefix
+_DATA_URL = re.compile(r"\Adata:[A-Za-z0-9.+/-]{0,100};base64,", re.I)
+_B64_SPACE = re.compile(r"[ \t\r\n\f\v]+")
 
 
 class ArgError(Exception):
@@ -195,10 +198,12 @@ def _add_image_files(a: dict) -> dict[str, str | bytes]:
     if a.get("caption"):
         files["caption.txt"] = a["caption"]
     if "data" in a:
+        text = _B64_SPACE.sub("", _DATA_URL.sub("", a["data"].strip(), count=1))
         try:
-            data = base64.b64decode(a["data"], validate=True)
+            data = base64.b64decode(text, validate=True)
         except (binascii.Error, ValueError):
-            raise ArgError("arguments.data: not base64") from None
+            raise ArgError("arguments.data: not base64: give the image file's bytes as base64 (line breaks and a "
+                           "data:image/...;base64, prefix are fine)") from None
         if len(data) > images_store.MAX_IMAGE_BYTES:
             raise ArgError(f"arguments.data: the image is larger than {images_store._mb(images_store.MAX_IMAGE_BYTES)}")
         if images_store.sniff_type(data) is None:
@@ -312,9 +317,12 @@ _TOOLS = [
                "url": {"type": "string", "pattern": HTTPS, "maxLength": URL_MAX,
                        "description": "a public https address of the image (give url or data)"},
                "data": {"type": "string", "minLength": 1, "maxLength": DATA_MAX,
-                        "description": "the image file's bytes, base64 (give url or data)"}},
+                        "description": "the image file's bytes, base64 (give url or data; a data: URL prefix and "
+                                       "line breaks are fine). For a big picture, url is the practical route"},
+               "filename": {"type": "string", "maxLength": 255,
+                            "description": "the file's name (optional, ignored: the type is sniffed from the bytes)"}},
               ("doc", "target", "alt")),
-         _add_image, job=False, read_only=False, files=_add_image_files, in_files=("alt", "caption", "data")),
+         _add_image, job=False, read_only=False, files=_add_image_files, in_files=("alt", "caption", "data", "filename")),
     Tool("make_image", "Have the document's image maker draw an image from a description and put it in the document "
          "at the target, as the app's Make image does: adds the maker's step and runs it as a background job (returns "
          "a job id; poll job_status, then read job_result). The maker is the template's image_maker, else the "

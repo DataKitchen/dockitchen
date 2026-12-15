@@ -270,8 +270,8 @@ empty edit of an image removes it, so the removal replays and shows in the histo
 the image's id (a paragraph id such as `p3` that holds an image, or `img:name`). A text paragraph is refused ("is not
 an image"), as is a target not in the current draft and an `--after STEP` that is not the current one ("the draft
 changed"); a refusal exits 2 and adds no step. The image's file stays under `images/`: other steps may refer to it.
-Under `--json` the object has the usual step fields and `removed`, the id taken out. The app's Remove image button and
-the `remove_image` MCP tool run it.
+Under `--json` the object has the usual step fields and `removed`, the id taken out. The app's Image dialog (Remove this
+image) and the `remove_image` MCP tool run it.
 
 ### `dockitchen make-image`
 

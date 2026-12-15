@@ -498,6 +498,13 @@ def _text_file(path: str, opt: str) -> str:
         raise BadInput(f"{opt}: {path} could not be read as text ({type(e).__name__})")
 
 
+def _no_draft(doc: str, cur: str, what: str) -> BadInput:
+    """The refusal when the current step has no document: it has not run yet, or there is no draft at all."""
+    if cur != SEED and store.latest_run(doc, cur) is None:
+        return BadInput(f"the current step {cur} has not run yet, so there is {what}; run it first")
+    return BadInput(f"{doc} has no draft yet, so there is {what}")
+
+
 def cmd_add_image(args) -> int:
     """Put a file's or a URL's image into the document as a hand edit (2026-12-14): store it under images/out/, then
     add an edit step (no model call) that replaces the target or adds the image after it, and run it."""
@@ -519,7 +526,7 @@ def cmd_add_image(args) -> int:
         raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
     parent = store.latest_document(doc, cur)
     if parent is None:
-        raise BadInput(f"{doc} has no draft yet, so there is nowhere to put the image")
+        raise _no_draft(doc, cur, "nowhere to put the image")
     target = args.target
     try:
         el = parent.get(target)
@@ -583,7 +590,7 @@ def cmd_remove_image(args) -> int:
         raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
     parent = store.latest_document(doc, cur)
     if parent is None:
-        raise BadInput(f"{doc} has no draft yet, so there is no image to remove")
+        raise _no_draft(doc, cur, "no image to remove")
     target = args.target
     try:
         el = parent.get(target)
@@ -598,6 +605,9 @@ def cmd_remove_image(args) -> int:
              "--slug", "remove-image-" + _slug(target), "--body", ""]) != OK:
         raise BadInput("the image could not be removed, so nothing was changed")
     step_id = get_current(doc)
+    st = _step(doc, step_id)
+    st.extra["remove"] = True       # recorded before the run: only such an empty edit removes (an old one does not)
+    save_step(st)
     if main(["run", doc, step_id]) != OK:
         try:
             dropped = main(["drop", doc, step_id]) == OK
@@ -608,8 +618,30 @@ def cmd_remove_image(args) -> int:
                   file=sys.stderr)
         raise BadInput("the image could not be removed, so the step was taken out again")
     print(f"removed {target} (its file stays under images/)")
+    n = _open_comments_on(doc, target)
+    if n:
+        note = f"{n} open comment{' was' if n == 1 else 's were'} on {target}"
+        print(f"warning: {note}")
+        jsonout.warn(note)
     jsonout.put(removed=target)
     return OK
+
+
+def _open_comments_on(doc: str, target: str) -> int:
+    """How many open comments are on `target` (0 when they cannot be read: a warning only)."""
+    from dockitchen import comments
+    try:
+        return sum(1 for c in comments.list_comments(doc) if c.target == target)
+    except Exception:  # noqa: BLE001 - a comment file that does not read never stops a removal
+        return 0
+
+
+def _require_maker_trusted(maker: str) -> None:
+    """The trust gate the plugin step's run passes (runner._plugin), asked before the step is added."""
+    from dockitchen import trust
+    from dockitchen.plugins import registry
+    p = registry.find("step", maker)
+    trust.require(trust.step_plugin_items(maker, p.source, p.obj))
 
 
 def cmd_make_image(args) -> int:
@@ -628,9 +660,10 @@ def cmd_make_image(args) -> int:
     maker = image_maker_for(doc)
     if maker is None:
         raise BadInput("this document has no image maker")
+    _require_maker_trusted(maker)       # refused here, not in the run, so a refusal leaves no un-run step
     parent = store.latest_document(doc, cur)
     if parent is None:
-        raise BadInput(f"{doc} has no draft yet, so there is nowhere to put the image")
+        raise _no_draft(doc, cur, "nowhere to put the image")
     try:
         found = parent.get(args.target) is not None
     except KeyError:

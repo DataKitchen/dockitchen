@@ -148,7 +148,7 @@ the element there, so the image is part of the document and gets committed. Othe
 
 The app's **Make image** runs the document's image maker: a step plugin named by the template's top-level
 `image_maker:`, else by `defaults.image_maker` in the workspace file or the org pack (the template's wins). With
-neither, the app shows no Make image button. Make image adds and runs a step like this one:
+neither, the app's Image dialog has no Make one choice. Make image adds and runs a step like this one:
 
 ```yaml
 ---

@@ -101,4 +101,71 @@ def test_remove_image_json(tmp_path):
     code, out, err = json_cases.run_json(argv, f.env, f.root)
     assert code == 0, out + err
     obj = json.loads(out)
-    assert obj["removed"] == "p1" and obj["step"] not in ("s001", "seed")
+    assert obj["removed"] == "p1" and obj["step"] not in ("s001", "seed") and obj["warnings"] == []
+
+
+def test_remove_image_warns_about_open_comments(tmp_path):
+    import json_cases
+    f = json_cases.build(tmp_path)
+    argv = json_cases.CASES["remove-image"](f)          # p1 is an image now
+    for _ in range(2):
+        json_cases._must(["comment", "add", json_cases.DOC, "--target", "p1", "--body", "Is this the right chart?"],
+                         f.env, f.root)
+    code, out, err = json_cases.run_json(argv, f.env, f.root)
+    assert code == 0, out + err
+    obj = json.loads(out)
+    assert "2 open comments were on p1" in obj["warnings"] and "2 open comments were on p1" in "\n".join(obj["lines"])
+
+
+# ---------- review fixes (0.2.10) ----------
+
+def _step_file(sid):
+    return next(s for s in list_steps(DOC) if s.id == sid).path.read_text()
+
+
+def test_remove_records_the_flag(drafted):
+    assert drafted("remove-image", DOC, "--target", "p3")[0] == 0
+    st = list_steps(DOC)[-1]
+    assert st.extra.get("remove") is True and "remove: true" in st.path.read_text()
+
+
+def test_an_old_style_empty_edit_is_kept_as_0_2_9_made_it(drafted, tmp_path):
+    """An empty edit of an image recorded without `remove: true` (a hand-made one, or one from before 0.2.10) is not a
+    removal: it gives the 0.2.9 document (an empty paragraph under the image's id), and replays the same."""
+    body = tmp_path / "empty.md"
+    body.write_text("")
+    code, out = drafted("add", DOC, "edit", "--scope", "paragraph", "--target", "p3", "--body-file", str(body))
+    assert code == 0, out
+    sid = get_current(DOC)
+    assert "remove" not in list_steps(DOC)[-1].extra
+    code, out = drafted("run", DOC, sid)
+    assert code == 0, out
+    from dockitchen.engine.store import latest_run
+    text = (latest_run(DOC, sid) / "document.md").read_text()
+    assert "<!-- p:p3 -->" in text and "old.png" not in text           # 0.2.9: the marker stays, with no text
+
+
+def test_check_replay_on_both_kinds_of_empty_edit(tmp_path):
+    """check-replay finds no difference on a remove-image step nor on an old-style empty edit of an image."""
+    import json_cases
+    f = json_cases.build(tmp_path)
+    run = lambda *a: json.loads(json_cases._must([*a, "--json"], f.env, f.root))      # noqa: E731
+    run(*json_cases._add_image_case(f)[:-1], "--where", "replace")                     # p1 is an image
+    old = run("add", json_cases.DOC, "edit", "--scope", "paragraph", "--target", "p1", "--body", "")["step"]
+    run("run", json_cases.DOC, old)
+    text = next((f.docs / json_cases.DOC / "build" / old / "runs").iterdir()) / "document.md"
+    assert "<!-- p:p1 -->" in text.read_text()                                         # as 0.2.9 made it
+    run(*json_cases._add_image_case(f)[:-1], "--target", "p2", "--where", "replace")
+    run("remove-image", json_cases.DOC, "--target", "p2")
+    code, out, err = json_cases.run_json(["check-replay", json_cases.DOC], f.env, f.root)
+    assert code == 0 and "0 differ" in out, out + err
+
+
+def test_no_draft_message_names_an_unrun_step(drafted):
+    code, out = drafted("add", DOC, "revise", "--body", "Shorter.")
+    assert code == 0, out
+    cur = get_current(DOC)
+    for cmd in (("remove-image", DOC, "--target", "p3"), ("add-image", DOC, "--target", "p3", "--url",
+                                                          "https://example.com/a.png", "--alt", "X")):
+        code, out = drafted(*cmd)
+        assert code == 2 and f"the current step {cur} has not run yet" in out, (cmd, out)

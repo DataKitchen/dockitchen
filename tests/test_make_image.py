@@ -91,3 +91,23 @@ def test_make_image_on_a_stale_draft_is_refused(ws):
 def test_make_image_needs_a_description(ws):
     code, obj, _ = _cli(ws, "make-image", DOC, "--target", "p1")
     assert code == 2 and "description" in obj["error"]
+
+
+@pytest.mark.trust_gate
+def test_make_image_with_an_unapproved_maker_adds_no_step(ws):
+    """The maker's code is checked before the step is added: a refusal leaves no un-run current step behind."""
+    before = [s["id"] for s in _steps(ws)["steps"]]
+    current = _steps(ws)["current"]
+    code, obj, _ = _cli(ws, "make-image", DOC, "--target", "p1", "--body", "A figure")
+    assert code == 2 and "unapproved code" in obj["error"], obj
+    assert [s["id"] for s in _steps(ws)["steps"]] == before and _steps(ws)["current"] == current
+
+
+def test_make_image_no_draft_message_names_an_unrun_step(ws):
+    code, obj, _ = _cli(ws, "add", DOC, "revise", "--body", "Shorter.")
+    assert code == 0, obj
+    try:
+        code, err, _ = _cli(ws, "make-image", DOC, "--target", "p1", "--body", "A figure")
+        assert code == 2 and err["error"].startswith(f"the current step {obj['step']} has not run yet"), err
+    finally:
+        _cli(ws, "drop", DOC, obj["step"])

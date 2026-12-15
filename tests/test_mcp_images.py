@@ -81,7 +81,7 @@ def test_both_tools_are_listed_with_their_schemas():
     assert add["annotations"]["readOnlyHint"] is False and make["annotations"]["readOnlyHint"] is False
     a = add["inputSchema"]
     assert set(a["required"]) == {"doc", "target", "alt"} and a["additionalProperties"] is False
-    assert set(a["properties"]) == {"doc", "target", "alt", "caption", "where", "step", "url", "data"}
+    assert set(a["properties"]) == {"doc", "target", "alt", "caption", "where", "step", "url", "data", "filename"}
     assert a["properties"]["target"]["pattern"] == mcp_tools.ELEMENT
     assert a["properties"]["where"]["enum"] == ["after", "replace"]
     assert a["properties"]["step"]["pattern"] == mcp_tools.STEP
@@ -230,3 +230,25 @@ def test_remove_image(ws):
     assert r["structuredContent"]["removed"] == "p2" and r["structuredContent"]["step"] == _current(doc)
     from dockitchen.engine.store import latest_document
     assert "p2" not in latest_document(doc, _current(doc)).ids() and (ws.docs / doc / image).is_file()
+
+
+# ---------- review fixes (0.2.10): lenient base64, filename ----------
+
+def test_add_image_data_url_prefix_and_line_breaks(ws):
+    raw = _b64(PNG)
+    wrapped = "data:image/png;base64," + "\r\n".join(raw[i:i + 20] for i in range(0, len(raw), 20)) + "\n"
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="Wrapped", data=wrapped, filename="dot.png")
+    assert r["isError"] is False, r
+    assert (ws.docs / DOC / r["structuredContent"]["image"]).read_bytes() == PNG
+
+
+def test_add_image_bad_base64_says_what_is_expected(ws):
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="X", data="data:image/png;base64,***")
+    err = r["structuredContent"]["error"]
+    assert r["isError"] and err.startswith("arguments.data:") and "base64" in err and "image file" in err, err
+
+
+def test_add_image_filename_is_optional_and_ignored():
+    props = mcp_tools.TOOLS["add_image"].input_schema["properties"]
+    assert props["filename"]["maxLength"] <= 255 and "sniffed" in props["filename"]["description"]
+    assert props["data"]["maxLength"] > mcp_tools.DATA_RAW_MAX

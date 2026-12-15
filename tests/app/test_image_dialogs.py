@@ -1,6 +1,7 @@
-"""Add image and Make image in the draft panel, in a browser (images from the app, Task 8, 2026-12-14): the floating
-buttons beside Comment (Make image only with an image maker), the Add image dialog (a file, a URL, the 10 MB check
-before any request), the Missing image box a `pending` placeholder renders as, and Make image's cost line and job.
+"""Images in the draft panel, in a browser (images from the app, Task 8, 2026-12-14; one Image button since 0.2.10):
+the Image button beside Comment opens one dialog whose choices are "Use my own picture" (a file, a URL, the 10 MB
+check before any request), "Make one" (only with an image maker: its cost line and job) and, on a picture or a
+placeholder, "Remove this image" (confirmed inside the dialog); the Missing image box has one "Add image…" button.
 
 A URL that works end to end needs a public address (the fetch refuses loopback by design, tests/test_add_image.py
 fakes the resolver at the CLI level), so here the dialog sends the URL and shows the server's refusal in place."""
@@ -119,17 +120,40 @@ def image_posts(page) -> list:
 
 # ---------- the buttons ----------
 
-def test_hover_shows_add_image_and_make_image_only_with_a_maker(page, iproc, iws):
+def choices(f) -> list:
+    return f.evaluate("() => [...document.querySelectorAll('.imgcf input[name=imkind]')].map((i) => i.value)")
+
+
+def open_image(f, kind: str | None = None):
+    """Click the hovered paragraph's Image button; pick `kind` (own, make, remove) in the dialog."""
+    f.click("button.pimg")
+    f.wait_for_selector(".imgcf")
+    assert f.text_content(".imgcf h2") == "Image"
+    if kind:
+        f.check(f'.imgcf input[name="imkind"][value="{kind}"]')
+
+
+def test_one_image_button_and_make_one_only_with_a_maker(page, iproc, iws):
     f = open_settled(page, iproc, "/docs/plain")
     hover_p1(page, f)
-    assert shown(f, 'button.pai[aria-label="Add image at paragraph 1"]')
-    assert not shown(f, "button.pmi")                                       # no image maker: no Make image
+    assert shown(f, 'button.pimg[aria-label="Image at paragraph 1"]')
+    assert f.locator("button.pai, button.pmi, button.prm").count() == 0      # no separate image buttons any more
+    open_image(f)
+    assert choices(f) == []                                                  # one choice: no list, just its part
+    assert shown(f, ".imgcf .impane.own") and f.locator(".imgcf .impane.make").count() == 0
+    f.click(".imgcf button:has-text('Cancel')")
     f2 = open_settled(page, iproc, "/docs/made")
     hover_p1(page, f2)
-    assert shown(f2, 'button.pai[aria-label="Add image at paragraph 1"]')
-    assert shown(f2, 'button.pmi[aria-label="Make image at paragraph 1"]')
+    open_image(f2)
+    assert choices(f2) == ["own", "make"]                                    # a paragraph: no Remove
+    assert f2.is_checked('.imgcf input[name="imkind"][value="own"]') and f2.text_content(".imgcf button.pri") == "Add image"
+    f2.check('.imgcf input[name="imkind"][value="make"]')
+    assert shown(f2, ".imgcf .impane.make") and not shown(f2, ".imgcf .impane.own")
+    assert f2.text_content(".imgcf button.pri") == "Make image"
+    f2.click(".imgcf button:has-text('Cancel')")
+    hover_p1(page, f2)
     # each button sits on its own, none over another
-    boxes = f2.evaluate("() => ['.pcm', '.pai', '.pmi'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
+    boxes = f2.evaluate("() => ['.pcm', '.pimg'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
     for i, a in enumerate(boxes):
         for b in boxes[i + 1:]:
             assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], boxes
@@ -149,9 +173,7 @@ def test_can_reports_image_actions(page, iproc, iws):
 def test_add_image_from_a_file(page, iproc, iws):
     f = open_settled(page, iproc, "/docs/add-file")
     hover_p1(page, f)
-    f.click("button.pai")
-    f.wait_for_selector(".imgcf")
-    assert f.text_content(".imgcf h2") == "Add an image"
+    open_image(f)
     assert f.is_checked('.imgcf input[name="imwhere"][value="after"]')
     f.set_input_files(".imgcf input[type=file]", files=[{"name": "chart.png", "mimeType": "image/png", "buffer": PNG}])
     f.fill(".imgcf textarea.alt", "A chart of sales")
@@ -166,7 +188,7 @@ def test_add_image_from_a_file(page, iproc, iws):
 def test_add_image_url_is_sent_and_a_refusal_shows_in_the_dialog(page, iproc, iws):
     f = open_settled(page, iproc, "/docs/add-url")
     hover_p1(page, f)
-    f.click("button.pai")
+    open_image(f)
     f.fill(".imgcf input.url", "http://127.0.0.1:9/a.png")
     f.fill(".imgcf textarea.alt", "Local")
     dialogs: list = []
@@ -185,7 +207,7 @@ def test_add_image_refuses_a_big_file_before_any_request(page, iproc, iws):
     f = open_settled(page, iproc, "/docs/add-big")
     posts = image_posts(page)
     hover_p1(page, f)
-    f.click("button.pai")
+    open_image(f)
     f.set_input_files(".imgcf input[type=file]", files=[{"name": "big.png", "mimeType": "image/png", "buffer": PNG + b"\0" * 10_000_000}])
     f.wait_for_selector(".imgcf .err:not([hidden])")
     assert f.text_content(".imgcf .err") == "Images up to 10 MB."
@@ -204,10 +226,13 @@ def test_placeholder_renders_missing_image_and_add_replaces_it(page, iproc, iws)
     assert box.count() == 1
     assert "Missing image" in box.text_content() and HOLE in box.text_content()
     assert f.locator("#insp figure.imgmiss img").count() == 0                 # no broken "pending" image
-    assert box.locator("button:has-text('Add image')").count() == 1
-    assert box.locator("button:has-text('Make image · up to 2 calls')").count() == 1
-    box.locator("button:has-text('Add image')").click()
+    assert box.locator("button").count() == 1                               # one button
+    btn = box.locator("button")
+    assert btn.text_content() == "Add image…" and btn.get_attribute("aria-label").startswith("Add image at ")
+    btn.click()
     f.wait_for_selector(".imgcf")
+    assert choices(f) == ["own", "make", "remove"]
+    assert "up to 2 model calls" in f.text_content(".imgcf .imkind")
     assert f.input_value(".imgcf textarea.alt") == HOLE                       # prefilled from the description
     assert f.is_checked('.imgcf input[name="imwhere"][value="replace"]')
     f.set_input_files(".imgcf input[type=file]", files=[{"name": "contract.png", "mimeType": "image/png", "buffer": PNG}])
@@ -221,9 +246,7 @@ def test_placeholder_renders_missing_image_and_add_replaces_it(page, iproc, iws)
 def test_make_image_cost_line_then_job_shows_the_image(page, iproc, iws):
     f = open_settled(page, iproc, "/docs/made")
     hover_p1(page, f)
-    f.click("button.pmi")
-    f.wait_for_selector(".imgcf")
-    assert f.text_content(".imgcf h2") == "Make an image"
+    open_image(f, "make")
     assert f.text_content(".imgcf .cost") == "Up to 2 model calls"
     f.fill(".imgcf textarea.desc", "A bar chart of sales")
     with page.expect_response(lambda r: r.url.endswith("/image.make")) as resp:
@@ -245,7 +268,7 @@ def test_make_image_with_an_unapproved_maker_asks_then_runs(page, iproc, iws):
     Run it approves and starts the job again, and the image shows."""
     f = open_settled(page, iproc, "/docs/fresh")
     hover_p1(page, f)
-    f.click("button.pmi")
+    open_image(f, "make")
     f.fill(".imgcf textarea.desc", "A pie chart of costs")
     with page.expect_response(lambda r: r.url.endswith("/image.make")) as resp:
         f.click(".imgcf button.pri")
@@ -276,7 +299,7 @@ def test_no_image_buttons_where_the_draft_cannot_change(page, iproc, iws, doc, p
     f.hover('#insp p.blk[data-pid="p1"]')
     f.hover("#insp figure.imgmiss")
     page.wait_for_timeout(300)
-    assert not shown(f, "button.pai") and not shown(f, "button.pmi")
+    assert not shown(f, "button.pimg")
 
 
 def test_buttons_stay_inside_a_narrow_panel(page, iproc, iws):
@@ -286,51 +309,51 @@ def test_buttons_stay_inside_a_narrow_panel(page, iproc, iws):
     f = open_settled(page, iproc, "/docs/made")
     hover_p1(page, f)
     boxes = f.evaluate("""() => { const ib = document.getElementById('ibody').getBoundingClientRect();
-      return [...document.querySelectorAll('.pcm, .pcr, .pai, .pmi')].filter((b) => !b.hidden)
+      return [...document.querySelectorAll('.pcm, .pcr, .pimg')].filter((b) => !b.hidden)
         .map((b) => { const r = b.getBoundingClientRect(); return [r.left - ib.left, r.top, r.right - ib.left, r.bottom]; }); }""")
-    assert len(boxes) >= 3, boxes
+    assert len(boxes) >= 2, boxes
     for i, a in enumerate(boxes):
         assert a[0] >= 0, boxes
         for b in boxes[i + 1:]:
             assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], boxes
 
 
-# ---------- Remove image (0.2.10) ----------
+# ---------- Remove (0.2.10): inside the Image dialog ----------
 
-def test_remove_image_asks_in_the_canvas_then_removes(page, iproc, iws):
+def test_remove_a_picture_from_the_image_dialog(page, iproc, iws):
     dialogs: list = []
     page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))   # never a browser confirm()
     f = open_settled(page, iproc, "/docs/rm")
     wait_image(f, "A dot to remove")
-    hover_p1(page, f)
-    assert not shown(f, "button.prm")                                        # a text paragraph: no Remove image
     f.hover("#insp figure.fig.blk")
-    f.wait_for_selector("button.prm:not([hidden])")
+    f.wait_for_selector("button.pimg:not([hidden])")
+    assert f.locator("button.prm").count() == 0                              # no hover Remove button on a picture
     pid = f.get_attribute("#insp figure.fig.blk", "data-pid")
-    f.click("button.prm")
-    f.wait_for_selector(".rmcf")
-    assert f.text_content(".rmcf h2") == "Remove this image" and "No model calls" in f.text_content(".rmcf")
-    f.click(".rmcf button:has-text('Cancel')")
-    assert f.locator(".rmcf").count() == 0 and f.locator("#insp figure.fig.blk").count() == 1
-    f.hover('#insp p.blk[data-pid="p1"]')
-    f.hover("#insp figure.fig.blk")
-    f.wait_for_selector("button.prm:not([hidden])")
-    f.click("button.prm")
+    open_image(f)
+    assert choices(f) == ["own", "remove"]
+    f.check('.imgcf input[name="imkind"][value="remove"]')
+    assert not shown(f, ".imgcf .impane.own") and not shown(f, '.imgcf input[name="imwhere"]')
+    assert "No model calls" in f.text_content(".imgcf .impane.rm") and f.text_content(".imgcf button.pri") == "Remove image"
+    posts: list = []
+    page.on("request", lambda r: posts.append(r.url) if r.url.endswith("/image.remove") else None)
+    f.click(".imgcf button.pri")                                             # the first press asks, inside the dialog
+    assert shown(f, ".imgcf .rmsure") and f.text_content(".imgcf button.pri") == "Yes, remove it" and posts == []
     with page.expect_response(lambda r: r.url.endswith("/image.remove")) as resp:
-        f.click(".rmcf button.pri")
+        f.click(".imgcf button.pri")
     assert resp.value.status == 200, resp.value.text()
     sent = resp.value.request.post_data_json
     assert sent["target"] == pid and sent["step"] not in (None, "s001") and resp.value.json()["removed"] == pid
     f.wait_for_function("() => !document.querySelector('#insp figure.fig')", timeout=30000)
-    assert f.locator(".rmcf").count() == 0 and dialogs == []
+    assert f.locator(".imgcf").count() == 0 and dialogs == []
 
 
 def test_remove_a_missing_image_box(page, iproc, iws):
     f = open_settled(page, iproc, "/docs/holes-rm")
-    box = f.locator("#insp figure.imgmiss")
-    assert box.locator("button:has-text('Remove')").count() == 1
-    box.locator("button:has-text('Remove')").click()
-    f.wait_for_selector(".rmcf")
-    assert f.text_content(".rmcf h2") == "Remove this placeholder"
-    f.click(".rmcf button.pri")
+    f.locator("#insp figure.imgmiss button").click()
+    f.wait_for_selector(".imgcf")
+    f.check('.imgcf input[name="imkind"][value="remove"]')
+    assert f.text_content(".imgcf button.pri") == "Remove placeholder"
+    f.click(".imgcf button.pri")
+    assert "Remove this placeholder from the draft?" in f.text_content(".imgcf .rmsure")
+    f.click(".imgcf button.pri")
     f.wait_for_function("() => !document.querySelector('#insp figure.imgmiss')", timeout=30000)
