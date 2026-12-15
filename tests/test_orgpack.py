@@ -531,3 +531,16 @@ def test_user_override_of_path_pack_warns(tmp_workspace, tmp_path, capsys):
 def test_settings_json_org_path(tmp_workspace):
     _path_pack(tmp_workspace)
     assert workspace.settings().as_json()["org"]["path"] == "org/acme"
+
+
+def test_pack_defaults_image_maker_takes_both_forms(tmp_workspace, pack):
+    """0.2.11: `defaults.image_maker` in the pack is a plugin name or {plugin, params}; a bad long form is refused."""
+    long = {"plugin": "acme-figure", "params": {"image_style": "sketch"}}
+    repo, sha = pack(defaults={"image_maker": long})
+    tmp_workspace(org=_org(repo, sha))
+    assert workspace.settings().defaults["image_maker"] == long
+    workspace._load.cache_clear()
+    repo, sha = pack(defaults={"image_maker": {"plugin": "acme-figure", "params": {"where": "after"}}})
+    tmp_workspace(org=_org(repo, sha))
+    with pytest.raises(orgpack.OrgError, match=r"defaults\.image_maker\.params: 'where'"):
+        workspace.settings()

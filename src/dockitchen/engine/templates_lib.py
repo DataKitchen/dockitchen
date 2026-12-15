@@ -556,12 +556,18 @@ def validate(t: dict) -> list[str]:
         errs.append(f"meta-review persona {meta['persona']!r} not found under writing/personas/")
     if t.get("voice") and not writer_skill(t["voice"]).is_file():
         errs.append(f"voice {t['voice']!r} not found under personas/{t['voice']}/ or skills/ (beside personas/)")
-    if t.get("image_maker"):
+    if t.get("image_maker"):        # a name, or {plugin, params} (0.2.11): engine/image_maker.py
+        from dockitchen.engine import image_maker as im
         from dockitchen.plugins import registry
-        try:
-            registry.find("step", str(t["image_maker"]))
-        except registry.PluginError as e:
-            errs.append(f"image_maker {t['image_maker']!r} is not a step plugin ({e})")
+        shape = im.errors(t["image_maker"])
+        errs += shape
+        name = im.name_of(t["image_maker"]) if not shape else (
+            t["image_maker"].get("plugin") if isinstance(t["image_maker"], dict) else None)
+        if isinstance(name, str) and name:
+            try:
+                registry.find("step", name)
+            except registry.PluginError as e:
+                errs.append(f"image_maker {name!r} is not a step plugin ({e})")
     try:
         dests = resolve_destinations(t)
     except TemplateError as e:

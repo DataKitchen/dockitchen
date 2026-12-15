@@ -66,3 +66,44 @@ def test_page_edit_refuses_an_unknown_plugin(maker_ws):
         _edit({"image_maker": "acme-missing"})
     assert "image_maker must be a step plugin's name" in str(e.value)
     assert "image_maker" not in tl.raw_template("post")
+
+
+LONG = {"plugin": "acme-other", "params": {"image_style": "sketch", "size": 2}}
+
+
+def test_save_template_keeps_the_long_form(maker_ws, capsys):
+    drafted(maker_ws, capsys, "alpha", "Pipelines that break")
+    p = doc_paths("alpha").recipe / "template" / "template.yaml"
+    t = yaml.safe_load(p.read_text())
+    t["image_maker"] = LONG
+    p.write_text(yaml.safe_dump(t, sort_keys=False))
+    code, out = run(capsys, "save-template", "alpha", "breakage", "--yes")
+    assert code == 0, out
+    assert tl.raw_template("breakage")["image_maker"] == LONG
+    assert not [e for e in tl.validate(tl.resolve("breakage")) if "image_maker" in e]
+
+
+def test_page_edit_takes_the_long_form(maker_ws):
+    _edit({"image_maker": LONG})
+    assert tl.resolve("post")["image_maker"] == LONG
+    assert tl.raw_template("post")["image_maker"] == LONG
+    _edit({"image_maker": "acme-other"})
+    assert tl.resolve("post")["image_maker"] == "acme-other"
+
+
+@pytest.mark.parametrize("bad", [{"plugin": "acme-other", "params": {"where": "after"}},
+                                 {"plugin": "acme-missing", "params": {"image_style": "x"}},
+                                 {"params": {"image_style": "x"}}, ["acme-other"]])
+def test_page_edit_refuses_a_bad_long_form(maker_ws, bad):
+    with pytest.raises(Exception) as e:
+        _edit({"image_maker": bad})
+    assert "image_maker" in str(e.value)
+    assert "image_maker" not in tl.raw_template("post")
+
+
+def test_extends_replaces_the_setting_whole():
+    """A child template's image_maker replaces its parent's whole: params never merge (0.2.11)."""
+    parent = {"image_maker": {"plugin": "acme-other", "params": {"image_style": "sketch", "size": 2}}}
+    assert tl.merge(parent, {"image_maker": "acme-other"})["image_maker"] == "acme-other"
+    child = {"image_maker": {"plugin": "acme-other", "params": {"size": 3}}}
+    assert tl.merge(parent, child)["image_maker"] == {"plugin": "acme-other", "params": {"size": 3}}

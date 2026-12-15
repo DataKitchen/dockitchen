@@ -280,8 +280,11 @@ adds a step of the document's image maker, as the app's Make image does, without
 template's `image_maker`, else `defaults.image_maker` in the workspace file or org pack (`dockitchen status` prints
 it). The body is the description of the image. A `--target` named `img:...` (an image or a placeholder) makes an
 image step that replaces it; any other id a paragraph step that adds the image after it; `--where` overrides that.
-The step is `dockitchen add <doc> plugin --plugin <maker> --scope paragraph|image --target ID --set where=...`, and
-it has not run: `dockitchen run <doc> <step>` runs it, with up to the maker's `max_calls` model calls. It refuses
+The step is `dockitchen add <doc> plugin --plugin <maker> --scope paragraph|image --target ID --set where=...`; when
+the setting is `image_maker: {plugin: <maker>, params: {...}}`, each param comes first as its own `--set key=value`
+(`where` is always Make image's own), so the maker reads them in `ctx.params` and the recorded step replays with them.
+A text param that would be recorded as another value (`"3"` read back as the number 3) is refused. The step
+has not run: `dockitchen run <doc> <step>` runs it, with up to the maker's `max_calls` model calls. It refuses
 (exit 2, no step) a document with no image maker ("this document has no image maker"), a document with no draft, a
 target not in the current draft, and an `--after STEP` that is not the current one ("the draft changed"). The app's
 Make image route and the `make_image` MCP tool run it, then `run`.

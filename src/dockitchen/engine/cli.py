@@ -645,9 +645,13 @@ def _require_maker_trusted(maker: str) -> None:
 
 
 def cmd_make_image(args) -> int:
-    """Add the document's image maker's step (0.2.10): the maker is `runner.image_maker_for(doc)` (the template's
-    `image_maker:`, else `defaults.image_maker`), so the caller need not know its name. `dockitchen run` runs it."""
-    from dockitchen.engine.runner import image_maker_for
+    """Add the document's image maker's step (0.2.10): the maker is `runner.image_maker_setting(doc)` (the template's
+    `image_maker:`, else `defaults.image_maker`), so the caller need not know its name. The setting's params (0.2.11)
+    go on the step as `--set key=value` before `where`, so the maker reads them in ctx.params and a replay runs the
+    same; `where` (the --where option, else its default from the target) is always Make image's own. `dockitchen run`
+    runs the step."""
+    from dockitchen.engine import image_maker as im
+    from dockitchen.engine.runner import image_maker_setting
     doc = args.doc
     if (args.body is None) == (args.body_file is None):
         raise BadInput("give the description as --body or --body-file")
@@ -657,9 +661,16 @@ def cmd_make_image(args) -> int:
     cur = get_current(doc)
     if args.after and args.after != cur:     # the caller showed another draft: the image would land on the wrong one
         raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
-    maker = image_maker_for(doc)
-    if maker is None:
+    found = image_maker_setting(doc)
+    if found is None:
         raise BadInput("this document has no image maker")
+    maker, params = found
+    sets = [f"{k}={im.set_value(v)}" for k, v in params.items() if k not in im.RESERVED]
+    back = _plugin_params(_settings(sets))
+    bad = [k for k in back if back[k] != params[k] or type(back[k]) is not type(params[k])]
+    if bad:     # a text that reads back as another value (`"3"` as the number 3, a `tags` list): say so, add nothing
+        raise BadInput(f"the image maker's param {bad[0]} = {params[bad[0]]!r} would be recorded as "
+                       f"{back[bad[0]]!r}; change it in the image_maker setting")
     parent = store.latest_document(doc, cur)
     if parent is None:
         raise _no_draft(doc, cur, "nowhere to put the image")
@@ -677,10 +688,10 @@ def cmd_make_image(args) -> int:
         bf = Path(tmp) / "description.md"
         bf.write_text(description, encoding="utf-8")
         code = main(["add", doc, "plugin", "--plugin", maker, "--scope", scope, "--target", args.target, "--after", cur,
-                     "--set", f"where={where}", "--body-file", str(bf)])
+                     *[a for kv in sets for a in ("--set", kv)], "--set", f"where={where}", "--body-file", str(bf)])
     if code != OK:
         raise BadInput("the image maker's step could not be added, so nothing was changed")
-    print(f"image maker: {maker}; run the step with: dockitchen run {doc} {get_current(doc)}")
+    print(f"image maker: {im.describe(maker, params)}; run the step with: dockitchen run {doc} {get_current(doc)}")
     return OK
 
 
@@ -1271,14 +1282,16 @@ def cmd_replay(args) -> int:
     return OK
 
 
-def _status_image_maker(doc: str) -> Optional[str]:
-    """What Make image runs (`add <doc> plugin --plugin <maker>`), for status (2026-12-14). Any failure of the lookup
-    (no workspace file, a broken snapshot or plugin entry) reads as no maker: status never fails because of it."""
-    from dockitchen.engine.runner import image_maker_for
+def _status_image_maker(doc: str) -> tuple[Optional[str], dict]:
+    """What Make image runs (`add <doc> plugin --plugin <maker>`) and the params it passes (0.2.11), for status
+    (2026-12-14). Any failure of the lookup (no workspace file, a broken snapshot or plugin entry) reads as no maker:
+    status never fails because of it."""
+    from dockitchen.engine.runner import image_maker_setting
     try:
-        return image_maker_for(doc)
+        found = image_maker_setting(doc)
     except Exception:  # noqa: BLE001 - status reports; the app's routes keep the lookup's own errors
-        return None
+        found = None
+    return found if found is not None else (None, {})
 
 
 def _declared_max_calls(name: str) -> Optional[int]:
@@ -1330,10 +1343,14 @@ def cmd_status(args) -> int:
     open_ph = [e.id for e in (d.elements if d else []) if e.kind == "image" and e.image
                and e.image.placeholder]
     print(f"open placeholders: {', '.join(open_ph) if open_ph else '(none)'}")
-    maker = _status_image_maker(doc)
+    maker, maker_params = _status_image_maker(doc)
     if maker:
-        print(f"image maker: {maker}" + (f" (up to {maker_ceiling} model call{'' if maker_ceiling == 1 else 's'})"
-                                         if (maker_ceiling := _declared_max_calls(maker)) else ""))
+        from dockitchen.engine.image_maker import set_value
+        ceiling = _declared_max_calls(maker)
+        notes = "; ".join(x for x in (", ".join(f"{k}={set_value(v)}" for k, v in maker_params.items()),
+                                      f"up to {ceiling} model call{'' if ceiling == 1 else 's'}" if ceiling else "")
+                          if x)
+        print(f"image maker: {maker}" + (f" ({notes})" if notes else ""))
     bad = [p for s in steps for p in store.tampered(doc, s.id)]
     if bad:
         print("tampered build files (do not edit build/ by hand):")
@@ -1347,7 +1364,7 @@ def cmd_status(args) -> int:
             print(f"  {e}")
         problems += [f"validation error: {e}" for e in errs]
     jsonout.put(doc=doc, current=cur, main=heads.main(doc), steps=rows, placeholders=open_ph, image_maker=maker,
-                problems=problems)
+                image_maker_params=maker_params, problems=problems)
     return code
 
 

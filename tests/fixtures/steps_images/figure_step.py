@@ -11,6 +11,8 @@ def run(doc: str, ctx: step_api.StepContext) -> str:
     Path(ctx.run_dir, "figure.png").write_bytes(PNG)
     ctx.add_asset("figure.png")
     alt = " ".join(ctx.note.split()) or "figure"
+    if "image_style" in ctx.params:     # a maker setting's params (0.2.11) reach ctx.params; tests read them in the alt
+        alt += f" [style: {ctx.params['image_style']}]"
     return doc.rstrip("\n") + f"\n\n![{alt}](figure.png)\n"
 
 

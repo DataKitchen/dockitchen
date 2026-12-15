@@ -134,7 +134,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `site build` | `site-build.json` | `pages`, `out` |
 | `site check` | `site-check.json` | `ok`, `problems`, `unchecked` |
 | `site workflow` | `site-workflow.json` | (none) |
-| `status` | `status.json` | `doc`, `current`, `main`, `steps`, `placeholders`, `image_maker`, `problems` |
+| `status` | `status.json` | `doc`, `current`, `main`, `steps`, `placeholders`, `image_maker`, `image_maker_params`, `problems` |
 | `sync` | `sync.json` | `branch`, `pulled`, `pushed`, `ahead`, `behind` |
 | `template adopt` | `template-adopt.json` | `doc`, `template`, `version`, `mode`, `from`, `stale`, `replay_calls` |
 | `template apply-edit` | `template-apply-edit.json` | `template`, `version`, `commit`, `pushed`, `changed`, `files`, `push_error`, `note`, `rebuilt`, `switch` |

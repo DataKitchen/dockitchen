@@ -29,8 +29,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dockitchen.workspace import (FILE, WorkspaceError, _mapping, _opt_str, _path, _path_map, _paths, _rel_paths,
-                                  _str_map)
+from dockitchen.workspace import (FILE, WorkspaceError, _defaults, _mapping, _opt_str, _path, _path_map, _paths,
+                                  _rel_paths, _str_map)
 from dockitchen.engine import memo
 
 PACK_FILE = "dockitchen.org.yaml"
@@ -315,7 +315,7 @@ def read(name: str, root: Path) -> PackSettings:
             name=name, root=root,
             **{k: None if data.get(k) is None else _path(root, data[k], k, src) for k in PATH_KEYS},
             **{k: _paths(root, data.get(k), k, src) for k in LIST_KEYS},
-            **{k: _mapping(data, k, src) for k in MAP_KEYS},
+            **{k: (_defaults if k == "defaults" else _mapping)(data, k, src) for k in MAP_KEYS},
             **{k: _str_map(data, k, src) for k in STR_MAP_KEYS},
             **{k: _path_map(root, data, k, src) for k in PATH_MAP_KEYS},
             **{k: _opt_str(data, k, src) for k in STR_KEYS},

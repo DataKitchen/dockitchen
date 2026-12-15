@@ -142,6 +142,12 @@ Workspace defaults for the engine, as a map. Default: `{}`.
   (`recipe/template/`), so adding `image_maker:` to a template reaches documents made earlier only after their
   template is upgraded (`dockitchen template upgrade`); `defaults.image_maker` reaches every document at once. With
   neither, the app's Image dialog has no Make one choice. The org pack's `defaults` may set it too; the workspace file wins.
+  The long form `image_maker: {plugin: <step plugin>, params: {image_style: sketch}}` (newer than 0.2.10) also tells the
+  maker how to draw: Make image passes each param to the maker's step as `--set key=value` (before `where`), and the
+  maker reads it in `ctx.params`. A param is a lowercase word (letters, digits, `_`) mapped to a text, a number or
+  true/false; `where` is Make image's own and is refused, as are nested values. Whichever setting wins (the
+  template's over this one) is used whole: params are never merged. A malformed setting stops the workspace from
+  loading with a message naming it.
 
 ### `audiences`
 
