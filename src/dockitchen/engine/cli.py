@@ -574,6 +574,44 @@ def cmd_add_image(args) -> int:
     return OK
 
 
+def cmd_remove_image(args) -> int:
+    """Take an image (or a placeholder) out of the draft (0.2.10): an edit step with empty new text, so it replays and
+    shows in the history like any hand edit. The image's file stays: other steps may refer to it."""
+    doc = args.doc
+    cur = get_current(doc)
+    if args.after and args.after != cur:     # the caller showed another draft: the wrong image could go
+        raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
+    parent = store.latest_document(doc, cur)
+    if parent is None:
+        raise BadInput(f"{doc} has no draft yet, so there is no image to remove")
+    target = args.target
+    try:
+        el = parent.get(target)
+    except KeyError:
+        el = None
+    if el is None:
+        raise BadInput(f"target {target} is not in the current draft")
+    if el.kind != "image" or "." in target:
+        raise BadInput(f"{target} is not an image; only an image or a placeholder can be removed this way")
+    scope = "image" if target.startswith("img:") else "paragraph"
+    if main(["add", doc, "edit", "--scope", scope, "--target", target, "--after", cur,
+             "--slug", "remove-image-" + _slug(target), "--body", ""]) != OK:
+        raise BadInput("the image could not be removed, so nothing was changed")
+    step_id = get_current(doc)
+    if main(["run", doc, step_id]) != OK:
+        try:
+            dropped = main(["drop", doc, step_id]) == OK
+        except Exception:
+            dropped = False
+        if not dropped:
+            print(f"warning: the step {step_id} could not be taken back and is still in {doc}; drop it by hand",
+                  file=sys.stderr)
+        raise BadInput("the image could not be removed, so the step was taken out again")
+    print(f"removed {target} (its file stays under images/)")
+    jsonout.put(removed=target)
+    return OK
+
+
 def cmd_make_image(args) -> int:
     """Add the document's image maker's step (0.2.10): the maker is `runner.image_maker_for(doc)` (the template's
     `image_maker:`, else `defaults.image_maker`), so the caller need not know its name. `dockitchen run` runs it."""
@@ -2168,6 +2206,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--caption-file", help="a UTF-8 file holding the caption")
     p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is an image, else after")
     p.add_argument("--after", help="the draft (step) the image is for; refused when it is not the current one")
+
+    p = cmd("remove-image", cmd_remove_image, "take an image or a placeholder out of a document", step=False)
+    p.add_argument("--target", required=True, help="the image's id (a paragraph id such as p3, or img:name)")
+    p.add_argument("--after", help="the draft (step) the removal is for; refused when it is not the current one")
 
     p = cmd("make-image", cmd_make_image, "add a step of the document's image maker (then run it)", step=False)
     p.add_argument("--target", required=True, help="the paragraph the image goes after, or the image (img:name) it "

@@ -74,7 +74,7 @@ DocKitchen never reads `AGENTS.md` into a prompt. It is for the agent that drive
 ## The MCP server
 
 `dockitchen mcp` speaks the Model Context Protocol on stdin and stdout. A client starts it as a child process. Its
-28 tools are in the [MCP tools reference](../reference/mcp-tools.md). The server finds the workspace as every command
+29 tools are in the [MCP tools reference](../reference/mcp-tools.md). The server finds the workspace as every command
 does: from the folder it starts in, `$DOCKITCHEN_WORKSPACE`, or `--workspace <name|path>` before `mcp`. A client with
 no working folder needs `--workspace`.
 
@@ -198,7 +198,8 @@ base64 `data` (PNG, JPEG, WebP or GIF, up to 10 MB) or an https `url`, with its 
 document's image maker draw one from a `description`: a job, like a draft. The maker is the template's
 `image_maker`, else the company-wide `defaults.image_maker`; `status` names it, and a document with none is refused.
 One run may make up to the maker's `max_calls` model calls, so ask first. Pass `step`, the draft you looked at, to
-either tool: if the document moved on, it is refused and nothing changes.
+either tool: if the document moved on, it is refused and nothing changes. `remove_image` takes an image or a
+placeholder out (no model call; its file stays under `images/`).
 
 ## Safety
 

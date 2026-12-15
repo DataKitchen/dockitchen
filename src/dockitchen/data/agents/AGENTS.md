@@ -18,6 +18,7 @@ them. Run commands from this folder or any folder below it. The full guide for a
 - Put in an image you have: `dockitchen add-image <doc> --target <id> --alt "..." --file <image>` (`--target` is a
   paragraph or image id such as `p3` or `img:hero`; `--url <https://...>` instead of a file); to have one made, see
   the skill's Images section
+- Take an image or a placeholder out: `dockitchen remove-image <doc> --target <id>` (its file stays under `images/`)
 - Review it: `dockitchen add <doc> review --scope document --reviewers <a>,<b>`, then `dockitchen run <doc> <step>`
 - Apply the review points the user picked: write the text of each picked point, one per line, to a file, then
   `dockitchen add <doc> apply-review --from-review <step> --body-file <file>` and `dockitchen run <doc> <step>`
@@ -36,8 +37,8 @@ Every command that makes a step ends with a line `step <id>: <folder>`. Read the
 ## MCP
 
 An MCP client (an editor or another agent) can run `dockitchen mcp` to work on documents through tools. Steps that
-take long run as background jobs; the tools return a job id and `job_status` and `job_result` read it. `add_image`
-and `make_image` do what Add image and Make image do.
+take long run as background jobs; the tools return a job id and `job_status` and `job_result` read it. `add_image`,
+`make_image` and `remove_image` do what Add image, Make image and Remove image do.
 
 ## Rules
 

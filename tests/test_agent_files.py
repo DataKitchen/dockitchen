@@ -159,6 +159,8 @@ def test_agents_md_commands_are_real(tmp_path):
             state["step"] = state.get("made", state.get("step", "s001"))
             go(cmd, [draft] if "draft" in state.get("kind", "draft") else [review])
             continue
+        if cmd.startswith("dockitchen remove-image"):              # an image to take out: <id> made one (0.2.10)
+            go("dockitchen add-image <doc> --target <id> --where replace --alt x --file <image>")
         if cmd.startswith("dockitchen checkout"):
             state["version"] = state["made"]                      # a step of its own: no version names yet
         obj = go(cmd)

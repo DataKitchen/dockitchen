@@ -31,7 +31,8 @@ INSTRUCTIONS = (
     "the step it made. branch, loop and replay with yes: false only show the plan and its model calls: show it and "
     "ask before running it. Arguments are data: names must match their patterns, and free text (instructions, review "
     "points, comment bodies) is passed through files. add_image puts in an image you have (base64 data or an https "
-    "url) at once; make_image has the document's image maker draw one, up to its max_calls model calls.")
+    "url) at once; make_image has the document's image maker draw one, up to its max_calls model calls; remove_image "
+    "takes one out.")
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 

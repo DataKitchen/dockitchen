@@ -435,13 +435,17 @@ user asks for a fresh one with `run --fresh`.
 
 A document gets images three ways: **Add image** (a file or a URL you already have), **Make image** (the workspace's
 image maker draws one from a description), or a Python step (a chart, a crop). The app has buttons for the first two;
-from chat use the commands below (an MCP client: the `add_image` and `make_image` tools do the same).
+from chat use the commands below (an MCP client: the `add_image`, `make_image` and `remove_image` tools do the same).
 
 **Add image** (no model call): `dockitchen add-image <doc> --target <p-id or img:name> --alt "<what it shows>"
 --file <path>` (or `--url <https://...>`), with `--caption "..."` and `--where after|replace` when wanted (default:
 `replace` on an image or placeholder, `after` on a paragraph). PNG, JPEG, WebP or GIF up to 10 MB; SVG is refused. The
 file is saved as `images/out/<doc>-<slug>.<ext>` and a hand edit step puts it in and runs; it prints `step <id>:
 <folder>`.
+
+**Remove image** (no model call): `dockitchen remove-image <doc> --target <p-id or img:name>` takes an image or a
+placeholder out of the draft with a hand edit step (it replays and shows in history like any edit). A text paragraph
+is refused. The image's file stays under `images/`: other steps may refer to it.
 
 **Make image** (model calls): find the maker's name first. `dockitchen status <doc>` prints `image maker: <name> (up to
 N model calls)` (`image_maker` under `--json`; no line and `null` when there is none). It is the template's top-level

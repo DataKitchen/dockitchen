@@ -1,7 +1,7 @@
 # MCP tools
 
 `dockitchen mcp` serves the workspace to an MCP client over stdin and stdout (see [`dockitchen mcp`](commands.md#dockitchen-mcp)
-and [Using it from AI tools](../how-to/use-it-from-ai-tools.md)). It has 28 tools. Each one runs a
+and [Using it from AI tools](../how-to/use-it-from-ai-tools.md)). It has 29 tools. Each one runs a
 `dockitchen` command with `--json` and answers that command's JSON object, as text and as `structuredContent`. A tool
 that fails answers `isError: true` and the error object `{"error": "...", "code": 2}`. Only an unknown tool or a
 malformed request is a JSON-RPC error.
@@ -31,6 +31,7 @@ An argument with no "(optional)" is required. The last column says how the tool 
 | `pick_version` | Make a step or a named version the document's current one. | `doc`, `version` | `dockitchen checkout <doc> <version>` | at once |
 | `add_image` | Put an image you have into the document at the target: its bytes (`data`, base64) or an https `url`. No model call; an edit step puts it in the current draft at once. | `doc`, `target`, `alt`, `caption` (optional), `where` (optional), `step` (optional), and one of `url` or `data` | `dockitchen add-image <doc> --target <target> (--file \| --url)` | at once |
 | `make_image` | Have the document's image maker draw an image from a description and put it at the target: adds the maker's step and runs it as a background job. | `doc`, `target`, `description`, `where` (optional), `step` (optional) | `dockitchen make-image <doc> --target <target>, then run` | starts a job |
+| `remove_image` | Take an image (or a Missing image placeholder) out of the document: an edit step with no model call, at once. A text paragraph is refused; the image's file stays. | `doc`, `target`, `step` (optional) | `dockitchen remove-image <doc> --target <target>` | at once |
 | `request_publish` | Ask for a publish: the request is pinned to a step and processed by the publish server. | `doc`, `target` (optional), `step` (optional), `settings` (optional) | `dockitchen publish-queue request <doc> [<target>]` | at once |
 | `comment_add` | Comment on a document (or a request: someone is asked to act). | `doc`, `body`, `step` (optional), `target` (optional), `quote` (optional), `request` (optional), `assign` (optional), `due` (optional) | `dockitchen comment add <doc>` | at once |
 | `comment_list` | List comments: open ones by default. | `doc` (optional), `all` (optional), `resolved` (optional), `assigned_to` (optional), `requests` (optional) | `dockitchen comment list` | at once |
@@ -53,6 +54,8 @@ Arguments in more detail:
 - `request_publish` `settings` is an object of publish settings such as `slug`, `description` and `tags`.
 - `comment_add` `request: true` needs `assign`, a list of people.
 
+- `remove_image` `target` is the image's id (`p3`, `img:hero`); `step` works as below. It answers the edit step
+  and `removed`.
 - `add_image` and `make_image` `target` is a paragraph id such as `p3` (the image goes after it) or an image or
   placeholder id such as `img:hero` (the image replaces it); `where` (`after` or `replace`) overrides that. `step` is
   the draft you looked at: when it is no longer the current one the tool is refused ("the draft changed") and nothing
@@ -81,7 +84,7 @@ Then call `job_status` with the job's id until `status` is not `running`: `done`
 last command's object: its `step`, `path` and `lines`. `estimate_calls` is `null`: a job does not run the plan first.
 
 - One job at a time runs on a document. Starting another is refused, and the error names the first job.
-- `pick_version`, `new_document` and `add_image` wait for a job on the document: they are refused, naming the job, until it has
+- `pick_version`, `new_document`, `add_image` and `remove_image` wait for a job on the document: they are refused, naming the job, until it has
   finished.
 - Jobs live in `.dockitchen/jobs/` under the workspace root. The folder ignores itself, so git never shows it.
 - A job needs a local disk. A network or synced folder (a network share, a cloud-synced folder) can break the lock

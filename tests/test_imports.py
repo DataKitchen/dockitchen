@@ -90,8 +90,11 @@ SRC = PKG.parent
 # instead of running off the panel's left edge (the column beside a paragraph and the resting layout are unchanged).
 # Same day (final review): the Add image and Make image dialogs send the step of the draft on screen, so the server
 # refuses (409) an image for a draft that is no longer the current one instead of placing it on another.
+# 2026-12-14 (0.2.10): Remove image beside Add image / Make image on a hovered image (not a text paragraph or a video),
+# and a Remove button on the Missing image box; both ask in the canvas's own dialog (never a browser confirm) and send
+# the host's image.remove {target, step}.
 ASSET_SHA256 = {
-    "flow_canvas.html": "19aad71d9c13858286f84c4c6fcdc74254d45931607611673b55eac72343bd22",
+    "flow_canvas.html": "b9f9c0b5bc8c39b3f29aaf5d49a577ebabbb9acb87a44cd13250fca8851e0aee",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
     "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

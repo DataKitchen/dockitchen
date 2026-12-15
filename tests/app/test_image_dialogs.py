@@ -58,9 +58,9 @@ def _holes(f, doc: str) -> None:
 @pytest.fixture(scope="module")
 def iws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("imagedialogs"))
-    for doc in ("plain", "add-file", "add-url", "add-big", "made", "fresh"):
+    for doc in ("plain", "add-file", "add-url", "add-big", "made", "fresh", "rm"):
         _drafted(f, doc)
-    for doc in ("holes", "holes-ro", "holes-stale", "holes-old"):
+    for doc in ("holes", "holes-ro", "holes-stale", "holes-old", "holes-rm"):
         _holes(f, doc)
     d = _plugin(f, "acme-figure")
     _plugin(f, "acme-sketch", "# never approved: the app asks first\n")
@@ -77,6 +77,7 @@ def iws(tmp_path_factory):
     png.parent.mkdir(exist_ok=True)
     png.write_bytes(PNG)
     _js(f, "add-image", "holes-old", "--target=p1", f"--file={png}", "--alt=One dot")
+    _js(f, "add-image", "rm", "--target=p1", f"--file={png}", "--alt=A dot to remove")
     f.responses.write_text("[]")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "image documents")):
@@ -292,3 +293,44 @@ def test_buttons_stay_inside_a_narrow_panel(page, iproc, iws):
         assert a[0] >= 0, boxes
         for b in boxes[i + 1:]:
             assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], boxes
+
+
+# ---------- Remove image (0.2.10) ----------
+
+def test_remove_image_asks_in_the_canvas_then_removes(page, iproc, iws):
+    dialogs: list = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))   # never a browser confirm()
+    f = open_settled(page, iproc, "/docs/rm")
+    wait_image(f, "A dot to remove")
+    hover_p1(page, f)
+    assert not shown(f, "button.prm")                                        # a text paragraph: no Remove image
+    f.hover("#insp figure.fig.blk")
+    f.wait_for_selector("button.prm:not([hidden])")
+    pid = f.get_attribute("#insp figure.fig.blk", "data-pid")
+    f.click("button.prm")
+    f.wait_for_selector(".rmcf")
+    assert f.text_content(".rmcf h2") == "Remove this image" and "No model calls" in f.text_content(".rmcf")
+    f.click(".rmcf button:has-text('Cancel')")
+    assert f.locator(".rmcf").count() == 0 and f.locator("#insp figure.fig.blk").count() == 1
+    f.hover('#insp p.blk[data-pid="p1"]')
+    f.hover("#insp figure.fig.blk")
+    f.wait_for_selector("button.prm:not([hidden])")
+    f.click("button.prm")
+    with page.expect_response(lambda r: r.url.endswith("/image.remove")) as resp:
+        f.click(".rmcf button.pri")
+    assert resp.value.status == 200, resp.value.text()
+    sent = resp.value.request.post_data_json
+    assert sent["target"] == pid and sent["step"] not in (None, "s001") and resp.value.json()["removed"] == pid
+    f.wait_for_function("() => !document.querySelector('#insp figure.fig')", timeout=30000)
+    assert f.locator(".rmcf").count() == 0 and dialogs == []
+
+
+def test_remove_a_missing_image_box(page, iproc, iws):
+    f = open_settled(page, iproc, "/docs/holes-rm")
+    box = f.locator("#insp figure.imgmiss")
+    assert box.locator("button:has-text('Remove')").count() == 1
+    box.locator("button:has-text('Remove')").click()
+    f.wait_for_selector(".rmcf")
+    assert f.text_content(".rmcf h2") == "Remove this placeholder"
+    f.click(".rmcf button.pri")
+    f.wait_for_function("() => !document.querySelector('#insp figure.imgmiss')", timeout=30000)

@@ -231,6 +231,11 @@ def add_image_maker(f: Fixture, doc: str = DOC) -> None:
     snap.write_text(yaml.safe_dump(t, sort_keys=False))
 
 
+def _remove_image_case(f: Fixture) -> list[str]:
+    _json(_add_image_case(f)[:-1] + ["--where", "replace"], f)      # p1 is now an image
+    return ["remove-image", DOC, "--target", "p1", "--json"]
+
+
 def _make_image_case(f: Fixture) -> list[str]:
     add_image_maker(f)
     return ["make-image", DOC, "--target", "p1", "--body", "A bar chart of sales", "--json"]
@@ -238,6 +243,7 @@ def _make_image_case(f: Fixture) -> list[str]:
 
 CASES.update({
     "make-image": _make_image_case,
+    "remove-image": _remove_image_case,
     "new": lambda f: ["new", "beta", "--template", "post", "--input", "title=Beta", "--json"],
     "add": lambda f: ["add", DOC, "revise", "--body", "Shorter.", "--json"],
     "run": _run_case,

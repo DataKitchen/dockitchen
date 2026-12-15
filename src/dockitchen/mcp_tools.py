@@ -324,6 +324,13 @@ _TOOLS = [
                "where": A_WHERE, "step": A_SHOWN}, ("doc", "target", "description")),
          _make_image, job=True, read_only=False, files=_body("description", "description.md"),
          in_files=("description",)),
+    Tool("remove_image", "Take an image (or a Missing image placeholder) out of the document, as the app's Remove image "
+         "does: an edit step with no model call, at once (answers its step, path and removed). A text paragraph is "
+         "refused. The image's file stays under images/.",
+         _obj({"doc": A_DOC, "target": _s(ELEMENT, "the image's id: a paragraph id such as p3 or img:hero"),
+               "step": A_SHOWN}, ("doc", "target")),
+         lambda a: [["remove-image", a["doc"], f"--target={a['target']}", *_opt("after", a.get("step"))]],
+         job=False, read_only=False),
     Tool("request_publish", "Ask for a publish: the request is pinned to a step and processed by the publish "
          "server.",
          _obj({"doc": A_DOC, "target": _s(DOC, "the destination (default: the template's)"),
@@ -373,7 +380,7 @@ _TOOLS = [
 ]
 
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
-WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image")    # sync tools that would change what a running job works on
+WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image")    # sync tools that would change what a running job works on
 
 
 def listing() -> list[dict]:

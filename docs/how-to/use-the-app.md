@@ -80,12 +80,15 @@ image** sit beside **Comment** on the paragraph or image you point at.
   code runs, the app asks you to trust it (**Run it**). The button shows only when the document has an image maker
   (its template's `image_maker`, or `defaults.image_maker` in the workspace file or org pack). Make image on a picture
   the maker made draws it again from the new description.
+- **Remove image** (on an image only, not on text): the app asks first in its own dialog, then a hand edit step takes
+  the image out of the draft. No model call. The step is in the history like any edit, so an earlier version still
+  has the image. The image's file stays in the document's `images/` folder, because other steps may refer to it.
 
-If the draft changed after the page showed it (someone else's step, say), either button answers "the draft changed"
-and changes nothing; reload and try again.
+If the draft changed after the page showed it (someone else's step, say), any of these buttons answers "the draft
+changed" and changes nothing; reload and try again.
 
-A picture the writer could not make shows as a dashed **Missing image** box with its description and the same two
-buttons. Either one replaces the box by default.
+A picture the writer could not make shows as a dashed **Missing image** box with its description, **Add image**,
+**Make image** and **Remove**. Add image and Make image replace the box by default; Remove takes it out.
 
 ## Jobs
 

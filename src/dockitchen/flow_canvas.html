@@ -2167,6 +2167,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const pcr = el('button', 'pcr', 'Make rule'); pcr.type = 'button'; pcr.hidden = true; pcr.title = 'Turn this paragraph (or the selected words) into a rule for this template';
   // Add image and Make image (2026-12-14) sit beside Comment, on the latest draft the app can change, on a paragraph or an image
   const pai = el('button', 'pim pai', 'Add image'), pmi = el('button', 'pim pmi', 'Make image'); pai.type = pmi.type = 'button'; pai.hidden = pmi.hidden = true;
+  const prm = el('button', 'pim prm', 'Remove image'); prm.type = 'button'; prm.hidden = true;   // Remove image (0.2.10): on an image only
+  const isPic = (b) => !!b && b.tagName === 'FIGURE' && !b.classList.contains('vid');
   const imgTarget = (pid) => /^p\d+$/.test(pid || '') || /^img:[A-Za-z0-9_.:-]+$/.test(pid || '');
   const imgable = (n) => APP && !!n && n.kind === 'doc' && !!n.latest && !n.stale && !lockedNode(n);
   function showPcm(b) {
@@ -2174,14 +2176,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const on = !!(b && t && t.edit === 'revise' && !cur.n.stale && b.isConnected && !lockedNode(cur.n));
     const cm = on && (APP ? hostCan('comment.add') : !!DB);
     const im = on && imgable(cur.n) && imgTarget(b.dataset.pid) && !b.classList.contains('imgmiss');   // the Missing box has its own
-    const rule = cm && canRule(), ia = im && hostCan('image.add'), mk = im && hostCan('image.make');
-    const vis = [[pcm, cm], [pcr, rule], [pai, ia], [pmi, mk]];
+    const rule = cm && canRule(), ia = im && hostCan('image.add'), mk = im && hostCan('image.make'), rm = im && isPic(b) && hostCan('image.remove');
+    const vis = [[pcm, cm], [pcr, rule], [pai, ia], [pmi, mk], [prm, rm]];
     for (const [x, v] of vis) x.hidden = !v;
-    if (!cm && !ia && !mk) { pcmBlk = null; return; }
+    if (!cm && !ia && !mk && !rm) { pcmBlk = null; return; }
     pcmBlk = b;
     const lab = pidLabel(b.dataset.pid);
     pcm.setAttribute('aria-label', 'Comment on ' + lab); pcr.setAttribute('aria-label', 'Make a rule from ' + lab);
-    pai.setAttribute('aria-label', 'Add image at ' + lab); pmi.setAttribute('aria-label', 'Make image at ' + lab);
+    pai.setAttribute('aria-label', 'Add image at ' + lab); pmi.setAttribute('aria-label', 'Make image at ' + lab); prm.setAttribute('aria-label', 'Remove image ' + lab);
     const shown = vis.filter(([, v]) => v).map(([x]) => x);
     for (const x of shown) if (x.parentNode !== ibody) ibody.append(x);
     // a column to the right of the paragraph when it fits, else a row above its right edge (as Comment and Make rule did)
@@ -2208,8 +2210,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   });
   for (const [btn, kind] of [[pai, 'add'], [pmi, 'make']]) {
     btn.addEventListener('mousedown', (e) => e.preventDefault());
-    btn.addEventListener('click', () => { const b = pcmBlk; if (!b || !cur) return; if (b.isContentEditable) b.blur(); pcm.hidden = pcr.hidden = pai.hidden = pmi.hidden = true; askImage(kind, b, btn); });
+    btn.addEventListener('click', () => { const b = pcmBlk; if (!b || !cur) return; if (b.isContentEditable) b.blur(); pcm.hidden = pcr.hidden = pai.hidden = pmi.hidden = prm.hidden = true; askImage(kind, b, btn); });
   }
+  prm.addEventListener('mousedown', (e) => e.preventDefault());
+  prm.addEventListener('click', () => { const b = pcmBlk; if (!b || !cur) return; pcm.hidden = pcr.hidden = pai.hidden = pmi.hidden = prm.hidden = true; askRemove(b, prm); });
   pcr.addEventListener('mousedown', (e) => e.preventDefault());
   pcr.addEventListener('click', () => {
     const b = pcmBlk; if (!b) return;
@@ -2230,8 +2234,27 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       const row = el('div', 'imbtns'), k = makerCalls();
       if (hostCan('image.add')) row.append(dlgBtn('Add image', '', (e) => { e.stopPropagation(); askImage('add', f, e.currentTarget); }));
       if (hostCan('image.make')) row.append(dlgBtn('Make image · up to ' + k + (k === 1 ? ' call' : ' calls'), '', (e) => { e.stopPropagation(); askImage('make', f, e.currentTarget); }));
+      if (hostCan('image.remove')) row.append(dlgBtn('Remove', '', (e) => { e.stopPropagation(); askRemove(f, e.currentTarget); }));
       if (row.childNodes.length) f.append(row);
     }
+  }
+  function askRemove(b, from) {   // Remove image (0.2.10): the app's own confirm; an edit step takes the image out of the draft
+    if (!cur || !b) return;
+    const pid = b.dataset.pid, hole = b.classList.contains('imgmiss'), shown = stepKey(cur.n.id), title = hole ? 'Remove this placeholder' : 'Remove this image';
+    const { d, cf, close } = runDialog(title, from); d.classList.add('imgcf', 'rmcf');
+    const err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert');
+    const label = hole ? 'Remove placeholder' : 'Remove image', go = dlgBtn(label, 'pri', null);
+    cf.append(el('h2', null, title), el('p', null, 'It comes out of this draft as a new step in its history. The image file stays in the document\'s images folder.'),
+      el('p', 'pgreen', 'No model calls.'), err, dlgRow(dlgBtn('Cancel', '', close), go));
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Removing…'; err.hidden = true;
+      try {
+        const r = await HOST.act('image.remove', { target: pid, step: shown });
+        if (r && r.cancelled) { go.disabled = false; go.textContent = label; return; }
+        close(); if (r && r.message) banner('ok', r.message);
+      } catch (e) { err.textContent = (e && (e.error || e.message)) || 'It did not run. Try again.'; err.hidden = false; go.disabled = false; go.textContent = label; }
+    };
+    go.focus();
   }
   function askImage(kind, b, from) {
     if (!cur || !b) return;

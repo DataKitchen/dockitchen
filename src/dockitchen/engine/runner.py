@@ -829,6 +829,8 @@ def _edit(r: _Run) -> Document:
             raise _Stopped("output-error", f"the edit for {st.target} must be a single line")
         text = re.sub(r"^#+\s*", "", lines[0]).strip()
         new = [Element(st.target, target_el.kind, target_el.level, text)]
+    elif not body and target_el.kind == "image" and not _SUB_RE.fullmatch(st.target):
+        new = []        # an empty edit of an image takes it out (`dockitchen remove-image`, 0.2.10)
     else:
         new = Document.parse(body).elements or [Element("", "paragraph", None, "")]
         for e in new:

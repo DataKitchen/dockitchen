@@ -206,3 +206,27 @@ def test_make_image_checks_its_arguments(ws):
         r = call(ws, "make_image", doc="made", **args)
         assert r["isError"] and field in r["structuredContent"]["error"], (args, r)
     assert not (ws.root / jobs.DIR / "x").exists()
+
+
+# ---------- remove_image (0.2.10) ----------
+
+def test_remove_image(ws):
+    tool = mcp_tools.TOOLS["remove_image"]
+    assert not tool.job and "remove_image" in mcp_tools.WAIT_FOR_JOBS
+    assert set(tool.input_schema["properties"]) == {"doc", "target", "step"}
+    assert set(tool.input_schema["required"]) == {"doc", "target"}
+    doc = "made"            # p2 of "made": no other test uses it
+    added = call(ws, "add_image", doc=doc, target="p2", alt="To go", where="replace", data=_b64(PNG))
+    assert added["isError"] is False, added
+    image = added["structuredContent"]["image"]
+    steps = _steps(doc)
+    r = call(ws, "remove_image", doc=doc, target="p1", step=_current(doc))
+    assert r["isError"] and "not an image" in r["structuredContent"]["error"]
+    r = call(ws, "remove_image", doc=doc, target="p2", step="seed")
+    assert r["isError"] and "the draft changed" in r["structuredContent"]["error"]
+    assert _steps(doc) == steps
+    r = call(ws, "remove_image", doc=doc, target="p2", step=_current(doc))
+    assert r["isError"] is False, r
+    assert r["structuredContent"]["removed"] == "p2" and r["structuredContent"]["step"] == _current(doc)
+    from dockitchen.engine.store import latest_document
+    assert "p2" not in latest_document(doc, _current(doc)).ids() and (ws.docs / doc / image).is_file()

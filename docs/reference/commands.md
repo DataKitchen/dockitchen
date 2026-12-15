@@ -262,6 +262,17 @@ the object has the usual step fields (`path` is the step folder) and `image`, th
 the caller showed; when it is not the current one the command refuses ("the draft changed") and changes nothing (the
 app sends it, and answers 409).
 
+### `dockitchen remove-image`
+
+`dockitchen remove-image <doc> --target ID [--after STEP]` takes an image, or a placeholder (`img:hero`, a Missing
+image box), out of the current draft. It adds and runs an `edit` step (no model call) whose new text is empty: an
+empty edit of an image removes it, so the removal replays and shows in the history like any hand edit. `--target` is
+the image's id (a paragraph id such as `p3` that holds an image, or `img:name`). A text paragraph is refused ("is not
+an image"), as is a target not in the current draft and an `--after STEP` that is not the current one ("the draft
+changed"); a refusal exits 2 and adds no step. The image's file stays under `images/`: other steps may refer to it.
+Under `--json` the object has the usual step fields and `removed`, the id taken out. The app's Remove image button and
+the `remove_image` MCP tool run it.
+
 ### `dockitchen make-image`
 
 `dockitchen make-image <doc> --target ID (--body TEXT | --body-file PATH) [--where after|replace] [--after STEP]`

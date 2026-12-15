@@ -18,6 +18,7 @@
     POST /api/docs/{doc}/claims                claims (this document's)                 -> {claims}
     POST /api/docs/{doc}/image.add             add-image --file|--url --alt-file [--caption-file] [--where] [--after]
                                                                                     -> {step, path, image}
+    POST /api/docs/{doc}/image.remove          remove-image --target [--after]          -> {step, path, removed}
     POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
@@ -31,6 +32,8 @@ caption?, where?, file: {name, data_base64}} | {..., url}`. The upload is decode
 JPEG, WebP or GIF by its first bytes) before anything is written; its bytes go to the command as a file in a private
 folder that is removed when it ends, as do the description and caption. A target not in the current draft is 409, and
 so is a `step` (the draft the canvas showed) that is no longer the current one.
+`image.remove` (0.2.10) takes an image or a placeholder out with an empty edit step; a text paragraph is 400, a target
+not in the current draft or a stale `step` 409.
 `image.make` runs the document's image maker (`runner.image_maker_for`: the template's, else the company-wide one);
 400 when there is none.
 """
@@ -537,6 +540,22 @@ def image_add(req: Request) -> dict:
         status = 409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400
         raise ApiError(status, err)
     return {"step": out.get("step"), "path": out.get("path"), "image": out.get("image")}
+
+
+@route("POST", "/api/docs/{doc}/image.remove")
+def image_remove(req: Request) -> dict:
+    """`{target, step?}` -> `{step, path, removed}`: take an image or a placeholder out of the draft (0.2.10)."""
+    doc, b = _doc(req), _body(req)
+    target = _ident("target", b.get("target"), ELEMENT)
+    shown = None if b.get("step") is None else _ident("step", b.get("step"))    # the draft the canvas showed
+    argv = ["remove-image", doc, f"--target={target}", *([f"--after={shown}"] if shown else [])]
+    _no_live_job(doc)                   # the edit step would go on top of steps a running job is changing
+    out = bridge.run_cli(argv, raise_on_error=False)
+    if "error" in out:
+        err = str(out["error"])
+        # the draft changed under the canvas (the target is gone): a conflict, not a bad request
+        raise ApiError(409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400, err)
+    return {"step": out.get("step"), "path": out.get("path"), "removed": out.get("removed")}
 
 
 @route("POST", "/api/docs/{doc}/image.make")
