@@ -696,7 +696,7 @@ CLI, Cursor, VS Code and Gemini CLI, and the [MCP tools reference](mcp-tools.md)
 JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
 plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`), so the
 `dockitchen` command must be on the PATH that the client sees: install it with
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.10` (after `gh auth setup-git` while the repo is private).
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.11` (after `gh auth setup-git` while the repo is private).
 `dockitchen --workspace <name> mcp` serves a named workspace from any folder, for a client that has no working folder. A line that is not UTF-8
 or is longer than 4 MiB (its newline not counted) gets a parse error (-32700), and the server goes on.
 
@@ -828,7 +828,7 @@ DocKitchen supports Windows with Python 3.10 or later. In 0.1.0, the GitHub Acti
 yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.10`); `git` must be on `PATH`, as must `gh` or `glab` for the
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.11`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
