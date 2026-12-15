@@ -141,7 +141,7 @@ Workspace defaults for the engine, as a map. Default: `{}`.
   `image_maker:` wins over it. A document reads its template's setting from its template snapshot
   (`recipe/template/`), so adding `image_maker:` to a template reaches documents made earlier only after their
   template is upgraded (`dockitchen template upgrade`); `defaults.image_maker` reaches every document at once. With
-  neither, the app shows no Make image button. The org pack's `defaults` may set it too; the workspace file wins.
+  neither, the app's Image dialog has no Make one choice. The org pack's `defaults` may set it too; the workspace file wins.
 
 ### `audiences`
 

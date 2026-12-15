@@ -1,0 +1,60 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "make-image",
+ "description": "`dockitchen make-image <doc> --target ID (--body TEXT | --body-file PATH) [--where after|replace] [--after STEP] --json`: add a plugin step of the document's image maker (the template's `image_maker`, else `defaults.image_maker`); the new step is current and has not run (`dockitchen run <doc> <step>` runs it).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done, 1 a stop to decide on"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line; the last is the step line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string",
+   "description": "the document the command changed"
+  },
+  "step": {
+   "type": "string",
+   "description": "the document's current step after the command: the image maker's plugin step (not run yet)"
+  },
+  "path": {
+   "type": "string",
+   "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
+  },
+  "url": {
+   "type": "string",
+   "description": "while `dockitchen app` runs on the workspace: the step's page in the app (`http://127.0.0.1:<port>/docs/<doc>/steps/<step>`), also printed as the line `open: <url>` before the step line; left out when no app runs"
+  },
+  "commit": {
+   "type": "string",
+   "description": "git.sync auto: the commit of the command's own paths (full sha); left out when nothing was committed"
+  },
+  "pushed": {
+   "type": "boolean",
+   "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "step",
+  "path"
+ ]
+}

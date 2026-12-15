@@ -224,6 +224,10 @@
     if (p.file) body.file = { name: p.file.name, data_base64: p.file.data_base64 }; else body.url = p.url;
     return post(ctx.doc, 'image.add', body).then(function () { refreshDoc(ctx.doc); return { message: 'Image added.' }; }, failed(ctx.doc));
   });
+  // image.remove (0.2.10): {target, step}; an edit step with no model call, so the draft refreshes now
+  DK.hostAction('image.remove', function (p, ctx) {
+    return post(ctx.doc, 'image.remove', { target: p.target, step: p.step || null }).then(function () { refreshDoc(ctx.doc); return { message: 'Image removed.' }; }, failed(ctx.doc));
+  });
   // image.make: {target, description, where}; a job of the document's image maker, the draft refreshes when it ends
   DK.hostAction('image.make', function (p, ctx) {
     return post(ctx.doc, 'image.make', { target: p.target, description: p.description, where: p.where || null, step: p.step || null }).then(function (r) {

@@ -24,7 +24,7 @@ FIGURE = Path(__file__).resolve().parent.parent / "fixtures" / "steps_images" / 
 @pytest.fixture(scope="module")
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("imageroutes"))
-    for doc in ("pics", "made", "newer"):
+    for doc in ("pics", "made", "newer", "gone"):
         _drafted(f, doc)
     lock = f.docs / "newer" / "recipe" / "lock.yaml"
     data = yaml.safe_load(lock.read_text()) if lock.is_file() else {}
@@ -222,3 +222,33 @@ def test_image_make_on_a_stale_draft_409(ws, app):
     assert r.status == 409 and "the draft changed" in r.json()["error"], r.text
     r = post(app, "/api/docs/made/image.make", {"target": "p1", "description": "A figure", "step": "../x"})
     assert r.status == 400, r.text
+
+
+# ---------- image.remove (0.2.10) ----------
+
+def test_image_remove(ws, app):
+    from dockitchen.engine.steps import get_current, list_steps
+    r = post(app, "/api/docs/gone/image.add", {"target": "p1", "alt": "To go", "where": "replace",
+                                                "file": {"name": "x.png", "data_base64": _b64(PNG)}})
+    assert r.status == 200, r.text
+    stored = r.json()["image"]
+    assert _draft("gone").get("p1").kind == "image"
+    steps = len(list_steps("gone"))
+    for body, status, words in [({"target": "p2", "step": get_current("gone")}, 400, "not an image"),
+                                ({"target": "p99"}, 409, "target p99 is not in the current draft"),
+                                ({"target": "p1", "step": "s001"}, 409, "the draft changed"),
+                                ({"target": "-p1"}, 400, "target"),
+                                ({"target": "p1", "step": "../x"}, 400, "step")]:
+        r = post(app, "/api/docs/gone/image.remove", body)
+        assert r.status == status and words in r.json()["error"], (body, r.status, r.text)
+    assert len(list_steps("gone")) == steps
+    r = post(app, "/api/docs/gone/image.remove", {"target": "p1", "step": get_current("gone")})
+    assert r.status == 200, r.text
+    out = r.json()
+    assert out["step"] == get_current("gone") and out["removed"] == "p1"
+    assert "p1" not in _draft("gone").ids() and (ws.docs / "gone" / stored).is_file()    # the file stays
+
+
+def test_image_remove_newer_document_409(ws, app):
+    r = post(app, "/api/docs/newer/image.remove", {"target": "p1"})
+    assert r.status == 409

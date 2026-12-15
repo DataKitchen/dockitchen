@@ -498,6 +498,13 @@ def _text_file(path: str, opt: str) -> str:
         raise BadInput(f"{opt}: {path} could not be read as text ({type(e).__name__})")
 
 
+def _no_draft(doc: str, cur: str, what: str) -> BadInput:
+    """The refusal when the current step has no document: it has not run yet, or there is no draft at all."""
+    if cur != SEED and store.latest_run(doc, cur) is None:
+        return BadInput(f"the current step {cur} has not run yet, so there is {what}; run it first")
+    return BadInput(f"{doc} has no draft yet, so there is {what}")
+
+
 def cmd_add_image(args) -> int:
     """Put a file's or a URL's image into the document as a hand edit (2026-12-14): store it under images/out/, then
     add an edit step (no model call) that replaces the target or adds the image after it, and run it."""
@@ -519,7 +526,7 @@ def cmd_add_image(args) -> int:
         raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
     parent = store.latest_document(doc, cur)
     if parent is None:
-        raise BadInput(f"{doc} has no draft yet, so there is nowhere to put the image")
+        raise _no_draft(doc, cur, "nowhere to put the image")
     target = args.target
     try:
         el = parent.get(target)
@@ -571,6 +578,109 @@ def cmd_add_image(args) -> int:
         raise
     print(f"added {rel}")
     jsonout.put(image=rel)      # `path` is the step folder, as for every step command (stepcmd.finish)
+    return OK
+
+
+def cmd_remove_image(args) -> int:
+    """Take an image (or a placeholder) out of the draft (0.2.10): an edit step with empty new text, so it replays and
+    shows in the history like any hand edit. The image's file stays: other steps may refer to it."""
+    doc = args.doc
+    cur = get_current(doc)
+    if args.after and args.after != cur:     # the caller showed another draft: the wrong image could go
+        raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
+    parent = store.latest_document(doc, cur)
+    if parent is None:
+        raise _no_draft(doc, cur, "no image to remove")
+    target = args.target
+    try:
+        el = parent.get(target)
+    except KeyError:
+        el = None
+    if el is None:
+        raise BadInput(f"target {target} is not in the current draft")
+    if el.kind != "image" or "." in target:
+        raise BadInput(f"{target} is not an image; only an image or a placeholder can be removed this way")
+    scope = "image" if target.startswith("img:") else "paragraph"
+    if main(["add", doc, "edit", "--scope", scope, "--target", target, "--after", cur,
+             "--slug", "remove-image-" + _slug(target), "--body", ""]) != OK:
+        raise BadInput("the image could not be removed, so nothing was changed")
+    step_id = get_current(doc)
+    st = _step(doc, step_id)
+    st.extra["remove"] = True       # recorded before the run: only such an empty edit removes (an old one does not)
+    save_step(st)
+    if main(["run", doc, step_id]) != OK:
+        try:
+            dropped = main(["drop", doc, step_id]) == OK
+        except Exception:
+            dropped = False
+        if not dropped:
+            print(f"warning: the step {step_id} could not be taken back and is still in {doc}; drop it by hand",
+                  file=sys.stderr)
+        raise BadInput("the image could not be removed, so the step was taken out again")
+    print(f"removed {target} (its file stays under images/)")
+    n = _open_comments_on(doc, target)
+    if n:
+        note = f"{n} open comment{' was' if n == 1 else 's were'} on {target}"
+        print(f"warning: {note}")
+        jsonout.warn(note)
+    jsonout.put(removed=target)
+    return OK
+
+
+def _open_comments_on(doc: str, target: str) -> int:
+    """How many open comments are on `target` (0 when they cannot be read: a warning only)."""
+    from dockitchen import comments
+    try:
+        return sum(1 for c in comments.list_comments(doc) if c.target == target)
+    except Exception:  # noqa: BLE001 - a comment file that does not read never stops a removal
+        return 0
+
+
+def _require_maker_trusted(maker: str) -> None:
+    """The trust gate the plugin step's run passes (runner._plugin), asked before the step is added."""
+    from dockitchen import trust
+    from dockitchen.plugins import registry
+    p = registry.find("step", maker)
+    trust.require(trust.step_plugin_items(maker, p.source, p.obj))
+
+
+def cmd_make_image(args) -> int:
+    """Add the document's image maker's step (0.2.10): the maker is `runner.image_maker_for(doc)` (the template's
+    `image_maker:`, else `defaults.image_maker`), so the caller need not know its name. `dockitchen run` runs it."""
+    from dockitchen.engine.runner import image_maker_for
+    doc = args.doc
+    if (args.body is None) == (args.body_file is None):
+        raise BadInput("give the description as --body or --body-file")
+    description = _text_file(args.body_file, "--body-file") if args.body_file is not None else args.body
+    if not description.strip():
+        raise BadInput("the image needs a description (--body)")
+    cur = get_current(doc)
+    if args.after and args.after != cur:     # the caller showed another draft: the image would land on the wrong one
+        raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
+    maker = image_maker_for(doc)
+    if maker is None:
+        raise BadInput("this document has no image maker")
+    parent = store.latest_document(doc, cur)
+    if parent is None:
+        raise _no_draft(doc, cur, "nowhere to put the image")
+    try:
+        found = parent.get(args.target) is not None
+    except KeyError:
+        found = False
+    if not found:
+        raise BadInput(f"target {args.target} is not in the current draft")
+    _require_maker_trusted(maker)       # last check, before the step is added: a refusal leaves no un-run step
+    # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
+    scope = "image" if args.target.startswith("img:") else "paragraph"
+    where = args.where or ("replace" if scope == "image" else "after")
+    with tempfile.TemporaryDirectory() as tmp:
+        bf = Path(tmp) / "description.md"
+        bf.write_text(description, encoding="utf-8")
+        code = main(["add", doc, "plugin", "--plugin", maker, "--scope", scope, "--target", args.target, "--after", cur,
+                     "--set", f"where={where}", "--body-file", str(bf)])
+    if code != OK:
+        raise BadInput("the image maker's step could not be added, so nothing was changed")
+    print(f"image maker: {maker}; run the step with: dockitchen run {doc} {get_current(doc)}")
     return OK
 
 
@@ -2129,6 +2239,17 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--caption-file", help="a UTF-8 file holding the caption")
     p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is an image, else after")
     p.add_argument("--after", help="the draft (step) the image is for; refused when it is not the current one")
+
+    p = cmd("remove-image", cmd_remove_image, "take an image or a placeholder out of a document", step=False)
+    p.add_argument("--target", required=True, help="the image's id (a paragraph id such as p3, or img:name)")
+    p.add_argument("--after", help="the draft (step) the removal is for; refused when it is not the current one")
+
+    p = cmd("make-image", cmd_make_image, "add a step of the document's image maker (then run it)", step=False)
+    p.add_argument("--target", required=True, help="the paragraph the image goes after, or the image (img:name) it "
+                   "replaces")
+    p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is img:..., else after")
+    p.add_argument("--after", help="the draft (step) the image is for; refused when it is not the current one")
+    body_args(p)
 
     p = cmd("run", cmd_run, "run one step")
     p.add_argument("--fresh", action="store_true")

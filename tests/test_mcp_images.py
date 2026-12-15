@@ -1,0 +1,260 @@
+"""The `add_image` and `make_image` MCP tools (0.2.10): what the app's Add image and Make image buttons do, for a
+client with only the MCP tools. `add_image` runs `dockitchen add-image` at once (the image's bytes as base64, or an
+https URL); `make_image` starts a job of `dockitchen make-image` then `run`, the document's image maker resolved by
+the command. Called in process through `mcp_tools.call` (each command still runs in a child process)."""
+from __future__ import annotations
+
+import base64
+import json
+import time
+
+import pytest
+
+import json_cases
+from json_cases import DOC
+from dockitchen import images_store, jobs, mcp_tools
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+
+
+@pytest.fixture(scope="module")
+def ws(tmp_path_factory):
+    f = json_cases.build(tmp_path_factory.mktemp("mcpimages"))
+    json_cases._must(["new", "made", "--template", "post", "--input", "title=Made"], f.env, f.root)
+    json_cases.add_step(f, "s001", doc="made", after="seed", action="draft", persona="writers/house", body="Draft.\n")
+    f.responses.write_text(json.dumps([f"<text>{json_cases.DRAFT}</text>"]))
+    json_cases._must(["run", "made", "s001", "--no-review", "--no-steps"], f.env, f.root)
+    f.responses.write_text("[]")
+    json_cases.add_image_maker(f, "made")
+    return f
+
+
+@pytest.fixture(autouse=True)
+def _env(ws, monkeypatch):
+    from dockitchen import workspace
+    for k in json_cases.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in ws.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(ws.root)
+    workspace._load.cache_clear()
+
+
+def call(ws, name, **arguments) -> dict:
+    return mcp_tools.call(name, arguments, ws.root)
+
+
+def _out(ws, doc=DOC) -> list[str]:
+    d = ws.docs / doc / "images" / "out"
+    return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+
+
+def _steps(doc=DOC) -> list[str]:
+    from dockitchen.engine.steps import list_steps
+    return [s.id for s in list_steps(doc)]
+
+
+def _current(doc=DOC) -> str:
+    from dockitchen.engine.steps import get_current
+    return get_current(doc)
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _wait(ws, job: str, timeout: float = 120) -> dict:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        st = call(ws, "job_status", job=job)["structuredContent"]
+        if st.get("status") != "running":
+            return st
+        time.sleep(0.2)
+    raise AssertionError(f"job {job} still running")
+
+
+# ---------- the listing ----------
+
+def test_both_tools_are_listed_with_their_schemas():
+    tools = {t["name"]: t for t in mcp_tools.listing()}
+    add, make = tools["add_image"], tools["make_image"]
+    assert add["annotations"]["readOnlyHint"] is False and make["annotations"]["readOnlyHint"] is False
+    a = add["inputSchema"]
+    assert set(a["required"]) == {"doc", "target", "alt"} and a["additionalProperties"] is False
+    assert set(a["properties"]) == {"doc", "target", "alt", "caption", "where", "step", "url", "data", "filename"}
+    assert a["properties"]["target"]["pattern"] == mcp_tools.ELEMENT
+    assert a["properties"]["where"]["enum"] == ["after", "replace"]
+    assert a["properties"]["step"]["pattern"] == mcp_tools.STEP
+    assert a["properties"]["url"]["pattern"].startswith("^https://")
+    m = make["inputSchema"]
+    assert set(m["required"]) == {"doc", "target", "description"}
+    assert set(m["properties"]) == {"doc", "target", "description", "where", "step"}
+    assert "image maker" in make["description"] and "max_calls" in make["description"]
+    assert mcp_tools.TOOLS["make_image"].job and not mcp_tools.TOOLS["add_image"].job
+    assert "add_image" in mcp_tools.WAIT_FOR_JOBS
+
+
+# ---------- add_image ----------
+
+def test_add_image_from_data(ws):
+    before = _current()
+    alt = "A chart {step} {file:x} $(rm -rf ~)"
+    r = call(ws, "add_image", doc=DOC, target="p1", alt=alt, caption="Sales by month", data=_b64(PNG))
+    assert r["isError"] is False, r
+    obj = r["structuredContent"]
+    assert obj["step"] != before and obj["image"].startswith("images/out/alpha-") and obj["path"].endswith(obj["step"])
+    assert (ws.docs / DOC / obj["image"]).read_bytes() == PNG
+    from dockitchen.engine.store import latest_document
+    imgs = [e for e in latest_document(DOC, _current()).elements if e.kind == "image"]
+    assert imgs and imgs[-1].image.alt == " ".join(alt.split())
+    assert not any((ws.root / mcp_tools.STATE).glob("*/*"))     # the private folder is gone
+
+
+def test_add_image_needs_data_or_url_not_both(ws):
+    for extra in ({}, {"data": _b64(PNG), "url": "https://example.com/a.png"}):
+        r = call(ws, "add_image", doc=DOC, target="p1", alt="X", **extra)
+        assert r["isError"] and "url" in r["structuredContent"]["error"] and "data" in r["structuredContent"]["error"]
+
+
+def test_add_image_bad_base64(ws):
+    before = _steps()
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="X", data="not base64!!")
+    assert r["isError"] and r["structuredContent"]["error"].startswith("arguments.data:")
+    assert _steps() == before
+
+
+def test_add_image_too_large(ws, monkeypatch):
+    monkeypatch.setattr(images_store, "MAX_IMAGE_BYTES", 40)
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="X", data=_b64(PNG + b"\x00" * 64))
+    assert r["isError"] and r["structuredContent"]["error"].startswith("arguments.data:")
+    assert "larger than" in r["structuredContent"]["error"]
+
+
+def test_add_image_not_an_image(ws):
+    before = _out(ws)
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="X", data=_b64(b"<svg></svg>"))
+    assert r["isError"] and "PNG" in r["structuredContent"]["error"]
+    assert _out(ws) == before
+
+
+def test_add_image_url_refusals_without_network(ws):
+    before = _steps()
+    for url in ("http://example.com/a.png", "file:///etc/passwd", "https://example.com/{step}.png",
+                "https://example.com/{file:alt.txt}", "https://exa mple.com/a.png", "--url=https://x"):
+        r = call(ws, "add_image", doc=DOC, target="p1", alt="X", url=url)
+        assert r["isError"] and r["structuredContent"]["error"].startswith("arguments.url"), (url, r)
+    # a private address is refused by the command (its fetch checks every address), nothing stored
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="X", url="https://127.0.0.1/a.png")
+    assert r["isError"], r
+    assert _steps() == before
+
+
+def test_add_image_on_a_stale_draft(ws):
+    before, steps = _out(ws), _steps()
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="X", step="seed", data=_b64(PNG))
+    assert r["isError"] and "the draft changed" in r["structuredContent"]["error"]
+    assert _out(ws) == before and _steps() == steps
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="Shown", step=_current(), data=_b64(PNG))
+    assert r["isError"] is False, r
+
+
+def test_add_image_target_pattern(ws):
+    r = call(ws, "add_image", doc=DOC, target="--x", alt="X", data=_b64(PNG))
+    assert r["isError"] and r["structuredContent"]["error"].startswith("arguments.target")
+
+
+# ---------- make_image ----------
+
+def test_make_image_without_a_maker(ws):
+    r = call(ws, "make_image", doc=DOC, target="p1", description="A figure")
+    assert r["isError"] is False, r                       # a job: its first command refuses
+    st = _wait(ws, r["structuredContent"]["job"])
+    assert st["status"] == "failed", st
+    res = call(ws, "job_result", job=r["structuredContent"]["job"])["structuredContent"]
+    assert res["error"] == "this document has no image maker", res
+
+
+def test_make_image_runs_the_maker(ws):
+    description = "A bar chart of sales {step} $(x)"
+    r = call(ws, "make_image", doc="made", target="p1", description=description)
+    assert r["isError"] is False, r
+    st = _wait(ws, r["structuredContent"]["job"])
+    assert st["status"] == "done" and st["job_code"] == 0, st
+    res = call(ws, "job_result", job=r["structuredContent"]["job"])["structuredContent"]
+    from dockitchen.engine.steps import list_steps
+    from dockitchen.engine.store import latest_document
+    step = {s.id: s for s in list_steps("made")}[res["step"]]
+    assert step.action == "plugin" and step.plugin == json_cases.MAKER and step.body.strip() == description
+    imgs = [e for e in latest_document("made", res["step"]).elements if e.kind == "image"]
+    assert imgs and imgs[-1].image.alt == " ".join(description.split())
+
+
+def test_make_image_on_a_stale_draft(ws):
+    steps = _steps("made")
+    r = call(ws, "make_image", doc="made", target="p1", description="A figure", step="seed")
+    st = _wait(ws, r["structuredContent"]["job"])
+    assert st["status"] == "failed"
+    res = call(ws, "job_result", job=r["structuredContent"]["job"])["structuredContent"]
+    assert res["error"].startswith("the draft changed: seed is not the current version"), res
+    assert _steps("made") == steps
+
+
+def test_make_image_checks_its_arguments(ws):
+    for args, field in [({"target": "p1", "description": ""}, "description"),
+                        ({"target": "p1", "description": "x", "where": "below"}, "where"),
+                        ({"target": "p1", "description": "x", "maker": "acme-figure"}, "maker")]:
+        r = call(ws, "make_image", doc="made", **args)
+        assert r["isError"] and field in r["structuredContent"]["error"], (args, r)
+    assert not (ws.root / jobs.DIR / "x").exists()
+
+
+# ---------- remove_image (0.2.10) ----------
+
+def test_remove_image(ws):
+    tool = mcp_tools.TOOLS["remove_image"]
+    assert not tool.job and "remove_image" in mcp_tools.WAIT_FOR_JOBS
+    assert set(tool.input_schema["properties"]) == {"doc", "target", "step"}
+    assert set(tool.input_schema["required"]) == {"doc", "target"}
+    doc = "made"            # p2 of "made": no other test uses it
+    added = call(ws, "add_image", doc=doc, target="p2", alt="To go", where="replace", data=_b64(PNG))
+    assert added["isError"] is False, added
+    image = added["structuredContent"]["image"]
+    steps = _steps(doc)
+    r = call(ws, "remove_image", doc=doc, target="p1", step=_current(doc))
+    assert r["isError"] and "not an image" in r["structuredContent"]["error"]
+    r = call(ws, "remove_image", doc=doc, target="p2", step="seed")
+    assert r["isError"] and "the draft changed" in r["structuredContent"]["error"]
+    assert _steps(doc) == steps
+    r = call(ws, "remove_image", doc=doc, target="p2", step=_current(doc))
+    assert r["isError"] is False, r
+    assert r["structuredContent"]["removed"] == "p2" and r["structuredContent"]["step"] == _current(doc)
+    from dockitchen.engine.store import latest_document
+    assert "p2" not in latest_document(doc, _current(doc)).ids() and (ws.docs / doc / image).is_file()
+
+
+# ---------- review fixes (0.2.10): lenient base64, filename ----------
+
+def test_add_image_data_url_prefix_and_line_breaks(ws):
+    raw = _b64(PNG)
+    wrapped = "data:image/png;base64," + "\r\n".join(raw[i:i + 20] for i in range(0, len(raw), 20)) + "\n"
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="Wrapped", data=wrapped, filename="dot.png")
+    assert r["isError"] is False, r
+    assert (ws.docs / DOC / r["structuredContent"]["image"]).read_bytes() == PNG
+
+
+def test_add_image_bad_base64_says_what_is_expected(ws):
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="X", data="data:image/png;base64,***")
+    err = r["structuredContent"]["error"]
+    assert r["isError"] and err.startswith("arguments.data:") and "base64" in err and "image file" in err, err
+
+
+def test_add_image_filename_is_optional_and_ignored():
+    props = mcp_tools.TOOLS["add_image"].input_schema["properties"]
+    assert props["filename"]["maxLength"] <= 255 and "sniffed" in props["filename"]["description"]
+    assert props["data"]["maxLength"] > mcp_tools.DATA_RAW_MAX
+
+
+def test_add_image_data_url_with_parameters(ws):
+    data = "data:image/png;name=dot.png;charset=binary;base64," + _b64(PNG)
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="Params", data=data)
+    assert r["isError"] is False, r

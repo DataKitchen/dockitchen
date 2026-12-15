@@ -359,7 +359,9 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
   color: var(--amber); font: 600 12px var(--body); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow); }
 .pcm[hidden] { display: none; }
 .pcm:hover { background: var(--amber-soft); }
-/* Images from the app (2026-12-14): Add image / Make image beside Comment, the Missing image box, their dialog */
+/* Images from the app (2026-12-14): the Image button beside Comment (one since 0.2.10), the Missing image box, its dialog */
+.imgcf .impane[hidden], .imgcf .fset[hidden], .imgcf .rmsure[hidden] { display: none; } .imgcf .impane { display: grid; gap: 10px; }
+.imgcf .rmsure { font-weight: 600; color: var(--fg); }
 .pim { position: absolute; z-index: 7; height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
   color: var(--fg); font: 600 12px var(--body); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow); }
 .pim[hidden] { display: none; } .pim:hover { background: var(--sunken, var(--accent-soft)); }
@@ -1761,7 +1763,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function show(n, i, keepScroll) {
     cur = { n, i };
     document.querySelectorAll('#itabs button').forEach((b, j) => b.setAttribute('aria-selected', String(i === j)));
-    const body = document.getElementById('ibody'), top = body.scrollTop; body.replaceChildren(); if (typeof pcm !== 'undefined') { pcm.hidden = pai.hidden = pmi.hidden = true; pcmBlk = null; }
+    const body = document.getElementById('ibody'), top = body.scrollTop; body.replaceChildren(); if (typeof pcm !== 'undefined') { pcm.hidden = pim.hidden = true; pcmBlk = null; }
     const t = (n.tabs || [])[i];
     const wrap = el('div', 'read' + (t && t.diff ? ' wide' : '') + (t && t.edit === 'revise' && !n.stale ? ' post' : ''));
     if (t && t.publish) wrap.append(APP ? appPublishPanel(n) : publishPanel(n)); else if (t && t.switches) wrap.append(switchList(n)); else wrap.append(t && t.text ? md(t.text, 0, true, t && t.diff) : el('p', null, 'Empty.'));
@@ -2166,7 +2168,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   let pcmBlk = null;
   const pcr = el('button', 'pcr', 'Make rule'); pcr.type = 'button'; pcr.hidden = true; pcr.title = 'Turn this paragraph (or the selected words) into a rule for this template';
   // Add image and Make image (2026-12-14) sit beside Comment, on the latest draft the app can change, on a paragraph or an image
-  const pai = el('button', 'pim pai', 'Add image'), pmi = el('button', 'pim pmi', 'Make image'); pai.type = pmi.type = 'button'; pai.hidden = pmi.hidden = true;
+  // 0.2.10: one Image button (fewer buttons); its dialog offers your own picture, Make one, and Remove on a picture
+  const pim = el('button', 'pim pimg', 'Image'); pim.type = 'button'; pim.hidden = true;
+  const isPic = (b) => !!b && b.tagName === 'FIGURE' && !b.classList.contains('vid');
   const imgTarget = (pid) => /^p\d+$/.test(pid || '') || /^img:[A-Za-z0-9_.:-]+$/.test(pid || '');
   const imgable = (n) => APP && !!n && n.kind === 'doc' && !!n.latest && !n.stale && !lockedNode(n);
   function showPcm(b) {
@@ -2174,14 +2178,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const on = !!(b && t && t.edit === 'revise' && !cur.n.stale && b.isConnected && !lockedNode(cur.n));
     const cm = on && (APP ? hostCan('comment.add') : !!DB);
     const im = on && imgable(cur.n) && imgTarget(b.dataset.pid) && !b.classList.contains('imgmiss');   // the Missing box has its own
-    const rule = cm && canRule(), ia = im && hostCan('image.add'), mk = im && hostCan('image.make');
-    const vis = [[pcm, cm], [pcr, rule], [pai, ia], [pmi, mk]];
+    const rule = cm && canRule(), ig = im && imgChoices(b).length > 0;
+    const vis = [[pcm, cm], [pcr, rule], [pim, ig]];
     for (const [x, v] of vis) x.hidden = !v;
-    if (!cm && !ia && !mk) { pcmBlk = null; return; }
+    if (!cm && !ig) { pcmBlk = null; return; }
     pcmBlk = b;
     const lab = pidLabel(b.dataset.pid);
     pcm.setAttribute('aria-label', 'Comment on ' + lab); pcr.setAttribute('aria-label', 'Make a rule from ' + lab);
-    pai.setAttribute('aria-label', 'Add image at ' + lab); pmi.setAttribute('aria-label', 'Make image at ' + lab);
+    pim.setAttribute('aria-label', 'Image at ' + lab);
     const shown = vis.filter(([, v]) => v).map(([x]) => x);
     for (const x of shown) if (x.parentNode !== ibody) ibody.append(x);
     // a column to the right of the paragraph when it fits, else a row above its right edge (as Comment and Make rule did)
@@ -2206,10 +2210,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (b.isContentEditable) b.blur();
     pcm.hidden = true; hideBubble(); form(b, cur.n, t.label, list, q);
   });
-  for (const [btn, kind] of [[pai, 'add'], [pmi, 'make']]) {
-    btn.addEventListener('mousedown', (e) => e.preventDefault());
-    btn.addEventListener('click', () => { const b = pcmBlk; if (!b || !cur) return; if (b.isContentEditable) b.blur(); pcm.hidden = pcr.hidden = pai.hidden = pmi.hidden = true; askImage(kind, b, btn); });
-  }
+  pim.addEventListener('mousedown', (e) => e.preventDefault());
+  pim.addEventListener('click', () => { const b = pcmBlk; if (!b || !cur) return; if (b.isContentEditable) b.blur(); pcm.hidden = pcr.hidden = pim.hidden = true; askImage(b, pim); });
   pcr.addEventListener('mousedown', (e) => e.preventDefault());
   pcr.addEventListener('click', () => {
     const b = pcmBlk; if (!b) return;
@@ -2219,35 +2221,38 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   });
   ibody.addEventListener('scroll', () => { if (!bub.hidden && !BUB.busy) placeBubble(); });
 
-  // ---- Add image and Make image (2026-12-14): the dialogs; the host's image.add / image.make run them ----
+  // ---- the Image dialog (2026-12-14; one dialog since 0.2.10): your own picture (image.add), Make one (image.make), Remove (image.remove) ----
   const IMG_TYPES = /^image\/(png|jpeg|webp|gif)$/i, IMG_EXT = /\.(png|jpe?g|webp|gif)$/i, IMG_MAX = 10000000;   // the server sniffs the bytes again
-  const callsText = (n) => n + ' model call' + (n === 1 ? '' : 's');
+  const callsText = (n) => n + ' model call' + (n === 1 ? '' : 's'), RM_WAIT = 400;
   const makerCalls = () => { const m = HOST && HOST.imageMaker, k = m && Number(m.max_calls); return k >= 1 ? Math.floor(k) : 1; };
-  function imgBoxes(wrap, n) {   // the Missing image box's own buttons, on the latest draft the app can change
+  function imgChoices(b) {   // what the dialog offers on this block, as the host allows it
+    const out = [];
+    if (hostCan('image.add')) out.push('own');
+    if (hostCan('image.make')) out.push('make');
+    if ((isPic(b) || b.classList.contains('imgmiss')) && hostCan('image.remove')) out.push('remove');
+    return out;
+  }
+  function imgBoxes(wrap, n) {   // the Missing image box's one button, on the latest draft the app can change
     if (!imgable(n)) return;
     for (const f of wrap.querySelectorAll('figure.imgmiss.blk')) {
-      if (!imgTarget(f.dataset.pid)) continue;
-      const row = el('div', 'imbtns'), k = makerCalls();
-      if (hostCan('image.add')) row.append(dlgBtn('Add image', '', (e) => { e.stopPropagation(); askImage('add', f, e.currentTarget); }));
-      if (hostCan('image.make')) row.append(dlgBtn('Make image · up to ' + k + (k === 1 ? ' call' : ' calls'), '', (e) => { e.stopPropagation(); askImage('make', f, e.currentTarget); }));
-      if (row.childNodes.length) f.append(row);
+      if (!imgTarget(f.dataset.pid) || !imgChoices(f).length) continue;
+      const name = imgChoices(f).includes('own') ? 'Add image' : 'Image';   // neutral when your own picture is not offered
+      const row = el('div', 'imbtns'), btn = dlgBtn(name + '…', '', (e) => { e.stopPropagation(); askImage(f, e.currentTarget); });
+      btn.setAttribute('aria-label', name + ' at ' + pidLabel(f.dataset.pid));
+      row.append(btn); f.append(row);
     }
   }
-  function askImage(kind, b, from) {
+  function askImage(b, from) {
     if (!cur || !b) return;
-    const pid = b.dataset.pid, isImg = b.tagName === 'FIGURE' || /^img:/.test(pid), add = kind === 'add';
+    const choices = imgChoices(b); if (!choices.length) return;
+    const pid = b.dataset.pid, isImg = b.tagName === 'FIGURE' || /^img:/.test(pid);
     const desc = b.dataset.alt || '', hole = b.classList.contains('imgmiss');
     const shown = stepKey(cur.n.id);   // the draft on screen: the server refuses (409) when it is no longer the current one
-    const title = add ? 'Add an image' : 'Make an image';
-    const { d, cf, close } = runDialog(title, from); d.classList.add('imgcf');
+    const { d, cf, close } = runDialog('Image', from); d.classList.add('imgcf');
     const field = (text, input) => { const l = el('label', 'fl'); l.append(el('span', null, text), input); return l; };
-    const wf = el('fieldset', 'fset'); wf.append(el('legend', null, 'Where'));
-    if (isImg) wf.append(radio('imwhere', 'after', false, 'After this image'), radio('imwhere', 'replace', true, 'Replace this image'));
-    else wf.append(radio('imwhere', 'after', true, 'After this paragraph'));
-    const where = () => (cf.querySelector('input[name=imwhere]:checked') || {}).value || 'after';
     const err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert');
     const bad = (t) => { err.textContent = t; err.hidden = false; return false; };
-    const go = dlgBtn(add ? 'Add image' : 'Make image', 'pri', null);
+    const go = dlgBtn('', 'pri', null);
     const sendIt = async (name, payload, busy) => {   // the route's error shows here, the dialog stays open
       const label = go.textContent; go.disabled = true; go.textContent = busy; err.hidden = true;
       try {
@@ -2256,16 +2261,16 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         close(); if (r && r.message) banner('ok', r.message);
       } catch (e) { bad((e && (e.error || e.message)) || 'It did not run. Try again.'); go.disabled = false; go.textContent = label; }
     };
-    cf.append(el('h2', null, title));
-    if (!add) {
-      const dsc = el('textarea', 'inp desc'); dsc.value = desc; dsc.maxLength = 4000;
-      cf.append(field('What should the picture show?', dsc), wf, el('p', 'cost', 'Up to ' + callsText(makerCalls())), err);
-      go.onclick = () => {
-        const t = dsc.value.trim(); if (!t) return bad('Say what the picture should show.');
-        return sendIt('image.make', { target: pid, description: t, where: where(), step: shown }, 'Starting…');
-      };
-      cf.append(dlgRow(dlgBtn('Cancel', '', close), go)); dsc.focus(); return;
-    }
+    // the choice: a radio list in the canvas's own fieldset style, then the chosen part below it
+    const kinds = { own: 'Use my own picture', make: 'Make one · up to ' + callsText(makerCalls()), remove: hole ? 'Remove this placeholder' : 'Remove this image' };
+    const kf = el('fieldset', 'fset imkind'); kf.append(el('legend', null, 'What do you want to do?'));
+    choices.forEach((k, i) => kf.append(radio('imkind', k, i === 0, kinds[k])));
+    const wf = el('fieldset', 'fset'); wf.append(el('legend', null, 'Where'));
+    if (isImg) wf.append(radio('imwhere', 'after', false, 'After this image'), radio('imwhere', 'replace', true, 'Replace this image'));
+    else wf.append(radio('imwhere', 'after', true, 'After this paragraph'));
+    const where = () => (cf.querySelector('input[name=imwhere]:checked') || {}).value || 'after';
+    // your own picture (image.add)
+    const own = el('div', 'impane own');
     let file = null, reading = Promise.resolve();
     const drop = el('div', 'imdrop'), fi = el('input'), picked = el('span', 'picked');
     fi.type = 'file'; fi.accept = 'image/png,image/jpeg,image/webp,image/gif'; fi.setAttribute('aria-label', 'Choose an image file');
@@ -2289,9 +2294,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     d.addEventListener('dragover', (e) => e.preventDefault());
     d.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]); });
     d.addEventListener('paste', (e) => { const f = e.clipboardData && e.clipboardData.files && e.clipboardData.files[0]; if (f) { e.preventDefault(); take(f); } });
-    cf.append(drop, field('Or the image\'s address', url), field('Alt text: what the picture shows (required)', alt), field('Caption (optional)', cap), wf,
-      el('p', 'pgreen', 'No model calls.'), err);
-    go.onclick = async () => {
+    own.append(drop, field('Or the image\'s address', url), field('Alt text: what the picture shows (required)', alt), field('Caption (optional)', cap),
+      el('p', 'pgreen', 'No model calls.'));
+    const sendOwn = async () => {
       await reading;
       const u = url.value.trim(), a = alt.value.trim();
       if (!file && !u) return bad('Choose a file, paste one or give its address.');
@@ -2301,7 +2306,37 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       if (file) p.file = file; else p.url = u;
       return sendIt('image.add', p, 'Adding…');
     };
-    cf.append(dlgRow(dlgBtn('Cancel', '', close), go)); fi.focus();
+    // Make one (image.make)
+    const make = el('div', 'impane make'), dsc = el('textarea', 'inp desc'); dsc.value = desc; dsc.maxLength = 4000;
+    make.append(field('What should the picture show?', dsc), el('p', 'cost', 'Up to ' + callsText(makerCalls())));
+    const sendMake = () => {
+      const t = dsc.value.trim(); if (!t) return bad('Say what the picture should show.');
+      return sendIt('image.make', { target: pid, description: t, where: where(), step: shown }, 'Starting…');
+    };
+    // Remove (image.remove): a second press confirms, inside this dialog
+    const rm = el('div', 'impane rm'), rmText = el('p', null, 'It comes out of this draft as a new step in its history. The image file stays in the document\'s images folder.');
+    const rmSure = el('p', 'rmsure', hole ? 'Remove this placeholder from the draft?' : 'Remove this image from the draft?'); rmSure.hidden = true;
+    rm.append(rmText, rmSure, el('p', 'pgreen', 'No model calls.'));
+    const panes = { own, make, remove: rm };
+    const goText = { own: 'Add image', make: 'Make image', remove: hole ? 'Remove placeholder' : 'Remove image' };
+    const cancel = dlgBtn('Cancel', '', close);
+    let armedAt = 0;   // when the confirm appeared: a press within RM_WAIT ms of it (a double click) does nothing
+    const pick = () => {
+      const k = (cf.querySelector('input[name=imkind]:checked') || {}).value || choices[0];
+      for (const [name, pane] of Object.entries(panes)) pane.hidden = name !== k;
+      wf.hidden = k === 'remove'; err.hidden = true; rmSure.hidden = true; go.textContent = goText[k];
+      go.onclick = k === 'own' ? sendOwn : k === 'make' ? sendMake : () => {
+        if (rmSure.hidden) { rmSure.hidden = false; go.textContent = 'Yes, remove it'; armedAt = Date.now(); cancel.focus(); return; }
+        if (Date.now() - armedAt < RM_WAIT) { cancel.focus(); return; }   // the second half of a double click
+        return sendIt('image.remove', { target: pid, step: shown }, 'Removing…');
+      };
+      return k;
+    };
+    kf.addEventListener('change', pick);
+    cf.append(el('h2', null, 'Image'), ...(choices.length > 1 ? [kf] : []), own, make, rm, wf, err, dlgRow(cancel, go));
+    for (const [name, pane] of Object.entries(panes)) if (!choices.includes(name)) pane.remove();
+    const k = pick();
+    (k === 'own' ? fi : k === 'make' ? dsc : go).focus();
   }
 
   function decorate(b, n, tabLabel, edit) {

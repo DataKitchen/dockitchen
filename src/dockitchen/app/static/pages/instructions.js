@@ -281,6 +281,11 @@
         ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional)'],
         ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`']
       ]);
+      group('Images', [
+        ['`add_image`', 'Put in a picture you have, as base64 `data` or an https `url`. No model call.', '`doc`, `target`, `alt`, then optional `caption`, `where`, `step`, `filename`; one of `url` or `data`'],
+        ['`make_image`', 'Have the document\'s image maker draw one, up to its `max_calls` model calls. Starts a job.', '`doc`, `target`, `description`, then optional `where`, `step`'],
+        ['`remove_image`', 'Take a picture or a placeholder out. No model call; its file stays.', '`doc`, `target`, `step` (optional)']
+      ]);
       group('Versions', [
         ['`branch`', 'Try versions from a step, each from its own instruction, then review or loop them and pick one.', '`doc`, `step`, `versions`, `then`, `pick`, `resume` (all optional), `yes`'],
         ['`loop`', 'Review and revise from a step until a condition holds, such as `ai_score<0.3`.', '`doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`'],
@@ -305,7 +310,7 @@
       ]);
       s.append(
         H3('Long steps run as jobs'),
-        OL(['`draft`, `run_step`, `review` and `apply_points` start a job and answer at once with its id. The job also shows in **Jobs** here.',
+        OL(['`draft`, `run_step`, `review`, `apply_points` and `make_image` start a job and answer at once with its id. The job also shows in **Jobs** here.',
             'Call `job_status` until it is no longer `running`.',
             'Call `job_result` for the step it made.']),
         P('`branch`, `loop` and `replay` answer their plan and its model calls with `yes: false` and change nothing. They start a job only with `yes: true`, so the agent shows you the plan and asks first. One job runs on a document at a time.'),

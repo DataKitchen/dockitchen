@@ -1,0 +1,65 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "remove-image",
+ "description": "`dockitchen remove-image <doc> --target ID [--after STEP] --json`: take an image or a placeholder out of the current draft with an edit step whose new text is empty; the new step is current. The image's file stays under images/.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done, 1 a stop to decide on"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line; the last is the step line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string",
+   "description": "the document the command changed"
+  },
+  "step": {
+   "type": "string",
+   "description": "the document's current step after the command: the edit step that removed the image"
+  },
+  "path": {
+   "type": "string",
+   "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
+  },
+  "url": {
+   "type": "string",
+   "description": "while `dockitchen app` runs on the workspace: the step's page in the app (`http://127.0.0.1:<port>/docs/<doc>/steps/<step>`), also printed as the line `open: <url>` before the step line; left out when no app runs"
+  },
+  "commit": {
+   "type": "string",
+   "description": "git.sync auto: the commit of the command's own paths (full sha); left out when nothing was committed"
+  },
+  "pushed": {
+   "type": "boolean",
+   "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
+  },
+  "removed": {
+   "type": "string",
+   "description": "the id of the image that was taken out"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "step",
+  "path",
+  "removed"
+ ]
+}
