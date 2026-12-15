@@ -137,7 +137,7 @@ def test_every_tool_of_the_brief_is_there():
         "workspace", "list_documents", "status", "list_templates", "show_template", "diff", "review_points", "new_document", "draft",
         "run_step", "review", "apply_points", "branch", "loop", "replay", "pick_version", "request_publish",
         "comment_add", "comment_list", "comment_reply", "comment_resolve", "claim", "unclaim", "claims",
-        "job_status", "job_result"}
+        "job_status", "job_result", "add_image", "make_image"}
 
 
 def test_ping(client):
@@ -470,3 +470,15 @@ def test_max_line_counts_bytes_before_the_newline():
     assert got[0] == ok.decode() + "\n"
     assert isinstance(got[1], mcp_server._BAD) and "longer than" in got[1]
     assert got[2] == "next\n" and len(got) == 3
+
+
+def test_add_image_through_the_server(client, ws):
+    """add_image's base64 data travels in one message line (up to 10 MB of image fits MAX_LINE) and lands at once."""
+    import base64
+    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002"
+                        "000001e221bc330000000049454e44ae426082")
+    assert mcp_server.MAX_LINE > (10_000_000 // 3 + 1) * 4 + 1000
+    r = client.tool("add_image", doc="alpha", target="p1", alt="A dot", data=base64.b64encode(png).decode())
+    assert r["isError"] is False, r
+    assert (ws.docs / "alpha" / r["structuredContent"]["image"]).read_bytes() == png
+    assert list_steps("alpha")[-1].id == r["structuredContent"]["step"]

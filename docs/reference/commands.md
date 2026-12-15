@@ -262,6 +262,19 @@ the object has the usual step fields (`path` is the step folder) and `image`, th
 the caller showed; when it is not the current one the command refuses ("the draft changed") and changes nothing (the
 app sends it, and answers 409).
 
+### `dockitchen make-image`
+
+`dockitchen make-image <doc> --target ID (--body TEXT | --body-file PATH) [--where after|replace] [--after STEP]`
+adds a step of the document's image maker, as the app's Make image does, without naming the maker: it is the
+template's `image_maker`, else `defaults.image_maker` in the workspace file or org pack (`dockitchen status` prints
+it). The body is the description of the image. A `--target` named `img:...` (an image or a placeholder) makes an
+image step that replaces it; any other id a paragraph step that adds the image after it; `--where` overrides that.
+The step is `dockitchen add <doc> plugin --plugin <maker> --scope paragraph|image --target ID --set where=...`, and
+it has not run: `dockitchen run <doc> <step>` runs it, with up to the maker's `max_calls` model calls. It refuses
+(exit 2, no step) a document with no image maker ("this document has no image maker"), a document with no draft, a
+target not in the current draft, and an `--after STEP` that is not the current one ("the draft changed"). The app's
+Make image route and the `make_image` MCP tool run it, then `run`.
+
 ### `dockitchen docs`
 
 `dockitchen docs [--json]` lists the workspace's documents, one line each: `<doc>  <template>  main <step>  current

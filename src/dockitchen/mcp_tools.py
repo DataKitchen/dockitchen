@@ -21,6 +21,8 @@ holds `error`.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -34,7 +36,7 @@ from typing import Callable
 
 import yaml
 
-from dockitchen import jobs, portable
+from dockitchen import images_store, jobs, portable
 from dockitchen.engine.ids import STEP_RE
 from dockitchen.engine.templates_lib import check_schema
 
@@ -54,6 +56,11 @@ ELEMENT = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"     # an element id such as p3 (
 DATE = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 UNTIL = r"^[A-Za-z0-9_][A-Za-z0-9_<>=.:]{0,63}$"     # ai_score<0.3, score>=8:rubric, no_high_points
 THEN = r"^(?:review|none|loop:[A-Za-z0-9_<>=.:]{1,64})$"
+HTTPS = r"^https://[^\s\x00-\x1f\x7f]+$"         # an image's URL: https, one line (add-image checks the host)
+URL_MAX = 2048
+ALT_MAX = 1000              # characters in an image's description (as the app's Add image)
+CAPTION_MAX = 2000
+DATA_MAX = (images_store.MAX_IMAGE_BYTES // 3 + 1) * 4 + 4    # base64 characters of the largest image
 
 
 class ArgError(Exception):
@@ -173,6 +180,45 @@ def _comment_list(a: dict) -> list[list[str]]:
              *_flag("requests", a.get("requests"))]]
 
 
+def _add_image(a: dict) -> list[list[str]]:
+    if ("url" in a) == ("data" in a):
+        raise ArgError("arguments: give the image as url or data, not both and not neither")
+    source = "--file={file:image.bin}" if "data" in a else f"--url={a['url']}"
+    return [["add-image", a["doc"], f"--target={a['target']}", source, "--alt-file={file:alt.txt}",
+             *(["--caption-file={file:caption.txt}"] if a.get("caption") else []), *_opt("where", a.get("where")),
+             *_opt("after", a.get("step"))]]
+
+
+def _add_image_files(a: dict) -> dict[str, str | bytes]:
+    """The description and caption (free text), and the image's decoded bytes, checked before anything is written."""
+    files: dict[str, str | bytes] = {"alt.txt": a["alt"]}
+    if a.get("caption"):
+        files["caption.txt"] = a["caption"]
+    if "data" in a:
+        try:
+            data = base64.b64decode(a["data"], validate=True)
+        except (binascii.Error, ValueError):
+            raise ArgError("arguments.data: not base64") from None
+        if len(data) > images_store.MAX_IMAGE_BYTES:
+            raise ArgError(f"arguments.data: the image is larger than {images_store._mb(images_store.MAX_IMAGE_BYTES)}")
+        if images_store.sniff_type(data) is None:
+            raise ArgError("arguments.data: not a PNG, JPEG, WebP or GIF")
+        files["image.bin"] = data
+    return files
+
+
+def _make_image(a: dict) -> list[list[str]]:
+    return [["make-image", a["doc"], f"--target={a['target']}", *_opt("where", a.get("where")),
+             *_opt("after", a.get("step")), "--body-file={file:description.md}"], _then_run(a["doc"])]
+
+
+A_TARGET = _s(ELEMENT, "where the image goes: a paragraph id such as p3 (the image goes after it) or an image or "
+              "placeholder id such as img:hero (the image replaces it)")
+A_WHERE = {"type": "string", "enum": ["after", "replace"],
+           "description": "after the target, or in its place (default: replace an image, after a paragraph)"}
+A_SHOWN = _s(STEP, "the draft (step id) you looked at: refused, changing nothing, when it is no longer the current one")
+
+
 def _body(key: str, name: str = "body.md") -> Callable[[dict], dict[str, str]]:
     return lambda a: {name: a[key]}
 
@@ -257,6 +303,27 @@ _TOOLS = [
     Tool("pick_version", "Make a step or a named version the document's current one.",
          _obj({"doc": A_DOC, "version": _s(VERSION, "a step id or a version's name")}, ("doc", "version")),
          lambda a: [["checkout", a["doc"], a["version"]]], job=False, read_only=False),
+    Tool("add_image", "Put an image you have into the document at the target: give its bytes (data, base64) or an "
+         "https url. Like the app's Add image: no model call; the image is stored under images/out/ and an edit step "
+         "puts it in the current draft at once (answers its step, path and image). PNG, JPEG, WebP or GIF up to 10 MB; "
+         "SVG is refused.",
+         _obj({"doc": A_DOC, "target": A_TARGET, "alt": _text("what the image shows (its alt text)", ALT_MAX),
+               "caption": _text("a caption under the image", CAPTION_MAX), "where": A_WHERE, "step": A_SHOWN,
+               "url": {"type": "string", "pattern": HTTPS, "maxLength": URL_MAX,
+                       "description": "a public https address of the image (give url or data)"},
+               "data": {"type": "string", "minLength": 1, "maxLength": DATA_MAX,
+                        "description": "the image file's bytes, base64 (give url or data)"}},
+              ("doc", "target", "alt")),
+         _add_image, job=False, read_only=False, files=_add_image_files, in_files=("alt", "caption", "data")),
+    Tool("make_image", "Have the document's image maker draw an image from a description and put it in the document "
+         "at the target, as the app's Make image does: adds the maker's step and runs it as a background job (returns "
+         "a job id; poll job_status, then read job_result). The maker is the template's image_maker, else the "
+         "company-wide defaults.image_maker; status names it (image_maker), and a document with none is refused. One "
+         "run may make up to the maker's max_calls model calls: say so and ask first.",
+         _obj({"doc": A_DOC, "target": A_TARGET, "description": _text("what the image should show", 4000),
+               "where": A_WHERE, "step": A_SHOWN}, ("doc", "target", "description")),
+         _make_image, job=True, read_only=False, files=_body("description", "description.md"),
+         in_files=("description",)),
     Tool("request_publish", "Ask for a publish: the request is pinned to a step and processed by the publish "
          "server.",
          _obj({"doc": A_DOC, "target": _s(DOC, "the destination (default: the template's)"),
@@ -306,7 +373,7 @@ _TOOLS = [
 ]
 
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
-WAIT_FOR_JOBS = ("pick_version", "new_document")    # sync tools that would change what a running job works on
+WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image")    # sync tools that would change what a running job works on
 
 
 def listing() -> list[dict]:

@@ -574,6 +574,45 @@ def cmd_add_image(args) -> int:
     return OK
 
 
+def cmd_make_image(args) -> int:
+    """Add the document's image maker's step (0.2.10): the maker is `runner.image_maker_for(doc)` (the template's
+    `image_maker:`, else `defaults.image_maker`), so the caller need not know its name. `dockitchen run` runs it."""
+    from dockitchen.engine.runner import image_maker_for
+    doc = args.doc
+    if (args.body is None) == (args.body_file is None):
+        raise BadInput("give the description as --body or --body-file")
+    description = _text_file(args.body_file, "--body-file") if args.body_file is not None else args.body
+    if not description.strip():
+        raise BadInput("the image needs a description (--body)")
+    cur = get_current(doc)
+    if args.after and args.after != cur:     # the caller showed another draft: the image would land on the wrong one
+        raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
+    maker = image_maker_for(doc)
+    if maker is None:
+        raise BadInput("this document has no image maker")
+    parent = store.latest_document(doc, cur)
+    if parent is None:
+        raise BadInput(f"{doc} has no draft yet, so there is nowhere to put the image")
+    try:
+        found = parent.get(args.target) is not None
+    except KeyError:
+        found = False
+    if not found:
+        raise BadInput(f"target {args.target} is not in the current draft")
+    # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
+    scope = "image" if args.target.startswith("img:") else "paragraph"
+    where = args.where or ("replace" if scope == "image" else "after")
+    with tempfile.TemporaryDirectory() as tmp:
+        bf = Path(tmp) / "description.md"
+        bf.write_text(description, encoding="utf-8")
+        code = main(["add", doc, "plugin", "--plugin", maker, "--scope", scope, "--target", args.target, "--after", cur,
+                     "--set", f"where={where}", "--body-file", str(bf)])
+    if code != OK:
+        raise BadInput("the image maker's step could not be added, so nothing was changed")
+    print(f"image maker: {maker}; run the step with: dockitchen run {doc} {get_current(doc)}")
+    return OK
+
+
 def cmd_run(args) -> int:
     require_template(args.doc)
     st = _step(args.doc, args.step)
@@ -2129,6 +2168,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--caption-file", help="a UTF-8 file holding the caption")
     p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is an image, else after")
     p.add_argument("--after", help="the draft (step) the image is for; refused when it is not the current one")
+
+    p = cmd("make-image", cmd_make_image, "add a step of the document's image maker (then run it)", step=False)
+    p.add_argument("--target", required=True, help="the paragraph the image goes after, or the image (img:name) it "
+                   "replaces")
+    p.add_argument("--where", choices=["after", "replace"], help="default: replace when the target is img:..., else after")
+    p.add_argument("--after", help="the draft (step) the image is for; refused when it is not the current one")
+    body_args(p)
 
     p = cmd("run", cmd_run, "run one step")
     p.add_argument("--fresh", action="store_true")

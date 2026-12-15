@@ -435,7 +435,7 @@ user asks for a fresh one with `run --fresh`.
 
 A document gets images three ways: **Add image** (a file or a URL you already have), **Make image** (the workspace's
 image maker draws one from a description), or a Python step (a chart, a crop). The app has buttons for the first two;
-from chat use the commands below. There is no MCP tool for Add image or Make image yet: run the CLI.
+from chat use the commands below (an MCP client: the `add_image` and `make_image` tools do the same).
 
 **Add image** (no model call): `dockitchen add-image <doc> --target <p-id or img:name> --alt "<what it shows>"
 --file <path>` (or `--url <https://...>`), with `--caption "..."` and `--where after|replace` when wanted (default:
@@ -451,11 +451,14 @@ or a Python step. Say the call count (the maker's `max_calls`, a ceiling the eng
 user's OK. Write the description to a file, then:
 
 ```
-dockitchen add <doc> plugin --plugin <maker> --scope paragraph --target p4 --set where=after --body-file <file>
+dockitchen make-image <doc> --target p4 --body-file <file>
 dockitchen run <doc> <step>
 ```
 
-Use `--scope image --target img:<name>` (and `--set where=replace`) for a named image or placeholder. Make image on an
+`make-image` finds the maker itself and refuses plainly when there is none. On `--target img:<name>` (a named image
+or placeholder) the image replaces it; on a paragraph it goes after it (`--where after|replace` to choose). It is the
+same as `dockitchen add <doc> plugin --plugin <maker> --scope paragraph --target p4 --set where=after --body-file
+<file>` (`--scope image` for `img:<name>`). Make image on an
 image the maker made redraws it from the new description. The maker saves the picture and the engine copies it to
 `images/out/<doc>-<sha10>.<ext>`; replay reuses it unless the description, target, parent or the maker's code changed.
 

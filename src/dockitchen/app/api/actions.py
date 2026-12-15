@@ -18,7 +18,7 @@
     POST /api/docs/{doc}/claims                claims (this document's)                 -> {claims}
     POST /api/docs/{doc}/image.add             add-image --file|--url --alt-file [--caption-file] [--where] [--after]
                                                                                     -> {step, path, image}
-    POST /api/docs/{doc}/image.make       job  add plugin --plugin=<maker> [--after] --set where=…, run   the maker's max_calls
+    POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
 text (a comment, a reply, a hand edit, the points, the versions' instructions) goes to the command in a file; the one
@@ -557,10 +557,7 @@ def image_make(req: Request) -> dict:
             raise ApiError(400, "this document has no image maker")
         maker = _ident("image maker", maker, NAME)      # checked before it goes anywhere, the estimate included
         calls = runner.plugin_max_calls(maker)
-    scope = "image" if target.startswith("img:") else "paragraph"
-    # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
-    where = where or ("replace" if scope == "image" else "after")
-    after = [f"--after={shown}"] if shown else []
-    return _job("image.make", doc, [["add", doc, "plugin", f"--plugin={maker}", f"--scope={scope}", f"--target={target}",
-                                     *after, "--set", f"where={where}", "--body-file={file:description.md}"],
+    # `make-image` resolves the maker again, takes the scope and the default `where` from the target and adds the step
+    return _job("image.make", doc, [["make-image", doc, f"--target={target}", *([f"--where={where}"] if where else []),
+                                     *([f"--after={shown}"] if shown else []), "--body-file={file:description.md}"],
                                     ["run", doc, "{step}"]], {"description.md": description}, calls)

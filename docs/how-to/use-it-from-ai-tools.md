@@ -74,7 +74,7 @@ DocKitchen never reads `AGENTS.md` into a prompt. It is for the agent that drive
 ## The MCP server
 
 `dockitchen mcp` speaks the Model Context Protocol on stdin and stdout. A client starts it as a child process. Its
-26 tools are in the [MCP tools reference](../reference/mcp-tools.md). The server finds the workspace as every command
+28 tools are in the [MCP tools reference](../reference/mcp-tools.md). The server finds the workspace as every command
 does: from the folder it starts in, `$DOCKITCHEN_WORKSPACE`, or `--workspace <name|path>` before `mcp`. A client with
 no working folder needs `--workspace`.
 
@@ -179,8 +179,8 @@ In `~/.gemini/settings.json` (or `.gemini/settings.json` in the project):
 
 ## Long steps run as jobs
 
-A draft or a review takes a while. The tools `draft`, `run_step`, `review` and `apply_points` start a background
-job and answer at once with its id. The agent then:
+A draft or a review takes a while. The tools `draft`, `run_step`, `review`, `apply_points` and `make_image` start
+a background job and answer at once with its id. The agent then:
 
 1. calls `job_status` with the id until `status` is `done`, `failed` or `lost` (not `running`);
 2. calls `job_result` for the step that was made (`step`, `path`).
@@ -189,6 +189,16 @@ job and answer at once with its id. The agent then:
 agent asks the person before it spends model calls. One job runs on a document at a time. Jobs live in
 `.dockitchen/jobs/`, which ignores itself, and they need the workspace on a local disk: a network or synced folder
 can break a job's lock. The same commands are in the CLI as `dockitchen job list|status|result`.
+
+## Images
+
+An agent with only the MCP tools puts images in as the app's buttons do. `add_image` takes an image you have, as
+base64 `data` (PNG, JPEG, WebP or GIF, up to 10 MB) or an https `url`, with its `alt` text, and adds it at the
+`target` (a paragraph such as `p3`, or an image or placeholder such as `img:hero`) at once. `make_image` has the
+document's image maker draw one from a `description`: a job, like a draft. The maker is the template's
+`image_maker`, else the company-wide `defaults.image_maker`; `status` names it, and a document with none is refused.
+One run may make up to the maker's `max_calls` model calls, so ask first. Pass `step`, the draft you looked at, to
+either tool: if the document moved on, it is refused and nothing changes.
 
 ## Safety
 

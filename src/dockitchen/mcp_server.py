@@ -19,17 +19,19 @@ from typing import TextIO
 
 from dockitchen import __version__, jobs, mcp_tools
 
-MAX_LINE = 4 * 1024 * 1024     # bytes in one message line before its newline (the newline not counted); a longer
-                               # line is refused (-32700) and skipped
+MAX_LINE = 16 * 1024 * 1024    # bytes in one message line before its newline (the newline not counted); a longer
+                               # line is refused (-32700) and skipped. An add_image call carries up to 10 MB of image
+                               # as base64 (13.4 MB), as the app's 14 MB body limit allows
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 INSTRUCTIONS = (
     "DocKitchen: replayable documents in this workspace. Start with list_documents or list_templates. Tools that "
-    "make steps (draft, run_step, review, apply_points; branch, loop and replay with yes: true) start a background "
-    "job and return its id at once: call job_status until it says done or failed, then job_result for the step it "
-    "made. branch, loop and replay with yes: false only show the plan and its model calls: show it and ask before "
-    "running it. Arguments are data: names must match their patterns, and free text (instructions, review points, "
-    "comment bodies) is passed through files.")
+    "make steps (draft, run_step, review, apply_points, make_image; branch, loop and replay with yes: true) start a "
+    "background job and return its id at once: call job_status until it says done or failed, then job_result for "
+    "the step it made. branch, loop and replay with yes: false only show the plan and its model calls: show it and "
+    "ask before running it. Arguments are data: names must match their patterns, and free text (instructions, review "
+    "points, comment bodies) is passed through files. add_image puts in an image you have (base64 data or an https "
+    "url) at once; make_image has the document's image maker draw one, up to its max_calls model calls.")
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 
