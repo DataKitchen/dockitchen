@@ -311,7 +311,7 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_respect_claims():
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
     assert f"{len(mcp_tools.TOOLS)} tools" in text
     assert '"DOCKITCHEN_RESPECT_CLAIMS": "1"' in text and '["--respect-claims", "mcp"]' in text
-    assert "@v0.2.10" in text
+    assert "@v0.2.11" in text
 
 
 def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():

@@ -1040,12 +1040,35 @@ def plugin_max_calls(name: str) -> int:
 
 
 def image_maker_for(doc: str, template: Optional[dict] = None) -> Optional[str]:
-    """The step plugin the document's Make image button runs (2026-12-14): the template snapshot's `image_maker`, else the
-    workspace's (or org pack's) `defaults.image_maker`. None when neither is set or the name is no step plugin; a template
-    that names a missing maker never falls back to the company-wide one (that is a template error, `validate` says so).
-    `template` is the snapshot's template data when the caller already read it (None reads it here)."""
-    from dockitchen.engine import templates_lib as tl
+    """The step plugin the document's Make image button runs (2026-12-14): the name in `image_maker_setting`, which
+    see. Many callers want only the name; Make image itself also reads the params."""
+    found = image_maker_setting(doc, template)
+    return found[0] if found is not None else None
+
+
+def image_maker_setting(doc: str, template: Optional[dict] = None) -> Optional[tuple[str, dict]]:
+    """(plugin, params) of the document's image maker (0.2.11): the template snapshot's `image_maker`, else the
+    workspace's (or org pack's) `defaults.image_maker`, in either form (`<name>` or `{plugin: <name>, params: {...}}`,
+    engine/image_maker.py). Whichever setting wins is used whole: params are never merged. None when neither is set,
+    the winning setting is malformed or its name is no step plugin; a template that names a missing (or malformed)
+    maker never falls back to the company-wide one (that is a template error, `validate` says so). `template` is the
+    snapshot's template data when the caller already read it (None reads it here)."""
+    from dockitchen.engine import image_maker as im
     from dockitchen.plugins import registry
+    found = im.split(_image_maker_value(doc, template)[1])
+    if found is None:
+        return None
+    try:
+        registry.find("step", found[0])
+    except registry.PluginError:
+        return None
+    return found
+
+
+def _image_maker_value(doc: str, template: Optional[dict] = None) -> tuple[str, object]:
+    """(where the winning setting is written, its value as written): the template snapshot's `image_maker`, else
+    `defaults.image_maker`."""
+    from dockitchen.engine import templates_lib as tl
     from dockitchen.workspace import settings
     if template is None:
         try:
@@ -1053,17 +1076,20 @@ def image_maker_for(doc: str, template: Optional[dict] = None) -> Optional[str]:
         except Exception:  # noqa: BLE001 - a broken snapshot is read as having no setting of its own
             snap = None
         template = snap.template if snap is not None else {}
-    name = (template or {}).get("image_maker")
-    if not name:
-        s = settings()
-        name = (s.defaults.get("image_maker") if s is not None else None)
-    if not name or not isinstance(name, str):
-        return None
-    try:
-        registry.find("step", name)
-    except registry.PluginError:
-        return None
-    return name
+    value = (template or {}).get("image_maker")
+    if value:
+        return "image_maker", value
+    s = settings()
+    return "defaults.image_maker", (s.defaults.get("image_maker") if s is not None else None)
+
+
+def image_maker_problem(doc: str, template: Optional[dict] = None) -> Optional[str]:
+    """What is wrong with the winning image maker setting's shape (0.2.11), or None. A malformed setting never stops
+    anything: it reads as no maker (image_maker_setting), and status, make-image and `plugin check` say why."""
+    from dockitchen.engine import image_maker as im
+    key, value = _image_maker_value(doc, template)
+    errs = im.errors(value, key)
+    return errs[0] if errs else None
 
 
 def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:

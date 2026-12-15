@@ -77,20 +77,23 @@ Image assets: after a step, an image element whose path is one of the step's sav
 ### Image makers
 
 The app's **Make image** runs the document's image maker: the step plugin named by the template's top-level
-`image_maker:`, else by `defaults.image_maker` (workspace file or org pack). It adds a plugin step and runs it:
+`image_maker:`, else by `defaults.image_maker` (workspace file or org pack), either as the plugin's name or as
+`{plugin: <name>, params: {...}}`. It adds a plugin step and runs it; the maker reads every param in `ctx.params`:
 
 | Step field | Value |
 | --- | --- |
 | `plugin` | the maker's name |
 | `scope`, `target` | `paragraph` and `p<n>`, or `image` and `img:<name>` (a named image or placeholder) |
 | `params.where` | `after` (the image goes after the target) or `replace` (it takes the target's place) |
+| other `params` | the setting's params, when it is `image_maker: {plugin: <name>, params: {...}}` (a text, number or true/false each; never `where`) |
 | body (`note`) | the description the writer typed |
 
 The maker returns the whole document with the image placed, its image line pointing at a PNG, JPEG, WebP or GIF it
 saved in `run_dir` and recorded with `asset`; the engine copies that file to `images/out/<doc>-<sha10>.<ext>` as
 above. A maker whose rendering is not byte-stable should say `reproducible: false`, so a replay reuses its image; a
 `--fresh` rerun writes a new file and leaves the old one in `images/out/`. The CLI equivalent is `dockitchen add <doc>
-plugin --plugin <maker> --scope paragraph|image --target <id> --set where=after|replace --body-file <file>`, then
+plugin --plugin <maker> --scope paragraph|image --target <id> [--set key=value ...] --set where=after|replace
+--body-file <file>` (one `--set` per param of the setting), then
 `dockitchen run <doc> <step>`.
 
 ## The wire protocol

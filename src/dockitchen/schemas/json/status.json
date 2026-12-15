@@ -98,6 +98,10 @@
    ],
    "description": "the step plugin the app's Make image runs for this document (its template's `image_maker`, else `defaults.image_maker`); null when there is none"
   },
+  "image_maker_params": {
+   "type": "object",
+   "description": "the params Make image passes to that plugin (`--set key=value` on its step, before `where`): the `params` of an `image_maker: {plugin: ..., params: {...}}` setting; {} when the setting is a plain name or there is no maker"
+  },
   "problems": {
    "type": "array",
    "items": {
@@ -116,6 +120,7 @@
   "steps",
   "placeholders",
   "image_maker",
+  "image_maker_params",
   "problems"
  ]
 }

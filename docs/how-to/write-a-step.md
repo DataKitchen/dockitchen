@@ -147,8 +147,10 @@ the element there, so the image is part of the document and gets committed. Othe
 ## Make an image maker
 
 The app's **Make image** runs the document's image maker: a step plugin named by the template's top-level
-`image_maker:`, else by `defaults.image_maker` in the workspace file or the org pack (the template's wins). With
-neither, the app's Image dialog has no Make one choice. Make image adds and runs a step like this one:
+`image_maker:`, else by `defaults.image_maker` in the workspace file or the org pack (the template's wins, whole). With
+neither, the app's Image dialog has no Make one choice. The setting is the plugin's name, or
+`{plugin: acme-figure, params: {image_style: sketch}}` to tell the maker which style to draw in. Make image adds and
+runs a step like this one:
 
 ```yaml
 ---
@@ -164,7 +166,9 @@ A bar chart of March sales by region
 ```
 
 The maker gets `ctx.target` (`p<n>` or `img:<name>`), `ctx.note` (the description the writer typed) and
-`ctx.params["where"]` (`after` or `replace`; the app's default is `replace` on an image, `after` on a paragraph). It
+`ctx.params["where"]` (`after` or `replace`; the app's default is `replace` on an image, `after` on a paragraph). The
+setting's params arrive in `ctx.params` beside `where` (with `params: {image_style: sketch}` the step's params are
+`{image_style: sketch, where: after}`), so a replay runs the maker with the same ones. It
 returns the whole document with the image placed: the target's block, then the image line after it, or the image line
 in the target's place. It saves the picture in its run folder and records it with `ctx.add_asset("figure.png")`, and
 the image line points at that file (`![A bar chart of March sales by region](figure.png)`); the engine copies it to

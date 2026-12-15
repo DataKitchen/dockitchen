@@ -515,13 +515,15 @@ def _check_record(rec: dict) -> list[str]:
     if "voice" in parts and parts["voice"] not in tl.voice_choices():
         errs.append(f"voice must be one of {', '.join(tl.voice_choices())}")
     if "image_maker" in parts and parts["image_maker"]:      # "" or null clears it
+        from dockitchen.engine import image_maker as im
         from dockitchen.plugins import registry
+        shape = im.errors(parts["image_maker"])     # a name, or {plugin, params} (0.2.11)
         try:
-            if not isinstance(parts["image_maker"], str):
-                raise registry.PluginError("image_maker", "must be a step plugin's name")
-            registry.find("step", parts["image_maker"])
+            if shape:
+                raise registry.PluginError("image_maker", shape[0])
+            registry.find("step", im.name_of(parts["image_maker"]))
         except registry.PluginError as e:
-            errs.append(f"image_maker must be a step plugin's name or empty ({e})")
+            errs.append(f"image_maker must be a step plugin's name, {{plugin, params}} or empty ({e})")
     if "includes" in parts and not (isinstance(parts["includes"], dict) and
                                     all(isinstance(k, str) and isinstance(v, str) for k, v in parts["includes"].items())):
         errs.append("includes must map a shared file to its text")

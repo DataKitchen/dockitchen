@@ -295,6 +295,21 @@ def _plugins(argv: list[str]) -> int:
     return 0
 
 
+def _defaults_maker_problems(name: str) -> list[str]:
+    """A malformed `defaults.image_maker` that names this plugin (0.2.11): the workspace still loads and documents
+    read it as no maker, so `plugin check` says what is wrong."""
+    from dockitchen.engine import image_maker as im
+    from dockitchen.workspace import WorkspaceError, settings
+    try:
+        s = settings()
+    except WorkspaceError:
+        return []
+    value = s.defaults.get("image_maker") if s is not None else None
+    if (value.get("plugin") if isinstance(value, dict) else value) != name:
+        return []
+    return [f"step {name}: {e}" for e in im.errors(value, "defaults.image_maker")]
+
+
 def _plugin(argv: list[str]) -> int:
     """`dockitchen plugin check <name> [--kind K]`: run the contract checks; exit 1 and print each problem."""
     from dockitchen.plugins import registry
@@ -305,7 +320,7 @@ def _plugin(argv: list[str]) -> int:
     c.add_argument("name")
     c.add_argument("--kind", choices=registry.KINDS, help="only this kind (default: every kind that has the name)")
     args = ap.parse_args(argv)
-    problems = contract.check(args.name, args.kind)
+    problems = contract.check(args.name, args.kind) + _defaults_maker_problems(args.name)
     notes = contract.notes(args.name, args.kind)
     for p in problems:
         print(p)

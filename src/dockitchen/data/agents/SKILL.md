@@ -11,10 +11,10 @@ it. Every command is `dockitchen <command> ...`, run from inside the workspace (
 
 ## Before anything
 
-Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.2.10.
+Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.2.11.
 
 - If the shell says `dockitchen` is not found, tell the user to install it with
-  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.10` (or `uv tool install --editable <path>` for a
+  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.11` (or `uv tool install --editable <path>` for a
   local checkout), and stop. The repo is private: if git asks for credentials, run `gh auth setup-git` first.
 - If its `version` is not this skill's version, tell the user both versions and how to bring them in line:
   `uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>` for the command, and
@@ -452,7 +452,9 @@ is refused. The image's file stays under `images/`: other steps may refer to it.
 **Make image** (model calls): find the maker's name first. `dockitchen status <doc>` prints `image maker: <name> (up to
 N model calls)` (`image_maker` under `--json`; no line and `null` when there is none). It is the template's top-level
 `image_maker: <plugin-name>` (a document reads it from its template snapshot), else `defaults.image_maker` in the
-workspace file or org pack. With neither the app's Image dialog has no "Make one"; tell the user plainly and offer Add image
+workspace file or org pack. The long form `image_maker: {plugin: <plugin-name>, params: {image_style: ...}}` also tells
+the maker which style to use: status shows the params (`image maker: <name> (image_style=sketch; up to N model calls)`,
+`image_maker_params` under `--json`) and `make-image` passes them to the step for you. With neither the app's Image dialog has no "Make one"; tell the user plainly and offer Add image
 or a Python step. Say the call count (the maker's `max_calls`, a ceiling the engine enforces) and go only after the
 user's OK. Write the description to a file, then:
 

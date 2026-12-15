@@ -118,3 +118,41 @@ def test_validate_reports_a_template_maker_that_is_no_step_plugin(ws):
     assert any("image_maker 'acme-missing' is not a step plugin" in e for e in errs)
     _register(ws, "acme-figure")
     assert not [e for e in tl.validate({**t, "image_maker": "acme-figure"}) if "image_maker" in e]
+
+
+LONG = {"plugin": "acme-figure", "params": {"image_style": "sketch", "size": 2}}
+
+
+def test_schema_takes_the_long_form_and_refuses_bad_ones():
+    """0.2.11: {plugin, params} next to the plain name; other keys and a missing plugin are refused by the schema."""
+    base = {"name": "post", "label": "Post", "version": 1}
+    sch = json.loads(tl.PACKAGED_SCHEMA.read_text())
+    assert tl.check_schema({**base, "image_maker": LONG}, sch, "template", sch) == []
+    assert tl.check_schema({**base, "image_maker": {"plugin": "acme-figure"}}, sch, "template", sch) == []
+    for bad in ({"params": {"image_style": "x"}}, {"plugin": "acme-figure", "params": ["x"]},
+                {"plugin": "acme-figure", "style": "x"}):
+        assert tl.check_schema({**base, "image_maker": bad}, sch, "template", sch) != [], bad
+
+
+def test_validate_checks_the_long_form(ws):
+    t = tl.resolve("post")
+    _register(ws, "acme-figure")
+    assert not [e for e in tl.validate({**t, "image_maker": LONG}) if "image_maker" in e]
+    errs = tl.validate({**t, "image_maker": {"plugin": "acme-missing", "params": {"image_style": "x"}}})
+    assert any("image_maker 'acme-missing' is not a step plugin" in e for e in errs), errs
+    for bad, says in (({"plugin": "acme-figure", "params": {"where": "after"}}, "'where' is Make image's own"),
+                      ({"plugin": "acme-figure", "params": {"image_style": {"a": 1}}}, "params.image_style must be"),
+                      ({"plugin": "acme-figure", "params": "x"}, "params must be a mapping"),
+                      ({"plugin": "acme-figure", "params": {"n": "3"}}, "params.n: '3' is ambiguous: it could read back as 3"),
+                      ({"plugin": "acme-figure", "params": {"n": "null"}},
+                       "params.n: 'null' is ambiguous: it could read back as None"),
+                      ({"params": {"image_style": "x"}}, "plugin must be a step plugin's name")):
+        errs = tl.validate({**t, "image_maker": bad})
+        assert any(says in e for e in errs), (bad, errs)
+
+
+def test_long_form_keeps_the_dialog_estimate(ws):
+    """The app's Make image dialog reads {name, max_calls} as before; the params do not change it."""
+    _register(ws, "acme-figure", max_calls=2)
+    _snapshot_maker(jc.DOC, LONG)
+    assert docstate.state(jc.DOC).image_maker == {"name": "acme-figure", "max_calls": 2}
