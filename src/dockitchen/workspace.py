@@ -236,18 +236,6 @@ def _mapping(data: dict, key: str, src: str = FILE) -> dict:
     return value
 
 
-def _defaults(data: dict, key: str = "defaults", src: str = FILE) -> dict:
-    """The `defaults` mapping, its `image_maker` checked for shape (0.2.11: a step plugin's name, or
-    `{plugin: <name>, params: {word: text|number|true/false}}` with no `where` param; engine/image_maker.py). Whether
-    the plugin exists is checked where it is used (a plugin may come from a pack read later)."""
-    from dockitchen.engine import image_maker
-    value = _mapping(data, key, src)
-    errs = image_maker.errors(value.get("image_maker"), f"{key}.image_maker")
-    if errs:
-        raise WorkspaceError(f"{src}: {errs[0]}")
-    return value
-
-
 def _str_map(data: dict, key: str, src: str = FILE) -> dict[str, str]:
     value = _mapping(data, key, src)
     bad = [k for k, v in value.items() if v is None or isinstance(v, (dict, list))]
@@ -324,7 +312,7 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         destinations=opt("destinations"),
         requires=_opt_str(data, "requires"),
         upgrade_hint=_opt_str(data, "upgrade_hint"),
-        defaults=each("defaults", _defaults(data)),
+        defaults=each("defaults", _mapping(data, "defaults")),
         audiences=each("audiences", _mapping(data, "audiences")),
         legacy_kinds=each("legacy_kinds", _mapping(data, "legacy_kinds")),
         publish_labels=each("publish_labels", _str_map(data, "publish_labels")),

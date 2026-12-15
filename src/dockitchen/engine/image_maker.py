@@ -45,7 +45,38 @@ def errors(value, key: str = "image_maker") -> list[str]:
             errs.append(f"{key}.params: {k!r} is Make image's own (--where); a maker setting cannot set it")
         elif v is None or not isinstance(v, (str, int, float, bool)):
             errs.append(f"{key}.params.{k} must be a text, number or true/false, got {v!r}")
+        elif (back := _recorded(k, v)) is not _SAME:
+            errs.append(f"{key}.params.{k}: {v!r} would be recorded as {back!r} (Make image passes it as "
+                        f"--set {k}=...); give a value that reads back as itself")
     return errs
+
+
+_SAME = object()
+LIST_KEYS = ("tags",)        # cli.SETTINGS_LISTS: `--set tags=a,b` is a list
+
+
+def _recorded(k: str, v):
+    """_SAME when `--set k=<set_value(v)>` records v itself on a plugin step (cli._settings + cli._plugin_params, then
+    the step file's YAML); else what it would record. A text that JSON or YAML reads as another value ("3", "true",
+    "null", "2024-01-01", "[a]") would change type; so would a `tags` param and a number that is not finite."""
+    import json
+    import math
+
+    import yaml
+    if k in LIST_KEYS:
+        return [t.strip() for t in set_value(v).split(",") if t.strip()]
+    if isinstance(v, float) and not math.isfinite(v):
+        return set_value(v)
+    if not isinstance(v, str) or v == "":        # "" stays "" (`--set k=`)
+        return _SAME
+    for read in (json.loads, yaml.safe_load):
+        try:
+            got = read(v)
+        except (ValueError, yaml.YAMLError):
+            continue
+        if not isinstance(got, str):
+            return got
+    return _SAME
 
 
 def split(value) -> Optional[tuple[str, dict]]:

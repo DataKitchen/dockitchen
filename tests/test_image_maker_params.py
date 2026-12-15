@@ -156,7 +156,7 @@ def test_a_setting_with_a_where_param_is_no_maker(ws):
     """Validation refuses it; a snapshot written by hand anyway reads as no maker, so Make image adds nothing."""
     _snapshot(ws, {"plugin": MAKER, "params": {"where": "replace"}})
     code, obj, _ = _cli(ws, "make-image", DOC, "--target", "p1", "--body", "A figure")
-    assert code == 2 and obj["error"] == "this document has no image maker"
+    assert code == 2 and obj["error"].startswith("this document has no image maker (image_maker.params: 'where'"), obj
 
 
 def test_defaults_long_form_and_template_wins_whole(ws):
@@ -186,17 +186,59 @@ def test_status_shows_the_params(ws):
     assert obj["image_maker"] is None and obj["image_maker_params"] == {}
 
 
-def test_workspace_refuses_a_bad_defaults_maker(ws):
+def test_a_bad_defaults_maker_never_stops_the_workspace(ws):
+    """A malformed defaults.image_maker is a problem status reports (and a warning), read as no maker: every command
+    still works, and make-image says why it has none."""
+    _snapshot(ws, None)
     _defaults(ws, {"plugin": MAKER, "params": {"where": "after"}})
-    code, obj, _ = _cli(ws, "status", DOC)
-    assert code != 0 and "defaults.image_maker.params: 'where'" in obj["error"], obj
-
-
-def test_a_text_param_that_would_change_type_is_refused(ws):
-    """`--set n=3` records the number 3: a text "3" in the setting would replay as another value, so nothing is added."""
-    from dockitchen.engine.steps import list_steps
-    before = [s.id for s in list_steps(DOC)]
-    _snapshot(ws, {"plugin": MAKER, "params": {"n": "3"}})
+    code, obj, err = _cli(ws, "status", DOC)
+    assert code == 0, (obj, err)
+    assert obj["image_maker"] is None and obj["image_maker_params"] == {}
+    assert any("defaults.image_maker.params: 'where'" in p for p in obj["problems"]), obj
+    assert any("defaults.image_maker.params: 'where'" in w for w in obj["warnings"]), obj
     code, obj, _ = _cli(ws, "make-image", DOC, "--target", "p1", "--body", "A figure")
-    assert code == 2 and "param n = '3' would be recorded as 3" in obj["error"], obj
-    assert [s.id for s in list_steps(DOC)] == before
+    assert code == 2 and obj["error"].startswith("this document has no image maker (defaults.image_maker.params:"), obj
+    code, obj, _ = _cli(ws, "docs")
+    assert code == 0, obj
+
+
+def test_plugin_check_reports_a_bad_defaults_setting_naming_it(ws):
+    _defaults(ws, {"plugin": MAKER, "params": {"n": "3"}})
+    code, out, _ = json_cases.run_json(["plugin", "check", MAKER, "--json"], ws.env, ws.root)
+    obj = json.loads(out)
+    assert code == 1 and any("defaults.image_maker.params.n" in p for p in obj["problems"]), obj
+
+
+def test_a_template_bad_setting_shows_in_status(ws):
+    _snapshot(ws, {"plugin": MAKER, "params": {"size": [1]}})
+    code, obj, _ = _cli(ws, "status", DOC)
+    assert code == 0 and obj["image_maker"] is None
+    assert any("image_maker.params.size must be" in p for p in obj["problems"]), obj
+
+
+@pytest.mark.parametrize("value", ["3", "1.5", "1e5", "true", "false", "yes", "off", "null", "~", "2024-01-01",
+                                   "[a]", "{a: 1}", ".nan", "NaN"])
+def test_a_text_that_would_be_retyped_is_refused_by_validation(value):
+    errs = im.errors({"plugin": "acme-figure", "params": {"n": value}})
+    assert any("image_maker.params.n" in e and "would be recorded as" in e for e in errs), (value, errs)
+
+
+def test_values_that_round_trip_pass_validation():
+    good = {"a": "sketch", "b": "two words", "c": "3 apples", "d": 3, "e": 1.5, "f": True, "g": "", "h": "v1.2"}
+    assert im.errors({"plugin": "acme-figure", "params": good}) == []
+    assert im.errors({"plugin": "acme-figure", "params": {"tags": "a,b"}}) != []      # --set splits tags into a list
+    assert im.errors({"plugin": "acme-figure", "params": {"n": float("inf")}}) != []
+
+
+def test_every_valid_param_records_as_itself(ws):
+    """What validation passes, make-image records unchanged (the step's params equal the setting's, plus where)."""
+    params = {"a": "sketch", "c": "3 apples", "d": 3, "e": 1.5, "f": False, "g": "", "h": "v1.2"}
+    _snapshot(ws, {"plugin": MAKER, "params": params})
+    code, obj, err = _cli(ws, "make-image", DOC, "--target", "p1", "--body", "A figure")
+    assert code == 0, (obj, err)
+    try:
+        got = _step(obj).extra["params"]
+        assert got == {**params, "where": "after"}
+        assert all(type(got[k]) is type(v) for k, v in params.items())
+    finally:
+        _cli(ws, "drop", DOC, obj["step"])

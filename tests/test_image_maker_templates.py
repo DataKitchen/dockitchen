@@ -93,7 +93,8 @@ def test_page_edit_takes_the_long_form(maker_ws):
 
 @pytest.mark.parametrize("bad", [{"plugin": "acme-other", "params": {"where": "after"}},
                                  {"plugin": "acme-missing", "params": {"image_style": "x"}},
-                                 {"params": {"image_style": "x"}}, ["acme-other"]])
+                                 {"params": {"image_style": "x"}}, ["acme-other"],
+                                 {"plugin": "acme-other", "params": {"n": "true"}}])
 def test_page_edit_refuses_a_bad_long_form(maker_ws, bad):
     with pytest.raises(Exception) as e:
         _edit({"image_maker": bad})

@@ -534,7 +534,8 @@ def test_settings_json_org_path(tmp_workspace):
 
 
 def test_pack_defaults_image_maker_takes_both_forms(tmp_workspace, pack):
-    """0.2.11: `defaults.image_maker` in the pack is a plugin name or {plugin, params}; a bad long form is refused."""
+    """0.2.11: `defaults.image_maker` in the pack is a plugin name or {plugin, params}; a bad long form never stops the
+    pack from loading (documents read it as no maker; status and `plugin check` say why)."""
     long = {"plugin": "acme-figure", "params": {"image_style": "sketch"}}
     repo, sha = pack(defaults={"image_maker": long})
     tmp_workspace(org=_org(repo, sha))
@@ -542,5 +543,4 @@ def test_pack_defaults_image_maker_takes_both_forms(tmp_workspace, pack):
     workspace._load.cache_clear()
     repo, sha = pack(defaults={"image_maker": {"plugin": "acme-figure", "params": {"where": "after"}}})
     tmp_workspace(org=_org(repo, sha))
-    with pytest.raises(orgpack.OrgError, match=r"defaults\.image_maker\.params: 'where'"):
-        workspace.settings()
+    assert workspace.settings().defaults["image_maker"]["params"] == {"where": "after"}

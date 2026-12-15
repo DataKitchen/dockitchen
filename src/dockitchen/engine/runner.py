@@ -1054,8 +1054,21 @@ def image_maker_setting(doc: str, template: Optional[dict] = None) -> Optional[t
     maker never falls back to the company-wide one (that is a template error, `validate` says so). `template` is the
     snapshot's template data when the caller already read it (None reads it here)."""
     from dockitchen.engine import image_maker as im
-    from dockitchen.engine import templates_lib as tl
     from dockitchen.plugins import registry
+    found = im.split(_image_maker_value(doc, template)[1])
+    if found is None:
+        return None
+    try:
+        registry.find("step", found[0])
+    except registry.PluginError:
+        return None
+    return found
+
+
+def _image_maker_value(doc: str, template: Optional[dict] = None) -> tuple[str, object]:
+    """(where the winning setting is written, its value as written): the template snapshot's `image_maker`, else
+    `defaults.image_maker`."""
+    from dockitchen.engine import templates_lib as tl
     from dockitchen.workspace import settings
     if template is None:
         try:
@@ -1064,17 +1077,19 @@ def image_maker_setting(doc: str, template: Optional[dict] = None) -> Optional[t
             snap = None
         template = snap.template if snap is not None else {}
     value = (template or {}).get("image_maker")
-    if not value:
-        s = settings()
-        value = (s.defaults.get("image_maker") if s is not None else None)
-    found = im.split(value)
-    if found is None:
-        return None
-    try:
-        registry.find("step", found[0])
-    except registry.PluginError:
-        return None
-    return found
+    if value:
+        return "image_maker", value
+    s = settings()
+    return "defaults.image_maker", (s.defaults.get("image_maker") if s is not None else None)
+
+
+def image_maker_problem(doc: str, template: Optional[dict] = None) -> Optional[str]:
+    """What is wrong with the winning image maker setting's shape (0.2.11), or None. A malformed setting never stops
+    anything: it reads as no maker (image_maker_setting), and status, make-image and `plugin check` say why."""
+    from dockitchen.engine import image_maker as im
+    key, value = _image_maker_value(doc, template)
+    errs = im.errors(value, key)
+    return errs[0] if errs else None
 
 
 def _plugin_python(r: _Run, manifest: dict) -> tuple[Optional[str], list[str]]:
