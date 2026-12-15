@@ -220,7 +220,7 @@ def test_a_template_bad_setting_shows_in_status(ws):
                                    "[a]", "{a: 1}", ".nan", "NaN"])
 def test_a_text_that_would_be_retyped_is_refused_by_validation(value):
     errs = im.errors({"plugin": "acme-figure", "params": {"n": value}})
-    assert any("image_maker.params.n" in e and "would be recorded as" in e for e in errs), (value, errs)
+    assert any("image_maker.params.n" in e and "is ambiguous: it could read back as" in e for e in errs), (value, errs)
 
 
 def test_values_that_round_trip_pass_validation():

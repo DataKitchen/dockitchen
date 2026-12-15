@@ -143,9 +143,9 @@ def test_validate_checks_the_long_form(ws):
     for bad, says in (({"plugin": "acme-figure", "params": {"where": "after"}}, "'where' is Make image's own"),
                       ({"plugin": "acme-figure", "params": {"image_style": {"a": 1}}}, "params.image_style must be"),
                       ({"plugin": "acme-figure", "params": "x"}, "params must be a mapping"),
-                      ({"plugin": "acme-figure", "params": {"n": "3"}}, "params.n: '3' would be recorded as 3"),
+                      ({"plugin": "acme-figure", "params": {"n": "3"}}, "params.n: '3' is ambiguous: it could read back as 3"),
                       ({"plugin": "acme-figure", "params": {"n": "null"}},
-                       "params.n: 'null' would be recorded as None"),
+                       "params.n: 'null' is ambiguous: it could read back as None"),
                       ({"params": {"image_style": "x"}}, "plugin must be a step plugin's name")):
         errs = tl.validate({**t, "image_maker": bad})
         assert any(says in e for e in errs), (bad, errs)

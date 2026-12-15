@@ -46,7 +46,7 @@ def errors(value, key: str = "image_maker") -> list[str]:
         elif v is None or not isinstance(v, (str, int, float, bool)):
             errs.append(f"{key}.params.{k} must be a text, number or true/false, got {v!r}")
         elif (back := _recorded(k, v)) is not _SAME:
-            errs.append(f"{key}.params.{k}: {v!r} would be recorded as {back!r} (Make image passes it as "
+            errs.append(f"{key}.params.{k}: {v!r} is ambiguous: it could read back as {back!r} (Make image passes it as "
                         f"--set {k}=...); give a value that reads back as itself")
     return errs
 
