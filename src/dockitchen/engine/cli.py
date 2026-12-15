@@ -660,7 +660,6 @@ def cmd_make_image(args) -> int:
     maker = image_maker_for(doc)
     if maker is None:
         raise BadInput("this document has no image maker")
-    _require_maker_trusted(maker)       # refused here, not in the run, so a refusal leaves no un-run step
     parent = store.latest_document(doc, cur)
     if parent is None:
         raise _no_draft(doc, cur, "nowhere to put the image")
@@ -670,6 +669,7 @@ def cmd_make_image(args) -> int:
         found = False
     if not found:
         raise BadInput(f"target {args.target} is not in the current draft")
+    _require_maker_trusted(maker)       # last check, before the step is added: a refusal leaves no un-run step
     # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
     scope = "image" if args.target.startswith("img:") else "paragraph"
     where = args.where or ("replace" if scope == "image" else "after")

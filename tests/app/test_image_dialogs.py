@@ -59,7 +59,7 @@ def _holes(f, doc: str) -> None:
 @pytest.fixture(scope="module")
 def iws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("imagedialogs"))
-    for doc in ("plain", "add-file", "add-url", "add-big", "made", "fresh", "rm"):
+    for doc in ("plain", "add-file", "add-url", "add-big", "made", "fresh", "rm", "rm-dbl"):
         _drafted(f, doc)
     for doc in ("holes", "holes-ro", "holes-stale", "holes-old", "holes-rm"):
         _holes(f, doc)
@@ -79,6 +79,7 @@ def iws(tmp_path_factory):
     png.write_bytes(PNG)
     _js(f, "add-image", "holes-old", "--target=p1", f"--file={png}", "--alt=One dot")
     _js(f, "add-image", "rm", "--target=p1", f"--file={png}", "--alt=A dot to remove")
+    _js(f, "add-image", "rm-dbl", "--target=p1", f"--file={png}", "--alt=A dot clicked twice")
     f.responses.write_text("[]")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "image documents")):
@@ -338,6 +339,7 @@ def test_remove_a_picture_from_the_image_dialog(page, iproc, iws):
     page.on("request", lambda r: posts.append(r.url) if r.url.endswith("/image.remove") else None)
     f.click(".imgcf button.pri")                                             # the first press asks, inside the dialog
     assert shown(f, ".imgcf .rmsure") and f.text_content(".imgcf button.pri") == "Yes, remove it" and posts == []
+    page.wait_for_timeout(500)                                               # a deliberate second press, not a double click
     with page.expect_response(lambda r: r.url.endswith("/image.remove")) as resp:
         f.click(".imgcf button.pri")
     assert resp.value.status == 200, resp.value.text()
@@ -355,5 +357,26 @@ def test_remove_a_missing_image_box(page, iproc, iws):
     assert f.text_content(".imgcf button.pri") == "Remove placeholder"
     f.click(".imgcf button.pri")
     assert "Remove this placeholder from the draft?" in f.text_content(".imgcf .rmsure")
+    page.wait_for_timeout(500)
     f.click(".imgcf button.pri")
     f.wait_for_function("() => !document.querySelector('#insp figure.imgmiss')", timeout=30000)
+
+
+def test_a_fast_double_click_on_remove_does_not_remove(page, iproc, iws):
+    """The first press asks; a second press within the moment it takes to read that does nothing, and the focus goes
+    to Cancel. Only a later, deliberate press removes."""
+    f = open_settled(page, iproc, "/docs/rm-dbl")
+    wait_image(f, "A dot clicked twice")
+    f.hover("#insp figure.fig.blk")
+    f.wait_for_selector("button.pimg:not([hidden])")
+    open_image(f, "remove")
+    posts: list = []
+    page.on("request", lambda r: posts.append(r.url) if r.url.endswith("/image.remove") else None)
+    f.dblclick(".imgcf button.pri")
+    page.wait_for_timeout(700)
+    assert posts == [] and shown(f, ".imgcf .rmsure")
+    assert f.evaluate("() => document.activeElement && document.activeElement.textContent") == "Cancel"
+    with page.expect_response(lambda r: r.url.endswith("/image.remove")) as resp:
+        f.click(".imgcf button.pri")
+    assert resp.value.status == 200
+    f.wait_for_function("() => !document.querySelector('#insp figure.fig')", timeout=30000)

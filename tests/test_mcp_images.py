@@ -252,3 +252,9 @@ def test_add_image_filename_is_optional_and_ignored():
     props = mcp_tools.TOOLS["add_image"].input_schema["properties"]
     assert props["filename"]["maxLength"] <= 255 and "sniffed" in props["filename"]["description"]
     assert props["data"]["maxLength"] > mcp_tools.DATA_RAW_MAX
+
+
+def test_add_image_data_url_with_parameters(ws):
+    data = "data:image/png;name=dot.png;charset=binary;base64," + _b64(PNG)
+    r = call(ws, "add_image", doc=DOC, target="p1", alt="Params", data=data)
+    assert r["isError"] is False, r

@@ -94,8 +94,10 @@ SRC = PKG.parent
 # Make image had); its dialog offers "Use my own picture" (image.add), "Make one" (image.make, only with a maker) and,
 # on a picture or a placeholder, "Remove this image" (image.remove, confirmed by a second press inside the dialog, never
 # a browser confirm). The Missing image box has one "Add image…" button opening the same dialog; no hover Remove button.
+# Same day (re-review): a press on "Yes, remove it" within 400 ms of it appearing (a double click) is ignored and the
+# focus goes to Cancel; the Missing image box's button reads "Image…" when "Use my own picture" is not offered.
 ASSET_SHA256 = {
-    "flow_canvas.html": "3bf09c5ce5532507c76d9a8053beb3403c7ab6cf98926d83db8bbdb3f3b6d9ca",
+    "flow_canvas.html": "c326e2e34d2e1f46318e40b601205953a8034177a11d56610dcdec4be4f4ff3e",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
     "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
     "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

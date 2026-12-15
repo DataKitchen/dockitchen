@@ -62,7 +62,7 @@ ALT_MAX = 1000              # characters in an image's description (as the app's
 CAPTION_MAX = 2000
 DATA_RAW_MAX = (images_store.MAX_IMAGE_BYTES // 3 + 1) * 4 + 4    # base64 characters of the largest image
 DATA_MAX = DATA_RAW_MAX + DATA_RAW_MAX // 32 + 256      # slack for line breaks and a `data:<type>;base64,` prefix
-_DATA_URL = re.compile(r"\Adata:[A-Za-z0-9.+/-]{0,100};base64,", re.I)
+_DATA_URL = re.compile(r"\Adata:[A-Za-z0-9.+/-]{0,100}(?:;[A-Za-z0-9._+-]{1,64}=[^;,]{0,200}){0,8};base64,", re.I)
 _B64_SPACE = re.compile(r"[ \t\r\n\f\v]+")
 
 

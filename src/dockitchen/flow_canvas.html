@@ -2223,7 +2223,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
 
   // ---- the Image dialog (2026-12-14; one dialog since 0.2.10): your own picture (image.add), Make one (image.make), Remove (image.remove) ----
   const IMG_TYPES = /^image\/(png|jpeg|webp|gif)$/i, IMG_EXT = /\.(png|jpe?g|webp|gif)$/i, IMG_MAX = 10000000;   // the server sniffs the bytes again
-  const callsText = (n) => n + ' model call' + (n === 1 ? '' : 's');
+  const callsText = (n) => n + ' model call' + (n === 1 ? '' : 's'), RM_WAIT = 400;
   const makerCalls = () => { const m = HOST && HOST.imageMaker, k = m && Number(m.max_calls); return k >= 1 ? Math.floor(k) : 1; };
   function imgChoices(b) {   // what the dialog offers on this block, as the host allows it
     const out = [];
@@ -2236,8 +2236,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (!imgable(n)) return;
     for (const f of wrap.querySelectorAll('figure.imgmiss.blk')) {
       if (!imgTarget(f.dataset.pid) || !imgChoices(f).length) continue;
-      const row = el('div', 'imbtns'), btn = dlgBtn('Add image…', '', (e) => { e.stopPropagation(); askImage(f, e.currentTarget); });
-      btn.setAttribute('aria-label', 'Add image at ' + pidLabel(f.dataset.pid));
+      const name = imgChoices(f).includes('own') ? 'Add image' : 'Image';   // neutral when your own picture is not offered
+      const row = el('div', 'imbtns'), btn = dlgBtn(name + '…', '', (e) => { e.stopPropagation(); askImage(f, e.currentTarget); });
+      btn.setAttribute('aria-label', name + ' at ' + pidLabel(f.dataset.pid));
       row.append(btn); f.append(row);
     }
   }
@@ -2318,18 +2319,21 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     rm.append(rmText, rmSure, el('p', 'pgreen', 'No model calls.'));
     const panes = { own, make, remove: rm };
     const goText = { own: 'Add image', make: 'Make image', remove: hole ? 'Remove placeholder' : 'Remove image' };
+    const cancel = dlgBtn('Cancel', '', close);
+    let armedAt = 0;   // when the confirm appeared: a press within RM_WAIT ms of it (a double click) does nothing
     const pick = () => {
       const k = (cf.querySelector('input[name=imkind]:checked') || {}).value || choices[0];
       for (const [name, pane] of Object.entries(panes)) pane.hidden = name !== k;
       wf.hidden = k === 'remove'; err.hidden = true; rmSure.hidden = true; go.textContent = goText[k];
       go.onclick = k === 'own' ? sendOwn : k === 'make' ? sendMake : () => {
-        if (rmSure.hidden) { rmSure.hidden = false; go.textContent = 'Yes, remove it'; return; }
+        if (rmSure.hidden) { rmSure.hidden = false; go.textContent = 'Yes, remove it'; armedAt = Date.now(); cancel.focus(); return; }
+        if (Date.now() - armedAt < RM_WAIT) { cancel.focus(); return; }   // the second half of a double click
         return sendIt('image.remove', { target: pid, step: shown }, 'Removing…');
       };
       return k;
     };
     kf.addEventListener('change', pick);
-    cf.append(el('h2', null, 'Image'), ...(choices.length > 1 ? [kf] : []), own, make, rm, wf, err, dlgRow(dlgBtn('Cancel', '', close), go));
+    cf.append(el('h2', null, 'Image'), ...(choices.length > 1 ? [kf] : []), own, make, rm, wf, err, dlgRow(cancel, go));
     for (const [name, pane] of Object.entries(panes)) if (!choices.includes(name)) pane.remove();
     const k = pick();
     (k === 'own' ? fi : k === 'make' ? dsc : go).focus();

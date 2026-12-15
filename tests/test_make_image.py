@@ -111,3 +111,13 @@ def test_make_image_no_draft_message_names_an_unrun_step(ws):
         assert code == 2 and err["error"].startswith(f"the current step {obj['step']} has not run yet"), err
     finally:
         _cli(ws, "drop", DOC, obj["step"])
+
+
+@pytest.mark.trust_gate
+def test_make_image_bad_target_is_refused_before_the_trust_gate(ws):
+    """A bad target never asks for the maker's approval (nothing is pending for it)."""
+    pending = ws.root / ".dockitchen" / "trust" / "pending"
+    before = sorted(p.name for p in pending.glob("*")) if pending.is_dir() else []
+    code, obj, _ = _cli(ws, "make-image", DOC, "--target", "p99", "--body", "A figure")
+    assert code == 2 and obj["error"] == "target p99 is not in the current draft", obj
+    assert (sorted(p.name for p in pending.glob("*")) if pending.is_dir() else []) == before
