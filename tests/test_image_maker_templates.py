@@ -9,7 +9,6 @@ import yaml
 from dockitchen import workspace
 from dockitchen.engine import template_cli as tc
 from dockitchen.engine import templates_lib as tl
-from dockitchen.engine.cli import main
 from dockitchen.engine.config import doc_paths
 from test_save_template import drafted, run
 
