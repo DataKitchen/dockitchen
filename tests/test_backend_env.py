@@ -7,6 +7,8 @@ import pytest
 from dockitchen import images_store, jobs, mcp_tools, portable
 from dockitchen.backends import env, get_backend
 
+_REAL_TUNING = env.tuning     # captured before conftest's test-hook wrapper replaces it
+
 SHIM = f'''#!{sys.executable}
 import json, os, sys
 d = {{k: v for k, v in os.environ.items()}}
@@ -133,3 +135,11 @@ def test_user_config_env_override(tmp_path, monkeypatch):
 def test_image_fetch_refuses_metadata_address():
     with pytest.raises(images_store.ImageInputError):
         images_store.fetch_url("https://169.254.169.254/x")
+
+
+def test_worker_tuning_is_an_allowlist_and_carries_no_hooks():
+    """Task 8 fix round: test_done_when's app workers lost PYTHONPATH and its model file, test-only variables. They
+    stay out of production: only WRITER_*, the config/cache/trust folders and the Sapling checker key pass."""
+    environ = {"PYTHONPATH": "/hook", "DONE_WHEN_MODEL": "/m", "DOCKITCHEN_SERVER_SESSION_KEY": "sk",
+               "ANTHROPIC_API_KEY": "ak", "WRITER_BACKEND": "fake", "DOCKITCHEN_TRUST": "refuse"}
+    assert _REAL_TUNING(environ) == {"WRITER_BACKEND": "fake", "DOCKITCHEN_TRUST": "refuse"}
