@@ -57,7 +57,7 @@ class Recorder:
     def __init__(self):
         self.jobs: list[dict] = []
 
-    def __call__(self, root, tool, doc, calls, files=None, estimate_calls=None, stop_on=2):
+    def __call__(self, root, tool, doc, calls, files=None, estimate_calls=None, stop_on=2, requester=None):
         assert stop_on == 1, "a job from the app stops at its first stop"
         self.jobs.append({"tool": tool, "doc": doc, "calls": calls, "files": dict(files or {}),
                           "estimate": estimate_calls})

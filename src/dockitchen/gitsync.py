@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -184,6 +185,8 @@ def commit(root: Path | str, paths: list, message: str, requested_by: str | None
     `removed`: paths already taken out of the index (`git rm --cached`) that stay on disk. A path commit would add
     them back, so with any, the commit takes the whole index, and other staged changes refuse it (SyncError)."""
     who = requested_by if requested_by is not None else os.environ.get(ENV_REQUESTED_BY)
+    if who and re.search(r"[\x00-\x1f\x7f]", who):
+        raise ValueError("the requested-by value holds a control character")
     if who and who.strip():
         message = message.rstrip("\n") + f"\n\nRequested-by: {who.strip()}"
     rels = [str(p) for p in paths]

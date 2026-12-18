@@ -219,7 +219,7 @@ def _check_calls(calls) -> list[list[str]]:
 
 
 def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
-          estimate_calls: int | None = None, stop_on: int = 2) -> dict:
+          estimate_calls: int | None = None, stop_on: int = 2, requester=None) -> dict:
     """Write a job and start its worker (`stop_on`: the exit code from which the job runs no further call, 1 or 2):
     `{job, status, doc, estimate_calls}`. JobError when a live job already has
     `doc`, or the calls or file names are malformed."""
@@ -245,10 +245,11 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
         (d / "log.txt").write_text("", encoding="utf-8")
         job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": "running", "pid": None,
                "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
-               "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {})}
+               "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {}),
+               **({"requester": requester.record()} if requester is not None else {})}
         _write(d / "job.json", job)
         from dockitchen.backends import default_backend_name, env as backend_env
-        env = backend_env.worker_env(default_backend_name(), None, root, extra=backend_env.tuning())
+        env = backend_env.worker_env(default_backend_name(), requester, root, extra=backend_env.tuning())
         try:
             proc = portable.popen_group(portable.dockitchen_cmd("job", "run", job_id), cwd=root,
                                         env=portable.dockitchen_env(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

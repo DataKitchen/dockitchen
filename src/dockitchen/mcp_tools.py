@@ -446,9 +446,9 @@ def result(obj: dict) -> dict:
 
 # --- running ---
 
-def _env(root: Path) -> dict:
+def _env(root: Path, requester=None) -> dict:
     from dockitchen.backends import default_backend_name, env as backend_env
-    env = backend_env.worker_env(default_backend_name(), None, root, extra=backend_env.tuning())
+    env = backend_env.worker_env(default_backend_name(), requester, root, extra=backend_env.tuning())
     env.pop("DOCKITCHEN_PROGRESS", None)
     if portable.WINDOWS:
         env["PYTHONUTF8"] = "1"     # no re-run of the CLI with its argv (portable.utf8_rerun)
@@ -483,7 +483,7 @@ def _substitute(argv: list[str], folder: Path | None) -> list[str]:
     return [jobs._SUB.sub(one, a) for a in argv]
 
 
-def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes]) -> dict:
+def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], requester=None) -> dict:
     """Run `dockitchen --json <argv>` in a child process (argv on its stdin); its JSON object. `files` are text, or
     bytes (the app's image upload), in a folder only this user can read, removed when the command ends."""
     folder = None
@@ -497,7 +497,7 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes]) -> dict
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
         argv = _substitute(argv, folder)
-        proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env=_env(root),
+        proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env=_env(root, requester),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None)
         try:
             out, _ = proc.communicate(json.dumps(["--json", *argv]).encode("utf-8"), timeout=TIMEOUT)
@@ -511,7 +511,7 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes]) -> dict
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def call(name: str, arguments: dict, root: Path) -> dict:
+def call(name: str, arguments: dict, root: Path, requester=None) -> dict:
     """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result."""
     tool = TOOLS[name]
     arguments = {} if arguments is None else arguments
@@ -530,14 +530,14 @@ def call(name: str, arguments: dict, root: Path) -> dict:
                                  f"then {name} again"))
     if tool.job and arguments.get("yes", True):
         try:
-            started = jobs.start(root, name, arguments.get("doc"), calls, files)
+            started = jobs.start(root, name, arguments.get("doc"), calls, files, requester=requester)
         except jobs.JobError as e:
             return result(_error(str(e)))
         return result({**started, "next": "poll job_status until it is done or failed, then read job_result"})
     obj: dict = {}
     for argv in calls:
         try:
-            obj = run_sync(argv, root, files)
+            obj = run_sync(argv, root, files, requester)
         except (ArgError, OSError) as e:
             return result(_error(str(e)))
         if "error" in obj:

@@ -20,14 +20,17 @@ from __future__ import annotations
 
 import re
 import threading
+from contextvars import ContextVar
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
 from dockitchen import jobs, mcp_tools
+from dockitchen.identity import Requester
 from dockitchen.app.routes import PARAMS, ApiError
 
 _lock = threading.RLock()
+current_requester: ContextVar[Requester | None] = ContextVar("current_requester", default=None)
 _root: Path | None = None
 _STILL_RUNNING = re.compile(r"job (\S+) is still running on ")
 
@@ -87,7 +90,7 @@ def run_cli(argv: list[str], files: dict[str, str | bytes] | None = None, raise_
     files = dict(files or {})
     _check_files(argv, files)
     try:
-        obj = mcp_tools.run_sync(list(argv), root(), files)
+        obj = mcp_tools.run_sync(list(argv), root(), files, current_requester.get())
     except (mcp_tools.ArgError, OSError) as e:
         raise ApiError(500, f"the command could not run: {e}") from None
     if "error" in obj and raise_on_error:
@@ -119,7 +122,7 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
                 elif m.group(1) not in files:
                     raise ApiError(400, f"{m.group(0)} names a file this job was not given")
     try:
-        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on)
+        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on, current_requester.get())
     except jobs.JobError as e:
         m = _STILL_RUNNING.match(str(e))
         if m:

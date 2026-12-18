@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from dataclasses import dataclass
+from typing import Literal
 
 MAX = 16
 
@@ -38,3 +40,35 @@ def user() -> str:
         if v:
             return v
     return "user"
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+@dataclass(frozen=True)
+class Requester:
+    """Who asked for a job: its steps carry `user_id`, its git commits are authored by `name <email>`, and the
+    commit message ends with `Requested-by: ...`. A value with a control character would forge a trailer or a header
+    line, so it is refused here, before it reaches an environment variable."""
+    user_id: str
+    name: str
+    email: str
+    via: Literal["app", "mcp"]
+
+    def __post_init__(self) -> None:
+        for label, v in (("name", self.name), ("email", self.email)):
+            if _CONTROL.search(v):
+                raise ValueError(f"requester {label} holds a control character")
+        if self.email.count("@") != 1:
+            raise ValueError("requester email needs exactly one @")
+        if normalize(self.user_id) != self.user_id:
+            raise ValueError(f"requester user id {self.user_id!r} is not a normalized id")
+
+    def worker_env(self) -> dict[str, str]:
+        return {"DOCKITCHEN_USER": self.user_id,
+                "GIT_AUTHOR_NAME": self.name,
+                "GIT_AUTHOR_EMAIL": self.email,
+                "DOCKITCHEN_REQUESTED_BY": f"{self.name} <{self.email}> ({self.via})"}
+
+    def record(self) -> dict[str, str]:
+        return {"user_id": self.user_id, "name": self.name, "email": self.email, "via": self.via}
