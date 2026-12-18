@@ -256,6 +256,11 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .pubopt .tag { font: 700 10px var(--mono); color: var(--brand); margin-left: 6px; letter-spacing: .05em; }
 .publist { display: grid; gap: 8px; } .publist .pubrow { font-size: 13.5px; border-left: 3px solid var(--line); padding: 4px 10px; }
 .publist .pubrow.done { border-left-color: var(--brand); } .publist .pubrow.failed { border-left-color: #c0392b; }
+.pubslots { border-left: 4px solid #c2410c; background: var(--surface); padding: 8px 12px; margin: 8px 0; border-radius: 6px; }
+.pubdone { margin: 8px 0; padding: 8px 10px; border-left: 3px solid #137742; background: #eef7f0; font-size: 13px; }
+.pubdone ul { margin: 4px 0 0 16px; padding: 0; }
+.pubslots.pubwarn { border-left-color: #b66a00; }
+.pubslots ul { margin: 6px 0 4px 18px; padding: 0; font-size: 13px; }
 .pubnote textarea { width: 100%; min-height: 54px; font: 14px/1.45 var(--body); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
 .k-human { border-color: var(--amber); } .k-human .kind { color: var(--amber); } .k-human .hd { background: var(--amber-soft); }
 /* Zoom text (2026-12-01): one smooth rule at every zoom. Titles keep ~13px on screen as you zoom out
@@ -1416,9 +1421,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     let ref = null;
     try {
       ref = await DB.collection(coll).add(rec);
-      const via = await reachClaude(kind, `${coll}/${ref.id}`, text.replace('{ref}', `${coll}/${ref.id}`), anchor);
+      const via = await reachClaude(kind, `${coll}/${ref.id}`, text.replace('{ref}', `${coll}/${ref.id}`), anchor, rec);
       if (!via) throw new Error('no way to reach Claude');
-      banner('ok', okText); return true;
+      if (via === 'slack') banner('ok', okText); return true;
     } catch (err) {
       if (ref) DB.collection(coll).doc(ref.id).set(Object.assign({}, rec, { status: 'failed', result: 'Could not reach Claude' })).catch(() => {});
       banner('err', `Could not send the ${kind} request` + (err && err.code ? ' (' + err.code + ')' : '') + '. Ask in chat instead.'); return false;
@@ -1885,7 +1890,30 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const ta = el('textarea'); ta.placeholder = 'Slug, tags, date, who to share the Google Doc with…'; ta.value = PUB.note; ta.oninput = () => { PUB.note = ta.value; };
     nl.append(ta); box.append(nl);
     const pwt = waitText();
-    const go = el('button', 'btn pri big', PUB.sending ? 'Sending…' : pwt || 'Publish'); go.type = 'button'; go.disabled = !DB || (!CM && !MCP_OK) || PUB.sending || !!pwt;
+    // Open slots (2026-12-18): a draft still waiting on a person ([story needed: …], an image placeholder) cannot be
+    // published; the queue refuses it too. List each one so the author can fill or delete it, then Rebuild.
+    const slots = Array.isArray(n.open_slots) ? n.open_slots : [];
+    if (slots.length) {
+      const w = el('div', 'pubslots');
+      w.append(el('b', null, `Not ready to publish: ${slots.length} open slot${slots.length > 1 ? 's' : ''} waiting on you`));
+      const ul = el('ul');
+      for (const x of slots) ul.append(el('li', null, `${x.id || '?'}: ${x.text}`));
+      w.append(ul, el('p', 'swhelp', 'Each one would print on the live page word for word. Fill it in or delete it in the latest draft, press Rebuild with changes, then publish.'));
+      box.append(w);
+    }
+    const pubs = (!ln && Array.isArray(D.published_to)) ? D.published_to.filter((r) => !r.head) : [];
+    if (pubs.length) {   // where it went (2026-12-18): the requester also gets the live link in Slack
+      const w = el('div', 'pubdone'); w.append(el('b', null, 'Already published'));
+      const ul = el('ul'); for (const r of pubs) ul.append(el('li', null, `${r.target}${r.slug ? ' as ' + r.slug : ''}${r.at ? ', ' + shortDate(r.at) : ''}${r.step ? ' (' + r.step + ')' : ''}`)); w.append(ul);
+      box.append(w);
+    }
+    const hw = Array.isArray(n.heading_warnings) ? n.heading_warnings : [];
+    if (hw.length) {   // headings (2026-12-18): a warning, not a block; edit the heading's text and level in the draft
+      const w = el('div', 'pubslots pubwarn'); w.append(el('b', null, 'Check the headings'));
+      const ul = el('ul'); for (const x of hw) ul.append(el('li', null, x)); w.append(ul, el('p', 'swhelp', 'Type # marks at the start of a heading in the latest draft to change its level (## section, ### subsection), then Rebuild with changes.'));
+      box.append(w);
+    }
+    const go = el('button', 'btn pri big', PUB.sending ? 'Sending…' : pwt || (slots.length ? 'Fill the open slots first' : 'Publish')); go.type = 'button'; go.disabled = !DB || (!CM && !MCP_OK) || PUB.sending || !!pwt || slots.length > 0;
     if (pwt) go.title = asked(inflight());
     const cf = el('div', 'pubconfirm'); cf.hidden = true;
     go.onclick = () => {
@@ -1902,11 +1930,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         try {
           if (inflight()) throw new Error(waitText());
           ref = await DB.collection('publish').add(req);
-          const via = await reachClaude('publish', `publish/${ref.id}`, `Publish ${D.doc} as: ${label}` + (ln ? `, the ${ln.label} version (head ${ln.name})` : '') + ` (publish/${ref.id}).${follow('Publish')}`, document.querySelector(`.card[data-id="${CSS.escape(n.id)}"]`));
+          const via = await reachClaude('publish', `publish/${ref.id}`, `Publish ${D.doc} as: ${label}` + (ln ? `, the ${ln.label} version (head ${ln.name})` : '') + ` (publish/${ref.id}).${follow('Publish')}`, document.querySelector(`.card[data-id="${CSS.escape(n.id)}"]`), req);
           if (!via) throw new Error('no way to reach Claude');
-          cf.replaceChildren(el('p', null, 'Sent to Claude. The result appears in the history below.'));
+          cf.replaceChildren(el('p', null, via === 'slack' ? 'Sent to Claude. The result appears in the history below.' : 'Saved. The server runs it on its next sweep (every 30 minutes); the result appears in the history below.'));
           PUB.note = ''; ta.value = '';
-          setTimeout(() => { PUB.sending = false; go.disabled = !DB || (!CM && !MCP_OK) || !!waitText(); go.textContent = waitText() || 'Publish'; }, 4000);
+          setTimeout(() => { PUB.sending = false; go.disabled = !DB || (!CM && !MCP_OK) || !!waitText() || slots.length > 0; go.textContent = waitText() || 'Publish'; }, 4000);
         } catch (err) {
           PUB.sending = false; yes.disabled = go.disabled = false; yes.textContent = 'Yes, publish';
           if (ref) DB.collection('publish').doc(ref.id).set(Object.assign({}, req, { status: 'failed', result: 'Could not reach Claude' })).catch(() => {});
@@ -2420,7 +2448,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         try {
           if (inflight()) throw new Error(waitText());
           ref = await DB.collection('reviewreq').add(req);
-          const via = await reachClaude('review', `reviewreq/${ref.id}`, `Review ${D.doc}: run every reviewer and the meta-review on the draft after ${step} (reviewreq/${ref.id}).${follow('Review this draft')}`, rb);
+          const via = await reachClaude('review', `reviewreq/${ref.id}`, `Review ${D.doc}: run every reviewer and the meta-review on the draft after ${step} (reviewreq/${ref.id}).${follow('Review this draft')}`, rb, req);
           if (!via) throw new Error('no way to reach Claude');
           cf.replaceChildren(el('span', null, 'Sent to Claude. The reviews' + (auto ? ' and the new version' : '') + ' appear on the canvas when they are done.'));
         } catch (e) {
@@ -2526,26 +2554,28 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // sendToClaude only wakes a cloud session; Writer runs in a terminal session on the Mac server, which it cannot
   // reach. So every button press is also posted to the alerts channel, where the dockitchen_watch minion reads it
   // (a minute at most) and hands it to the server's Writer session. Best effort: a failure here never blocks the press.
-  const WAKE_CHANNEL = 'C0CKMUB50T0';
+  // The channel is the workspace's `defaults.wake_channel` (data.json `wake_channel`, 2026-12-18), never a constant.
   async function wakeServer(kind, ref) {
     if (window.WriterTV) return window.WriterTV.wakeServer(kind, D.doc, ref);   // the shared one (template_viewer.html)
-    try {
-      const m = await window.claude.use('mcp');
-      if (!m) return false;
-      await m.callTool('Slack', 'slack_send_message', { channel_id: WAKE_CHANNEL, message: `[dockitchen] ${kind} doc=${D.doc} ref=${ref || '-'}` });
-      return true;
-    } catch (e) { console.warn('writer: Slack wake-up failed', e && e.code); return false; }
+    return false;
   }
 
-  // ---- One request path for every action that makes steps or changes the flow (2026-12-04) ----
-  // Write the record first, then wake the server's Writer session through Slack. Only when that cannot be posted,
-  // fall back to a comment to Claude. Never both: two paths meant two sessions ran the same request.
-  async function reachClaude(kind, ref, text, anchorEl) {
+  // ---- One request path for every action that makes steps or changes the flow (2026-12-04, 2026-12-18) ----
+  // Write the record first, then wake the server's session through Slack. When the wake-up cannot be posted, the
+  // record stays `requested` and the server's sweep (every 30 minutes) runs it; the presser is told why in plain
+  // words. The old fallback, a comment to the presser's own Claude, is gone: that session is not the server, cannot
+  // run DocKitchen, and on Dec 14 it answered Aarthy with a wrong diagnosis while her request sat for four days.
+  // `rec` (optional): the record as written, rewritten with `wake` and `wake_note` so every viewer sees the same note.
+  async function reachClaude(kind, ref, text, anchorEl, rec) {
     if (await wakeServer(kind, ref)) return 'slack';
-    if (CM && CM.sendToClaude) {
-      try { const anchor = await CM.anchorFor(anchorEl || rb); await CM.sendToClaude({ anchor, text }); return 'comment'; } catch (e) {}
+    const why = window.WriterTV ? window.WriterTV.lastWhy() : 'no-connector';
+    const note = window.WriterTV ? window.WriterTV.wakeAdvice(why) : 'Saved. The server checks for waiting requests every 30 minutes.';
+    banner('', note);
+    if (rec && DB && ref && ref.includes('/')) {
+      const [c, id] = ref.split('/');
+      DB.collection(c).doc(id).set(Object.assign({}, rec, { wake: why, wake_note: note })).catch(() => {});
     }
-    return '';
+    return 'saved';
   }
   // What is in flight for this document, from the live records the page follows: the most recent one wins.
   const FLIGHT = { rebuild: ['Rebuilding…', 'rebuilding', 'Rebuild'], review: ['Reviewing…', 'reviewing', 'Review'], prune: ['Deleting…', 'deleting steps', 'Delete'], publish: ['Publishing…', 'publishing', 'Publish'],
@@ -2567,7 +2597,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const what = f.kind === 'review' ? 'Review of the draft after ' + (r.step || '?') : f.kind === 'prune' ? 'Delete ' + (r.step || '?') + ' and everything after it'
       : f.kind === 'publish' ? 'Publish as ' + (r.label || r.target || '?') : f.kind === 'loop' ? 'Loop from ' + (r.step || '?') + ' until ' + (r.until || '?')
       : f.kind === 'branch' ? 'Branch from ' + (r.step || '?') + ' into ' + ((r.versions || []).length || '?') + ' versions' : f.kind === 'pick' ? 'Pick the ' + (r.head || '?') + ' version' : 'Rebuild with ' + (r.comments || 'your') + ' change' + (r.comments === 1 ? '' : 's');
-    return what + (at ? ', asked ' + at : '') + (r.status === 'running' ? '. Claude is on it.' : '. Waiting for Claude to pick it up.'); };
+    const mins = r.at ? (Date.now() - new Date(r.at).getTime()) / 60000 : 0;
+    const waiting = r.wake ? '. Waiting for the server\'s next sweep (every 30 minutes).' : '. Waiting for Claude to pick it up.';
+    return what + (at ? ', asked ' + at : '') + (r.status === 'running' || r.state === 'running' ? '. Claude is on it.'
+      : mins > 60 ? '. This has waited over an hour: the server has been alerted to look.' : waiting); };
   function failBanner(text) {
     banner('err', text); const x = el('button', 'bx', 'Dismiss'); x.type = 'button'; x.onclick = () => banner('', ''); document.getElementById('banner').append(x);
   }
@@ -2674,18 +2707,18 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     let woke = false;
     try {
       const steps = [...new Set(liveComments().map((c) => c.node.split('@')[0]))];
-      await DB.collection('status').doc('rebuild').set({ state: 'requested', at: new Date().toISOString(), comments: n, by: ME || '' });
+      const rrec = { state: 'requested', at: new Date().toISOString(), comments: n, by: ME || '' };
+      await DB.collection('status').doc('rebuild').set(rrec);
       // The Slack wake-up is how the server's Writer session hears about it (2026-12-02). A comment to Claude is a
       // second, optional path: once the wake-up went out, a failed comment does not fail the request (2026-12-04).
       const metas = D.nodes.filter((x) => x.points && !lockedNode(x) && Object.keys((METAPICKS[mkey(x)] || {}).flips || {}).length).map((x) => mkey(x));
       const esteps = [...new Set(openEdits().map((e) => e.node.split('@')[0]))];
       const what = [esteps.length ? `hand edits in edits/ on ${esteps.join(', ')}` : '', steps.length ? `open comments on ${steps.join(', ')}` : '', metas.length ? `switch changes in metapicks/${metas.join(', metapicks/')}` : ''].filter(Boolean).join('; ');
-      woke = !!(await reachClaude('rebuild', 'status/rebuild', `Rebuild with changes: ${n} change${n > 1 ? 's' : ''} on ${D.doc} (${what}). Turn them into DocKitchen steps, rerun, and republish this canvas.`, rb));
+      woke = !!(await reachClaude('rebuild', 'status/rebuild', `Rebuild with changes: ${n} change${n > 1 ? 's' : ''} on ${D.doc} (${what}). Turn them into DocKitchen steps, rerun, and republish this canvas.`, rb, rrec));
       if (!woke) throw new Error('no way to reach Claude');
     } catch (e) {
       if (woke) { refreshButton(); return; }      // the server was woken; it handles the rebuild
-      banner('err', 'Could not reach Claude' + (e && e.code ? ` (${e.code})` : '') + ': allow your Slack connector for this page, or ask in chat.');
-      if (DB) DB.collection('status').doc('rebuild').set({ state: 'failed', at: new Date().toISOString(), note: 'Could not reach Claude: allow the Slack connector, or ask in chat' }).catch(() => {});
+      banner('err', 'Could not save the rebuild request' + (e && e.code ? ` (${e.code})` : '') + '. Your edits are still on the page; try again, or ask in chat.');
       refreshButton();
     }
   });
@@ -2697,7 +2730,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function onStatus(st) {
     STATUS = st; refreshButton(); trackFlights();
     if (!st) { banner('', ''); return; }
-    if (st.state === 'requested') banner('', 'Sent to Claude. Waiting for it to pick up your comments…', true);
+    if (st.state === 'requested') banner('', st.wake_note || 'Sent to Claude. Waiting for it to pick up your comments…', true);
     else if (st.state === 'running') banner('', st.note || 'Claude is rebuilding the document…', true);
     else if (st.state === 'done') {
       banner('ok', st.note || 'Rebuilt. The canvas is up to date.');
@@ -2740,7 +2773,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function reloadData() {
     if (APP) return HOST.data().then(appData).catch(() => {});
     return fetch('data.json?v=' + Date.now()).then((r) => r.json()).then((d) => {
-      D = d; world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
+      D = d; window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || ''; world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
       initCollapsed(); initLoops(); const keep = cur && cur.n.id; build(); badges(); statusChip(); stepStrip(); storyPanel();
       if (keep) { const n = D.nodes.find((x) => x.id === keep); if (n) open(n, true); }
     }).catch(() => {});
@@ -2820,7 +2853,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   document.getElementById('help').onclick = () => welcome(true);
   function appBoot() {
     HOST.data().then((d) => {
-      D = d;
+      D = d; window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || '';
       if (!D.nodes || !D.nodes.length) {   // a brief only: the top bar's action writes the first draft
         document.getElementById('loading').textContent = 'Nothing has run yet. Write the first draft and it shows here.';
         document.documentElement.classList.add('dk-empty'); cvEmit('data', D); return;
@@ -2988,7 +3021,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function appData(d) {   // new data from the host (a doc event): redraw in place, keep the open box unless openOn moved
     if (!d || !d.nodes || !d.nodes.length) return;
     const first = !D || !D.nodes || !D.nodes.length;
-    D = d; if (first) { appRestore(); document.documentElement.classList.remove('dk-empty'); } dropGone(); keepLocal();
+    D = d; window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || ''; if (first) { appRestore(); document.documentElement.classList.remove('dk-empty'); } dropGone(); keepLocal();
     world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
     initCollapsed(); initLoops(); const keep = cur && cur.n.id; build(); badges(); stepStrip(); storyPanel();
     const o = (HOST && HOST.openOn) || {}, moved = (o.step || '') + '/' + (o.panel || '') !== LASTOPEN;
@@ -3026,7 +3059,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   };
   if (APP) { document.addEventListener('DOMContentLoaded', appMode); return; }
   fetch('data.json').then((r) => r.json()).then((d) => {
-    D = d;
+    D = d; window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || '';
     if (!D.nodes || !D.nodes.length) { document.getElementById('loading').textContent = 'Nothing has run yet. Run the first step and this canvas fills in.'; return; }
     initCollapsed(); initLoops(); build(); badges(); statusChip(); stepStrip(); storyPanel(); startView(); welcome();
     if (PRUNES.length) onPrune(PRUNES);

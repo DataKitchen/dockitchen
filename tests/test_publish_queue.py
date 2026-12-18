@@ -66,3 +66,18 @@ def test_request_path_keeps_a_symlinked_docs_folder_relative(tmp_path, monkeypat
     out = tmp_path / "out.yaml"
     out.write_text("")
     assert publish_queue.request_path(out) == out.resolve()
+
+
+def test_heading_edit_can_change_the_level(cli):
+    """2026-12-18: `### Intro` as a heading edit makes it a subsection; plain text keeps the level it had."""
+    from dockitchen.engine import store
+    assert cli("new", DOC)[0] == 0
+    assert cli("add", DOC, "draft", "--body", "Draft it.")[0] == 0
+    assert cli("run", DOC, "s001", responses_list=[FIRST])[0] == 0
+    assert cli("add", DOC, "edit", "--scope", "heading", "--target", "h:intro", "--body", "### Intro")[0] == 0
+    assert cli("run", DOC, "s002")[0] == 0
+    assert store.latest_document(DOC, "s002").get("h:intro").level == 3
+    assert cli("add", DOC, "edit", "--scope", "heading", "--target", "h:intro", "--body", "Intro, renamed")[0] == 0
+    assert cli("run", DOC, "s003")[0] == 0
+    h = store.latest_document(DOC, "s003").get("h:intro")
+    assert (h.level, h.text) == (3, "Intro, renamed")

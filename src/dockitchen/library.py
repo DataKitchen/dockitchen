@@ -220,7 +220,11 @@ def page_labels() -> dict:
             continue
         dests.append({"name": n, "label": d["label"], "description": d.get("description") or ""})
     return {"destinations": dests, "reviewer_labels": dict(s.reviewer_labels) if s else {},
-            "include_labels": dict(s.include_labels) if s else {}, "kind_accent": s.kind_accent if s else None}
+            "include_labels": dict(s.include_labels) if s else {}, "kind_accent": s.kind_accent if s else None,
+            # the Slack channel a button press posts its wake-up to (2026-12-18): every person who presses a button
+            # must be a member, or the post fails (Aarthy, 2026-12-14: the old hard-coded channel was private)
+            "wake_channel": str((s.defaults or {}).get("wake_channel") or "") if s else "",
+            "wake_owner": str((s.defaults or {}).get("wake_owner") or "") if s else ""}
 
 
 def last_publish(d: Path):

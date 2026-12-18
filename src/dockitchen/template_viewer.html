@@ -194,15 +194,36 @@ window.WriterTV = (() => {
   // ---- Wake the server's Writer session through Slack (2026-12-02) ----
   // Posts "[dockitchen] <kind> doc=<doc> ref=<ref>" to the alerts channel; the dockitchen_watch minion picks it up.
   // The Library posts doc=library. Best effort: a failure never blocks the press (the record stays in the store).
-  const WAKE_CHANNEL = 'C0CKMUB50T0';
-  async function wakeServer(kind, doc, ref) {
+  // The channel comes from the workspace (`defaults.wake_channel`, in the page's data). Returns '' on success, else
+  // why it failed: 'no-channel', 'no-connector', 'not-in-channel' (the channel is private and the presser is not a
+  // member: the usual cause, Aarthy 2026-12-14) or 'error'.
+  function wakeChannel() { return String(window.DK_WAKE_CHANNEL || ''); }
+  async function wakeWhy(kind, doc, ref) {
+    const ch = wakeChannel();
+    if (!ch) return 'no-channel';
     try {
-      if (!window.claude || !window.claude.use) return false;
+      if (!window.claude || !window.claude.use) return 'no-connector';
       const m = await window.claude.use('mcp');
-      if (!m) return false;
-      await m.callTool('Slack', 'slack_send_message', { channel_id: WAKE_CHANNEL, message: `[dockitchen] ${kind} doc=${doc} ref=${ref || '-'}` });
-      return true;
-    } catch (e) { console.warn('writer: Slack wake-up failed', e && e.code); return false; }
+      if (!m) return 'no-connector';
+      await m.callTool('Slack', 'slack_send_message', { channel_id: ch, message: `[dockitchen] ${kind} doc=${doc} ref=${ref || '-'}` });
+      return '';
+    } catch (e) {
+      const t = String((e && (e.message || e.code)) || e || '').toLowerCase();
+      console.warn('dockitchen: Slack wake-up failed', t);
+      return /channel_not_found|not_in_channel|not found|cannot be found|couldn.t be found|is_archived|restricted/.test(t) ? 'not-in-channel' : 'error';
+    }
+  }
+  let LAST_WHY = '';
+  async function wakeServer(kind, doc, ref) { LAST_WHY = await wakeWhy(kind, doc, ref); return !LAST_WHY; }
+  // What to tell the presser when the wake-up did not go out. The record is saved either way, and the server's
+  // sweep (every 30 minutes) finds a request nobody was woken for, so the press is never lost.
+  function wakeAdvice(why) {
+    const owner = window.DK_WAKE_OWNER ? ` (ask ${window.DK_WAKE_OWNER} to add you)` : '';
+    const later = ' Your request is saved, and the server checks every page for waiting requests every 30 minutes, so it will still run.';
+    if (why === 'not-in-channel') return "Saved, but the server wasn't pinged right away: your Slack can't post to DocKitchen's request channel. It is probably a private channel you aren't in" + owner + '.' + later;
+    if (why === 'no-connector') return "Saved, but the server wasn't pinged right away: this page has no Slack connector. Allow Slack for this page to make requests start within a minute." + later;
+    if (why === 'no-channel') return 'Saved. This workspace has no request channel set (defaults.wake_channel).' + later;
+    return "Saved, but the server wasn't pinged right away (Slack refused the message)." + later;
   }
 
   const el = (t, c, txt) => { const n = document.createElement(t); if (c) n.className = c; if (txt != null) n.textContent = txt; return n; };
@@ -1586,7 +1607,7 @@ window.WriterTV = (() => {
       S.sent[id] = { woke: null }; if (onSaved) onSaved();
       S.recs = [Object.assign({ _id: id }, rec)].concat(S.recs.filter((r) => r._id !== id));
       refresh();
-      S.sent[id].woke = await wakeServer('template-edit', S.o.wakeDoc || S.o.docName || 'library', 'templateedits/' + id);
+      S.sent[id].woke = await wakeServer('template-edit', S.o.wakeDoc || S.o.docName || 'library', 'templateedits/' + id); S.sent[id].why = LAST_WHY;
       refresh();
     } catch (err) {
       S.msg = 'Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access; or ask in chat.';
@@ -1608,7 +1629,7 @@ window.WriterTV = (() => {
     if (r.commit) { d.append(document.createTextNode(' · ')); d.append(el('code', null, String(r.commit).slice(0, 10))); }
     const cv = typeof r.canvas === 'string' && /^https:\/\//.test(r.canvas) ? r.canvas : '';
     if (r.new_doc || cv) { d.append(document.createTextNode(' · ' + (r.new_doc || ''))); if (cv) { const a = el('a', null, ' Open its canvas ↗'); a.href = cv; a.target = '_blank'; a.rel = 'noopener'; d.append(a); } }
-    if (r.status === 'requested' && S.sent[r._id] && S.sent[r._id].woke === false) d.append(document.createTextNode(' · Claude picks it up when a DocKitchen session next looks.'));
+    if (r.status === 'requested' && S.sent[r._id] && S.sent[r._id].woke === false) d.append(document.createTextNode(' · ' + wakeAdvice(S.sent[r._id].why)));
     return d;
   }
   // ---- Stage 2 requests from a canvas: againreq (make another), rulereq (make this a rule), upgradereq (update to vN) ----
@@ -1628,7 +1649,7 @@ window.WriterTV = (() => {
       await db.collection(col).doc(id).set(rec);
       S.sent[id] = { woke: null }; S.reqs = [Object.assign({ _id: id, _col: col }, rec)].concat(S.reqs.filter((r) => r._id !== id));
       if (done) done(); S.form = null; S.msg = ''; refresh(); const h2 = dlg.querySelector('h2'); if (h2) h2.focus({ preventScroll: true });
-      S.sent[id].woke = await wakeServer(kind, S.o.wakeDoc || S.o.docName, col + '/' + id); renderFoot();
+      S.sent[id].woke = await wakeServer(kind, S.o.wakeDoc || S.o.docName, col + '/' + id); S.sent[id].why = LAST_WHY; renderFoot();
     } catch (err) {
       S.msg = 'Could not send' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access; or ask in chat.';
       if (btn) { btn.disabled = false; btn.textContent = 'Try again'; } renderBody();
@@ -1714,7 +1735,7 @@ window.WriterTV = (() => {
       S.sent[id] = { woke: null }; S.confirm = false; S.saveAs = null;
       S.recs = [Object.assign({ _id: id }, rec)].concat(S.recs.filter((r) => r._id !== id));   // show it now; the snapshot confirms it
       refresh();
-      S.sent[id].woke = await wakeServer('template-edit', S.o.wakeDoc || S.o.docName || 'library', 'templateedits/' + id);
+      S.sent[id].woke = await wakeServer('template-edit', S.o.wakeDoc || S.o.docName || 'library', 'templateedits/' + id); S.sent[id].why = LAST_WHY;
       renderFoot();
     } catch (err) {
       S.msg = 'Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. You may need edit access; or ask in chat.';
@@ -1752,6 +1773,6 @@ window.WriterTV = (() => {
     return wrap;
   }
 
-  return { open, close, wakeServer, lineDiff, openForm: (opts, f) => open(Object.assign({}, opts, { form: f })) };
+  return { open, close, wakeServer, wakeAdvice, lastWhy: () => LAST_WHY, lineDiff, openForm: (opts, f) => open(Object.assign({}, opts, { form: f })) };
 })();
 </script>

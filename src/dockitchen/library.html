@@ -391,6 +391,7 @@ dockitchen trust approve --from-audit a.json</pre>
   document.getElementById('theme').onclick = () => { const c = document.getElementById('theme').textContent.replace('Theme: ', ''); setTheme(THEMES[(THEMES.indexOf(c) + 1) % 3]); };
 
   fetch('data.json').then((r) => r.json()).then((d) => {
+    window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || '';
     DOCS = d.docs || []; DELETED = d.deleted || []; TEMPLATES = d.templates || []; CHOICES = d.choices || {}; INCLUDE_LABELS = d.include_labels || {}; ACCENT = d.kind_accent || null; chips(); fillPicker(); document.getElementById('foot').textContent = footLine(d.built); render();
   }).catch(() => { document.getElementById('grid').replaceChildren(el('div', 'empty', 'Could not load the list.')); });
 
@@ -482,7 +483,7 @@ dockitchen trust approve --from-audit a.json</pre>
       const keepT = pick.value; dlg.close(); document.getElementById('form').reset(); pick.value = keepT; for (const k of Object.keys(VALS)) delete VALS[k]; renderInputs();
       // Wake the server's Writer session through Slack (doc=library); without the Slack connector the request waits in the store.
       const woke = await (window.WriterTV ? window.WriterTV.wakeServer('new-doc', 'library', `requests/${id}`) : Promise.resolve(false));
-      if (!woke) DB.collection('requests').doc(id).set(Object.assign({}, req, { status: 'queued', note: 'Saved. Claude picks it up when a DocKitchen session next looks.' })).catch(() => {});
+      if (!woke) DB.collection('requests').doc(id).set(Object.assign({}, req, { status: 'queued', note: window.WriterTV.wakeAdvice(window.WriterTV.lastWhy()) })).catch(() => {});
     } catch (err) {
       fail('Could not save the request' + (err && err.code ? ' (' + err.code + ')' : '') + '. Send your brief to the workspace owner instead.');
     } finally { send.disabled = false; send.textContent = 'Send to Claude'; }

@@ -96,11 +96,15 @@ SRC = PKG.parent
 # a browser confirm). The Missing image box has one "Add image…" button opening the same dialog; no hover Remove button.
 # Same day (re-review): a press on "Yes, remove it" within 400 ms of it appearing (a double click) is ignored and the
 # focus goes to Cancel; the Missing image box's button reads "Image…" when "Use my own picture" is not offered.
+# 2026-12-18 (0.2.12, Aarthy's feedback): the wake-up channel comes from the workspace (`defaults.wake_channel`, set
+# from data.json) instead of a hardcoded channel, a failed wake says why and leaves the request for the server's sweep
+# instead of the presser's own Claude, and the Publish box lists open slots (refusing them), heading warnings and where
+# the document was published. Page behaviour only; nothing reaches a recorded step input.
 ASSET_SHA256 = {
-    "flow_canvas.html": "c326e2e34d2e1f46318e40b601205953a8034177a11d56610dcdec4be4f4ff3e",
+    "flow_canvas.html": "6d2e8005015acbe5376e3c0d03e92fca110fe4d36d8b9c22d51bfa422422bf93",
     "instructions.html": "bc42c6a4e6066fc9b7cea0633a9cbe9353a2006a67093822adb4eeed619547ea",
-    "library.html": "2eaef7b8c8108aa715aeee775ca867c4b90aa9de0536769061bdba16304cdfc9",
-    "template_viewer.html": "89350e1731fb2202b0af167bc1bb63b2f630956cb5e6e4028365eea1e71702c7",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
+    "library.html": "6b621adf3b1fb9413dd55b66f5acf3e3c42d61594cdda2be3f8d3dfe5803d2a2",
+    "template_viewer.html": "6bae43d5bb666eb0acaf7f52439ffc54a94adf1b866cb1bbb799fa5643804f92",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

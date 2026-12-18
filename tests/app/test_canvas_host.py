@@ -40,6 +40,7 @@ STUB = """
   });
   const db = { collection: coll };
   window.__wakes = [];
+  window.DK_WAKE_CHANNEL = 'CTEST';   // a workspace's defaults.wake_channel (2026-12-18); a current page sets it from data.json
   const mcp = { callTool: async (srv, tool, args) => { window.__wakes.push([srv, tool, args.message]); return {}; } };
   const user = { id: async () => 'u-pat', profiles: async () => ({ 'u-pat': { name: 'Pat' } }) };
   window.claude = { use: async (name) => ({ db, user, mcp, comments: {} })[name] || null };

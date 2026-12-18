@@ -40,14 +40,16 @@ def test_page_labels_from_the_workspace(tmp_workspace, monkeypatch):
     assert got == {"destinations": [{"name": "acme-blog", "label": "Acme blog", "description": "A post on the Acme blog"},
                                     {"name": "gdoc", "label": "Google Doc", "description": ""}],
                    "reviewer_labels": {"critic": "critic"},
-                   "include_labels": {"house": "House rules", "extra": "Extra"}, "kind_accent": "^Partner"}
+                   "include_labels": {"house": "House rules", "extra": "Extra"}, "kind_accent": "^Partner",
+                   "wake_channel": "", "wake_owner": ""}
 
 
 def test_page_labels_without_a_workspace_file(tmp_workspace, monkeypatch):
     from dockitchen import library
     tmp_workspace()
     monkeypatch.setattr(tl, "list_destinations", lambda: [])
-    assert library.page_labels() == {"destinations": [], "reviewer_labels": {}, "include_labels": {}, "kind_accent": None}
+    assert library.page_labels() == {"destinations": [], "reviewer_labels": {}, "include_labels": {}, "kind_accent": None,
+                                     "wake_channel": "", "wake_owner": ""}
 
 
 def test_library_and_canvas_payloads_carry_the_labels():

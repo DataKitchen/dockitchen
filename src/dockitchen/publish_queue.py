@@ -235,6 +235,9 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
         if step not in {s.id for s in list_steps(doc)}:
             raise SystemExit(f"no step {step} in {doc}; name one of its steps or leave --step out")
     step = step or _main_step(doc)
+    problem = slot_problem(doc, step)
+    if problem:
+        raise SystemExit(f"not queued: {problem}")
     pin = {"step": step, "doc_sha": _doc_hash(doc, step)} if step and step != "seed" else {}
     out = d / "publish_requests"
     out.mkdir(exist_ok=True)
@@ -284,6 +287,16 @@ def _destination(target: str) -> dict:
     file that exists but does not load raises, as targets() does: never read a broken file as no rules."""
     from dockitchen.engine import templates_lib as tl
     return tl.load_destination(target) if target in tl.list_destinations() else {}
+
+
+def slot_problem(doc: str, step: str | None) -> str | None:
+    """Why `step`'s draft may not be published: it still has an open slot (a `[story needed: ...]` note or an image
+    placeholder, engine/slots.py). None when it has none, or there is no draft yet (that has its own message)."""
+    if not step or step == "seed":
+        return None
+    from dockitchen.engine import store
+    from dockitchen.engine.slots import slots_problem
+    return slots_problem(store.latest_document(doc, step))
 
 
 def panel_problem(doc: str, step: str | None, dest: dict) -> str | None:
@@ -425,7 +438,8 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
         return _refuse(path, req, {**result, "status": "failed",
                                    "error": f"the document at {pinned} changed since this request was made; "
                                             f"request the publish again"}, dry_run)
-    problem = panel_problem(doc, pinned or _main_step(doc), _destination(target))   # unpinned: main's step
+    problem = (slot_problem(doc, pinned or _main_step(doc))
+               or panel_problem(doc, pinned or _main_step(doc), _destination(target)))   # unpinned: main's step
     if problem:
         return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
     if dry_run:
@@ -509,7 +523,8 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     r = resolve(doc, target, settings, head=head, step=step if head else None, direct=True)
     pinned = step if step and step != "seed" else None
     result = {"file": None, "doc": doc, "target": target}
-    problem = panel_problem(doc, pinned or _main_step(doc), _destination(target))
+    problem = (slot_problem(doc, pinned or _main_step(doc))
+               or panel_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
         return {**result, "status": "failed", "error": problem}
     if dry_run:
