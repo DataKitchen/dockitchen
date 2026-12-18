@@ -1,4 +1,4 @@
-# Ported from DataKitchen DataOps TestGen (Apache-2.0); see NOTICE.
+# Ported from dataops-testgen testgen/common/standalone_postgres.py (Apache-2.0, DataKitchen, Inc.)
 """Embedded PostgreSQL (pixeltable-pgserver) for the server's own tables.
 
 The data dir is `<state dir>/pgdata`; the server listens on a Unix socket only. pgserver bundles several majors: a new

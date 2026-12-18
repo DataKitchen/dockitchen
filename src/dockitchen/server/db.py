@@ -1,4 +1,4 @@
-# Ported from DataKitchen DataOps TestGen (Apache-2.0); see NOTICE.
+# Ported from dataops-testgen testgen/common/models/__init__.py (Apache-2.0, DataKitchen, Inc.)
 """SQLAlchemy engine and session helpers for the server's database."""
 from __future__ import annotations
 
