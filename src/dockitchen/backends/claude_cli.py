@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from dockitchen import portable
+from dockitchen.backends import env as _env
 
 from . import BackendError, Completion, contract_completion
 
@@ -56,7 +57,7 @@ class ClaudeCLI:
             # Fresh empty cwd: no CLAUDE.md, project memory or skills get loaded.
             with tempfile.TemporaryDirectory(prefix="writer-claude-") as cwd:
                 proc = subprocess.run([portable.exe(cmd[0]), *cmd[1:]], input=user, capture_output=True, text=True,
-                                      timeout=TIMEOUT_S, cwd=cwd)
+                                      timeout=TIMEOUT_S, cwd=cwd, env=_env.backend_env(self.name))
         except subprocess.TimeoutExpired as e:
             raise BackendError(f"claude -p timed out after {TIMEOUT_S}s") from e
         except OSError as e:

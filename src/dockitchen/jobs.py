@@ -247,7 +247,8 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
                "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
                "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {})}
         _write(d / "job.json", job)
-        env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root), PROGRESS_ENV: "1"}
+        from dockitchen.backends import default_backend_name, env as backend_env
+        env = backend_env.worker_env(default_backend_name(), None, root, extra=backend_env.tuning())
         try:
             proc = portable.popen_group(portable.dockitchen_cmd("job", "run", job_id), cwd=root,
                                         env=portable.dockitchen_env(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

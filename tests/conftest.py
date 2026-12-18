@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -312,3 +313,17 @@ def _fake_cli_tools(monkeypatch, tmp_path_factory):
                  f"sys.stderr.write('real {name} must not run in tests: ' + ' '.join(sys.argv[1:]))\n"
                  "sys.exit(99)\n")
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+TEST_HOOK_PREFIXES = ("JOB_TEST_", "JOBS_TEST_", "SYNC_TEST_", "JOBS_PANEL_", "FAKE_")
+
+
+@pytest.fixture(autouse=True)
+def _workers_see_test_hooks(monkeypatch):
+    """Job workers get an allowlisted environment (Task 8). Tests that plant a sitecustomize hook on PYTHONPATH
+    and steer it with their own variables pass those through too; production passes none of them."""
+    from dockitchen.backends import env as backend_env
+    real = backend_env.tuning
+    monkeypatch.setattr(backend_env, "tuning", lambda environ=None: {
+        **real(*([environ] if environ is not None else [])),
+        **{k: v for k, v in os.environ.items() if k == "PYTHONPATH" or k.startswith(TEST_HOOK_PREFIXES)}})

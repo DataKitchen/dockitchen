@@ -15,8 +15,8 @@ from dockitchen.backends.images import NoImageBackend, get_image_backend
 def _patch(monkeypatch, result):
     seen = {}
 
-    def fake_run(cmd, input, capture_output, text, timeout, cwd=None):
-        seen.update(cmd=cmd, input=input, timeout=timeout, cwd=cwd)
+    def fake_run(cmd, input, capture_output, text, timeout, cwd=None, env=None):
+        seen.update(cmd=cmd, input=input, timeout=timeout, cwd=cwd, env=env)
         if isinstance(result, Exception):
             raise result
         return result(cmd)

@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from dockitchen import portable
+from dockitchen.backends import env as _env
 
 from . import BackendError, Completion, contract_completion
 
@@ -43,7 +44,8 @@ class CodexCLI:
                    "--output-last-message", str(last), "-"]
             try:
                 proc = portable.popen_group(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE, text=True, cwd=cwd)
+                                            stderr=subprocess.PIPE, text=True, cwd=cwd,
+                                            env=_env.backend_env(self.name))
             except FileNotFoundError:
                 raise BackendError("codex not on PATH; install the Codex CLI or pick another backend "
                                    "(dockitchen connect model)") from None
