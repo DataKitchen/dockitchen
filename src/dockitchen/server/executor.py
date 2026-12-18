@@ -27,7 +27,7 @@ from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import budgets
 from dockitchen.server.busy import BudgetExceeded, Busy, busy_result
-from dockitchen.server.config import ServerConfig
+from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.models import BackendPause, Job, JobStatus
 
 LOG = logging.getLogger("dockitchen.server.executor")
@@ -49,12 +49,12 @@ def _time(value) -> datetime | None:
 
 
 class Executor:
-    def __init__(self, engine: Engine, root: Path, cfg: ServerConfig, backend_kind: Callable[[str], Kind],
+    def __init__(self, engine: Engine, root: Path, cfg: ServerConfig, backend_kind: Callable[[str], Kind] | None = None,
                  clock: Callable[[], datetime] = utcnow):
         self.engine = engine
         self.root = Path(root).resolve()
         self.cfg = cfg
-        self.backend_kind = backend_kind
+        self.backend_kind = backend_kind or budgets.kind_of      # litellm and anthropic are API spend
         self.clock = clock
         self._sessions = sessionmaker(engine, expire_on_commit=False)
         self._lock = threading.RLock()      # row transitions (submit, cancel, claim and settle)
@@ -355,6 +355,8 @@ class Executor:
         for name in others:
             creds = backend_env.backend_env(name, os.environ, models.secret if isinstance(models.secret, dict) else None)
             out.update({k: v for k, v in creds.items() if k not in backend_env.BASE})
+        out["DOCKITCHEN_SERVER_JOB"] = "1"      # the dollar-billed backends then refuse a model prices.py cannot price
+        out["WRITER_BACKEND"] = resolved_backend(self.cfg)      # the server's choice, whatever env.tuning() carried
         return out
 
     # --- cancel and reconcile ---

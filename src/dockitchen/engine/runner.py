@@ -400,8 +400,13 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
                 f"  tokens: {c.input_tokens} in, {c.output_tokens} out",
                 f"  duration: {c.duration_s}s"]
     if getattr(c, "cost_usd", None) is not None:
-        r.lines.append(f"  cost: ${c.cost_usd:.4f}")
+        r.lines.append(cost_line(c))
     return c
+
+
+def cost_line(c) -> str:
+    """call.md's line for a priced call; the server's spend (jobs._spend) sums these."""
+    return f"  cost: ${c.cost_usd:.4f}"
 
 
 def _prompt_md(system: str, user: str) -> str:
