@@ -13,6 +13,7 @@ import os
 import threading
 from collections import Counter
 from collections.abc import Callable
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
@@ -22,9 +23,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from dockitchen import jobs
+from dockitchen.server import budgets
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
-from dockitchen.server.busy import Busy, busy_result
+from dockitchen.server.busy import Busy, BudgetExceeded, busy_result
 from dockitchen.server.config import ServerConfig
 from dockitchen.server.models import BackendPause, Job, JobStatus
 
@@ -104,6 +106,8 @@ class Executor:
                                  .order_by(Job.created)).first()
                 if live is not None:
                     raise Busy(busy_result(live, self._name(live)))
+            budgets.check(s, req.requester.user_id, self.backend_kind(req.backend or ""), req.estimate_calls,
+                          self.clock(), self.cfg.budgets, at="submit", kind_of=self._kind_of)
             job_id = jobs.enqueue(self.root, req)
             try:
                 row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.user_id,
@@ -118,6 +122,9 @@ class Executor:
                 self._discard(job_id)
                 raise
         return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
+
+    def _kind_of(self, backend: str) -> str:
+        return self.backend_kind(backend)
 
     def _discard(self, job_id: str) -> None:
         import shutil
@@ -201,8 +208,8 @@ class Executor:
     def _copy(self, row: Job, job: dict) -> None:
         """made_commit, cost and the usage limit's reset time, from job.json into the row."""
         row.made_commit = bool(job.get("made_commit")) or self._moved_on(job)
-        if job.get("cost_usd") is not None:
-            row.cost_usd = job["cost_usd"]
+        if job.get("cost_usd") is not None:     # a job that paused or was lost and ran again keeps what it spent
+            row.cost_usd = (row.cost_usd or 0) + Decimal(str(job["cost_usd"]))
         limit = job.get("usage_limit")
         if isinstance(limit, dict) and limit.get("resets_at"):
             row.resets_at = _time(limit["resets_at"])
@@ -294,6 +301,11 @@ class Executor:
                         cap = self.cfg.caps.subscription if kind == "subscription" else self.cfg.caps.api
                         if _canon(backend) in paused or by_kind[kind] >= cap:
                             continue
+                    try:
+                        budgets.check(s, row.requester_id or "", kind, row.estimate_calls or 0, now, self.cfg.budgets,
+                                      at="claim", exclude_job=row.id, kind_of=self._kind_of)
+                    except BudgetExceeded:      # stays queued; asked again each tick (a new UTC day lifts the daily one)
+                        continue
                     row.status, row.claimed = JobStatus.RUNNING.value, now
                     total += 1
                     by_kind[kind] += 1

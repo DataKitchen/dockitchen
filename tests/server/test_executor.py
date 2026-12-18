@@ -616,3 +616,50 @@ def test_pause_is_keyed_by_the_canonical_backend_name(mk, clock):
     ex.submit(req("alpha", alias))
     ex.tick()
     assert [r.status for r in rows(ex).values()] == ["queued"]
+
+
+# --- Task 11: budgets at submit and at claim, spend from job.json ---
+
+from sqlalchemy.orm import Session  # noqa: E402
+from decimal import Decimal  # noqa: E402
+from dockitchen.server.busy import BudgetExceeded  # noqa: E402
+from dockitchen.server.models import Job  # noqa: E402
+
+def _req(ws, doc="beta", n=1):
+    return jobs.JobRequest(tool="draft", doc=doc, calls=[["status"]], files={}, requester=ME,
+                           backend="claude-cli", estimate_calls=n)
+
+
+def test_executor_refuses_at_submit_with_the_budget_result(mk, ws):
+    from dockitchen.server.config import Budgets as Bu
+    ex = mk(budgets=Bu(daily_calls=5, api_monthly_usd=10.0))
+    with pytest.raises(BudgetExceeded) as e:
+        ex.submit(_req(ws, n=6))
+    assert e.value.result["budget"] == "daily"
+    assert not list((ws.root / jobs.DIR).glob("*/job.json")) if (ws.root / jobs.DIR).exists() else True
+
+
+def test_executor_leaves_row_queued_when_claim_is_over_budget(mk, ws, clock):
+    from dockitchen.server.config import Budgets as Bu
+    ex = mk(budgets=Bu(daily_calls=5, api_monthly_usd=10.0))
+    out = ex.submit(_req(ws, n=3))
+    with Session(ex.engine) as s:
+        s.add(Job(id="direct", tool="draft", requester_id=ME.user_id, backend="claude-cli", estimate_calls=4,
+                  claimed=clock(), status="done"))
+        s.commit()
+    ex.tick()
+    with Session(ex.engine) as s:
+        assert s.get(Job, out["job"]).status == "queued"
+
+
+def test_settle_adds_cost_to_the_row(mk, ws, clock):
+    ex = mk()
+    out = ex.submit(_req(ws, n=1))
+    with Session(ex.engine) as s:
+        s.get(Job, out["job"]).status, s.get(Job, out["job"]).claimed = "running", clock()
+        s.commit()
+    jobs._update(ws.root / jobs.DIR / out["job"], status="done", cost_usd=1.25)
+    ex.tick()
+    with Session(ex.engine) as s:
+        row = s.get(Job, out["job"])
+        assert row.status == "done" and row.cost_usd == Decimal("1.25")

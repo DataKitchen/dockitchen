@@ -343,7 +343,7 @@ def requeue(job_id: str, root: Path) -> None:
     with _lock(d.parent.parent.parent):
         job = {k: v for k, v in _load(d).items()
                if k not in ("locked", "code", "finished_at", "usage_limit", "dropped", "step", "path",
-                                                       "made_commit", "start_head")}
+                                                       "made_commit", "start_head", "cost_usd")}
         _write(d / "job.json", {**job, "status": "queued", "pid": None, "steps_before_call": None,
                                 "call_started_at": None, "added_steps": [], "ran_steps": []})
         for name in ("result.json",):
@@ -442,6 +442,7 @@ def run(job_id: str, root: Path | None = None) -> int:
     d = _folder(job_id, root)
     root = d.parent.parent.parent
     alive = portable.hold_lock(d / ALIVE)       # held until this process ends; its calls hold it with it
+    began = time.time()
     with _lock(root):
         job = _load(d)
         if job.get("status") != "running":      # cancelled, marked lost or ended before this worker got here: run nothing
@@ -462,14 +463,40 @@ def run(job_id: str, root: Path | None = None) -> int:
     if code not in (0, 1) and limit is None:        # 75 with its usage_limit object is the one other code kept
         code = 2
     obj = {**obj, "code": code} if "error" in obj else obj
+    cost = _spend(root, job.get("doc"), began)
     with _lock(root):
         if _load(d).get("status") == "running":     # a cancel that won the race keeps its word
             _write(d / "result.json", obj)
             extra = {"usage_limit": limit} if limit else {}
             _write(d / "job.json", {**_load(d), "status": "paused" if limit else "failed" if code == 2 else "done",
-                                    "code": code, "step": step, "path": path, "finished_at": _now(), **extra})
+                                    "code": code, "step": step, "path": path, "finished_at": _now(), **extra,
+                                    **({"cost_usd": cost} if cost is not None else {})})
     alive.close()
     return code
+
+
+_COST = re.compile(r"^\s*cost: \$([0-9]+(?:\.[0-9]+)?)\s*$", re.M)
+
+
+def _spend(root: Path, doc: str | None, since: float) -> float | None:
+    """USD the model calls of `doc` made since `since` (a unix time) cost: the `cost:` lines of every call.md written
+    then (backends that price a call, `backends/prices.py`, record one). None when none did: a subscription backend
+    (claude -p) reports no dollars, so it adds nothing to the API cap."""
+    if not doc:
+        return None
+    total, found = 0.0, False
+    try:
+        for f in (_docs_dir(root) / doc / "build").glob("*/runs/*/call.md"):
+            try:
+                if f.stat().st_mtime < since - 1:
+                    continue
+                for m in _COST.finditer(f.read_text(encoding="utf-8", errors="replace")):
+                    total, found = total + float(m.group(1)), True
+            except OSError:
+                continue
+    except Exception:  # noqa: BLE001 - a folder that does not read: the job's cost is unknown, never a failure
+        return None
+    return round(total, 6) if found else None
 
 
 def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None,
