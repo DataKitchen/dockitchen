@@ -696,7 +696,7 @@ def _build(docname: str, light: bool = False):
                 dests = sorted(kinfo["destinations"], key=lambda d: d.get("name") != dest) if dest else kinfo["destinations"]
                 nodes.append({"id": pub_id, "kind": "publish", "x": px, "y": last["y"] + last.get("h", 230) / 2 - 55, "w": 240, "h": 110,
                               "title": "Published" if published else "Publish", "summary": "", "suggest": dest or kinfo["publish_target"],
-                              "destinations": dests, "head": name, "lane": name,
+                              "destinations": dests, "head": name, "lane": name, "open_slots": _open_slots(docname, last), "heading_warnings": _heading_warnings(docname, last),
                               "tabs": [{"label": "Publish", "text": "", "edit": None, "publish": True}]})
                 edges.append({"from": last["id"], "to": pub_id, "label": "", "dashed": True})
                 frames.append({"title": "Publish", "x": px - 40, "y": last["y"] + last.get("h", 230) / 2 - 105, "w": 320, "h": 210,
@@ -715,6 +715,7 @@ def _build(docname: str, light: bool = False):
         suggest = kinfo["publish_target"]
         pub = {"id": "publish", "kind": "publish", "x": px, "y": last["y"] + last.get("h", 230) / 2 - 55, "w": 240, "h": 110,
                "title": "Publish", "summary": "", "suggest": suggest, "destinations": kinfo["destinations"],
+               "open_slots": _open_slots(docname, last), "heading_warnings": _heading_warnings(docname, last),
                "tabs": [{"label": "Publish", "text": "", "edit": None, "publish": True}]}
         one_head = [(k, h or {}) for k, h in (cfg.get("heads") or {}).items() if _chain(all_steps, str((h or {}).get("step") or ""))]
         if len(one_head) == 1:      # one version left: this Publish publishes it (the request names its head)
@@ -751,7 +752,7 @@ def _build(docname: str, light: bool = False):
     out = {"doc": docname, "title": title, "labels": labels, "reviewers": reviewers, "auto_meta": meta_auto, "template": template_data(docname), "prune": prune,
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
            "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures(),
-           **page_labels()}
+           **page_labels(), "published_to": _published_to(docname)}
     if status == "Waiting for your picks":      # the canvas opens its text panel where the picks wait
         out["picks"] = picks_box(nodes, pick, lane_picks if lanes else [], lanes or [], cfg.get("current"))
     if lane_rows:       # only with heads: a document without them builds exactly as before
@@ -848,6 +849,50 @@ def _planned(docname, steps, node, edge, frames, x, rel, seed_now, model: str) -
     except Exception:  # noqa: BLE001  (an odd template still draws)
         pass
     return f"Not run yet: {calls} model call{'s' if calls != 1 else ''}", calls
+
+
+def _open_slots(doc: str, node: dict | None) -> list[dict]:
+    """The open slots (engine/slots.py) in a draft box's document: what greys out the Publish oval after it. [] when
+    the box has no run or the draft cannot be read; a canvas must never fail over this."""
+    if not node or not str(node.get("id", "")).endswith("-out"):
+        return []
+    try:
+        from dockitchen.engine import store
+        from dockitchen.engine.slots import open_slots
+        d = store.latest_document(doc, str(node["id"])[:-4])
+        return open_slots(d) if d is not None else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _heading_warnings(doc: str, node: dict | None) -> list[str]:
+    """heading_warnings (engine/slots.py) for a draft box's document; [] when it cannot be read."""
+    if not node or not str(node.get("id", "")).endswith("-out"):
+        return []
+    try:
+        from dockitchen.engine import store
+        from dockitchen.engine.slots import heading_warnings
+        d = store.latest_document(doc, str(node["id"])[:-4])
+        return heading_warnings(d) if d is not None else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _published_to(doc: str) -> list[dict]:
+    """What published.json records (2026-12-18), for the Publish box to say where the document went and when:
+    [{target, slug, at, step, head}], newest first; [] when nothing was published or the file cannot be read."""
+    try:
+        from dockitchen.engine.config import doc_paths
+        f = doc_paths(doc).root / "published.json"
+        data = json.loads(f.read_text()) if f.is_file() else {}
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for key, rec in (data.items() if isinstance(data, dict) else []):
+        if isinstance(rec, dict):
+            out.append({"target": key.split("@")[0], "slug": rec.get("slug"), "at": rec.get("at"),
+                        "step": rec.get("step"), "head": rec.get("head")})
+    return sorted(out, key=lambda r: str(r.get("at") or ""), reverse=True)
 
 
 def template_data(docname: str) -> dict:

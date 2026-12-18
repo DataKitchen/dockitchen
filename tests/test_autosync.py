@@ -706,3 +706,15 @@ def test_failed_step_commit_warns_the_next_will_refuse(capsys, ws):
     assert code == 0, out + err
     assert any("the next step command on demo will refuse until these are committed" in w
                for w in json.loads(out)["warnings"])
+
+
+def test_publish_request_refuses_a_draft_with_an_open_slot(capsys, ws):
+    """Open slots (2026-12-18): a `[story needed: …]` note left by the writer is never queued for publishing."""
+    drafted(capsys, ws)
+    body = "<text># Title\n\nA real paragraph. [story needed: one real support ticket]</text>"
+    code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", responses=[body])
+    assert code == 0, out + err
+    with pytest.raises(SystemExit) as e:
+        call(capsys, ws, "publish-queue", "request", "demo", "page", "--by", "chris")
+    assert "open slot" in str(e.value) and "story needed" in str(e.value)
+    assert not list((ws["root"] / "docs" / "demo").glob("publish_requests/*.yaml"))

@@ -1324,7 +1324,12 @@ def cmd_check_shape(args) -> int:
         _bad(f"{step} has no document yet")
     required, checks = shape_for_doc(doc)
     probs = tl.shape_problems(d.render(markers=False), required, checks)
-    jsonout.put(doc=doc, step=step, problems=list(probs))
+    from dockitchen.engine.slots import heading_warnings, open_slots
+    warns = heading_warnings(d) + [f"open slot {s['id']}: {s['text']} (publishing refuses it)" for s in open_slots(d)]
+    jsonout.put(doc=doc, step=step, problems=list(probs), heading_warnings=heading_warnings(d),
+                open_slots=open_slots(d))
+    for w in warns:
+        print(f"WARN {w}")
     if not probs:
         print(f"{doc} {step}: shape ok ({', '.join(required)})")
         return OK
