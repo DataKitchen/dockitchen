@@ -1,4 +1,3 @@
-# Ported from dataops-testgen testgen/common/models/__init__.py (Apache-2.0, DataKitchen, Inc.)
 """ORM classes for the base schema (`dbupgrade/0001_base.sql`). Later tables add their class with their migration."""
 from __future__ import annotations
 
