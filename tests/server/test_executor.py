@@ -1,0 +1,544 @@
+"""Step 2.6 M0, Task 10: the jobs table and the executor: caps, the busy result, cancel, reconcile, pause."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+import json_cases
+from dockitchen import jobs, portable
+from dockitchen.identity import Requester
+from dockitchen.server import dbupgrade
+from dockitchen.server.config import Caps, ModelSetting, ServerConfig
+from dockitchen.server.executor import Executor
+from dockitchen.server.busy import Busy
+
+pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX process groups")
+
+# In a worker or a job's call (a sitecustomize on PYTHONPATH, which conftest hands workers): JOB_TEST_BLOCK_DIR makes the
+# model call start a helper in a session of its own and wait forever (a file named for the call's pid holds the helper's);
+# JOB_TEST_DUMP dumps the worker's environment.
+HOOK = """import os, sys
+dump = os.environ.get("JOB_TEST_DUMP")
+if dump and sys.argv[1:3] == ["job", "run"]:
+    import json
+    open(dump + "." + sys.argv[3], "w").write(json.dumps(dict(os.environ)))
+d = os.environ.get("JOB_TEST_BLOCK_DIR")
+if d and sys.argv[1:3] == ["--json", "run"]:
+    import subprocess, time
+    from dockitchen.backends import fake
+    def complete(self, system, user, model, read_dirs=None):
+        helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)
+        with open(os.path.join(d, str(os.getpid())), "w") as f:
+            f.write(str(helper.pid))
+        while True:
+            time.sleep(0.05)
+    fake.FakeBackend.complete = complete
+"""
+
+ME = Requester("aarthy", "Aarthy", "aarthy@example.com", "mcp")
+T0 = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+def build_ws(base: Path, monkeypatch=None):
+    f = json_cases.build(base)
+    for doc in ("beta", "gamma"):
+        json_cases._must(["new", doc, "--template", "post", "--input", f"title={doc}", "--input", "audience=x"],
+                         f.env, f.root)
+    git(f.root, "add", "-A")
+    git(f.root, "commit", "-qm", "more docs")
+    return f
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    f = build_ws(tmp_path / "a")
+    for k in json_cases.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(f.root)
+    return f
+
+
+@pytest.fixture
+def hook(tmp_path, monkeypatch):
+    """Workers get the test hook (conftest hands them PYTHONPATH and the JOB_TEST_ variables)."""
+    d = tmp_path / "hook"
+    d.mkdir()
+    (d / "sitecustomize.py").write_text(HOOK)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(d), os.environ.get("PYTHONPATH")])))
+
+
+@pytest.fixture
+def hooked(tmp_path, hook, monkeypatch):
+    """The folder the blocked calls note their pids in."""
+    pids = tmp_path / "pids"
+    pids.mkdir()
+    monkeypatch.setenv("JOB_TEST_BLOCK_DIR", str(pids))
+    return pids
+
+
+@pytest.fixture
+def engines(pg):
+    made = []
+
+    def make(uri=None):
+        eng = create_engine(uri or pg)
+        dbupgrade.upgrade(eng)
+        made.append(eng)
+        return eng
+    yield make
+    for e in made:
+        e.dispose()
+
+
+@pytest.fixture
+def clock():
+    box = [T0]
+
+    class Clock:
+        def __call__(self):
+            return box[0]
+
+        def set(self, t):
+            box[0] = t
+    return Clock()
+
+
+@pytest.fixture
+def mk(ws, engines, clock, tmp_path):
+    """Executor factory; at the end every job still running is stopped and no helper is left."""
+    made = []
+
+    def make(workspace=None, engine=None, caps=Caps(server=2, subscription=2, api=4), kind=None, models=None, **cfg):
+        w = workspace or ws
+        config = ServerConfig(state_dir=tmp_path / "state", workspace=w.root, caps=caps,
+                              models=models or ModelSetting(), **cfg)
+        ex = Executor(engine or engines(), w.root, config,
+                      kind or (lambda b: "subscription" if b == "claude-cli" else "api"), clock=clock)
+        made.append(ex)
+        return ex
+    yield make
+    for ex in made:
+        ex.stop(drain=False)
+        with ex.engine.connect() as c:
+            ids = [r[0] for r in c.execute(text("SELECT id FROM job WHERE status = 'running'"))]
+        for jid in ids:
+            try:
+                ex.cancel(jid, ME)
+            except Exception:
+                pass
+    for proc in list(jobs._procs.values()):
+        try:
+            portable.kill_group(proc)
+        except Exception:
+            pass
+    time.sleep(0.2)
+    for f in (tmp_path / "pids").glob("*") if (tmp_path / "pids").is_dir() else ():
+        try:
+            os.kill(int(f.read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+
+def req(doc="alpha", backend="claude-cli", tool="rebuild", calls=None, requester=ME):
+    calls = calls or [["add", doc, "revise", "--body", "Shorter."], ["run", doc, "{step}", "--no-review", "--no-steps"]]
+    return jobs.JobRequest(tool=tool, doc=doc, calls=calls, files={}, requester=requester, backend=backend,
+                           estimate_calls=1)
+
+
+def quick(doc="alpha", backend="claude-cli"):
+    return req(doc, backend, "status", [["status", doc]])
+
+
+def rows(ex):
+    with ex.engine.connect() as c:
+        return {r.id: r for r in c.execute(text("SELECT * FROM job ORDER BY created"))}
+
+
+def status_of(ex, job):
+    return rows(ex)[job].status
+
+
+def until(ex, cond, timeout=90):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        ex.tick()
+        if cond():
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"timed out: {[(r.doc, r.status) for r in rows(ex).values()]}")
+
+
+def blocked(pids: Path, n: int) -> list[tuple[int, int]]:
+    """Wait until `n` calls are blocked: [(call pid, helper pid)]."""
+    end = time.monotonic() + 90
+    while time.monotonic() < end:
+        found = [(int(f.name), int(f.read_text())) for f in pids.iterdir() if f.read_text()]
+        if len(found) >= n:
+            return found
+        time.sleep(0.05)
+    raise AssertionError(f"only {len(list(pids.iterdir()))} calls blocked")
+
+
+def gone(pid: int, timeout: float = 10) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if not out or out.startswith("Z"):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_second_job_same_doc_busy_other_docs_queue(mk, hooked):
+    ex = mk(caps=Caps(server=2, subscription=2, api=4))
+    first = ex.submit(req("alpha"))
+    assert first["status"] == "queued" and first["doc"] == "alpha" and first["position"] == 1
+    with pytest.raises(Busy) as busy:
+        ex.submit(req("alpha"))
+    assert busy.value.result["job"] == first["job"]
+    assert busy.value.result["busy"] and busy.value.result["by"] == "Aarthy"
+    assert busy.value.result["line"].startswith("Busy: Aarthy (via Claude Code) is running Rebuild (started ")
+    ex.submit(req("beta"))
+    third = ex.submit(req("gamma"))
+    assert third["position"] == 3
+    ex.tick()
+    by_doc = {r.doc: r.status for r in rows(ex).values()}
+    assert by_doc == {"alpha": "running", "beta": "running", "gamma": "queued"}
+    with pytest.raises(Busy):               # a running doc is busy too
+        ex.submit(req("beta"))
+
+
+def test_backend_cap(mk, hooked):
+    ex = mk(caps=Caps(server=4, subscription=1, api=4))
+    ex.submit(req("alpha", "claude-cli"))
+    ex.submit(req("beta", "claude-cli"))
+    ex.submit(req("gamma", "anthropic"))
+    ex.tick()
+    assert {r.doc: r.status for r in rows(ex).values()} == {"alpha": "running", "beta": "queued", "gamma": "running"}
+
+
+def test_server_cap_holds_even_under_backend_caps(mk, hooked):
+    ex = mk(caps=Caps(server=1, subscription=2, api=4))
+    ex.submit(req("alpha"))
+    ex.submit(req("beta"))
+    ex.tick()
+    assert sorted(r.status for r in rows(ex).values()) == ["queued", "running"]
+
+
+def test_queued_job_json_starts_queued_and_runs_in_created_order(mk):
+    ex = mk(caps=Caps(server=1, subscription=1, api=1))
+    a = ex.submit(quick("alpha"))["job"]
+    b = ex.submit(quick("beta"))["job"]
+    assert jobs.status(a, ex.root)["status"] == "queued"
+    ex.tick()
+    assert (status_of(ex, a), status_of(ex, b)) == ("running", "queued")     # created order, one at a time
+    until(ex, lambda: status_of(ex, b) == "done")
+    r = rows(ex)
+    assert r[a].status == "done" and r[a].finished and r[a].started and r[a].pid
+
+
+def test_failed_job_row_carries_its_error(mk):
+    ex = mk()
+    j = ex.submit(quick("nosuchdoc"))["job"]
+    until(ex, lambda: status_of(ex, j) == "failed")
+    assert rows(ex)[j].error
+
+
+def test_cancel_mid_run_leaves_no_child_and_row_cancelled(mk, ws, hooked):
+    ex = mk()
+    heads = (ws.docs / "alpha" / "heads.yaml")
+    before_steps = jobs.step_ids(ws.root, "alpha")
+    porcelain = lambda: git(ws.root, "status", "--porcelain", "--", ":!docs/alpha/flow")    # flow/ is a cache every command rewrites
+    before_porcelain = porcelain()
+    before_heads = heads.read_bytes() if heads.exists() else None
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    worker = rows(ex)[j].pid
+    assert worker and os.getpgid(worker) == worker
+    tree = set(jobs._tree(worker))
+    assert {call, helper} <= tree
+    t0 = time.monotonic()
+    out = ex.cancel(j, ME)
+    assert out["status"] == "cancelled" and time.monotonic() - t0 < jobs.CANCEL_GRACE_S + 5
+    assert all(gone(p) for p in tree)                                        # a: no process of the tree is left
+    with pytest.raises(ProcessLookupError):
+        os.killpg(worker, 0)
+    assert status_of(ex, j) == "cancelled"                                    # b
+    assert porcelain() == before_porcelain                                    # c: nothing half-written stays
+    assert jobs.step_ids(ws.root, "alpha") == before_steps                    # d: the document is as it was
+    assert (heads.read_bytes() if heads.exists() else None) == before_heads
+    assert not portable.lock_held(ws.root / jobs.DIR / j / jobs.ALIVE)
+    time.sleep(0.6)
+    ex.tick()
+    assert status_of(ex, j) == "cancelled"                                    # no later settle overwrites it
+
+
+def test_cancel_queued_job(mk):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    assert ex.cancel(j, ME)["status"] == "cancelled"
+    assert status_of(ex, j) == "cancelled" and jobs.status(j, ex.root)["status"] == "cancelled"
+    ex.tick()
+    assert status_of(ex, j) == "cancelled"
+    ex.submit(req("alpha"))                 # the doc is free again
+
+
+def kill_worker(ex, j, helper):
+    worker = rows(ex)[j].pid
+    os.killpg(worker, signal.SIGKILL)
+    os.kill(helper, signal.SIGKILL)
+    proc = jobs._procs.pop(j, None)
+    if proc is not None:
+        proc.wait(timeout=10)
+
+
+def test_reconcile_marks_lost_and_requeues_uncommitted(mk, ws, hooked):
+    ex = mk()
+    before = jobs.step_ids(ws.root, "alpha")
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    assert len(jobs.step_ids(ws.root, "alpha")) == len(before) + 1          # the call had added its step
+    kill_worker(ex, j, helper)
+    restarted = mk()                                                          # the server restarted
+    assert restarted.reconcile() == [j]
+    row = rows(restarted)[j]
+    assert row.status == "queued" and row.made_commit is False and row.pid is None
+    assert jobs.step_ids(ws.root, "alpha") == before                          # what it left half done is dropped
+    assert jobs.status(j, ws.root)["status"] == "queued"
+    assert rows(restarted)[j].created == rows(ex)[j].created                  # it keeps its place
+
+
+def test_reconcile_lost_with_commit_not_requeued(mk, ws, hooked):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    jobs._update(ws.root / jobs.DIR / j, made_commit=True, cost_usd=0.25)
+    kill_worker(ex, j, helper)
+    restarted = mk()
+    assert restarted.reconcile() == [j]
+    row = rows(restarted)[j]
+    assert row.status == "lost" and row.made_commit is True and float(row.cost_usd) == 0.25
+    restarted.tick()
+    assert status_of(restarted, j) == "lost"
+
+
+def test_reconcile_leaves_a_live_worker_alone(mk, hooked):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    restarted = mk()
+    assert restarted.reconcile() == []
+    assert status_of(restarted, j) == "running"
+
+
+CLAUDE_SHIM = '''#!%s
+import json, sys
+sys.stdin.read()
+print(json.dumps({"type": "result", "is_error": True, "result": %r}))
+sys.exit(1)
+''' % (sys.executable, "%s")
+
+
+def hit_limit(tmp_path, monkeypatch, message):
+    """Model calls answer with `message` (a usage limit) from a claude shim on PATH."""
+    b = tmp_path / "limitbin"
+    b.mkdir(exist_ok=True)
+    (b / "claude").write_text(CLAUDE_SHIM.replace("%s", message))
+    (b / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("WRITER_BACKEND", "claude-cli")
+
+
+def limited(ex, doc, backend="claude-cli"):
+    j = ex.submit(req(doc, backend))["job"]
+    until(ex, lambda: status_of(ex, j) == "queued" and rows(ex)[j].claimed is None and pauses(ex))
+    return j
+
+
+def pauses(ex):
+    with ex.engine.connect() as c:
+        return {r.backend: r.until for r in c.execute(text("SELECT backend, until FROM backend_pause"))}
+
+
+def test_paused_backend_holds_queue_and_requeues(mk, monkeypatch, clock, tmp_path):
+    ex = mk(caps=Caps(server=1, subscription=1, api=1))
+    resets = T0 + dt.timedelta(hours=2)
+    hit_limit(tmp_path, monkeypatch, f"Claude AI usage limit reached|{int(resets.timestamp())}")
+    a = limited(ex, "alpha")
+    assert pauses(ex) == {"claude-cli": resets}
+    assert rows(ex)[a].resets_at == resets
+    b = ex.submit(req("beta"))["job"]
+    g = ex.submit(quick("gamma", "fake"))["job"]
+    until(ex, lambda: status_of(ex, g) == "done")                              # a backend that is not paused goes on
+    assert status_of(ex, a) == "queued" and status_of(ex, b) == "queued"      # the pause holds the queue
+    clock.set(resets + dt.timedelta(seconds=1))
+    ex.tick()
+    assert pauses(ex) == {}
+    r = rows(ex)
+    assert r[a].status == "running" and r[b].status == "queued"               # the head of the queue goes first, by created
+
+
+def test_pause_without_reset_uses_15_minutes(mk, monkeypatch, clock, tmp_path):
+    ex = mk()
+    hit_limit(tmp_path, monkeypatch, "5-hour limit reached")
+    limited(ex, "alpha")
+    assert pauses(ex) == {"claude-cli": T0 + dt.timedelta(minutes=15)}
+
+
+def test_pause_is_configurable_and_lifts(mk, clock):
+    ex = mk(pause_retry_s=60)
+    ex.pause("claude-cli", T0 + dt.timedelta(seconds=60))
+    ex.submit(quick("alpha"))
+    ex.tick()
+    assert [r.status for r in rows(ex).values()] == ["queued"]
+    clock.set(T0 + dt.timedelta(seconds=61))
+    until(ex, lambda: [r.status for r in rows(ex).values()] == ["done"])
+
+
+def test_executors_of_two_instances_independent(mk, tmp_path, monkeypatch, pg, engines, hooked):
+    eng_b_uri = make_url(pg).set(database="instance_b")
+    ctl = create_engine(pg, isolation_level="AUTOCOMMIT")
+    with ctl.connect() as c:
+        c.execute(text("DROP DATABASE IF EXISTS instance_b"))
+        c.execute(text("CREATE DATABASE instance_b"))
+    ctl.dispose()
+    other = build_ws(tmp_path / "b")
+    a = mk()
+    b = mk(workspace=other, engine=engines(eng_b_uri.render_as_string(hide_password=False)))
+    a.submit(req("alpha"))
+    b.submit(req("alpha"))                  # no Busy: instance B has its own table
+    assert len(rows(a)) == 1 and len(rows(b)) == 1
+    a.tick()
+    assert [r.status for r in rows(a).values()] == ["running"] and [r.status for r in rows(b).values()] == ["queued"]
+
+
+def test_worker_env_built_by_worker_env(mk, hook, monkeypatch, tmp_path):
+    dump = tmp_path / "dump"
+    monkeypatch.setenv("JOB_TEST_DUMP", str(dump))
+    monkeypatch.setenv("DOCKITCHEN_SERVER_SESSION_KEY", "sk")
+    monkeypatch.setenv("DOCKITCHEN_SERVER_DATABASE_URL", "postgresql://secret")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
+    monkeypatch.setenv("DK_CLAUDE", "claude-token")
+    monkeypatch.setenv("DK_ANTHROPIC", "anthropic-key")
+    models = ModelSetting(backend="claude-cli", default="anthropic:claude-sonnet-5-5",
+                          secret={"CLAUDE_CODE_OAUTH_TOKEN": "DK_CLAUDE", "ANTHROPIC_API_KEY": "DK_ANTHROPIC"})
+    ex = mk(models=models)
+    j = ex.submit(quick("alpha"))["job"]
+    until(ex, lambda: status_of(ex, j) == "done")
+    env = json.loads(Path(f"{dump}.{j}").read_text())
+    assert env["DOCKITCHEN_USER"] == "aarthy" and env["GIT_AUTHOR_EMAIL"] == "aarthy@example.com"
+    assert env["DOCKITCHEN_WORKSPACE"] == str(ex.root)
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "claude-token"                  # the default backend's credential...
+    assert env["ANTHROPIC_API_KEY"] == "anthropic-key"                       # ...and every backend the config names
+    for k in ("DOCKITCHEN_SERVER_SESSION_KEY", "DOCKITCHEN_SERVER_DATABASE_URL", "DATABASE_URL", "DK_CLAUDE",
+              "DK_ANTHROPIC"):
+        assert k not in env
+
+
+def test_worker_env_names_only_the_backends_the_config_names(mk, hook, monkeypatch, tmp_path):
+    dump = tmp_path / "dump"
+    monkeypatch.setenv("JOB_TEST_DUMP", str(dump))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-key")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+    ex = mk(models=ModelSetting(backend="claude-cli"))
+    j = ex.submit(quick("alpha"))["job"]
+    until(ex, lambda: status_of(ex, j) == "done")
+    env = json.loads(Path(f"{dump}.{j}").read_text())
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "tok" and "ANTHROPIC_API_KEY" not in env
+
+
+def test_cli_cancel_uses_same_grace(ws, hooked, monkeypatch):
+    assert not hasattr(jobs, "KILL_WAIT") and jobs.CANCEL_GRACE_S == 10
+    seen = []
+    real = jobs.terminate_group
+
+    def spy(pgid, grace=jobs.CANCEL_GRACE_S):
+        seen.append(grace)
+        return real(pgid, grace)
+    monkeypatch.setattr(jobs, "terminate_group", spy)
+    started = jobs.start(ws.root, "rebuild", "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                      ["run", "alpha", "{step}", "--no-review", "--no-steps"]],
+                         estimate_calls=1)
+    try:
+        blocked(hooked, 1)
+        jobs.cancel(started["job"], ws.root)
+    finally:
+        for proc in list(jobs._procs.values()):
+            portable.kill_group(proc)
+    assert seen == [jobs.CANCEL_GRACE_S]
+
+
+def test_terminate_group_takes_the_tree_down(tmp_path):
+    """A worker whose child lives in a session of its own: nothing is left after terminate_group."""
+    code = ("import subprocess, sys, time\n"
+            "h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], start_new_session=True)\n"
+            "open(sys.argv[1], 'w').write(str(h.pid))\n"
+            "time.sleep(600)\n")
+    pidfile = tmp_path / "helper"
+    import sys
+    proc = portable.popen_group([sys.executable, "-c", code, str(pidfile)])
+    end = time.monotonic() + 20
+    while not (pidfile.exists() and pidfile.read_text()) and time.monotonic() < end:
+        time.sleep(0.05)
+    helper = int(pidfile.read_text())
+    jobs.terminate_group(proc.pid, grace=2)
+    proc.wait(timeout=5)
+    assert gone(helper)
+
+
+def test_terminate_group_kills_what_ignores_term(tmp_path):
+    import sys
+    code = ("import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "open(%r, 'w').write('up')\ntime.sleep(600)\n") % str(tmp_path / "up")
+    proc = portable.popen_group([sys.executable, "-c", code])
+    end = time.monotonic() + 20
+    while not (tmp_path / "up").exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    time.sleep(0.2)
+    t0 = time.monotonic()
+    jobs.terminate_group(proc.pid, grace=1)
+    proc.wait(timeout=5)
+    assert 0.9 < time.monotonic() - t0 < 5
+
+
+def test_estimate_calls_per_tool(ws):
+    est = jobs.estimate_calls
+    assert est("review", {"doc": "alpha", "reviewers": ["a", "b", "c"]}, ws.root) == 3
+    assert est("review", {"doc": "alpha"}, ws.root) == 1                     # the template's panel: one reviewer (editor)
+    assert est("comment_add", {"doc": "alpha", "body": "x"}, ws.root) == 0
+    assert est("draft", {"doc": "alpha", "instruction": "x"}, ws.root) == 1
+    assert est("run_step", {"doc": "alpha", "step": "s001"}, ws.root) == 1
+    assert est("apply_points", {"doc": "alpha"}, ws.root) == 1
+    assert est("loop", {"doc": "alpha", "max_calls": 9}, ws.root) == 9
+    assert est("make_image", {"doc": "alpha", "max_calls": 4}, ws.root) == 4
+    assert est("status", {"doc": "alpha"}, ws.root) == 0
+    assert est("nonsense", {}, ws.root) == 0
+
+
+def test_job_request_defaults():
+    r = req()
+    assert r.stop_on == 2 and isinstance(r, jobs.JobRequest)

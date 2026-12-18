@@ -1,0 +1,388 @@
+"""The server's job executor: a `job` table and one thread that, every half second, settles finished workers, lifts
+backend pauses and claims queued rows up to the caps, starting each as an ordinary job worker (`jobs.launch`).
+
+A row's states: `queued` -> `running` -> `done` | `failed` | `cancelled` | `lost`. A job that ends on a usage limit
+(exit 75) pauses its backend until the limit lifts and goes back to `queued` with its place (`created`) kept, so it is
+the first the backend's queue claims again. One live (queued or running) row per document; a second request gets
+`Busy`. The workers are detached processes: a restart of the server leaves them running, and `reconcile` settles the
+ones that died meanwhile."""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from collections import Counter
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Literal
+
+from sqlalchemy import Engine, delete, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session, sessionmaker
+
+from dockitchen import jobs
+from dockitchen.backends import _canon, env as backend_env, parse_model
+from dockitchen.identity import Requester
+from dockitchen.server.busy import Busy, busy_result
+from dockitchen.server.config import ServerConfig
+from dockitchen.server.models import BackendPause, Job, JobStatus
+
+LOG = logging.getLogger("dockitchen.server.executor")
+
+TICK_S = 0.5
+Kind = Literal["subscription", "api", "none"]
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _time(value) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+class Executor:
+    def __init__(self, engine: Engine, root: Path, cfg: ServerConfig, backend_kind: Callable[[str], Kind],
+                 clock: Callable[[], datetime] = utcnow):
+        self.engine = engine
+        self.root = Path(root).resolve()
+        self.cfg = cfg
+        self.backend_kind = backend_kind
+        self.clock = clock
+        self._sessions = sessionmaker(engine, expire_on_commit=False)
+        self._lock = threading.RLock()      # row transitions (submit, cancel, claim and settle)
+        self._tick_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # --- sessions and files ---
+
+    def _session(self):
+        sess: Session = self._sessions()
+
+        class _Scope:
+            def __enter__(_):
+                return sess
+
+            def __exit__(_, et, ev, tb):
+                try:
+                    if et is None:
+                        sess.commit()
+                    else:
+                        sess.rollback()
+                finally:
+                    sess.close()
+                return False
+        return _Scope()
+
+    def _folder(self, job_id: str) -> Path:
+        return self.root / jobs.DIR / job_id
+
+    def _job_json(self, job_id: str) -> dict | None:
+        try:
+            return jobs._load(self._folder(job_id))
+        except jobs.JobError:
+            return None
+
+    def _name(self, row: Job) -> str:
+        rec = (self._job_json(row.id) or {}).get("requester") or {}
+        return rec.get("name") or row.requester_id or "someone"
+
+    # --- submit ---
+
+    def submit(self, req: jobs.JobRequest) -> dict:
+        """Queue a job: `{job, status: "queued", doc, position}`. `Busy` when the document has a queued or running one."""
+        with self._lock, self._session() as s:
+            if req.doc is not None:
+                s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"dockitchen-doc:{req.doc}"})
+                live = s.scalars(select(Job).where(Job.doc == req.doc, Job.status.in_(("queued", "running")))
+                                 .order_by(Job.created)).first()
+                if live is not None:
+                    raise Busy(busy_result(live, self._name(live)))
+            job_id = jobs.enqueue(self.root, req)
+            try:
+                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.user_id,
+                          via=req.requester.via, backend=req.backend, status=JobStatus.QUEUED.value,
+                          estimate_calls=req.estimate_calls)
+                s.add(row)
+                s.flush()
+                s.refresh(row)
+                position = s.scalar(select(text("count(*)")).select_from(Job)
+                                    .where(Job.status == "queued", Job.created <= row.created))
+            except BaseException:
+                self._discard(job_id)
+                raise
+        return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
+
+    def _discard(self, job_id: str) -> None:
+        import shutil
+        shutil.rmtree(self._folder(job_id), ignore_errors=True)
+
+    # --- tick ---
+
+    def tick(self) -> None:
+        """One pass: settle finished workers, lift pauses that are over, claim queued rows and start their workers."""
+        with self._tick_lock:
+            jobs.reap()
+            self._settle()
+            self._lift()
+            self._claim()
+
+    def _running_ids(self) -> list[str]:
+        with self._session() as s:
+            return list(s.scalars(select(Job.id).where(Job.status == "running").order_by(Job.created)))
+
+    def _settle(self, strict: bool = False) -> list[str]:
+        """Settle every running row from its job.json; the ids of the rows whose worker was gone. `strict`: a worker
+        whose process is gone counts as gone at once, however young (a restart has no grace to give)."""
+        lost: list[str] = []
+        for job_id in self._running_ids():
+            with self._lock:
+                if self._settle_one(job_id, strict):
+                    lost.append(job_id)
+        return lost
+
+    def _settle_one(self, job_id: str, strict: bool) -> bool:
+        d = self._folder(job_id)
+        job = self._job_json(job_id)
+        gone = False
+        if job is None:
+            job = {"status": "lost"}
+            gone = True
+        elif job.get("status") == "running":
+            if jobs._alive(job, d) and not (strict and self._dead(job, d)):
+                return False
+            self._mark_lost(d)
+            job = self._job_json(job_id) or {"status": "lost"}
+            gone = True
+        state = job.get("status")
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            if row is None or row.status != "running":      # a cancel got there first
+                return False
+            now = self.clock()
+            if state in ("done", "failed"):
+                row.status, row.finished = state, now
+                self._copy(row, job)
+                if state == "failed":
+                    row.error = self._error(d, job)
+            elif state == "paused":
+                limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
+                backend = limit.get("backend") or row.backend or ""
+                resets = _time(limit.get("resets_at")) if limit.get("resets_at") else None
+                self._copy(row, job)
+                row.resets_at = resets
+                self._pause(s, backend, resets or now + timedelta(seconds=self.cfg.pause_retry_s))
+                jobs.requeue(job_id, self.root)
+                self._reset(row)
+            elif state == "cancelled":
+                row.status, row.finished = "cancelled", now
+            elif state == "lost":
+                self._lost(s, row, job)
+            return gone
+
+    @staticmethod
+    def _dead(job: dict, d: Path) -> bool:
+        from dockitchen import portable
+        pid = job.get("pid")
+        return isinstance(pid, int) and not portable.pid_alive(pid) and not portable.lock_held(d / jobs.ALIVE)
+
+    def _mark_lost(self, d: Path) -> None:
+        with jobs._lock(self.root):
+            job = jobs._load(d)
+            if job.get("status") == "running":
+                jobs._write(d / "job.json", {**job, "status": "lost"})
+
+    def _copy(self, row: Job, job: dict) -> None:
+        """made_commit, cost and the usage limit's reset time, from job.json into the row."""
+        row.made_commit = bool(job.get("made_commit")) or self._moved_on(job)
+        if job.get("cost_usd") is not None:
+            row.cost_usd = job["cost_usd"]
+        limit = job.get("usage_limit")
+        if isinstance(limit, dict) and limit.get("resets_at"):
+            row.resets_at = _time(limit["resets_at"])
+        row.pid = job.get("pid") if isinstance(job.get("pid"), int) else row.pid
+
+    def _moved_on(self, job: dict) -> bool:
+        """Did the document's clone move on from where the job started (it committed)? False when that is unknown."""
+        start = job.get("start_head")
+        if not start:
+            return False
+        head = jobs._head(self.root, job.get("doc"))
+        return head is not None and head != start
+
+    def _error(self, d: Path, job: dict) -> str:
+        try:
+            err = jobs._read(d / "result.json").get("error")
+        except (OSError, ValueError):
+            err = None
+        return str(err or job.get("error") or f"the job failed (exit {job.get('code')})")[:2000]
+
+    def _reset(self, row: Job) -> None:
+        row.status = JobStatus.QUEUED.value
+        row.pid = row.claimed = row.started = row.finished = None
+
+    def _lost(self, s: Session, row: Job, job: dict) -> None:
+        """A worker that is gone: its row `lost` when it committed (the commit stays, the job is not run again on top of
+        it), else what it left half done is dropped and the job is queued again, keeping its place."""
+        self._copy(row, job)
+        if row.made_commit:
+            row.status, row.finished = "lost", self.clock()
+            row.error = "the job's worker was lost after it committed; its commit stays"
+            return
+        try:
+            jobs.cancel(row.id, self.root)      # a lost job: drops the steps it left unfinished, kills nothing
+        except jobs.JobError as e:
+            LOG.warning("job %s: cleanup after a lost worker: %s", row.id, e)
+        jobs.requeue(row.id, self.root)
+        self._reset(row)
+        row.made_commit = False
+
+    # --- pauses ---
+
+    def pause(self, backend: str, until: datetime) -> None:
+        """Hold the queue of `backend` (claim no new job for it) until `until`."""
+        with self._session() as s:
+            self._pause(s, backend, until)
+
+    @staticmethod
+    def _pause(s: Session, backend: str, until: datetime) -> None:
+        stmt = pg_insert(BackendPause).values(backend=backend, until=until, reason="usage limit")
+        s.execute(stmt.on_conflict_do_update(index_elements=["backend"], set_={"until": until}))
+
+    def _lift(self) -> None:
+        with self._session() as s:
+            s.execute(delete(BackendPause).where(BackendPause.until <= self.clock()))
+
+    # --- claim ---
+
+    def _claim(self) -> None:
+        with self._lock:
+            claimed: list[tuple[str, str]] = []
+            with self._session() as s:
+                running = list(s.scalars(select(Job).where(Job.status == "running")))
+                total = len(running)
+                by_kind = Counter(self.backend_kind(r.backend or "") for r in running)
+                paused = set(s.scalars(select(BackendPause.backend)))
+                queued = list(s.scalars(select(Job).where(Job.status == "queued")
+                                        .order_by(Job.created, Job.id).with_for_update(skip_locked=True)))
+                now = self.clock()
+                for row in queued:
+                    if total >= self.cfg.caps.server:
+                        break
+                    backend = row.backend or ""
+                    kind = self.backend_kind(backend)
+                    if kind != "none":
+                        cap = self.cfg.caps.subscription if kind == "subscription" else self.cfg.caps.api
+                        if backend in paused or by_kind[kind] >= cap:
+                            continue
+                    row.status, row.claimed = JobStatus.RUNNING.value, now
+                    total += 1
+                    by_kind[kind] += 1
+                    claimed.append((row.id, backend))
+            for job_id, backend in claimed:
+                self._launch(job_id, backend)
+
+    def _launch(self, job_id: str, backend: str) -> None:
+        try:
+            job = jobs._load(self._folder(job_id))
+            rec = job.get("requester")
+            requester = Requester(**rec) if isinstance(rec, dict) else None
+            pid = jobs.launch(self.root, job_id, self._worker_env(backend, requester))
+        except (jobs.JobError, TypeError, ValueError) as e:
+            self._finish(job_id, "failed", f"the job could not start: {e}")
+            return
+        with self._session() as s:
+            s.execute(update(Job).where(Job.id == job_id, Job.status == "running")
+                      .values(pid=pid, started=self.clock()))
+
+    def _finish(self, job_id: str, status: str, error: str | None = None) -> None:
+        with self._session() as s:
+            s.execute(update(Job).where(Job.id == job_id, Job.status == "running")
+                      .values(status=status, finished=self.clock(), error=error))
+
+    def _worker_env(self, backend: str, requester) -> dict[str, str]:
+        """The worker's whole environment: `env.worker_env`'s allowlist for the job's backend, plus the credentials of
+        every other backend the configuration names (a job's roles and steps may use any of them). Never the server's
+        own variables."""
+        models = self.cfg.models
+        out = backend_env.worker_env(backend, requester, self.root, user_config=None, secret=models.secret,
+                                     extra=backend_env.tuning())
+        named = [models.backend, models.default, *models.roles.values(), *models.steps.values()]
+        others: list[str] = []
+        for i, v in enumerate(named):
+            if not v:
+                continue
+            name = _canon(v if i == 0 else (parse_model(v)[0] or models.backend or backend))
+            if name != backend and name not in others:
+                others.append(name)
+        for name in others:
+            creds = backend_env.backend_env(name, os.environ, models.secret if isinstance(models.secret, dict) else None)
+            out.update({k: v for k, v in creds.items() if k not in backend_env.BASE})
+        return out
+
+    # --- cancel and reconcile ---
+
+    def cancel(self, job_id: str, by) -> dict:
+        """Stop a queued or running job: its processes and everything they started are gone (SIGTERM, then SIGKILL
+        after `jobs.CANCEL_GRACE_S`), what it left half done is dropped, the row is `cancelled`. JobError when it has
+        finished or there is no such job."""
+        with self._lock:
+            with self._session() as s:
+                row = s.get(Job, job_id)
+                if row is None:
+                    raise jobs.JobError(f"no job {job_id}")
+                if row.status not in ("queued", "running"):
+                    raise jobs.JobError(f"job {job_id} has finished")
+                was = row.status
+                row.status, row.finished = JobStatus.CANCELLED.value, self.clock()
+                row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
+            if was == "queued":
+                d = self._folder(job_id)
+                if self._job_json(job_id) is not None:
+                    jobs._update(d, status="cancelled", finished_at=jobs._now())
+                return {"job": job_id, "status": "cancelled", "dropped": []}
+        try:
+            out = jobs.cancel(job_id, self.root)        # outside the row lock: it can take the whole grace
+        except jobs.JobError:
+            with self._session() as s:                  # it finished while we were stopping it: settle tells how
+                s.execute(update(Job).where(Job.id == job_id, Job.status == "cancelled")
+                          .values(status="running", finished=None, error=None))
+            raise
+        return out
+
+    def reconcile(self) -> list[str]:
+        """After a restart: running rows whose worker is gone become `lost`, after their `made_commit` is copied from
+        job.json; a lost job that made no commit is queued again. The ids of the rows found lost."""
+        with self._tick_lock:
+            return self._settle(strict=True)
+
+    # --- the thread ---
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="dockitchen-executor", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(TICK_S):
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 - the thread must outlive one bad pass
+                LOG.exception("executor tick failed")
+
+    def stop(self, drain: bool = True) -> None:
+        """Stop the thread. `drain`: let the pass it is in finish (up to 60 s) and claim nothing more; otherwise wait
+        only a moment. The workers are detached and are left running; the next start's `reconcile` adopts them."""
+        self._stop.set()
+        t = self._thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=60 if drain else 2)
+        self._thread = None
