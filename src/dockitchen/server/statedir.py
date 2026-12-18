@@ -5,7 +5,9 @@ import base64
 import binascii
 import json
 import os
+import re
 import secrets
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Mapping
@@ -45,12 +47,25 @@ def _try_lock(path: Path) -> IO[bytes] | None:
     return None
 
 
-def acquire(state_dir: Path) -> IO[bytes]:
-    """Exclusive, non-blocking lock on `<state_dir>/serve.lock`; held until the returned file is closed."""
-    state_dir = Path(state_dir)
-    fh = _try_lock(state_dir / "serve.lock")
+def acquire(state_dir: Path, instance: str | None = None) -> IO[bytes]:
+    """Exclusive, non-blocking lock on `<state_dir>/serve.lock`; held until the returned file is closed.
+    The holder's pid and instance name are written into the file so a second start can name them."""
+    path = Path(state_dir) / "serve.lock"
+    fh = _try_lock(path)
     if fh is None:
-        raise AlreadyRunning(f"another dockitchen serve already holds {state_dir / 'serve.lock'}")
+        holder: dict = {}
+        try:
+            holder = json.loads(path.read_text())
+        except (OSError, ValueError):
+            pass
+        name = holder.get("instance") or instance or "unknown"
+        pid = holder.get("pid")
+        raise AlreadyRunning(
+            f"instance {name!r} is already running" + (f" (pid {pid})" if pid else "") + f", lock {path}")
+    fh.seek(0)
+    fh.truncate()
+    fh.write(json.dumps({"pid": os.getpid(), "instance": instance}).encode())
+    fh.flush()
     return fh
 
 
@@ -78,8 +93,11 @@ def claim_port(instance: str, port: int, state_dir: Path, registry: Path | None 
 
 
 def _decode_env_key(name: str, value: str) -> bytes:
+    value = value.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", value):
+        raise ValueError(f"{name} is not URL-safe base64 (only A-Z a-z 0-9 - _ allowed)")
     try:
-        raw = base64.urlsafe_b64decode(value.strip() + "=" * (-len(value.strip()) % 4))
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
     except (binascii.Error, ValueError) as e:
         raise ValueError(f"{name} is not URL-safe base64") from e
     if len(raw) < MIN_KEY_BYTES:
@@ -90,8 +108,13 @@ def _decode_env_key(name: str, value: str) -> bytes:
 def _file_key(path: Path) -> bytes:
     if path.is_file():
         data = path.read_bytes()
-        if len(data) >= MIN_KEY_BYTES:
-            return data
+        if len(data) != 32:
+            raise ValueError(
+                f"key file {path} is {len(data)} bytes, expected 32; refusing to regenerate "
+                "(that would invalidate every session and token). Restore it or delete it deliberately.")
+        if not portable.WINDOWS and stat.S_IMODE(path.stat().st_mode) != 0o600:
+            os.chmod(path, 0o600)
+        return data
     path.parent.mkdir(parents=True, exist_ok=True)
     data = secrets.token_bytes(32)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

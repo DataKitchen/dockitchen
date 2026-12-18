@@ -127,10 +127,16 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
             raise ValueError(f"{path}: expected a mapping at the top level")
         data = loaded
     if "bind" in data:  # `bind` is the operator-facing name for `host`
-        data.setdefault("host", data.pop("bind"))
+        bind = data.pop("bind")
+        if "host" in data and str(data["host"]) != str(bind):
+            raise ValueError(f"both host ({data['host']!r}) and bind ({bind!r}) are set and differ; set one")
+        data["host"] = bind
     for key in ("instance", "state_dir", "workspace", "host", "port", "single_user", "public_url",
                 "database_url", "tls_cert", "tls_key", "trusted_proxy", "trusted_proxies", "pause_retry_s",
                 "admins", "registration_per_hour"):
+        if key == "host" and {ENV_PREFIX + "BIND", ENV_PREFIX + "HOST"} <= set(environ) \
+                and environ[ENV_PREFIX + "BIND"] != environ[ENV_PREFIX + "HOST"]:
+            raise ValueError("DOCKITCHEN_SERVER_HOST and DOCKITCHEN_SERVER_BIND are both set and differ")
         for name in ((ENV_PREFIX + "BIND", ENV_PREFIX + "HOST") if key == "host" else (ENV_PREFIX + key.upper(),)):
             if name in environ:
                 data[key] = environ[name]

@@ -106,3 +106,9 @@ def test_trusted_proxies_require_https_and_valid_ips(tmp_path):
     with pytest.raises(ValueError, match="trusted_proxies"):
         config.validate(config.load(ns(bad_ip), {}))
     assert config.load(ns(), {"HOME": str(tmp_path)}).trusted_proxies == ()
+
+
+def test_host_and_bind_conflict(tmp_path):
+    with pytest.raises(ValueError, match="host.*bind"):
+        config.load(ns(write(tmp_path, "host: 0.0.0.0\nbind: 127.0.0.1\n")), {})
+    assert config.load(ns(write(tmp_path, "host: 127.0.0.1\nbind: 127.0.0.1\n")), {}).host == "127.0.0.1"

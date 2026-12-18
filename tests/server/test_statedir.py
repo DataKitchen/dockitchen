@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -83,3 +84,35 @@ def test_ports_dir_env(tmp_path, monkeypatch):
     assert json.loads((reg / "8767.lock").read_text())["instance"] == "team"
     assert not (home / ".dockitchen").exists()
     assert statedir.ports_dir({}) == home / ".dockitchen" / "ports"
+
+
+def test_held_lock_error_names_instance_and_pid(tmp_path):
+    fh = statedir.acquire(tmp_path, instance="team")
+    try:
+        with pytest.raises(statedir.AlreadyRunning) as e:
+            statedir.acquire(tmp_path, instance="team")
+        msg = str(e.value)
+        assert "'team'" in msg and f"pid {os.getpid()}" in msg and "serve.lock" in msg
+    finally:
+        fh.close()
+
+
+def test_existing_key_file_tightened_and_bad_length_refused(tmp_path):
+    k = statedir.ensure_keys(tmp_path, environ={})
+    f = next(p for p in tmp_path.rglob("*.key") if p.read_bytes() == k.token)
+    f.chmod(0o644)
+    assert statedir.ensure_keys(tmp_path, environ={}) == k
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    f.write_bytes(b"short")
+    with pytest.raises(ValueError, match=f.name):
+        statedir.ensure_keys(tmp_path, environ={})
+    assert f.read_bytes() == b"short"
+
+
+def test_env_key_rejects_non_urlsafe_characters(tmp_path):
+    std = base64.b64encode(b"\xfb\xff" * 20).decode()  # contains + and /
+    assert "+" in std or "/" in std
+    with pytest.raises(ValueError, match="URL-safe"):
+        statedir.ensure_keys(tmp_path, environ={"DOCKITCHEN_SERVER_TOKEN_KEY": std})
+    with pytest.raises(ValueError, match="URL-safe"):
+        statedir.ensure_keys(tmp_path, environ={"DOCKITCHEN_SERVER_TOKEN_KEY": _b64(40) + "!!"})
