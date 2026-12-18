@@ -1,0 +1,108 @@
+import argparse
+from pathlib import Path
+
+import pytest
+
+from dockitchen.server import config
+
+
+def ns(path=None):
+    return argparse.Namespace(config=str(path) if path else None)
+
+
+def write(tmp_path, text):
+    p = tmp_path / "dk.yaml"
+    p.write_text(text)
+    return p
+
+
+def test_defaults_match_settled(tmp_path):
+    cfg = config.load(ns(), {"HOME": str(tmp_path)})
+    assert (cfg.caps.server, cfg.caps.subscription, cfg.caps.api) == (4, 2, 4)
+    assert (cfg.budgets.daily_calls, cfg.budgets.api_monthly_usd) == (200, 500.0)
+    assert cfg.port == 8765 and cfg.host == "127.0.0.1" and cfg.pause_retry_s == 900
+    assert cfg.instance == "default" and cfg.registration_per_hour == 10
+    assert cfg.trusted_proxies == () and cfg.admins == ()
+    assert cfg.state_dir == Path.home() / ".dockitchen" / "default"
+
+
+def test_config_file_names_instance(tmp_path):
+    p = write(tmp_path, f"instance: team\nport: 8766\nstate_dir: {tmp_path}/s\npublic_url: https://dk.example\n")
+    cfg = config.load(ns(p), {})
+    assert cfg.session_cookie == "dk_team_session" and cfg.csrf_cookie == "dk_team_csrf"
+    assert cfg.port == 8766
+
+
+def test_bad_instance_name_refused(tmp_path):
+    p = write(tmp_path, "instance: 'Team!'\n")
+    with pytest.raises(ValueError):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_env_beats_file_beats_default(tmp_path):
+    p = write(tmp_path, "port: 8766\n")
+    assert config.load(ns(p), {}).port == 8766
+    assert config.load(ns(p), {"DOCKITCHEN_SERVER_PORT": "8999"}).port == 8999
+    assert config.load(ns(), {}).port == 8765
+
+
+def test_state_dir_inside_workspace_refused(tmp_path):
+    p = write(tmp_path, f"workspace: {tmp_path}/ws\nstate_dir: {tmp_path}/ws/state\nsingle_user: true\n")
+    with pytest.raises(ValueError, match="workspace"):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_public_url_rules(tmp_path):
+    cfg = config.load(ns(write(tmp_path, f"single_user: true\nstate_dir: {tmp_path}/s\n")), {})
+    config.validate(cfg)
+    assert cfg.public_url == "http://127.0.0.1:8765" and cfg.mcp_url == "http://127.0.0.1:8765/mcp"
+    base = f"state_dir: {tmp_path}/s\n"
+    tls = f"tls_cert: {tmp_path}/c.pem\ntls_key: {tmp_path}/k.pem\n"
+    with pytest.raises(ValueError, match="public_url"):
+        config.validate(config.load(ns(write(tmp_path, base + "host: 0.0.0.0\n" + tls)), {}))
+    with pytest.raises(ValueError, match="https"):
+        config.validate(config.load(ns(write(tmp_path, base + "trusted_proxy: nginx\npublic_url: http://dk.example\n")), {}))
+    cfg = config.load(ns(write(tmp_path, base + "host: 0.0.0.0\npublic_url: https://dk.example\n" + tls)), {})
+    config.validate(cfg)
+    assert cfg.mcp_url == "https://dk.example/mcp"
+
+
+def test_non_loopback_needs_tls_or_proxy(tmp_path):
+    p = write(tmp_path, f"state_dir: {tmp_path}/s\nhost: 0.0.0.0\npublic_url: https://dk.example\n")
+    with pytest.raises(ValueError, match="TLS"):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_port_zero_refused(tmp_path):
+    p = write(tmp_path, f"port: 0\nsingle_user: true\nstate_dir: {tmp_path}/s\n")
+    with pytest.raises(ValueError, match="port"):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_models_block_parsed(tmp_path):
+    p = write(tmp_path, "models: {backend: anthropic, secret: DK_TEAM_KEY}\n")
+    cfg = config.load(ns(p), {})
+    assert cfg.models.backend == "anthropic" and cfg.models.secret == "DK_TEAM_KEY"
+
+
+EC2 = "instance: dk\nport: 8080\nbind: 127.0.0.1\npublic_url: https://dockitchen.datakitchen.io\n"
+
+
+def test_nginx_deployment_trusted_proxies(tmp_path):
+    p = write(tmp_path, EC2 + f"state_dir: {tmp_path}/s\ntrusted_proxies: [127.0.0.1]\n")
+    cfg = config.load(ns(p), {})
+    config.validate(cfg)
+    assert cfg.host == "127.0.0.1" and cfg.port == 8080 and cfg.trusted_proxies == ("127.0.0.1",)
+    env = {"DOCKITCHEN_SERVER_TRUSTED_PROXIES": "10.0.0.1, 10.0.0.2", "DOCKITCHEN_SERVER_BIND": "0.0.0.0"}
+    cfg = config.load(ns(p), env)
+    assert cfg.trusted_proxies == ("10.0.0.1", "10.0.0.2") and cfg.host == "0.0.0.0"
+
+
+def test_trusted_proxies_require_https_and_valid_ips(tmp_path):
+    bad_url = write(tmp_path, f"state_dir: {tmp_path}/s\npublic_url: http://x.example\ntrusted_proxies: [127.0.0.1]\n")
+    with pytest.raises(ValueError, match="https"):
+        config.validate(config.load(ns(bad_url), {}))
+    bad_ip = write(tmp_path, f"state_dir: {tmp_path}/s\npublic_url: https://x.example\ntrusted_proxies: [nope]\n")
+    with pytest.raises(ValueError, match="trusted_proxies"):
+        config.validate(config.load(ns(bad_ip), {}))
+    assert config.load(ns(), {"HOME": str(tmp_path)}).trusted_proxies == ()
