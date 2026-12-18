@@ -13,20 +13,20 @@ import os
 import threading
 from collections import Counter
 from collections.abc import Callable
-from decimal import Decimal
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import Engine, delete, select, text, update
+from sqlalchemy import Engine, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from dockitchen import jobs
-from dockitchen.server import budgets
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
-from dockitchen.server.busy import Busy, BudgetExceeded, busy_result
+from dockitchen.server import budgets
+from dockitchen.server.busy import BudgetExceeded, Busy, busy_result
 from dockitchen.server.config import ServerConfig
 from dockitchen.server.models import BackendPause, Job, JobStatus
 
@@ -107,7 +107,8 @@ class Executor:
                 if live is not None:
                     raise Busy(busy_result(live, self._name(live)))
             budgets.check(s, req.requester.user_id, self.backend_kind(req.backend or ""), req.estimate_calls,
-                          self.clock(), self.cfg.budgets, at="submit", kind_of=self._kind_of)
+                          self.clock(), self.cfg.budgets, at="submit", kind_of=self.backend_kind,
+                          inflight=self._inflight)
             job_id = jobs.enqueue(self.root, req)
             try:
                 row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.user_id,
@@ -123,8 +124,10 @@ class Executor:
                 raise
         return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
 
-    def _kind_of(self, backend: str) -> str:
-        return self.backend_kind(backend)
+    def _inflight(self, row: Job) -> float:
+        """What a running row's calls have cost so far (from their call.md files), 0 when unknown."""
+        job = self._job_json(row.id)
+        return (jobs.spend_so_far(job, self.root) or 0.0) if job else 0.0
 
     def _discard(self, job_id: str) -> None:
         import shutil
@@ -203,7 +206,9 @@ class Executor:
         with jobs._lock(self.root):
             job = jobs._load(d)
             if job.get("status") == "running":
-                jobs._write(d / "job.json", {**job, "status": "lost"})
+                spent = jobs.spend_so_far(job, self.root)       # the calls it made before it was lost were paid for
+                jobs._write(d / "job.json", {**job, "status": "lost",
+                                             **({"cost_usd": spent} if spent is not None else {})})
 
     def _copy(self, row: Job, job: dict) -> None:
         """made_commit, cost and the usage limit's reset time, from job.json into the row."""
@@ -303,7 +308,8 @@ class Executor:
                             continue
                     try:
                         budgets.check(s, row.requester_id or "", kind, row.estimate_calls or 0, now, self.cfg.budgets,
-                                      at="claim", exclude_job=row.id, kind_of=self._kind_of)
+                                      at="claim", exclude_job=row.id, kind_of=self.backend_kind,
+                                      inflight=self._inflight)
                     except BudgetExceeded:      # stays queued; asked again each tick (a new UTC day lifts the daily one)
                         continue
                     row.status, row.claimed = JobStatus.RUNNING.value, now
@@ -374,6 +380,11 @@ class Executor:
                 return {"job": job_id, "status": "cancelled", "dropped": []}
         try:
             out = jobs.cancel(job_id, self.root)        # outside the row lock: it can take the whole grace
+            cost = (self._job_json(job_id) or {}).get("cost_usd")
+            if cost is not None:
+                with self._session() as s:
+                    s.execute(update(Job).where(Job.id == job_id)
+                              .values(cost_usd=func.coalesce(Job.cost_usd, 0) + Decimal(str(cost))))
         except jobs.JobError:
             with self._session() as s:                  # it finished while we were stopping it: settle tells how
                 s.execute(update(Job).where(Job.id == job_id, Job.status == "cancelled")

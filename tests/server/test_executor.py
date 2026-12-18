@@ -635,8 +635,10 @@ def test_executor_refuses_at_submit_with_the_budget_result(mk, ws):
     ex = mk(budgets=Bu(daily_calls=5, api_monthly_usd=10.0))
     with pytest.raises(BudgetExceeded) as e:
         ex.submit(_req(ws, n=6))
-    assert e.value.result["budget"] == "daily"
-    assert not list((ws.root / jobs.DIR).glob("*/job.json")) if (ws.root / jobs.DIR).exists() else True
+    r = e.value.result
+    assert r["budget"] == "daily" and r["resets_at"] == "2026-12-19T00:00:00+00:00"
+    assert r["error"] == "budget reached: 0 of 5 model calls today (6 more requested)"
+    assert not list((ws.root / jobs.DIR).glob("*/job.json"))
 
 
 def test_executor_leaves_row_queued_when_claim_is_over_budget(mk, ws, clock):
@@ -663,3 +665,47 @@ def test_settle_adds_cost_to_the_row(mk, ws, clock):
     with Session(ex.engine) as s:
         row = s.get(Job, out["job"])
         assert row.status == "done" and row.cost_usd == Decimal("1.25")
+
+
+def _call_md(ws, cost, run="r1"):
+    d = jobs._docs_dir(ws.root) / "alpha" / "build" / "s9" / "runs" / run
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "call.md").write_text(f"call 1: backend anthropic\n  cost: ${cost:.4f}\n")
+
+
+def test_cancel_after_a_priced_call_records_its_cost(mk, ws, hooked):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    _call_md(ws, 0.4)
+    ex.cancel(j, ME)
+    assert float(rows(ex)[j].cost_usd) == pytest.approx(0.4)
+    assert jobs._load(ws.root / jobs.DIR / j)["cost_usd"] == pytest.approx(0.4)
+
+
+def test_lost_worker_records_the_cost_of_calls_made(mk, ws, hooked):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    jobs._update(ws.root / jobs.DIR / j, made_commit=True)
+    _call_md(ws, 0.25)
+    kill_worker(ex, j, helper)
+    restarted = mk()
+    assert restarted.reconcile() == [j]
+    row = rows(restarted)[j]
+    assert row.status == "lost" and float(row.cost_usd) == pytest.approx(0.25)
+
+
+def test_running_job_spend_counts_against_the_monthly_cap(mk, ws, hooked):
+    from dockitchen.server.config import Budgets as Bu
+    ex = mk(budgets=Bu(daily_calls=100, api_monthly_usd=1.0), kind=lambda b: "api")
+    ex.submit(req("alpha"))
+    ex.tick()
+    blocked(hooked, 1)
+    ex.submit(req("beta"))                      # nothing spent yet: accepted
+    _call_md(ws, 1.5)
+    with pytest.raises(BudgetExceeded) as e:
+        ex.submit(req("gamma"))
+    assert e.value.result["budget"] == "monthly"

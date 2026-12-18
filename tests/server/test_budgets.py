@@ -154,3 +154,17 @@ def test_spend_sums_cost_lines_of_the_jobs_own_calls(tmp_path, monkeypatch):
     os.utime(old / "call.md", (time.time() - 3600,) * 2)
     assert jobs._spend(tmp_path, "beta", time.time() - 60) == pytest.approx(0.0225)
     assert jobs._spend(tmp_path, "gamma", time.time() - 60) is None
+
+
+def test_monthly_cap_counts_running_api_jobs_spend_so_far(sess):
+    now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    add(sess, "a", 1, claimed=now, cost=Decimal("300"), status="done", backend="anthropic-api")
+    run = add(sess, "a", 1, claimed=now, backend="anthropic-api")
+    kind_of = lambda b: "api" if b == "anthropic-api" else "subscription"       # noqa: E731
+    budgets.check(sess, "c", "api", 1, now, B, at="submit", kind_of=kind_of)
+    spent = {run: 150.0}
+    budgets.check(sess, "c", "api", 1, now, B, at="submit", kind_of=kind_of, inflight=lambda r: spent[r.id])
+    spent[run] = 200.0
+    with pytest.raises(BudgetExceeded) as e:
+        budgets.check(sess, "c", "api", 1, now, B, at="submit", kind_of=kind_of, inflight=lambda r: spent[r.id])
+    assert "$500.00 of $500.00" in e.value.result["error"]

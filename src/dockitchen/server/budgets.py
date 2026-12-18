@@ -43,22 +43,29 @@ def _refuse(budget: str, message: str, resets_at: datetime) -> BudgetExceeded:
                            "next": f"try again after {resets_at:%Y-%m-%d %H:%M} UTC, or ask an admin to raise the budget"})
 
 
-def monthly_spend(session: Session, now: datetime, kind_of: Callable[[str], str] | None = None) -> float:
-    """API spend since the first of the month: the `cost_usd` of rows claimed (or, for a held-over one, created) then."""
+def monthly_spend(session: Session, now: datetime, kind_of: Callable[[str], str] | None = None,
+                  inflight: Callable[[Job], float] | None = None) -> float:
+    """API spend since the first of the month: the `cost_usd` of rows claimed (or, for a held-over one, created) then,
+    plus (`inflight`) what each running API row has spent so far, so the cap sees the calls in progress."""
     when = func.coalesce(Job.claimed, Job.created)
     rows = session.execute(select(Job.backend, func.coalesce(func.sum(Job.cost_usd), 0))
                            .where(when >= month_start(now), Job.cost_usd.is_not(None)).group_by(Job.backend)).all()
-    return float(sum(v for b, v in rows if kind_of is None or kind_of(b or "") == "api"))
+    total = float(sum(v for b, v in rows if kind_of is None or kind_of(b or "") == "api"))
+    if inflight is not None:
+        for row in session.scalars(select(Job).where(Job.status == "running")):
+            if kind_of is None or kind_of(row.backend or "") == "api":
+                total += inflight(row)
+    return total
 
 
 def check(session: Session, requester_id: str, backend_kind: str, estimate: int, now: datetime, b: Budgets, *,
           at: Literal["submit", "claim"], exclude_job: str | None = None,
-          kind_of: Callable[[str], str] | None = None) -> None:
+          kind_of: Callable[[str], str] | None = None, inflight: Callable[[Job], float] | None = None) -> None:
     """Raise `BudgetExceeded` when the requester's job may not start (claim) or be queued (submit).
 
     Daily: the calls of the requester's rows claimed since midnight UTC, plus (at submit) their queued rows, plus
     `estimate`, must be at most `daily_calls`. Monthly (API backends only, `kind_of` maps a row's backend to its kind;
-    without it every row counts): spend this month must stay below `api_monthly_usd`."""
+    without it every row counts; `inflight` prices a running row's calls so far): spend this month must stay below `api_monthly_usd`."""
     now = _utc(now)
     estimate = estimate or 0
 
@@ -76,7 +83,7 @@ def check(session: Session, requester_id: str, backend_kind: str, estimate: int,
         raise _refuse("daily", f"budget reached: {used} of {b.daily_calls} model calls today "
                                f"({estimate} more requested)", reset)
     if backend_kind == "api":
-        spent = monthly_spend(session, now, kind_of)
+        spent = monthly_spend(session, now, kind_of, inflight)
         if spent >= b.api_monthly_usd:
             raise _refuse("monthly", f"budget reached: ${spent:.2f} of ${b.api_monthly_usd:.2f} this month",
                           _next_month(now))

@@ -112,3 +112,22 @@ def test_host_and_bind_conflict(tmp_path):
     with pytest.raises(ValueError, match="host.*bind"):
         config.load(ns(write(tmp_path, "host: 0.0.0.0\nbind: 127.0.0.1\n")), {})
     assert config.load(ns(write(tmp_path, "host: 127.0.0.1\nbind: 127.0.0.1\n")), {}).host == "127.0.0.1"
+
+
+def _validated(tmp_path, models):
+    cfg = config.load(ns(write(tmp_path, f"single_user: true\nmodels:\n{models}")), {"HOME": str(tmp_path)})
+    config.validate(cfg)
+
+
+def test_api_model_without_a_price_refuses_startup(tmp_path):
+    with pytest.raises(ValueError) as e:
+        _validated(tmp_path, "  backend: anthropic\n  default: claude-new-9\n")
+    assert "claude-new-9" in str(e.value) and "prices.py" in str(e.value)
+    with pytest.raises(ValueError, match="claude-new-9"):
+        _validated(tmp_path, "  steps:\n    s1: anthropic:claude-new-9\n")
+
+
+def test_priced_and_subscription_models_pass(tmp_path):
+    _validated(tmp_path, "  backend: anthropic\n  default: claude-sonnet-5-5\n")
+    _validated(tmp_path, "  backend: claude-cli\n  default: claude-new-9\n")
+    _validated(tmp_path, "  backend: anthropic\n  roles:\n    x: codex-cli:gpt-new\n  default: claude-sonnet-5-5\n")

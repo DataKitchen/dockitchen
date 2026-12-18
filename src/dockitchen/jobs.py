@@ -448,7 +448,7 @@ def run(job_id: str, root: Path | None = None) -> int:
         if job.get("status") != "running":      # cancelled, marked lost or ended before this worker got here: run nothing
             alive.close()
             return 2
-        job = {**job, "locked": True}
+        job = {**job, "locked": True, "began": began}
         _write(d / "job.json", job)
     calls = job["calls"]
     step = path = None
@@ -497,6 +497,14 @@ def _spend(root: Path, doc: str | None, since: float) -> float | None:
     except Exception:  # noqa: BLE001 - a folder that does not read: the job's cost is unknown, never a failure
         return None
     return round(total, 6) if found else None
+
+
+def spend_so_far(job: dict, root: Path) -> float | None:
+    """What the calls the job's worker has made so far cost (`_spend` since the worker began), None when unknown."""
+    began = job.get("began")
+    if not isinstance(began, (int, float)):
+        return None
+    return _spend(root, job.get("doc"), float(began))
 
 
 def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None,
@@ -1038,6 +1046,7 @@ def cancel(job_id: str, root: Path | None = None) -> dict:
         if was_running:
             _kill(job, d)
         job = _load(d)
+        spent = spend_so_far(job, root)         # before the half-written runs go: the calls already made were paid for
         if doc:
             added = [s for s in job.get("added_steps") or [] if isinstance(s, str)]
             before = job.get("steps_before_call")
@@ -1056,7 +1065,7 @@ def cancel(job_id: str, root: Path | None = None) -> dict:
             _push_ahead(folder, job.get("start_head"))
         with _lock(root):
             _write(d / "job.json", {**_load(d), "dropped": dropped, "steps_before_call": None,
-                                    "call_started_at": None})
+                                    "call_started_at": None, **({"cost_usd": spent} if spent is not None else {})})
     return {"job": job_id, "status": "cancelled", "dropped": dropped}
 
 

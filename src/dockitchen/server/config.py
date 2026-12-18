@@ -193,3 +193,30 @@ def validate(cfg: ServerConfig) -> None:
         raise ValueError("public_url is required (outside single-user loopback mode)")
     if cfg.public_url and (not loop or proxy) and not cfg.public_url.startswith("https://"):
         raise ValueError("public_url must be https:// when the host is not loopback or a trusted proxy is set")
+    validate_prices(cfg)
+
+
+def _unpriced(models: ModelSetting) -> list[str]:
+    """The models the configuration names on the Anthropic API backend that backends/prices.py has no price for:
+    their spend would not count against `budgets.api_monthly_usd`. Subscription backends (claude-cli, codex-cli) never
+    appear here: they bill no dollars."""
+    from dockitchen import backends
+    from dockitchen.backends import prices
+    named = [models.default, *models.roles.values(), *models.steps.values()]
+    out: list[str] = []
+    for v in named:
+        if not v:
+            continue
+        provider, model = backends.parse_model(v)
+        backend = backends._canon(provider or models.backend or "")
+        if backend == "anthropic" and prices.price(model) is None and model not in out:
+            out.append(model)
+    return out
+
+
+def validate_prices(cfg: ServerConfig) -> None:
+    missing = _unpriced(cfg.models)
+    if missing:
+        raise ValueError(f"the API backend names {', '.join(missing)}, which has no price in "
+                         "src/dockitchen/backends/prices.py: add a price line for it, or its spend would escape the "
+                         "monthly API budget")
