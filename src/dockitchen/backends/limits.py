@@ -6,8 +6,8 @@ Wordings, per backend (each has a fixture under tests/fixtures/usage_limits/; a 
   claude-cli   `5-hour limit reached ∙ resets 3pm` (also `... resets Dec 20, 3pm`), and the older
                `Claude AI usage limit reached|<unix seconds>`
   codex-cli    `You've hit your usage limit. ... try again at Dec 20th, 2026 3:12 PM.`
-  anthropic    HTTP 429, a `retry-after` header (seconds); the backend passes `{"status", "headers", "body"}` as JSON
-  litellm      a rate-limit error's text: `429`, `RateLimitError`, `rate limit`, with `retry after N seconds` if given
+  anthropic    HTTP 429, a `retry-after` header (seconds); litellm the same; both pass `http_error_text(e)` JSON, judged
+  litellm      by status 429 / class RateLimitError, never by message text
 """
 from __future__ import annotations
 
@@ -39,10 +39,9 @@ _CLAUDE_HIT = re.compile(r"\b(?:\d+-hour|weekly|session|usage) limit reached|usa
 _CLAUDE_EPOCH = re.compile(r"usage limit reached\s*\|\s*(\d{9,11})\b", re.I)
 _CLAUDE_RESETS = re.compile(r"resets?\s+(?:(?P<mon>[A-Z][a-z]{2})[a-z]*\.?\s+(?P<day>\d{1,2}),?\s+)?"
                             r"(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]m)", re.I)
-_CODEX_HIT = re.compile(r"hit your usage limit|usage limit", re.I)
+_CODEX_HIT = re.compile(r"hit your usage limit|^\s*ERROR:.*usage limit", re.I | re.M)   # not echoed prompt text
 _CODEX_AT = re.compile(r"try again at\s+(?P<mon>[A-Z][a-z]{2})[a-z]*\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+"
                        r"(?:(?P<year>\d{4}),?\s+)?(?P<h>\d{1,2}):(?P<m>\d{2})\s*(?P<ap>[AP]M)", re.I)
-_RETRY_AFTER = re.compile(r"retry[- ]after\W{0,3}(\d+)", re.I)
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
                                        "dec"], 1)}
 
@@ -51,10 +50,17 @@ def _hour(h: str, ap: str) -> int:
     return int(h) % 12 + (12 if ap.lower() == "pm" else 0)
 
 
-def _clock(m: re.Match, now: datetime) -> datetime:
+def _clock(m: re.Match, now: datetime) -> datetime | None:
     """The time a `resets ...` / `try again at ...` clause names, in `now`'s zone: with no date, today at that hour
     (tomorrow when that has passed); with a date but no year, this year (next when that has passed)."""
     g = m.groupdict()
+    try:
+        return _clock_at(g, now)
+    except (ValueError, KeyError, OverflowError):      # Feb 29, a word that is no month: no reset time, still a limit
+        return None
+
+
+def _clock_at(g: dict, now: datetime) -> datetime:
     hour, minute = _hour(g["h"], g["ap"]), int(g.get("m") or 0)
     if not g.get("mon"):
         t = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -84,27 +90,36 @@ def _codex(text: str, now: datetime) -> tuple[bool, datetime | None]:
     return True, _clock(r, now) if r else None
 
 
+def http_error_text(e: Exception) -> str:
+    """An SDK error as the JSON `detect` reads for the HTTP backends: {"status", "type", "headers", "body"}; the
+    status and the exception's class name are what is judged, never the message text (it may quote request content)."""
+    resp = getattr(e, "response", None)
+    headers = dict(getattr(resp, "headers", None) or {})
+    body = getattr(e, "body", None)
+    return json.dumps({"status": getattr(e, "status_code", None), "type": type(e).__name__, "headers": headers,
+                       "body": body if isinstance(body, dict) else {}}, default=str)
+
+
 def _http(text: str, now: datetime) -> tuple[bool, datetime | None]:
-    """An API's 429: a JSON `{"status": 429, "headers": {"retry-after": "120"}, ...}` (the anthropic backend), or
-    error text that mentions the status or a rate limit."""
+    """An API's rate limit, from `http_error_text`'s JSON: status 429, or the exception class RateLimitError, or the
+    body's error type rate_limit_error. Free text is never matched."""
     try:
         obj = json.loads(text)
     except ValueError:
-        obj = None
-    if isinstance(obj, dict):
-        headers = {str(k).lower(): v for k, v in (obj.get("headers") or {}).items()}
-        err = (obj.get("body") or {}).get("error") if isinstance(obj.get("body"), dict) else None
-        limited = obj.get("status") == 429 or (isinstance(err, dict) and err.get("type") == "rate_limit_error")
-        if not limited:
-            return False, None
-        try:
-            return True, now + timedelta(seconds=int(float(headers["retry-after"])))
-        except (KeyError, ValueError, TypeError):
-            return True, None
-    if re.search(r"\b429\b|RateLimitError|rate[ _-]limit", text, re.I):
-        r = _RETRY_AFTER.search(text)
-        return True, now + timedelta(seconds=int(r.group(1))) if r else None
-    return False, None
+        return False, None
+    if not isinstance(obj, dict):
+        return False, None
+    headers = {str(k).lower(): v for k, v in (obj.get("headers") or {}).items()}
+    body = obj.get("body")
+    err = body.get("error") if isinstance(body, dict) else None
+    limited = (obj.get("status") == 429 or obj.get("type") == "RateLimitError"
+               or (isinstance(err, dict) and err.get("type") == "rate_limit_error"))
+    if not limited:
+        return False, None
+    try:
+        return True, now + timedelta(seconds=int(float(headers["retry-after"])))
+    except (KeyError, ValueError, TypeError):
+        return True, None
 
 
 _DETECTORS = {"claude-cli": _claude, "claude_cli": _claude, "codex-cli": _codex, "anthropic": _http,
@@ -117,7 +132,10 @@ def detect(backend: str, text: str, now: datetime) -> UsageLimitError | None:
     fn = _DETECTORS.get(backend)
     if fn is None or not text:
         return None
-    hit, resets_at = fn(text, now)
+    try:
+        hit, resets_at = fn(text, now)
+    except Exception:  # noqa: BLE001 - detection never fails a call: an unreadable message is not a limit
+        return None
     if not hit:
         return None
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "usage limit reached")

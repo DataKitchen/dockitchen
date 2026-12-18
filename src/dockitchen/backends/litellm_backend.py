@@ -72,7 +72,7 @@ class LiteLLMBackend:
             text = resp.choices[0].message.content or ""
         except Exception as e:  # litellm raises provider-specific classes
             msg = _redact(str(e), tuple(auth.values()))
-            found = limits.detect(self.name, f"{type(e).__name__}: {msg}", datetime.now().astimezone())
+            found = limits.detect(self.name, limits.http_error_text(e), datetime.now().astimezone())
             if found:
                 raise found from None
             raise BackendError(f"{type(e).__name__}: {msg}", stderr=msg) from None

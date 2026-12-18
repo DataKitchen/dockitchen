@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import importlib.util
-import json
 import time
 from datetime import datetime
 from pathlib import Path
@@ -34,18 +33,6 @@ def _images(read_dirs: list[str] | None) -> list[dict]:
         data = base64.standard_b64encode(p.read_bytes()).decode("ascii")
         blocks.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
     return blocks
-
-
-def _http_error(e: Exception) -> str:
-    """An SDK error as the JSON `limits.detect` reads for this backend: {"status", "headers", "body"}; "" for a
-    non-HTTP error."""
-    status = getattr(e, "status_code", None)
-    if status is None:
-        return ""
-    resp = getattr(e, "response", None)
-    headers = dict(getattr(resp, "headers", None) or {})
-    body = getattr(e, "body", None)
-    return json.dumps({"status": status, "headers": headers, "body": body if isinstance(body, dict) else {}})
 
 
 class AnthropicBackend:
@@ -87,7 +74,7 @@ class AnthropicBackend:
         except BackendError:
             raise
         except Exception as e:  # the SDK's error classes all derive from Exception
-            found = limits.detect(self.name, _http_error(e), datetime.now().astimezone())
+            found = limits.detect(self.name, limits.http_error_text(e), datetime.now().astimezone())
             if found:
                 raise found from e
             raise BackendError(f"{type(e).__name__}: {e}", stderr=str(e)) from e
