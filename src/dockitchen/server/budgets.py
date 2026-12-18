@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from dockitchen.server.busy import BudgetExceeded
-from dockitchen.server.config import Budgets
+from dockitchen.server.config import SUBSCRIPTION_BACKENDS, Budgets
 from dockitchen.server.models import Job
 
 UTC = timezone.utc
@@ -36,6 +36,15 @@ def month_start(now: datetime) -> datetime:
 def _next_month(now: datetime) -> datetime:
     m = month_start(now)
     return m.replace(year=m.year + 1, month=1) if m.month == 12 else m.replace(month=m.month + 1)
+
+
+def kind_of(backend: str) -> Literal["subscription", "api", "none"]:
+    """A job row's backend kind: claude-cli and codex-cli are subscriptions; no backend is "none"; every other one
+    (anthropic, litellm, anything unknown) is API spend, so its cost counts toward the monthly cap."""
+    from dockitchen.backends import _canon
+    if not backend:
+        return "none"
+    return "subscription" if _canon(backend) in SUBSCRIPTION_BACKENDS else "api"
 
 
 def _refuse(budget: str, message: str, resets_at: datetime) -> BudgetExceeded:

@@ -153,3 +153,34 @@ def test_server_backend_ignores_writer_backend_and_user_config(tmp_path, monkeyp
     config.validate(cfg)        # unpriced, but not the API backend: no refusal
     bare = config.load(ns(write(tmp_path, "single_user: true\n")), {"HOME": str(tmp_path)})
     assert config.resolved_backend(bare) == "claude-cli"
+
+
+# --- fix round 4: which backends a server may run, and litellm bills dollars ---
+
+def test_plugin_backend_refused_on_a_server(tmp_path, monkeypatch):
+    monkeypatch.delenv("WRITER_FAKE_RESPONSES", raising=False)
+    with pytest.raises(ValueError) as e:
+        _validated(tmp_path, "  backend: acme-llm\n  default: acme-1\n")
+    assert "acme-llm" in str(e.value) and "claude-cli" in str(e.value)
+    with pytest.raises(ValueError, match="acme-llm"):
+        _validated(tmp_path, "  default: acme-llm:acme-1\n")
+    with pytest.raises(ValueError, match="fake"):       # the test backend, outside its test mechanism
+        _validated(tmp_path, "  backend: fake\n")
+
+
+def test_fake_backend_allowed_only_under_its_test_mechanism(tmp_path, monkeypatch):
+    monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(tmp_path / "responses.json"))
+    _validated(tmp_path, "  backend: fake\n")
+
+
+def test_litellm_with_an_unpriced_model_refuses_startup(tmp_path):
+    with pytest.raises(ValueError) as e:
+        _validated(tmp_path, "  backend: litellm\n  default: openai/gpt-new\n")
+    assert "openai/gpt-new" in str(e.value) and "prices.py" in str(e.value)
+    with pytest.raises(ValueError, match="openai/gpt-new"):
+        _validated(tmp_path, "  roles:\n    writer: litellm:openai/gpt-new\n")
+
+
+def test_litellm_with_priced_models_passes(tmp_path):
+    _validated(tmp_path, "  backend: litellm\n  default: anthropic/claude-sonnet-5-5\n")
+    _validated(tmp_path, "  backend: litellm\n")        # the built-in roles, bare Anthropic ids

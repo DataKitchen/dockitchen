@@ -186,3 +186,13 @@ def test_outside_a_server_job_an_unpriced_model_is_unchanged(monkeypatch):
     monkeypatch.delenv("DOCKITCHEN_SERVER_JOB", raising=False)
     c = get_backend("anthropic").complete("S", "U", "claude-new-9")
     assert c.text == "hello" and calls
+
+
+def test_fallback_to_an_unpriced_reply_model_is_charged_at_the_requested_price(monkeypatch):
+    msg = NS(stop_reason="end_turn", model="claude-mystery-1", content=[NS(type="text", text="x")],
+             usage=NS(input_tokens=1000, output_tokens=500, cache_creation_input_tokens=200,
+                      cache_read_input_tokens=3000))
+    _use(monkeypatch, msg=msg)
+    c = get_backend("anthropic").complete("s", "u", "claude-sonnet-5-5")
+    assert c.model == "claude-mystery-1"
+    assert c.cost_usd == pytest.approx(7800 / 1_000_000)        # sonnet's price, as test_cost_sonnet

@@ -168,3 +168,32 @@ def test_monthly_cap_counts_running_api_jobs_spend_so_far(sess):
     with pytest.raises(BudgetExceeded) as e:
         budgets.check(sess, "c", "api", 1, now, B, at="submit", kind_of=kind_of, inflight=lambda r: spent[r.id])
     assert "$500.00 of $500.00" in e.value.result["error"]
+
+
+def test_litellm_spend_counts_toward_the_monthly_cap(sess, tmp_path, monkeypatch):
+    """A litellm call under a server job writes a cost line `_spend` reads, and a litellm row is API spend."""
+    import sys
+    from types import SimpleNamespace as NS
+
+    from dockitchen.backends import get_backend
+    monkeypatch.setitem(sys.modules, "litellm", NS(
+        completion=lambda **kw: NS(choices=[NS(message=NS(content="hi"))], model="anthropic/claude-opus-5-5",
+                                   usage=NS(prompt_tokens=1_000_000, completion_tokens=1_000_000)),
+        completion_cost=lambda resp: None))
+    monkeypatch.setenv("DOCKITCHEN_SERVER_JOB", "1")
+    c = get_backend("litellm").complete("s", "u", "anthropic/claude-opus-5-5")
+    assert c.cost_usd == pytest.approx(24.0)
+    from dockitchen.engine import runner
+    monkeypatch.setenv("WRITER_DOCS", str(tmp_path))
+    d = tmp_path / "beta" / "build" / "s1" / "runs" / "r1"
+    d.mkdir(parents=True)
+    (d / "call.md").write_text("call 1: backend litellm\n" + runner.cost_line(c) + "\n")
+    spent = jobs._spend(tmp_path, "beta", time.time() - 60)
+    assert spent == pytest.approx(24.0)
+    assert budgets.kind_of("litellm") == "api" and budgets.kind_of("anthropic") == "api"
+    assert budgets.kind_of("claude-cli") == "subscription" and budgets.kind_of("codex-cli") == "subscription"
+    now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    add(sess, "a", 1, claimed=now, cost=Decimal(str(spent)), status="done", backend="litellm")
+    budgets.check(sess, "c", "api", 1, now, Budgets(200, 25.0), at="submit", kind_of=budgets.kind_of)
+    with pytest.raises(BudgetExceeded):
+        budgets.check(sess, "c", "api", 1, now, Budgets(200, 24.0), at="submit", kind_of=budgets.kind_of)

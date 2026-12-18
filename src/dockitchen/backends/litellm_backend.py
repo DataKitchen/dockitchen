@@ -8,7 +8,7 @@ from datetime import datetime
 
 from dockitchen import keys
 
-from . import BackendError, Completion, contract_completion, limits
+from . import BackendError, Completion, contract_completion, limits, prices
 
 MAX_TOKENS = 16000
 NO_PKG = "install dockitchen[litellm]"
@@ -63,6 +63,7 @@ class LiteLLMBackend:
         except ImportError:
             raise BackendError(f"the litellm backend needs the package: {NO_PKG} "
                                "(or pick another backend: dockitchen connect model)") from None
+        prices.refuse_unpriced(model)       # litellm bills dollars (it can route to anthropic/...)
         auth = _key_args(model)
         start = time.monotonic()
         try:
@@ -77,12 +78,15 @@ class LiteLLMBackend:
                 raise found from None
             raise BackendError(f"{type(e).__name__}: {msg}", stderr=msg) from None
         usage = getattr(resp, "usage", None)
+        used = getattr(resp, "model", None) or model
+        tokens_in = getattr(usage, "prompt_tokens", None) or 0
+        tokens_out = getattr(usage, "completion_tokens", None) or 0
         try:
             cost = litellm.completion_cost(resp)
             cost = float(cost) if cost is not None else None
         except Exception:
             cost = None
-        return Completion(text=text, model=getattr(resp, "model", None) or model,
-                          input_tokens=getattr(usage, "prompt_tokens", None) or 0,
-                          output_tokens=getattr(usage, "completion_tokens", None) or 0,
+        if cost is None:        # litellm cannot price it: prices.py, so the call still counts toward the API budget
+            cost = prices.charge(used, model, tokens_in, tokens_out)
+        return Completion(text=text, model=used, input_tokens=tokens_in, output_tokens=tokens_out,
                           duration_s=time.monotonic() - start, command=[], cost_usd=cost)

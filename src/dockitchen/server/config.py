@@ -193,6 +193,7 @@ def validate(cfg: ServerConfig) -> None:
         raise ValueError("public_url is required (outside single-user loopback mode)")
     if cfg.public_url and (not loop or proxy) and not cfg.public_url.startswith("https://"):
         raise ValueError("public_url must be https:// when the host is not loopback or a trusted proxy is set")
+    validate_backend(cfg)
     validate_prices(cfg)
 
 
@@ -220,13 +221,35 @@ def resolved_backend(cfg: ServerConfig) -> str:
     return next(iter(found), backends.DEFAULT_BACKEND)
 
 
+SUBSCRIPTION_BACKENDS = ("claude-cli", "codex-cli")     # bill no dollars
+API_BACKENDS = ("anthropic", "litellm")                 # bill dollars: priced from backends/prices.py
+SERVER_BACKENDS = SUBSCRIPTION_BACKENDS + API_BACKENDS
+
+
+def _fake_enabled() -> bool:
+    """The test-only `fake` backend, only where its own mechanism already builds one: $WRITER_FAKE_RESPONSES, or the
+    in-process contract mode (backends._fake)."""
+    from dockitchen import backends
+    return bool(os.environ.get("WRITER_FAKE_RESPONSES")) or backends._contract_mode
+
+
+def validate_backend(cfg: ServerConfig) -> None:
+    """A server runs only the backends whose spend it can count: claude-cli, codex-cli, anthropic, litellm. A plugin
+    backend could bill anything, so it is refused by name."""
+    name = resolved_backend(cfg)
+    if name in SERVER_BACKENDS or (name == "fake" and _fake_enabled()):
+        return
+    raise ValueError(f"backend {name!r} is not allowed on a server: use one of {', '.join(SERVER_BACKENDS)} "
+                     "(a server counts only their calls against its budgets)")
+
+
 def _unpriced(cfg: ServerConfig) -> list[str]:
-    """The models a job can use that backends/prices.py has no price for, when the resolved backend is the Anthropic
-    API: named ones and the roles left unnamed (the default, else the engine's built-in). Subscription backends
-    (claude-cli, codex-cli) bill no dollars and are never listed."""
+    """The models a job can use that backends/prices.py has no price for, when the resolved backend bills dollars
+    (anthropic, litellm): named ones and the roles left unnamed (the default, else the engine's built-in). Subscription
+    backends (claude-cli, codex-cli) bill no dollars and are never listed."""
     from dockitchen import backends
     from dockitchen.backends import prices
-    if resolved_backend(cfg) != "anthropic":
+    if resolved_backend(cfg) not in API_BACKENDS:
         return []
     models = cfg.models
     used = _named(models) + [models.roles.get(r) or models.default or backends.builtin_model(r) for r in backends.ROLES]
@@ -241,6 +264,6 @@ def _unpriced(cfg: ServerConfig) -> list[str]:
 def validate_prices(cfg: ServerConfig) -> None:
     missing = _unpriced(cfg)
     if missing:
-        raise ValueError(f"the API backend names {', '.join(missing)}, which has no price in "
+        raise ValueError(f"the {resolved_backend(cfg)} backend names {', '.join(missing)}, which has no price in "
                          "src/dockitchen/backends/prices.py: add a price line for it, or its spend would escape the "
                          "monthly API budget")
