@@ -50,8 +50,8 @@ def session(ws, body):
 
 async def call(s, name: str, **arguments) -> dict:
     r = await s.call_tool(name, arguments)
-    assert not r.is_error, (name, r.structured_content)
-    return r.structured_content
+    assert not r.isError, (name, r.structuredContent)
+    return r.structuredContent
 
 
 async def wait(s, job: str, timeout: float = 120) -> dict:
@@ -71,7 +71,7 @@ def test_sdk_lists_every_tool(ws):
     listed = session(ws, body)
     assert [t.name for t in listed.tools] == list(mcp_tools.TOOLS)
     for t in listed.tools:
-        assert t.input_schema["type"] == "object" and t.description
+        assert t.inputSchema["type"] == "object" and t.description
 
 
 def test_sdk_create_review_pick(ws):

@@ -4,7 +4,18 @@ version = "0.2.12"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = ["pyyaml"]
+dependencies = [
+    "pyyaml",
+    "fastapi==0.135.1",
+    "uvicorn==0.41.0",
+    "authlib~=1.9.5",
+    "bcrypt==5.0.0",
+    "PyJWT==2.15.1",
+    "sqlalchemy==2.0.48",
+    "psycopg2-binary==2.9.11",
+    "mcp==1.30.0",
+    "pixeltable-pgserver>=0.6.0,<0.7.0",
+]
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=1.0"]
@@ -18,7 +29,6 @@ dockitchen = "dockitchen.cli:main"
 [dependency-groups]
 dev = [
     "jsonschema>=4.26.0",
-    "mcp>=2.3.0",
     "playwright>=1.66.0",
     "pytest",
     "pytest-xdist",
