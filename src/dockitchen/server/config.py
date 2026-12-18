@@ -196,26 +196,50 @@ def validate(cfg: ServerConfig) -> None:
     validate_prices(cfg)
 
 
-def _unpriced(models: ModelSetting) -> list[str]:
-    """The models the configuration names on the Anthropic API backend that backends/prices.py has no price for:
-    their spend would not count against `budgets.api_monthly_usd`. Subscription backends (claude-cli, codex-cli) never
-    appear here: they bill no dollars."""
+def _named(models: ModelSetting) -> list[str]:
+    return [m for m in (models.default, *models.roles.values(), *models.steps.values()) if m]
+
+
+def resolved_backend(cfg: ServerConfig) -> str:
+    """The one backend every job of this server runs on, from the server's configuration alone: `models.backend`, the
+    provider prefix of the models it names, else claude-cli. Never $WRITER_BACKEND or the user config's `backend:` (the
+    worker is handed this explicitly). ValueError when `models.backend` and the prefixes name different backends."""
+    from dockitchen import backends
+    models = cfg.models
+    found: dict[str, str] = {}
+    if models.backend:
+        found[backends._canon(models.backend)] = "models.backend"
+    for v in _named(models):
+        provider, _ = backends.parse_model(v)
+        if provider:
+            found.setdefault(backends._canon(provider), v)
+    if len(found) > 1:
+        raise ValueError("the models configuration names more than one backend "
+                         f"({', '.join(f'{b} from {src}' for b, src in found.items())}): a server runs every job on "
+                         "one backend, so make `models.backend` and the model prefixes agree")
+    return next(iter(found), backends.DEFAULT_BACKEND)
+
+
+def _unpriced(cfg: ServerConfig) -> list[str]:
+    """The models a job can use that backends/prices.py has no price for, when the resolved backend is the Anthropic
+    API: named ones and the roles left unnamed (the default, else the engine's built-in). Subscription backends
+    (claude-cli, codex-cli) bill no dollars and are never listed."""
     from dockitchen import backends
     from dockitchen.backends import prices
-    named = [models.default, *models.roles.values(), *models.steps.values()]
+    if resolved_backend(cfg) != "anthropic":
+        return []
+    models = cfg.models
+    used = _named(models) + [models.roles.get(r) or models.default or backends.builtin_model(r) for r in backends.ROLES]
     out: list[str] = []
-    for v in named:
-        if not v:
-            continue
-        provider, model = backends.parse_model(v)
-        backend = backends._canon(provider or models.backend or "")
-        if backend == "anthropic" and prices.price(model) is None and model not in out:
+    for v in used:
+        model = backends.parse_model(v)[1]
+        if prices.price(model) is None and model not in out:
             out.append(model)
     return out
 
 
 def validate_prices(cfg: ServerConfig) -> None:
-    missing = _unpriced(cfg.models)
+    missing = _unpriced(cfg)
     if missing:
         raise ValueError(f"the API backend names {', '.join(missing)}, which has no price in "
                          "src/dockitchen/backends/prices.py: add a price line for it, or its spend would escape the "

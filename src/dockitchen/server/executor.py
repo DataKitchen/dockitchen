@@ -27,7 +27,7 @@ from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import budgets
 from dockitchen.server.busy import BudgetExceeded, Busy, busy_result
-from dockitchen.server.config import ServerConfig
+from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.models import BackendPause, Job, JobStatus
 
 LOG = logging.getLogger("dockitchen.server.executor")
@@ -355,6 +355,7 @@ class Executor:
         for name in others:
             creds = backend_env.backend_env(name, os.environ, models.secret if isinstance(models.secret, dict) else None)
             out.update({k: v for k, v in creds.items() if k not in backend_env.BASE})
+        out["WRITER_BACKEND"] = resolved_backend(self.cfg)      # the server's choice, whatever env.tuning() carried
         return out
 
     # --- cancel and reconcile ---

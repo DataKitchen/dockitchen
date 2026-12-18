@@ -1,6 +1,7 @@
 """Step 2.6 M0, Task 10: the jobs table and the executor: caps, the busy result, cancel, reconcile, pause."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import os
@@ -127,7 +128,7 @@ def mk(ws, engines, clock, tmp_path):
     def make(workspace=None, engine=None, caps=Caps(server=2, subscription=2, api=4), kind=None, models=None, **cfg):
         w = workspace or ws
         config = ServerConfig(state_dir=tmp_path / "state", workspace=w.root, caps=caps,
-                              models=models or ModelSetting(), **cfg)
+                              models=models or ModelSetting(backend="fake"), **cfg)
         ex = Executor(engine or engines(), w.root, config,
                       kind or (lambda b: "subscription" if b == "claude-cli" else "api"), clock=clock)
         made.append(ex)
@@ -363,6 +364,9 @@ sys.exit(1)
 ''' % (sys.executable, "%s")
 
 
+CLI = ModelSetting(backend="claude-cli")
+
+
 def hit_limit(tmp_path, monkeypatch, message):
     """Model calls answer with `message` (a usage limit) from a claude shim on PATH."""
     b = tmp_path / "limitbin"
@@ -385,7 +389,7 @@ def pauses(ex):
 
 
 def test_paused_backend_holds_queue_and_requeues(mk, monkeypatch, clock, tmp_path):
-    ex = mk(caps=Caps(server=1, subscription=1, api=1))
+    ex = mk(caps=Caps(server=1, subscription=1, api=1), models=CLI)
     resets = T0 + dt.timedelta(hours=2)
     hit_limit(tmp_path, monkeypatch, f"Claude AI usage limit reached|{int(resets.timestamp())}")
     a = limited(ex, "alpha")
@@ -403,7 +407,7 @@ def test_paused_backend_holds_queue_and_requeues(mk, monkeypatch, clock, tmp_pat
 
 
 def test_pause_without_reset_uses_15_minutes(mk, monkeypatch, clock, tmp_path):
-    ex = mk()
+    ex = mk(models=CLI)
     hit_limit(tmp_path, monkeypatch, "5-hour limit reached")
     limited(ex, "alpha")
     assert pauses(ex) == {"claude-cli": T0 + dt.timedelta(minutes=15)}
@@ -444,7 +448,7 @@ def test_worker_env_built_by_worker_env(mk, hook, monkeypatch, tmp_path):
     monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
     monkeypatch.setenv("DK_CLAUDE", "claude-token")
     monkeypatch.setenv("DK_ANTHROPIC", "anthropic-key")
-    models = ModelSetting(backend="claude-cli", default="anthropic:claude-sonnet-5-5",
+    models = ModelSetting(backend="claude-cli", default="claude-cli:claude-sonnet-5-5",
                           secret={"CLAUDE_CODE_OAUTH_TOKEN": "DK_CLAUDE", "ANTHROPIC_API_KEY": "DK_ANTHROPIC"})
     ex = mk(models=models)
     j = ex.submit(quick("alpha"))["job"]
@@ -452,9 +456,9 @@ def test_worker_env_built_by_worker_env(mk, hook, monkeypatch, tmp_path):
     env = json.loads(Path(f"{dump}.{j}").read_text())
     assert env["DOCKITCHEN_USER"] == "aarthy" and env["GIT_AUTHOR_EMAIL"] == "aarthy@example.com"
     assert env["DOCKITCHEN_WORKSPACE"] == str(ex.root)
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "claude-token"                  # the default backend's credential...
-    assert env["ANTHROPIC_API_KEY"] == "anthropic-key"                       # ...and every backend the config names
-    for k in ("DOCKITCHEN_SERVER_SESSION_KEY", "DOCKITCHEN_SERVER_DATABASE_URL", "DATABASE_URL", "DK_CLAUDE",
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "claude-token"                  # the one backend's credential
+    assert env["WRITER_BACKEND"] == "claude-cli"
+    for k in ("ANTHROPIC_API_KEY", "DOCKITCHEN_SERVER_SESSION_KEY", "DOCKITCHEN_SERVER_DATABASE_URL", "DATABASE_URL", "DK_CLAUDE",
               "DK_ANTHROPIC"):
         assert k not in env
 
@@ -552,7 +556,7 @@ def step_dirs(ws, doc="alpha"):
 
 
 def test_paused_multi_call_job_resumes_with_one_step_and_no_orphan(mk, ws, monkeypatch, clock, tmp_path):
-    ex = mk()
+    ex = mk(models=CLI)
     before, dirs = jobs.step_ids(ws.root, "alpha"), step_dirs(ws)
     resets = T0 + dt.timedelta(hours=1)
     hit_limit(tmp_path, monkeypatch, f"Claude AI usage limit reached|{int(resets.timestamp())}")
@@ -560,7 +564,7 @@ def test_paused_multi_call_job_resumes_with_one_step_and_no_orphan(mk, ws, monke
     assert jobs.step_ids(ws.root, "alpha") == before and step_dirs(ws) == dirs       # the unfinished add was dropped
     job = jobs._load(ws.root / jobs.DIR / j)
     assert job["status"] == "queued" and "made_commit" not in job and job["added_steps"] == []
-    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    ex.cfg = dataclasses.replace(ex.cfg, models=ModelSetting(backend="fake"))      # the server's backend is its config's
     ws.responses.write_text(json.dumps([REVISED]))
     clock.set(resets + dt.timedelta(seconds=1))
     until(ex, lambda: status_of(ex, j) == "done")
@@ -709,3 +713,21 @@ def test_running_job_spend_counts_against_the_monthly_cap(mk, ws, hooked):
     with pytest.raises(BudgetExceeded) as e:
         ex.submit(req("gamma"))
     assert e.value.result["budget"] == "monthly"
+
+
+def test_worker_backend_is_the_servers_choice(mk, ws, monkeypatch):
+    """WRITER_BACKEND in the server's own environment, or a user-config backend, never picks a server job's backend."""
+    monkeypatch.setenv("WRITER_BACKEND", "anthropic")
+    ex = mk(models=ModelSetting(default="claude-cli:claude-sonnet-5-5"))
+    assert ex._worker_env("claude-cli", None)["WRITER_BACKEND"] == "claude-cli"
+    ex = mk(models=ModelSetting(backend="fake"))
+    assert ex._worker_env("fake", None)["WRITER_BACKEND"] == "fake"
+    assert mk(models=ModelSetting())._worker_env("claude-cli", None)["WRITER_BACKEND"] == "claude-cli"
+
+
+def test_user_config_backend_has_no_effect_on_a_server_job(mk, ws, monkeypatch, tmp_path):
+    uc = tmp_path / "user.yaml"
+    uc.write_text("backend: anthropic\n")
+    monkeypatch.setenv("DOCKITCHEN_USER_CONFIG", str(uc))
+    env = mk(models=ModelSetting())._worker_env("claude-cli", None)
+    assert env["WRITER_BACKEND"] == "claude-cli"

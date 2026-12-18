@@ -130,4 +130,26 @@ def test_api_model_without_a_price_refuses_startup(tmp_path):
 def test_priced_and_subscription_models_pass(tmp_path):
     _validated(tmp_path, "  backend: anthropic\n  default: claude-sonnet-5-5\n")
     _validated(tmp_path, "  backend: claude-cli\n  default: claude-new-9\n")
-    _validated(tmp_path, "  backend: anthropic\n  roles:\n    x: codex-cli:gpt-new\n  default: claude-sonnet-5-5\n")
+    _validated(tmp_path, "  backend: codex-cli\n  roles:\n    writer: codex-cli:gpt-new\n")
+
+
+def test_unnamed_roles_on_the_api_backend_are_checked(tmp_path, monkeypatch):
+    from dockitchen.backends import prices
+    monkeypatch.setattr(prices, "PRICES", {k: v for k, v in prices.PRICES.items() if k != "claude-opus-5-5"})
+    with pytest.raises(ValueError, match="claude-opus-5-5"):        # the built-in judge model, named nowhere
+        _validated(tmp_path, "  backend: anthropic\n  roles:\n    writer: claude-sonnet-5-5\n")
+
+
+def test_models_naming_two_backends_is_a_config_error(tmp_path):
+    with pytest.raises(ValueError, match="more than one backend"):
+        _validated(tmp_path, "  backend: anthropic\n  roles:\n    x: codex-cli:gpt-new\n  default: claude-sonnet-5-5\n")
+
+
+def test_server_backend_ignores_writer_backend_and_user_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("WRITER_BACKEND", "anthropic")
+    cfg = config.load(ns(write(tmp_path, "single_user: true\nmodels:\n  default: claude-cli:claude-new-9\n")),
+                      {"HOME": str(tmp_path)})
+    assert config.resolved_backend(cfg) == "claude-cli"
+    config.validate(cfg)        # unpriced, but not the API backend: no refusal
+    bare = config.load(ns(write(tmp_path, "single_user: true\n")), {"HOME": str(tmp_path)})
+    assert config.resolved_backend(bare) == "claude-cli"
