@@ -447,7 +447,9 @@ def result(obj: dict) -> dict:
 # --- running ---
 
 def _env(root: Path) -> dict:
-    env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
+    from dockitchen.backends import default_backend_name, env as backend_env
+    env = backend_env.worker_env(default_backend_name(), None, root, extra=backend_env.tuning())
+    env.pop("DOCKITCHEN_PROGRESS", None)
     if portable.WINDOWS:
         env["PYTHONUTF8"] = "1"     # no re-run of the CLI with its argv (portable.utf8_rerun)
     return portable.dockitchen_env(env)

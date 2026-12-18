@@ -27,6 +27,9 @@ NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
 
 def path() -> Path:
+    override = os.environ.get("DOCKITCHEN_USER_CONFIG")
+    if override:
+        return Path(override).expanduser()
     base = os.environ.get("XDG_CONFIG_HOME")
     return (Path(base).expanduser() if base else Path.home() / ".config") / "dockitchen" / "config.yaml"
 

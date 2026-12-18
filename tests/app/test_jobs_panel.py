@@ -32,6 +32,11 @@ from .http import get, post, running
 
 PROGRESS = "dockitchen-progress: call done "
 BLOCK = """import os, sys, time
+if os.environ.get("JOBS_PANEL_BLOCK"):     # the app process hands its jobs the hook's variables too (Task 8 scrub)
+    from dockitchen.backends import env as backend_env
+    _real = backend_env.tuning
+    backend_env.tuning = lambda environ=os.environ: {**_real(environ), **{
+        k: v for k, v in os.environ.items() if k in ("PYTHONPATH",) or k.startswith("JOBS_PANEL_")}}
 if os.environ.get("JOBS_PANEL_BLOCK") and sys.argv[1:3] == ["--json", "run"]:     # a job's run call only
     from dockitchen.backends import fake
     real = fake.FakeBackend.complete
