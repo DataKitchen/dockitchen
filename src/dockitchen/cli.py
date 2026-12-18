@@ -25,6 +25,7 @@ FORWARDING = {
     "app": ("app.command", "open the local web app on 127.0.0.1 (prints its link)"),
     "sync": ("sync_cmd", "pull (fast-forward only) and push the workspace's repo: --pull, --push"),
     "trust": ("trust", "approve code from a workspace, template or org pack before it runs: list | approve | forget"),
+    "serve": ("server.cli", "run the DocKitchen server for one instance: --config FILE [--single-user] [--state-dir] [--bind]"),
     "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
 }
 
@@ -69,7 +70,7 @@ HOOKS = {
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
 NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp",   # mcp: its tools say it
-                     "audit"}     # audit: reads what is there, never fetches a pinned pack
+                     "serve", "audit"}     # audit: reads what is there, never fetches a pinned pack
 
 
 def _check_requires(argv: list[str]) -> None:

@@ -463,6 +463,8 @@ def _object(stdout: str, code: int) -> dict:
             continue
         if isinstance(obj, dict):
             return obj
+        if isinstance(obj, list):       # a native command that prints an array (`template list`): MCP needs an object
+            return {"result": obj}
     return _error(f"the command printed no JSON object (exit {code})")
 
 
