@@ -173,12 +173,12 @@ class Executor:
                     row.error = self._error(d, job)
             elif state == "paused":
                 limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
-                backend = limit.get("backend") or row.backend or ""
+                backend = _canon(limit.get("backend") or row.backend or "")
                 resets = _time(limit.get("resets_at")) if limit.get("resets_at") else None
                 self._copy(row, job)
                 row.resets_at = resets
                 self._pause(s, backend, resets or now + timedelta(seconds=self.cfg.pause_retry_s))
-                jobs.requeue(job_id, self.root)
+                self._rewind(job_id)
                 self._reset(row)
             elif state == "cancelled":
                 row.status, row.finished = "cancelled", now
@@ -226,22 +226,34 @@ class Executor:
     def _reset(self, row: Job) -> None:
         row.status = JobStatus.QUEUED.value
         row.pid = row.claimed = row.started = row.finished = None
+        row.made_commit = False
+
+    def _rewind(self, job_id: str, requeue: bool = True) -> None:
+        """Drop the steps the job added whose run did not finish (as a cancel does), then queue it again to run whole:
+        otherwise its `add` would make a second step and orphan the first."""
+        d = self._folder(job_id)
+        with jobs._lock(self.root):
+            job = jobs._load(d)
+            if job.get("status") != "lost":     # a paused job: cancel's cleanup takes only running or lost ones
+                jobs._write(d / "job.json", {**job, "status": "lost"})
+        try:
+            jobs.cancel(job_id, self.root)
+        except jobs.JobError as e:
+            LOG.warning("job %s: cleanup before it runs again: %s", job_id, e)
+        if requeue:
+            jobs.requeue(job_id, self.root)
 
     def _lost(self, s: Session, row: Job, job: dict) -> None:
         """A worker that is gone: its row `lost` when it committed (the commit stays, the job is not run again on top of
         it), else what it left half done is dropped and the job is queued again, keeping its place."""
         self._copy(row, job)
         if row.made_commit:
+            self._rewind(row.id, requeue=False)     # its commit stays; a step it left unfinished does not
             row.status, row.finished = "lost", self.clock()
             row.error = "the job's worker was lost after it committed; its commit stays"
             return
-        try:
-            jobs.cancel(row.id, self.root)      # a lost job: drops the steps it left unfinished, kills nothing
-        except jobs.JobError as e:
-            LOG.warning("job %s: cleanup after a lost worker: %s", row.id, e)
-        jobs.requeue(row.id, self.root)
+        self._rewind(row.id)
         self._reset(row)
-        row.made_commit = False
 
     # --- pauses ---
 
@@ -252,6 +264,7 @@ class Executor:
 
     @staticmethod
     def _pause(s: Session, backend: str, until: datetime) -> None:
+        backend = _canon(backend)
         stmt = pg_insert(BackendPause).values(backend=backend, until=until, reason="usage limit")
         s.execute(stmt.on_conflict_do_update(index_elements=["backend"], set_={"until": until}))
 
@@ -279,7 +292,7 @@ class Executor:
                     kind = self.backend_kind(backend)
                     if kind != "none":
                         cap = self.cfg.caps.subscription if kind == "subscription" else self.cfg.caps.api
-                        if backend in paused or by_kind[kind] >= cap:
+                        if _canon(backend) in paused or by_kind[kind] >= cap:
                             continue
                     row.status, row.claimed = JobStatus.RUNNING.value, now
                     total += 1

@@ -331,7 +331,7 @@ def launch(root: Path, job_id: str, env: dict) -> int:
         if job.get("status") != "queued":
             raise JobError(f"job {job_id} is not queued")
         job = {k: v for k, v in job.items() if k not in ("locked", "code", "finished_at", "usage_limit", "dropped")}
-        job = {**job, "status": "running", "started_at": _now()}
+        job = {**job, "status": "running", "started_at": _now(), "start_head": _head(root, job.get("doc"))}
         _write(d / "job.json", job)
         _spawn(root, d, job, env)
     return _load(d)["pid"]
@@ -342,7 +342,8 @@ def requeue(job_id: str, root: Path) -> None:
     d = _folder(job_id, root)
     with _lock(d.parent.parent.parent):
         job = {k: v for k, v in _load(d).items()
-               if k not in ("locked", "code", "finished_at", "usage_limit", "dropped", "step", "path")}
+               if k not in ("locked", "code", "finished_at", "usage_limit", "dropped", "step", "path",
+                                                       "made_commit", "start_head")}
         _write(d / "job.json", {**job, "status": "queued", "pid": None, "steps_before_call": None,
                                 "call_started_at": None, "added_steps": [], "ran_steps": []})
         for name in ("result.json",):

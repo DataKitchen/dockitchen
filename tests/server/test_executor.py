@@ -542,3 +542,77 @@ def test_estimate_calls_per_tool(ws):
 def test_job_request_defaults():
     r = req()
     assert r.stop_on == 2 and isinstance(r, jobs.JobRequest)
+
+
+REVISED = "<text># A title\n\n## Intro\n\nFewer words.\n\n## FAQ\n\nA question.\n</text>"
+
+
+def step_dirs(ws, doc="alpha"):
+    return sorted(p.name for p in (ws.docs / doc / "build").iterdir())
+
+
+def test_paused_multi_call_job_resumes_with_one_step_and_no_orphan(mk, ws, monkeypatch, clock, tmp_path):
+    ex = mk()
+    before, dirs = jobs.step_ids(ws.root, "alpha"), step_dirs(ws)
+    resets = T0 + dt.timedelta(hours=1)
+    hit_limit(tmp_path, monkeypatch, f"Claude AI usage limit reached|{int(resets.timestamp())}")
+    j = limited(ex, "alpha")
+    assert jobs.step_ids(ws.root, "alpha") == before and step_dirs(ws) == dirs       # the unfinished add was dropped
+    job = jobs._load(ws.root / jobs.DIR / j)
+    assert job["status"] == "queued" and "made_commit" not in job and job["added_steps"] == []
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    ws.responses.write_text(json.dumps([REVISED]))
+    clock.set(resets + dt.timedelta(seconds=1))
+    until(ex, lambda: status_of(ex, j) == "done")
+    after = jobs.step_ids(ws.root, "alpha")
+    assert len(after) == len(before) + 1
+    assert len(step_dirs(ws)) == len(dirs) + 1
+
+
+def test_requeued_job_later_lost_is_handled_like_any_other(mk, ws, hooked, monkeypatch, clock, tmp_path):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    d = ws.root / jobs.DIR / j
+    kill_worker(ex, j, helper)
+    for f in hooked.iterdir():
+        f.unlink()
+    jobs._update(d, made_commit=True)
+    jobs._update(d, status="paused", usage_limit={"backend": "claude-cli", "resets_at": None})
+    ex.tick()                                                                         # paused: requeued
+    assert status_of(ex, j) == "queued" and rows(ex)[j].made_commit is False
+    assert "made_commit" not in jobs._load(d) and "start_head" not in jobs._load(d)
+    clock.set(T0 + dt.timedelta(minutes=16))
+    until(ex, lambda: status_of(ex, j) == "running")
+    assert jobs._load(d)["start_head"]                                                # fresh at this start
+    kill_worker(ex, j, blocked(hooked, 1)[0][1])
+    restarted = mk()
+    assert restarted.reconcile() == [j]
+    assert status_of(restarted, j) == "queued"                                        # uncommitted: queued again
+
+
+def test_worker_lost_between_add_and_run_ends_with_step_dropped(mk, ws, hooked):
+    ex = mk()
+    before = jobs.step_ids(ws.root, "alpha")
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    assert len(jobs.step_ids(ws.root, "alpha")) == len(before) + 1                    # `add` ran, `run` is blocked
+    jobs._update(ws.root / jobs.DIR / j, made_commit=True)                            # HEAD moved with the add
+    kill_worker(ex, j, helper)
+    restarted = mk()
+    assert restarted.reconcile() == [j]
+    assert status_of(restarted, j) == "lost"
+    assert jobs.step_ids(ws.root, "alpha") == before
+
+
+def test_pause_is_keyed_by_the_canonical_backend_name(mk, clock):
+    from dockitchen.backends import ALIASES
+    alias, canon = next(iter(ALIASES.items()))
+    ex = mk()
+    ex.pause(alias, T0 + dt.timedelta(minutes=5))
+    assert pauses(ex) == {canon: T0 + dt.timedelta(minutes=5)}
+    ex.submit(req("alpha", alias))
+    ex.tick()
+    assert [r.status for r in rows(ex).values()] == ["queued"]
