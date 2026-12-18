@@ -164,7 +164,7 @@ def test_sigterm_during_startup_stops_postgres_and_frees_the_lock(tmp_path, env)
     from dockitchen.server import statedir
     f = write_config(tmp_path, "boot", free_port())
     cfg = server_config.load(type("A", (), {"config": str(f)})())
-    s = Serve(f, {**env, "DOCKITCHEN_SERVE_PAUSE_AFTER_PG": "1"})
+    s = Serve(f, {**env, "DOCKITCHEN_TEST_PAUSE_AFTER_PG": "1"})
     try:
         assert s.started.wait(90), "".join(s.err)
         assert _pg_processes(cfg.state_dir / "pgdata")            # Postgres is up, startup is paused

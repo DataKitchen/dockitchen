@@ -13,6 +13,11 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--single-user", action="store_true", default=None, help="one person, loopback only")
     ap.add_argument("--state-dir", metavar="DIR", help="the instance's state directory (database, locks, keys)")
     ap.add_argument("--bind", metavar="HOST", help="the address to listen on")
+    ap.add_argument("--database-url", metavar="URL", help="an external Postgres instead of the embedded one")
+    ap.add_argument("--tls-cert", metavar="FILE", help="serve https directly with this certificate (with --tls-key)")
+    ap.add_argument("--tls-key", metavar="FILE", help="the certificate's private key")
+    ap.add_argument("--trusted-proxy", metavar="IP", action="append",
+                    help="a reverse proxy whose X-Forwarded-Proto and X-Forwarded-For count (repeatable)")
     return ap
 
 
@@ -27,7 +32,19 @@ def build_config(argv: list[str]):
         over["state_dir"] = Path(args.state_dir).expanduser()
     if args.bind:
         over["host"] = args.bind
-    return replace(cfg, **over) if over else cfg
+    if args.database_url:
+        over["database_url"] = args.database_url
+    if args.tls_cert:
+        over["tls_cert"] = Path(args.tls_cert).expanduser()
+    if args.tls_key:
+        over["tls_key"] = Path(args.tls_key).expanduser()
+    if args.trusted_proxy:
+        over["trusted_proxies"] = tuple(args.trusted_proxy)
+    cfg = replace(cfg, **over) if over else cfg
+    if (not cfg.public_url and cfg.single_user and config.is_loopback(cfg.host) and not cfg.trusted_proxy
+            and not cfg.trusted_proxies):
+        cfg = replace(cfg, public_url=f"http://127.0.0.1:{cfg.port}")   # as config.load does for the same setup
+    return cfg
 
 
 def main(argv: list[str]) -> int:

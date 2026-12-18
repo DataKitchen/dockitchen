@@ -1,0 +1,133 @@
+# Ported from dataops-testgen testgen/server/middleware.py (Apache-2.0, DataKitchen, Inc.)
+"""The server's ASGI middleware: the one home of the request body limit, the security headers and the CSP nonce.
+
+Both are plain ASGI, not BaseHTTPMiddleware, so a streaming response (the MCP's and the live updates' text/event-stream)
+passes through a chunk at a time: `BodyLimit` reads only request messages, and `SecurityHeaders` touches only
+`http.response.start` and forwards every body message as it comes. No other module sets a CSP or a security header.
+"""
+from __future__ import annotations
+
+import re
+import secrets
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+MAX_BODY = 1024 * 1024          # bytes in a request body
+IMAGE_ADD_BODY = 14_000_000     # bytes in an image.add body: 10 MB of image as base64 (4/3) plus the JSON
+_IMAGE_ADD = re.compile(r"/api/docs/[a-z0-9][a-z0-9-]*/image\.add")    # a document name, as mcp_tools.DOC
+
+CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+STATIC_HEADERS = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+    (b"cross-origin-resource-policy", b"same-origin"),
+    (b"x-frame-options", b"SAMEORIGIN"),
+)
+HSTS = b"max-age=31536000"
+OWNED = {b"content-security-policy", b"strict-transport-security", *(k for k, _ in STATIC_HEADERS)}
+
+
+def body_limit(path: str) -> int:
+    """The most bytes a request body to `path` may have: `IMAGE_ADD_BODY` only for exactly `/api/docs/<doc>/image.add`."""
+    return IMAGE_ADD_BODY if _IMAGE_ADD.fullmatch(path) else MAX_BODY
+
+
+def new_nonce() -> str:
+    return secrets.token_urlsafe(16)
+
+
+def security_headers(nonce: str, *, path: str = "", hsts: bool = False) -> list[tuple[bytes, bytes]]:
+    """The headers every response carries: the CSP with `nonce`, the static set, HSTS when the request came over
+    https (HttpsOnly decides, through `scope["state"]["hsts"]`), and `Cache-Control: no-store` under /api."""
+    out = [(b"content-security-policy", CSP.format(nonce=nonce).encode()), *STATIC_HEADERS]
+    if hsts:
+        out.append((b"strict-transport-security", HSTS))
+    if path == "/api" or path.startswith("/api/"):
+        out.append((b"cache-control", b"no-store"))
+    return out
+
+
+def _state(scope: Scope) -> dict:
+    return scope.setdefault("state", {})
+
+
+_413_BODY = b'{"error":"the request body is too large"}'
+
+
+async def _send_413(scope: Scope, send: Send) -> None:
+    # BodyLimit sits outside SecurityHeaders, so its one response carries the headers itself.
+    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(_413_BODY)).encode()),
+               (b"connection", b"close"),
+               *security_headers(new_nonce(), path=scope.get("path", ""), hsts=bool(_state(scope).get("hsts")))]
+    await send({"type": "http.response.start", "status": 413, "headers": headers})
+    await send({"type": "http.response.body", "body": _413_BODY})
+
+
+class BodyLimit:
+    """Refuse a request body over `body_limit(path)` with 413.
+
+    Content-Length is checked up front; a body without one is counted as it arrives and, past the limit, the app sees
+    a disconnect. Only `http.request` messages are inspected, so response streams pass through untouched."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        limit = body_limit(scope.get("path", ""))
+        for k, v in scope.get("headers", []):
+            if k == b"content-length":
+                try:
+                    too_big = int(v) > limit
+                except ValueError:
+                    too_big = False
+                if too_big:
+                    await _send_413(scope, send)
+                    return
+
+        received = 0
+        exceeded = False
+
+        async def limited_receive() -> Message:
+            nonlocal received, exceeded
+            if exceeded:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    exceeded = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+class SecurityHeaders:
+    """Make a fresh CSP nonce per request into `request.state.csp_nonce`, and set the CSP (with that nonce) and the
+    other security headers on every response, replacing any copy the app set: each is sent exactly once."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        state = _state(scope)
+        nonce = state["csp_nonce"] = new_nonce()
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                ours = security_headers(nonce, path=scope.get("path", ""), hsts=bool(state.get("hsts")))
+                kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in OWNED]
+                if any(k.lower() == b"cache-control" for k, _ in kept):     # a route's own Cache-Control wins
+                    ours = [(k, v) for k, v in ours if k != b"cache-control"]
+                message = {**message, "headers": kept + ours}
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
