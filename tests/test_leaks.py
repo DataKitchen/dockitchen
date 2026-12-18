@@ -209,6 +209,11 @@ def _is_text(f: Path) -> bool:
 
 # Files the text scan skips, each with its reason. plugin_host.py's docstring names an old workspace folder; the file
 # can't change by a byte.
+# docs/superpowers/ is internal build notes (plans, specs), not product. It is removed or moved before DocKitchen goes
+# public in Step 2.7; until then the scan skips it. This is the only folder excluded.
+INTERNAL_NOTES = "docs/superpowers/"
+
+
 PINNED = {"src/dockitchen/engine/plugin_host.py": "byte-pinned; its hash feeds every recorded image step"}
 
 
@@ -230,7 +235,7 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
             if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
                 continue
             rel = f.relative_to(root).as_posix()
-            if rel in PINNED:
+            if rel in PINNED or rel.startswith(INTERNAL_NOTES):
                 continue
             if f.suffix == ".json":
                 out += _json_hits(rel, f.read_text())
