@@ -823,7 +823,7 @@ error (exit 2).
 
 ## Windows
 
-DocKitchen supports Windows with Python 3.10 or later. In 0.1.0, the GitHub Action, the commands and inputs new in
+DocKitchen supports Windows with Python 3.11 or later. In 0.1.0, the GitHub Action, the commands and inputs new in
 0.0.11 (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) and the MCP server's background jobs are not
 yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is

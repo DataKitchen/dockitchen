@@ -290,10 +290,7 @@ def test_ai_tool_snippets_parse():
             entry = (server.get("mcpServers") or server.get("servers"))["dockitchen"]
             assert entry["command"] == "dockitchen" and entry["args"][-1] == "mcp", body
         else:
-            try:
-                import tomllib
-            except ImportError:       # Python 3.10
-                continue
+            import tomllib
             entry = tomllib.loads(body)["mcp_servers"]["dockitchen"]
             assert entry["command"] == "dockitchen" and entry["args"][-1] == "mcp", body
     # each client's own key (Review M1): VS Code reads `servers` with a `type`, the others `mcpServers`

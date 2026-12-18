@@ -196,6 +196,9 @@ def test_https_connection_pins_address_and_keeps_name(monkeypatch):
     class FakeCtx:
         real = ssl.create_default_context()  # what the code asked for; the asserts below check it verifies
 
+        def __getattr__(self, name):  # http.client on 3.11 reads verify_mode and friends off the context
+            return getattr(self.real, name)
+
         def wrap_socket(self, sock, server_hostname):
             opened.append(server_hostname)
             raise ssl.SSLError("stop here")
