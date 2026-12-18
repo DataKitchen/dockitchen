@@ -69,7 +69,7 @@ def test_public_url_rules(tmp_path):
 
 def test_non_loopback_needs_tls_or_proxy(tmp_path):
     p = write(tmp_path, f"state_dir: {tmp_path}/s\nhost: 0.0.0.0\npublic_url: https://dk.example\n")
-    with pytest.raises(ValueError, match="TLS"):
+    with pytest.raises(ValueError, match="tls_cert"):
         config.validate(config.load(ns(p), {}))
 
 
