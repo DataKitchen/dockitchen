@@ -355,6 +355,7 @@ class Executor:
         for name in others:
             creds = backend_env.backend_env(name, os.environ, models.secret if isinstance(models.secret, dict) else None)
             out.update({k: v for k, v in creds.items() if k not in backend_env.BASE})
+        out["DOCKITCHEN_SERVER_JOB"] = "1"      # the API backend then refuses a model prices.py cannot price
         out["WRITER_BACKEND"] = resolved_backend(self.cfg)      # the server's choice, whatever env.tuning() carried
         return out
 

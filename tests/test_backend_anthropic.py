@@ -161,3 +161,28 @@ def test_missing_module_complete(monkeypatch):
 def test_routed_by_prefix():
     b, model = backends.backend_for("anthropic:claude-sonnet-5-5")
     assert b.name == "anthropic" and model == "claude-sonnet-5-5"
+
+
+# --- server jobs: no uncounted API calls ---
+
+def test_server_job_refuses_an_unpriced_model_before_any_request(monkeypatch):
+    calls = _use(monkeypatch)
+    monkeypatch.setenv("DOCKITCHEN_SERVER_JOB", "1")
+    with pytest.raises(BackendError) as e:
+        get_backend("anthropic").complete("S", "U", "claude-new-9")
+    assert "claude-new-9" in str(e.value) and "prices.py" in str(e.value) and "uncounted" in str(e.value)
+    assert calls == []                                  # not even a client was made
+
+
+def test_server_job_priced_model_goes_through(monkeypatch):
+    calls = _use(monkeypatch)
+    monkeypatch.setenv("DOCKITCHEN_SERVER_JOB", "1")
+    c = get_backend("anthropic").complete("S", "U", "claude-sonnet-5-5")
+    assert c.text == "hello" and calls
+
+
+def test_outside_a_server_job_an_unpriced_model_is_unchanged(monkeypatch):
+    calls = _use(monkeypatch)
+    monkeypatch.delenv("DOCKITCHEN_SERVER_JOB", raising=False)
+    c = get_backend("anthropic").complete("S", "U", "claude-new-9")
+    assert c.text == "hello" and calls

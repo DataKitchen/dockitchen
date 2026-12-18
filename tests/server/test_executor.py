@@ -723,6 +723,7 @@ def test_worker_backend_is_the_servers_choice(mk, ws, monkeypatch):
     ex = mk(models=ModelSetting(backend="fake"))
     assert ex._worker_env("fake", None)["WRITER_BACKEND"] == "fake"
     assert mk(models=ModelSetting())._worker_env("claude-cli", None)["WRITER_BACKEND"] == "claude-cli"
+    assert ex._worker_env("fake", None)["DOCKITCHEN_SERVER_JOB"] == "1"
 
 
 def test_user_config_backend_has_no_effect_on_a_server_job(mk, ws, monkeypatch, tmp_path):
