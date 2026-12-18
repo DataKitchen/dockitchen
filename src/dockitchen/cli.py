@@ -188,7 +188,13 @@ def main(argv: list[str] | None = None) -> int:
         json_on, argv = jsonout.take_json_flag(argv)
         if json_on:                 # one JSON object on stdout (jsonout.py)
             return jsonout.run(argv, resolved_main)
-        return resolved_main(argv)
+        try:
+            return resolved_main(argv)
+        except Exception as e:      # noqa: BLE001 - only a usage limit (backends/limits.py) is turned into an exit code
+            if getattr(e, "exit_code", None) != 75:
+                raise
+            print(f"error: {e}", file=sys.stderr)
+            return 75
     except workspace.WorkspaceError as e:   # no workspace, an unknown one, or one needing a newer dockitchen
         print(e, file=sys.stderr)
         return 2

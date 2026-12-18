@@ -53,9 +53,10 @@
        "done",
        "failed",
        "lost",
-       "cancelled"
+       "cancelled",
+       "paused"
       ],
-      "description": "running; done (the last call exited 0 or 1); failed (a call exited 2); lost (its worker stopped before it finished); cancelled (dockitchen job cancel)"
+      "description": "running; done (the last call exited 0 or 1); failed (a call exited 2); paused (a call exited 75: a model backend's usage limit; see usage_limit); lost (its worker stopped before it finished); cancelled (dockitchen job cancel)"
      },
      "started_at": {
       "type": "string"

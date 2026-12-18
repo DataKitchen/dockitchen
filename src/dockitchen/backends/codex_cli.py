@@ -5,12 +5,13 @@ import shutil
 import subprocess
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 from dockitchen import portable
 from dockitchen.backends import env as _env
 
-from . import BackendError, Completion, contract_completion
+from . import BackendError, Completion, contract_completion, limits
 
 TIMEOUT_S = 600
 
@@ -61,6 +62,10 @@ class CodexCLI:
             proc = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
             if proc.returncode != 0:
                 text = proc.stderr or proc.stdout
+                for t in (proc.stderr, proc.stdout):
+                    found = limits.detect(self.name, t, datetime.now().astimezone())
+                    if found:
+                        raise found
                 raise BackendError(f"codex exec failed (exit {proc.returncode}): {text.strip()[-2000:]}",
                                    stderr=text)
             if not last.is_file():

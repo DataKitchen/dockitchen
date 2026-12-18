@@ -73,6 +73,8 @@ def detail(st: dict, root: Path) -> str:
     if s == "failed":
         err = _error_of(st["job"], root)
         return f"Stopped with an error: {err}" if err else "Stopped with an error."
+    if s == "paused":
+        return "Paused: the model's usage limit is reached. It can run again once the limit resets."
     return LOST
 
 

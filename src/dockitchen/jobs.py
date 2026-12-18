@@ -26,7 +26,9 @@ Liveness: the worker holds an exclusive lock on `<id>/.alive` for its whole life
 (POSIX: the call inherits the descriptor), so a job is alive exactly while that lock is held; a pid alone is never
 trusted (after a kill or a restart it may belong to another process).
 
-`status` is `running`, then `done` (the last call exited 0 or 1) or `failed` (a call exited 2); a `running` job
+`status` is `running`, then `done` (the last call exited 0 or 1), `failed` (a call exited 2) or `paused` (a call
+exited 75: a model backend's usage limit, backends/limits.py; job.json then carries `usage_limit` {backend,
+resets_at}, the job stops there and the server may start it again once the limit lifts); a `running` job
 whose worker is gone (killed, the machine restarted) is `lost`, and stays so; `cancelled` after `dockitchen job
 cancel`. One live job per document: starting a second on a document with a running job is refused, naming the first.
 
@@ -63,6 +65,7 @@ from dockitchen.engine.progress import ENV as PROGRESS_ENV
 from dockitchen.engine.progress import PREFIX as PROGRESS
 
 DIR = ".dockitchen/jobs"
+USAGE_LIMIT_EXIT = 75       # backends/limits.py has the same value (a test holds them equal); not imported: the backends register on import
 ID_RE = re.compile(r"j\d{8}-\d{6}-[0-9a-f]{6}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SUB = re.compile(r"\{step\}|\{file:([^{}]*)\}")
@@ -331,14 +334,16 @@ def run(job_id: str, root: Path | None = None) -> int:
         except Exception as e:  # noqa: BLE001 - the job must end failed, not stay running
             obj, code = {"error": f"the job's worker failed: {type(e).__name__}: {e}", "code": 2}, 2
             log.write(f"--- {obj['error']}\n")
-    if code not in (0, 1):
+    limit = obj.get("usage_limit") if code == USAGE_LIMIT_EXIT and isinstance(obj.get("usage_limit"), dict) else None
+    if code not in (0, 1) and limit is None:        # 75 with its usage_limit object is the one other code kept
         code = 2
     obj = {**obj, "code": code} if "error" in obj else obj
     with _lock(root):
         if _load(d).get("status") == "running":     # a cancel that won the race keeps its word
             _write(d / "result.json", obj)
-            _write(d / "job.json", {**_load(d), "status": "failed" if code == 2 else "done", "code": code,
-                                    "step": step, "path": path, "finished_at": _now()})
+            extra = {"usage_limit": limit} if limit else {}
+            _write(d / "job.json", {**_load(d), "status": "paused" if limit else "failed" if code == 2 else "done",
+                                    "code": code, "step": step, "path": path, "finished_at": _now(), **extra})
     alive.close()
     return code
 
@@ -378,7 +383,7 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         log.flush()
         _update(d, step=step, path=path, added_steps=added, ran_steps=ran, steps_before_call=None,
                 call_started_at=None)
-        if code == 2 or (stop_at_1 and code == 1):
+        if code in (2, USAGE_LIMIT_EXIT) or (stop_at_1 and code == 1):
             break
     return step, path, code, obj
 
@@ -534,7 +539,8 @@ def _status_of(d: Path, history=_UNKNOWN) -> dict:
             **_progress(job, d, history), "label": label(job.get("tool")),
             "added_steps": [s for s in added if isinstance(s, str)] if isinstance(added, list) else [],
             "ran_steps": [s for s in ran if isinstance(s, str)] if isinstance(ran, list) else [],
-            **({"dropped": job["dropped"]} if isinstance(job.get("dropped"), list) else {})}
+            **({"dropped": job["dropped"]} if isinstance(job.get("dropped"), list) else {}),
+            **({"usage_limit": job["usage_limit"]} if isinstance(job.get("usage_limit"), dict) else {})}
 
 
 def status(job_id: str, root: Path | None = None) -> dict:
@@ -923,6 +929,10 @@ def _cmd_result(job_id: str) -> int:
               f"{DIR}/{job_id}/log.txt", file=sys.stderr)
         return 2
     res = _read(d / "result.json")
+    if st["status"] == "paused":        # a usage limit: exit 75 and its object, not the failure's 2
+        print(f"error: {res.get('error', 'usage limit reached')}", file=sys.stderr)
+        jsonout.put(error=res.get("error"), usage_limit=res.get("usage_limit"))
+        return USAGE_LIMIT_EXIT
     if "error" in res:
         print(f"error: {res['error']}", file=sys.stderr)
         return 2

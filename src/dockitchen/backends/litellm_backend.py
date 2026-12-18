@@ -4,10 +4,11 @@ from __future__ import annotations
 import importlib.util
 import os
 import time
+from datetime import datetime
 
 from dockitchen import keys
 
-from . import BackendError, Completion, contract_completion
+from . import BackendError, Completion, contract_completion, limits
 
 MAX_TOKENS = 16000
 NO_PKG = "install dockitchen[litellm]"
@@ -71,6 +72,9 @@ class LiteLLMBackend:
             text = resp.choices[0].message.content or ""
         except Exception as e:  # litellm raises provider-specific classes
             msg = _redact(str(e), tuple(auth.values()))
+            found = limits.detect(self.name, f"{type(e).__name__}: {msg}", datetime.now().astimezone())
+            if found:
+                raise found from None
             raise BackendError(f"{type(e).__name__}: {msg}", stderr=msg) from None
         usage = getattr(resp, "usage", None)
         try:
