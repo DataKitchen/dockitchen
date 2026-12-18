@@ -4,7 +4,12 @@ version = "0.2.12"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = ["pyyaml"]
+dependencies = [
+    "pixeltable-pgserver>=0.6.0,<0.7.0",
+    "psycopg2-binary==2.9.11",
+    "pyyaml",
+    "sqlalchemy==2.0.48",
+]
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=1.0"]
