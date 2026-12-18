@@ -55,19 +55,24 @@ class Serve:
         self.proc = subprocess.Popen([sys.executable, "-m", "dockitchen", "serve", "--config", str(cfg_file)],
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=e)
         self.lines: list[str] = []
+        self.err: list[str] = []
         self.ready = threading.Event()
+        self.started = threading.Event()       # the pause hook printed `pg-started`
         threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=lambda: self.err.extend(self.proc.stderr), daemon=True).start()
 
     def _read(self) -> None:
         for line in self.proc.stdout:
             self.lines.append(line.strip())
             if line.startswith("ready "):
                 self.ready.set()
+            if line.startswith("pg-started"):
+                self.started.set()
 
     def wait_ready(self, timeout: float = 90) -> str:
         if not self.ready.wait(timeout):
             self.stop()
-            raise AssertionError(f"serve never printed ready; stderr: {self.proc.stderr.read()}")
+            raise AssertionError(f"serve never printed ready; stderr: {''.join(self.err)}")
         return next(l for l in self.lines if l.startswith("ready "))
 
     def stop(self) -> int:
@@ -137,5 +142,62 @@ def test_two_instances_isolated_m0(tmp_path, env):
         assert "only-in-w1" in names(ca)
         assert "only-in-w1" not in names(cb)
     finally:
-        assert a.stop() == 0 and b.stop() == 0
+        codes = [s.stop() for s in (a, b)]
         pgmod.stop()
+    assert codes == [0, 0]
+
+
+def _pg_processes(data_dir: Path) -> list[int]:
+    import psutil
+    out = []
+    for p in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            if any(str(data_dir) in a for a in (p.info["cmdline"] or [])):
+                out.append(p.info["pid"])
+        except psutil.Error:
+            pass
+    return out
+
+
+def test_sigterm_during_startup_stops_postgres_and_frees_the_lock(tmp_path, env):
+    import time
+    from dockitchen.server import statedir
+    f = write_config(tmp_path, "boot", free_port())
+    cfg = server_config.load(type("A", (), {"config": str(f)})())
+    s = Serve(f, {**env, "DOCKITCHEN_SERVE_PAUSE_AFTER_PG": "1"})
+    try:
+        assert s.started.wait(90), "".join(s.err)
+        assert _pg_processes(cfg.state_dir / "pgdata")            # Postgres is up, startup is paused
+    finally:
+        code = s.stop()                                           # SIGTERM while prepare() is running
+    assert code == 0, "".join(s.err)
+    assert not s.ready.is_set()
+    deadline = time.time() + 20
+    while _pg_processes(cfg.state_dir / "pgdata") and time.time() < deadline:
+        time.sleep(0.2)
+    assert _pg_processes(cfg.state_dir / "pgdata") == []
+    statedir.acquire(cfg.state_dir, instance="boot").close()      # the lock is free
+
+
+def test_close_runs_every_step_when_one_raises(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+    from dockitchen.server import Prepared, statedir
+    stopped = []
+    monkeypatch.setattr(pgmod, "stop", lambda d=None: stopped.append(d))
+    lock = statedir.acquire(tmp_path / "s", instance="x")
+    port_lock = statedir.claim_port("x", free_port(), tmp_path / "s", registry=tmp_path / "ports")
+    executor, engine = MagicMock(), MagicMock()
+    executor.stop.side_effect = RuntimeError("executor will not stop")
+    p = Prepared(lock, port_lock, None, engine, executor, None, tmp_path / "pgdata")
+    with pytest.raises(RuntimeError, match="will not stop"):
+        p.close()
+    assert stopped == [tmp_path / "pgdata"]
+    engine.dispose.assert_called_once()
+    assert lock.closed and port_lock.closed
+    statedir.acquire(tmp_path / "s", instance="x").close()
+
+
+def test_object_wraps_a_bare_json_array():
+    assert mcp_tools._object('[{"name": "a"}]', 0) == {"result": [{"name": "a"}]}
+    assert mcp_tools._object('noise\n{"k": 1}', 0) == {"k": 1}
+    assert "error" in mcp_tools._object("not json", 0)

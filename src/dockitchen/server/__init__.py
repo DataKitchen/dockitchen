@@ -1,11 +1,13 @@
 """The DocKitchen server: `prepare` brings one instance's state up, `run` serves it."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -40,21 +42,34 @@ class Prepared:
     pgdata: Path | None = None
 
     def close(self) -> None:
-        """Stop the executor thread and Postgres, dispose the engine, release both locks. Safe to call twice."""
+        """Stop the executor thread, dispose the engine, stop Postgres, release both locks: each step runs even when
+        an earlier one raises (the first error is re-raised after all have run). Safe to call twice."""
         from dockitchen.server import pg
-        self.executor.stop(drain=False)
-        self.engine.dispose()
-        if self.pgdata is not None:
-            pg.stop(self.pgdata)
-        for fh in (self.port_lock, self.lock):
-            try:
-                fh.close()
-            except OSError:
-                pass
+        with contextlib.ExitStack() as stack:
+            for fh in (self.lock, self.port_lock):
+                stack.callback(_close_file, fh)
+            if self.pgdata is not None:
+                stack.callback(pg.stop, self.pgdata)
+            stack.callback(self.engine.dispose)
+            stack.callback(self.executor.stop, drain=False)
+
+
+def _close_file(fh: IO[bytes]) -> None:
+    try:
+        fh.close()
+    except OSError:
+        pass
 
 
 def _check_only() -> bool:
     return os.environ.get("DOCKITCHEN_SERVE_CHECK_ONLY") == "1"
+
+
+def _pause_hook() -> None:
+    """Test hook: DOCKITCHEN_SERVE_PAUSE_AFTER_PG=1 prints `pg-started` and waits, so a test can signal a startup."""
+    if os.environ.get("DOCKITCHEN_SERVE_PAUSE_AFTER_PG") == "1":
+        print("pg-started", flush=True)
+        time.sleep(120)
 
 
 def prepare(cfg: config_mod.ServerConfig) -> Prepared:
@@ -64,27 +79,30 @@ def prepare(cfg: config_mod.ServerConfig) -> Prepared:
     os.environ["DOCKITCHEN_SERVER"] = "1"
     config_mod.validate(cfg)
     lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
-    port_lock = pgdata = None
-    try:
+    with contextlib.ExitStack() as undo:      # on any failure (a signal too), undo what was done, in reverse
+        undo.callback(_close_file, lock)
         port_lock = statedir.claim_port(cfg.instance, cfg.port, cfg.state_dir)
+        undo.callback(_close_file, port_lock)
         keys = statedir.ensure_keys(cfg.state_dir)
+        pgdata = None
         if cfg.database_url:
             uri = cfg.database_url
         else:
             pgdata = cfg.state_dir / "pgdata"
+            undo.callback(pg.stop, pgdata)
             uri = pg.start(pgdata)
+            _pause_hook()
         engine = db.init_engine(uri)
+        undo.callback(engine.dispose)
         dbupgrade.upgrade(engine)
         executor = Executor(engine, cfg.workspace, cfg, backend_kind)
         executor.reconcile()
-    except BaseException:
-        if pgdata is not None:
-            pg.stop(pgdata)
-        for fh in (port_lock, lock):
-            if fh is not None:
-                fh.close()
-        raise
+        undo.pop_all()
     return Prepared(lock, port_lock, keys, engine, executor, cfg, pgdata)
+
+
+class _Shutdown(BaseException):
+    """SIGTERM or SIGINT arrived while the server was starting."""
 
 
 def run(cfg: config_mod.ServerConfig) -> int:
@@ -103,19 +121,32 @@ def run(cfg: config_mod.ServerConfig) -> int:
             print(f"dockitchen serve: {e}", file=sys.stderr)
             return 2
         return 0
-    try:
-        prepared = prepare(cfg)
-    except (ValueError, statedir.AlreadyRunning, statedir.PortTaken) as e:
-        print(f"dockitchen serve: {e}", file=sys.stderr)
-        return 2
     stop = threading.Event()
-    old = {s: signal.signal(s, lambda *_: stop.set()) for s in (signal.SIGTERM, signal.SIGINT)}
+    state = {"starting": True}
+
+    def on_signal(signum, _frame):
+        if state["starting"]:   # during startup: unwind prepare(), which undoes what it did (Postgres, locks)
+            raise _Shutdown(signum)
+        stop.set()
+    old = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGINT)}
+    prepared: Prepared | None = None
     try:
-        prepared.executor.start()
-        print(f"ready {cfg.instance} {cfg.port}", flush=True)
-        stop.wait()
+        try:
+            prepared = prepare(cfg)
+        except (ValueError, statedir.AlreadyRunning, statedir.PortTaken) as e:
+            print(f"dockitchen serve: {e}", file=sys.stderr)
+            return 2
+        state["starting"] = False
+        if not stop.is_set():
+            prepared.executor.start()
+            print(f"ready {cfg.instance} {cfg.port}", flush=True)
+            stop.wait()
+    except _Shutdown:
+        pass
     finally:
+        state["starting"] = False
         for s, h in old.items():
             signal.signal(s, h)
-        prepared.close()
+        if prepared is not None:
+            prepared.close()
     return 0
