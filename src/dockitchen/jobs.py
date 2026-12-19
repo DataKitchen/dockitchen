@@ -26,7 +26,9 @@ Liveness: the worker holds an exclusive lock on `<id>/.alive` for its whole life
 (POSIX: the call inherits the descriptor), so a job is alive exactly while that lock is held; a pid alone is never
 trusted (after a kill or a restart it may belong to another process).
 
-`status` is `running`, then `done` (the last call exited 0 or 1) or `failed` (a call exited 2); a `running` job
+`status` is `queued` (written by the server's executor, server/executor.py: no worker yet), `running`, then `done` (the last call exited 0 or 1), `failed` (a call exited 2) or `paused` (a call
+exited 75: a model backend's usage limit, backends/limits.py; job.json then carries `usage_limit` {backend,
+resets_at}, the job stops there and the server may start it again once the limit lifts); a `running` job
 whose worker is gone (killed, the machine restarted) is `lost`, and stays so; `cancelled` after `dockitchen job
 cancel`. One live job per document: starting a second on a document with a running job is refused, naming the first.
 
@@ -55,21 +57,26 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Protocol
 
 from dockitchen import jsonout, portable
 from dockitchen.engine.progress import ENV as PROGRESS_ENV
 from dockitchen.engine.progress import PREFIX as PROGRESS
 
 DIR = ".dockitchen/jobs"
+LIVE = ("queued", "running")     # a job in either is live: it holds its document (the one place that says so)
+USAGE_LIMIT_EXIT = 75       # backends/limits.py has the same value (a test holds them equal); not imported: the backends register on import
 ID_RE = re.compile(r"j\d{8}-\d{6}-[0-9a-f]{6}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SUB = re.compile(r"\{step\}|\{file:([^{}]*)\}")
 TAIL = 5            # lines of log.txt that `status` shows as `progress`
 DEFAULT_PER_CALL = 30.0     # seconds a model call takes when neither this job nor the last finished ones say
 HISTORY = 20        # finished jobs whose calls give the workspace's seconds per call
-KILL_WAIT = 15      # seconds cancel waits for the job's processes to end
+CANCEL_GRACE_S = 10  # seconds cancel (the CLI's and the server's) waits for a job's processes to end after SIGTERM, then SIGKILL
 START_GRACE = 30    # seconds a new job counts as alive before its worker has taken its `.alive` lock
 ALIVE = ".alive"    # the worker holds an exclusive lock on <id>/.alive for its whole life (and lends it to its calls)
 _RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.I)    # Windows device names
@@ -204,7 +211,9 @@ def _live_on(jobs_dir: Path, doc: str) -> str | None:
             job = _load(d)
         except JobError:
             continue
-        if job.get("doc") == doc and job.get("status") == "running" and _alive(job, d):
+        if job.get("doc") != doc:
+            continue
+        if job.get("status") == "queued" or (job.get("status") == "running" and _alive(job, d)):
             return d.name
     return None
 
@@ -218,46 +227,168 @@ def _check_calls(calls) -> list[list[str]]:
     return [list(c) for c in calls]
 
 
+class Requester(Protocol):
+    def worker_env(self) -> Mapping[str, str]: ...
+    def record(self) -> dict[str, str]: ...
+
+
+@dataclass
+class JobRequest:
+    """What the server's executor is asked to run: a job's calls and files, who asked, and which model backend it
+    will use (the executor's caps and pauses are per backend)."""
+    tool: str
+    doc: str | None
+    calls: list[list[str]]
+    files: dict[str, str]
+    requester: Requester
+    backend: str
+    estimate_calls: int
+    stop_on: int = 2
+
+
+class Submit(Protocol):
+    def __call__(self, req: JobRequest) -> dict: ...
+
+
+def _new_job(root: Path, jobs_dir: Path, tool: str, doc: str | None, calls, files: dict[str, str],
+             estimate_calls: int | None, stop_on: int, requester, status: str) -> tuple[str, Path, dict]:
+    """Make the job's folder (files, log) and write its job.json with `status`; the caller holds the jobs lock."""
+    job_id = new_id()
+    while (jobs_dir / job_id).exists():
+        job_id = new_id()
+    d = jobs_dir / job_id
+    (d / "files").mkdir(parents=True)
+    for name, text in files.items():
+        (d / "files" / name).write_bytes(text.encode("utf-8"))
+    (d / "log.txt").write_text("", encoding="utf-8")
+    job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": status, "pid": None,
+           "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
+           "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {}),
+           **({"requester": requester.record()} if requester is not None else {})}
+    _write(d / "job.json", job)
+    return job_id, d, job
+
+
+def _spawn(root: Path, d: Path, job: dict, env: dict) -> None:
+    """Start the job's worker (`job run <id>`) with `env`; the caller holds the jobs lock and has written job.json as
+    `running`. JobError (job.json `failed`) when the process cannot start."""
+    try:
+        proc = portable.popen_group(portable.dockitchen_cmd("job", "run", job["id"]), cwd=root,
+                                    env=portable.dockitchen_env(env), stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        _write(d / "job.json", {**job, "status": "failed", "code": 2, "finished_at": _now()})
+        raise JobError(f"could not start the job's worker: {e}") from None
+    _procs[job["id"]] = proc
+    _write(d / "job.json", {**job, "pid": proc.pid})
+
+
 def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
-          estimate_calls: int | None = None, stop_on: int = 2) -> dict:
+          estimate_calls: int | None = None, stop_on: int = 2, requester=None) -> dict:
     """Write a job and start its worker (`stop_on`: the exit code from which the job runs no further call, 1 or 2):
     `{job, status, doc, estimate_calls}`. JobError when a live job already has
     `doc`, or the calls or file names are malformed."""
     root = Path(root).resolve()
     calls = _check_calls(calls)
-    files = dict(files or {})
-    for name, text in files.items():
-        if not _plain_name(name) or not isinstance(text, str):
-            raise JobError(f"a job's file needs a plain name (letters, digits, . _ -) and text: {name!r}")
+    files = _check_files(files)
     jobs_dir = ensure_dir(root)
     with _lock(root):
         if doc is not None:
             live = _live_on(jobs_dir, doc)
             if live:
                 raise JobError(f"job {live} is still running on {doc}")
-        job_id = new_id()
-        while (jobs_dir / job_id).exists():
-            job_id = new_id()
-        d = jobs_dir / job_id
-        (d / "files").mkdir(parents=True)
-        for name, text in files.items():
-            (d / "files" / name).write_bytes(text.encode("utf-8"))
-        (d / "log.txt").write_text("", encoding="utf-8")
-        job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": "running", "pid": None,
-               "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
-               "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {})}
-        _write(d / "job.json", job)
-        env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root), PROGRESS_ENV: "1"}
-        try:
-            proc = portable.popen_group(portable.dockitchen_cmd("job", "run", job_id), cwd=root,
-                                        env=portable.dockitchen_env(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL)
-        except OSError as e:
-            _write(d / "job.json", {**job, "status": "failed", "code": 2, "finished_at": _now()})
-            raise JobError(f"could not start the job's worker: {e}") from None
-        _procs[job_id] = proc
-        _write(d / "job.json", {**job, "pid": proc.pid})
+        job_id, d, job = _new_job(root, jobs_dir, tool, doc, calls, files, estimate_calls, stop_on, requester, "running")
+        from dockitchen.backends import default_backend_name, env as backend_env
+        env = backend_env.worker_env(default_backend_name(), requester, root, extra=backend_env.tuning())
+        _spawn(root, d, job, env)
     return {"job": job_id, "status": "running", "doc": doc, "estimate_calls": estimate_calls}
+
+
+def _check_files(files) -> dict[str, str]:
+    files = dict(files or {})
+    for name, text in files.items():
+        if not _plain_name(name) or not isinstance(text, str):
+            raise JobError(f"a job's file needs a plain name (letters, digits, . _ -) and text: {name!r}")
+    return files
+
+
+def enqueue(root: Path, req: JobRequest) -> str:
+    """Write a job the server's executor will run later: its folder and a job.json whose status is `queued`, and no
+    worker. The job's id. JobError when the calls or file names are malformed."""
+    root = Path(root).resolve()
+    calls, files = _check_calls(req.calls), _check_files(req.files)
+    jobs_dir = ensure_dir(root)
+    with _lock(root):
+        job_id, _, _ = _new_job(root, jobs_dir, req.tool, req.doc, calls, files, req.estimate_calls, req.stop_on,
+                                req.requester, "queued")
+    return job_id
+
+
+def launch(root: Path, job_id: str, env: dict) -> int:
+    """Start a queued job's worker with `env` (nothing else of this process's environment): job.json becomes `running`
+    and the worker's pid. JobError when the job is not queued or its worker cannot start."""
+    d = _folder(job_id, root)
+    root = d.parent.parent.parent
+    with _lock(root):
+        job = _load(d)
+        if job.get("status") != "queued":
+            raise JobError(f"job {job_id} is not queued")
+        job = {k: v for k, v in job.items() if k not in ("locked", "code", "finished_at", "usage_limit", "dropped")}
+        job = {**job, "status": "running", "started_at": _now(), "start_head": _head(root, job.get("doc"))}
+        _write(d / "job.json", job)
+        _spawn(root, d, job, env)
+    return _load(d)["pid"]
+
+
+def requeue(job_id: str, root: Path) -> None:
+    """Put a job that stopped before it finished (a usage limit, a lost worker) back to `queued`, to run again whole."""
+    d = _folder(job_id, root)
+    with _lock(d.parent.parent.parent):
+        job = {k: v for k, v in _load(d).items()
+               if k not in ("locked", "code", "finished_at", "usage_limit", "dropped", "step", "path",
+                                                       "made_commit", "start_head", "cost_usd")}
+        _write(d / "job.json", {**job, "status": "queued", "pid": None, "steps_before_call": None,
+                                "call_started_at": None, "added_steps": [], "ran_steps": []})
+        for name in ("result.json",):
+            (d / name).unlink(missing_ok=True)
+
+
+def estimate_calls(tool: str, arguments: Mapping[str, Any], root: Path) -> int:
+    """The model calls a job of MCP tool `tool` would make: one per draft, run, apply or replay, one per reviewer of a
+    `review`, the `max_calls` ceiling of a `loop` or `make_image` (a loop's default: its rounds, each a panel's
+    reviews and a revise), one per version of a `branch`, and none for a tool that calls no model."""
+    a = arguments or {}
+    if tool in ("draft", "run_step", "apply_points", "replay", "rebuild"):
+        return 1
+    if tool == "branch":
+        versions = a.get("versions")
+        return len(versions) if isinstance(versions, list) and versions else 1
+    if tool in ("review", "loop"):
+        panel = a.get("reviewers") if tool == "review" else a.get("panel")
+        if isinstance(panel, list) and panel:
+            reviewers = len(panel)
+        else:
+            try:
+                from dockitchen.engine.cli import review_panel
+                reviewers = len(review_panel(a["doc"])) or 1
+            except Exception:  # noqa: BLE001 - an estimate only; the command says what is wrong
+                reviewers = 1
+        if tool == "review":
+            return reviewers
+        if type(a.get("max_calls")) is int and a["max_calls"] > 0:
+            return a["max_calls"]
+        rounds = a.get("max_rounds") if type(a.get("max_rounds")) is int else 5
+        return rounds * (reviewers + 1)
+    if tool == "make_image":
+        if type(a.get("max_calls")) is int and a["max_calls"] > 0:
+            return a["max_calls"]
+        try:
+            from dockitchen.engine import runner
+            maker = runner.image_maker_for(a["doc"])
+            return runner.plugin_max_calls(maker) if maker else 1
+        except Exception:  # noqa: BLE001 - as above
+            return 1
+    return 0
 
 
 def _head(root: Path, doc: str | None) -> str | None:
@@ -314,37 +445,77 @@ def run(job_id: str, root: Path | None = None) -> int:
     d = _folder(job_id, root)
     root = d.parent.parent.parent
     alive = portable.hold_lock(d / ALIVE)       # held until this process ends; its calls hold it with it
+    began = time.time()
     with _lock(root):
         job = _load(d)
         if job.get("status") != "running":      # cancelled, marked lost or ended before this worker got here: run nothing
             alive.close()
             return 2
-        job = {**job, "locked": True}
+        job = {**job, "locked": True, "began": began}
         _write(d / "job.json", job)
     calls = job["calls"]
     step = path = None
     with (d / "log.txt").open("a", encoding="utf-8") as log:
         try:
-            step, path, code, obj = _calls(d, root, calls, log, alive, job.get("doc"), job.get("stop_on") == 1)
+            step, path, code, obj = _calls(d, root, calls, log, alive, job.get("doc"), job.get("stop_on") == 1,
+                                           job.get("start_head"))
         except Exception as e:  # noqa: BLE001 - the job must end failed, not stay running
             obj, code = {"error": f"the job's worker failed: {type(e).__name__}: {e}", "code": 2}, 2
             log.write(f"--- {obj['error']}\n")
-    if code not in (0, 1):
+    limit = obj.get("usage_limit") if code == USAGE_LIMIT_EXIT and isinstance(obj.get("usage_limit"), dict) else None
+    if code not in (0, 1) and limit is None:        # 75 with its usage_limit object is the one other code kept
         code = 2
     obj = {**obj, "code": code} if "error" in obj else obj
+    cost = _spend(root, job.get("doc"), began)
     with _lock(root):
         if _load(d).get("status") == "running":     # a cancel that won the race keeps its word
             _write(d / "result.json", obj)
-            _write(d / "job.json", {**_load(d), "status": "failed" if code == 2 else "done", "code": code,
-                                    "step": step, "path": path, "finished_at": _now()})
+            extra = {"usage_limit": limit} if limit else {}
+            _write(d / "job.json", {**_load(d), "status": "paused" if limit else "failed" if code == 2 else "done",
+                                    "code": code, "step": step, "path": path, "finished_at": _now(), **extra,
+                                    **({"cost_usd": cost} if cost is not None else {})})
     alive.close()
     return code
 
 
+_COST = re.compile(r"^\s*cost: \$([0-9]+(?:\.[0-9]+)?)\s*$", re.M)
+
+
+def _spend(root: Path, doc: str | None, since: float) -> float | None:
+    """USD the model calls of `doc` made since `since` (a unix time) cost: the `cost:` lines of every call.md written
+    then (backends that price a call, `backends/prices.py`, record one). None when none did: a subscription backend
+    (claude -p) reports no dollars, so it adds nothing to the API cap."""
+    if not doc:
+        return None
+    total, found = 0.0, False
+    try:
+        for f in (_docs_dir(root) / doc / "build").glob("*/runs/*/call.md"):
+            try:
+                if f.stat().st_mtime < since - 1:
+                    continue
+                for m in _COST.finditer(f.read_text(encoding="utf-8", errors="replace")):
+                    total, found = total + float(m.group(1)), True
+            except OSError:
+                continue
+    except Exception:  # noqa: BLE001 - a folder that does not read: the job's cost is unknown, never a failure
+        return None
+    return round(total, 6) if found else None
+
+
+def spend_so_far(job: dict, root: Path) -> float | None:
+    """What the calls the job's worker has made so far cost (`_spend` since the worker began), None when unknown."""
+    began = job.get("began")
+    if not isinstance(began, (int, float)):
+        return None
+    return _spend(root, job.get("doc"), float(began))
+
+
 def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None,
-           stop_at_1: bool = False) -> tuple:
+           stop_at_1: bool = False, start_head: str | None = None) -> tuple:
     """Run the calls in order, logging to `log`: (step, path, last exit code, last object). Before each call the
-    document's steps are noted in job.json; after it, the steps it added join `added_steps`."""
+    document's steps are noted in job.json; after it, the steps it added join `added_steps`, and `made_commit` is set once
+    the document's clone has moved on from `start_head` (the server's reconcile asks it: a job that committed is never
+    run again)."""
     step, path, code, obj = None, None, 0, {"error": "the job ran no call", "code": 2}
     added: list[str] = []
     ran: list[str] = []
@@ -374,9 +545,10 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         ran += [s for s, run in _latest_runs(root, doc).items() if runs_before.get(s) != run and s not in ran]
         log.write(f"--- call {n} exit {code}\n")
         log.flush()
+        committed = start_head is not None and _head(root, doc) not in (None, start_head)
         _update(d, step=step, path=path, added_steps=added, ran_steps=ran, steps_before_call=None,
-                call_started_at=None)
-        if code == 2 or (stop_at_1 and code == 1):
+                call_started_at=None, **({"made_commit": True} if committed else {}))
+        if code in (2, USAGE_LIMIT_EXIT) or (stop_at_1 and code == 1):
             break
     return step, path, code, obj
 
@@ -532,7 +704,8 @@ def _status_of(d: Path, history=_UNKNOWN) -> dict:
             **_progress(job, d, history), "label": label(job.get("tool")),
             "added_steps": [s for s in added if isinstance(s, str)] if isinstance(added, list) else [],
             "ran_steps": [s for s in ran if isinstance(s, str)] if isinstance(ran, list) else [],
-            **({"dropped": job["dropped"]} if isinstance(job.get("dropped"), list) else {})}
+            **({"dropped": job["dropped"]} if isinstance(job.get("dropped"), list) else {}),
+            **({"usage_limit": job["usage_limit"]} if isinstance(job.get("usage_limit"), dict) else {})}
 
 
 def status(job_id: str, root: Path | None = None) -> dict:
@@ -655,14 +828,17 @@ def _signal(found: dict[int, int], sig: int) -> None:
             pass
 
 
-def _kill_posix(group: int) -> None:
+def _kill_posix(group: int, known: set[int] | frozenset[int] = frozenset()) -> None:
     """Freeze the job's process group and everything started from it (SIGSTOP, so nothing starts more or is
-    orphaned out of sight), then SIGKILL what `ps` still lists, again until nothing of it is left."""
-    known: set[int] = set()
+    orphaned out of sight), then SIGKILL what `ps` still lists, again until nothing of it is left. `known`: pids seen
+    earlier (before a SIGTERM): a child that was orphaned into a session of its own is still found through them."""
+    known = set(known)
+    stopped: set[int] = set()
     for _ in range(10):
         found = _tree(group, known)
-        if not set(found) - known:
+        if not set(found) - stopped:
             break
+        stopped |= set(found)
         known |= set(found)
         _signal(found, signal.SIGSTOP)
     for _ in range(10):
@@ -672,6 +848,27 @@ def _kill_posix(group: int) -> None:
         _signal(found, signal.SIGKILL)
         known = set(found)
         time.sleep(0.1)
+
+
+def terminate_group(pgid: int, grace: float = CANCEL_GRACE_S) -> None:
+    """Stop the process group `pgid` and everything started from it, politely first: the whole tree is captured
+    BEFORE any signal (SIGTERM alone orphans a child that lives in a session of its own the moment its parent dies, and
+    `ps` would no longer link them), every process in it gets SIGTERM, those still there after `grace` seconds are
+    frozen and SIGKILLed. Windows: `taskkill /T /F`."""
+    if portable.WINDOWS:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pgid)], capture_output=True)
+        return
+    found = _tree(pgid)
+    if not found:
+        return
+    known = set(found)
+    _signal(found, signal.SIGTERM)
+    end = time.monotonic() + grace
+    while time.monotonic() < end:
+        if not _tree(pgid, known):
+            return
+        time.sleep(0.05)
+    _kill_posix(pgid, known)
 
 
 def _is_our_group(job: dict, d: Path, pid: int) -> bool:
@@ -710,17 +907,14 @@ def _kill(job: dict, d: Path) -> bool:
         if proc is None:
             return False
     if held and isinstance(pid, int) and pid > 0:     # first: while the tree is whole, nothing reparented yet
-        if portable.WINDOWS:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
-        else:
-            _kill_posix(pid)
+        terminate_group(pid, CANCEL_GRACE_S)
     if proc is not None:
         portable.kill_group(proc)       # POSIX: its group; Windows: its job object and `taskkill /T`
         try:
-            proc.wait(timeout=KILL_WAIT)
+            proc.wait(timeout=CANCEL_GRACE_S)
         except subprocess.TimeoutExpired:
             pass
-    end = time.monotonic() + KILL_WAIT
+    end = time.monotonic() + CANCEL_GRACE_S
     while portable.lock_held(d / ALIVE) and time.monotonic() < end:
         time.sleep(0.05)
     return True
@@ -855,6 +1049,7 @@ def cancel(job_id: str, root: Path | None = None) -> dict:
         if was_running:
             _kill(job, d)
         job = _load(d)
+        spent = spend_so_far(job, root)         # before the half-written runs go: the calls already made were paid for
         if doc:
             added = [s for s in job.get("added_steps") or [] if isinstance(s, str)]
             before = job.get("steps_before_call")
@@ -873,7 +1068,7 @@ def cancel(job_id: str, root: Path | None = None) -> dict:
             _push_ahead(folder, job.get("start_head"))
         with _lock(root):
             _write(d / "job.json", {**_load(d), "dropped": dropped, "steps_before_call": None,
-                                    "call_started_at": None})
+                                    "call_started_at": None, **({"cost_usd": spent} if spent is not None else {})})
     return {"job": job_id, "status": "cancelled", "dropped": dropped}
 
 
@@ -921,6 +1116,10 @@ def _cmd_result(job_id: str) -> int:
               f"{DIR}/{job_id}/log.txt", file=sys.stderr)
         return 2
     res = _read(d / "result.json")
+    if st["status"] == "paused":        # a usage limit: exit 75 and its object, not the failure's 2
+        print(f"error: {res.get('error', 'usage limit reached')}", file=sys.stderr)
+        jsonout.put(error=res.get("error"), usage_limit=res.get("usage_limit"))
+        return USAGE_LIMIT_EXIT
     if "error" in res:
         print(f"error: {res['error']}", file=sys.stderr)
         return 2

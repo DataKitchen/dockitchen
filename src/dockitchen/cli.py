@@ -21,11 +21,16 @@ FORWARDING = {
     "review-points": ("review_points", "list a review step's numbered points (who, number, severity, picked)"),
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
     "job": ("jobs", "background jobs: list | status <id> | result <id> | cancel <id>"),
-    "mcp": ("mcp_server", "serve the workspace's documents to an MCP client (an AI agent or editor) on stdio"),
-    "app": ("app.command", "open the local web app on 127.0.0.1 (prints its link)"),
     "sync": ("sync_cmd", "pull (fast-forward only) and push the workspace's repo: --pull, --push"),
     "trust": ("trust", "approve code from a workspace, template or org pack before it runs: list | approve | forget"),
+    "serve": ("server.cli", "run the DocKitchen server for one instance: --config FILE [--single-user] [--state-dir] [--bind]"),
     "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
+}
+
+# Retired commands (Step 2.6, Task 25): each prints what replaced it and exits 2, whatever its arguments.
+RETIRED = {
+    "app": "replaced by `dockitchen serve --single-user`",
+    "mcp": "replaced by `dockitchen serve --single-user`",
 }
 
 # dockitchen <name> <args> calls dockitchen.setup_cli.<function>(<args>): setting a workspace up, and committing in it
@@ -68,8 +73,8 @@ HOOKS = {
 }
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
-NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", "mcp",   # mcp: its tools say it
-                     "audit"}     # audit: reads what is there, never fetches a pinned pack
+NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", *RETIRED,
+                     "serve", "audit"}     # audit: reads what is there, never fetches a pinned pack
 
 
 def _check_requires(argv: list[str]) -> None:
@@ -188,7 +193,13 @@ def main(argv: list[str] | None = None) -> int:
         json_on, argv = jsonout.take_json_flag(argv)
         if json_on:                 # one JSON object on stdout (jsonout.py)
             return jsonout.run(argv, resolved_main)
-        return resolved_main(argv)
+        try:
+            return resolved_main(argv)
+        except Exception as e:      # noqa: BLE001 - only a usage limit (backends/limits.py) is turned into an exit code
+            if getattr(e, "exit_code", None) != 75:
+                raise
+            print(f"error: {e}", file=sys.stderr)
+            return 75
     except workspace.WorkspaceError as e:   # no workspace, an unknown one, or one needing a newer dockitchen
         print(e, file=sys.stderr)
         return 2
@@ -209,7 +220,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def first_run_offer() -> int | None:
     """`dockitchen` with no arguments and no workspace anywhere: offer the example workspace on a terminal, print a
-    one-line hint otherwise. None means "not a first run" or "declined": the caller prints the help."""
+    one-line hint otherwise. A yes clones it, writes a single-user server config for it (`setup_cli.serve_config`) and
+    starts `dockitchen serve --config <it> --single-user`, which asks for the owner account on its first start. None
+    means "not a first run" or "declined": the caller prints the help."""
     import os
     from dockitchen import userconfig, workspace
     if os.environ.get(workspace.ENV) or userconfig.load()["workspaces"]:
@@ -240,7 +253,11 @@ def first_run_offer() -> int | None:
                   if d.is_dir() and not d.name.startswith(".") and d.name not in setup_cli.CONTENT_DIRS
                   ) if docs_dir.is_dir() else []
     print(f"next: cd ~/{ex} && dockitchen status <doc>" + (f"   (docs: {', '.join(docs)})" if docs else ""))
-    return 0
+    config = setup_cli.serve_config(root)       # the app: a single-user server on this computer (Task 25)
+    port = setup_cli.config_port(config)
+    print(f"starting the app: dockitchen serve --config {config} --single-user")
+    print(f"open http://127.0.0.1:{port} once it says ready; Ctrl-C stops it", flush=True)
+    return setup_cli.start_serve(config)
 
 
 def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:
@@ -334,6 +351,9 @@ def _plugin(argv: list[str]) -> int:
 
 def _main(argv: list[str] | None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in RETIRED:
+        print(f"dockitchen {argv[0]}: {RETIRED[argv[0]]}", file=sys.stderr)
+        return 2
     _check_requires(argv)
     if argv and argv[0] == "workspace":
         from dockitchen import workspace

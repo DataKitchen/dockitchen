@@ -8,7 +8,7 @@ a request whose segment fails its pattern gets 400 before any handler runs. A ha
 a `(status, dict)` tuple, a `Raw` body (its content type; HTML gets the response's nonce on every `<script>`), or a
 `Stream` (server-sent events); it raises `ApiError(status, message, **extra)` for `{"error": message, **extra}`.
 
-`PAGES` are the paths that serve the shell (`index.html` with the token, the page assets and nonces). The browser
+`PAGES` are the paths that serve the shell (`index.html` with the CSRF token, the page assets and nonces). The browser
 side registers itself the same way: the server injects a `<link>` for each `static/pages/*.css` and a `<script defer>`
 for each `static/pages/*.js` at `<!--DK:PAGES-->`, and the canvas page injects `static/canvas/*` at its `</head>`
 (`asset_tags`). Every module in `dockitchen.app.api` is imported at start (`load_api_modules`).
@@ -31,9 +31,11 @@ MARKER = "<!--DK:PAGES-->"
 
 PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DOC, "job": mcp_tools.JOB,
           "comment": mcp_tools.COMMENT, "version": mcp_tools.VERSION, "target": mcp_tools.DOC,
+          "token_id": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}
 
-PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/instructions", "/docs/{doc}",
+PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/instructions",
+         "/docs/{doc}",
          "/docs/{doc}/steps/{step}")
 
 
@@ -44,9 +46,10 @@ class Request:
     params: dict
     query: dict
     body: dict | None
-    server: Any             # the running server.App: root, port, static, site_port
+    server: Any             # the running server: root, port, static, site_port, site_url, stopping
     nonce: str = ""         # this response's CSP nonce (the server also adds it to every <script> of HTML it serves)
     range: str = ""         # the request's Range header (videos are served in parts)
+    account: Any = None     # the signed-in server.models.Account; None for a call made outside a request
 
 
 @dataclass

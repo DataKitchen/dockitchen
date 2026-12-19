@@ -1,0 +1,335 @@
+"""The DocKitchen server: `prepare` brings one instance's state up, `create_app` is its FastAPI app, `run` serves it."""
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import signal
+import sys
+import threading
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, TYPE_CHECKING
+
+from sqlalchemy import Engine
+
+from dockitchen.server import config as config_mod
+from dockitchen.server.executor import Executor, Kind
+from dockitchen.server.statedir import Keys
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+LOG = logging.getLogger("dockitchen.server")
+
+_SUBSCRIPTION = {"claude-cli", "codex-cli"}
+_API = {"anthropic", "litellm"}
+
+
+def backend_kind(name: str) -> Kind:
+    """How a backend bills: `subscription` (claude-cli, codex-cli), `api` (anthropic, litellm), else `none`."""
+    from dockitchen import backends
+    canon = backends._canon(name or "") or backends.default_backend_name()
+    return "subscription" if canon in _SUBSCRIPTION else "api" if canon in _API else "none"
+
+
+@dataclass
+class Prepared:
+    lock: IO[bytes]
+    port_lock: IO[bytes]
+    keys: Keys
+    engine: Engine
+    executor: Executor
+    cfg: config_mod.ServerConfig | None = None
+    pgdata: Path | None = None
+
+    def close(self) -> None:
+        """Stop the executor thread, dispose the engine, stop Postgres, release both locks: each step runs even when
+        an earlier one raises. After all have run the last error is re-raised, chained to the earlier ones (ExitStack).
+        Safe to call twice."""
+        from dockitchen.server import pg
+        with contextlib.ExitStack() as stack:
+            for fh in (self.lock, self.port_lock):
+                stack.callback(_close_file, fh)
+            if self.pgdata is not None:
+                stack.callback(pg.stop, self.pgdata)
+            stack.callback(self.engine.dispose)
+            stack.callback(self.executor.stop, drain=False)
+
+
+def _close_file(fh: IO[bytes]) -> None:
+    try:
+        fh.close()
+    except OSError:
+        pass
+
+
+def _check_only() -> bool:
+    return os.environ.get("DOCKITCHEN_SERVE_CHECK_ONLY") == "1"
+
+
+def _pause_hook() -> None:
+    """Test only, never set in production: DOCKITCHEN_TEST_PAUSE_AFTER_PG=1 prints `pg-started` and waits, so a test
+    can signal a startup while Postgres is up."""
+    if os.environ.get("DOCKITCHEN_TEST_PAUSE_AFTER_PG") == "1":
+        print("pg-started", flush=True)
+        time.sleep(120)
+
+
+def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
+    """Validate, lock the state dir, claim the port, load the keys, start Postgres, upgrade, build the executor.
+    Raises ValueError, AlreadyRunning or PortTaken before anything is left running. The result is appended to `held`
+    before the undo stack is let go, so a signal landing between here and the caller's assignment still leaves the
+    caller something to close (closing twice is safe)."""
+    from dockitchen.server import db, dbupgrade, pg, statedir
+    os.environ["DOCKITCHEN_SERVER"] = "1"
+    config_mod.validate(cfg)
+    from dockitchen.server import settings_models
+    settings_models.check_overlay(cfg)       # warns when the admin's saved models are stale (B2)
+    lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
+    with contextlib.ExitStack() as undo:      # on any failure (a signal too), undo what was done, in reverse
+        undo.callback(_close_file, lock)
+        port_lock = statedir.claim_port(cfg.instance, cfg.port, cfg.state_dir)
+        undo.callback(_close_file, port_lock)
+        keys = statedir.ensure_keys(cfg.state_dir)
+        pgdata = None
+        if cfg.database_url:
+            uri = cfg.database_url
+        else:
+            pgdata = cfg.state_dir / "pgdata"
+            undo.callback(pg.stop, pgdata)
+            uri = pg.start(pgdata)
+            _pause_hook()
+        engine = db.init_engine(uri)
+        undo.callback(engine.dispose)
+        dbupgrade.upgrade(engine)
+        executor = Executor(engine, cfg.workspace, cfg, backend_kind)
+        executor.reconcile()
+        prepared = Prepared(lock, port_lock, keys, engine, executor, cfg, pgdata)
+        if held is not None:
+            held.append(prepared)
+        undo.pop_all()
+    return prepared
+
+
+# uvicorn's TLS default ("TLSv1") leaves TLS 1.2 only legacy CBC/SHA-1 suites, which hardened clients refuse:
+# offer a modern AEAD set (Mozilla intermediate).
+SSL_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+               "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
+               "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
+               "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384")
+GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwise hold a shutdown forever
+
+
+def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
+               mcp_keepalive_s: float | None = None) -> FastAPI:
+    """The instance's FastAPI app. Middleware, outermost first: BodyLimit, SecurityHeaders, HostGate, HttpsOnly,
+    RequestGate. Every route runs `gate.require_csrf` (set app-wide); the sign-in routes come from `signin.mount`, the
+    OAuth metadata and endpoints from `oauth.metadata.mount` and `oauth.routes.mount` (`app.state.oauth`), the web app
+    from `web.mount_app_routes`.
+    The MCP (`mcp_http.build`, its bearer tokens checked by the same `AuthorizationServer`) answers at "" after
+    every route (the router's fallback); the lifespan starts the executor thread and runs the MCP session manager. `mcp_keepalive_s`
+    shortens the SSE keep-alive (tests only). Raises ValueError on a trusted proxy that is not an IP address."""
+    from fastapi import Depends, FastAPI, Request
+    from fastapi.responses import JSONResponse
+    from sqlalchemy.orm import sessionmaker
+    from starlette.exceptions import HTTPException
+
+    from dockitchen import __version__
+    from dockitchen.server import gate, mcp_http, middleware, ratelimit, signin, web
+    from dockitchen.server.oauth import metadata as oauth_metadata
+    from dockitchen.server.oauth import routes as oauth_routes
+    from dockitchen.server.oauth.server import AuthorizationServer
+    from dockitchen.server.verifier import AccessVerifier
+
+    trusted = gate.trusted_proxies(cfg)
+
+    oauth_server = AuthorizationServer(cfg, keys)
+    sessions_of = sessionmaker(executor.engine, expire_on_commit=False)    # this instance's database
+    mcp_app, mcp_sessions = mcp_http.build(cfg, AccessVerifier(cfg, keys, oauth=oauth_server, sessionmaker=sessions_of),
+                                           executor, **({"keepalive_s": mcp_keepalive_s} if mcp_keepalive_s else {}))
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        executor.start()
+        web.start(app)
+        try:
+            async with mcp_sessions.run():
+                yield
+        finally:
+            web.stop(app)
+            executor.stop()
+
+    app = FastAPI(title="DocKitchen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lifespan, dependencies=[Depends(gate.require_csrf)])
+    app.state.cfg = cfg
+    app.state.executor = executor
+    app.state.keys = keys
+    app.state.sessionmaker = sessions_of
+    app.state.mcp_sessions = mcp_sessions
+    app.state.mcp_bearer_limiter = mcp_app.state.bearer_limiter
+    app.state.backoff = ratelimit.Backoff()
+
+    @app.exception_handler(HTTPException)
+    async def refused(_request: Request, exc: HTTPException) -> JSONResponse:
+        return JSONResponse({"error": exc.detail}, exc.status_code, headers=exc.headers)
+
+    @app.get("/api/version")
+    def version() -> dict:
+        return {"version": __version__, "instance": cfg.instance}
+
+    signin.mount(app, cfg)
+    oauth_metadata.mount(app, cfg)
+    oauth_routes.mount(app, cfg, oauth_server)
+    web.mount_app_routes(app, cfg)       # the web app's API, pages and /static (Task 16)
+    # The MCP at "", after every web route (and /static): the router's fallback, so it stays behind every
+    # route whenever that route is added (a Mount at "" would shadow routes added after it).
+    app.router.default = mcp_http.McpOnly(mcp_app, app.router.not_found)
+
+    # add_middleware is last-in, outermost: add them innermost first.
+    app.add_middleware(gate.RequestGate, origins=gate.allowed_origins(cfg))
+    app.add_middleware(gate.HttpsOnly, trusted=trusted, local_plain=gate.local_plain(cfg))
+    app.add_middleware(gate.HostGate, allowed=gate.allowed_hosts(cfg))
+    app.add_middleware(middleware.SecurityHeaders)
+    app.add_middleware(middleware.BodyLimit)
+    return app
+
+
+def uvicorn_config(cfg: config_mod.ServerConfig, app, **over):
+    """The uvicorn settings `run` serves with (and the `served` test fixture). One process, no `workers`.
+    uvicorn's own proxy-header handling is off: it trusts 127.0.0.1 by default, and HttpsOnly is what decides which
+    forwarded headers count. So uvicorn's access log shows the proxy's address for every proxied request: behind
+    nginx, nginx's access log is the authoritative record of client addresses."""
+    import uvicorn
+    tls = {}
+    if cfg.tls_cert and cfg.tls_key:
+        tls = {"ssl_certfile": str(cfg.tls_cert), "ssl_keyfile": str(cfg.tls_key), "ssl_ciphers": SSL_CIPHERS}
+    kw = dict(host=cfg.host, port=cfg.port, proxy_headers=False, server_header=False, lifespan="on",
+              timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S, log_level="info", **tls)
+    return uvicorn.Config(app, **{**kw, **over})
+
+
+class _Shutdown(BaseException):
+    """SIGTERM or SIGINT arrived while the server was starting."""
+
+
+class _NoOwner(Exception):
+    """No account exists and nobody can be asked to make one."""
+
+
+_NO_OWNER = "no owner yet: run `dockitchen serve --config <f> admin add <email> --password-stdin` first"
+
+
+def _ask_terminal(prompt: str) -> str:
+    if not sys.stdin.isatty():
+        raise _NoOwner(_NO_OWNER)
+    try:
+        return input(prompt)
+    except EOFError:            # Ctrl-D: nobody answered
+        print(file=sys.stderr)
+        raise _NoOwner(_NO_OWNER) from None
+
+
+def _ask_password(prompt: str) -> str:
+    """The owner's password, typed twice without echo. Never printed or logged."""
+    import getpass
+    if not sys.stdin.isatty():
+        raise _NoOwner(_NO_OWNER)
+    try:
+        pw = getpass.getpass(prompt)
+        again = getpass.getpass("Again: ")
+    except EOFError:
+        print(file=sys.stderr)
+        raise _NoOwner(_NO_OWNER) from None
+    if pw != again:
+        raise ValueError("the two passwords differ")
+    return pw
+
+
+def _owner_and_admins(cfg: config_mod.ServerConfig) -> None:
+    """C25 step 2: the owner (asked on the terminal, only when no account exists: email, name and password), then the
+    configured admins."""
+    from dockitchen.server import accounts, db
+    with db.session() as sess:
+        accounts.ensure_owner(sess, _ask_terminal, _ask_password)
+        accounts.ensure_admins(sess, cfg.admins)
+
+
+def run(cfg: config_mod.ServerConfig) -> int:
+    """`prepare` (C25 step 1); the owner and admins, then housekeeping once (step 2, sharing the executor's state so
+    its first tick does not repeat it); `create_app` (step 3); uvicorn (step 4), which starts and stops the executor in the app's lifespan. Prints
+    `ready <instance> <port>` once it listens. Exit 0 on a clean stop, 2 on a refusal, 1 when it cannot listen."""
+    import uvicorn
+
+    from datetime import datetime, timezone
+
+    from dockitchen.server import gate, housekeeping, statedir
+    if _check_only():
+        # The refusals only: lock and port, nothing started.
+        os.environ["DOCKITCHEN_SERVER"] = "1"
+        try:
+            config_mod.validate(cfg)
+            gate.trusted_proxies(cfg)
+            lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
+            try:
+                statedir.claim_port(cfg.instance, cfg.port, cfg.state_dir).close()
+            finally:
+                lock.close()
+        except (ValueError, statedir.AlreadyRunning, statedir.PortTaken) as e:
+            print(f"dockitchen serve: {e}", file=sys.stderr)
+            return 2
+        return 0
+    stop = threading.Event()
+    state = {"starting": True}
+
+    def on_signal(signum, _frame):
+        if state["starting"]:   # during startup: unwind prepare(), which undoes what it did (Postgres, locks)
+            raise _Shutdown(signum)
+        stop.set()
+
+    class _Server(uvicorn.Server):
+        async def startup(self, sockets=None) -> None:
+            await super().startup(sockets)
+            if stop.is_set():       # a signal between startup's end and uvicorn taking the handlers over
+                self.should_exit = True
+            elif self.started:
+                print(f"ready {cfg.instance} {cfg.port}", flush=True)
+
+    old = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGINT)}
+    held: list[Prepared] = []
+    try:
+        try:
+            gate.trusted_proxies(cfg)       # refused here, before prepare() starts Postgres
+            prepared = prepare(cfg, held)
+            _owner_and_admins(cfg)
+            try:
+                housekeeping.run_due(prepared.engine, cfg, datetime.now(timezone.utc), prepared.executor.housekeeping)
+            except Exception:       # noqa: BLE001 - housekeeping never stops the server; the executor retries it
+                LOG.exception("housekeeping at start failed")
+            app = create_app(cfg, executor=prepared.executor, keys=prepared.keys)
+        except (ValueError, statedir.AlreadyRunning, statedir.PortTaken, _NoOwner) as e:
+            print(f"dockitchen serve: {e}", file=sys.stderr)
+            return 2
+        server = _Server(uvicorn_config(cfg, app))
+        state["starting"] = False
+        if stop.is_set():
+            return 0
+        try:
+            server.run()        # uvicorn takes SIGTERM/SIGINT over while it serves and shuts down gracefully
+        except SystemExit:
+            pass                # uvicorn exits this way when it cannot bind
+        if not server.started:
+            print(f"dockitchen serve: instance {cfg.instance!r} could not start: it could not listen on "
+                  f"{cfg.host}:{cfg.port}, or the app's startup failed (see the log above)", file=sys.stderr)
+            return 1
+    except _Shutdown:
+        pass
+    finally:
+        state["starting"] = False
+        for s, h in old.items():
+            signal.signal(s, h)
+        for p in held:
+            p.close()
+    return 0

@@ -81,22 +81,33 @@
   }
 
   // ---------- API ----------
-  function token() { var m = $('meta[name="dk-token"]'); return m ? m.getAttribute('content') || '' : ''; }
+  // `dockitchen serve` puts the session's CSRF token in <meta name="dk-csrf">; the retired `dockitchen app` put its
+  // launch token in <meta name="dk-token">. Each has its own header.
+  function token() {
+    var m = $('meta[name="dk-csrf"]');
+    if (m) return { name: 'X-DocKitchen-CSRF', value: m.getAttribute('content') || '' };
+    m = $('meta[name="dk-token"]');
+    return { name: 'X-DocKitchen-Token', value: m ? m.getAttribute('content') || '' : '' };
+  }
   function api(path, opts) {
     opts = opts || {};
-    var init = { method: opts.method || 'GET', headers: { 'X-DocKitchen-Token': token() }, credentials: 'same-origin' };
+    var tok = token(), init = { method: opts.method || 'GET', headers: {}, credentials: 'same-origin' };
+    init.headers[tok.name] = tok.value;
     if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
     return fetch(path, init).then(function (r) {
       return r.text().then(function (t) {
         var data = null;
         try { data = t ? JSON.parse(t) : {}; } catch (e) { data = null; }
         if (r.ok && data && typeof data === 'object') return data;
+        if (r.status === 401 && $('meta[name="dk-csrf"]')) {      // the session ended: sign in again, then come back here
+          window.location.assign('/signin?next=' + encodeURIComponent(window.location.pathname + window.location.search));
+        }
         var err = data && typeof data.error === 'string' ? data.error : (r.ok ? 'The server sent something unexpected.' : (r.statusText || 'Request failed'));
         var out = { status: r.status, error: err };
         if (data && typeof data === 'object') Object.keys(data).forEach(function (k) { if (!(k in out)) out[k] = data[k]; });
         throw out;
       });
-    }, function () { throw { status: 0, error: 'Cannot reach the app. Is dockitchen app still running?' }; });
+    }, function () { throw { status: 0, error: 'Cannot reach the app. Is dockitchen serve still running?' }; });
   }
 
   // ---------- menus ----------
@@ -395,7 +406,10 @@
       $('#ws-name').textContent = w.name || '';
       var v = $('#app-ver'); if (v && w.version) { v.textContent = 'v' + w.version; v.parentNode.title = 'DocKitchen ' + w.version; }
       var g = w.git || {};
-      $('#ws-state').textContent = g.branch ? g.branch + ' · ' + g.state : (g.state || '');
+      var inst = $('meta[name="dk-instance"]'), iname = inst ? inst.getAttribute('content') || '' : '';
+      var state = g.branch ? g.branch + ' · ' + g.state : (g.state || '');
+      // a named server instance says so in the header, with the workspace's state ("default" is not worth a word)
+      $('#ws-state').textContent = [iname && iname !== 'default' ? 'instance ' + iname : '', state].filter(Boolean).join(' · ');
     }, function () { /* the label stays empty */ });
   }
 

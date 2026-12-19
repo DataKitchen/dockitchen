@@ -32,7 +32,7 @@
   DK.on('jobs:changed', function (rows) {
     Object.keys(waiting).forEach(function (id) {
       var row = (rows || []).filter(function (r) { return r && r.job === id; })[0];
-      if (row && row.status !== 'running') { var doc = waiting[id]; delete waiting[id]; refreshDoc(doc); }
+      if (row && !row.live) { var doc = waiting[id]; delete waiting[id]; refreshDoc(doc); }
     });
   });
 

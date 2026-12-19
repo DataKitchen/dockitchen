@@ -160,3 +160,41 @@ def test_a_model_with_no_provider_prefix_gets_no_guessed_key(monkeypatch, keycha
     get_backend("litellm").complete("s", "u", "gpt-5")
     get_backend("litellm").complete("s", "u", "mystery/model")
     assert "api_key" not in calls[0] and "api_key" not in calls[1] and CANARY not in repr(calls)
+
+
+# --- fix round 4: server jobs never make uncounted litellm calls ---
+
+def test_server_job_refuses_an_unpriced_model_before_any_request(monkeypatch):
+    calls = _use(monkeypatch)
+    monkeypatch.setenv("DOCKITCHEN_SERVER_JOB", "1")
+    with pytest.raises(BackendError) as e:
+        get_backend("litellm").complete("S", "U", "openai/gpt-new")
+    assert "openai/gpt-new" in str(e.value) and "prices.py" in str(e.value) and "uncounted" in str(e.value)
+    assert calls == []
+
+
+def _reply(monkeypatch, model, cost=None):
+    calls = []
+
+    def completion(**kw):
+        calls.append(kw)
+        return NS(choices=[NS(message=NS(content="hi"))], model=model,
+                  usage=NS(prompt_tokens=1000, completion_tokens=500))
+
+    monkeypatch.setitem(sys.modules, "litellm", NS(completion=completion, completion_cost=lambda resp: cost))
+    return calls
+
+
+def test_server_job_priced_model_goes_through_and_is_charged_from_prices(monkeypatch):
+    calls = _reply(monkeypatch, "anthropic/claude-sonnet-5-5", cost=None)      # litellm reports no cost
+    monkeypatch.setenv("DOCKITCHEN_SERVER_JOB", "1")
+    c = get_backend("litellm").complete("S", "U", "anthropic/claude-sonnet-5-5")
+    assert calls and c.text == "hi"
+    assert c.cost_usd == pytest.approx((1000 * 2.0 + 500 * 10.0) / 1_000_000)
+
+
+def test_fallback_to_an_unpriced_reply_model_is_charged_at_the_requested_price(monkeypatch):
+    _reply(monkeypatch, "anthropic/claude-mystery-1", cost=None)
+    c = get_backend("litellm").complete("S", "U", "anthropic/claude-sonnet-5-5")
+    assert c.model == "anthropic/claude-mystery-1"
+    assert c.cost_usd == pytest.approx((1000 * 2.0 + 500 * 10.0) / 1_000_000)

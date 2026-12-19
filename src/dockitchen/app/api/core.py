@@ -55,7 +55,8 @@ def _name(root: Path) -> str:
 def workspace(req: Request) -> dict:
     from dockitchen import __version__, identity
     root = bridge.root()
-    return {"name": _name(root), "root": str(root), "version": __version__, "user": identity.user(),
+    who = bridge.current_requester.get()        # on a server: the signed-in account, else the machine's user
+    return {"name": _name(root), "root": str(root), "version": __version__, "user": who.user_id if who else identity.user(),
             "git": git_state(root)}
 
 

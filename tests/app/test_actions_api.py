@@ -52,22 +52,29 @@ def _env(ws, monkeypatch):
 
 
 class Recorder:
-    """Stands in for jobs.start (the app's job starter): records each job, runs nothing."""
+    """Stands in for the executor's submit (where the app's jobs go on a server): records each job, runs nothing."""
 
     def __init__(self):
         self.jobs: list[dict] = []
 
-    def __call__(self, root, tool, doc, calls, files=None, estimate_calls=None, stop_on=2):
-        assert stop_on == 1, "a job from the app stops at its first stop"
-        self.jobs.append({"tool": tool, "doc": doc, "calls": calls, "files": dict(files or {}),
-                          "estimate": estimate_calls})
-        return {"job": "j20261213-120000-abcdef", "status": "running", "doc": doc, "estimate_calls": estimate_calls}
+    def __call__(self, req):
+        assert req.stop_on == 1, "a job from the app stops at its first stop"
+        assert req.backend == "fake" and req.requester.via == "app" and req.requester.account
+        self.jobs.append({"tool": req.tool, "doc": req.doc, "calls": req.calls, "files": dict(req.files or {}),
+                          "estimate": req.estimate_calls or None})
+        return {"job": "j20261213-120000-abcdef", "status": "queued", "doc": req.doc, "position": 1}
+
+    submit = __call__
+
+    @staticmethod
+    def busy_answer(doc):
+        return None
 
 
 @pytest.fixture
 def started(monkeypatch):
     rec = Recorder()
-    monkeypatch.setattr(jobs, "start", rec)
+    monkeypatch.setattr(bridge, "executor", lambda: (rec, "fake"))     # the executor this request would reach, and its backend
     return rec
 
 
@@ -176,7 +183,7 @@ def test_rebuild_stops_at_a_stop(ws, app):
     c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Shorter.", "step": "s001"}))["comment"]
     out = _ok(post(app, f"/api/docs/{doc}/rebuild", {"comments": [c["id"]]}))
     deadline = time.time() + 120
-    while jobs.status(out["job"], ws.root)["status"] == "running" and time.time() < deadline:
+    while jobs.status(out["job"], ws.root)["status"] in ("running", "queued") and time.time() < deadline:
         time.sleep(0.3)
     st = jobs.status(out["job"], ws.root)
     assert st["status"] == "done" and st["code"] == 1, st
@@ -388,7 +395,7 @@ def test_text_never_in_argv(ws, app):
     files = {p.name: p.read_text() for p in (d / "files").iterdir()}
     assert "EDIT-TEXT-9f2 --yes {step}" == files["edit-1.md"] and "COMMENT-TEXT-7a1" in files["comments.md"]
     deadline = time.time() + 120
-    while jobs.status(out["job"], ws.root)["status"] == "running" and time.time() < deadline:
+    while jobs.status(out["job"], ws.root)["status"] in ("running", "queued") and time.time() < deadline:
         time.sleep(0.3)
     st = jobs.status(out["job"], ws.root)
     assert st["status"] == "done" and len(st["added_steps"]) == 2, st      # the edit step, then the revise

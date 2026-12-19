@@ -25,9 +25,10 @@ from typing import Callable
 # `publish-queue process` always prints JSON, so the flag is dropped and nothing is captured.
 NATIVE = frozenset({"workspace", "workspace list", "plugins", "org status", "template list", "template show",
                     "check-replay", "test", "example suggest", "publish", "publish-queue process"})
-# Never wrapped: `hook` must stay silent for Claude Code, `mcp`'s stdout is the protocol, `job run` is the internal
-# worker of a background job (its output goes to the job's files), `app` prints its link and runs until stopped.
-EXCLUDED = frozenset({"hook", "mcp", "job run", "app"})
+# Never wrapped: `hook` must stay silent for Claude Code, `job run` is the internal worker of a background job (its
+# output goes to the job's files). `app` and `mcp` are retired (Task 25): they print their replacement and exit 2,
+# with or without --json.
+EXCLUDED = frozenset({"hook", "mcp", "job run", "app", "serve"})   # serve: a long-running server, no JSON result
 # Commands whose name has two words: `<group> <subcommand>`.
 GROUPS = {"template", "example", "workspace", "org", "site", "publish-queue", "plugin", "connect", "locks", "comment",
           "job", "trust"}
@@ -217,7 +218,7 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
     argparse.ArgumentParser.error = _usage_error
     outer = _state                          # a command that runs another in process under --json (github-action)
     _state = state = {"fields": {}, "warnings": []}
-    code, error = 0, None
+    code, error, limit = 0, None, None
     try:
         try:
             code = fn(argv)
@@ -232,15 +233,18 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
         except KeyboardInterrupt:
             error = "interrupted"
         except Exception as e:  # noqa: BLE001 - a refusal is one line; a crash adds its traceback on stderr
-            try:
-                refused = _refusal(e)
-            except Exception:  # noqa: BLE001 - deciding failed (an import that breaks): a crash, object still printed
-                refused = False
-            if refused:
-                error = str(e)
+            if getattr(e, "exit_code", None) == 75 and hasattr(e, "as_object"):    # backends.limits.UsageLimitError
+                limit = e.as_object()
             else:
-                traceback.print_exc()
-                error = f"{type(e).__name__}: {e}"
+                try:
+                    refused = _refusal(e)
+                except Exception:  # noqa: BLE001 - deciding failed (an import that breaks): a crash, object still printed
+                    refused = False
+                if refused:
+                    error = str(e)
+                else:
+                    traceback.print_exc()
+                    error = f"{type(e).__name__}: {e}"
     finally:
         argparse.ArgumentParser.error = saved_error
         _state = outer
@@ -251,6 +255,14 @@ def run(argv: list[str], fn: Callable[[list[str]], int]) -> int:
             os.dup2(saved_fd, 1)
             os.close(saved_fd)
     text = buf.getvalue()
+    if limit is not None:                   # a usage limit: exit 75, its own object, never turned into 2
+        if text:
+            sys.stderr.write(text if text.endswith("\n") else text + "\n")
+        sys.stderr.write(f"error: {limit['error']}\n")
+        sys.stderr.flush()
+        out.write(json.dumps(limit) + "\n")
+        out.flush()
+        return limit["code"]
     if error is not None:
         code = 2
     if native and error is None:            # its own shape, as it printed it

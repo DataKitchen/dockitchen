@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="dk-csrf" content="{{csrf}}">
+<title>Allow access? · DocKitchen{{instance_title}}</title>
+<style nonce="{{nonce}}">
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #1d1d1b; }
+  main { max-width: 26rem; margin: 12vh auto; padding: 2rem; background: #fff; border: 1px solid #e2e2de;
+         border-radius: 8px; }
+  h1 { font-size: 1.3rem; margin: 0 0 1.25rem; }
+  .dk-instance { font-weight: 400; color: #6b6b66; }
+  p { margin: 0 0 1rem; }
+  code { font-size: .9em; background: #f0f0ec; padding: .05rem .3rem; border-radius: 3px; }
+  .dk-note { color: #6b6b66; font-size: .9rem; }
+  .dk-actions { display: flex; gap: .6rem; margin-top: 1.25rem; }
+  button { flex: 1; padding: .55rem; font: inherit; font-weight: 600; border-radius: 5px; cursor: pointer; }
+  #dk-allow { color: #fff; background: #1d1d1b; border: 0; }
+  #dk-deny { color: #1d1d1b; background: #fff; border: 1px solid #c9c9c4; }
+  button:disabled { opacity: .6; cursor: default; }
+  #dk-msg { min-height: 1.4em; margin: .8rem 0 0; color: #a3261b; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main id="dk-consent" data-params="{{params}}">
+  <h1>Allow access?{{instance_heading}}</h1>
+  <p><b>{{client_name}}</b>, registered {{registered}}, wants to use DocKitchen{{instance_title}} as
+     <b>{{account}}</b>.</p>
+  <p>After you choose, your browser goes back to <code>{{redirect_host}}</code> on this computer.</p>
+  <p class="dk-note">Allow only if you started this sign-in yourself, from Claude Code or another app on this
+     computer.</p>
+  <div class="dk-actions">
+    <button type="button" id="dk-allow">Allow</button>
+    <button type="button" id="dk-deny">Deny</button>
+  </div>
+  <p id="dk-msg" role="alert"></p>
+</main>
+<script nonce="{{nonce}}">
+(() => {
+  // Allow or Deny is a fetch JSON post with the X-DocKitchen-CSRF header (the server refuses a form post), then the
+  // browser follows the redirect the answer names: the client's loopback callback.
+  const root = document.getElementById("dk-consent");
+  const params = JSON.parse(root.dataset.params);
+  const msg = document.getElementById("dk-msg");
+  const buttons = root.querySelectorAll("button");
+  async function decide(decision) {
+    msg.textContent = "";
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const response = await fetch("/oauth/authorize", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-DocKitchen-CSRF": document.querySelector('meta[name="dk-csrf"]').content,
+        },
+        body: JSON.stringify(Object.assign({}, params, {decision})),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.redirect) {
+        location.assign(data.redirect);
+        return;
+      }
+      msg.textContent = data.error_description || data.error || `The sign-in failed (${response.status}).`;
+    } catch (err) {
+      msg.textContent = "The server could not be reached.";
+    }
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+  document.getElementById("dk-allow").addEventListener("click", () => decide("allow"));
+  document.getElementById("dk-deny").addEventListener("click", () => decide("deny"));
+})();
+</script>
+</body>
+</html>

@@ -39,6 +39,7 @@ from pathlib import Path
 import yaml
 
 from dockitchen import __version__
+from dockitchen.jobs import LIVE as LIVE_JOBS
 from dockitchen.engine import memo
 
 WORDS = {"draft": "Drafting", "review": "Review running", "publish": "Publishing", "rebuild": "Rebuilding",
@@ -145,7 +146,7 @@ def running_jobs() -> list[dict]:
     """The workspace's running jobs (a page that lists many documents reads them once and passes them to `state`)."""
     from dockitchen import jobs
     from dockitchen.workspace import settings
-    return [j for j in jobs.list_jobs(settings().root) if j.get("status") == "running"]
+    return [j for j in jobs.list_jobs(settings().root) if j.get("status") in jobs.LIVE]
 
 
 def _iso(ts: float) -> str:
@@ -216,7 +217,7 @@ def state(doc: str, live_jobs: list[dict] | None = None, step: str | None = None
     try:
         with memo.scope():
             jobs = _live_jobs(live_jobs)
-            job = next((j for j in jobs if j.get("doc") == doc and j.get("status") == "running"), None)
+            job = next((j for j in jobs if j.get("doc") == doc and j.get("status") in LIVE_JOBS), None)
             slot, sig, newest = _signature(doc, job, step)
             with _cache_lock:
                 hit = _cache.get(slot)
@@ -429,7 +430,7 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
     versions = [{"name": name, "label": _label(hs, name), "step": str(h.get("step")) if h.get("step") else None,
                  "picked": name == picked} for name, h in hs.items()]
 
-    job = next((j for j in live_jobs if j.get("doc") == doc and j.get("status") == "running"), None)
+    job = next((j for j in live_jobs if j.get("doc") == doc and j.get("status") in LIVE_JOBS), None)
     if job is not None:
         key, word, tone, guide = "running", WORDS.get(str(job.get("tool")), RUNNING_WORD), "run", GUIDE["running"]
     elif published is not None and not changed:

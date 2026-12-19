@@ -3,7 +3,7 @@
 `dockitchen [--workspace <name|path>] [--json] [--respect-claims] <command> ...`. `--workspace` works with every
 command and may stand anywhere on the line; see [the user config](user-config.md) for how a workspace is chosen.
 
-- `--json` works with every command (not `hook`, `mcp`, `job run` or `app`) and may stand anywhere before `--`. Stdout is
+- `--json` works with every command (not `hook`, `job run` or `serve`) and may stand anywhere before `--`. Stdout is
   then one JSON object: the command's own, or `{"error": "...", "code": 2}` when it fails. See
   [`--json` output](json-output.md) for each command's keys and schema file.
 - `--respect-claims` (or `DOCKITCHEN_RESPECT_CLAIMS=1`, which child processes inherit) makes a command that makes
@@ -687,49 +687,54 @@ then), `left_s` (seconds left: the calls left times this job's seconds per call,
 jobs, else 30, less the time since the last call; at least 1), `label`, `added_steps` and `ran_steps` (the
 steps whose run finished during the job).
 
-### `dockitchen mcp`
+## The server: the app and the MCP
 
-See [Using it from AI tools](../how-to/use-it-from-ai-tools.md) for the client configuration of Claude Desktop, Codex
-CLI, Cursor, VS Code and Gemini CLI, and the [MCP tools reference](mcp-tools.md) for every tool's arguments.
+### `dockitchen serve`
 
-`dockitchen mcp` serves the workspace's documents to an MCP client (an AI agent or an editor) on stdin and stdout:
-JSON-RPC 2.0, one message per line. stdout carries the protocol only; the server logs to stderr. The Claude Code
-plugin starts it for you (`"mcpServers": {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}`), so the
-`dockitchen` command must be on the PATH that the client sees: install it with
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.12` (after `gh auth setup-git` while the repo is private).
-`dockitchen --workspace <name> mcp` serves a named workspace from any folder, for a client that has no working folder. A line that is not UTF-8
-or is longer than 4 MiB (its newline not counted) gets a parse error (-32700), and the server goes on.
+`dockitchen serve --config FILE [--single-user] [--state-dir DIR] [--bind HOST] [--database-url URL] [--tls-cert FILE
+--tls-key FILE] [--trusted-proxy IP]` runs the DocKitchen server for one instance: the web app (the app) and the MCP
+for AI tools, on one port, for the workspace its config names. It replaces `dockitchen app` and the stdio
+`dockitchen mcp`, which are retired: each prints that `dockitchen serve --single-user` replaced it and exits 2.
 
-Its tools run `dockitchen` commands with `--json` and answer their JSON object (`isError` when it holds `error`):
-`workspace`, `list_documents`, `status`, `list_templates`, `show_template`, `diff`, `review_points`, `new_document`, `pick_version`,
-`request_publish`, `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `claim`, `unclaim`, `claims`,
-`job_status` and `job_result` answer at once. `draft`, `run_step`, `review` and `apply_points` start a background job
-and answer its id; `branch`, `loop` and `replay` do so with `yes: true`, and with `yes: false` answer the plan. A
-`review` without `reviewers` uses the document's panel. `pick_version` and `new_document` wait for a job running on
-the document: they are refused, naming the job, until it has finished.
+The config is a YAML file. For one person on their own computer:
 
-Arguments are data. Names (document, template, step, version, comment id, target, reviewer) must match their
-patterns, so none can start with `-`; free text (an instruction, review points, a comment body, template inputs, a
-branch version's instruction) goes to the command through a file. A note, a quote or a publish setting may not hold
-`{step}` or `{file:...}`. Outside any workspace the server still starts and lists its tools; each tool answers
-`no workspace: <why>`.
+```yaml
+instance: default          # names its state folder (~/.dockitchen/default) and its cookies
+workspace: ~/my-workspace
+single_user: true
+port: 8765
+```
 
-## The app
+`--single-user` is one person, on 127.0.0.1 only, over plain http. Without it the server is for a team and needs a
+`public_url` (https unless it is loopback), and TLS (`--tls-cert`, `--tls-key`) or a reverse proxy (`--trusted-proxy`)
+to listen on any other address. Settings can also come from `DOCKITCHEN_SERVER_<NAME>` variables
+(`DOCKITCHEN_SERVER_PORT=8766`).
 
-### `dockitchen app`
+On its first start it asks on the terminal for the owner account (email, name, password, typed twice); with no
+terminal, make it first with `dockitchen serve --config FILE admin add <email> --password-stdin`, or the server exits 2.
+It prints `ready <instance> <port>` once it listens; open `http://127.0.0.1:<port>` and sign in. Ctrl-C (or SIGTERM)
+stops it (exit 0); a job that is running goes on in its own process and its result shows in Jobs at the next start. A
+second server on the same state folder, or on a port another instance holds, exits 2 naming it. It takes no `--json`.
 
-`dockitchen app [--port N] [--no-browser]` serves the workspace as a local web app on 127.0.0.1 only and prints
-`DocKitchen app: http://127.0.0.1:<port>/?t=<token>` (a new token each launch; open the app with this link), then
-`Site: http://127.0.0.1:<port>/` when the workspace has a `site/` folder, then `Press Ctrl-C to stop.` It opens the
-browser on the link unless `--no-browser`; `--port 0` (the default) lets the system pick a free port. Ctrl-C stops it
-(exit 0). Outside a workspace it exits 2. It takes no `--json`.
+A single-user server builds the workspace's `site/` folder into a private folder in the system temp folder and serves
+the preview on a port of its own; a `site/` folder added while it runs is served from the next start. While a
+single-user server runs on a workspace, each step-making command prints `open: <link>` before its result and adds
+`url` to its `--json`; with no server running on that workspace they print and add nothing.
 
-The token belongs to this launch. A browser that has not opened the app's current link has no cookie for it, so an old
-link, or a step's `open:` link, shows a 401 page that says to open the app with the link `dockitchen app` printed: run `dockitchen app` again. The `site/`
-folder is checked at start: one added while the app runs is served from the next start. While the app runs on a
-workspace, each step-making command prints `open: <link>` before its result and adds `url` to its `--json`; with no
-app running on that workspace they print and add nothing. See
-[Start, review and publish from the app](../how-to/use-the-app.md).
+The MCP is at `<public_url>/mcp` (`http://127.0.0.1:8765/mcp` single-user), over streamable HTTP. A client signs in
+with OAuth in the browser, or sends a personal access token (made on the app's Tokens page) as
+`Authorization: Bearer <token>`. See [Using it from AI tools](../how-to/use-it-from-ai-tools.md) and the
+[MCP tools reference](mcp-tools.md). See [Start, review and publish from the app](../how-to/use-the-app.md) for the
+app, and for running two instances.
+
+### `dockitchen serve service install`
+
+`dockitchen serve service install --config FILE [--venv DIR] [--system --user ACCOUNT]` keeps an instance running: a
+launchd agent in `~/Library/LaunchAgents` on macOS, or a systemd user unit
+(`~/.config/systemd/user/dockitchen-<instance>.service`) on Linux, whose command is
+`<venv>/bin/dockitchen serve --config FILE`. `--system --user ACCOUNT` writes a system unit that runs as that account
+instead (as root). One unit per instance: it refuses a port another installed instance uses (naming it) and an
+instance name already installed with another config. It prints the commands that start the unit.
 
 ## Security
 
@@ -828,7 +833,7 @@ DocKitchen supports Windows with Python 3.11 or later. In 0.1.0, the GitHub Acti
 yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.12`); `git` must be on `PATH`, as must `gh` or `glab` for the
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.3.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself

@@ -4,9 +4,9 @@ An AI agent can drive DocKitchen four ways. Pick the one your tool supports:
 
 | Your tool | Use | What you set up |
 | --- | --- | --- |
-| Claude Code | the plugin: a skill and an MCP server | `claude plugin install` (below) |
+| Claude Code | the plugin: a skill and the server's MCP | `claude plugin install` (below) |
 | Any agent that runs shell commands | the `dockitchen` command with `--json` | nothing: `dockitchen init` writes `AGENTS.md` and the skill |
-| Claude Desktop, Codex CLI, Cursor, VS Code, Gemini CLI | the MCP server, `dockitchen mcp` | one config entry (below) |
+| Claude Desktop, Codex CLI, Cursor, VS Code, Gemini CLI | the MCP of `dockitchen serve`, over HTTP | one config entry (below) |
 | Several tools at once | the same workspace, each tool its own way | nothing more |
 
 Every way works on the same workspace, so a document one tool starts, another can review.
@@ -16,11 +16,11 @@ ones (`...` stands for a path or a version that differs on your machine). None o
 
 ## Install the command first
 
-All four ways run the `dockitchen` command, so it must be on your `PATH`:
+All four ways need the `dockitchen` command on your `PATH`:
 
 ```
 gh auth setup-git
-uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.12
+uv tool install git+https://github.com/DataKitchen/dockitchen@v0.3.0
 ```
 
 `gh auth setup-git` lets git fetch the repo while it is private. The package is not on PyPI yet, so `pip install
@@ -28,15 +28,27 @@ dockitchen` does not work. Check it with `dockitchen --version`.
 
 ## The Claude Code plugin
 
-The plugin gives Claude Code the DocKitchen skill (what to run for each request) and starts the MCP server for you.
+The plugin gives Claude Code the DocKitchen skill (what to run for each request) and connects it to the MCP of a
+running DocKitchen server.
 
 ```
 claude plugin marketplace add DataKitchen/dockitchen
 claude plugin install dockitchen@dockitchen
 ```
 
-Restart Claude Code. The plugin declares its server as `dockitchen mcp`, so `dockitchen` must be on the `PATH` that
-Claude Code sees. Without it, the server does not start; the skill still works if the shell finds the command.
+Restart Claude Code. The plugin's MCP entry is
+
+```
+"dockitchen": {"type": "http", "url": "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp"}
+```
+
+so it reaches a single-user server on this computer (`dockitchen serve --single-user` on port 8765; see
+[Open the app](use-the-app.md#open-the-app)) unless `DOCKITCHEN_URL` names another server, such as your team's
+(`export DOCKITCHEN_URL=https://dockitchen.example.com`). The first call opens your browser to sign in to that server.
+With no server running, the MCP tools are missing; the skill still works if the shell finds the command.
+
+The plugin gives you one tool set, the server's. If you added the same server by hand before (`claude mcp add ...`),
+remove that entry (`claude mcp remove <name>`) so its tools are not listed twice.
 
 ## Any agent: the command and `--json`
 
@@ -73,52 +85,54 @@ DocKitchen never reads `AGENTS.md` into a prompt. It is for the agent that drive
 
 ## The MCP server
 
-`dockitchen mcp` speaks the Model Context Protocol on stdin and stdout. A client starts it as a child process. Its
-29 tools are in the [MCP tools reference](../reference/mcp-tools.md). The server finds the workspace as every command
-does: from the folder it starts in, `$DOCKITCHEN_WORKSPACE`, or `--workspace <name|path>` before `mcp`. A client with
-no working folder needs `--workspace`.
+`dockitchen serve` serves the MCP at `<public_url>/mcp` over streamable HTTP: `http://127.0.0.1:8765/mcp` for a
+single-user server on this computer, `https://<host>/mcp` for a team's server. Its 32 tools are in the
+[MCP tools reference](../reference/mcp-tools.md), and they work on the server's own workspace. The stdio
+`dockitchen mcp` of earlier versions is retired: it says that `dockitchen serve --single-user` replaced it, and does
+nothing else.
 
-Check it by hand. This sends the first message of the protocol and prints the server's name:
+A client signs in one of two ways:
 
-```console
-$ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"hand","version":"1"}}}\n' | dockitchen --workspace notes mcp | grep -o '"serverInfo": {[^}]*}'
-"serverInfo": {"name": "dockitchen", "version": "..."}
+- **OAuth**: the client opens your browser on the server's sign-in page the first time, and keeps the token it gets.
+  Claude Code, Codex CLI, Cursor, VS Code and Gemini CLI do this for a URL with no token.
+- **A personal access token**: make one on the app's Tokens page and send it as the header
+  `Authorization: Bearer <token>`, for a client that cannot open a browser (a script, CI).
+
+Check that a server answers by hand (no sign-in needed for this one):
+
+```sh
+curl -s http://127.0.0.1:8765/api/version
 ```
 
-Pick your client. In each snippet, `<name>` is the workspace's name (`dockitchen workspace list`). A client that
-starts the server in your project folder does not need `--workspace`; if the project is not the workspace, add
-`"--workspace", "<name>"` before `"mcp"`.
+In each snippet below, change the URL to your server's.
 
 ### Claude Desktop
 
-Claude Desktop has no working folder, so it needs `--workspace`. Edit `claude_desktop_config.json`
-(macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`; Windows:
-`%APPDATA%\Claude\claude_desktop_config.json`), then restart Claude Desktop:
+Claude Desktop starts its MCP servers as commands, so it reaches an HTTP server through the `mcp-remote` bridge
+(it needs Node.js). Edit `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`;
+Windows: `%APPDATA%\Claude\claude_desktop_config.json`), then restart Claude Desktop:
 
 ```json
 {
   "mcpServers": {
     "dockitchen": {
-      "command": "dockitchen",
-      "args": ["--workspace", "<name>", "mcp"]
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:8765/mcp"]
     }
   }
 }
 ```
 
-If the server fails to start, give the full path of the command as `command` (run `which dockitchen`; for example
-`/Users/you/.local/bin/dockitchen`, written out in full) and read the log,
-`~/Library/Logs/Claude/mcp-server-dockitchen.log` on macOS.
+If it fails to start, read the log, `~/Library/Logs/Claude/mcp-server-dockitchen.log` on macOS.
 
 ### Claude Code without the plugin
 
-The plugin starts the server itself. Without the plugin:
-
 ```
-claude mcp add --transport stdio dockitchen -- dockitchen mcp
+claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp
 ```
 
-Add `--scope project` to write the entry to `.mcp.json` in the project, for everyone who uses it.
+Add `--scope project` to write the entry to `.mcp.json` in the project, for everyone who uses it. With a personal
+access token instead of OAuth, add `--header "Authorization: Bearer <token>"`.
 
 ### Codex CLI
 
@@ -126,8 +140,7 @@ In `~/.codex/config.toml` (a project's `.codex/config.toml` loads only for a tru
 
 ```toml
 [mcp_servers.dockitchen]
-command = "dockitchen"
-args = ["mcp"]
+url = "http://127.0.0.1:8765/mcp"
 ```
 
 ### Cursor
@@ -139,8 +152,7 @@ this has moved.
 {
   "mcpServers": {
     "dockitchen": {
-      "command": "dockitchen",
-      "args": ["mcp"]
+      "url": "http://127.0.0.1:8765/mcp"
     }
   }
 }
@@ -154,9 +166,8 @@ In `.vscode/mcp.json` in the workspace (VS Code names the list `servers`, not `m
 {
   "servers": {
     "dockitchen": {
-      "type": "stdio",
-      "command": "dockitchen",
-      "args": ["mcp"]
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp"
     }
   }
 }
@@ -164,31 +175,45 @@ In `.vscode/mcp.json` in the workspace (VS Code names the list `servers`, not `m
 
 ### Gemini CLI
 
-In `~/.gemini/settings.json` (or `.gemini/settings.json` in the project):
+In `~/.gemini/settings.json` (or `.gemini/settings.json` in the project; Gemini CLI calls a streamable HTTP server's
+address `httpUrl`):
 
 ```json
 {
   "mcpServers": {
     "dockitchen": {
-      "command": "dockitchen",
-      "args": ["mcp"]
+      "httpUrl": "http://127.0.0.1:8765/mcp"
     }
   }
 }
 ```
+
+### Two instances
+
+Each instance is its own server with its own port, tools and sign-in (see
+[Run two instances](use-the-app.md#run-two-instances)). The plugin reaches one of them, the one `DOCKITCHEN_URL` names.
+Add the second by hand under its own name, so its tools are told apart from the first's:
+
+```
+claude mcp add --transport http dockitchen-mine http://127.0.0.1:8766/mcp
+```
+
+In the other clients, add a second entry the same way, with its own name and URL.
 
 ## Long steps run as jobs
 
 A draft or a review takes a while. The tools `draft`, `run_step`, `review`, `apply_points` and `make_image` start
 a background job and answer at once with its id. The agent then:
 
-1. calls `job_status` with the id until `status` is `done`, `failed` or `lost` (not `running`);
+1. calls `job_status` with the id until `status` is `done`, `failed`, `cancelled` or `lost` (not `queued` or
+   `running`);
 2. calls `job_result` for the step that was made (`step`, `path`).
 
 `branch`, `loop` and `replay` answer their plan first (`yes: false`); they start a job only with `yes: true`, so an
-agent asks the person before it spends model calls. One job runs on a document at a time. Jobs live in
-`.dockitchen/jobs/`, which ignores itself, and they need the workspace on a local disk: a network or synced folder
-can break a job's lock. The same commands are in the CLI as `dockitchen job list|status|result`.
+agent asks the person before it spends model calls. One job runs on a document at a time; the server queues the rest
+and runs them within its limits. Jobs live in `.dockitchen/jobs/` in the server's workspace, which ignores itself,
+and they need it on a local disk: a network or synced folder can break a job's lock. The same commands are in the CLI
+as `dockitchen job list|status|result|cancel`.
 
 ## Images
 
@@ -206,7 +231,7 @@ placeholder out (no model call; its file stays under `images/`).
 - Arguments are data. A name cannot start with `-`, and free text goes through a file, so a document called `--yes`
   or an instruction with `$(...)` in it does nothing special.
 - The server never prints a model key or a notification URL.
+- Every call needs a signed-in account, and every write on an existing document names the document's version, so
+  two people's writes never silently overwrite each other ([Document versions](../reference/mcp-tools.md#document-versions)).
 - Several agents on one workspace should [claim and comment](comment-and-claim.md) so they do not edit the same
-  document at once. A claim only warns by default. To make the agent's step tools refuse a document someone else
-  claimed, start the server with claims respected: add `"env": {"DOCKITCHEN_RESPECT_CLAIMS": "1"}` to its entry, or
-  put `--respect-claims` before `mcp` in its `args` (`["--respect-claims", "mcp"]`).
+  document at once. A claim warns; it does not refuse.

@@ -20,21 +20,39 @@ from __future__ import annotations
 
 import re
 import threading
+from contextvars import ContextVar
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
 from dockitchen import jobs, mcp_tools
+from dockitchen.identity import Requester
 from dockitchen.app.routes import PARAMS, ApiError
 
 _lock = threading.RLock()
+current_requester: ContextVar[Requester | None] = ContextVar("current_requester", default=None)
 _root: Path | None = None
+current_server: ContextVar = ContextVar("current_server", default=None)    # the request's `req.server` (`server.web.Web`)
 _STILL_RUNNING = re.compile(r"job (\S+) is still running on ")
 
 
 def set_root(root: Path) -> None:
     global _root
     _root = Path(root).resolve()
+
+
+def executor():
+    """`(executor, backend)` of the server this request came to; None when no server is set (`current_server` unset:
+    a handler called outside a request, as some tests do). A serve app whose executor is gone (it is stopping) is 503, never a bare
+    `jobs.start` that skips the backend check and the budgets. The executor comes from the request's own app, not from
+    a process-wide setting: two apps in one process each keep theirs."""
+    srv = current_server.get()
+    if srv is None:
+        return None
+    if srv.executor is None:
+        raise ApiError(503, "the server is shutting down: try again when it is back")
+    from dockitchen.server.config import resolved_backend
+    return srv.executor, resolved_backend(srv.cfg)
 
 
 def root() -> Path:
@@ -87,7 +105,7 @@ def run_cli(argv: list[str], files: dict[str, str | bytes] | None = None, raise_
     files = dict(files or {})
     _check_files(argv, files)
     try:
-        obj = mcp_tools.run_sync(list(argv), root(), files)
+        obj = mcp_tools.run_sync(list(argv), root(), files, current_requester.get())
     except (mcp_tools.ArgError, OSError) as e:
         raise ApiError(500, f"the command could not run: {e}") from None
     if "error" in obj and raise_on_error:
@@ -118,10 +136,64 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
                         raise ApiError(400, "{step} needs a call before it, to give the step")
                 elif m.group(1) not in files:
                     raise ApiError(400, f"{m.group(0)} names a file this job was not given")
+    served = executor()
+    if served is not None:
+        return _submit_job(*served, tool, doc, calls, files, estimate_calls, stop_on)
     try:
-        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on)
+        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on, current_requester.get())
     except jobs.JobError as e:
         m = _STILL_RUNNING.match(str(e))
         if m:
             raise ApiError(409, str(e), job=m.group(1)) from None
         raise ApiError(400, str(e)) from None
+
+
+def _submit_job(ex, backend: str, tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str],
+                estimate_calls: int | None, stop_on: int) -> dict:
+    """The server's way: a `JobRequest` for the resolved backend, asked by the signed-in account, to the executor.
+    A busy document is 409 with the busy answer (`{"error": line, "busy": true, "by", "via", "action", "job", ...}`),
+    a budget that does not allow it 429."""
+    from dockitchen.server.busy import BudgetExceeded, Busy
+    requester = current_requester.get()
+    if requester is None:                       # fail closed: a job always belongs to an account
+        raise ApiError(403, "a job needs the account that asks for it")
+    if doc is not None and (root() / jobs.DIR).is_dir():
+        live = jobs._live_on(root() / jobs.DIR, doc)
+        if live:
+            answer = ex.busy_answer(doc)        # a table row says who and since when; a job the CLI started has none
+            if answer is None:
+                raise ApiError(409, f"job {live} is still running on {doc}", job=live)
+            raise ApiError(409, answer["line"], **{k: v for k, v in answer.items() if k != "line"})
+    req = jobs.JobRequest(tool=tool, doc=doc, calls=calls, files=files, requester=requester, backend=backend,
+                          estimate_calls=estimate_calls or 0, stop_on=stop_on)
+    try:
+        started = ex.submit(req)
+    except Busy as e:
+        raise ApiError(409, e.result["line"], **{k: v for k, v in e.result.items() if k != "line"}) from None
+    except BudgetExceeded as e:
+        raise ApiError(429, e.result.get("line", "over budget"),
+                       **{k: v for k, v in e.result.items() if k != "line"}) from None
+    except jobs.JobError as e:
+        raise ApiError(400, str(e)) from None
+    return {**started, "estimate_calls": estimate_calls}
+
+
+def cancel_job(job: str, account=None) -> dict:
+    """Cancel `job`: on a server through the executor (a queued job is cancelled without ever running, the row says
+    `cancelled`), else (no server set) `dockitchen job cancel`. Only the job's requester or an admin (`account.role`) may:
+    403 otherwise. A job the CLI started has no row: on a server only an admin may cancel it."""
+    from dockitchen.server.busy import NotAllowed
+    check("job", job)
+    served = executor()
+    if served is not None:
+        admin = getattr(account, "role", None) == "admin"
+        try:
+            return served[0].cancel(job, current_requester.get(), is_admin=admin)
+        except NotAllowed as e:
+            raise ApiError(403, str(e)) from None
+        except jobs.JobError as e:
+            if not str(e).startswith("no job "):
+                raise ApiError(400, str(e)) from None
+        if not admin:
+            raise ApiError(403, "only an admin may cancel a job the command line started")
+    return run_cli(["job", "cancel", job])

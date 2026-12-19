@@ -5,11 +5,13 @@ import shutil
 import subprocess
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 from dockitchen import portable
+from dockitchen.backends import env as _env
 
-from . import BackendError, Completion, contract_completion
+from . import BackendError, Completion, contract_completion, limits
 
 TIMEOUT_S = 600
 
@@ -43,7 +45,8 @@ class CodexCLI:
                    "--output-last-message", str(last), "-"]
             try:
                 proc = portable.popen_group(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE, text=True, cwd=cwd)
+                                            stderr=subprocess.PIPE, text=True, cwd=cwd,
+                                            env=_env.backend_env(self.name))
             except FileNotFoundError:
                 raise BackendError("codex not on PATH; install the Codex CLI or pick another backend "
                                    "(dockitchen connect model)") from None
@@ -59,6 +62,10 @@ class CodexCLI:
             proc = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
             if proc.returncode != 0:
                 text = proc.stderr or proc.stdout
+                for t in (proc.stderr, proc.stdout):
+                    found = limits.detect(self.name, t, datetime.now().astimezone())
+                    if found:
+                        raise found
                 raise BackendError(f"codex exec failed (exit {proc.returncode}): {text.strip()[-2000:]}",
                                    stderr=text)
             if not last.is_file():

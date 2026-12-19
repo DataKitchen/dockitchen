@@ -1,0 +1,204 @@
+import argparse
+from pathlib import Path
+
+import pytest
+
+from dockitchen.server import config
+
+
+def ns(path=None):
+    return argparse.Namespace(config=str(path) if path else None)
+
+
+def write(tmp_path, text):
+    p = tmp_path / "dk.yaml"
+    p.write_text(text)
+    return p
+
+
+def test_defaults_match_settled(tmp_path):
+    cfg = config.load(ns(), {"HOME": str(tmp_path)})
+    assert (cfg.caps.server, cfg.caps.subscription, cfg.caps.api) == (4, 2, 4)
+    assert (cfg.budgets.daily_calls, cfg.budgets.api_monthly_usd) == (200, 500.0)
+    assert cfg.port == 8765 and cfg.host == "127.0.0.1" and cfg.pause_retry_s == 900
+    assert cfg.instance == "default" and cfg.registration_per_hour == 10
+    assert cfg.trusted_proxies == () and cfg.admins == ()
+    assert cfg.state_dir == Path.home() / ".dockitchen" / "default"
+
+
+def test_config_file_names_instance(tmp_path):
+    p = write(tmp_path, f"instance: team\nport: 8766\nstate_dir: {tmp_path}/s\npublic_url: https://dk.example\n")
+    cfg = config.load(ns(p), {})
+    assert cfg.session_cookie == "dk_team_session" and cfg.csrf_cookie == "dk_team_csrf"
+    assert cfg.port == 8766
+
+
+def test_bad_instance_name_refused(tmp_path):
+    p = write(tmp_path, "instance: 'Team!'\n")
+    with pytest.raises(ValueError):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_env_beats_file_beats_default(tmp_path):
+    p = write(tmp_path, "port: 8766\n")
+    assert config.load(ns(p), {}).port == 8766
+    assert config.load(ns(p), {"DOCKITCHEN_SERVER_PORT": "8999"}).port == 8999
+    assert config.load(ns(), {}).port == 8765
+
+
+def test_state_dir_inside_workspace_refused(tmp_path):
+    p = write(tmp_path, f"workspace: {tmp_path}/ws\nstate_dir: {tmp_path}/ws/state\nsingle_user: true\n")
+    with pytest.raises(ValueError, match="workspace"):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_public_url_rules(tmp_path):
+    cfg = config.load(ns(write(tmp_path, f"single_user: true\nstate_dir: {tmp_path}/s\n")), {})
+    config.validate(cfg)
+    assert cfg.public_url == "http://127.0.0.1:8765" and cfg.mcp_url == "http://127.0.0.1:8765/mcp"
+    base = f"state_dir: {tmp_path}/s\n"
+    tls = f"tls_cert: {tmp_path}/c.pem\ntls_key: {tmp_path}/k.pem\n"
+    with pytest.raises(ValueError, match="public_url"):
+        config.validate(config.load(ns(write(tmp_path, base + "host: 0.0.0.0\n" + tls)), {}))
+    with pytest.raises(ValueError, match="https"):
+        config.validate(config.load(ns(write(tmp_path, base + "trusted_proxy: nginx\npublic_url: http://dk.example\n")), {}))
+    cfg = config.load(ns(write(tmp_path, base + "host: 0.0.0.0\npublic_url: https://dk.example\n" + tls)), {})
+    config.validate(cfg)
+    assert cfg.mcp_url == "https://dk.example/mcp"
+
+
+def test_non_loopback_needs_tls_or_proxy(tmp_path):
+    p = write(tmp_path, f"state_dir: {tmp_path}/s\nhost: 0.0.0.0\npublic_url: https://dk.example\n")
+    with pytest.raises(ValueError, match="tls_cert"):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_port_zero_refused(tmp_path):
+    p = write(tmp_path, f"port: 0\nsingle_user: true\nstate_dir: {tmp_path}/s\n")
+    with pytest.raises(ValueError, match="port"):
+        config.validate(config.load(ns(p), {}))
+
+
+def test_models_block_parsed(tmp_path):
+    p = write(tmp_path, "models: {backend: anthropic, secret: DK_TEAM_KEY}\n")
+    cfg = config.load(ns(p), {})
+    assert cfg.models.backend == "anthropic" and cfg.models.secret == "DK_TEAM_KEY"
+
+
+EC2 = "instance: dk\nport: 8080\nbind: 127.0.0.1\npublic_url: https://dockitchen.datakitchen.io\n"
+
+
+def test_nginx_deployment_trusted_proxies(tmp_path):
+    p = write(tmp_path, EC2 + f"state_dir: {tmp_path}/s\ntrusted_proxies: [127.0.0.1]\n")
+    cfg = config.load(ns(p), {})
+    config.validate(cfg)
+    assert cfg.host == "127.0.0.1" and cfg.port == 8080 and cfg.trusted_proxies == ("127.0.0.1",)
+    env = {"DOCKITCHEN_SERVER_TRUSTED_PROXIES": "10.0.0.1, 10.0.0.2", "DOCKITCHEN_SERVER_BIND": "0.0.0.0"}
+    cfg = config.load(ns(p), env)
+    assert cfg.trusted_proxies == ("10.0.0.1", "10.0.0.2") and cfg.host == "0.0.0.0"
+
+
+def test_trusted_proxies_require_https_and_valid_ips(tmp_path):
+    bad_url = write(tmp_path, f"state_dir: {tmp_path}/s\npublic_url: http://x.example\ntrusted_proxies: [127.0.0.1]\n")
+    with pytest.raises(ValueError, match="https"):
+        config.validate(config.load(ns(bad_url), {}))
+    bad_ip = write(tmp_path, f"state_dir: {tmp_path}/s\npublic_url: https://x.example\ntrusted_proxies: [nope]\n")
+    with pytest.raises(ValueError, match="trusted_proxies"):
+        config.validate(config.load(ns(bad_ip), {}))
+    assert config.load(ns(), {"HOME": str(tmp_path)}).trusted_proxies == ()
+
+
+def test_host_and_bind_conflict(tmp_path):
+    with pytest.raises(ValueError, match="host.*bind"):
+        config.load(ns(write(tmp_path, "host: 0.0.0.0\nbind: 127.0.0.1\n")), {})
+    assert config.load(ns(write(tmp_path, "host: 127.0.0.1\nbind: 127.0.0.1\n")), {}).host == "127.0.0.1"
+
+
+def _validated(tmp_path, models):
+    cfg = config.load(ns(write(tmp_path, f"single_user: true\nmodels:\n{models}")), {"HOME": str(tmp_path)})
+    config.validate(cfg)
+
+
+def test_api_model_without_a_price_refuses_startup(tmp_path):
+    with pytest.raises(ValueError) as e:
+        _validated(tmp_path, "  backend: anthropic\n  default: claude-new-9\n")
+    assert "claude-new-9" in str(e.value) and "prices.py" in str(e.value)
+    with pytest.raises(ValueError, match="claude-new-9"):
+        _validated(tmp_path, "  steps:\n    s1: anthropic:claude-new-9\n")
+
+
+def test_priced_and_subscription_models_pass(tmp_path):
+    _validated(tmp_path, "  backend: anthropic\n  default: claude-sonnet-5-5\n")
+    _validated(tmp_path, "  backend: claude-cli\n  default: claude-new-9\n")
+    _validated(tmp_path, "  backend: codex-cli\n  roles:\n    writer: codex-cli:gpt-new\n")
+
+
+def test_unnamed_roles_on_the_api_backend_are_checked(tmp_path, monkeypatch):
+    from dockitchen.backends import prices
+    monkeypatch.setattr(prices, "PRICES", {k: v for k, v in prices.PRICES.items() if k != "claude-opus-5-5"})
+    with pytest.raises(ValueError, match="claude-opus-5-5"):        # the built-in judge model, named nowhere
+        _validated(tmp_path, "  backend: anthropic\n  roles:\n    writer: claude-sonnet-5-5\n")
+
+
+def test_models_naming_two_backends_is_a_config_error(tmp_path):
+    with pytest.raises(ValueError, match="more than one backend"):
+        _validated(tmp_path, "  backend: anthropic\n  roles:\n    x: codex-cli:gpt-new\n  default: claude-sonnet-5-5\n")
+
+
+def test_server_backend_ignores_writer_backend_and_user_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("WRITER_BACKEND", "anthropic")
+    cfg = config.load(ns(write(tmp_path, "single_user: true\nmodels:\n  default: claude-cli:claude-new-9\n")),
+                      {"HOME": str(tmp_path)})
+    assert config.resolved_backend(cfg) == "claude-cli"
+    config.validate(cfg)        # unpriced, but not the API backend: no refusal
+    bare = config.load(ns(write(tmp_path, "single_user: true\n")), {"HOME": str(tmp_path)})
+    assert config.resolved_backend(bare) == "claude-cli"
+
+
+# --- fix round 4: which backends a server may run, and litellm bills dollars ---
+
+def test_plugin_backend_refused_on_a_server(tmp_path, monkeypatch):
+    monkeypatch.delenv("WRITER_FAKE_RESPONSES", raising=False)
+    with pytest.raises(ValueError) as e:
+        _validated(tmp_path, "  backend: acme-llm\n  default: acme-1\n")
+    assert "acme-llm" in str(e.value) and "claude-cli" in str(e.value)
+    with pytest.raises(ValueError, match="acme-llm"):
+        _validated(tmp_path, "  default: acme-llm:acme-1\n")
+    with pytest.raises(ValueError, match="fake"):       # the test backend, outside its test mechanism
+        _validated(tmp_path, "  backend: fake\n")
+
+
+def test_fake_backend_allowed_only_under_its_test_mechanism(tmp_path, monkeypatch):
+    monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(tmp_path / "responses.json"))
+    _validated(tmp_path, "  backend: fake\n")
+
+
+def test_litellm_with_an_unpriced_model_refuses_startup(tmp_path):
+    with pytest.raises(ValueError) as e:
+        _validated(tmp_path, "  backend: litellm\n  default: openai/gpt-new\n")
+    assert "openai/gpt-new" in str(e.value) and "prices.py" in str(e.value)
+    with pytest.raises(ValueError, match="openai/gpt-new"):
+        _validated(tmp_path, "  roles:\n    writer: litellm:openai/gpt-new\n")
+
+
+def test_litellm_with_priced_models_passes(tmp_path):
+    _validated(tmp_path, "  backend: litellm\n  default: anthropic/claude-sonnet-5-5\n")
+    _validated(tmp_path, "  backend: litellm\n")        # the built-in roles, bare Anthropic ids
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.5", "10.0.0.2", "dk.example.com", "127.0.0.2"])
+def test_single_user_refuses_a_non_loopback_host(tmp_path, host):
+    """SECURITY.md server-local-only (fix round 1): single-user mode listens on loopback only, even with TLS and an
+    https public_url set; network access is team mode."""
+    tls = f"tls_cert: {tmp_path}/c.pem\ntls_key: {tmp_path}/k.pem\n"
+    p = write(tmp_path, f"state_dir: {tmp_path}/s\nsingle_user: true\nhost: '{host}'\npublic_url: https://dk.example\n"
+                        + tls)
+    with pytest.raises(ValueError, match="single-user mode listens on 127.0.0.1, ::1 or localhost only") as e:
+        config.validate(config.load(ns(p), {}))
+    assert "team mode" in str(e.value)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
+def test_single_user_accepts_loopback_hosts(tmp_path, host):
+    config.validate(config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\nsingle_user: true\nhost: '{host}'\n")),
+                                {}))

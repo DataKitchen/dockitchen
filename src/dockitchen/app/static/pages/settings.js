@@ -44,6 +44,10 @@
     var ph = el('div', 'ph'), h = el('div');
     h.append(el('h1', null, 'Settings'),
       el('p', null, 'Models are saved to dockitchen.workspace.yaml. Reviewers, voices and image styles come from the org pack: Edit saves and commits the file.'));
+    var tk = el('a', null, 'personal access token'); tk.href = '/settings/tokens';     // a server account's own page
+    var more = el('p', null, 'A tool that cannot sign in with a browser can call DocKitchen with a ');
+    more.append(tk, '.');
+    h.append(more);
     ph.append(h);
     return ph;
   }
@@ -241,7 +245,9 @@
     var ws = select('set-writer', m.writer), js = select('set-judge', m.judge);
     wl.append(el('span', null, 'Writer model'), ws);
     jl.append(el('span', null, 'Judge model'), el('small', null, 'The meta-reviewer and the AI score'), js);
-    var foot = el('div', 'savebar'), msg = el('span', 'sub', 'No changes'), save = el('button', 'btn pri', 'Save changes');
+    var locked = m.server && !m.editable;       // on a server only an admin changes the models
+    if (locked) { ws.disabled = true; js.disabled = true; }
+    var foot = el('div', 'savebar'), msg = el('span', 'sub', locked ? 'Only an admin can change the models' : 'No changes'), save = el('button', 'btn pri', 'Save changes');
     save.type = 'button'; save.disabled = true; save.id = 'set-save'; msg.id = 'set-msg';
     msg.setAttribute('role', 'status');
     var err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert');
@@ -260,7 +266,7 @@
       DK.api('/api/settings/models', { method: 'POST', body: body }).then(function (r) {
         saved = { writer: r.models.writer, judge: r.models.judge };
         ws.value = saved.writer; js.value = saved.judge;
-        msg.textContent = 'Saved to dockitchen.workspace.yaml at ' + clock();
+        msg.textContent = (m.server ? 'Saved for every job on this server at ' : 'Saved to dockitchen.workspace.yaml at ') + clock();
         if (gitLine) refreshLine(gitLine);
       }, function (e) {
         err.textContent = e.error || 'The models could not be saved.'; err.hidden = false;
@@ -269,7 +275,7 @@
     };
     foot.append(msg, save);
     var fnode = el('div'); fnode.append(foot, err);
-    return { nodes: [wl, jl], foot: fnode };
+    return { nodes: [wl, jl], foot: locked ? msg : fnode };
   }
 
   DK.page('settings', {

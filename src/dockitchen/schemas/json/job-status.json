@@ -48,9 +48,10 @@
     "done",
     "failed",
     "lost",
-    "cancelled"
+    "cancelled",
+    "paused"
    ],
-   "description": "running; done (the last call exited 0 or 1); failed (a call exited 2); lost (its worker stopped before it finished); cancelled (dockitchen job cancel)"
+   "description": "running; done (the last call exited 0 or 1); failed (a call exited 2); paused (a call exited 75: a model backend's usage limit; see usage_limit); lost (its worker stopped before it finished); cancelled (dockitchen job cancel)"
   },
   "started_at": {
    "type": "string"
@@ -143,6 +144,10 @@
     "type": "string"
    },
    "description": "the steps whose run finished during the job"
+  },
+  "usage_limit": {
+   "type": "object",
+   "description": "a paused job: the backend that hit its limit and when it resets (ISO time, null when unknown)"
   },
   "dropped": {
    "type": "array",

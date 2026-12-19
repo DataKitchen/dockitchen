@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,18 @@ def _no_real_user_config(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("USERPROFILE", str(home))         # Path.home() and ~ on Windows
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("DOCKITCHEN_CACHE", str(home / ".cache" / "dockitchen"))   # org packs: never the real cache
+
+
+@pytest.fixture(autouse=True)
+def _server_flag_does_not_leak():
+    """`server.prepare()` sets DOCKITCHEN_SERVER=1 for the process; under it the backends ignore a person's user config,
+    so a test that called it must not change the next test's backend resolution on the same worker."""
+    before = os.environ.get("DOCKITCHEN_SERVER")
+    yield
+    if before is None:
+        os.environ.pop("DOCKITCHEN_SERVER", None)
+    else:
+        os.environ["DOCKITCHEN_SERVER"] = before
 
 
 @pytest.fixture
@@ -161,6 +174,8 @@ ENGINE_WORKSPACE = {
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "new_ids: run with the real step and run ids (no old-style ids pin)")
+    config.addinivalue_line("markers", "slow: builds a wheel and virtualenvs and runs real servers (runs by default; "
+                                       "deselect with -m 'not slow')")
     config.addinivalue_line("markers", "trust_gate: run with the trust gate on (no DOCKITCHEN_TRUST=all)")
 
 
@@ -312,3 +327,17 @@ def _fake_cli_tools(monkeypatch, tmp_path_factory):
                  f"sys.stderr.write('real {name} must not run in tests: ' + ' '.join(sys.argv[1:]))\n"
                  "sys.exit(99)\n")
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+TEST_HOOK_PREFIXES = ("JOB_TEST_", "JOBS_TEST_", "SYNC_TEST_", "JOBS_PANEL_", "FAKE_")
+
+
+@pytest.fixture(autouse=True)
+def _workers_see_test_hooks(monkeypatch):
+    """Job workers get an allowlisted environment (Task 8). Tests that plant a sitecustomize hook on PYTHONPATH
+    and steer it with their own variables pass those through too; production passes none of them."""
+    from dockitchen.backends import env as backend_env
+    real = backend_env.tuning
+    monkeypatch.setattr(backend_env, "tuning", lambda environ=None: {
+        **real(*([environ] if environ is not None else [])),
+        **{k: v for k, v in os.environ.items() if k == "PYTHONPATH" or k.startswith(TEST_HOOK_PREFIXES)}})

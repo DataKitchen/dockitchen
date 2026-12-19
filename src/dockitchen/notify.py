@@ -31,7 +31,7 @@ from urllib.parse import unquote, urlsplit
 
 from dockitchen.workspace import FILE, WorkspaceError
 
-EVENTS = ("request", "mention", "publish", "publish_failed")
+EVENTS = ("request", "mention", "publish", "publish_failed", "subscription_expiring")  # the last: a server's, Task 23
 KINDS = ("slack", "webhook")
 TIMEOUT = 10
 ENV_OFF = "DOCKITCHEN_NOTIFY"
@@ -147,6 +147,8 @@ def text_for(event: str, payload: dict) -> str:
     if event == "publish_failed":
         return (f"DocKitchen: publishing {doc} to {p.get('target')} failed: "
                 f"{scrub_error(_one_line(p.get('error'), MAX_ERROR))}")
+    if event == "subscription_expiring":
+        return _one_line(payload.get("text"), 400)
     raise ValueError(f"unknown event {event!r}")
 
 
@@ -251,6 +253,29 @@ def send(event: str, payload: dict) -> list[str]:
     for r in rules:
         url = None
         try:
+            url = keys.get(r.secret)
+            if not url:
+                raise LookupError(f"secret {r.secret} is not set (environment variable or keychain entry)")
+            _post(url, {"text": _slack_text(text)} if r.kind == "slack" else {**payload, "text": text})
+        except Exception as e:  # noqa: BLE001 - a failed send is a warning, whatever it was
+            why = str(e) if isinstance(e, LookupError) else _reason(e, url or "")
+            msg = f"notification {r.kind} (secret {r.secret}) failed: {why}"
+            failures.append(msg)
+            jsonout.warn(msg)
+    return failures
+
+
+def send_to(rules, event: str, payload: dict) -> list[str]:
+    """Send `event` to the rules in `rules` that list it, as `send` does for the workspace's: a server's rules come from
+    its own configuration. The failures, each also a warning. Never raises."""
+    failures: list[str] = []
+    from dockitchen import jsonout, keys
+    text = payload.get("text") or text_for(event, payload)
+    for r in (r for r in rules if event in r.on):
+        url = None
+        try:
+            if off():
+                break
             url = keys.get(r.secret)
             if not url:
                 raise LookupError(f"secret {r.secret} is not set (environment variable or keychain entry)")

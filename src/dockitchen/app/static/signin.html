@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="dk-csrf" content="{{csrf}}">
+<title>Sign in · DocKitchen{{instance_title}}</title>
+<style nonce="{{nonce}}">
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #1d1d1b; }
+  main { max-width: 22rem; margin: 12vh auto; padding: 2rem; background: #fff; border: 1px solid #e2e2de;
+         border-radius: 8px; }
+  h1 { font-size: 1.3rem; margin: 0 0 1.25rem; }
+  .dk-instance { font-weight: 400; color: #6b6b66; }
+  label { display: block; margin: 0 0 .9rem; font-size: .9rem; }
+  input { display: block; box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .5rem .6rem;
+          font: inherit; border: 1px solid #c9c9c4; border-radius: 5px; }
+  button { width: 100%; padding: .55rem; font: inherit; font-weight: 600; color: #fff; background: #1d1d1b;
+           border: 0; border-radius: 5px; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  #dk-msg { min-height: 1.4em; margin: .8rem 0 0; color: #a3261b; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>DocKitchen{{instance_heading}}</h1>
+  <form id="dk-signin" method="post" data-next="{{next}}">
+    <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <p id="dk-msg" role="alert"></p>
+  </form>
+</main>
+<script nonce="{{nonce}}">
+(() => {
+  // Signs in with fetch: a JSON body and the X-DocKitchen-CSRF header. The server refuses a form post, so the form
+  // never submits by itself (and never as a GET, which would put the password in the URL).
+  const form = document.getElementById("dk-signin");
+  const msg = document.getElementById("dk-msg");
+  const button = form.querySelector("button");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    msg.textContent = "";
+    button.disabled = true;
+    try {
+      const response = await fetch("/signin", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-DocKitchen-CSRF": document.querySelector('meta[name="dk-csrf"]').content,
+        },
+        body: JSON.stringify({email: form.email.value, password: form.password.value, next: form.dataset.next}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) {
+        location.assign(data.next || "/");
+        return;
+      }
+      msg.textContent = data.error || `Sign-in failed (${response.status}).`;
+    } catch (err) {
+      msg.textContent = "The server could not be reached.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>

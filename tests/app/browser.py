@@ -1,34 +1,59 @@
-"""Browser tests (Step 2.5, Design call 14): the app in a real Chromium through Playwright (dev-only).
+"""Browser tests (Step 2.5, Design call 14): the web app in a real Chromium through Playwright (dev-only).
 
-`app_server(ws, env)` runs `python -m dockitchen app --no-browser --port 0` as a child process and reads its link line.
-The `page` fixture is a Chromium page whose context aborts every request not made to the app's or the site's origin
-(and records it: a test that made one fails); a browser that cannot start skips the test with the install command.
-`open_app(page, proc, path)` signs in with the printed link and opens `path`."""
+`app_server(ws, env)` runs `python -m dockitchen serve --config <f>` (single-user, the fake backend) on workspace `ws` as
+a child process, makes its owner the documented way (`serve admin add --password-stdin`, B7), waits for its `ready`
+line and signs in over HTTP, so `http.get`/`post` work on the result too. The `page` fixture is a Chromium page whose
+context aborts every request not made to the app's or the site's origin (and records it: a test that made one fails);
+a browser whose executable is missing skips the test with the install command, any other launch failure is an error.
+`open_app(page, proc, path)` opens `path` (signing in with the owner's password on the sign-in page when the page has
+no session yet)."""
 from __future__ import annotations
 
 import os
-import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+import yaml
 
+from server.harness import OWNER_EMAIL, OWNER_PASSWORD, free_port
+
+from .http import get, sign_in_raw
 from .workspace import assert_states
 
 SKIP = "Playwright browsers not installed: uv run playwright install chromium"
 LOCAL_SCHEMES = ("file", "data", "blob", "about")
 
+# The autouse `_no_real_user_config` fixture points HOME at a temp dir for every test, and Playwright looks for its
+# browsers under HOME, so a launch made inside a test (the first to ask for the package-scoped `_chromium`) found none.
+# Pin the cache to the real one when this module is imported, before any test has changed HOME.
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path(os.path.expanduser("~")) / (
+    "Library/Caches/ms-playwright" if sys.platform == "darwin" else
+    "AppData/Local/ms-playwright" if sys.platform == "win32" else ".cache/ms-playwright")))
+
+
+def _skip_if_no_browser(e: Exception) -> None:
+    """Skip only when the browser executable is genuinely missing; any other launch failure is a real error."""
+    if "Executable doesn't exist" in str(e):
+        pytest.skip(SKIP)
+
 
 @dataclass
 class AppProc:
+    """A running `dockitchen serve`: `.port`, `.cookies` and `.csrf` are what `http.get`/`post` take."""
     proc: subprocess.Popen
-    link: str
     url: str                        # http://127.0.0.1:<port>
+    port: int
+    cookies: str = ""
+    csrf: str = ""
+    base: Path = Path(".")
     site_url: str | None = None
     lines: list[str] = field(default_factory=list)
     stderr: list[str] = field(default_factory=list)
@@ -42,7 +67,7 @@ class AppProc:
         if self.proc.poll() is None:
             self.proc.send_signal(signal.SIGINT)
             try:
-                self.proc.wait(timeout=15)
+                self.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
@@ -51,6 +76,8 @@ class AppProc:
         for pipe in (self.proc.stdout, self.proc.stderr):
             if pipe:
                 pipe.close()
+        _stop_orphan_postgres(self.base / "state" / "pgdata")
+        shutil.rmtree(self.base, ignore_errors=True)
 
     def drain(self) -> None:
         """Read the child's stdout and stderr in threads from now on, so a full pipe can never block it."""
@@ -60,34 +87,58 @@ class AppProc:
             self._readers.append(t)
 
 
+def _stop_orphan_postgres(pgdata: Path) -> None:
+    """A server killed with SIGKILL leaves its embedded Postgres running: stop it (fast shutdown) by its pid file."""
+    import time
+    try:
+        pid = int((pgdata / "postmaster.pid").read_text().splitlines()[0])
+        os.kill(pid, signal.SIGINT)
+    except (OSError, ValueError, IndexError):
+        return
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return
+        time.sleep(0.1)
+
+
 def app_server(ws: Path, env: dict, new_session: bool = False) -> AppProc:
-    """Start the app on workspace `ws` with `env` added to the environment; returns once it printed its link.
-    `new_session`: the app leads its own process group, as a command typed in a terminal does (Ctrl-C there signals
-    the whole group: `os.killpg(proc.proc.pid, SIGINT)`)."""
-    full = {**os.environ, **env, "PYTHONUNBUFFERED": "1", "DOCKITCHEN_WORKSPACE": str(ws)}
-    p = subprocess.Popen([sys.executable, "-m", "dockitchen", "app", "--no-browser", "--port", "0"], cwd=ws, env=full,
+    """Start `dockitchen serve` on workspace `ws` with `env` added to the environment; returns once it printed `ready`
+    and the owner is signed in. `new_session`: the server leads its own process group, as a command typed in a terminal
+    does (Ctrl-C there signals the whole group: `os.killpg(proc.proc.pid, SIGINT)`)."""
+    base = Path(tempfile.mkdtemp(prefix="dkapp-"))
+    port = free_port()
+    cfg = base / "serve.yaml"
+    cfg.write_text(yaml.safe_dump({"instance": "default", "port": port, "single_user": True, "state_dir": str(base / "state"),
+                                   "workspace": str(ws), "models": {"backend": "fake"}}))
+    if not (env.get("WRITER_FAKE_RESPONSES") or os.environ.get("WRITER_FAKE_RESPONSES")):
+        (base / "responses.json").write_text("[]")      # a server runs the fake backend only where this is set
+        env = {**env, "WRITER_FAKE_RESPONSES": str(base / "responses.json")}
+    full = {**os.environ, **env, "PYTHONUNBUFFERED": "1", "DOCKITCHEN_WORKSPACE": str(ws),
+            "DOCKITCHEN_PORTS_DIR": str(base / "ports")}
+    seed = subprocess.run([sys.executable, "-m", "dockitchen", "serve", "--config", str(cfg), "admin", "add",
+                           OWNER_EMAIL, "--user-id", "pat", "--name", "Pat", "--password-stdin"], input=OWNER_PASSWORD + "\n", capture_output=True,
+                          text=True, cwd=ws, env=full, timeout=180)
+    assert seed.returncode == 0, seed.stderr
+    p = subprocess.Popen([sys.executable, "-m", "dockitchen", "serve", "--config", str(cfg)], cwd=ws, env=full,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                          start_new_session=new_session)
     lines: list[str] = []
-    link = site = None
     while True:
         line = p.stdout.readline()
         if not line:
             err = p.stderr.read()
             p.wait()
-            raise AssertionError(f"dockitchen app exited {p.returncode} before printing its link:\n{''.join(lines)}{err}")
+            _stop_orphan_postgres(base / "state" / "pgdata")
+            raise AssertionError(f"dockitchen serve exited {p.returncode} before it was ready:\n{''.join(lines)}{err}")
         lines.append(line)
-        m = re.match(r"DocKitchen app: (http://127\.0\.0\.1:\d+)/\?t=\S+", line)
-        if m:
-            link = line.split(": ", 1)[1].strip()
-        if line.startswith("Site: "):
-            site = line.split(": ", 1)[1].strip().rstrip("/")
-        if line.startswith("Press Ctrl-C"):
+        if line.startswith("ready "):
             break
-    assert link, lines
-    base = link.split("/?t=")[0]
-    out = AppProc(p, link, base, site, lines)
+    out = AppProc(p, f"http://127.0.0.1:{port}", port, base=base, lines=lines)
     out.drain()
+    out.cookies, out.csrf = sign_in_raw(port)
+    out.site_url = (get(out, "/api/documents").json().get("site_url") or "").rstrip("/") or None
     return out
 
 
@@ -105,9 +156,10 @@ def _chromium():
     pw = pw_mod.sync_playwright().start()
     try:
         browser = pw.chromium.launch()
-    except Exception:       # noqa: BLE001 - no browser binary: skip, never fail
+    except Exception as e:
         pw.stop()
-        pytest.skip(SKIP)
+        _skip_if_no_browser(e)
+        raise
     yield browser
     browser.close()
     pw.stop()
@@ -143,12 +195,25 @@ def page(_chromium):
 
 
 def open_app(page, proc: AppProc, path: str = "/"):
-    """Sign in with the link the app printed, then open `path`; waits until the shell has drawn its first page."""
+    """Open `path` in the browser (signing in as the owner on the sign-in page when the page has no session yet);
+    waits until the shell has drawn its first page."""
     page.dk_allowed.add(proc.origin)
     if proc.site_url:
         page.dk_allowed.add(_origin(proc.site_url))
-    page.goto(proc.link)
-    if path != "/":
+    def sign_in() -> None:
+        page.goto(proc.url + "/signin")
+        page.fill("input[name=email]", OWNER_EMAIL)
+        page.fill("input[name=password]", OWNER_PASSWORD)
+        page.click("button[type=submit]")
+        page.wait_for_function("() => location.pathname !== '/signin'")
+
+    # Sign in on the sign-in page first, not by following the redirect from `path`: a redirect drops a #fragment, and a
+    # route a test put on `path` would catch the redirected sign-in page instead of the app's.
+    if not any(c["name"].endswith("_session") for c in page.context.cookies(proc.url)):
+        sign_in()
+    page.goto(proc.url + path)
+    if urlsplit(page.url).path == "/signin":            # a session another server (an earlier test's) made: not ours
+        sign_in()
         page.goto(proc.url + path)
     page.wait_for_selector("html[data-dk-ready]")
     return page

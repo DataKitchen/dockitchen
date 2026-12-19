@@ -106,7 +106,7 @@
         H3('Three ways in'),
         P('All three work on the same workspace: a folder of documents kept in git. A document you start in one way, you can review in another.'),
         table('cmp', 'The three ways in, compared', ['', 'The installed app', 'Claude Code', 'The web version'], [
-          ['What it is', 'This app. `dockitchen app` runs it on your computer and opens it in your browser.', 'The DocKitchen plugin for Claude Code, at the command line.', 'The shared canvases and the Library on claude.ai.'],
+          ['What it is', 'This app. `dockitchen serve --single-user` runs it on your computer; you open it in your browser.', 'The DocKitchen plugin for Claude Code, at the command line.', 'The shared canvases and the Library on claude.ai.'],
           ['Set up', 'Install once.', 'Install the command and the plugin.', 'Nothing. Open a shared link.'],
           ['What you do', 'Everything: start from templates, run reviews, pick changes, rebuild, branch, publish, change settings.', 'Everything the app does. Ask in plain words or use the commands.', 'Read, comment and ask Claude for changes.'],
           ['Updates', 'Live: a new step shows as soon as it is made.', 'Claude shows each new step and its diff.', 'When the page is republished.'],
@@ -137,15 +137,17 @@
     } },
     { id: 'start', nav: 'Start the app', title: 'Start the app', build: function (s) {
       s.append(
-        P('In your workspace folder, run:'),
-        PRE(['dockitchen app'], 'Start command'),
-        P('It prints a link and opens your browser on it:'),
-        PRE(['DocKitchen app: http://127.0.0.1:52817/?t=...', 'Site: http://127.0.0.1:52818/', 'Press Ctrl-C to stop.'], 'What the command prints'),
-        UL(['The link holds a token that is new each time the app starts. After a restart, an old tab shows a page that asks you to open the new link. Open the link the app printed.',
-            'The app listens on this computer only. Nobody else can open the link.',
-            'Use `--no-browser` to open the link yourself, and `--port N` to choose the port.',
-            'The `Site:` line shows only when the workspace has a `site/` folder. It is a preview of the built site. A `site/` folder you add while the app runs is served from the next start.',
-            'Press Ctrl-C in the terminal to stop the app. A running job keeps going in its own process. Its result shows in **Jobs** the next time you start the app.'])
+        P('The app is served by `dockitchen serve`. Write a config file for your workspace, for example `~/.config/dockitchen/serve/default.yaml`:'),
+        PRE(['instance: default', 'workspace: ~/my-workspace', 'single_user: true', 'port: 8765'], 'Config file'),
+        P('Then run:'),
+        PRE(['dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user'], 'Start command'),
+        P('The first start asks for your owner account: email, name and a password. When it prints `ready default 8765`, open `http://127.0.0.1:8765` and sign in.'),
+        UL(['The app listens on this computer only (127.0.0.1). Nobody else can open it.',
+            'Your session lasts across restarts. A browser that is not signed in goes to the sign-in page.',
+            'When the workspace has a `site/` folder, the server serves a preview of the built site. A `site/` folder you add while the app runs is served from the next start.',
+            'Press Ctrl-C in the terminal to stop the app. A running job keeps going in its own process. Its result shows in **Jobs** the next time you start the app.',
+            'To keep it running, run `dockitchen serve service install --config <file>` once.',
+            'Two workspaces are two instances: give each config its own `instance` name and `port`.'])
       );
     } },
     { id: 'first-document', nav: 'A first document', title: 'A first document', build: function (s) {
@@ -205,14 +207,14 @@
         H3('Where your content goes'),
         UL(['Only to the hosts you set up: your model provider, your git remotes, the org pack\'s repo, your destinations and your `notify:` URLs. `dockitchen audit` lists each one.',
             'No telemetry: no usage data, no crash reports, no update check.',
-            'It writes only to the workspace, its cache, your config folder, the temp folder and the keychain.']),
+            'It writes only to the workspace, its cache, your config folder, a server\'s state folder, the temp folder and the keychain.']),
         H3('Keys'),
         UL(['Model keys are read from the environment, then the OS keychain (`dockitchen connect model` stores one there).',
             'A key is never written to a workspace, a template or a document, and never shown in the app, its output or `dockitchen audit`.',
             'Steps never get a model key.']),
         H3('This app'),
         UL(['It listens on this computer only (127.0.0.1). Nobody else can open it.',
-            'Each start makes a new token, so only the link the app printed works.',
+            'Every page needs you signed in to this server.',
             'Another website cannot read the app or make your browser change anything in it.']),
         H3('Code'),
         UL(['Model output never runs: no text a model writes becomes a command or a setting.',
@@ -250,20 +252,19 @@
         s.append(H3(name), table('tools', name + ' tools', ['Tool', 'What it does', 'Arguments'], rows));
       };
       s.append(
-        P('`dockitchen mcp` serves the workspace to any AI tool that speaks the Model Context Protocol: Claude Code, Claude Desktop, Codex CLI, Cursor, VS Code and Gemini CLI. Each tool runs a `dockitchen` command with `--json` and answers its JSON. The same documents show here in the app, and the app updates live.'),
+        P('`dockitchen serve` also serves the MCP, on the same port at `/mcp` (`http://127.0.0.1:8765/mcp` here), to any AI tool that speaks the Model Context Protocol: Claude Code, Claude Desktop, Codex CLI, Cursor, VS Code and Gemini CLI. Each tool runs a `dockitchen` command with `--json` and answers its JSON. The same documents show here in the app, and the app updates live.'),
         H3('Set it up'),
-        UL(['**Claude Code with the plugin:** nothing to do. The plugin starts the server.',
-            '**Claude Code without the plugin:** `claude mcp add --transport stdio dockitchen -- dockitchen mcp`. Add `--scope project` to write it to the project\'s `.mcp.json`.',
-            '**Claude Desktop:** it has no working folder, so name the workspace (`dockitchen workspace list` shows the names). Add this to `claude_desktop_config.json`, then restart Claude Desktop:']),
-        PRE(['{', '  "mcpServers": {', '    "dockitchen": {', '      "command": "dockitchen",', '      "args": ["--workspace", "<name>", "mcp"]', '    }', '  }', '}'], 'Claude Desktop entry'),
-        P('If it does not start, give the full path from `which dockitchen` as `command`.'),
+        UL(['**Claude Code with the plugin:** nothing to do. The plugin connects to `${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp`; set `DOCKITCHEN_URL` for another server.',
+            '**Claude Code without the plugin:** `claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp`. Add `--scope project` to write it to the project\'s `.mcp.json`.',
+            '**Claude Desktop:** it starts servers as commands, so use the `mcp-remote` bridge. Add this to `claude_desktop_config.json`, then restart Claude Desktop:']),
+        PRE(['{', '  "mcpServers": {', '    "dockitchen": {', '      "command": "npx",', '      "args": ["-y", "mcp-remote", "http://127.0.0.1:8765/mcp"]', '    }', '  }', '}'], 'Claude Desktop entry'),
         table('mcpcfg', 'Where other tools keep the entry', ['Tool', 'File', 'Entry'], [
-          ['Codex CLI', '`~/.codex/config.toml`', '`[mcp_servers.dockitchen]` with `command = "dockitchen"` and `args = ["mcp"]`'],
-          ['Cursor', '`.cursor/mcp.json`', 'under `mcpServers`: `"dockitchen": {"command": "dockitchen", "args": ["mcp"]}`'],
-          ['VS Code', '`.vscode/mcp.json`', 'under `servers`: `"dockitchen": {"type": "stdio", "command": "dockitchen", "args": ["mcp"]}`'],
-          ['Gemini CLI', '`~/.gemini/settings.json`', 'under `mcpServers`: `"dockitchen": {"command": "dockitchen", "args": ["mcp"]}`']
+          ['Codex CLI', '`~/.codex/config.toml`', '`[mcp_servers.dockitchen]` with `url = "http://127.0.0.1:8765/mcp"`'],
+          ['Cursor', '`.cursor/mcp.json`', 'under `mcpServers`: `"dockitchen": {"url": "http://127.0.0.1:8765/mcp"}`'],
+          ['VS Code', '`.vscode/mcp.json`', 'under `servers`: `"dockitchen": {"type": "http", "url": "http://127.0.0.1:8765/mcp"}`'],
+          ['Gemini CLI', '`~/.gemini/settings.json`', 'under `mcpServers`: `"dockitchen": {"httpUrl": "http://127.0.0.1:8765/mcp"}`']
         ]),
-        P('The server finds the workspace like every command: the folder it starts in, `$DOCKITCHEN_WORKSPACE`, or `--workspace <name>` before `mcp`.')
+        P('The tool signs in through your browser the first time, or sends a personal access token from the **Tokens** page. With two instances, add the second under its own name, such as `dockitchen-mine`, with its own port.')
       );
       group('Read', [
         ['`workspace`', 'The workspace: its root, documents folder, version and settings.', 'none'],
@@ -279,7 +280,9 @@
         ['`draft`', 'Draft the whole document from an instruction. Starts a job.', '`doc`, `instruction`'],
         ['`run_step`', 'Run or re-run one step. Starts a job.', '`doc`, `step`, `no_review` (optional)'],
         ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional)'],
-        ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`']
+        ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`'],
+        ['`edit`', 'Change one paragraph, from the version you read it at; a conflict is answered, not written. No model call. Starts a job.', '`doc`, `version`, `paragraph`, `text`'],
+        ['`rebuild`', 'Make the changes the open comments ask for, then resolve them. Starts a job.', '`doc`, `version`, `comments` (optional)']
       ]);
       group('Images', [
         ['`add_image`', 'Put in a picture you have, as base64 `data` or an https `url`. No model call.', '`doc`, `target`, `alt`, then optional `caption`, `where`, `step`, `filename`; one of `url` or `data`'],
@@ -306,18 +309,19 @@
       ]);
       group('Jobs', [
         ['`job_status`', 'A job\'s status (running, done, failed or lost) and its last log lines.', '`job`'],
-        ['`job_result`', 'A finished job\'s result: its step and path.', '`job`']
+        ['`job_result`', 'A finished job\'s result: its step and path.', '`job`'],
+        ['`job_cancel`', 'Stop a queued or running job. Only its requester or an admin may.', '`job`']
       ]);
       s.append(
         H3('Long steps run as jobs'),
         OL(['`draft`, `run_step`, `review`, `apply_points` and `make_image` start a job and answer at once with its id. The job also shows in **Jobs** here.',
-            'Call `job_status` until it is no longer `running`.',
+            'Call `job_status` until it is no longer `queued` or `running`.',
             'Call `job_result` for the step it made.']),
         P('`branch`, `loop` and `replay` answer their plan and its model calls with `yes: false` and change nothing. They start a job only with `yes: true`, so the agent shows you the plan and asks first. One job runs on a document at a time.'),
         H3('Safety'),
         UL(['Arguments are data: a name cannot start with `-`, and free text goes through a file.',
             'The server never prints a model key or a notification URL.',
-            'To make the step tools refuse a document someone else claimed, start the server with `--respect-claims` before `mcp`, or set `DOCKITCHEN_RESPECT_CLAIMS=1`.'])
+            'Every call needs a signed-in account.'])
       );
     } },
     { id: 'how-it-fits', nav: 'How it fits together', title: 'How it fits together', build: function (s) {
@@ -347,7 +351,7 @@
     } },
     { id: 'help', nav: 'Help', title: 'Help', build: function (s) {
       var dl = el('dl', 'faq');
-      [['The page asks you to open the app with its link', 'The app restarted, so its link is new. Open the link the running app printed, or run `dockitchen app` again.'],
+      [['The page asks you to sign in', 'This browser has no session for this server. Sign in with the owner account (or yours). If the page does not load at all, start the server again with `dockitchen serve --config <file> --single-user`.'],
        ['A dialog says "This document runs code from …"', 'A job needs code nobody approved on this computer, so the command refused to run it. See [Code approval](#code-approval).'],
        ['A message says "this workspace requires dockitchen …"', 'The workspace\'s `requires` asks for another version. Install it with the line under [Install](#install), then start the app again.'],
        ['A document says "Saved with dockitchen X. Upgrade to edit."', 'A newer version saved it. It opens read only until you upgrade.'],

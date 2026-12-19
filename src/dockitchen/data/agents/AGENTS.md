@@ -36,8 +36,8 @@ Every command that makes a step ends with a line `step <id>: <folder>`. Read the
 
 ## MCP
 
-An MCP client (an editor or another agent) can run `dockitchen mcp` to work on documents through tools. Steps that
-take long run as background jobs; the tools return a job id and `job_status` and `job_result` read it. `add_image`,
+An MCP client (an editor or another agent) can work on documents through the tools of `dockitchen serve`, at
+`http://127.0.0.1:8765/mcp` for a single-user server. Steps that take long run as background jobs; the tools return a job id and `job_status` and `job_result` read it. `add_image`,
 `make_image` and `remove_image` do what Add image, Make image and Remove image do.
 
 ## Rules

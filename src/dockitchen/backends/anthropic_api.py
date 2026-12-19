@@ -4,11 +4,12 @@ from __future__ import annotations
 import base64
 import importlib.util
 import time
+from datetime import datetime
 from pathlib import Path
 
 from dockitchen import keys
 
-from . import BackendError, Completion, contract_completion, prices
+from . import BackendError, Completion, contract_completion, limits, prices
 
 MAX_TOKENS = 64000
 BETAS = ["server-side-fallback-2026-07-01"]
@@ -17,6 +18,7 @@ MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 IMAGE_SUFFIXES = tuple(MEDIA_TYPES)
 NO_KEY = "no ANTHROPIC_API_KEY (dockitchen connect model anthropic)"
 NO_SDK = "install dockitchen[anthropic]"
+SERVER_JOB = prices.SERVER_JOB
 
 
 def _n(usage, field: str) -> int:
@@ -60,6 +62,7 @@ class AnthropicBackend:
         key = keys.get("ANTHROPIC_API_KEY")
         if not key:
             raise BackendError(f"{NO_KEY}: set ANTHROPIC_API_KEY or run `dockitchen connect model anthropic`")
+        prices.refuse_unpriced(model)
         start = time.monotonic()
         try:
             content = [*_images(read_dirs), {"type": "text", "text": user}]     # an unreadable image: a BackendError
@@ -73,6 +76,9 @@ class AnthropicBackend:
         except BackendError:
             raise
         except Exception as e:  # the SDK's error classes all derive from Exception
+            found = limits.detect(self.name, limits.http_error_text(e), datetime.now().astimezone())
+            if found:
+                raise found from e
             raise BackendError(f"{type(e).__name__}: {e}", stderr=str(e)) from e
         stop = getattr(msg, "stop_reason", None)
         if stop == "refusal":
@@ -91,4 +97,4 @@ class AnthropicBackend:
         used = getattr(msg, "model", None) or model
         return Completion(text=text, model=used, input_tokens=plain + created + read, output_tokens=out,
                           duration_s=time.monotonic() - start, command=[],
-                          cost_usd=prices.cost(used, plain, out, created, read))
+                          cost_usd=prices.charge(used, model, plain, out, created, read))

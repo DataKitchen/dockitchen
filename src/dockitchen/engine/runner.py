@@ -21,6 +21,7 @@ import yaml
 
 from dockitchen import portable
 from dockitchen.backends import BackendError, Completion
+from dockitchen.backends.limits import UsageLimitError
 from dockitchen.backends.images import NoImageBackend, get_image_backend
 from dockitchen.engine import ids
 from dockitchen.engine.config import doc_paths, docs_root
@@ -386,6 +387,8 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
     try:
         c = (backend.complete(system, user, model, read_dirs=read_dirs) if read_dirs
              else backend.complete(system, user, model))
+    except UsageLimitError:     # not a stop: the command exits 75 and a job pauses (backends/limits.py)
+        raise
     except BackendError as e:
         detail = str(e) + (f"\n\nstderr:\n{e.stderr}" if e.stderr else "")
         raise _Stopped("backend-error", detail)
@@ -397,8 +400,13 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
                 f"  tokens: {c.input_tokens} in, {c.output_tokens} out",
                 f"  duration: {c.duration_s}s"]
     if getattr(c, "cost_usd", None) is not None:
-        r.lines.append(f"  cost: ${c.cost_usd:.4f}")
+        r.lines.append(cost_line(c))
     return c
+
+
+def cost_line(c) -> str:
+    """call.md's line for a priced call; the server's spend (jobs._spend) sums these."""
+    return f"  cost: ${c.cost_usd:.4f}"
 
 
 def _prompt_md(system: str, user: str) -> str:
@@ -891,13 +899,18 @@ def _trusted(r: _Run, items_of) -> None:
     try:
         trust.require(items_of(trust))
     except trust.TrustRefused:
-        shutil.rmtree(r.run_dir, ignore_errors=True)
-        for d in (r.run_dir.parent, r.run_dir.parent.parent):      # runs/, then the step's folder
-            try:
-                d.rmdir()
-            except OSError:
-                break
+        _forget_run(r)
         raise
+
+
+def _forget_run(r: _Run) -> None:
+    """Take the run folder made for a run that did not happen (and its step's folders when they are left empty)."""
+    shutil.rmtree(r.run_dir, ignore_errors=True)
+    for d in (r.run_dir.parent, r.run_dir.parent.parent):      # runs/, then the step's folder
+        try:
+            d.rmdir()
+        except OSError:
+            break
 
 
 def _python(r: _Run, fresh: bool) -> Document:
@@ -1498,6 +1511,9 @@ def run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
             d = _text_action(r, backend)
         else:
             raise ValueError(f"unknown action {step.action!r}")
+    except UsageLimitError:     # no run is left behind: the same call runs again once the limit lifts
+        _forget_run(r)
+        raise
     except _Stopped as s:
         (r.run_dir / "call.md").write_text(_call_body(r, s))
         return RunResult(step_id, r.run_dir, Stop(step_id, s.reason, s.detail), r.calls)

@@ -1,0 +1,520 @@
+"""The server's job executor: a `job` table and one thread that, every half second, settles finished workers, lifts
+backend pauses and claims queued rows up to the caps, starting each as an ordinary job worker (`jobs.launch`).
+
+A row's states: `queued` -> `running` -> `done` | `failed` | `cancelled` | `lost`. A job that ends on a usage limit
+(exit 75) pauses its backend until the limit lifts and goes back to `queued` with its place (`created`) kept, so it is
+the first the backend's queue claims again. One live (queued or running) row per document; a second request gets
+`Busy`. The workers are detached processes: a restart of the server leaves them running, and `reconcile` settles the
+ones that died meanwhile."""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from collections import Counter
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal
+
+from sqlalchemy import Engine, delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session, sessionmaker
+
+from dockitchen import jobs
+from dockitchen.backends import _canon, env as backend_env, parse_model
+from dockitchen.identity import Requester
+from dockitchen.server import audit, budgets, housekeeping, settings_models
+from dockitchen.server.busy import BudgetExceeded, Busy, NotAllowed, busy_result
+from dockitchen.server.config import ServerConfig, resolved_backend
+from dockitchen.server.models import Account, BackendPause, Job, JobStatus
+
+LOG = logging.getLogger("dockitchen.server.executor")
+
+TICK_S = 0.5
+PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
+Kind = Literal["subscription", "api", "none"]
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _time(value) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+class Executor:
+    def __init__(self, engine: Engine, root: Path, cfg: ServerConfig, backend_kind: Callable[[str], Kind] | None = None,
+                 clock: Callable[[], datetime] = utcnow):
+        self.engine = engine
+        self.root = Path(root).resolve()
+        self.cfg = cfg
+        self.backend_kind = backend_kind or budgets.kind_of      # litellm and anthropic are API spend
+        self.clock = clock
+        self._sessions = sessionmaker(engine, expire_on_commit=False)
+        self._lock = threading.RLock()      # row transitions (submit, cancel, claim and settle)
+        self._tick_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.housekeeping: dict = {}        # housekeeping.run_due's state, shared with run()'s start-up call
+
+    # --- sessions and files ---
+
+    def _session(self):
+        sess: Session = self._sessions()
+
+        class _Scope:
+            def __enter__(_):
+                return sess
+
+            def __exit__(_, et, ev, tb):
+                try:
+                    if et is None:
+                        sess.commit()
+                    else:
+                        sess.rollback()
+                finally:
+                    sess.close()
+                return False
+        return _Scope()
+
+    def _folder(self, job_id: str) -> Path:
+        return self.root / jobs.DIR / job_id
+
+    def _job_json(self, job_id: str) -> dict | None:
+        try:
+            return jobs._load(self._folder(job_id))
+        except jobs.JobError:
+            return None
+
+    def _name(self, row: Job) -> str:
+        rec = (self._job_json(row.id) or {}).get("requester") or {}
+        return rec.get("name") or row.requester_id or "someone"
+
+    # --- submit ---
+
+    def submit(self, req: jobs.JobRequest) -> dict:
+        """Queue a job: `{job, status: "queued", doc, position}`. `Busy` when the document has a queued or running one."""
+        with self._lock, self._session() as s:
+            if req.doc is not None:
+                s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"dockitchen-doc:{req.doc}"})
+                live = s.scalars(select(Job).where(Job.doc == req.doc, Job.status.in_(("queued", "running")))
+                                 .order_by(Job.created)).first()
+                if live is not None:
+                    raise Busy(busy_result(live, self._name(live)))
+            budgets.check(s, req.requester.key, self.backend_kind(req.backend or ""), req.estimate_calls,
+                          self.clock(), self.cfg.budgets, at="submit", kind_of=self.backend_kind,
+                          inflight=self._inflight)
+            job_id = jobs.enqueue(self.root, req)
+            try:
+                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.key,
+                          via=req.requester.via, backend=req.backend, status=JobStatus.QUEUED.value,
+                          estimate_calls=req.estimate_calls)
+                s.add(row)
+                s.flush()
+                s.refresh(row)
+                position = s.scalar(select(text("count(*)")).select_from(Job)
+                                    .where(Job.status == "queued", Job.created <= row.created))
+            except BaseException:
+                self._discard(job_id)
+                raise
+        return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
+
+    def busy_answer(self, doc: str) -> dict | None:
+        """The busy result for `doc`'s queued or running row, None when no row holds it (a job the CLI started has none)."""
+        with self._session() as s:
+            live = s.scalars(select(Job).where(Job.doc == doc, Job.status.in_(("queued", "running")))
+                             .order_by(Job.created)).first()
+            return busy_result(live, self._name(live)) if live is not None else None
+
+    def view(self, job_id: str) -> dict | None:
+        """What the jobs table says of a job: `{status, error, position, resets_at, cost_usd}` (position: its place
+        in the queue while queued), None when there is no such row."""
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            if row is None:
+                return None
+            position = None
+            if row.status == "queued":
+                position = s.scalar(select(text("count(*)")).select_from(Job)
+                                    .where(Job.status == "queued", Job.created <= row.created))
+            return {"status": row.status, "error": row.error, "position": position,
+                    "resets_at": row.resets_at.isoformat() if row.resets_at else None,
+                    "cost_usd": float(row.cost_usd) if row.cost_usd is not None else None}
+
+    def report_lost(self, requester_key: str) -> list[dict]:
+        """The requester's `lost` jobs not yet told to them (and now marked told): `[{job, status, doc, tool, error}]`."""
+        with self._lock, self._session() as s:
+            rows = list(s.scalars(select(Job).where(Job.requester_id == requester_key, Job.status == "lost",
+                                                    Job.reported.is_(False)).order_by(Job.created)))
+            for r in rows:
+                r.reported = True
+            return [{"job": r.id, "status": "lost", "doc": r.doc, "tool": r.tool, "error": r.error or "its worker was lost"}
+                    for r in rows]
+
+    def _inflight(self, row: Job) -> float:
+        """What a running row's calls have cost so far (from their call.md files), 0 when unknown."""
+        job = self._job_json(row.id)
+        return (jobs.spend_so_far(job, self.root) or 0.0) if job else 0.0
+
+    def _discard(self, job_id: str) -> None:
+        import shutil
+        shutil.rmtree(self._folder(job_id), ignore_errors=True)
+
+    # --- tick ---
+
+    def tick(self) -> None:
+        """One pass: settle finished workers, lift pauses that are over, claim queued rows and start their workers;
+        then the daily housekeeping, when a new UTC day has begun (C18). A housekeeping failure is logged, never
+        raised: it must not stop the queue."""
+        with self._tick_lock:
+            jobs.reap()
+            self._settle()
+            self._lift()
+            self._claim()
+            try:
+                housekeeping.run_due(self.engine, self.cfg, self.clock(), self.housekeeping)
+            except Exception:       # noqa: BLE001
+                LOG.exception("housekeeping failed")
+
+    def _running_ids(self) -> list[str]:
+        with self._session() as s:
+            return list(s.scalars(select(Job.id).where(Job.status == "running").order_by(Job.created)))
+
+    def _settle(self, strict: bool = False) -> list[str]:
+        """Settle every running row from its job.json; the ids of the rows whose worker was gone. `strict`: a worker
+        whose process is gone counts as gone at once, however young (a restart has no grace to give)."""
+        lost: list[str] = []
+        for job_id in self._running_ids():
+            with self._lock:
+                if self._settle_one(job_id, strict):
+                    lost.append(job_id)
+        return lost
+
+    def _settle_one(self, job_id: str, strict: bool) -> bool:
+        d = self._folder(job_id)
+        job = self._job_json(job_id)
+        gone = False
+        if job is None:
+            job = {"status": "lost"}
+            gone = True
+        elif job.get("status") == "running":
+            if jobs._alive(job, d) and not (strict and self._dead(job, d)):
+                return False
+            self._mark_lost(d)
+            job = self._job_json(job_id) or {"status": "lost"}
+            gone = True
+        state = job.get("status")
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            if row is None or row.status != "running":      # a cancel got there first
+                return False
+            now = self.clock()
+            if state == "done" and row.tool == "publish" and job.get("code") == 1:
+                state = "failed"        # a publish the destination or the pin refused (exit 1) did not publish
+            if state in ("done", "failed"):
+                row.status, row.finished = state, now
+                self._copy(row, job)
+                if state == "failed":
+                    row.error = self._error(d, job)
+            elif state == "paused":
+                limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
+                backend = _canon(limit.get("backend") or row.backend or "")
+                resets = _time(limit.get("resets_at")) if limit.get("resets_at") else None
+                self._copy(row, job)
+                row.resets_at = resets
+                self._pause(s, backend, resets or now + timedelta(seconds=self.cfg.pause_retry_s))
+                self._rewind(job_id)
+                self._reset(row)
+            elif state == "cancelled":
+                row.status, row.finished = "cancelled", now
+            elif state == "lost":
+                self._lost(s, row, job)
+            if state in ("done", "failed", "paused", "lost"):
+                self._record_spend(s, row, job)
+            return gone
+
+    def _record_spend(self, s: Session, row: Job, job: dict) -> None:
+        """`job_spend` (C23): the calls this run of the job made and what they cost (None for a subscription backend,
+        which bills no dollars), by the person who asked. Nothing for a run that made no call."""
+        calls = len(jobs.call_seconds(self._folder(row.id) / "log.txt"))
+        cost = job.get("cost_usd")
+        if not calls and cost is None:
+            return
+        who = s.scalar(select(Account).where(Account.user_id == row.requester_id)) if row.requester_id else None
+        audit.record(s, "job_spend", who, job=row.id, tool=row.tool, doc=row.doc, backend=row.backend, via=row.via,
+                     status=row.status, calls=calls, cost_usd=float(cost) if cost is not None else None,
+                     requester=row.requester_id)
+
+    @staticmethod
+    def _dead(job: dict, d: Path) -> bool:
+        from dockitchen import portable
+        pid = job.get("pid")
+        return isinstance(pid, int) and not portable.pid_alive(pid) and not portable.lock_held(d / jobs.ALIVE)
+
+    def _mark_lost(self, d: Path) -> None:
+        with jobs._lock(self.root):
+            job = jobs._load(d)
+            if job.get("status") == "running":
+                spent = jobs.spend_so_far(job, self.root)       # the calls it made before it was lost were paid for
+                jobs._write(d / "job.json", {**job, "status": "lost",
+                                             **({"cost_usd": spent} if spent is not None else {})})
+
+    def _copy(self, row: Job, job: dict) -> None:
+        """made_commit, cost and the usage limit's reset time, from job.json into the row."""
+        row.made_commit = bool(job.get("made_commit")) or self._moved_on(job)
+        if job.get("cost_usd") is not None:     # a job that paused or was lost and ran again keeps what it spent
+            row.cost_usd = (row.cost_usd or 0) + Decimal(str(job["cost_usd"]))
+        limit = job.get("usage_limit")
+        if isinstance(limit, dict) and limit.get("resets_at"):
+            row.resets_at = _time(limit["resets_at"])
+        row.pid = job.get("pid") if isinstance(job.get("pid"), int) else row.pid
+
+    def _moved_on(self, job: dict) -> bool:
+        """Did the document's clone move on from where the job started (it committed)? False when that is unknown."""
+        start = job.get("start_head")
+        if not start:
+            return False
+        head = jobs._head(self.root, job.get("doc"))
+        return head is not None and head != start
+
+    def _error(self, d: Path, job: dict) -> str:
+        try:
+            res = jobs._read(d / "result.json")
+            rec = res.get("record")
+            err = res.get("error") or (rec.get("error") if isinstance(rec, dict) else None)
+        except (OSError, ValueError):
+            err = None
+        return str(err or job.get("error") or f"the job failed (exit {job.get('code')})")[:2000]
+
+    def _reset(self, row: Job) -> None:
+        row.status = JobStatus.QUEUED.value
+        row.pid = row.claimed = row.started = row.finished = None
+        row.made_commit = False
+
+    def _rewind(self, job_id: str, requeue: bool = True) -> None:
+        """Drop the steps the job added whose run did not finish (as a cancel does), then queue it again to run whole:
+        otherwise its `add` would make a second step and orphan the first."""
+        d = self._folder(job_id)
+        with jobs._lock(self.root):
+            job = jobs._load(d)
+            if job.get("status") != "lost":     # a paused job: cancel's cleanup takes only running or lost ones
+                jobs._write(d / "job.json", {**job, "status": "lost"})
+        try:
+            jobs.cancel(job_id, self.root)
+        except jobs.JobError as e:
+            LOG.warning("job %s: cleanup before it runs again: %s", job_id, e)
+        if requeue:
+            jobs.requeue(job_id, self.root)
+
+    def _lost(self, s: Session, row: Job, job: dict) -> None:
+        """A worker that is gone: its row `lost` when it committed (the commit stays, the job is not run again on top of
+        it), else what it left half done is dropped and the job is queued again, keeping its place."""
+        self._copy(row, job)
+        if row.made_commit:
+            self._rewind(row.id, requeue=False)     # its commit stays; a step it left unfinished does not
+            row.status, row.finished = "lost", self.clock()
+            row.error = "the job's worker was lost after it committed; its commit stays"
+            return
+        self._rewind(row.id)
+        self._reset(row)
+
+    # --- pauses ---
+
+    def pause(self, backend: str, until: datetime) -> None:
+        """Hold the queue of `backend` (claim no new job for it) until `until`."""
+        with self._session() as s:
+            self._pause(s, backend, until)
+
+    @staticmethod
+    def _pause(s: Session, backend: str, until: datetime) -> None:
+        backend = _canon(backend)
+        stmt = pg_insert(BackendPause).values(backend=backend, until=until, reason="usage limit")
+        s.execute(stmt.on_conflict_do_update(index_elements=["backend"], set_={"until": until}))
+
+    def _lift(self) -> None:
+        with self._session() as s:
+            s.execute(delete(BackendPause).where(BackendPause.until <= self.clock()))
+
+    # --- claim ---
+
+    def _claim(self) -> None:
+        with self._lock:
+            claimed: list[tuple[str, str]] = []
+            with self._session() as s:
+                running = list(s.scalars(select(Job).where(Job.status == "running")))
+                total = len(running)
+                by_kind = Counter(self.backend_kind(r.backend or "") for r in running)
+                paused = set(s.scalars(select(BackendPause.backend)))
+                queued = list(s.scalars(select(Job).where(Job.status == "queued")
+                                        .order_by(Job.created, Job.id).with_for_update(skip_locked=True)))
+                now = self.clock()
+                for row in queued:
+                    if total >= self.cfg.caps.server:
+                        break
+                    backend = row.backend or ""
+                    kind = self.backend_kind(backend)
+                    if kind != "none":
+                        cap = self.cfg.caps.subscription if kind == "subscription" else self.cfg.caps.api
+                        if _canon(backend) in paused or by_kind[kind] >= cap:
+                            continue
+                    try:
+                        budgets.check(s, row.requester_id or "", kind, row.estimate_calls or 0, now, self.cfg.budgets,
+                                      at="claim", exclude_job=row.id, kind_of=self.backend_kind,
+                                      inflight=self._inflight)
+                    except BudgetExceeded:      # stays queued; asked again each tick (a new UTC day lifts the daily one)
+                        continue
+                    row.status, row.claimed = JobStatus.RUNNING.value, now
+                    total += 1
+                    by_kind[kind] += 1
+                    claimed.append((row.id, backend))
+            for job_id, backend in claimed:
+                self._launch(job_id, backend)
+
+    def _launch(self, job_id: str, backend: str) -> None:
+        try:
+            job = jobs._load(self._folder(job_id))
+            rec = job.get("requester")
+            requester = Requester(**rec) if isinstance(rec, dict) else None
+            env = (self._publish_env(job, requester) if job.get("tool") == "publish"
+                   else self._worker_env(backend, requester))
+            pid = jobs.launch(self.root, job_id, env)
+        except (jobs.JobError, TypeError, ValueError) as e:
+            self._finish(job_id, "failed", f"the job could not start: {e}")
+            return
+        with self._session() as s:
+            s.execute(update(Job).where(Job.id == job_id, Job.status == "running")
+                      .values(pid=pid, started=self.clock()))
+
+    def _finish(self, job_id: str, status: str, error: str | None = None) -> None:
+        with self._session() as s:
+            s.execute(update(Job).where(Job.id == job_id, Job.status == "running")
+                      .values(status=status, finished=self.clock(), error=error))
+
+    def _publish_env(self, job: dict, requester) -> dict[str, str]:
+        """A publish job's worker: `worker_env`'s base with no model credential (a publish makes no model call), plus the
+        secret its destination names. Only a publish job gets one (Task 24)."""
+        out = backend_env.worker_env("", requester, self.root, user_config=settings_models.worker_config(self.cfg),
+                                     extra=backend_env.tuning())
+        out["DOCKITCHEN_SERVER_JOB"] = "1"
+        out["DOCKITCHEN_SERVER"] = "1"
+        out["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"      # no OS keychain lookup from a publish worker
+        out.update(self._destination_secrets(job))
+        return out
+
+    def _destination_secrets(self, job: dict) -> dict[str, str]:
+        """The server's value of the variable a job's destination names as its `secret` setting, when the name starts
+        with `PUBLISH_` (anything else is never handed to a worker: a destination file is workspace content, and it
+        must not be able to ask for the session key or a model's API key) and the server has it."""
+        target = next((a[5:] for call in job.get("calls") or [] for a in call if str(a).startswith("--to=")), None)
+        if not target:
+            return {}
+        try:
+            from dockitchen.engine import templates_lib as tl
+            name = (tl.load_destination(target).get("settings") or {}).get("secret")
+        except Exception:       # noqa: BLE001 - the publish itself says what is wrong with the destination
+            return {}
+        if isinstance(name, str) and name.startswith(PUBLISH_SECRET_PREFIX) and os.environ.get(name):
+            return {name: os.environ[name]}
+        return {}
+
+    def _worker_env(self, backend: str, requester) -> dict[str, str]:
+        """The worker's whole environment: `env.worker_env`'s allowlist for the job's backend, plus the credentials of
+        every other backend the configuration names (a job's roles and steps may use any of them). Never the server's
+        own variables."""
+        models = settings_models.effective(self.cfg)      # the file's models with the admin's roles (C8)
+        out = backend_env.worker_env(backend, requester, self.root, user_config=settings_models.worker_config(self.cfg),
+                                     secret=models.secret, extra=backend_env.tuning())
+        named = [models.backend, models.default, *models.roles.values(), *models.steps.values()]
+        others: list[str] = []
+        for i, v in enumerate(named):
+            if not v:
+                continue
+            name = _canon(v if i == 0 else (parse_model(v)[0] or models.backend or backend))
+            if name != backend and name not in others:
+                others.append(name)
+        for name in others:
+            creds = backend_env.backend_env(name, os.environ, models.secret if isinstance(models.secret, dict) else None)
+            out.update({k: v for k, v in creds.items() if k not in backend_env.BASE})
+        out["DOCKITCHEN_SERVER_JOB"] = "1"      # the dollar-billed backends then refuse a model prices.py cannot price
+        out["WRITER_BACKEND"] = resolved_backend(self.cfg)      # the server's choice, whatever env.tuning() carried
+        return out
+
+    # --- cancel and reconcile ---
+
+    def cancel(self, job_id: str, by, is_admin: bool = False) -> dict:
+        """Stop a queued or running job: its processes and everything they started are gone (SIGTERM, then SIGKILL
+        after `jobs.CANCEL_GRACE_S`), what it left half done is dropped, the row is `cancelled`. Only the job's own
+        requester (`by.key`) or an admin may cancel: `NotAllowed` otherwise. JobError when it has finished or there is
+        no such job."""
+        with self._lock:
+            with self._session() as s:
+                row = s.get(Job, job_id)
+                if row is None:
+                    raise jobs.JobError(f"no job {job_id}")
+                if row.requester_id != getattr(by, "key", None) and not is_admin:
+                    raise NotAllowed(f"job {job_id} is another account's: only its requester or an admin may cancel it")
+                if row.status not in ("queued", "running"):
+                    raise jobs.JobError(f"job {job_id} has finished")
+                was = row.status
+                row.status, row.finished = JobStatus.CANCELLED.value, self.clock()
+                row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
+            if was == "queued":
+                d = self._folder(job_id)
+                if self._job_json(job_id) is not None:
+                    jobs._update(d, status="cancelled", finished_at=jobs._now())
+                return {"job": job_id, "status": "cancelled", "dropped": []}
+        try:
+            out = jobs.cancel(job_id, self.root)        # outside the row lock: it can take the whole grace
+            cost = (self._job_json(job_id) or {}).get("cost_usd")
+            if cost is not None:
+                with self._session() as s:
+                    s.execute(update(Job).where(Job.id == job_id)
+                              .values(cost_usd=func.coalesce(Job.cost_usd, 0) + Decimal(str(cost))))
+            with self._session() as s:
+                row = s.get(Job, job_id)
+                if row is not None:
+                    self._record_spend(s, row, self._job_json(job_id) or {})
+        except jobs.JobError:
+            with self._session() as s:                  # it finished while we were stopping it: settle tells how
+                s.execute(update(Job).where(Job.id == job_id, Job.status == "cancelled")
+                          .values(status="running", finished=None, error=None))
+            raise
+        return out
+
+    def reconcile(self) -> list[str]:
+        """After a restart: running rows whose worker is gone become `lost`, after their `made_commit` is copied from
+        job.json; a lost job that made no commit is queued again. The ids of the rows found lost."""
+        with self._tick_lock:
+            return self._settle(strict=True)
+
+    # --- the thread ---
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="dockitchen-executor", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(TICK_S):
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 - the thread must outlive one bad pass
+                LOG.exception("executor tick failed")
+
+    def stop(self, drain: bool = True) -> None:
+        """Stop the thread. `drain`: let the pass it is in finish (up to 60 s) and claim nothing more; otherwise wait
+        only a moment. The workers are detached and are left running; the next start's `reconcile` adopts them."""
+        self._stop.set()
+        t = self._thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=60 if drain else 2)
+        self._thread = None

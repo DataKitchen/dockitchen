@@ -160,7 +160,7 @@
 
   function send(p, d) {
     p.busy = true; draw(p);
-    DK.api(url({ doc: p.doc }), { method: 'POST', body: { target: d.name, head: p.head || undefined, notes: p.notes || undefined } }).then(function (r) {
+    DK.api(url({ doc: p.doc }), { method: 'POST', body: { target: d.name, head: p.head || undefined, notes: p.notes || undefined, version: p.info.version } }).then(function (r) {
       p.busy = false; p.error = null; p.confirming = false;
       p.sent = r.queued ? 'Requested. The publish server publishes it; the result shows below when it is done.'
         : 'Publishing. Progress is in Jobs; the result shows below when it is done.';

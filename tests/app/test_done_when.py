@@ -1,6 +1,6 @@
 """Step 2.5's "done when", in a browser (Task 16): in the example workspace a person starts a document from a template,
 runs a review, switches a pick and rebuilds, branches and picks a version, and publishes, all from the app with no
-terminal after `dockitchen app`; then a step run from the CLI shows in the open canvas without a reload.
+terminal after `dockitchen serve --single-user`; then a step run from the CLI shows in the open canvas without a reload.
 
 The workspace is a clone of the example site (`$DOCKITCHEN_EXAMPLE_SITE`, else `../example-site` beside this repo;
 skipped when there is none), changed in two ways before the app starts, both committed in the clone:
@@ -40,6 +40,10 @@ MODEL = """import json, os
 _f = os.environ.get("DONE_WHEN_MODEL")
 if _f:
     from dockitchen.backends import Completion, fake
+    from dockitchen.backends import env as _benv     # the app hands its jobs this hook and its file (Task 8 scrub)
+    _real = _benv.tuning
+    _benv.tuning = lambda environ=os.environ: {**_real(environ), **{
+        k: os.environ[k] for k in ("PYTHONPATH", "DONE_WHEN_MODEL") if k in os.environ}}
     def complete(self, system, user, model, read_dirs=None):
         rules = json.load(open(_f, encoding="utf-8"))
         text = next((t for where, needle, t in rules if needle in (system if where == "system" else user)), rules[-1][2])

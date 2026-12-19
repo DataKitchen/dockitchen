@@ -1,9 +1,10 @@
 """Step-making commands (Step 2.4, Design call 3): every command that changes a document's steps ends, on exit 0 or 1,
 with one line `step <id>: <folder>`, the document's current step after the command and its folder, relative to the
 workspace root (`<docs>/<doc>/build/<id>`, `<docs>/<doc>/recipe` for seed; absolute when the documents folder is
-outside the root). Under `--json` the object carries `doc`, `step` and `path` instead of a link. While `dockitchen app`
-runs on the workspace (app.command.app_link), one line `open: <app>/docs/<doc>/steps/<id>` comes just before the step
-line and `--json` adds `url`; with no app the output is unchanged (Step 2.5, Task 11).
+outside the root). Under `--json` the object carries `doc`, `step` and `path` instead of a link. While
+`dockitchen serve --single-user` runs on the workspace (app.applink.app_link), one line
+`open: <app>/docs/<doc>/steps/<id>` comes just before the step line and `--json` adds `url`; with no server the output
+is unchanged (Step 2.5, Task 11).
 
 engine/cli.main calls `before` and `finish` around the command for every name in STEP_MAKING, and `after` between the
 command and `finish`. A command run inside another one in the same process (batch runs new, add and run) prints no
@@ -283,11 +284,11 @@ def _link(cmd: str, args: argparse.Namespace) -> None:
 
 
 def step_url(doc: str, step: str) -> str | None:
-    """The step's page in the app running on this workspace (`<base>/docs/<doc>/steps/<step>`), or None when no app
-    runs (Step 2.5, Task 11: then the command's output stays as it was, byte for byte)."""
+    """The step's page in the single-user server running on this workspace (`<base>/docs/<doc>/steps/<step>`), or None
+    when none runs (Step 2.5, Task 11: then the command's output stays as it was, byte for byte)."""
     from urllib.parse import quote
     try:
-        from dockitchen.app.command import app_link
+        from dockitchen.app.applink import app_link
         from dockitchen.workspace import current
         ws = current()
         base = app_link(Path(ws.root)) if ws is not None else None

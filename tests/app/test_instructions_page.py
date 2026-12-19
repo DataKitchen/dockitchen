@@ -253,7 +253,7 @@ def test_page_commands_are_the_documented_ones():
     for c in plugin:
         assert c in docs, c
     commands = [c for c in _codes() if c.startswith("dockitchen ")]
-    assert {"dockitchen app", "dockitchen doctor", "dockitchen audit", "dockitchen trust list --pending",
+    assert {"dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user", "dockitchen doctor", "dockitchen audit", "dockitchen trust list --pending",
             "dockitchen trust approve <path>", "dockitchen trust approve --pending", "dockitchen --version"} <= set(commands)
     for c in commands:
         words = [w for w in c.split() if not w.startswith("<")]
@@ -262,7 +262,7 @@ def test_page_commands_are_the_documented_ones():
             assert re.search(rf"`dockitchen {sub.split()[0]}[ `]", docs), c        # a heading or a documented use
         for flag in (w for w in words if w.startswith("--")):
             assert flag in docs, (c, flag)
-    for flag in ("--no-browser", "--port N"):
+    for flag in ("--config", "--single-user"):
         assert flag in docs
     slash = [c for c in _codes() if c.startswith("/dockitchen:")]
     assert [c.split()[0] for c in slash] == ["/dockitchen:new", "/dockitchen:review", "/dockitchen:open"]
@@ -270,7 +270,8 @@ def test_page_commands_are_the_documented_ones():
         name = c.split()[0].split(":")[1]
         hint = re.search(r'argument-hint: "(.*)"', (ROOT / "commands" / f"{name}.md").read_text()).group(1)
         assert c.startswith(f"/dockitchen:{name} {hint}"), (c, hint)
-    assert "dockitchen app" in docs and "Ctrl-C" in docs
+    assert "dockitchen serve" in docs and "Ctrl-C" in docs
+    assert "dockitchen app" not in " ".join(commands)
 
 
 # text a reader never sees: accessible names, tooltips, screen-reader-only elements
@@ -333,8 +334,9 @@ def test_mcp_topic_lists_every_tool():
     rows = re.findall(r"\['`([a-z_]+)`',", topic)
     assert sorted(rows) == sorted(TOOLS), set(rows) ^ set(TOOLS)
     assert len(rows) == len(set(rows))
-    cmd = "claude mcp add --transport stdio dockitchen -- dockitchen mcp"
+    cmd = "claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp"
     assert cmd in topic and cmd in _docs()
+    assert "--transport stdio" not in topic and "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in topic
 
 
 def test_security_topic_matches_security_md():
@@ -345,12 +347,12 @@ def test_security_topic_matches_security_md():
     for page_says, file_says in [
         ("No telemetry", "It sends no telemetry: no usage data, no crash reports, no update check."),
         ("your model provider, your git remotes, the org pack", "the model's provider, your git remotes, the org pack's repo, your destinations and your `notify:` URLs. `dockitchen audit` lists each one."),
-        ("the workspace, its cache, your config folder, the temp folder and the keychain", "the workspace folder and the folders its workspace file names, the cache, the user config folder, the temp folder and the keychain."),
+        ("the workspace, its cache, your config folder, a server\\'s state folder, the temp folder and the keychain", "the workspace folder and the folders its workspace file names, the cache, the user config folder, a server's state folder, the temp folder and the keychain."),
         ("read from the environment, then the OS keychain", "Keys are read from the environment, then the OS keychain."),
         ("never written to a workspace, a template or a document", "They are not written to a workspace, a template or a document"),
         ("Steps never get a model key.", "Backend keys are not passed to steps"),
-        ("127.0.0.1", "It listens on 127.0.0.1, never on another interface."),
-        ("Each start makes a new token", "Each launch makes a new random token."),
+        ("127.0.0.1", "In single-user mode it listens on 127.0.0.1, never on another interface."),
+        ("Every page needs you signed in to this server", "Each page and API call needs a session made by signing in to this server"),
         ("Model output never runs", "Model output never runs: no text a model writes becomes a command"),
         ("There is no sandbox", "DocKitchen does not claim a sandbox"),
         ("a container that sees only the workspace", "run it in a container that sees only the workspace."),

@@ -6,6 +6,7 @@ import time
 import pytest
 
 from dockitchen.backends import BackendError, codex_cli, get_backend
+from dockitchen.backends import env as backend_env
 from fakecli import alive, make_cli
 
 SCRIPT = r'''import json, os, sys, time
@@ -38,6 +39,10 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_CODEX_REC", str(rec))
     monkeypatch.delenv("FAKE_CODEX_MODE", raising=False)
+    # The backend's child gets an allowlisted environment (Task 8); the shim's own controls ride along.
+    real = backend_env.backend_env
+    monkeypatch.setattr(backend_env, "backend_env", lambda *a, **k: {
+        **real(*a, **k), **{k: v for k, v in os.environ.items() if k.startswith("FAKE_CODEX_")}})
     return rec
 
 

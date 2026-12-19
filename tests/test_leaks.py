@@ -207,9 +207,23 @@ def _is_text(f: Path) -> bool:
     return b"\0" not in f.read_bytes()
 
 
+# docs/superpowers/ is internal build notes (plans, specs), not product. It is removed or moved before DocKitchen goes
+# public in Step 2.7; until then the scan skips it. This is the only folder excluded.
+INTERNAL_NOTES = "docs/superpowers/"
+
+
 # Files the text scan skips, each with its reason. plugin_host.py's docstring names an old workspace folder; the file
 # can't change by a byte.
 PINNED = {"src/dockitchen/engine/plugin_host.py": "byte-pinned; its hash feeds every recorded image step"}
+THIRD_PARTY = "src/dockitchen/server/data/common-passwords.txt"     # public third-party list (SecLists), kept verbatim
+
+
+# Apache-2.0 requires ported code to keep its attribution, and that names the source repo and the owner. The scan
+# allows exactly this header, and only as line 1 of a .py file; the same text anywhere else is still a hit.
+ATTRIBUTION = re.compile(
+    r"^# (Ported from dataops-testgen \S+ \(Apache-2\.0, DataKitchen, Inc\.\)"
+    r"|Copied from dataops-testgen-enterprise \S+ \(DataKitchen, Inc\.\))$"
+)
 
 
 # The one place the product spells the owner's first name: the old value of the loop keyword (now `human`), read forever
@@ -230,12 +244,14 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
             if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
                 continue
             rel = f.relative_to(root).as_posix()
-            if rel in PINNED:
+            if rel in PINNED or rel == THIRD_PARTY or rel.startswith(INTERNAL_NOTES):
                 continue
             if f.suffix == ".json":
                 out += _json_hits(rel, f.read_text())
                 continue
             for no, line in enumerate(f.read_text().splitlines(), 1):
+                if no == 1 and f.suffix == ".py" and ATTRIBUTION.match(line):
+                    continue
                 if ORG_WORDS.search(OWN_HOME.sub("", line)) and not _allowed_alias(rel, line):
                     out.append(f"{rel}:{no}: {line.strip()[:100]}")
     return out
@@ -314,3 +330,13 @@ def test_shipped_scan_catches_the_website_words(tmp_path):
                                             "scripts/generate-blog-hero.mjs\nsee example.io\n")
     assert [h.split(": ", 1)[1] for h in shipped_hits(tmp_path, ["docs"])] == [
         "blog_draft", "answer_draft", "references/true-stories.md", "scripts/generate-blog-hero.mjs"]
+
+
+def test_attribution_header_is_allowed_on_line_one_only(tmp_path):
+    ok = "# Ported from dataops-testgen testgen/common/x.py (Apache-2.0, DataKitchen, Inc.)"
+    (tmp_path / "a.py").write_text(ok + "\nX = 1\n")
+    (tmp_path / "b.py").write_text("X = 1\n" + ok + "\n")
+    (tmp_path / "c.py").write_text(ok + " and more words\n")
+    (tmp_path / "d.md").write_text(ok + "\n")
+    found = shipped_hits(tmp_path, ["a.py", "b.py", "c.py", "d.md"])
+    assert [h.split(":")[0] for h in found] == ["b.py", "c.py", "d.md"]

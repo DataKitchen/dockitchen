@@ -301,14 +301,10 @@ def test_docbar_and_doc_menu_api(page, proc, app_ws):
 
 def test_server_events_reach_listeners(page, app_ws):
     """A real event: events.publish in the server process travels over /api/events to a DK.on listener."""
-    from types import SimpleNamespace
-
     from dockitchen.app import events
-    from .http import TOKEN, running
-    with running(app_ws.root, token=TOKEN) as srv:
-        info = SimpleNamespace(origin=f"http://127.0.0.1:{srv.port}", site_url=None, link=srv.link,
-                               url=f"http://127.0.0.1:{srv.port}")
-        open_app(page, info)
+    from .http import running
+    with running(app_ws.root) as srv:
+        open_app(page, srv)
         page.evaluate("() => { window.__ev = []; DK.on('docs', (d) => window.__ev.push(d)); }")
         for _ in range(50):                  # publish until the stream is connected (an event before it is lost)
             events.publish("docs", n=7)

@@ -1,0 +1,282 @@
+"""Instance configuration: one YAML file (`serve --config`), `DOCKITCHEN_SERVER_<NAME>` overrides, defaults."""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import os
+import re
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any, Mapping
+
+import yaml
+
+INSTANCE_RE = r"^[a-z][a-z0-9-]{0,31}$"
+ENV_PREFIX = "DOCKITCHEN_SERVER_"
+
+
+@dataclass(frozen=True)
+class Caps:
+    server: int = 4
+    subscription: int = 2
+    api: int = 4
+
+
+@dataclass(frozen=True)
+class Budgets:
+    daily_calls: int = 200
+    api_monthly_usd: float = 500.0
+
+
+@dataclass(frozen=True)
+class ModelSetting:
+    backend: str | None = None
+    default: str | None = None
+    roles: Mapping[str, str] = field(default_factory=dict)
+    steps: Mapping[str, str] = field(default_factory=dict)
+    secret: str | Mapping[str, str] | None = None
+    subscription: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class ServerConfig:
+    state_dir: Path
+    workspace: Path
+    instance: str = "default"
+    host: str = "127.0.0.1"
+    port: int = 8765
+    single_user: bool = False
+    public_url: str = ""
+    database_url: str | None = None
+    tls_cert: Path | None = None
+    tls_key: Path | None = None
+    trusted_proxy: str | None = None
+    trusted_proxies: tuple[str, ...] = ()
+    caps: Caps = Caps()
+    budgets: Budgets = Budgets()
+    pause_retry_s: int = 900
+    admins: tuple[str, ...] = ()
+    models: ModelSetting = ModelSetting()
+    signin: Mapping[str, Any] = field(default_factory=dict)
+    notify: tuple[Mapping[str, Any], ...] = ()
+    registration_per_hour: int = 10
+
+    @property
+    def session_cookie(self) -> str:
+        return f"dk_{self.instance}_session"
+
+    @property
+    def csrf_cookie(self) -> str:
+        return f"dk_{self.instance}_csrf"
+
+    @property
+    def mcp_url(self) -> str:
+        return self.public_url.rstrip("/") + "/mcp"
+
+
+def is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+SINGLE_USER_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+def _single_user_host(host: str) -> bool:
+    """The only hosts a single-user server may listen on (SECURITY.md server-local-only)."""
+    return host.strip("[]") in SINGLE_USER_HOSTS
+
+
+def _behind_proxy(cfg: ServerConfig) -> bool:
+    return bool(cfg.trusted_proxy or cfg.trusted_proxies)
+
+
+def _as_list(v: Any) -> tuple[str, ...]:
+    if v is None or v == "":
+        return ()
+    if isinstance(v, str):
+        return tuple(s.strip() for s in v.split(",") if s.strip())
+    return tuple(str(s) for s in v)
+
+
+def _bool(v: Any) -> bool:
+    return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _path(v: Any) -> Path | None:
+    return Path(str(v)).expanduser() if v not in (None, "") else None
+
+
+def _models(raw: Any) -> ModelSetting:
+    raw = raw or {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("models: must be a mapping")
+    known = {f.name for f in fields(ModelSetting)}
+    unknown = set(raw) - known
+    if unknown:
+        raise ValueError(f"models: unknown keys {sorted(unknown)}")
+    return ModelSetting(
+        backend=raw.get("backend"), default=raw.get("default"),
+        roles=dict(raw.get("roles") or {}), steps=dict(raw.get("steps") or {}),
+        secret=raw.get("secret"), subscription=raw.get("subscription"),
+    )
+
+
+def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> ServerConfig:
+    path = getattr(args, "config", None)
+    data: dict[str, Any] = {}
+    if path:
+        loaded = yaml.safe_load(Path(path).expanduser().read_text()) or {}
+        if not isinstance(loaded, dict):
+            raise ValueError(f"{path}: expected a mapping at the top level")
+        data = loaded
+    if "bind" in data:  # `bind` is the operator-facing name for `host`
+        bind = data.pop("bind")
+        if "host" in data and str(data["host"]) != str(bind):
+            raise ValueError(f"both host ({data['host']!r}) and bind ({bind!r}) are set and differ; set one")
+        data["host"] = bind
+    for key in ("instance", "state_dir", "workspace", "host", "port", "single_user", "public_url",
+                "database_url", "tls_cert", "tls_key", "trusted_proxy", "trusted_proxies", "pause_retry_s",
+                "admins", "registration_per_hour"):
+        if key == "host" and {ENV_PREFIX + "BIND", ENV_PREFIX + "HOST"} <= set(environ) \
+                and environ[ENV_PREFIX + "BIND"] != environ[ENV_PREFIX + "HOST"]:
+            raise ValueError("DOCKITCHEN_SERVER_HOST and DOCKITCHEN_SERVER_BIND are both set and differ")
+        for name in ((ENV_PREFIX + "BIND", ENV_PREFIX + "HOST") if key == "host" else (ENV_PREFIX + key.upper(),)):
+            if name in environ:
+                data[key] = environ[name]
+                break
+    try:
+        port = int(data.get("port", 8765))
+        pause = int(data.get("pause_retry_s", 900))
+        reg = int(data.get("registration_per_hour", 10))
+        caps_raw, bud_raw = data.get("caps") or {}, data.get("budgets") or {}
+        caps = Caps(**{k: int(v) for k, v in caps_raw.items()})
+        budgets = Budgets(**{k: (float(v) if k == "api_monthly_usd" else int(v)) for k, v in bud_raw.items()})
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"invalid configuration value: {e}") from e
+    instance = str(data.get("instance", "default"))
+    state_dir = _path(data.get("state_dir")) or Path.home() / ".dockitchen" / instance
+    workspace = _path(data.get("workspace")) or state_dir / "workspace"
+    host = str(data.get("host", "127.0.0.1"))
+    single_user = _bool(data.get("single_user", False))
+    public_url = str(data.get("public_url") or "")
+    proxies = _as_list(data.get("trusted_proxies"))
+    proxy = data.get("trusted_proxy") or None
+    if not public_url and single_user and is_loopback(host) and not proxy and not proxies:
+        public_url = f"http://127.0.0.1:{port}"
+    return ServerConfig(
+        instance=instance, state_dir=state_dir, workspace=workspace, host=host, port=port,
+        single_user=single_user, public_url=public_url, database_url=data.get("database_url") or None,
+        tls_cert=_path(data.get("tls_cert")), tls_key=_path(data.get("tls_key")),
+        trusted_proxy=str(proxy) if proxy else None, trusted_proxies=proxies,
+        caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins")),
+        models=_models(data.get("models")), signin=dict(data.get("signin") or {}),
+        notify=tuple(dict(n) for n in (data.get("notify") or ())), registration_per_hour=reg,
+    )
+
+
+def validate(cfg: ServerConfig) -> None:
+    if not re.match(INSTANCE_RE, cfg.instance):
+        raise ValueError(f"instance {cfg.instance!r} must match {INSTANCE_RE}")
+    if not 1 <= cfg.port <= 65535:
+        raise ValueError(f"port {cfg.port} must be in 1..65535")
+    state, ws = cfg.state_dir.expanduser().resolve(), cfg.workspace.expanduser().resolve()
+    if state == ws or ws in state.parents:
+        raise ValueError(f"state dir {state} must not be inside the workspace {ws}")
+    for p in cfg.trusted_proxies:
+        try:
+            ipaddress.ip_address(p)
+        except ValueError:
+            raise ValueError(f"trusted_proxies entry {p!r} is not an IP address") from None
+    if cfg.single_user and not _single_user_host(cfg.host):
+        raise ValueError(f"host {cfg.host}: single-user mode listens on 127.0.0.1, ::1 or localhost only; for "
+                         "network access run the server in team mode (without --single-user or single_user: true)")
+    loop = is_loopback(cfg.host)
+    proxy = _behind_proxy(cfg)
+    if not loop and not (cfg.tls_cert and cfg.tls_key) and not proxy:
+        raise ValueError(f"host {cfg.host} is not loopback: set tls_cert and tls_key, or trusted_proxies")
+    local_single = cfg.single_user and loop and not proxy
+    if not cfg.public_url and not local_single:
+        raise ValueError("public_url is required (outside single-user loopback mode)")
+    if cfg.public_url and (not loop or proxy) and not cfg.public_url.startswith("https://"):
+        raise ValueError("public_url must be https:// when the host is not loopback or a trusted proxy is set")
+    from dockitchen.server import settings_models
+    settings_models.check_secret_name(cfg.models.secret)
+    validate_backend(cfg)
+    validate_prices(cfg)
+
+
+def _named(models: ModelSetting) -> list[str]:
+    return [m for m in (models.default, *models.roles.values(), *models.steps.values()) if m]
+
+
+def resolved_backend(cfg: ServerConfig) -> str:
+    """The one backend every job of this server runs on, from the server's configuration alone: `models.backend`, the
+    provider prefix of the models it names, else claude-cli. Never $WRITER_BACKEND or the user config's `backend:` (the
+    worker is handed this explicitly). ValueError when `models.backend` and the prefixes name different backends."""
+    from dockitchen import backends
+    models = cfg.models
+    found: dict[str, str] = {}
+    if models.backend:
+        found[backends._canon(models.backend)] = "models.backend"
+    for v in _named(models):
+        provider, _ = backends.parse_model(v)
+        if provider:
+            found.setdefault(backends._canon(provider), v)
+    if len(found) > 1:
+        raise ValueError("the models configuration names more than one backend "
+                         f"({', '.join(f'{b} from {src}' for b, src in found.items())}): a server runs every job on "
+                         "one backend, so make `models.backend` and the model prefixes agree")
+    return next(iter(found), backends.DEFAULT_BACKEND)
+
+
+SUBSCRIPTION_BACKENDS = ("claude-cli", "codex-cli")     # bill no dollars
+API_BACKENDS = ("anthropic", "litellm")                 # bill dollars: priced from backends/prices.py
+SERVER_BACKENDS = SUBSCRIPTION_BACKENDS + API_BACKENDS
+
+
+def _fake_enabled() -> bool:
+    """The test-only `fake` backend, only where its own mechanism already builds one: $WRITER_FAKE_RESPONSES, or the
+    in-process contract mode (backends._fake)."""
+    from dockitchen import backends
+    return bool(os.environ.get("WRITER_FAKE_RESPONSES")) or backends._contract_mode
+
+
+def validate_backend(cfg: ServerConfig) -> None:
+    """A server runs only the backends whose spend it can count: claude-cli, codex-cli, anthropic, litellm. A plugin
+    backend could bill anything, so it is refused by name."""
+    name = resolved_backend(cfg)
+    if name in SERVER_BACKENDS or (name == "fake" and _fake_enabled()):
+        return
+    raise ValueError(f"backend {name!r} is not allowed on a server: use one of {', '.join(SERVER_BACKENDS)} "
+                     "(a server counts only their calls against its budgets)")
+
+
+def _unpriced(cfg: ServerConfig) -> list[str]:
+    """The models a job can use that backends/prices.py has no price for, when the resolved backend bills dollars
+    (anthropic, litellm): named ones and the roles left unnamed (the default, else the engine's built-in). Subscription
+    backends (claude-cli, codex-cli) bill no dollars and are never listed."""
+    from dockitchen import backends
+    from dockitchen.backends import prices
+    if resolved_backend(cfg) not in API_BACKENDS:
+        return []
+    models = cfg.models
+    used = _named(models) + [models.roles.get(r) or models.default or backends.builtin_model(r) for r in backends.ROLES]
+    out: list[str] = []
+    for v in used:
+        model = backends.parse_model(v)[1]
+        if prices.price(model) is None and model not in out:
+            out.append(model)
+    return out
+
+
+def validate_prices(cfg: ServerConfig) -> None:
+    missing = _unpriced(cfg)
+    if missing:
+        raise ValueError(f"the {resolved_backend(cfg)} backend names {', '.join(missing)}, which has no price in "
+                         "src/dockitchen/backends/prices.py: add a price line for it, or its spend would escape the "
+                         "monthly API budget")

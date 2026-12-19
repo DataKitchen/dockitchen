@@ -12,7 +12,8 @@ import pytest
 import yaml
 
 from dockitchen import jobs, mcp_tools, workspace
-from dockitchen.app import docstate, security
+from dockitchen.app import docstate
+from dockitchen.server import middleware as security
 
 from .http import post, request, write_headers, running
 from .workspace import _drafted, build_app_ws
@@ -179,7 +180,7 @@ def test_image_make_runs_the_maker(ws, app):
     out = r.json()
     assert out["estimate_calls"] == 2 and out["doc"] == "made" and out["job"]
     deadline = time.time() + 120
-    while jobs.status(out["job"], ws.root)["status"] == "running" and time.time() < deadline:
+    while jobs.status(out["job"], ws.root)["status"] in ("running", "queued") and time.time() < deadline:
         time.sleep(0.3)
     st = jobs.status(out["job"], ws.root)
     assert st["status"] == "done" and st["code"] == 0, st

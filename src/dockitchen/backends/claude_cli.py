@@ -5,15 +5,36 @@ import re
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime
 
 from dockitchen import portable
+from dockitchen.backends import env as _env
 
-from . import BackendError, Completion, contract_completion
+from . import BackendError, Completion, contract_completion, limits
 
 TIMEOUT_S = 600
 SETTING_SOURCES = ""
 MIN_CLAUDE = (2, 1, 0)
 NOT_FOUND = "claude not on PATH; install Claude Code or pick another backend (dockitchen connect model)"
+
+
+def _limit(name: str, *texts: str) -> None:
+    """Raise UsageLimitError when what claude printed (a limit comes on stdout as the JSON result, or on stderr)
+    says its plan limit is reached."""
+    now = datetime.now().astimezone()
+    for t in texts:
+        found = limits.detect(name, _plain(t), now)
+        if found:
+            raise found
+
+
+def _plain(t: str) -> str:
+    """A JSON result's `result` text when `t` is one, else `t`."""
+    try:
+        obj = json.loads(t)
+    except ValueError:
+        return t
+    return str(obj.get("result", t)) if isinstance(obj, dict) else t
 
 
 class ClaudeCLI:
@@ -56,7 +77,7 @@ class ClaudeCLI:
             # Fresh empty cwd: no CLAUDE.md, project memory or skills get loaded.
             with tempfile.TemporaryDirectory(prefix="writer-claude-") as cwd:
                 proc = subprocess.run([portable.exe(cmd[0]), *cmd[1:]], input=user, capture_output=True, text=True,
-                                      timeout=TIMEOUT_S, cwd=cwd)
+                                      timeout=TIMEOUT_S, cwd=cwd, env=_env.backend_env(self.name))
         except subprocess.TimeoutExpired as e:
             raise BackendError(f"claude -p timed out after {TIMEOUT_S}s") from e
         except OSError as e:
@@ -64,6 +85,7 @@ class ClaudeCLI:
                                "(dockitchen connect model)", stderr=str(e)) from e
         if proc.returncode != 0:
             text = proc.stderr or proc.stdout
+            _limit(self.name, proc.stderr, proc.stdout)
             raise BackendError(f"claude -p failed (exit {proc.returncode}): {text.strip()}",
                                stderr=text)
         try:
@@ -72,6 +94,7 @@ class ClaudeCLI:
             raise BackendError(f"claude -p returned non-JSON output: {proc.stdout[:200]!r}",
                                stderr=proc.stderr) from e
         if data.get("is_error"):
+            _limit(self.name, str(data.get("result", "")))
             raise BackendError(f"claude -p error: {data.get('result', '')}",
                                stderr=str(data.get("result", "")))
         usage = data.get("usage") or {}

@@ -1,6 +1,7 @@
-"""Step 2.5, Task 11: while `dockitchen app` runs on the workspace, a step-making command prints one line
-`open: <app>/docs/<doc>/steps/<id>` just before its step line (which stays last) and `--json` carries `url`. With no
-app running (no app.json, or one naming a process that is gone) the output is the same, byte for byte, as before."""
+"""Step 2.5, Task 11: while `dockitchen serve --single-user` runs on the workspace (it writes app.json), a step-making
+command prints one line `open: <app>/docs/<doc>/steps/<id>` just before its step line (which stays last) and `--json`
+carries `url`. With no server running (no app.json, or one naming a process that is gone) the output is the same, byte
+for byte, as before."""
 from __future__ import annotations
 
 import json
@@ -143,12 +144,12 @@ def test_every_step_making_schema_allows_url():
 
 
 def test_link_failure_never_costs_the_step_line(capsys, ws, listener, monkeypatch):
-    from dockitchen.app import command
+    from dockitchen.app import applink
 
     def broken(root):
         raise RuntimeError("app.json exploded")
     app_json(ws["root"], os.getpid(), listener)
-    monkeypatch.setattr(command, "app_link", broken)
+    monkeypatch.setattr(applink, "app_link", broken)
     code, out, err = new_demo(capsys, ws)
     assert code == 0
     assert out.rstrip("\n").splitlines()[-1] == "step seed: docs/demo/recipe"
