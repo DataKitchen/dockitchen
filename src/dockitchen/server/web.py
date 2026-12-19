@@ -79,6 +79,8 @@ class Web:
     previous: dict | None = None        # the app.json this server's own replaced
     executor: object = None             # this app's `Executor` while it runs (set in `start`, None after `stop`)
     sessionmaker: object | None = None
+    keys: object = None                 # the instance's `statedir.Keys` (the TOTP routes seal and sign with them)
+    backoff: object = None              # the app's `ratelimit.Backoff` (wrong TOTP codes count against it)
 
     @property
     def port(self) -> int:
@@ -276,6 +278,8 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     routes.load_api_modules()
     static = routes.STATIC
     web = Web(cfg=cfg, root=Path(cfg.workspace).resolve(), static=static, with_site=cfg.single_user)
+    web.keys = getattr(app.state, "keys", None)
+    web.backoff = getattr(app.state, "backoff", None)
     app.state.web = web
     bridge.set_root(web.root)
     for r in list(routes.ROUTES):

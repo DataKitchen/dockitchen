@@ -34,6 +34,9 @@
       if (ticket !== Q.n) return;
       holder.replaceChildren();
       draw(holder, s);
+      DK.api('/api/account').then(function (a) {        // a server account that signs in with a password
+        if (ticket === Q.n && a.can_enrol) section(holder, 'Authenticator app', [authenticatorRow(a)]);
+      }, function () { /* no server account here: no section */ });
     }, function (e) {
       if (ticket !== Q.n) return;
       holder.replaceChildren(DK.emptyState('Settings could not be read', e.error || 'Reload the page to try again.'));
@@ -113,6 +116,52 @@
       srow('Models', 'Used by every template unless it names its own', models.nodes),
       srow('Model access', null, [access])
     ], models.foot);
+  }
+
+  // ---- Authenticator app (Task 29): codes that confirm a password sign-in. Admins on a team server must have one;
+  // anyone who signs in with a password may. Replacing one asks for a code from the current app first. ----
+  function authenticatorRow(a) {
+    var status = el('span', null, a.totp ? 'On. Each password sign-in asks for a code from your app.'
+      : a.totp_required ? 'Off. Your next password sign-in will set it up.' : 'Off.');
+    var b = el('button', 'btn sm', a.totp ? 'Replace' : 'Set up'); b.type = 'button';
+    var box = el('div', 'val-lines'); box.hidden = true;
+    var row = srow('Authenticator app', 'A time-based code from an app on your phone', [status, b]);
+    var wrap = el('div', 'edwrap'); wrap.append(row, box);
+    b.onclick = function () {
+      b.disabled = true; box.hidden = false; box.replaceChildren();
+      if (a.totp) askCurrent(); else start({});
+    };
+    function codeInput(label) {
+      var l = el('label', null, label), i = el('input');
+      i.inputMode = 'numeric'; i.autocomplete = 'one-time-code'; i.maxLength = 7; l.append(i);
+      return { label: l, input: i };
+    }
+    function fail(e, fallback) { box.append(el('p', 'err', (e && e.error) || fallback)); b.disabled = false; }
+    function askCurrent() {
+      var c = codeInput('Code from your current app'), go = el('button', 'btn pri', 'Continue');
+      box.append(c.label, go);
+      c.input.focus();
+      go.onclick = function () { go.disabled = true; start({ code: c.input.value }); };
+    }
+    function start(body) {
+      DK.api('/api/account/totp.start', { method: 'POST', body: body }).then(function (r) {
+        box.replaceChildren();
+        var link = el('a', null, 'Open in an authenticator app on this device'); link.href = r.uri;
+        var c = codeInput('Code from the app'), save = el('button', 'btn pri', 'Save');
+        box.append(el('span', null, 'Add this key to your authenticator app, then enter the code it shows.'),
+          el('span', 'mono', r.secret.replace(/(.{4})/g, '$1 ').trim()), link, c.label, save);
+        c.input.focus();
+        save.onclick = function () {
+          save.disabled = true;
+          DK.api('/api/account/totp.confirm', { method: 'POST', body: { ticket: r.ticket, code: c.input.value } }).then(function () {
+            box.replaceChildren(el('span', null, 'Saved. Sign-ins now ask for a code from this app.'));
+            a.totp = true; status.textContent = 'On. Each password sign-in asks for a code from your app.';
+            b.textContent = 'Replace'; b.disabled = false;
+          }, function (e) { save.disabled = false; box.append(el('p', 'err', e.error || 'The code was refused.')); });
+        };
+      }, function (e) { fail(e, 'The authenticator app could not be set up.'); });
+    }
+    return wrap;
   }
 
   // ---- Edit: a reviewer, voice or image style's text, in place ----

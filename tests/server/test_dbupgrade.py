@@ -90,3 +90,21 @@ def test_0007_keeps_existing_accounts(engine, tmp_path):
         row = conn.execute(text("SELECT user_id, email, state, password_hash, username, join_reason, requested_at "
                                 "FROM account")).one()
     assert tuple(row) == ("owner", "owner@example.com", "active", "h", None, None, None)
+
+
+def test_0008_keeps_existing_accounts(engine, tmp_path):
+    """Task 29: the live owner (a `password` admin made at 0007) survives 0008 with no secret and no last step, so its
+    next password sign-in enrols rather than failing."""
+    import shutil
+    for f in sorted(dbupgrade.SCRIPTS.glob("*.sql")):
+        if int(f.name[:4]) <= 7:
+            shutil.copy(f, tmp_path / f.name)
+    assert dbupgrade.upgrade(engine, tmp_path) == 7
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO account (id, user_id, email, name, method, role, state, password_hash) "
+                          "VALUES (gen_random_uuid(), 'owner', 'owner@example.com', 'Owner', 'password', 'admin', "
+                          "'active', 'h')"))
+    assert dbupgrade.upgrade(engine) >= 8
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT user_id, state, password_hash, totp_secret, totp_last_step FROM account")).one()
+    assert tuple(row) == ("owner", "active", "h", None, None)

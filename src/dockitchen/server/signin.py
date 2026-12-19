@@ -20,6 +20,15 @@ made. `POST /signin` takes an email or a username in its `email` field. A pendin
 same 401 as a wrong one, so joining and then signing in reveals nothing either. The backoff keys on the identifier as
 typed, so an account's email and username back off separately (about twice the guesses per account; the address
 backoff still holds); resolving the account first would cost a read before the backoff and link the two names.
+
+`POST /signin/totp` (Task 29, `totp.py`) is the second step for an admin who signs in with a password on a team server
+(`totp.required`). Such an admin's right password sets no session: it answers 200 `{"totp": true, "ticket"}`, or, with
+no secret yet (the live owner made by `serve admin add`), `{"totp_enroll": true, "ticket", "secret", "uri"}`. Every
+refusal before that point (wrong password, pending, disabled) is unchanged, so the code step opens no new probe. The
+ticket grants nothing else and expires after 5 minutes; the code step checks it, backs off on its own keys
+(`totp_keys`: per address and per account id, apart from the password's), accepts each code once (a conditional
+UPDATE of `totp_last_step`) and at enrolment stores the secret sealed, then issues the session as `POST /signin` does.
+Google sign-in never asks for a code.
 """
 from __future__ import annotations
 
@@ -31,15 +40,16 @@ import re
 import secrets
 import threading
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
-from dockitchen.server import audit, gate, google, join, passwords, ratelimit, sessions
+from dockitchen.server import audit, gate, google, join, passwords, ratelimit, sessions, totp
 from dockitchen.server.config import ServerConfig, google_client
 from dockitchen.server.models import Account
 
@@ -50,6 +60,9 @@ _SIGNS_IN = ("password", "local")      # methods that sign in with a password; G
 _NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")
 GOOGLE_PATH = "/signin/google"
 JOIN_PATH = "/signin/join"
+TOTP_PATH = "/signin/totp"
+CODE_WRONG = "the code is wrong or has been used: try the next one"
+TICKET_GONE = "this sign-in has expired: sign in again"
 GOOGLE_CALLBACK = GOOGLE_PATH + "/callback"
 GSTATE_S = 600
 # What the page says for `/signin?error=<code>` (a Google refusal, or the backoff). Unknown codes say nothing.
@@ -57,11 +70,45 @@ _ERRORS = {**{c: google.GoogleRefused(c).args[0] for c in google.CODES},
            "wait": "too many failed sign-ins: try again in a few minutes"}
 
 
+class TotpCode(BaseModel):
+    ticket: str = Field(max_length=2048)
+    code: str = Field(max_length=16)
+    next: str = Field("/", max_length=2048)
+
+
+def totp_keys(ip: str | None, account_id) -> tuple[str, str]:
+    """The code step's own backoff keys (per address, per account id): apart from the password's, so a stolen password
+    gives no head start on codes and a fresh ticket does not reset them."""
+    return "totp:" + ratelimit.address_key(ip), f"acct:totp:{account_id}"
+
+
+def store_code_step(s, acct: Account, step: int, sealed: str | None = None) -> bool:
+    """Record `step` as the account's last code, and with `sealed`, enrol that secret, in one conditional UPDATE: True
+    when this request won. False when another request used this step (or a later one) first, or, at enrolment, the
+    account already has a secret: a code is good once, and an enrolment cannot overwrite one."""
+    q = update(Account).where(Account.id == acct.id, or_(Account.totp_last_step.is_(None),
+                                                         Account.totp_last_step < step))
+    if sealed is None:
+        q = q.where(Account.totp_secret == acct.totp_secret).values(totp_last_step=step)
+    else:
+        q = q.where(Account.totp_secret.is_(None)).values(totp_last_step=step, totp_secret=sealed)
+    won = s.execute(q).rowcount == 1
+    s.commit()
+    return won
+
+
 class SignIn(BaseModel):
     # Bounded, so neither a backoff key nor a bcrypt input can be made huge (422 past the bound, for any email).
     email: str = Field(max_length=320)
     password: str = Field(max_length=1024)
     next: str = Field("/", max_length=2048)
+
+
+def _uuid(value: str):
+    try:
+        return uuid.UUID(value)
+    except (ValueError, TypeError):
+        return None
 
 
 def safe_next(target: str | None) -> str:
@@ -216,7 +263,6 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
         if slot.wait:
             return JSONResponse({"error": f"too many failed sign-ins: try again in {slot.wait} seconds"}, 429,
                                 headers={"retry-after": str(slot.wait), "cache-control": "no-store"})
-        key = app.state.keys.session
         with app.state.sessionmaker() as s:
             email = body.email.strip().lower()         # an email or a username, looked up case-folded in either
             acct = s.scalar(select(Account).where(or_(Account.email == email, Account.username == email))) \
@@ -235,14 +281,74 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
                 audit.record(s, "signin_failed", acct, ip=ip, reason=acct.state)
                 return JSONResponse({"error": _STATE_MESSAGE.get(acct.state, "this account cannot sign in")}, 403,
                                     headers={"cache-control": "no-store"})
-            old = request.cookies.get(cfg.session_cookie)
-            if old:
-                sessions.revoke(s, old, key)        # rotate: the id a browser held before signing in is dead
-            cookie, csrf = sessions.issue(s, acct, key)
-            audit.record(s, "signin", acct, ip=ip)
-        response = JSONResponse({"ok": True, "next": safe_next(body.next)}, headers={"cache-control": "no-store"})
+            if totp.required(acct, cfg):           # the right password alone sets no session (Task 29)
+                return _code_step(acct)
+            return _finish(request, s, acct, ip, body.next)
+
+    def _code_step(acct: Account) -> JSONResponse:
+        """The answer to a right password when a code is needed: a ticket that grants nothing but the code step. An
+        admin with no secret yet enrols now (the live owner's path): a new secret travels in the ticket and is stored
+        only when a code proves the app has it."""
+        key = app.state.keys.session
+        if acct.totp_secret:
+            out = {"totp": True, "ticket": totp.ticket(key, acct.id, "signin")}
+        else:
+            secret = totp.new_secret()
+            out = {"totp_enroll": True, "ticket": totp.ticket(key, acct.id, "enroll", secret), "secret": secret,
+                   "uri": totp.uri(secret, acct.email, cfg.instance)}
+        return JSONResponse(out, headers={"cache-control": "no-store"})
+
+    def _finish(request: Request, s, acct: Account, ip: str | None, next_path: str, *,
+                with_code: bool = False) -> JSONResponse:
+        key = app.state.keys.session
+        old = request.cookies.get(cfg.session_cookie)
+        if old:
+            sessions.revoke(s, old, key)        # rotate: the id a browser held before signing in is dead
+        cookie, csrf = sessions.issue(s, acct, key)
+        audit.record(s, "signin", acct, ip=ip, **({"totp": True} if with_code else {}))
+        response = JSONResponse({"ok": True, "next": safe_next(next_path)}, headers={"cache-control": "no-store"})
         _set_cookies(response, request, cfg, session=cookie, csrf=csrf)
         return response
+
+    @app.post(TOTP_PATH)
+    def signin_totp(request: Request, body: TotpCode) -> JSONResponse:
+        # require_csrf (app-wide) has checked the pre-session token, as for POST /signin.
+        no_store = {"cache-control": "no-store"}
+        keys = app.state.keys
+        fields = totp.read_ticket(keys.session, body.ticket, "signin") \
+            or totp.read_ticket(keys.session, body.ticket, "enroll")
+        if fields is None:
+            return JSONResponse({"error": TICKET_GONE}, 401, headers=no_store)
+        backoff: ratelimit.Backoff = app.state.backoff
+        ip = gate.client_ip(request, cfg)
+        by_address, by_account = totp_keys(ip, fields["account"])
+        slot = backoff.attempt(by_address, by_account)
+        if slot.wait:
+            return JSONResponse({"error": f"too many wrong codes: try again in {slot.wait} seconds"}, 429,
+                                headers={"retry-after": str(slot.wait), **no_store})
+        enrolling = fields["purpose"] == "enroll"
+        with app.state.sessionmaker() as s:
+            account_id = _uuid(fields["account"])
+            acct = s.get(Account, account_id) if account_id is not None else None
+            # Still an active password admin, and (at enrolment) still without a secret: else the ticket is spent.
+            if acct is None or acct.state != "active" or not totp.required(acct, cfg) \
+                    or bool(acct.totp_secret) == enrolling:
+                audit.record(s, "signin_failed", acct, ip=ip, reason="totp_ticket")
+                return JSONResponse({"error": TICKET_GONE}, 401, headers=no_store)
+            secret = fields.get("secret") if enrolling else totp.unseal(keys.token, acct.id, acct.totp_secret)
+            if not secret:
+                audit.record(s, "signin_failed", acct, ip=ip, reason="totp_secret")
+                return JSONResponse({"error": TICKET_GONE}, 401, headers=no_store)
+            step = totp.verify(secret, body.code, int(time.time()), acct.totp_last_step)
+            sealed = totp.seal(keys.token, acct.id, secret) if enrolling else None
+            if step is None or not store_code_step(s, acct, step, sealed):
+                audit.record(s, "signin_failed", acct, ip=ip, reason="totp")
+                return JSONResponse({"error": CODE_WRONG}, 401, headers=no_store)
+            backoff.ok(by_account)
+            backoff.refund(slot, by_address)
+            if enrolling:
+                audit.record(s, "totp_enrolled", acct, ip=ip, via="signin")
+            return _finish(request, s, acct, ip, body.next, with_code=True)
 
     join_limit = ratelimit.RateLimiter(*join.PER_ADDRESS)
     app.state.join_limit = join_limit
