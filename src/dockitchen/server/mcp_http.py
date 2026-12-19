@@ -51,7 +51,7 @@ from starlette.routing import Route
 
 from dockitchen import __version__, mcp_tools
 from dockitchen.identity import Requester, normalize
-from dockitchen.server import gate, middleware, ratelimit, workers
+from dockitchen.server import gate, middleware, publish, ratelimit, workers
 from dockitchen.server.busy import BudgetExceeded, Busy
 from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.mcp_errors import MCPPermissionDenied, MCPUserError, mcp_error_handler
@@ -282,7 +282,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
     backend = resolved_backend(cfg)
 
     def submit(req):
-        return executor.submit(req)
+        return publish.submit(executor, req)        # `request_publish` becomes a `publish` job (Task 24)
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:

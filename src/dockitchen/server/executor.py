@@ -33,6 +33,7 @@ from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 LOG = logging.getLogger("dockitchen.server.executor")
 
 TICK_S = 0.5
+PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
 Kind = Literal["subscription", "api", "none"]
 
 
@@ -215,6 +216,8 @@ class Executor:
             if row is None or row.status != "running":      # a cancel got there first
                 return False
             now = self.clock()
+            if state == "done" and row.tool == "publish" and job.get("code") == 1:
+                state = "failed"        # a publish the destination or the pin refused (exit 1) did not publish
             if state in ("done", "failed"):
                 row.status, row.finished = state, now
                 self._copy(row, job)
@@ -283,7 +286,9 @@ class Executor:
 
     def _error(self, d: Path, job: dict) -> str:
         try:
-            err = jobs._read(d / "result.json").get("error")
+            res = jobs._read(d / "result.json")
+            rec = res.get("record")
+            err = res.get("error") or (rec.get("error") if isinstance(rec, dict) else None)
         except (OSError, ValueError):
             err = None
         return str(err or job.get("error") or f"the job failed (exit {job.get('code')})")[:2000]
@@ -377,7 +382,9 @@ class Executor:
             job = jobs._load(self._folder(job_id))
             rec = job.get("requester")
             requester = Requester(**rec) if isinstance(rec, dict) else None
-            pid = jobs.launch(self.root, job_id, self._worker_env(backend, requester))
+            env = (self._publish_env(job, requester) if job.get("tool") == "publish"
+                   else self._worker_env(backend, requester))
+            pid = jobs.launch(self.root, job_id, env)
         except (jobs.JobError, TypeError, ValueError) as e:
             self._finish(job_id, "failed", f"the job could not start: {e}")
             return
@@ -389,6 +396,31 @@ class Executor:
         with self._session() as s:
             s.execute(update(Job).where(Job.id == job_id, Job.status == "running")
                       .values(status=status, finished=self.clock(), error=error))
+
+    def _publish_env(self, job: dict, requester) -> dict[str, str]:
+        """A publish job's worker: `worker_env`'s base with no model credential (a publish makes no model call), plus the
+        secret its destination names. Only a publish job gets one (Task 24)."""
+        out = backend_env.worker_env("", requester, self.root, user_config=settings_models.worker_config(self.cfg),
+                                     extra=backend_env.tuning())
+        out["DOCKITCHEN_SERVER_JOB"] = "1"
+        out.update(self._destination_secrets(job))
+        return out
+
+    def _destination_secrets(self, job: dict) -> dict[str, str]:
+        """The server's value of the variable a job's destination names as its `secret` setting, when the name starts
+        with `PUBLISH_` (anything else is never handed to a worker: a destination file is workspace content, and it
+        must not be able to ask for the session key or a model's API key) and the server has it."""
+        target = next((a[5:] for call in job.get("calls") or [] for a in call if str(a).startswith("--to=")), None)
+        if not target:
+            return {}
+        try:
+            from dockitchen.engine import templates_lib as tl
+            name = (tl.load_destination(target).get("settings") or {}).get("secret")
+        except Exception:       # noqa: BLE001 - the publish itself says what is wrong with the destination
+            return {}
+        if isinstance(name, str) and name.startswith(PUBLISH_SECRET_PREFIX) and os.environ.get(name):
+            return {name: os.environ[name]}
+        return {}
 
     def _worker_env(self, backend: str, requester) -> dict[str, str]:
         """The worker's whole environment: `env.worker_env`'s allowlist for the job's backend, plus the credentials of

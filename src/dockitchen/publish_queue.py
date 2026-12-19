@@ -414,7 +414,28 @@ def _refuse(path: Path, req: dict, out: dict, dry_run: bool) -> dict:
     return out
 
 
+SERVER_REFUSAL = ("publishing runs inside the server now: a request that arrives by git is not processed. Ask for the "
+                  "publish again from the web app or from Claude (request_publish)")
+
+
+def in_server() -> bool:
+    """True in `dockitchen serve` and in what it starts (its workers and children): `prepare` sets DOCKITCHEN_SERVER."""
+    return os.environ.get("DOCKITCHEN_SERVER") == "1"
+
+
+def _refused_in_server(path: Path) -> dict:
+    """A request that arrived by git, on a server: listed as refused, never published, the file left as it is."""
+    try:
+        req = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        req = {}
+    return {"file": str(path), "doc": req.get("doc"), "target": req.get("target"), "status": "refused",
+            "error": SERVER_REFUSAL}
+
+
 def process_one(path: Path, dry_run: bool = False) -> dict:
+    if in_server():
+        return _refused_in_server(path)
     req = yaml.safe_load(path.read_text()) or {}
     doc, target = req.get("doc"), req.get("target")
     problem = saved_with_problem(req)     # before anything else reads it: a newer request may say things we can't
@@ -507,11 +528,13 @@ def _now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def publish_to(doc: str, target: str, settings: dict, step: str | None = None, dry_run: bool = False) -> dict:
+def publish_to(doc: str, target: str, settings: dict, step: str | None = None, dry_run: bool = False,
+               doc_sha: str | None = None) -> dict:
     """One publish by hand (`dockitchen publish <doc> [<step>] --to <target>`): the queue's resolution and its
     allowed settings (REQUEST_ALLOWED), pinned to `step` (default: `main`'s shown step) the way a request is, with no
     request file and no git. The result has process_one's keys (`file` is None). SystemExit for a bad target, a
-    setting a request may not set, or a step the document does not have."""
+    setting a request may not set, or a step the document does not have. With `doc_sha` (what a server pins at the
+    request), a document that no longer hashes to it is refused: it changed since the request."""
     if not (docs_root() / doc / "recipe" / "seed.md").exists():
         raise SystemExit(f"no Writer document {doc!r}")
     if step and step != "seed":
@@ -523,6 +546,9 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     r = resolve(doc, target, settings, head=head, step=step if head else None, direct=True)
     pinned = step if step and step != "seed" else None
     result = {"file": None, "doc": doc, "target": target}
+    if doc_sha and pinned and _doc_hash(doc, pinned) != doc_sha:
+        return {**result, "status": "failed", "error": f"the document at {pinned} changed since this request was made; "
+                                                       f"request the publish again"}
     problem = (slot_problem(doc, pinned or _main_step(doc))
                or panel_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
@@ -600,6 +626,8 @@ def process_pending(*, pull: bool = True, push: bool = True, dry_run: bool = Fal
     a failed pull: nothing was published). With `push` and requests pending, a checkout with no upstream is refused
     before anything is published."""
     from dockitchen import gitsync
+    if in_server():             # no pull, no commit, no push: a server's publishes are jobs, never this queue's files
+        return [_refused_in_server(p) for p in pending()]
     top = None
     if not dry_run:
         top = _git_top()
@@ -760,7 +788,7 @@ def main(argv: list[str] | None = None) -> int:
     for p in pending():
         req = yaml.safe_load(p.read_text()) or {}
         results.append(process_one(p, a.dry_run))
-        if not a.dry_run:
+        if not a.dry_run and results[-1]["status"] != "refused":
             _notify(results[-1], str(req.get("requested_by") or "").strip() or None)
     print(json.dumps(results))
     return 0

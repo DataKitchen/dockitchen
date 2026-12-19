@@ -78,6 +78,7 @@ class Web:
     site_out: Path | None = None
     previous: dict | None = None        # the app.json this server's own replaced
     executor: object = None             # this app's `Executor` while it runs (set in `start`, None after `stop`)
+    sessionmaker: object | None = None
 
     @property
     def port(self) -> int:
@@ -290,6 +291,7 @@ def start(app: FastAPI) -> None:
     web: Web = app.state.web
     web.stopping.clear()
     web.executor = app.state.executor       # B2: this app's jobs go through its own executor (never a process-wide one)
+    web.sessionmaker = app.state.sessionmaker
     os.environ[workspace.ENV] = str(web.root)       # in-process reads and every child command use this workspace
     if web.with_site and (web.root / site.SITE).is_dir():
         web.site_root = site.make_root()

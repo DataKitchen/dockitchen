@@ -1658,6 +1658,8 @@ def cmd_publish(args) -> int:
         raise BadInput("--set goes with --to")
     if not args.to and args.set_file:
         raise BadInput("--set-file goes with --to")
+    if not args.to and args.doc_sha:
+        raise BadInput("--doc-sha goes with --to")
     if not args.pending and args.json:
         raise BadInput("--json goes with --pending")
     if args.pending:
@@ -1667,7 +1669,7 @@ def cmd_publish(args) -> int:
         try:
             r = publish_queue.publish_to(args.doc, args.to, {**_settings(args.set), **_file_settings(args.set_file)},
                                          step=args.step,
-                                         dry_run=args.dry_run)
+                                         dry_run=args.dry_run, doc_sha=args.doc_sha)
         except SystemExit as e:
             raise BadInput(str(e)) from None
         print(_publish_line(r))
@@ -1697,7 +1699,7 @@ def _publish_pending(args) -> int:
     if error:
         print(f"error: {error}", file=sys.stderr)
         return BAD
-    return STOPPED if any(r.get("status") == "failed" for r in results) else OK
+    return STOPPED if any(r.get("status") in ("failed", "refused") for r in results) else OK
 
 
 def _publish_step(args) -> int:
@@ -2314,6 +2316,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="with --to: a setting a request may set")
     p.add_argument("--set-file", action="append", metavar="KEY=FILE",
                    help="with --to: like --set, the value read from FILE (free text)")
+    p.add_argument("--doc-sha", metavar="SHA", help="with --to: refuse when the step's document no longer has this hash")
     p.set_defaults(fn=cmd_publish, check_args=_publish_args(p))
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")
