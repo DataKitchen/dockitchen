@@ -24,7 +24,7 @@ from dockitchen.server.busy import BudgetExceeded
 from dockitchen.server.models import Account, Job
 from dockitchen.server.oauth.models import OAuth2Token
 from dockitchen.server.verifier import CallingAccount
-from server.mcp_helpers import ACCEPT, Raw, sdk_session, token_for
+from server.mcp_helpers import ACCEPT, Raw, VersionedRaw, sdk_session, token_for
 from server.conftest import OWNER_PASSWORD
 
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
@@ -104,7 +104,7 @@ def test_admin_tools_listed_only_for_admins(served, monkeypatch):
     fake = {"name": "admin_list_accounts", "description": "Every account.", "inputSchema": {"type": "object"},
             "annotations": {"readOnlyHint": True}}
     real = mcp_tools.listing
-    monkeypatch.setattr(mcp_tools, "listing", lambda: [*real(), fake])
+    monkeypatch.setattr(mcp_tools, "listing", lambda versioned=False: [*real(versioned), fake])
 
     async def names(token):
         async with sdk_session(s["url"], token) as (session, _):
@@ -287,7 +287,7 @@ def test_tool_runs_as_requester(served, tmp_path):
     s = served()
     user = add_user(s, "pat.doe@example.com", "Pat Doe")
     answers(tmp_path / "responses-default.json")
-    raw = Raw(s["url"], token_for(s, user.id))
+    raw = VersionedRaw(s["url"], token_for(s, user.id))
     try:
         raw.initialize()
         r = raw.tool("draft", doc="draft-ready", instruction="Redraft it for buyers.")
@@ -304,7 +304,7 @@ def test_tool_runs_as_requester(served, tmp_path):
     with s["app"].state.sessionmaker() as db:
         row = db.get(Job, job)
         assert (row.requester_id, row.via) == ("pat.doe", "mcp")      # the account's unique id, not the short form
-    raw = Raw(s["url"], token_for(s, user.id))
+    raw = VersionedRaw(s["url"], token_for(s, user.id))
     try:                                    # a claim always commits: the commit is the requester's
         raw.initialize()
         assert raw.tool("claim", doc="draft-ready", note="mine")["isError"] is False
@@ -319,7 +319,7 @@ def test_tool_runs_as_requester(served, tmp_path):
 def test_client_cannot_choose_the_requester(served):
     """Arguments naming someone else change nothing: the schema refuses them, and the requester is the token's."""
     s = served()
-    raw = Raw(s["url"], token_for(s))
+    raw = VersionedRaw(s["url"], token_for(s))
     try:
         raw.initialize()
         r = raw.tool("draft", doc="draft-ready", instruction="x", requester="mallory")
@@ -387,7 +387,7 @@ def test_job_tool_goes_through_executor(served, tmp_path):
         seen.append(req)
         return real(req)
     ex.submit = spy
-    raw = Raw(s["url"], token_for(s))
+    raw = VersionedRaw(s["url"], token_for(s))
     try:
         raw.initialize()
         r = raw.tool("review", doc="draft-ready")
@@ -416,7 +416,7 @@ def test_busy_result_not_error(served):
     s = served()
     ex = s["app"].state.executor
     ex.pause("fake", datetime.now(timezone.utc) + timedelta(hours=1))      # queued rows stay queued
-    raw = Raw(s["url"], token_for(s))
+    raw = VersionedRaw(s["url"], token_for(s))
     try:
         raw.initialize()
         first = raw.tool("draft", doc="draft-ready", instruction="One.")
@@ -440,7 +440,7 @@ def test_budget_exceeded_is_a_tool_result(served):
         raise BudgetExceeded({"error": "daily budget used", "budget": "daily", "resets_at": "2026-12-19T00:00:00+00:00",
                               "line": "daily budget used", "next": "try again tomorrow"})
     ex.submit = over
-    raw = Raw(s["url"], token_for(s))
+    raw = VersionedRaw(s["url"], token_for(s))
     try:
         raw.initialize()
         r = raw.tool("draft", doc="draft-ready", instruction="x")

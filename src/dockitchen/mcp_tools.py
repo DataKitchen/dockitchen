@@ -80,6 +80,8 @@ class Tool:
     read_only: bool
     files: Callable[[dict], dict[str, str]] | None = None     # free text: file name -> text, `{file:<name>}` in calls
     in_files: tuple[str, ...] = ()      # the arguments whose text goes to `files` (may hold any characters)
+    version_key: str | None = None      # the argument that carries the document version (Task 22); None: takes none
+    plan: Callable[[dict, Path, object], tuple[list[list[str]], dict]] | None = None     # (arguments, root, requester) -> calls, files
 
 
 # --- schemas ---
@@ -105,6 +107,9 @@ def _obj(properties: dict, required: tuple[str, ...] = ()) -> dict:
 
 A_DOC = _s(DOC, "the document's name (lowercase letters, digits, dashes)")
 A_STEP = _s(STEP, "a step id such as s001 or s202612121530-ab12, or seed")
+A_VERSION = _s(STEP, "the document's version: the `main` step that `status` reports, or the `version` of the last "
+               "result you got. A write is refused, changing nothing, when the document has moved on since (read it "
+               "again); `edit` takes the step you read the paragraph at")
 A_YES = _bool("false: only show the plan (what would run, how many model calls); true: run it as a background job")
 
 
@@ -224,6 +229,156 @@ A_WHERE = {"type": "string", "enum": ["after", "replace"],
 A_SHOWN = _s(STEP, "the draft (step id) you looked at: refused, changing nothing, when it is no longer the current one")
 
 
+# --- the document version (Task 22) ---
+#
+# A document's version is its `main` step (`status` reports it). A write on an existing document names the version it
+# read; `edit` names the step it read one paragraph at, and is checked against that paragraph alone (C12).
+
+class _Early(Exception):
+    """The tool answers `obj` as its result, and runs nothing."""
+
+    def __init__(self, obj: dict):
+        super().__init__("early")
+        self.obj = obj
+
+
+def _folder(root: Path, doc: str) -> Path:
+    return jobs._docs_dir(Path(root)) / doc
+
+
+def _main(folder: Path) -> str | None:
+    """The document's `main` step, or None for no such document (or one that does not read)."""
+    from dockitchen.engine import heads
+    try:
+        return heads.main(folder) if folder.is_dir() else None
+    except Exception:  # noqa: BLE001 - the command says what is wrong with it
+        return None
+
+
+def version_for(arguments, root: Path) -> str | None:
+    """The version (main step) of the document an `arguments` object names, or None."""
+    doc = arguments.get("doc") if isinstance(arguments, dict) else None
+    if not isinstance(doc, str) or not re.fullmatch(DOC, doc):
+        return None
+    try:
+        return _main(_folder(root, doc))
+    except Exception:  # noqa: BLE001 - not a workspace (the call answers that): no version
+        return None
+
+
+def _made(folder: Path, step: str) -> str:
+    """Who made `step` and what it is, for the read-again message: "Pat's edit at 2026-12-18 15:30 UTC"."""
+    import datetime as dt
+    from dockitchen.engine import ids
+    from dockitchen.engine.steps import load_step
+    steps = folder / "recipe" / "steps"
+    path = next(iter(sorted(steps.glob(f"{step}-*.md"))), None) if steps.is_dir() else None
+    if path is None:
+        return "someone's earlier change"
+    st = load_step(path)
+    who = str(st.extra.get("by") or "").split(" (for ")[0].strip()
+    m = re.fullmatch(r"s(\d{12})-([a-z0-9]{1,16})", step)
+    when = None
+    if m:
+        try:
+            when = dt.datetime.strptime(m.group(1), ids.STAMP).replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            when = None
+        who = who or m.group(2)
+    if when is None:
+        when = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
+    return f"{who or 'someone'}'s {st.action} at {when:%Y-%m-%d %H:%M} UTC"
+
+
+def _stale(tool: Tool, arguments: dict, root: Path) -> dict | None:
+    """The refusal of a non-edit write whose version is not the document's current one; None when it is current."""
+    key = tool.version_key
+    if key is None or tool.name == "edit" or arguments.get(key) is None:
+        return None
+    folder = _folder(root, arguments["doc"])
+    head = _main(folder)
+    if head is None or head == arguments[key]:
+        return None
+    return _error(f"this document changed since your last read ({_made(folder, head)}); read it again")
+
+
+def _document_at(folder: Path, step: str):
+    """The document `step` made (the seed's is empty), or None when the step has no run."""
+    from dockitchen.engine import heads
+    from dockitchen.engine.document import Document
+    if step == heads.SEED:
+        return Document.parse("")
+    path = heads._run_document(folder, step)
+    return Document.parse(path.read_text(encoding="utf-8")) if path is not None else None
+
+
+def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
+    """The edit step on the current draft, once its paragraph is unchanged since the step the edit was based on."""
+    from dockitchen.engine import heads
+    from dockitchen.engine.runner import _target_text, edit_base
+    doc, para, base = a["doc"], a["paragraph"], a["version"]
+    folder = _folder(root, doc)
+    head = _main(folder)
+    if head is None:
+        raise ArgError(f"arguments.doc: no document named {doc}")
+    then = _document_at(folder, base)
+    now = _document_at(folder, heads.shown_step(folder, head))
+    if then is None:
+        raise ArgError(f"arguments.version: {base} is not a step of {doc} that has run; read the document again")
+    if now is None:
+        raise ArgError(f"{doc} has no draft yet, so there is nothing to edit")
+
+    def element(document):
+        try:
+            return document.get(para)
+        except KeyError:
+            return None
+    before, current = element(then), element(now)
+    if before is None and current is None:
+        raise ArgError(f"arguments.paragraph: {para} is not in the document")
+    if before is None or current is None or edit_base(then, "paragraph", para) != edit_base(now, "paragraph", para):
+        raise _Early({"conflict": True, "paragraph": para,
+                      "current_text": None if current is None else _target_text(current),
+                      "base_text": None if before is None else _target_text(before), "version": head, "line": f"{para} changed while you were editing; read it again"})
+    scope = "image" if para.startswith("img:") else "paragraph"
+    return [["add", doc, "edit", f"--scope={scope}", f"--target={para}", f"--after={head}",
+             "--body-file={file:body.md}"], _then_run(doc)], {"body.md": a["text"]}
+
+
+def _comments_text(comments: list[dict]) -> str:
+    """The comments a rebuild applies, each with the part it is about, as a revise step's instruction."""
+    out = ["Make the changes these comments ask for. Each names the part of the text it is about.", ""]
+    for n, c in enumerate(comments, 1):
+        where = f"On {c['target']}" if c.get("target") else "On the whole text"
+        if c.get("anchor_quote"):
+            where += f' ("{" ".join(str(c["anchor_quote"]).split())}")'
+        out.append(f"{n}. {where}: {str(c.get('body') or '').strip()}".replace("\n", "\n   "))
+    return "\n".join(out) + "\n"
+
+
+def _rebuild_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
+    """A revise step from the open comments (all of them, or the ones named), run, then the comments resolved."""
+    doc = a["doc"]
+    head = _main(_folder(root, doc))
+    if head is None:
+        raise ArgError(f"arguments.doc: no document named {doc}")
+    listed = run_sync(["comment", "list", doc], root, {}, requester)
+    if "error" in listed:
+        raise _Early(listed)
+    open_ = {c["id"]: c for c in listed.get("comments") or [] if c.get("status", "open") == "open"}
+    named = list(dict.fromkeys(a.get("comments") or []))
+    for cid in named:
+        if cid not in open_:
+            raise ArgError(f"arguments.comments: {cid} is not an open comment on {doc}")
+    chosen = named or list(open_)
+    if not chosen:
+        raise ArgError("nothing to rebuild: the document has no open comments; add one (comment_add), or name the "
+                       "comments to apply")
+    return ([["add", doc, "revise", "--scope=document", f"--after={head}", "--body-file={file:comments.md}"],
+             _then_run(doc), *[["comment", "resolve", doc, cid] for cid in chosen]],
+            {"comments.md": _comments_text([open_[c] for c in chosen])})
+
+
 def _body(key: str, name: str = "body.md") -> Callable[[dict], dict[str, str]]:
     return lambda a: {name: a[key]}
 
@@ -279,6 +434,25 @@ _TOOLS = [
          lambda a: [["add", a["doc"], "apply-review", f"--from-review={a['review_step']}",
                      "--body-file={file:points.md}"], _then_run(a["doc"])],
          job=True, read_only=False, files=_body("points", "points.md"), in_files=("points",)),
+    Tool("edit", "Change one paragraph of the document. `version` is the step you read the paragraph at (the "
+         "document's version from status, or a result's): when that paragraph has not changed since, the edit applies "
+         "to the current draft even if other paragraphs have; when it has (or is gone) nothing is written and the "
+         "answer is {conflict: true, paragraph, current_text (null when gone), version, line}: read it again. No "
+         "model call; adds an edit step and runs it as a background job (returns a job id; poll job_status, then "
+         "read job_result).",
+         _obj({"doc": A_DOC, "version": A_VERSION, "paragraph": _s(ELEMENT, "the paragraph's id, such as p3"),
+               "text": _text("the paragraph's new text")}, ("doc", "version", "paragraph", "text")),
+         lambda a: [], job=True, read_only=False, files=_body("text"), in_files=("text",), version_key="version",
+         plan=_edit_plan),
+    Tool("rebuild", "Rebuild the document from its comments: a revise step that makes the changes the open comments "
+         "ask for (all of them, or the ones named in `comments`), then those comments are resolved. Runs as a "
+         "background job (returns a job id; poll job_status, then read job_result). Refused when there is no open "
+         "comment.",
+         _obj({"doc": A_DOC, "version": A_VERSION,
+               "comments": {"type": "array", "items": _s(COMMENT, "a comment's id"),
+                            "description": "the comments to apply (default: every open comment)"}},
+              ("doc", "version")),
+         lambda a: [], job=True, read_only=False, version_key="version", plan=_rebuild_plan),
     Tool("branch", "Try versions from a step (each from its own instruction), then review or loop them and pick one. "
          "yes: false shows the plan; yes: true runs it as a background job.",
          _obj({"doc": A_DOC, "step": A_STEP,
@@ -387,13 +561,39 @@ _TOOLS = [
          lambda a: [["job", "result", a["job"]]], job=False, read_only=True),
 ]
 
+VERSION_OPTIONAL = ("claim", "unclaim", "comment_reply", "comment_resolve")     # change no text: a version is checked when given
+VERSION_FREE = ("new_document", "comment_add")      # a write with no existing document to version (C11), and a note
+
+
+def _add_versions() -> None:
+    """Every write tool on an existing document takes the document's version (Task 22). `pick_version` already has
+    a `version` (what to pick), so it takes `document_version`. The listing for the server requires it."""
+    for t in _TOOLS:
+        if t.read_only or t.name in VERSION_FREE or t.version_key == "version" and "version" in t.input_schema["properties"]:
+            continue
+        key = "document_version" if t.name == "pick_version" else "version"
+        t.input_schema["properties"][key] = A_VERSION
+        t.version_key = key
+
+
+_add_versions()
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
+STOP_ON_STOP = ("edit", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
 WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image")    # sync tools that would change what a running job works on
 
 
-def listing() -> list[dict]:
-    """`tools/list`'s entries."""
-    return [{"name": t.name, "description": t.description, "inputSchema": t.input_schema,
+def schema_of(tool: Tool, versioned: bool = False) -> dict:
+    """The tool's input schema. `versioned` (the server): the document version is required on a write."""
+    key = tool.version_key
+    schema = tool.input_schema
+    if not versioned or key is None or key in schema.get("required", []) or tool.name in VERSION_OPTIONAL:
+        return schema
+    return {**schema, "required": [*schema.get("required", []), key]}
+
+
+def listing(versioned: bool = False) -> list[dict]:
+    """`tools/list`'s entries. `versioned`: as the server lists them, a write on a document requiring its version."""
+    return [{"name": t.name, "description": t.description, "inputSchema": schema_of(t, versioned),
              "annotations": {"readOnlyHint": t.read_only}} for t in _TOOLS]
 
 
@@ -412,11 +612,11 @@ def _strings(value, path: str):
             yield from _strings(v, f"{path}[{i}]")
 
 
-def check(tool: Tool, arguments) -> None:
+def check(tool: Tool, arguments, versioned: bool = False) -> None:
     """Raise ArgError unless the arguments fit the tool's schema and travel safely."""
     if not isinstance(arguments, dict):
         raise ArgError("arguments: must be an object")
-    errs = check_schema(arguments, tool.input_schema, "arguments")
+    errs = check_schema(arguments, schema_of(tool, versioned), "arguments")
     if errs:
         raise ArgError("; ".join(errs))
     for where, text in _strings(arguments, "arguments"):
@@ -514,43 +714,59 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], request
 
 
 def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Submit | None = None,
-         instance: str | None = None, backend: str = "") -> dict:
+         instance: str | None = None, backend: str = "", versioned: bool = False) -> dict:
     """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result. With `instance` (the server),
     the result's object names it. With `submit` (the server's executor), a job tool is not started here but handed
     to `submit` as a `jobs.JobRequest` for `backend`, asked by `requester`, which must then be set: without it the
     call is refused (fail closed). Whatever `submit` raises (the server's busy and budget answers) goes to the caller,
-    so this module never imports a server module (C15)."""
-    out = _call(name, arguments, root, requester, submit, backend)
+    so this module never imports a server module (C15). With `versioned` (the server) a write on an existing
+    document must name the document's version, and is refused, changing nothing, when it is not the current one.
+    A result about a document carries its `version`: the document's `main` step once the call is over."""
+    out = _call(name, arguments, root, requester, submit, backend, versioned)
+    extra = {}
+    if "version" not in out["structuredContent"]:
+        version = version_for(arguments, Path(root))
+        if version is not None:
+            extra["version"] = version
     if instance is not None:
-        out = result({**out["structuredContent"], "instance": instance})
-    return out
+        extra["instance"] = instance
+    return result({**out["structuredContent"], **extra}) if extra else out
 
 
-def _call(name: str, arguments: dict, root: Path, requester, submit, backend: str) -> dict:
+def _call(name: str, arguments: dict, root: Path, requester, submit, backend: str, versioned: bool = False) -> dict:
     tool = TOOLS[name]
     arguments = {} if arguments is None else arguments
+    root = Path(root)
     try:
-        check(tool, arguments)
-        calls = tool.calls(arguments)
-        files = tool.files(arguments) if tool.files else {}
+        check(tool, arguments, versioned)
+        refused = _stale(tool, arguments, root)
+        if refused is not None:
+            return result(refused)
+        if tool.plan is not None:
+            calls, files = tool.plan(arguments, root, requester)
+        else:
+            calls = tool.calls(arguments)
+            files = tool.files(arguments) if tool.files else {}
     except ArgError as e:
         return result(_error(str(e)))
-    root = Path(root)
+    except _Early as e:
+        return result(e.obj)
     doc = arguments.get("doc")
     if name in WAIT_FOR_JOBS and doc and (root / jobs.DIR).is_dir():
         live = jobs._live_on(root / jobs.DIR, doc)
         if live:
             return result(_error(f"job {live} is still running on {doc}: wait until job_status says it is done, "
                                  f"then {name} again"))
+    stop_on = 1 if name in STOP_ON_STOP else 2      # a stopped run (a conflict) must not let later calls run on it
     if tool.job and arguments.get("yes", True):
         if submit is not None:
             if requester is None:
                 return result(_error("internal: a job needs the account that asks for it"))
             req = jobs.JobRequest(tool=name, doc=doc, calls=calls, files=files, requester=requester, backend=backend,
-                                  estimate_calls=jobs.estimate_calls(name, arguments, root))
+                                  estimate_calls=jobs.estimate_calls(name, arguments, root), stop_on=stop_on)
             return result({**submit(req), "next": "poll job_status until it is done or failed, then read job_result"})
         try:
-            started = jobs.start(root, name, arguments.get("doc"), calls, files, requester=requester)
+            started = jobs.start(root, name, arguments.get("doc"), calls, files, requester=requester, stop_on=stop_on)
         except jobs.JobError as e:
             return result(_error(str(e)))
         return result({**started, "next": "poll job_status until it is done or failed, then read job_result"})

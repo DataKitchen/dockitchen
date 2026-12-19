@@ -27,7 +27,7 @@ from dockitchen import jobs, mcp_server, mcp_tools, portable
 from dockitchen.engine.steps import list_steps
 from dockitchen.server import mcp_http, middleware
 from dockitchen.server.models import Job
-from server.mcp_helpers import ACCEPT, Raw, token_for
+from server.mcp_helpers import ACCEPT, Raw, VersionedRaw, token_for
 
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
 
@@ -52,7 +52,7 @@ def server(ws, served):
 
 @pytest.fixture
 def client(server):
-    c = Raw(server["url"], token_for(server))
+    c = VersionedRaw(server["url"], token_for(server))
     c.initialize()
     yield c
     c.close()
@@ -113,7 +113,7 @@ def test_every_tool_of_the_brief_is_there():
         "workspace", "list_documents", "status", "list_templates", "show_template", "diff", "review_points",
         "new_document", "draft", "run_step", "review", "apply_points", "branch", "loop", "replay", "pick_version",
         "request_publish", "comment_add", "comment_list", "comment_reply", "comment_resolve", "claim", "unclaim",
-        "claims", "job_status", "job_result", "add_image", "make_image", "remove_image"}
+        "claims", "job_status", "job_result", "add_image", "make_image", "remove_image", "edit", "rebuild"}
 
 
 def test_ping(client):
@@ -450,7 +450,7 @@ def test_unicode_tricks_refused_before_anything_is_written(client, ws):
     before = tree(ws.root)
     client.n += 1
     r = client.answer('{"jsonrpc": "2.0", "id": %d, "method": "tools/call", "params": {"name": "draft", "arguments": '
-                      '{"doc": "alpha", "instruction": "bad \\ud800 text"}}}' % client.n)["result"]
+                      '{"doc": "alpha", "version": "s001", "instruction": "bad \\ud800 text"}}}' % client.n)["result"]
     assert r["isError"] and "arguments.instruction" in r["structuredContent"]["error"]
     r = client.tool("run_step", doc="alpha", step="s٣٣٣")      # Arabic-Indic digits are not [0-9]
     assert r["isError"] and "arguments.step" in r["structuredContent"]["error"]

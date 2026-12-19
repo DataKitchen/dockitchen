@@ -151,3 +151,18 @@ class Raw:
 
     def close(self) -> None:
         self.http.close()
+
+
+class VersionedRaw(Raw):
+    """`Raw` for tests that are not about the version: a write that names a document but no version gets the document's
+    current one first (a `status` read), as a client that had just read the document would send."""
+
+    def tool(self, name: str, **arguments) -> dict:
+        from dockitchen import mcp_tools
+        tool = mcp_tools.TOOLS.get(name)
+        doc = arguments.get("doc")
+        if tool is not None and tool.version_key and tool.version_key not in arguments and isinstance(doc, str):
+            main = super().tool("status", doc=doc)["structuredContent"].get("main")
+            if main:
+                arguments[tool.version_key] = main
+        return super().tool(name, **arguments)

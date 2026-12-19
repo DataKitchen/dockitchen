@@ -17,7 +17,7 @@ from dockitchen.server.config import ServerConfig
 from dockitchen.server.models import Account
 from dockitchen.server.oauth import tokens
 from dockitchen.server.oauth.models import OAuth2Client, OAuth2Token
-from server.mcp_helpers import Raw
+from server.mcp_helpers import VersionedRaw, Raw
 from server.test_mcp_http import INIT, add_user, raw_post, set_state
 
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
@@ -330,7 +330,7 @@ def test_pat_requester_is_the_account(served, tmp_path):
     s = served()
     user = add_user(s, "pat.doe@example.com", "Pat Doe")
     answers(tmp_path / "responses-default.json")
-    raw = Raw(s["url"], s["pat"](user))
+    raw = VersionedRaw(s["url"], s["pat"](user))
     try:
         raw.initialize()
         r = raw.tool("draft", doc="draft-ready", instruction="Redraft it for buyers.")
