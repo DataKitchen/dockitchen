@@ -7,6 +7,7 @@ passes through a chunk at a time: `BodyLimit` reads only request messages, and `
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 
@@ -72,10 +73,39 @@ def _state(scope: Scope) -> dict:
     return scope.setdefault("state", {})
 
 
+DRAIN_MAX = 8 * 1024 * 1024     # bytes of an oversized body read and thrown away before the 413 is sent
+DRAIN_SECONDS = 5.0             # the most time that reading may take
+
+
+async def _drain(receive: Receive) -> None:
+    """Read (and discard) what the client is still sending, up to `DRAIN_MAX` bytes and `DRAIN_SECONDS`.
+
+    The 413 closes the connection. A server that closes a socket holding unread request bytes makes the kernel answer
+    with a reset, and a client still writing its body then sees "connection reset" instead of the 413. Reading the
+    body first lets the client finish sending, so it reads the answer."""
+    seen = 0
+
+    async def read() -> None:
+        nonlocal seen
+        while seen <= DRAIN_MAX:
+            message = await receive()
+            if message["type"] != "http.request":
+                return
+            seen += len(message.get("body", b""))
+            if not message.get("more_body"):
+                return
+
+    try:
+        await asyncio.wait_for(read(), DRAIN_SECONDS)
+    except asyncio.TimeoutError:
+        pass
+
+
 _413_BODY = b'{"error":"the request body is too large"}'
 
 
-async def _send_413(scope: Scope, send: Send) -> None:
+async def _send_413(scope: Scope, receive: Receive, send: Send) -> None:
+    await _drain(receive)
     # BodyLimit sits outside SecurityHeaders, so its one response carries the headers itself.
     headers = [(b"content-type", b"application/json"), (b"content-length", str(len(_413_BODY)).encode()),
                (b"connection", b"close"),
@@ -105,7 +135,7 @@ class BodyLimit:
                 except ValueError:
                     too_big = False
                 if too_big:
-                    await _send_413(scope, send)
+                    await _send_413(scope, receive, send)
                     return
 
         received = 0

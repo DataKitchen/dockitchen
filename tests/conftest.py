@@ -174,6 +174,8 @@ ENGINE_WORKSPACE = {
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "new_ids: run with the real step and run ids (no old-style ids pin)")
+    config.addinivalue_line("markers", "slow: builds a wheel and virtualenvs and runs real servers (runs by default; "
+                                       "deselect with -m 'not slow')")
     config.addinivalue_line("markers", "trust_gate: run with the trust gate on (no DOCKITCHEN_TRUST=all)")
 
 
