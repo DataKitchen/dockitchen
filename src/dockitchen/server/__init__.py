@@ -161,7 +161,8 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) 
 def uvicorn_config(cfg: config_mod.ServerConfig, app, **over):
     """The uvicorn settings `run` serves with (and the `served` test fixture). One process, no `workers`.
     uvicorn's own proxy-header handling is off: it trusts 127.0.0.1 by default, and HttpsOnly is what decides which
-    forwarded headers count."""
+    forwarded headers count. So uvicorn's access log shows the proxy's address for every proxied request: behind
+    nginx, nginx's access log is the authoritative record of client addresses."""
     import uvicorn
     tls = {}
     if cfg.tls_cert and cfg.tls_key:
@@ -181,12 +182,13 @@ def run(cfg: config_mod.ServerConfig) -> int:
     `ready <instance> <port>` once it listens. Exit 0 on a clean stop, 2 on a refusal, 1 when it cannot listen."""
     import uvicorn
 
-    from dockitchen.server import statedir
+    from dockitchen.server import gate, statedir
     if _check_only():
         # The refusals only: lock and port, nothing started.
         os.environ["DOCKITCHEN_SERVER"] = "1"
         try:
             config_mod.validate(cfg)
+            gate.trusted_proxies(cfg)
             lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
             try:
                 statedir.claim_port(cfg.instance, cfg.port, cfg.state_dir).close()
@@ -216,6 +218,7 @@ def run(cfg: config_mod.ServerConfig) -> int:
     held: list[Prepared] = []
     try:
         try:
+            gate.trusted_proxies(cfg)       # refused here, before prepare() starts Postgres
             prepared = prepare(cfg, held)
             app = create_app(cfg, executor=prepared.executor, keys=prepared.keys)
         except (ValueError, statedir.AlreadyRunning, statedir.PortTaken) as e:
@@ -230,8 +233,8 @@ def run(cfg: config_mod.ServerConfig) -> int:
         except SystemExit:
             pass                # uvicorn exits this way when it cannot bind
         if not server.started:
-            print(f"dockitchen serve: instance {cfg.instance!r} could not listen on {cfg.host}:{cfg.port}",
-                  file=sys.stderr)
+            print(f"dockitchen serve: instance {cfg.instance!r} could not start: it could not listen on "
+                  f"{cfg.host}:{cfg.port}, or the app's startup failed (see the log above)", file=sys.stderr)
             return 1
     except _Shutdown:
         pass
