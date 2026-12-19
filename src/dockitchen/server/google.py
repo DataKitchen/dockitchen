@@ -32,6 +32,7 @@ import warnings
 from dataclasses import dataclass
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dockitchen.server import accounts
@@ -203,16 +204,27 @@ def _clean_name(name: str, email: str) -> str:
 
 def sign_in(session: Session, identity: GoogleIdentity, cfg: ServerConfig) -> Account:
     """The account `identity` signs in to. The email must be in `cfg.signin.google_domain`, else
-    GoogleRefused("domain"), before any account is looked up or made. Found by email (case-folded) whatever its method; it must be `active`, else
-    GoogleRefused("inactive"); a `google` account's name follows the token. None found: a new active `google` account,
-    `admin` when the email is in `cfg.admins` (no restart needed), else `user`. Sets `last_sign_in`."""
+    GoogleRefused("domain"), before any account is looked up or made. Found by Google's `sub` first (Task 30: a
+    returning person whose address changed keeps their account); else by email (case-folded) whatever its method, but
+    only an account holding no sub yet, which then takes this one (an address that now names another Google person,
+    reused or recycled, is refused, GoogleRefused("token"), rather than handed the old account). It must be `active`,
+    else GoogleRefused("inactive"); a `google` account's name, and its email when that is free, follow the token.
+    None found: a new active `google` account with this sub, `admin` when the email is in `cfg.admins` (no restart
+    needed), else `user`. Sets `last_sign_in`."""
     email = identity.email.strip().lower()
     domain = (cfg.signin.google_domain or "").strip().lower()
     if not domain or email.rsplit("@", 1)[-1] != domain:
         # `hd` says the Workspace manages the account, but a Workspace may hold users on secondary or alias domains:
         # only an address in the configured domain may reach an account (or make one).
         raise GoogleRefused("domain")
-    acct = session.scalar(select(Account).where(Account.email == email))
+    acct = session.scalar(select(Account).where(Account.google_sub == identity.sub))
+    if acct is None:
+        acct = session.scalar(select(Account).where(Account.email == email))
+        if acct is not None and acct.google_sub is not None:
+            raise GoogleRefused("token")            # this address belongs to another Google person now
+    elif acct.email != email and acct.method == "google" \
+            and session.scalar(select(Account.id).where(Account.email == email)) is None:
+        acct.email = email                          # Google changed the person's address: follow it
     if acct is None:
         admins = {e.strip().lower() for e in cfg.admins}
         role = "admin" if email in admins else "user"
@@ -229,12 +241,18 @@ def sign_in(session: Session, identity: GoogleIdentity, cfg: ServerConfig) -> Ac
             # Another sign-in for the same email made the account between our lookup and the insert: use it.
             session.rollback()
             acct = session.scalar(select(Account).where(Account.email == email))
-            if acct is None:
+            if acct is None or (acct.google_sub is not None and acct.google_sub != identity.sub):
                 raise GoogleRefused("token") from None
     if acct.state != "active":
         raise GoogleRefused("inactive")
+    if acct.google_sub is None:
+        acct.google_sub = identity.sub              # matched on email the first time: on its sub from now on
     if acct.method == "google":
         acct.name = _clean_name(identity.name, email) if identity.name else acct.name
     acct.last_sign_in = dt.datetime.now(dt.UTC)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:          # another account took this sub (or the new email) in between
+        session.rollback()
+        raise GoogleRefused("token") from None
     return acct

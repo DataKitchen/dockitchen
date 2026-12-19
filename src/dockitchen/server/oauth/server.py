@@ -121,6 +121,18 @@ def _check_resource(server: AuthorizationServer, resource) -> None:
         raise InvalidTargetError(description=f"resource must be {server.audience}")
 
 
+def revoke_account_tokens(session: Session, account_id, now: int) -> int:
+    """Revoke every live OAuth access and refresh token of an account (disabled, tokens revoked by an admin, an
+    authenticator replaced: Task 30). Personal access tokens are `pat.revoke_all`'s. Returns how many rows changed;
+    the caller commits."""
+    live = (OAuth2Token.account_id == account_id) & (OAuth2Token.kind == "oauth")
+    ids = set(session.scalars(select(OAuth2Token.id).where(
+        live, (OAuth2Token.access_revoked_at == 0) | (OAuth2Token.refresh_revoked_at == 0))))
+    session.execute(update(OAuth2Token).where(live, OAuth2Token.access_revoked_at == 0).values(access_revoked_at=now))
+    session.execute(update(OAuth2Token).where(live, OAuth2Token.refresh_revoked_at == 0).values(refresh_revoked_at=now))
+    return len(ids)
+
+
 def _revoke_family(family_id, now: int) -> int:
     """Revoke every live access and refresh token of a family. Returns the rows changed."""
     session = _session()
@@ -366,14 +378,17 @@ class AuthorizationServer(_AuthlibServer):
         claims = tokens.decode_access(self.keys.token, token, self.audience)
         row = session.scalars(select(OAuth2Token).where(OAuth2Token.jti == claims["jti"])
                               .execution_options(populate_existing=True)).first()
-        if (row is None or row.access_revoked_at or row.is_expired() or row.aud != self.audience
-                or str(row.account_id) != claims["sub"]):
+        if row is None or row.aud != self.audience or str(row.account_id) != claims["sub"]:
             raise tokens.InvalidToken("token not live")
         account = session.get(Account, row.account_id, populate_existing=True)
         if account is None:
             raise tokens.InvalidToken("account not active")
+        # The account's state first (B3): disabling an account also revokes its tokens (Task 30), and its holder
+        # still hears 403 "account not active" (signing in again cannot help), not 401.
         if account.state != "active":
             raise tokens.AccountInactive("account not active")
+        if row.access_revoked_at or row.is_expired():
+            raise tokens.InvalidToken("token not live")
         return account
 
     # ---- authlib's hooks

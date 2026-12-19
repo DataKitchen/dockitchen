@@ -91,6 +91,11 @@ class ServerConfig:
         return f"dk_{self.instance}_totp"
 
     @property
+    def password_cookie(self) -> str:
+        """The browser half of a forced password change's ticket (Task 30): the ticket holds its hash."""
+        return f"dk_{self.instance}_pwchange"
+
+    @property
     def mcp_url(self) -> str:
         return self.public_url.rstrip("/") + "/mcp"
 

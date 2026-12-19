@@ -11,7 +11,10 @@ handlers, unchanged), a page route for each of `routes.PAGES` (the shell), and `
 
 The CSP, its nonce and every other security header are the middleware's (`middleware.SecurityHeaders`): this module
 adds none, it only puts `request.state.csp_nonce` on the `<script>` tags of the HTML it serves. The shell carries
-`<meta name="dk-csrf">` (the session's token, replacing 2.5's `dk-token`) and `<meta name="dk-instance">`.
+`<meta name="dk-csrf">` (the session's token, replacing 2.5's `dk-token`), `<meta name="dk-instance">` and
+`<meta name="dk-role">` (the account's role: the header links `/admin` for an admin; the API, not the page, enforces
+it). A route registered with `role=` (Task 30) also runs `gate.require_role(role)` as a route dependency, before its
+handler and before its body is read.
 
 The files of `static/` need a session too (they are served by `StaticFiles` behind `_Static`; a dot-file or a name
 outside `routes.PARAMS["path"]` is a 404, as in 2.5). The app's state is process-wide (`bridge` root, the event
@@ -211,19 +214,21 @@ def add_route(app: FastAPI, r: routes.Route) -> None:
             LOG.exception("%s %s failed", request.method, request.url.path)
             return JSONResponse({"error": f"internal error: {type(e).__name__}"}, 500)
 
+    deps = [Depends(gate.require_role(r.role, route=f"{r.method} {r.pattern}"))] if r.role else None
     app.add_api_route(_fastapi_path(r.pattern), endpoint, methods=_methods(r.method), include_in_schema=False,
-                      name=f"app:{r.method} {r.pattern}")
+                      name=f"app:{r.method} {r.pattern}", dependencies=deps)
 
 
-def shell(web: Web, csrf: str, instance: str) -> str:
+def shell(web: Web, csrf: str, instance: str, role: str = "user") -> str:
     """The page shell: `index.html` with the assets of `static/pages/` after `<!--DK:PAGES-->`, the session's CSRF
-    token and the instance's name as `<meta>` tags."""
+    token, the instance's name and the account's role as `<meta>` tags."""
     f = web.static / "index.html"
     text = f.read_text(encoding="utf-8") if f.is_file() else FALLBACK_SHELL
     tags = routes.asset_tags("pages", web.static)
     text = text.replace(routes.MARKER, routes.MARKER + ("\n" + tags if tags else ""), 1)
     metas = (f'<meta name="dk-csrf" content="{html.escape(csrf, quote=True)}">\n'
-             f'<meta name="dk-instance" content="{html.escape(instance, quote=True)}">')
+             f'<meta name="dk-instance" content="{html.escape(instance, quote=True)}">\n'
+             f'<meta name="dk-role" content="{html.escape(role, quote=True)}">')
     if _TOKEN_META.search(text):
         return _TOKEN_META.sub(lambda _m: metas, text, count=1)
     return text.replace("</head>", metas + "\n</head>", 1)
@@ -240,7 +245,7 @@ def add_page(app: FastAPI, pattern: str) -> None:
             return JSONResponse(e.json(), e.status)
         key = request.app.state.keys.session
         csrf = sessions.csrf_for(request.cookies.get(web.cfg.session_cookie), key) or ""
-        text = add_nonce(shell(web, csrf, web.cfg.instance), request.state.csp_nonce)
+        text = add_nonce(shell(web, csrf, web.cfg.instance, ws.account.role), request.state.csp_nonce)
         return Response(text, media_type="text/html", headers={"Cache-Control": "no-store"})
 
     app.add_api_route(_fastapi_path(pattern), page, methods=["GET", "HEAD"], include_in_schema=False,

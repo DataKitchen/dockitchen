@@ -36,7 +36,7 @@ STEP_S = 30
 DIGITS = 6
 WINDOW = 1
 TICKET_S = 300
-PURPOSES = ("signin", "enroll", "settings")
+PURPOSES = ("signin", "enroll", "settings", "password")     # "password": the forced change (Task 30)
 _SEALED = "v1:"
 
 

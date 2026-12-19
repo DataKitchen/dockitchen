@@ -5,7 +5,9 @@
                                       `code`, a current code from the app it replaces; a first enrolment needs
                                       `password` again (a borrowed session alone can neither swap nor plant one)
     POST /api/account/totp.confirm    {ticket, code} -> {ok}; stores the secret, sealed, once a code proves the app
-                                      has it. A replacement ends the account's other browser sessions.
+                                      has it. A replacement ends the account's other browser sessions and revokes
+                                      its personal access tokens and OAuth tokens (Task 30): an app is replaced
+                                      when a phone is lost or suspect, and the clients signed in there go with it.
 
 A Google account has no password step, so it gets 403. Wrong codes count against the account's TOTP backoff, the same
 key the sign-in code step uses. The secret is in the start answer only (the person types or scans it); no log line or
@@ -19,7 +21,7 @@ import time
 from sqlalchemy import func, or_, update
 
 from dockitchen.app.routes import ApiError, Request, route
-from dockitchen.server import audit, db, passwords, sessions, totp
+from dockitchen.server import audit, db, passwords, pat, sessions, totp
 from dockitchen.server.models import Account
 
 _METHODS = ("password", "local")
@@ -133,8 +135,15 @@ def totp_confirm(req: Request):
         if won:
             audit.record(s, "totp_enrolled", acct, via="settings", replaced=acct.totp_secret is not None)
     if won and acct.totp_secret is not None:        # a replaced app may be lost: end the other browsers' sessions
+        from dockitchen.server.oauth.server import revoke_account_tokens
+        from dockitchen.server.oauth.tokens import now as epoch_now
         with db.session() as s:
             sessions.revoke_all(s, acct.id, keep=getattr(req.session, "id_hash", None))
+            n_pats = pat.revoke_all(s, acct.id, by=acct.user_id)
+            n_oauth = revoke_account_tokens(s, acct.id, epoch_now())
+            s.commit()
+            audit.record(s, "tokens_revoked", acct, target=acct.user_id, pats=n_pats, oauth=n_oauth,
+                         reason="authenticator replaced")
     if not won:
         raise ApiError(400, "this setup has expired: start again")
     if backoff is not None:

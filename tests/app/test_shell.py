@@ -129,7 +129,7 @@ def test_menu_keyboard(app):
     assert app.evaluate("() => document.activeElement.dataset.tab") == "templates"
     app.keyboard.press("ArrowUp")
     app.keyboard.press("ArrowUp")
-    assert app.evaluate("() => document.activeElement.dataset.tab") == "instructions"     # wraps round
+    assert app.evaluate("() => document.activeElement.dataset.tab") == "admin"      # wraps round (the owner is an admin)
     app.keyboard.press("Escape")
     assert not app.evaluate("() => document.querySelector('.top').classList.contains('menuopen')")
     assert app.evaluate("() => document.activeElement.id") == "menubtn"

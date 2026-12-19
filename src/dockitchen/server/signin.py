@@ -31,6 +31,14 @@ is spent once any code is accepted after it was made; the code step checks it, b
 (`totp_keys`: per address and per account id, apart from the password's), accepts each code once (a conditional
 UPDATE of `totp_last_step`) and at enrolment stores the secret sealed, then issues the session as `POST /signin` does.
 Google sign-in never asks for a code.
+
+`POST /signin/password` (Task 30, B16 ruling 5) is the forced change after an admin reset a password
+(`admin_ops.reset_password`): the account's right (temporary) password sets no session and answers 200
+`{"change_password": true, "ticket"}`, again only after every refusal above. The ticket is bound like a code-step
+ticket (an HttpOnly nonce cookie scoped to this path, 5 minutes) and to the password hash it was issued for, so it is
+spent once the password changes. The route checks the new password against the policy (and refuses the temporary one
+again), stores its hash, clears `must_change_password`, records `password_changed` and signs in, or answers the code
+step when the account needs one.
 """
 from __future__ import annotations
 
@@ -63,6 +71,7 @@ _NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")
 GOOGLE_PATH = "/signin/google"
 JOIN_PATH = "/signin/join"
 TOTP_PATH = "/signin/totp"
+PASSWORD_PATH = "/signin/password"
 CODE_WRONG = "the code is wrong or has been used: try the next one"
 TICKET_GONE = "this sign-in has expired: sign in again"
 GOOGLE_CALLBACK = GOOGLE_PATH + "/callback"
@@ -101,6 +110,17 @@ def store_code_step(s, acct: Account, step: int, sealed: str | None = None, *, i
     won = s.execute(q).rowcount == 1
     s.commit()
     return won
+
+
+class NewPassword(BaseModel):
+    ticket: str = Field(max_length=2048)
+    password: str = Field(max_length=1024)
+    next: str = Field("/", max_length=2048)
+
+
+def _password_tag(acct: Account) -> str:
+    """Which password hash a change ticket was issued for: the ticket is spent once the hash moves."""
+    return hashlib.sha256((acct.password_hash or "").encode()).hexdigest()[:16]
 
 
 class SignIn(BaseModel):
@@ -216,6 +236,12 @@ def _gstate_cookie(cfg: ServerConfig, value: str, max_age: int) -> str:
     return f"{cfg.google_state_cookie}={value}; Max-Age={max_age}; Path={GOOGLE_PATH}; SameSite=Lax{secure}; HttpOnly"
 
 
+def _password_cookie(cfg: ServerConfig, value: str, max_age: int) -> str:
+    """The nonce cookie a password-change ticket is bound to: HttpOnly, scoped to the change step, Secure on https."""
+    secure = "; Secure" if cfg.public_url.startswith("https://") else ""
+    return f"{cfg.password_cookie}={value}; Max-Age={max_age}; Path={PASSWORD_PATH}; SameSite=Lax{secure}; HttpOnly"
+
+
 def _totp_cookie(cfg: ServerConfig, value: str, max_age: int) -> str:
     """The nonce cookie a TOTP ticket is bound to: HttpOnly, scoped to the code step, Secure on https."""
     secure = "; Secure" if cfg.public_url.startswith("https://") else ""
@@ -293,9 +319,57 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
                 audit.record(s, "signin_failed", acct, ip=ip, reason=acct.state)
                 return JSONResponse({"error": _STATE_MESSAGE.get(acct.state, "this account cannot sign in")}, 403,
                                     headers={"cache-control": "no-store"})
+            if acct.must_change_password:          # an admin reset it: the temporary password only changes it
+                return _change_step(acct)
             if totp.asks(acct, cfg):               # the right password alone sets no session (Task 29)
                 return _code_step(acct)
             return _finish(request, s, acct, ip, body.next)
+
+    def _change_step(acct: Account) -> JSONResponse:
+        """The answer to a right temporary password: a ticket good only for `POST /signin/password`."""
+        nonce = secrets.token_urlsafe(32)
+        ticket = totp.ticket(app.state.keys.session, f"{acct.id}:{_password_tag(acct)}", "password",
+                             bind=totp.bind_hash(nonce))
+        response = JSONResponse({"change_password": True, "ticket": ticket}, headers={"cache-control": "no-store"})
+        response.headers.append("set-cookie", _password_cookie(cfg, nonce, totp.TICKET_S))
+        return response
+
+    @app.post(PASSWORD_PATH)
+    def signin_password(request: Request, body: NewPassword) -> JSONResponse:
+        # require_csrf (app-wide) has checked the pre-session token, as for POST /signin.
+        no_store = {"cache-control": "no-store"}
+        fields = totp.read_ticket(app.state.keys.session, body.ticket, "password")
+        nonce = request.cookies.get(cfg.password_cookie)
+        if fields is None or "bind" not in fields or not nonce \
+                or not sessions.same(fields["bind"], totp.bind_hash(nonce)):
+            return JSONResponse({"error": TICKET_GONE}, 401, headers=no_store)
+        ip = gate.client_ip(request, cfg)
+        account_id, _, tag = fields["account"].partition(":")
+        with app.state.sessionmaker() as s:
+            uid = _uuid(account_id)
+            acct = s.get(Account, uid) if uid is not None else None
+            if acct is None or acct.state != "active" or acct.method not in _SIGNS_IN \
+                    or not acct.must_change_password or not sessions.same(tag, _password_tag(acct)):
+                audit.record(s, "signin_failed", acct, ip=ip, reason="password_ticket")
+                return JSONResponse({"error": TICKET_GONE}, 401, headers=no_store)
+            problem = passwords.problem(body.password, acct.email)
+            if problem:
+                return JSONResponse({"error": problem}, 400, headers=no_store)
+            if passwords.verify(body.password, acct.password_hash):
+                return JSONResponse({"error": "choose a new password, not the temporary one"}, 400, headers=no_store)
+            old_hash = acct.password_hash
+            won = s.execute(update(Account).where(Account.id == acct.id, Account.password_hash == old_hash,
+                                                  Account.must_change_password.is_(True))
+                            .values(password_hash=passwords.hash_password(body.password),
+                                    must_change_password=False)).rowcount == 1
+            s.commit()
+            if not won:                             # another tab changed it first: this ticket is spent
+                return JSONResponse({"error": TICKET_GONE}, 401, headers=no_store)
+            s.refresh(acct)
+            audit.record(s, "password_changed", acct, ip=ip, target=acct.user_id, via="reset")
+            response = _code_step(acct) if totp.asks(acct, cfg) else _finish(request, s, acct, ip, body.next)
+            response.headers.append("set-cookie", _password_cookie(cfg, "", 0))
+            return response
 
     def _code_step(acct: Account) -> JSONResponse:
         """The answer to a right password when a code is needed: a ticket that grants nothing but the code step. An

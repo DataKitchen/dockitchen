@@ -107,7 +107,7 @@ class FakeGoogle:
             ident = pending["identity"]
             now = int(time.time())
             claims = {"iss": ISSUER, "aud": CLIENT_ID, "azp": CLIENT_ID,
-                      "sub": hashlib.sha256(ident["email"].lower().encode()).hexdigest()[:21],
+                      "sub": ident.get("sub") or hashlib.sha256(ident["email"].lower().encode()).hexdigest()[:21],
                       "email": ident["email"], "email_verified": ident["email_verified"], "name": ident["name"],
                       "iat": now, "exp": now + 3600, "nonce": pending["nonce"]}
             if ident["hd"] is not None:
@@ -134,9 +134,10 @@ class FakeGoogle:
         self.http = httpx.Client(follow_redirects=False, timeout=30)
 
     def next_identity(self, email: str, hd: str | None = "example.com", email_verified=True,
-                      name: str = "Test Person") -> None:
-        """What the ID tokens from now on say (`hd=None` leaves the claim out)."""
-        self._identity = {"email": email, "hd": hd, "email_verified": email_verified, "name": name}
+                      name: str = "Test Person", sub: str | None = None) -> None:
+        """What the ID tokens from now on say (`hd=None` leaves the claim out; `sub` defaults to a hash of the
+        email)."""
+        self._identity = {"email": email, "hd": hd, "email_verified": email_verified, "name": name, "sub": sub}
 
     def close(self) -> None:
         self.http.close()

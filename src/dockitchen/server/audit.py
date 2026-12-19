@@ -31,7 +31,11 @@ from dockitchen.server.models import AuditRecord
 LOG = logging.getLogger("dockitchen.server.audit")
 
 ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_created", "token_revoked", "publish",
-           "settings_changed", "job_spend", "join_requested", "totp_enrolled")
+           "settings_changed", "job_spend", "join_requested", "totp_enrolled",
+           # Admin account operations (Task 30): the row's account is the admin who acted, `target` the account.
+           "account_created", "account_approved", "account_declined", "account_disabled", "account_enabled",
+           "account_deleted", "password_reset", "password_changed", "admin_granted", "admin_revoked", "tokens_revoked",
+           "totp_reset")
 # The OAuth server's own events (Task 18), kept as they were.
 OAUTH_ACTIONS = ("oauth_consent", "oauth_code_reuse", "oauth_refresh_reuse", "oauth_refresh_replayed",
                  "oauth_token_issued", "oauth_token_refreshed", "oauth_token_revoked")
@@ -125,14 +129,16 @@ def _throttled(key: tuple, now: float) -> bool:
         return False
 
 
-def record_denied(sessionmaker, account, *, reason: str, who: str | None = None, **fields) -> None:
-    """A `denied` row, at most one a minute per (account, else `who`, e.g. an address) and reason. `sessionmaker` is the
-    app's (or None: nothing is written). Never raises."""
+def record_denied(sessionmaker, account, *, reason: str, who: str | None = None, throttle: str | None = None,
+                  **fields) -> None:
+    """A `denied` row, at most one a minute per (account, else `who`, e.g. an address), reason and `throttle` (a
+    bounded extra key, such as a route's pattern; never a raw path). `sessionmaker` is the app's (or None: nothing is
+    written). Never raises."""
     import time
     if sessionmaker is None:
         return
     _, user_id = _account_ids(account)
-    if _throttled((user_id or who or "?", reason), time.monotonic()):
+    if _throttled((user_id or who or "?", reason, throttle), time.monotonic()):
         return
     try:
         with sessionmaker() as s:
