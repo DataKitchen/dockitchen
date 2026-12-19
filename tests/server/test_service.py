@@ -124,7 +124,7 @@ def test_system_unit_text(tmp_path, units, monkeypatch):
     assert "Restart=on-failure" in lines
     for hard in ("NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict"):
         assert hard in lines
-    assert f"ReadWritePaths={tmp_path}/team-state {tmp_path}/team-ws" in lines
+    assert f"ReadWritePaths={tmp_path}/team-state {tmp_path}/team-ws {pwd.getpwnam(account).pw_dir}" in lines
     assert any(l.startswith("ProtectHome=") for l in lines)
     assert "WantedBy=multi-user.target" in lines
 
@@ -151,9 +151,11 @@ def test_user_unit_is_not_hardened_and_runs_as_you(tmp_path, units, monkeypatch)
 def test_home_paths_get_read_only_home(tmp_path, units, monkeypatch):
     monkeypatch.setattr(service, "_kind", lambda: "systemd")
     cfg = service._load(_config(tmp_path, "team", 8766, state_dir="/home/x/s", workspace="/home/x/w"))
-    assert "ProtectHome=read-only" in service.render_systemd(cfg, tmp_path, tmp_path / "c.yaml", account="x")
+    assert "ProtectHome=read-only" in service.render_systemd(cfg, tmp_path, tmp_path / "c.yaml", account="x",
+                                                             home=Path("/opt/dockitchen"))
     cfg = service._load(_config(tmp_path, "team", 8766, state_dir="/opt/dockitchen/s", workspace="/opt/dockitchen/w"))
-    assert "ProtectHome=yes" in service.render_systemd(cfg, Path("/opt/v"), Path("/etc/dk/c.yaml"), account="x")
+    assert "ProtectHome=yes" in service.render_systemd(cfg, Path("/opt/v"), Path("/etc/dk/c.yaml"), account="x",
+                                                          home=Path("/opt/dockitchen"))
 
 
 def test_system_refused_when_not_root(tmp_path, units, monkeypatch, capsys):
@@ -178,7 +180,7 @@ def test_two_system_instances_do_not_collide(tmp_path, units, monkeypatch):
     a = _unit(tmp_path, units, monkeypatch, "team", 8766)
     b = _unit(tmp_path, units, monkeypatch, "chris", 8767)
     assert {p.name for p in units.iterdir()} == {"dockitchen-team.service", "dockitchen-chris.service"}
-    assert "team.env" in a and "chris.env" in b and "chris" not in a.replace("chris.bergh", "")
+    assert "team.env" in a and "chris.env" in b and "chris.env" not in a and "team.env" not in b
 
 
 def test_next_commands_are_printed_not_run(tmp_path, units, monkeypatch, capsys):
@@ -189,3 +191,61 @@ def test_next_commands_are_printed_not_run(tmp_path, units, monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "systemctl daemon-reload" in out and "systemctl enable --now dockitchen-team.service" in out
     assert "/etc/dockitchen/team.env" in out
+
+
+# ---- fix round 1: the account's home, ProtectHome from it, and the directories ReadWritePaths needs
+
+class _Entry:
+    def __init__(self, home: Path):
+        self.pw_dir, self.pw_uid, self.pw_gid = str(home), os.getuid(), os.getgid()
+
+
+def _as_account(monkeypatch, home: Path):
+    monkeypatch.setattr(service, "_kind", lambda: "systemd")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(pwd, "getpwnam", lambda name: _Entry(home))
+
+
+def _rw(text: str) -> list[str]:
+    return next(l for l in text.splitlines() if l.startswith("ReadWritePaths=")).split("=", 1)[1].split()
+
+
+def test_home_of_the_account_is_writable_and_protect_home_from_it(tmp_path, units, monkeypatch):
+    """An /opt home: ProtectHome=yes is fine, and the home (so ~/.claude, ~/.config, ~/.cache, ~/.local and
+    ~/.claude.json, which is replaced by rename) is in ReadWritePaths."""
+    home = Path("/opt/dockitchen-fake-home")
+    cfg = service._load(_config(tmp_path, "team", 8766, state_dir="/opt/dockitchen-fake/s", workspace="/opt/dockitchen-fake/w"))
+    text = service.render_systemd(cfg, Path("/opt/v"), Path("/etc/dk/c.yaml"), account="x", home=home)
+    assert str(home) in _rw(text) and "ProtectHome=yes" in text
+
+
+def test_home_account_under_home_gets_read_only_never_yes(tmp_path, units, monkeypatch):
+    """The state dir and workspace are elsewhere, but the account lives in /home: ProtectHome=yes would hide ~/.claude."""
+    cfg = service._load(_config(tmp_path, "team", 8766, state_dir="/opt/dockitchen-fake/s", workspace="/opt/dockitchen-fake/w"))
+    text = service.render_systemd(cfg, Path("/opt/v"), Path("/etc/dk/c.yaml"), account="x", home=Path("/home/ubuntu"))
+    assert "ProtectHome=read-only" in text and "ProtectHome=yes" not in text and "/home/ubuntu" in _rw(text)
+
+
+def test_system_install_uses_the_passwd_home(tmp_path, units, monkeypatch):
+    home = tmp_path / "acct-home"
+    _as_account(monkeypatch, home)
+    assert install(_config(tmp_path, "team", 8766), _venv(tmp_path), "--system", "--user", "x") == 0
+    assert str(home) in _rw((units / "dockitchen-team.service").read_text())
+
+
+def test_system_install_creates_the_writable_dirs_owned_by_the_account(tmp_path, units, monkeypatch, capsys):
+    home = tmp_path / "acct-home"
+    _as_account(monkeypatch, home)
+    chowned = []
+    monkeypatch.setattr(os, "chown", lambda p, u, g: chowned.append(Path(p)))
+    assert install(_config(tmp_path, "team", 8766), _venv(tmp_path), "--system", "--user", "x") == 0
+    for p in (tmp_path / "team-state", tmp_path / "team-ws", home):
+        assert p.is_dir() and p in chowned
+    out = capsys.readouterr().out
+    assert "created" in out and "x" in out
+
+
+def test_unit_file_is_written_atomically(tmp_path, units, monkeypatch):
+    monkeypatch.setattr(service, "_kind", lambda: "systemd")
+    assert install(_config(tmp_path, "team", 8766), _venv(tmp_path)) == 0
+    assert [p.name for p in units.iterdir()] == ["dockitchen-team.service"]

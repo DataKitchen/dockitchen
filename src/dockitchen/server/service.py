@@ -68,9 +68,14 @@ def _under_home(*paths: Path) -> bool:
     return any(str(p).startswith(("/home/", "/root/", "/run/user/")) or str(p) in ("/home", "/root") for p in paths)
 
 
-def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, account: str | None = None) -> str:
+def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, account: str | None = None,
+                   home: Path | None = None) -> str:
     """The unit's text. `account` makes it a system unit run as that user (hardened, secrets from the env file);
-    without it, a per-user unit."""
+    without it, a per-user unit. `home` is the account's home (its passwd entry): it is writable, whole, because the
+    workers write ~/.claude, ~/.config, ~/.cache, ~/.local and ~/.claude.json (which Claude Code replaces by rename,
+    so a bind of the file alone would not do)."""
+    if account and home is None:
+        home = Path(pwd.getpwnam(account).pw_dir)
     for p in (venv, config, cfg.state_dir, cfg.workspace):
         if re.search(r"\s", str(p)):
             raise ServiceError(f"{p}: a path with a space cannot go in a systemd unit; use another path")
@@ -82,9 +87,10 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
               "Restart=on-failure", "RestartSec=5",
               f"RestartPreventExitStatus={EXIT_REFUSED}"]       # a refusal (no owner yet, port taken) is not retried
     if account:
-        home = "read-only" if _under_home(venv, config, cfg.state_dir, cfg.workspace) else "yes"
-        lines += ["NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", f"ProtectHome={home}",
-                  f"ReadWritePaths={cfg.state_dir} {cfg.workspace}"]
+        protect = "read-only" if _under_home(venv, config, cfg.state_dir, cfg.workspace, home) else "yes"
+        writable = list(dict.fromkeys(str(p) for p in (cfg.state_dir, cfg.workspace, home)))
+        lines += ["NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", f"ProtectHome={protect}",
+                  f"ReadWritePaths={' '.join(writable)}"]
     lines += ["", "[Install]", f"WantedBy={'multi-user.target' if account else 'default.target'}", ""]
     return "\n".join(lines)
 
@@ -155,6 +161,7 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
     """Write the instance's unit. Returns (the unit file, the commands to run next). ServiceError on a refusal;
     nothing is written then."""
     kind = kind or _kind()
+    entry = None
     if system and kind != "systemd":
         raise ServiceError("--system is for systemd (Linux)")
     if system and not account:
@@ -165,7 +172,7 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
         raise ServiceError("--system writes /etc/systemd/system: run it as root (sudo)")
     if account:
         try:
-            pwd.getpwnam(account)
+            entry = pwd.getpwnam(account)
         except KeyError:
             raise ServiceError(f"no account {account!r} on this host") from None
     config = Path(config).expanduser().resolve()
@@ -191,15 +198,24 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
     if kind == "launchd":
         body: bytes = render_launchd(cfg, venv, config)
     else:
-        body = render_systemd(cfg, venv, config, account=account).encode()
+        body = render_systemd(cfg, venv, config, account=account, home=Path(entry.pw_dir) if entry else None).encode()
     d.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(body)
+    created: list[Path] = []
+    if system:      # ReadWritePaths fails the unit (226/NAMESPACE) on a missing path: make them, owned by the account
+        for p in dict.fromkeys((cfg.state_dir, cfg.workspace, Path(entry.pw_dir))):
+            if not p.exists():
+                p.mkdir(parents=True, mode=0o750)
+                os.chown(p, entry.pw_uid, entry.pw_gid)
+                created.append(p)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(body)
+    tmp.replace(path)
     name = unit_name(cfg.instance, kind)
     if kind == "launchd":
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
         nxt = [f"launchctl bootstrap gui/$(id -u) {path}"]
     elif system:
-        nxt = []
+        nxt = [f"# created, owned by {account}: {p}" for p in created]
         if not env_file(cfg.instance).exists():
             nxt += [f"install -d -m 0750 -o root -g {account} {ENV_DIR}",
                     f"install -m 0640 -o root -g {account} /dev/null {env_file(cfg.instance)}   "
