@@ -261,14 +261,22 @@ def test_two_four_commands_documented():
 
 
 def test_mcp_reference_lists_every_tool():
+    """Every tool has a row naming each of its arguments: the 32 and, in their own section, the four admin tools
+    (Task 31)."""
     from dockitchen import mcp_tools
+    from dockitchen.server import mcp_admin
     text = (DOCS / "reference" / "mcp-tools.md").read_text()
     rows = {m.group(1) for m in re.finditer(r"^\| `([a-z_]+)` \|", text, re.M)}
-    assert rows == set(mcp_tools.TOOLS), f"missing {sorted(set(mcp_tools.TOOLS) - rows)}, unknown {sorted(rows - set(mcp_tools.TOOLS))}"
-    for tool in mcp_tools.TOOLS.values():
-        row = next(line for line in text.splitlines() if line.startswith(f"| `{tool.name}` |"))
-        for arg in tool.input_schema["properties"]:
-            assert f"`{arg}`" in row, f"{tool.name}: the argument {arg} is not in its row"
+    every = set(mcp_tools.TOOLS) | set(mcp_admin.TOOLS)
+    assert rows == every, f"missing {sorted(every - rows)}, unknown {sorted(rows - every)}"
+    schemas = {t.name: t.input_schema for t in mcp_tools.TOOLS.values()}
+    schemas.update({name: t["inputSchema"] for name, t in mcp_admin.TOOLS.items()})
+    for name, schema in schemas.items():
+        row = next(line for line in text.splitlines() if line.startswith(f"| `{name}` |"))
+        for arg in schema["properties"]:
+            assert f"`{arg}`" in row, f"{name}: the argument {arg} is not in its row"
+    admin = text[text.index("## Admin tools"):]
+    assert "admin-only" in admin and "needs the admin role" in admin and "confirm_token" in admin
 
 
 def _build_mcp_docs():
@@ -287,6 +295,8 @@ def test_mcp_docs_match_listing():
     page = (DOCS / "reference" / "mcp-tools.md").read_text(encoding="utf-8")
     assert build.generated_block(page) == build.render(mcp_tools.listing(versioned=True))
     assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 32
+    assert build.admin_block(page) == build.admin_rendered()
+    assert "an admin sees 36 tools" in page
     assert build.updated(page) == page
     assert "dockitchen mcp`" not in page and "stdin and stdout" not in page
 
