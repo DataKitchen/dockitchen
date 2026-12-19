@@ -38,8 +38,8 @@ The publish destinations folder. Default: `destinations` at the workspace root.
 A destination file (`<destinations>/<name>.yaml`) also reads these keys, besides `label`, `how` and `settings`:
 
 - `runs`: who publishes to it. `server-queue` (the publish server, from a request), `local` (this computer, by
-  `dockitchen publish --to` or the app's Publish box) or `claude-session` (only from a Claude session; the app does
-  not publish it).
+  `dockitchen publish --to` or the app's Publish box). A program is `how: command`; `runs: claude-session` was retired
+  and a destination naming it does not load.
 - `preview`: `linkedin` shows the Publish box a LinkedIn preview of the text, cut with "…see more" at 210
   characters. Default: no preview.
 

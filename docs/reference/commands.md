@@ -597,8 +597,7 @@ others, so a daily job does not fail on it for ever.
 
 `dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...] [--dry-run]` does one publish by hand
 with the queue's rules: the destination runs as `server-queue`, or as `local` when its `how` is a publisher this machine has (the app's
-Publish box uses that for a destination the server queue does not run); a `claude-session` destination is never
-published from here. `--set` takes only the keys a request may set (`--set-file KEY=FILE` is the same with the value
+Publish box uses that for a destination the server queue does not run). `--set` takes only the keys a request may set (`--set-file KEY=FILE` is the same with the value
 read from a file), and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0
 done, 1 failed, 2 bad arguments. With `--dry-run` nothing is written, nothing is pulled or committed, and the result
 (`record` in `--json`) also has `problems` (what the destination refuses; empty when it is ready) and `preview` (what

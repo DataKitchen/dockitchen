@@ -465,9 +465,9 @@ class Executor:
             name = (tl.load_destination(target).get("settings") or {}).get("secret")
         except Exception:       # noqa: BLE001 - the publish itself says what is wrong with the destination
             return {}
-        if isinstance(name, str) and name.startswith(PUBLISH_SECRET_PREFIX) and os.environ.get(name):
-            return {name: os.environ[name]}
-        return {}
+        names = [name] if isinstance(name, str) else name if isinstance(name, list) else []      # a command takes a list
+        return {n: os.environ[n] for n in names
+                if isinstance(n, str) and n.startswith(PUBLISH_SECRET_PREFIX) and os.environ.get(n)}
 
     def _worker_env(self, backend: str, requester) -> dict[str, str]:
         """The worker's whole environment: `env.worker_env`'s allowlist for the job's backend, plus the credentials of

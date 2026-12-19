@@ -448,11 +448,19 @@ def load_destination(name: str) -> dict:
     if not f.is_file():
         raise TemplateError(f"no destination {name!r} (looked for {f})")
     data = memo.safe_load(f.read_text()) or {}
+    from dockitchen import publish_queue
+    if isinstance(data, dict) and data.get("runs") == publish_queue.RETIRED_RUNS:
+        raise TemplateError(f"destination {name}: {publish_queue.RETIRED}")
     errs = check_schema(data, {"$ref": "#/$defs/destination"}, f"destination {name}", schema())
     if errs:
         raise TemplateError("; ".join(errs))
     if data["name"] != name:
         raise TemplateError(f"{f}: name is {data['name']!r}, the file is {name!r}")
+    if data["how"] == "command":       # a destination file is workspace content: it may ask only for PUBLISH_* secrets
+        from dockitchen.publishers.command import secret_problems
+        problems = secret_problems(data.get("settings") or {})
+        if problems:
+            raise TemplateError(f"destination {name}: {'; '.join(problems)}")
     return data
 
 

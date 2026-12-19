@@ -40,6 +40,8 @@ from dockitchen import portable
 from dockitchen.engine.ids import STEP_RE
 
 WRITER = portable.dockitchen_cmd()
+RETIRED_RUNS = "claude-" + "session"       # the retired `runs` value, kept out of every other file
+RETIRED = "runs: claude-session was retired with the watcher; make it a command destination (how: command)"
 
 
 def _root() -> Path:
@@ -146,9 +148,8 @@ def _own_slug(doc: str, head: str, slug) -> None:
 
 def _direct(target: str) -> tuple[str, dict] | None:
     """(publisher, settings) of a destination this machine publishes by hand (`runs: local`: `publish --to`, the app's
-    Publish box) when its `how` names a publisher that loads here; None for anything else. A `claude-session`
-    destination (Google Docs, a calendar) is never published from here, however its `how` loads. The destination file
-    is read once."""
+    Publish box) when its `how` names a publisher that loads here; None for anything else. The destination file is
+    read once."""
     from dockitchen.engine import templates_lib as tl
     from dockitchen.publishers import get_publisher
     if target not in tl.list_destinations():

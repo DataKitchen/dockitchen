@@ -183,8 +183,8 @@
         P('Press **Publish…** in the top bar, or open the Publish box at the end of the flow. Pick where the current version goes, add **Notes (optional)** and any settings, such as the slug. Press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the text as it will look.'),
         P('Where the publish happens depends on the destination\'s `runs` setting:'),
         UL(['`runs: local`: the app publishes it from this computer.',
-            '`runs: server-queue`: the app sends a request to the queue, and the publish server publishes it. The result shows when it is done.',
-            '`runs: claude-session`: the app does not publish it. Ask Claude to publish it from a Claude session.']),
+            '`runs: server-queue`: the app sends a request to the queue, and the publish server publishes it. The result shows when it is done.']),
+        P('A destination that runs a program, such as a social calendar or a Google Doc, uses `how: command`. It publishes like any other, and the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing.'),
         P('The published page and its address show on [Documents](/documents). After you change a published document, its status reads "Changed since publish" until you publish again.'),
         P('**Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.')
       );
