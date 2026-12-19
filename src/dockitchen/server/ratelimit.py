@@ -16,6 +16,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass, field
 
 UNKNOWN = "ip:?"
 MAX_KEYS = 100_000
@@ -42,10 +43,23 @@ def account_key(email: str) -> str:
     return "acct:" + (email or "").strip().lower()
 
 
+@dataclass
+class Reservation:
+    """What `Backoff.attempt` answered: `wait` seconds still to wait (0: the attempt may go on, and its slot is
+    already counted for every key), and each key's state before, for `refund`."""
+    wait: int
+    before: dict[str, tuple[tuple[int, float] | None, tuple[int, float]]] = field(default_factory=dict)
+
+
 class Backoff:
     """Failed attempts per key: after the nth failure in a row the key waits `start * 2**(n-1)` seconds, at most `cap`.
     A delay, never a lockout: once the wait is over the key may try again. `ok` clears a key; a key with no failure
-    for `forget_s` after its wait ended starts over too."""
+    for `forget_s` after its wait ended starts over too.
+
+    `attempt(*keys)` is the check a caller uses: atomically it refuses while any key waits, or else counts the attempt
+    as a failure for every key before the caller does the slow check (bcrypt). So parallel requests cannot all slip
+    through the moment a wait ends: one per window goes on. A success calls `ok` (the account) and `refund` (the
+    address, so people behind one NAT signing in correctly do not slow each other)."""
 
     def __init__(self, start: float = 1.0, cap: float = 300.0, *, forget_s: float = 3600.0,
                  clock: Callable[[], float] = time.monotonic, max_keys: int = MAX_KEYS) -> None:
@@ -70,22 +84,51 @@ class Backoff:
     def delay(self, key: str) -> int:
         """Whole seconds `key` must still wait before its next attempt (0: it may try now)."""
         with self._lock:
-            now = self.clock()
-            st = self._live(key, now)
-            if st is None or now >= st[1]:
-                return 0
-            wait = st[1] - now
-            return max(1, int(wait) + (wait % 1 > 0))
+            return self._wait(key, self.clock())
+
+    def _wait(self, key: str, now: float) -> int:
+        st = self._live(key, now)
+        if st is None or now >= st[1]:
+            return 0
+        wait = st[1] - now
+        return max(1, int(wait) + (wait % 1 > 0))
+
+    def _fail(self, key: str, now: float) -> tuple[int, float]:
+        st = self._live(key, now)
+        n = (st[0] if st else 0) + 1
+        step = min(self.cap, self.start * 2 ** min(n - 1, 64))
+        if key not in self._state and len(self._state) >= self.max_keys:
+            self._evict(now)
+        self._state[key] = (n, now + step)
+        return self._state[key]
 
     def fail(self, key: str) -> None:
         with self._lock:
+            self._fail(key, self.clock())
+
+    def attempt(self, *keys: str) -> Reservation:
+        """Refuse (`wait` > 0, nothing counted) while any key waits; else count this attempt for every key now."""
+        with self._lock:
             now = self.clock()
-            st = self._live(key, now)
-            n = (st[0] if st else 0) + 1
-            step = min(self.cap, self.start * 2 ** min(n - 1, 64))
-            if key not in self._state and len(self._state) >= self.max_keys:
-                self._evict(now)
-            self._state[key] = (n, now + step)
+            wait = max((self._wait(k, now) for k in keys), default=0)
+            if wait:
+                return Reservation(wait)
+            before = {}
+            for k in keys:
+                prior = self._live(k, now)
+                before[k] = (prior, self._fail(k, now))
+            return Reservation(0, before)
+
+    def refund(self, reservation: Reservation, key: str) -> None:
+        """Give back the slot `attempt` counted for `key`, unless another attempt has counted since."""
+        with self._lock:
+            prior, mine = reservation.before.get(key, (None, None))
+            if mine is None or self._state.get(key) != mine:
+                return
+            if prior is None:
+                del self._state[key]
+            else:
+                self._state[key] = prior
 
     def ok(self, key: str) -> None:
         with self._lock:
@@ -96,8 +139,10 @@ class Backoff:
             self._state.clear()
 
     def _evict(self, now: float) -> None:
-        # Entries whose wait is over hold nobody back; then the ones nearest the end of their wait.
-        order = sorted(self._state.items(), key=lambda kv: (kv[1][1] > now, kv[1][1]))
+        # Entries whose wait is over hold nobody back; then address keys (cheap for an attacker to mint) before account
+        # keys, so a flood of addresses cannot wash out an account's backoff; then the nearest the end of their wait.
+        order = sorted(self._state.items(),
+                       key=lambda kv: (kv[1][1] > now, kv[0].startswith("acct:"), kv[1][1]))
         for key, _ in order[: max(1, len(order) // 10)]:
             del self._state[key]
 

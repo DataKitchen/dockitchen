@@ -46,6 +46,10 @@ def add_test_routes(app) -> None:
     def admin():
         return {"ok": True}
 
+    @app.get("/mcp/test-cookie", dependencies=[Depends(gate.require_session)])
+    def mcp_cookie():
+        return {"ok": True}
+
 
 def client(srv) -> httpx.Client:
     return httpx.Client(base_url=srv["url"], follow_redirects=False, timeout=30)
@@ -128,6 +132,7 @@ def test_signin_sets_flags_and_rotates_id(srv):
         assert old.get("/api/test/me").status_code == 401         # ... and the old one is revoked
 
 
+@pytest.mark.filterwarnings("ignore:Using `httpx` with `starlette.testclient` is deprecated")
 def test_secure_flag_over_https(pg, tmp_path):
     """Behind https (here a public URL, not loopback) both cookies carry Secure."""
     from fastapi.testclient import TestClient
@@ -554,3 +559,130 @@ def test_signin_page_in_a_browser(srv, monkeypatch):
         browser.close()
     finally:
         pw.stop()
+
+
+# ---- fix round 1
+
+def test_concurrent_wrong_guesses_reach_the_password_check_once(srv, monkeypatch):
+    """N parallel wrong-password posts: the backoff slot is reserved before bcrypt runs, so at most one per window
+    reaches the password check; the rest get the backoff answer."""
+    import threading
+    calls = []
+    real = passwords.verify
+
+    def spy(pw, hashed):
+        calls.append(1)
+        time.sleep(0.2)                                 # widen the window the race needs
+        return real(pw, hashed)
+    monkeypatch.setattr(passwords, "verify", spy)
+    tokens = []
+    clients = [client(srv) for _ in range(8)]
+    for c in clients:
+        tokens.append(page_token(c))
+    barrier = threading.Barrier(len(clients))
+    statuses = [None] * len(clients)
+
+    def go(i):
+        barrier.wait()
+        statuses[i] = sign_in(clients[i], srv, pw="wrong password here", token=tokens[i]).status_code
+    threads = [threading.Thread(target=go, args=(i,)) for i in range(len(clients))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    for c in clients:
+        c.close()
+    assert len(calls) == 1, statuses
+    assert sorted(statuses) == [401] + [429] * (len(clients) - 1)
+
+
+def test_backoff_attempt_is_atomic_for_the_unknown_bucket():
+    import threading
+    b = ratelimit.Backoff()
+    barrier = threading.Barrier(16)
+    got = []
+
+    def go():
+        barrier.wait()
+        got.append(b.attempt(ratelimit.UNKNOWN).wait)
+    threads = [threading.Thread(target=go) for _ in range(16)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert got.count(0) == 1 and all(w >= 1 for w in got if w)
+
+
+def test_backoff_attempt_reserves_and_refund_gives_back():
+    now = [0.0]
+    b = ratelimit.Backoff(clock=lambda: now[0])
+    r = b.attempt("ip:a", "acct:x")
+    assert r.wait == 0 and b.delay("ip:a") == 1 and b.delay("acct:x") == 1     # reserved before any check
+    assert b.attempt("ip:a", "acct:y").wait == 1 and b.delay("acct:y") == 0     # refused: nothing reserved
+    b.refund(r, "ip:a")
+    b.ok("acct:x")
+    assert b.delay("ip:a") == 0 and b.delay("acct:x") == 0
+    now[0] += 1
+    for _ in range(3):
+        assert b.attempt("ip:a").wait == 0
+        now[0] += b.delay("ip:a")
+    assert b.delay("ip:a") == 0 and b.attempt("ip:a").wait == 0 and b.delay("ip:a") == 8   # doubling as fail()
+
+
+def test_successful_signins_do_not_slow_the_address(srv):
+    for _ in range(4):
+        with client(srv) as c:
+            assert sign_in(c, srv).status_code == 200
+
+
+def test_cross_site_top_level_navigation_allowed_and_the_rest_refused(srv):
+    nav = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+    with client(srv) as c:
+        assert sign_in(c, srv).status_code == 200
+        assert c.get("/test/page", headers=nav).status_code == 200                  # a link from Slack or webmail
+        assert c.head("/test/page", headers=nav).status_code != 403
+        assert c.get("/signin", headers={**nav, "Sec-Fetch-Site": "same-site"}).status_code == 200
+        for over in ({"Sec-Fetch-Mode": "cors"}, {"Sec-Fetch-Mode": "no-cors"}, {"Sec-Fetch-Dest": "iframe"},
+                     {"Sec-Fetch-Dest": "image"}, {"Sec-Fetch-Dest": "empty"}, {"Sec-Fetch-Mode": "nested-navigate"}):
+            assert c.get("/api/test/me", headers={**nav, **over}).status_code == 403, over
+        no_dest = {k: v for k, v in nav.items() if k != "Sec-Fetch-Dest"}
+        assert c.get("/test/page", headers=no_dest).status_code == 403
+        assert c.get("/test/page", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+        assert c.post("/api/test/change", headers={**write_headers(c, srv), **nav}, content="{}").status_code == 403
+
+
+def test_mcp_never_authenticates_by_cookie(srv):
+    with client(srv) as c:
+        assert sign_in(c, srv).status_code == 200
+        assert c.get("/test/page").status_code == 200
+        assert c.get("/mcp/test-cookie").status_code == 401
+
+
+def test_signin_with_live_session_accepts_a_presession_token(srv):
+    """A second tab opened before signing in elsewhere: its pre-session token still signs in (and rotates)."""
+    with client(srv) as c:
+        tab2 = page_token(c)
+        assert sign_in(c, srv).status_code == 200
+        first = c.cookies[srv["cfg"].session_cookie]
+        c.cookies.set(srv["cfg"].csrf_cookie, tab2)           # the other tab's double-submit cookie value
+        assert sign_in(c, srv, token=tab2).status_code == 200
+        assert c.cookies[srv["cfg"].session_cookie] != first
+
+
+def test_inline_style_carries_the_nonce(srv):
+    with client(srv) as c:
+        r = c.get("/signin")
+        nonce = re.search(r"'nonce-([^']+)'", r.headers["content-security-policy"]).group(1)
+        styles = re.findall(r"<style\b[^>]*>", r.text)
+        assert styles and all(f'nonce="{nonce}"' in t for t in styles)
+
+
+def test_evict_address_keys_before_account_keys():
+    now = [0.0]
+    b = ratelimit.Backoff(clock=lambda: now[0], max_keys=10)
+    for _ in range(3):
+        b.fail("acct:victim@example.com")
+    for i in range(50):
+        for _ in range(9):
+            b.fail(f"ip:{i}")                   # waits longer than the victim's: still evicted first
+    assert b.delay("acct:victim@example.com") == 4

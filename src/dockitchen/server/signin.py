@@ -4,6 +4,7 @@
 Sign-in answers the same way, after the same work, whether the email is unknown, the account has no password, or the
 password is wrong: one bcrypt verify each (against a dummy hash when there is nothing real to check), one message.
 Failures back off per address and per account (`ratelimit.Backoff`): a delay that grows to 5 minutes, never a lockout.
+The slot is reserved before bcrypt runs (`Backoff.attempt`), so parallel guesses cannot share one open window.
 A success rotates the session id (the old session, if any, is revoked) and only then sets the cookies.
 """
 from __future__ import annotations
@@ -100,26 +101,25 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
         backoff: ratelimit.Backoff = app.state.backoff
         ip = gate.client_ip(request, cfg)
         by_address, by_account = ratelimit.address_key(ip), ratelimit.account_key(body.email)
-        wait = max(backoff.delay(by_address), backoff.delay(by_account))
-        if wait:
-            return JSONResponse({"error": f"too many failed sign-ins: try again in {wait} seconds"}, 429,
-                                headers={"retry-after": str(wait), "cache-control": "no-store"})
+        slot = backoff.attempt(by_address, by_account)      # counted before bcrypt: parallel guesses get one slot
+        if slot.wait:
+            return JSONResponse({"error": f"too many failed sign-ins: try again in {slot.wait} seconds"}, 429,
+                                headers={"retry-after": str(slot.wait), "cache-control": "no-store"})
         key = app.state.keys.session
         with app.state.sessionmaker() as s:
             email = body.email.strip().lower()
             acct = s.scalar(select(Account).where(Account.email == email)) if email else None
             real = acct.password_hash if acct is not None and acct.method in _SIGNS_IN else None
             ok = passwords.verify(body.password, real or passwords.dummy_hash()) and real is not None
-            if not ok:
-                backoff.fail(by_address)
-                backoff.fail(by_account)
+            if not ok:                              # the failure is already counted, for both keys
                 audit.record(s, "signin_failed", acct, ip=ip, email=email)
                 return JSONResponse({"error": WRONG}, 401, headers={"cache-control": "no-store"})
+            backoff.ok(by_account)                  # the right password: not a guess, for either key
+            backoff.refund(slot, by_address)
             if acct.state != "active":
                 audit.record(s, "signin_failed", acct, ip=ip, reason=acct.state)
                 return JSONResponse({"error": _STATE_MESSAGE.get(acct.state, "this account cannot sign in")}, 403,
                                     headers={"cache-control": "no-store"})
-            backoff.ok(by_account)
             old = request.cookies.get(cfg.session_cookie)
             if old:
                 sessions.revoke(s, old, key)        # rotate: the id a browser held before signing in is dead

@@ -226,12 +226,26 @@ class HttpsOnly:
         await _refuse(scope, send, 308, "this server is served over https", [(b"location", location.encode())])
 
 
+def _top_level_link(scope: Scope) -> bool:
+    def one(name: bytes) -> str:
+        return ((_header_values(scope, name) or [""])[0]).strip().lower()
+    return (scope["type"] == "http" and scope.get("method") in SAFE and one(b"sec-fetch-mode") == "navigate"
+            and one(b"sec-fetch-dest") == "document")
+
+
+def _bearer_path(path: str) -> bool:
+    return path == "/mcp" or path.startswith("/mcp/")
+
+
 class RequestGate:
     """The 2.5 refusals, kept for every path but the exact `MACHINE_PATHS`, which skip only the Origin and
     form-content-type checks here (and CSRF in `require_csrf`):
     - a security header sent more than once: 400;
     - OPTIONS: 403, so no CORS preflight ever succeeds (and no `Access-Control-*` header is ever sent);
-    - `Sec-Fetch-Site` other than `same-origin` or `none`: 403;
+    - `Sec-Fetch-Site` other than `same-origin` or `none`: 403, except a top-level link followed from another site
+      (GET or HEAD with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`: Slack, webmail, a sign-in
+      provider's redirect). That is safe because a GET changes nothing and the session cookie is SameSite=Lax;
+      a cross-site fetch, form post, frame or subresource is still refused;
     - an `Origin` that is not this instance's: 403;
     - every method but GET and HEAD: `Origin` present and `Content-Type: application/json`, else 403. A form post
       cannot carry a JSON content type, so no HTML form on another site, or this one, can make a change. `/mcp`
@@ -256,12 +270,12 @@ class RequestGate:
             await _refuse(scope, send, 403, "cross-origin requests are refused")
             return
         site = (_header_values(scope, b"sec-fetch-site") or [None])[0]
-        if site is not None and site.strip().lower() not in ("same-origin", "none"):
+        if site is not None and site.strip().lower() not in ("same-origin", "none") and not _top_level_link(scope):
             await _refuse(scope, send, 403, "cross-site requests are refused")
             return
         path = scope.get("path", "")
         machine = scope["type"] == "http" and path in MACHINE_PATHS
-        bearer = path == "/mcp" or path.startswith("/mcp/")
+        bearer = _bearer_path(path)
         origin = (_header_values(scope, b"origin") or [None])[0]
         if not machine and origin is not None and origin.strip().lower() not in self.origins:
             await _refuse(scope, send, 403, "requests from another origin are refused")
@@ -289,10 +303,14 @@ def client_ip(request: Request, cfg: ServerConfig) -> str | None:
 
 
 def current_session(request: Request) -> WebSession | None:
-    """The request's live session (loaded once per request), or None."""
+    """The request's live session (loaded once per request), or None. Always None under `/mcp`: the MCP takes a
+    bearer token only, so its routes can never be signed in by a cookie (and they skip CSRF)."""
     state = request.state
     if getattr(state, "dk_session_loaded", False):
         return state.dk_session
+    if _bearer_path(request.url.path):
+        state.dk_session, state.dk_session_loaded = None, True
+        return None
     app = request.app
     cookie = request.cookies.get(app.state.cfg.session_cookie)
     ws = None
@@ -305,7 +323,7 @@ def current_session(request: Request) -> WebSession | None:
 
 def _is_page(request: Request) -> bool:
     path = request.url.path
-    return request.method in SAFE and not (path == "/api" or path.startswith("/api/"))
+    return request.method in SAFE and not (path == "/api" or path.startswith("/api/") or _bearer_path(path))
 
 
 def require_session(request: Request) -> WebSession:
@@ -322,21 +340,22 @@ def require_session(request: Request) -> WebSession:
 
 def require_csrf(request: Request) -> None:
     """Every method but GET and HEAD carries `X-DocKitchen-CSRF` equal to the session's token, else 403. With no
-    session, only `POST /signin` may go on, with the pre-session token `GET /signin` set: the header equals the CSRF
+    session, only `POST /signin` may go on (with or without a live session), with the pre-session token `GET /signin` set: the header equals the CSRF
     cookie, and the server signed it (double submit). The exact `MACHINE_PATHS` skip this check (C4), and so does
     `/mcp`, which takes a bearer token and never a cookie. Set on every route app-wide, so no write can forget it."""
     path = request.url.path
-    if request.method in SAFE or path in MACHINE_PATHS or path == "/mcp" or path.startswith("/mcp/"):
+    if request.method in SAFE or path in MACHINE_PATHS or _bearer_path(path):
         return
     app = request.app
     cfg, key = app.state.cfg, app.state.keys.session
     given = request.headers.get(CSRF_HEADER)
-    if current_session(request) is not None:
-        if sessions.same(given, sessions.csrf_for(request.cookies.get(cfg.session_cookie), key)):
-            return
-    elif request.url.path in PRESESSION_PATHS:
-        if sessions.presession_ok(given, key) and sessions.same(given, request.cookies.get(cfg.csrf_cookie)):
-            return
+    live = current_session(request) is not None
+    if live and sessions.same(given, sessions.csrf_for(request.cookies.get(cfg.session_cookie), key)):
+        return
+    # /signin also takes the pre-session token while a session is live: a tab opened before signing in elsewhere.
+    if (path in PRESESSION_PATHS and sessions.presession_ok(given, key)
+            and sessions.same(given, request.cookies.get(cfg.csrf_cookie))):
+        return
     raise HTTPException(403, f"a change needs the {CSRF_HEADER} header")
 
 
