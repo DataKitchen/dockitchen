@@ -56,6 +56,8 @@ def _error_of(job: str, root: Path) -> str:
 def detail(st: dict, root: Path) -> str:
     """The panel's line under a job (the mockup's `detail`, `doneText` and "Stopped. Nothing was saved.")."""
     s = st.get("status")
+    if s == "queued":
+        return "Waiting to start"
     if s == "running":
         done, est = st.get("done_calls") or 0, st.get("estimate_calls")
         return f"{done} of {_plural(est, 'model call')} done" if est else f"{_plural(done, 'model call')} done"
@@ -107,13 +109,14 @@ def listing(root: Path, now: float | None = None) -> list[dict]:
     """Running jobs first (newest first), then the newest finished ones of the last 24 hours."""
     now = time.time() if now is None else now
     rows = jobs.list_jobs(root)
-    running = sorted((r for r in rows if r["status"] == "running"), key=_when, reverse=True)
-    ended = sorted((r for r in rows if r["status"] != "running" and now - _when(r) <= FINISHED_WITHIN),
+    running = sorted((r for r in rows if r["status"] in jobs.LIVE), key=_when, reverse=True)
+    ended = sorted((r for r in rows if r["status"] not in jobs.LIVE and now - _when(r) <= FINISHED_WITHIN),
                    key=_when, reverse=True)[:FINISHED_SHOWN]
     titles: dict = {}
     out = []
     for st in running + ended:
         row = {k: v for k, v in st.items() if k != "progress"}
+        row["live"] = st["status"] in jobs.LIVE         # the page asks this, never the status names
         row["title"] = title(st.get("doc"), titles)
         row["detail"] = detail(st, root)
         out.append(row)

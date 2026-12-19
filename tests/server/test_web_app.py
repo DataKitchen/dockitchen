@@ -220,7 +220,8 @@ def test_a_second_web_job_on_a_busy_document_is_409_with_the_busy_answer(served)
     first = post(app, "/api/docs/brief-only/draft")
     assert first.status == 200, first.text
     r = post(app, "/api/docs/brief-only/draft")
-    assert r.status == 409 and r.json()["job"] == first.json()["job"] and r.json()["error"].startswith("Busy:")
+    assert r.status == 409 and r.json() == {"error": f"job {first.json()['job']} is still running on brief-only",
+                                           "job": first.json()["job"]}
 
 
 def test_a_route_may_only_tighten_the_csp_with_a_sandbox_that_runs_nothing(served):

@@ -26,7 +26,8 @@
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
   function rightText(j) {
-    if (j.status === 'running') return leftText(j);
+    if (j.status === 'queued') return 'Queued';
+    if (j.live) return leftText(j);
     if (j.status === 'done') return 'Done at ' + hhmm(j.finished_at);
     if (j.status === 'cancelled') return 'Cancelled';
     if (j.status === 'failed') return 'Failed';
@@ -38,7 +39,7 @@
   function render() {
     var box = DK.jobsSlot.list;
     if (!box) return;
-    var running = rows.filter(function (j) { return j.status === 'running'; });
+    var running = rows.filter(function (j) { return j.live; });
     DK.jobsSlot.setCount(running.length);
     box.replaceChildren();
     if (!rows.length) { box.append(DK.emptyState('No jobs', 'Drafts, reviews and publishes you start show here with their progress.')); return; }
@@ -49,7 +50,7 @@
       var l1 = DK.el('div', 'l1');
       l1.append(DK.el('b', null, j.label), DK.el('span', 'jt', docTitle(j)), DK.el('span', 'r', rightText(j)));
       row.append(l1);
-      if (j.status === 'running') {
+      if (j.live) {
         var bar = DK.el('div', 'pbar');
         bar.setAttribute('role', 'progressbar');
         bar.setAttribute('aria-valuemin', '0');
@@ -64,7 +65,7 @@
       }
       var l3 = DK.el('div', 'l3');
       l3.append(DK.el('span', null, errors[j.job] || j.detail || ''));
-      if (j.status === 'running') {
+      if (j.live) {
         var c = DK.el('button', 'btn sm', cancelling[j.job] ? 'Cancelling…' : 'Cancel');
         c.type = 'button';
         c.setAttribute('aria-label', 'Cancel ' + String(j.label).toLowerCase() + ': ' + docTitle(j));
@@ -89,7 +90,7 @@
     return cur && cur.spec && cur.spec.docmode && cur.params ? cur.params[0] : null;
   }
   function running(doc) {
-    for (var i = 0; i < rows.length; i++) if (rows[i].doc === doc && rows[i].status === 'running') return rows[i];
+    for (var i = 0; i < rows.length; i++) if (rows[i].doc === doc && rows[i].live) return rows[i];
     return null;
   }
   function docbar() {
@@ -121,7 +122,7 @@
     });
     return pending;
   }
-  function running1(id) { return rows.some(function (j) { return j.job === id && j.status === 'running'; }); }
+  function running1(id) { return rows.some(function (j) { return j.job === id && j.live; }); }
 
   function cancel(id) {
     cancelling[id] = true;
@@ -148,7 +149,7 @@
   function tick() {             // the countdown in place: the rows (and a focused Cancel) stay as they are
     var box = DK.jobsSlot.list;
     rows.forEach(function (j) {
-      if (j.status !== 'running' || !box) return;
+      if (!j.live || !box) return;
       var row = box.querySelector('.job[data-job="' + j.job + '"]');
       if (!row) return;
       row.querySelector('.l1 .r').textContent = leftText(j);
@@ -158,7 +159,7 @@
     docbar();
   }
   setInterval(function () {      // a fetch every POLL while something runs; the countdown in between
-    if (!rows.some(function (j) { return j.status === 'running'; })) return;
+    if (!rows.some(function (j) { return j.live; })) return;
     if (Date.now() - fetchedAt >= POLL) refresh(); else tick();
   }, 1000);
   // after core.js's start (it registered its DOMContentLoaded listener first), so its zero count never wins
