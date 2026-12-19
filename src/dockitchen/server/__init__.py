@@ -121,30 +121,39 @@ SSL_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
 GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwise hold a shutdown forever
 
 
-def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) -> FastAPI:
+def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
+               mcp_keepalive_s: float | None = None) -> FastAPI:
     """The instance's FastAPI app. Middleware, outermost first: BodyLimit, SecurityHeaders, HostGate, HttpsOnly,
     RequestGate. Every route runs `gate.require_csrf` (set app-wide); the sign-in routes come from `signin.mount`, the
     OAuth metadata and endpoints from `oauth.metadata.mount` and `oauth.routes.mount` (`app.state.oauth`).
-    The lifespan starts the executor thread and stops it (Task 19 adds the MCP session manager). Raises ValueError
-    on a trusted proxy that is not an IP address."""
+    The MCP (`mcp_http.build`, its bearer tokens checked by the same `AuthorizationServer`) answers at "" after
+    every route (the router's fallback); the lifespan starts the executor thread and runs the MCP session manager. `mcp_keepalive_s`
+    shortens the SSE keep-alive (tests only). Raises ValueError on a trusted proxy that is not an IP address."""
     from fastapi import Depends, FastAPI, Request
     from fastapi.responses import JSONResponse
     from sqlalchemy.orm import sessionmaker
     from starlette.exceptions import HTTPException
 
     from dockitchen import __version__
-    from dockitchen.server import gate, middleware, ratelimit, signin
+    from dockitchen.server import gate, mcp_http, middleware, ratelimit, signin
     from dockitchen.server.oauth import metadata as oauth_metadata
     from dockitchen.server.oauth import routes as oauth_routes
     from dockitchen.server.oauth.server import AuthorizationServer
+    from dockitchen.server.verifier import AccessVerifier
 
     trusted = gate.trusted_proxies(cfg)
+
+    oauth_server = AuthorizationServer(cfg, keys)
+    sessions_of = sessionmaker(executor.engine, expire_on_commit=False)    # this instance's database
+    mcp_app, mcp_sessions = mcp_http.build(cfg, AccessVerifier(cfg, keys, oauth=oauth_server, sessionmaker=sessions_of),
+                                           executor, **({"keepalive_s": mcp_keepalive_s} if mcp_keepalive_s else {}))
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         executor.start()
         try:
-            yield
+            async with mcp_sessions.run():
+                yield
         finally:
             executor.stop()
 
@@ -153,7 +162,9 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) 
     app.state.cfg = cfg
     app.state.executor = executor
     app.state.keys = keys
-    app.state.sessionmaker = sessionmaker(executor.engine, expire_on_commit=False)   # this instance's database
+    app.state.sessionmaker = sessions_of
+    app.state.mcp_sessions = mcp_sessions
+    app.state.mcp_bearer_limiter = mcp_app.state.bearer_limiter
     app.state.backoff = ratelimit.Backoff()
 
     @app.exception_handler(HTTPException)
@@ -166,7 +177,10 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) 
 
     signin.mount(app, cfg)
     oauth_metadata.mount(app, cfg)
-    oauth_routes.mount(app, cfg, AuthorizationServer(cfg, keys))
+    oauth_routes.mount(app, cfg, oauth_server)
+    # The MCP at "", after every web route (and /static, Task 16): the router's fallback, so it stays behind every
+    # route whenever that route is added (a Mount at "" would shadow routes added after it).
+    app.router.default = mcp_app
 
     # add_middleware is last-in, outermost: add them innermost first.
     app.add_middleware(gate.RequestGate, origins=gate.allowed_origins(cfg))

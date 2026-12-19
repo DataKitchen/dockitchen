@@ -45,6 +45,9 @@ from dockitchen.server.oauth import tokens
 from dockitchen.server.oauth.models import OAuth2AuthorizationCode, OAuth2Client, OAuth2ClientAuthMethod, OAuth2Token
 
 LOG = logging.getLogger("dockitchen.server")
+# authlib logs every issued token and code at DEBUG ("Issue token {...}"): never let its DEBUG records through, whatever
+# level the root logger has (tokens never appear in logs).
+logging.getLogger("authlib").setLevel(logging.INFO)
 
 CLIENT_AUTH_METHODS = [m.value for m in OAuth2ClientAuthMethod]
 
@@ -359,7 +362,7 @@ class AuthorizationServer(_AuthlibServer):
     def verify_access(self, session: Session, token: str) -> Account:
         """The account behind a bearer token on this instance's MCP. Raises tokens.InvalidToken unless the token is a
         valid access JWT for `cfg.mcp_url` whose row exists, is unrevoked and unexpired, names the same account, and
-        that account is `active`."""
+        that account is `active`; tokens.AccountInactive (an InvalidToken) when only the last check fails."""
         claims = tokens.decode_access(self.keys.token, token, self.audience)
         row = session.scalars(select(OAuth2Token).where(OAuth2Token.jti == claims["jti"])
                               .execution_options(populate_existing=True)).first()
@@ -367,8 +370,10 @@ class AuthorizationServer(_AuthlibServer):
                 or str(row.account_id) != claims["sub"]):
             raise tokens.InvalidToken("token not live")
         account = session.get(Account, row.account_id, populate_existing=True)
-        if account is None or account.state != "active":
+        if account is None:
             raise tokens.InvalidToken("account not active")
+        if account.state != "active":
+            raise tokens.AccountInactive("account not active")
         return account
 
     # ---- authlib's hooks

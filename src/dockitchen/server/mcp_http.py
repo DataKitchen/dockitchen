@@ -1,0 +1,281 @@
+# Ported from dataops-testgen testgen/mcp/server.py (Apache-2.0, DataKitchen, Inc.)
+"""The MCP over streamable HTTP at `/mcp`: `build(cfg, verifier, executor)` gives the Starlette app (mounted at ""
+after every web route, as the original server's app factory mounts its own) and its `StreamableHTTPSessionManager`
+(run by the FastAPI lifespan).
+
+The tools are `mcp_tools`, served by the SDK's low-level `Server` (their JSON schemas are hand-written and
+`mcp_tools.check` enforces them, so FastMCP's signature-built schemas do not fit). Around it, the pieces
+`FastMCP.streamable_http_app()` assembles at mcp 1.30.0:
+
+- `AuthenticationMiddleware` with a `BearerAuthBackend` on `AccessVerifier` (the token's audience is checked again
+  against this instance's `/mcp` URL), then `AuthContextMiddleware`;
+- `RequireAuthMiddleware` on `/mcp`: no valid token is a 401 whose `WWW-Authenticate` names the protected-resource
+  metadata Task 18 serves (RFC 9728), which is what makes Claude Code offer its sign-in link. A live token whose
+  account is pending or disabled is a 403 (signing in again cannot help);
+- `TransportSecuritySettings` allowing only this instance's Host and Origin values (`gate.allowed_hosts`,
+  `gate.allowed_origins`).
+
+Failed bearer attempts are limited per client address (`BEARER_FAILURES` in `BEARER_WINDOW_S`, then 429). Every call
+is authenticated; the account (role included) is read from the database on every request, never from the token or
+the client. A tool runs on a worker thread as that account (`Requester`, via "mcp"); a job tool goes to the server's
+executor (`submit`), and its busy or over-budget answer comes back as a normal tool result. Every result names the
+instance. Long-lived SSE streams carry a keep-alive comment every `SSE_KEEPALIVE_S` seconds, so a proxy does not
+close an idle stream. Tokens never reach a log.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from importlib import resources
+
+import mcp.types as types
+from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, BearerAuthBackend, RequireAuthMiddleware
+from mcp.server.auth.routes import build_resource_metadata_url
+from mcp.server.fastmcp.server import StreamableHTTPASGIApp
+from mcp.server.lowlevel import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.exceptions import McpError
+from pydantic import AnyHttpUrl
+from sse_starlette.sse import EventSourceResponse
+from starlette.applications import Starlette
+from starlette.authentication import AuthenticationError
+from starlette.middleware import Middleware
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.requests import HTTPConnection
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from dockitchen import __version__, mcp_tools
+from dockitchen.identity import Requester, normalize
+from dockitchen.server import gate, middleware, ratelimit, workers
+from dockitchen.server.busy import BudgetExceeded, Busy
+from dockitchen.server.config import ServerConfig, resolved_backend
+from dockitchen.server.mcp_errors import MCPPermissionDenied, MCPUserError, mcp_error_handler
+from dockitchen.server.verifier import AccessVerifier, AccountInactive, CallingAccount, current_account
+
+LOG = logging.getLogger("dockitchen.server.mcp")
+# sse-starlette logs every chunk it sends at DEBUG, which is tool output: never let that reach the server's log.
+logging.getLogger("sse_starlette").setLevel(logging.INFO)
+
+MCP_PATH = "/mcp"
+SSE_KEEPALIVE_S = 30
+BEARER_FAILURES = 30
+BEARER_WINDOW_S = 60
+ADMIN_PREFIX = "admin_"
+
+TOOL_NOTES = (
+    "Tools that make steps (draft, run_step, review, apply_points, make_image; branch, loop and replay with yes: "
+    "true) queue a background job and return its id at once: call job_status until it says done or failed, then "
+    "job_result for the step it made. A document busy with another job answers busy (who, since when): wait and try "
+    "again. branch, loop and replay with yes: false only show the plan and its model calls: show it and ask before "
+    "running it. Arguments are data: names must match their patterns, and free text (instructions, review points, "
+    "comment bodies) is passed through files.")
+
+
+def skill_text(cfg: ServerConfig) -> str:
+    """The MCP instructions: the `dockitchen` skill (`SKILL.md`) as installed with this server's version, its front
+    matter dropped, after a header naming the instance, the version and how the tools work."""
+    text = resources.files("dockitchen").joinpath("data/agents/SKILL.md").read_text(encoding="utf-8")
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            text = text[end + 4:].lstrip("\n")
+    head = (f"DocKitchen server, instance {cfg.instance!r}, version {__version__}: every tool works in this "
+            f"instance's workspace and every result names the instance ({cfg.instance}). {TOOL_NOTES}")
+    return f"{head}\n\n{text}"
+
+
+class _Limited(AuthenticationError):
+    def __init__(self, wait: int):
+        super().__init__("too many failed bearer attempts")
+        self.wait = wait
+
+
+class _Backend(BearerAuthBackend):
+    """The SDK's bearer backend, with failed attempts limited per client address. A request with no bearer at all is
+    not a failed attempt (it is how a client discovers the sign-in)."""
+
+    def __init__(self, verifier, *, resource_server_url, limiter: ratelimit.RateLimiter):
+        super().__init__(verifier, resource_server_url=resource_server_url)
+        self.limiter = limiter
+
+    async def authenticate(self, conn: HTTPConnection):
+        header = conn.headers.get("authorization")
+        if not header or not header.lower().startswith("bearer "):
+            return None
+        key = ratelimit.address_key(conn.client.host if conn.client else None)
+        wait = self.limiter.retry_after(key)
+        if wait:
+            raise _Limited(wait)
+        result = await super().authenticate(conn)
+        if result is None and not self.limiter.allow(key):
+            raise _Limited(self.limiter.retry_after(key) or 1)
+        return result
+
+
+class _JsonRpcGate:
+    """In front of the SDK's transport, for a POST: a body that is not UTF-8 JSON is a parse error (-32700) and a
+    JSON array (a batch, which this protocol version does not have) an invalid request (-32600), each with `id` null
+    and status 400, before the SDK sees it (it would answer a bad byte with 500 and a non-standard id). Anything else
+    goes on with its body replayed. The body is already bounded by `middleware.BodyLimit`."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    @staticmethod
+    async def _fail(send, code: int, message: str) -> None:
+        body = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}).encode()
+        await send({"type": "http.response.start", "status": 400,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+        chunks = []
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunks.append(message.get("body", b""))
+            if not message.get("more_body"):
+                break
+        body = b"".join(chunks)
+        try:
+            parsed = json.loads(body.decode("utf-8"))
+        except UnicodeDecodeError:
+            await self._fail(send, types.PARSE_ERROR, "parse error: the body is not UTF-8")
+            return
+        except ValueError:
+            await self._fail(send, types.PARSE_ERROR, "parse error: the body must hold one JSON object")
+            return
+        if isinstance(parsed, list):
+            await self._fail(send, types.INVALID_REQUEST, "batches are not supported: send one JSON object per request")
+            return
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+def _on_auth_error(_conn: HTTPConnection, exc: Exception) -> JSONResponse:
+    if isinstance(exc, _Limited):
+        return JSONResponse({"error": "too many failed sign-in attempts: try again later"}, 429,
+                            headers={"retry-after": str(exc.wait)})
+    if isinstance(exc, AccountInactive):
+        return JSONResponse({"error": "account not active"}, 403)
+    return JSONResponse({"error": "invalid token"}, 401)
+
+
+def requester_for(who: CallingAccount | None) -> Requester:
+    """The `Requester` a job of `who` runs as (git author and Requested-by trailer). Raises MCPUserError when there
+    is no account or it cannot be one (fail closed)."""
+    if who is None:
+        raise MCPUserError("this call has no signed-in account")
+    try:
+        return Requester(user_id=normalize(who.user_id) or "user", name=who.name or who.user_id, email=who.email,
+                         via="mcp")
+    except ValueError as e:
+        LOG.warning("account %s cannot run jobs: %s", who.user_id, e)
+        raise MCPUserError("this account cannot run jobs: ask an admin to fix its name or email") from None
+
+
+def _caller(server: Server) -> CallingAccount | None:
+    """The account the transport authenticated for the request carrying this message."""
+    try:
+        request = server.request_context.request
+    except LookupError:
+        request = None
+    user = request.scope.get("user") if request is not None else None
+    if not isinstance(user, AuthenticatedUser):
+        return None
+    info = (user.access_token.claims or {}).get("account")
+    return CallingAccount(**info) if isinstance(info, dict) else None
+
+
+def build_server(cfg: ServerConfig, executor) -> Server:
+    """The low-level MCP `Server` for one instance: `list_tools` and `call_tool` over `mcp_tools`."""
+    server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg))
+    backend = resolved_backend(cfg)
+
+    def submit(req):
+        return executor.submit(req)
+
+    @server.list_tools()
+    async def list_tools() -> list[types.Tool]:
+        who = _caller(server)
+        admin = who is not None and who.role == "admin"
+        return [types.Tool(name=t["name"], description=t["description"], inputSchema=t["inputSchema"],
+                           annotations=types.ToolAnnotations(**t["annotations"]))
+                for t in mcp_tools.listing() if admin or not t["name"].startswith(ADMIN_PREFIX)]
+
+    def run(name: str, arguments: dict, who: CallingAccount) -> dict:
+        token = current_account.set(who)
+        try:
+            requester = requester_for(who)
+            try:
+                return mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
+                                      instance=cfg.instance, backend=backend)
+            except (Busy, BudgetExceeded) as e:
+                return mcp_tools.result({**e.result, "instance": cfg.instance})
+        finally:
+            current_account.reset(token)
+
+    @server.call_tool(validate_input=False)     # mcp_tools.check enforces the schemas
+    async def call_tool(name: str, arguments: dict) -> types.CallToolResult:
+        return types.CallToolResult.model_validate(await guarded(name, arguments))
+
+    @mcp_error_handler
+    async def guarded(name: str, arguments: dict) -> dict:
+        who = _caller(server)
+        if who is None:
+            raise MCPUserError("this call has no signed-in account")
+        if name.startswith(ADMIN_PREFIX) and who.role != "admin":
+            raise MCPPermissionDenied(f"{name} needs the admin role")
+        LOG.info("tool %s called by %s", name, who.user_id)
+        return await workers.run_on_worker_thread(run, name, arguments or {}, who)
+
+    sdk_handler = server.request_handlers[types.CallToolRequest]
+
+    async def checked(req: types.CallToolRequest):
+        """An unknown tool is a JSON-RPC error (-32602), not a tool result."""
+        if req.params.name not in mcp_tools.TOOLS:
+            raise McpError(types.ErrorData(code=types.INVALID_PARAMS, message=f"unknown tool: {req.params.name}"))
+        return await sdk_handler(req)
+
+    server.request_handlers[types.CallToolRequest] = checked
+    return server
+
+
+def build(cfg: ServerConfig, verifier: AccessVerifier, executor, *,
+          keepalive_s: float = SSE_KEEPALIVE_S) -> tuple[Starlette, StreamableHTTPSessionManager]:
+    """The MCP app and its session manager for one instance. `keepalive_s` is the SSE keep-alive interval (tests
+    shorten it)."""
+    # The SDK makes its SSE responses with sse-starlette's defaults: the keep-alive comment interval is the class's.
+    EventSourceResponse.DEFAULT_PING_INTERVAL = keepalive_s
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                         allowed_hosts=sorted(gate.allowed_hosts(cfg)),
+                                         allowed_origins=sorted(gate.allowed_origins(cfg)))
+    manager = StreamableHTTPSessionManager(app=build_server(cfg, executor), security_settings=security,
+                                           max_request_body_size=middleware.MAX_BODY)
+    resource = AnyHttpUrl(cfg.mcp_url)
+    routes = [Route(MCP_PATH, endpoint=RequireAuthMiddleware(_JsonRpcGate(StreamableHTTPASGIApp(manager)), [],
+                                                             build_resource_metadata_url(resource)))]
+    limiter = ratelimit.RateLimiter(BEARER_FAILURES, BEARER_WINDOW_S)
+    stack = [
+        Middleware(AuthenticationMiddleware, backend=_Backend(verifier, resource_server_url=resource, limiter=limiter),
+                   on_error=_on_auth_error),
+        Middleware(AuthContextMiddleware),
+    ]
+    app = Starlette(routes=routes, middleware=stack)
+    app.state.bearer_limiter = limiter
+    return app, manager

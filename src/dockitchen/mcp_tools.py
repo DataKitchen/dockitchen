@@ -513,8 +513,20 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], request
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def call(name: str, arguments: dict, root: Path, requester=None) -> dict:
-    """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result."""
+def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Submit | None = None,
+         instance: str | None = None, backend: str = "") -> dict:
+    """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result. With `instance` (the server),
+    the result's object names it. With `submit` (the server's executor), a job tool is not started here but handed
+    to `submit` as a `jobs.JobRequest` for `backend`, asked by `requester`, which must then be set: without it the
+    call is refused (fail closed). Whatever `submit` raises (the server's busy and budget answers) goes to the caller,
+    so this module never imports a server module (C15)."""
+    out = _call(name, arguments, root, requester, submit, backend)
+    if instance is not None:
+        out = result({**out["structuredContent"], "instance": instance})
+    return out
+
+
+def _call(name: str, arguments: dict, root: Path, requester, submit, backend: str) -> dict:
     tool = TOOLS[name]
     arguments = {} if arguments is None else arguments
     try:
@@ -531,6 +543,12 @@ def call(name: str, arguments: dict, root: Path, requester=None) -> dict:
             return result(_error(f"job {live} is still running on {doc}: wait until job_status says it is done, "
                                  f"then {name} again"))
     if tool.job and arguments.get("yes", True):
+        if submit is not None:
+            if requester is None:
+                return result(_error("internal: a job needs the account that asks for it"))
+            req = jobs.JobRequest(tool=name, doc=doc, calls=calls, files=files, requester=requester, backend=backend,
+                                  estimate_calls=jobs.estimate_calls(name, arguments, root))
+            return result({**submit(req), "next": "poll job_status until it is done or failed, then read job_result"})
         try:
             started = jobs.start(root, name, arguments.get("doc"), calls, files, requester=requester)
         except jobs.JobError as e:

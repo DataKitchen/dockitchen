@@ -28,6 +28,11 @@ class InvalidToken(Exception):
     """Not an access token this instance issued for this audience, or no longer valid."""
 
 
+class AccountInactive(InvalidToken):
+    """A live access token whose account is no longer `active` (pending or disabled): the MCP answers 403, not 401,
+    since signing in again cannot help."""
+
+
 def now() -> int:
     """Epoch seconds. Every OAuth time goes through here, so tests can move the clock."""
     return int(time.time())
