@@ -56,8 +56,9 @@ def refuse_local(doc: str) -> None:
     from dockitchen import workspace
     try:
         s = workspace.settings()
-    except workspace.WorkspaceError:
-        return
+    except workspace.WorkspaceError as e:       # fail closed: a workspace file we cannot read may name team documents
+        raise workspace.WorkspaceError(
+            f"cannot check whether {doc} is a team document, so the local step is refused: {e}") from None
     if is_team(s, doc):
         raise workspace.WorkspaceError(REFUSAL.format(doc=doc))
 

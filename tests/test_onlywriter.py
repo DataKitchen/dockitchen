@@ -126,3 +126,45 @@ def test_enforce_exits_1(ws):
     commit_file(ws, f"docs/{DOC}/heads.yaml")
     assert cli(ws, "check-writer", "--base", base, "--head", "HEAD")[0] == 0
     assert cli(ws, "check-writer", "--base", base, "--head", "HEAD", "--enforce")[0] == 1
+
+
+def _docs(f) -> list[str]:
+    return sorted(p.name for p in f.docs.iterdir() if p.is_dir())
+
+
+def test_batch_onto_team_doc_refused_and_writes_nothing(ws, tmp_path):
+    set_team(ws, ["fresh-post"])
+    csv = tmp_path / "rows.csv"
+    csv.write_text("doc,title,audience\nfresh-post,A title,engineers\n")
+    before = _docs(ws)
+    code, out, err = cli(ws, "batch", "post", str(csv), "--yes")
+    assert code == 2 and onlywriter.REFUSAL.format(doc="fresh-post") in out + err
+    assert _docs(ws) == before
+    set_team(ws, "all")
+    code, out, err = cli(ws, "batch", "post", str(csv), "--yes")
+    assert code == 2 and _docs(ws) == before
+    code, out, err = cli(ws, "batch", "post", str(csv), "--yes", env={"DOCKITCHEN_SERVER": "1"})
+    assert code == 0 and "fresh-post" in _docs(ws), out + err
+
+
+def test_nested_command_checks_its_own_documents(ws, monkeypatch):
+    """A step-making command run inside another (depth > 0) is refused for a team document too."""
+    from dockitchen.engine import stepcmd
+    import argparse
+    set_team(ws, [DOC])
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(ws.root))
+    monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
+    monkeypatch.setattr(stepcmd, "_depth", 1)
+    with pytest.raises(workspace.WorkspaceError, match="team document"):
+        stepcmd.before("add", argparse.Namespace(doc=DOC))
+
+
+def test_broken_workspace_file_fails_closed(ws, monkeypatch):
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(ws.root))
+    monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
+    (ws.root / workspace.FILE).write_text("team_documents: [unclosed\n")
+    workspace._load.cache_clear()
+    with pytest.raises(workspace.WorkspaceError, match="team_documents|cannot|read"):
+        onlywriter.refuse_local(DOC)
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    onlywriter.refuse_local(DOC)        # a server worker is exempt
