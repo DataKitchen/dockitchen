@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import os
 import plistlib
-import pwd
 import re
 import shlex
 import sys
@@ -75,6 +74,7 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
     workers write ~/.claude, ~/.config, ~/.cache, ~/.local and ~/.claude.json (which Claude Code replaces by rename,
     so a bind of the file alone would not do)."""
     if account and home is None:
+        import pwd          # POSIX only; a service is installed on Linux
         home = Path(pwd.getpwnam(account).pw_dir)
     for p in (venv, config, cfg.state_dir, cfg.workspace):
         if re.search(r"\s", str(p)):
@@ -192,6 +192,7 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
     if system and os.geteuid() != 0:
         raise ServiceError("--system writes /etc/systemd/system: run it as root (sudo)")
     if account:
+        import pwd
         try:
             entry = pwd.getpwnam(account)
         except KeyError:

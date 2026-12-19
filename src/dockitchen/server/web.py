@@ -275,7 +275,6 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     web = Web(cfg=cfg, root=Path(cfg.workspace).resolve(), static=static, with_site=cfg.single_user)
     app.state.web = web
     bridge.set_root(web.root)
-    bridge.set_executor(app.state.executor.submit, resolved_backend(cfg))     # B2: jobs go through the server's rules
     for r in list(routes.ROUTES):
         add_route(app, r)
     for pattern in routes.PAGES:
@@ -288,6 +287,7 @@ def start(app: FastAPI) -> None:
     from dockitchen import workspace
     web: Web = app.state.web
     web.stopping.clear()
+    bridge.set_executor(app.state.executor.submit, resolved_backend(web.cfg))     # B2: jobs go through the server's rules
     os.environ[workspace.ENV] = str(web.root)       # in-process reads and every child command use this workspace
     if web.with_site and (web.root / site.SITE).is_dir():
         web.site_root = site.make_root()

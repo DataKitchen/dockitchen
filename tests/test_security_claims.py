@@ -50,12 +50,12 @@ CLAIMS: dict[str, str] = {
     "step-no-backend-key": "tests/test_step_protocol.py::test_a_step_may_not_declare_a_backend_key_as_a_secret",
     "command-no-shell": "tests/test_destinations.py::test_command_runs_without_a_shell",
     "command-timeout": "tests/test_destinations.py::test_command_timeout_kills_the_whole_process_group",
-    "app-local-only": "tests/app/test_security.py::test_binds_127_0_0_1_only",
+    "app-local-only": "tests/server/test_web_security.py::test_binds_127_0_0_1_only",
     "app-token": "tests/test_security_claims.py::test_app_token_per_launch",
-    "app-host-check": "tests/app/test_security.py::test_bad_host_421",
+    "app-host-check": "tests/server/test_serve_boot.py::test_bad_host_421",
     "app-csrf": "tests/test_security_claims.py::test_app_refuses_cross_site_changes",
-    "app-no-cors": "tests/app/test_security.py::test_options_403_and_no_cors_headers_anywhere",
-    "app-csp": "tests/app/test_security.py::test_security_headers_on_every_response",
+    "app-no-cors": "tests/server/test_web_security.py::test_options_403_and_no_cors_headers_anywhere",
+    "app-csp": "tests/server/test_web_security.py::test_security_headers_on_every_response",
     "app-site-private": "tests/app/test_server.py::test_site_folder_is_private_and_unpredictable",
 }
 
