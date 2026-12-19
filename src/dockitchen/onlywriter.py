@@ -20,11 +20,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from dockitchen.engine import config
+
 REFUSAL = ("{doc} is a team document: change it through the server (its web app, or Claude Code over the MCP). "
            "Local steps are refused so the server stays the only writer.")
 
-# Paths under a team document's folder that only the server may change.
-WATCHED = ("recipe/steps/", "recipe/seed.md", "heads.yaml", "state.yaml", "writer.yaml", "published.json")
+# Paths under a team document's folder that only the server may change (the state file under both of its names; the
+# names live in engine/config.py).
+WATCHED = ("recipe/steps/", "recipe/seed.md", "heads.yaml", config.STATE, config.OLD_STATE, "published.json")
 
 # git's %G? codes, said in words
 _STATUS = {"N": "not signed", "B": "bad signature", "U": "good signature, signer not trusted", "X": "signature expired",
@@ -50,12 +53,20 @@ def is_team(settings, doc: str) -> bool:
 
 
 def refuse_local(doc: str) -> None:
-    """Raise WorkspaceError(REFUSAL) when `doc` is a team document and this is not a server worker."""
+    """Raise WorkspaceError(REFUSAL) when `doc` is a team document and this is not a server worker. With no
+    workspace file there are no team documents, so the step is allowed; a workspace file that exists but cannot be
+    read or parsed fails closed (it may name team documents)."""
     if not doc or os.environ.get("DOCKITCHEN_SERVER") == "1":
         return
     from dockitchen import workspace
     try:
-        s = workspace.settings()
+        root = workspace.workspace_root()
+    except workspace.WorkspaceError:
+        return      # no workspace at all: there is no team_documents list, so no document is a team document
+    if not (root / workspace.FILE).is_file():
+        return      # a workspace folder with no workspace file names no team documents either
+    try:
+        s = workspace.settings(root)
     except workspace.WorkspaceError as e:       # fail closed: a workspace file we cannot read may name team documents
         raise workspace.WorkspaceError(
             f"cannot check whether {doc} is a team document, so the local step is refused: {e}") from None
@@ -133,6 +144,8 @@ def main(argv: list[str]) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    from dockitchen import jsonout
+    jsonout.put(findings=[{"commit": f.commit, "path": f.path, "reason": f.reason} for f in findings])
     for f in findings:
         print(f.line())
     if findings:

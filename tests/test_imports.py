@@ -102,11 +102,14 @@ SRC = PKG.parent
 # the document was published. Page behaviour only; nothing reaches a recorded step input.
 # 2026-12-19 (Step 2.6 Task 25): instructions.html's Set up tab and library.html's install box start the app with
 # `dockitchen serve --config <file> --single-user` instead of the retired `dockitchen app` (page text only).
+# 2026-12-19 (Step 2.6 Task 37): flow_canvas.html's Publish box and template_viewer.html's destination help no longer
+# word a `claude-session` destination (that `runs` value is retired), and a destination flow_canvas.html lists from the
+# page defaults to `server-queue` (page behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "6d2e8005015acbe5376e3c0d03e92fca110fe4d36d8b9c22d51bfa422422bf93",
+    "flow_canvas.html": "5645b371e6f134740f6c2e9a813f1c09ba810b02b552dbbcf85d6b876d15b0f3",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
-    "template_viewer.html": "6bae43d5bb666eb0acaf7f52439ffc54a94adf1b866cb1bbb799fa5643804f92",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
+    "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",
     "engine/templates/draft.md": "da0056e0672613374e250c39cf94394fe24ad1ab432d6e57911fefaa7a038429",
     "engine/templates/judge.md": "4654ae0a2522b24aa060148913c7e85e2e5835051fbbbee29827c1ac74976eab",

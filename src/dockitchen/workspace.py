@@ -172,7 +172,9 @@ class Settings:
                 "plugins": {k: s(v) for k, v in self.plugins.items()},
                 "include_labels": self.include_labels, "kind_accent": self.kind_accent, "library_title": self.library_title,
                 "site_hero_script": self.site_hero_script, "publisher_kinds": self.publisher_kinds,
-                "voice_references": list(self.voice_references)}
+                "voice_references": list(self.voice_references),
+                "team_documents": self.team_documents if isinstance(self.team_documents, str)
+                else list(self.team_documents)}
 
     def layers(self, kind: str) -> tuple[Path, ...]:
         """The folders holding `kind` (templates, personas, destinations), first wins: the workspace's own, then the

@@ -81,6 +81,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `canvases` | `canvases.json` | `docs` |
 | `check-replay` | `check-replay.json` | `documents`, `differ` |
 | `check-shape` | `check-shape.json` | `doc`, `step`, `problems` |
+| `check-writer` | `check-writer.json` | `findings` |
 | `checkout` | `checkout.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `ci` | `ci.json` | `items`, `pr` |
 | `claim` | `claim.json` | `claim`, `commit`, `pushed` |

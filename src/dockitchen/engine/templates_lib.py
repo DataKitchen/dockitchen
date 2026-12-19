@@ -461,7 +461,7 @@ def load_destination(name: str) -> dict:
         raise TemplateError("; ".join(errs))
     if data["name"] != name:
         raise TemplateError(f"{f}: name is {data['name']!r}, the file is {name!r}")
-    if data["how"] == "command":       # a destination file is workspace content: it may ask only for PUBLISH_* secrets
+    if data.get("how") == "command":       # a destination file is workspace content: it may ask only for PUBLISH_* secrets
         from dockitchen.publishers.command import secret_problems
         problems = secret_problems(data.get("settings") or {})
         if problems:
