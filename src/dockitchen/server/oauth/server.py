@@ -121,6 +121,18 @@ def _check_resource(server: AuthorizationServer, resource) -> None:
         raise InvalidTargetError(description=f"resource must be {server.audience}")
 
 
+def revoke_account_tokens(session: Session, account_id, now: int) -> int:
+    """Revoke every live OAuth access and refresh token of an account (disabled, tokens revoked by an admin, an
+    authenticator replaced: Task 30). Personal access tokens are `pat.revoke_all`'s. Returns how many rows changed;
+    the caller commits."""
+    live = (OAuth2Token.account_id == account_id) & (OAuth2Token.kind == "oauth")
+    ids = set(session.scalars(select(OAuth2Token.id).where(
+        live, (OAuth2Token.access_revoked_at == 0) | (OAuth2Token.refresh_revoked_at == 0))))
+    session.execute(update(OAuth2Token).where(live, OAuth2Token.access_revoked_at == 0).values(access_revoked_at=now))
+    session.execute(update(OAuth2Token).where(live, OAuth2Token.refresh_revoked_at == 0).values(refresh_revoked_at=now))
+    return len(ids)
+
+
 def _revoke_family(family_id, now: int) -> int:
     """Revoke every live access and refresh token of a family. Returns the rows changed."""
     session = _session()
@@ -360,20 +372,24 @@ class AuthorizationServer(_AuthlibServer):
             return response
 
     def verify_access(self, session: Session, token: str) -> Account:
-        """The account behind a bearer token on this instance's MCP. Raises tokens.InvalidToken unless the token is a
-        valid access JWT for `cfg.mcp_url` whose row exists, is unrevoked and unexpired, names the same account, and
-        that account is `active`; tokens.AccountInactive (an InvalidToken) when only the last check fails."""
+        """The account behind a bearer token on this instance's MCP, checked in this order: the token is a valid
+        access JWT for `cfg.mcp_url` whose row exists and names the same account (else tokens.InvalidToken); that
+        account is `active` (else tokens.AccountInactive, an InvalidToken: 403, even for a revoked token, since
+        disabling an account revokes its tokens, B3); the row is unrevoked and unexpired (else tokens.InvalidToken)."""
         claims = tokens.decode_access(self.keys.token, token, self.audience)
         row = session.scalars(select(OAuth2Token).where(OAuth2Token.jti == claims["jti"])
                               .execution_options(populate_existing=True)).first()
-        if (row is None or row.access_revoked_at or row.is_expired() or row.aud != self.audience
-                or str(row.account_id) != claims["sub"]):
+        if row is None or row.aud != self.audience or str(row.account_id) != claims["sub"]:
             raise tokens.InvalidToken("token not live")
         account = session.get(Account, row.account_id, populate_existing=True)
         if account is None:
             raise tokens.InvalidToken("account not active")
+        # The account's state first (B3): disabling an account also revokes its tokens (Task 30), and its holder
+        # still hears 403 "account not active" (signing in again cannot help), not 401.
         if account.state != "active":
             raise tokens.AccountInactive("account not active")
+        if row.access_revoked_at or row.is_expired():
+            raise tokens.InvalidToken("token not live")
         return account
 
     # ---- authlib's hooks

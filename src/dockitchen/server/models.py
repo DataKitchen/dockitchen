@@ -1,6 +1,7 @@
 """ORM classes for the base schema (`dbupgrade/0001_base.sql`) and later tables, each added with its migration:
 `WebSession` (`0002_sessions.sql`), `AuditRecord` (`0006_audit.sql`). `Account.username`, `join_reason` and
-`requested_at` come with `0007_join.sql`; `totp_last_step` with `0008_totp.sql`."""
+`requested_at` come with `0007_join.sql`; `totp_last_step` with `0008_totp.sql`; `must_change_password` and
+`google_sub` with `0009_password_reset.sql`."""
 from __future__ import annotations
 
 import datetime as dt
@@ -47,6 +48,8 @@ class Account(Base):
     join_reason: Mapped[str | None] = mapped_column(Text)
     requested_at: Mapped[dt.datetime | None] = mapped_column(_TS)
     totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    google_sub: Mapped[str | None] = mapped_column(Text, unique=True)
 
 
 class Job(Base):

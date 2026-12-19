@@ -108,3 +108,21 @@ def test_0008_keeps_existing_accounts(engine, tmp_path):
     with engine.connect() as conn:
         row = conn.execute(text("SELECT user_id, state, password_hash, totp_secret, totp_last_step FROM account")).one()
     assert tuple(row) == ("owner", "active", "h", None, None)
+
+
+def test_0009_keeps_existing_accounts(engine, tmp_path):
+    """Task 30: an account made at 0008 survives 0009 with no forced change and no Google sub, so its next sign-in is
+    unchanged and its first Google sign-in links it by email."""
+    import shutil
+    for f in sorted(dbupgrade.SCRIPTS.glob("*.sql")):
+        if int(f.name[:4]) <= 8:
+            shutil.copy(f, tmp_path / f.name)
+    assert dbupgrade.upgrade(engine, tmp_path) == 8
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO account (id, user_id, email, name, method, role, state, password_hash) "
+                          "VALUES (gen_random_uuid(), 'owner', 'owner@example.com', 'Owner', 'password', 'admin', "
+                          "'active', 'h')"))
+    assert dbupgrade.upgrade(engine) >= 9
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT user_id, password_hash, must_change_password, google_sub FROM account")).one()
+    assert tuple(row) == ("owner", "h", False, None)

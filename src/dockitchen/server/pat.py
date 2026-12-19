@@ -147,16 +147,22 @@ _SHAPE = re.compile(r"^dkp_[a-z][a-z0-9-]*_[A-Za-z0-9_-]{20,}$")
 
 def verify(session: Session, token: str, instance: str) -> Account | None:
     """The account a live personal access token of `instance` belongs to, or None (unknown, revoked, expired, another
-    instance's). The account may be inactive: the caller (`verifier`) answers that with 403, not 401."""
+    instance's). The account may be inactive: the caller (`verifier`) answers that with 403, not 401. An inactive
+    account's token is returned (to be refused with 403) even once revoked: disabling an account revokes its tokens
+    (Task 30), and the holder still hears why (B3)."""
     if not isinstance(token, str) or not _SHAPE.match(token) or not token.startswith(f"{PREFIX}{instance}_"):
         return None
     row = session.scalars(select(OAuth2Token).where(OAuth2Token.token_hash == tokens.sha256(token),
                                                     OAuth2Token.kind == "pat")).first()
     now = tokens.now()
-    if row is None or row.access_revoked_at or row.issued_at + row.expires_in <= now:
+    if row is None:
         return None
     account = session.get(Account, row.account_id)
     if account is None:
+        return None
+    if account.state != "active":
+        return account
+    if row.access_revoked_at or row.issued_at + row.expires_in <= now:
         return None
     if row.last_used is None or row.last_used <= now - LAST_USED_EVERY_S:
         row.last_used = now

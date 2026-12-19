@@ -32,10 +32,11 @@ MARKER = "<!--DK:PAGES-->"
 PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DOC, "job": mcp_tools.JOB,
           "comment": mcp_tools.COMMENT, "version": mcp_tools.VERSION, "target": mcp_tools.DOC,
           "token_id": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "account": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}
 
 PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/instructions",
-         "/docs/{doc}",
+         "/admin", "/docs/{doc}",
          "/docs/{doc}/steps/{step}")
 
 
@@ -84,6 +85,7 @@ class Route:
     regex: re.Pattern
     names: tuple[str, ...]
     handler: Callable[[Request], Any]
+    role: str | None = None     # on a server, the role the signed-in account needs (one dependency, before the handler)
 
 
 ROUTES: list[Route] = []
@@ -106,8 +108,10 @@ def compile_pattern(pattern: str) -> tuple[re.Pattern, tuple[str, ...]]:
     return re.compile("".join(out) + r"\Z"), tuple(names)
 
 
-def route(method: str, pattern: str):
-    """Register the decorated function for `method` (GET, POST, ...) on `pattern`."""
+def route(method: str, pattern: str, role: str | None = None):
+    """Register the decorated function for `method` (GET, POST, ...) on `pattern`. `role` ("admin"): the server
+    refuses the route, with 403 and a `denied` audit row, to any other account before the handler runs (B16 ruling
+    13: the check is one dependency, `gate.require_role`, never a line inside the handler)."""
     method = method.upper()
 
     def add(fn):
@@ -116,9 +120,9 @@ def route(method: str, pattern: str):
             if r.method == method and r.pattern == pattern:
                 if (r.handler.__module__, r.handler.__qualname__) != (fn.__module__, fn.__qualname__):
                     raise ValueError(f"route {method} {pattern} is registered twice")
-                ROUTES[i] = Route(method, pattern, regex, names, fn)       # the same module imported again
+                ROUTES[i] = Route(method, pattern, regex, names, fn, role)       # the same module imported again
                 return fn
-        ROUTES.append(Route(method, pattern, regex, names, fn))
+        ROUTES.append(Route(method, pattern, regex, names, fn, role))
         return fn
     return add
 

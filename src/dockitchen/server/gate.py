@@ -30,7 +30,7 @@ from dockitchen.server.config import ServerConfig, is_loopback
 from dockitchen.server.models import WebSession
 
 MACHINE_PATHS = ("/oauth/register", "/oauth/token", "/oauth/revoke")
-PRESESSION_PATHS = ("/signin", "/signin/join", "/signin/totp")   # the writes a browser makes before it has a session (double submit)
+PRESESSION_PATHS = ("/signin", "/signin/join", "/signin/totp", "/signin/password")   # the writes a browser makes before it has a session (double submit)
 CSRF_HEADER = "X-DocKitchen-CSRF"
 SAFE = ("GET", "HEAD")
 ONCE = (b"origin", b"sec-fetch-site", b"content-type", b"content-length", b"x-dockitchen-csrf")
@@ -393,15 +393,17 @@ def require_csrf(request: Request) -> None:
     raise HTTPException(403, f"a change needs the {CSRF_HEADER} header")
 
 
-def require_role(role: str):
-    """A dependency: a live session whose account has `role` or a higher one (admin over user), else 403."""
+def require_role(role: str, route: str | None = None):
+    """A dependency: a live session whose account has `role` or a higher one (admin over user), else 403 and a
+    `denied` row. `route`: the route's pattern, so each route's refusal is recorded (throttled per account, reason and
+    route: a bounded set, unlike the raw path)."""
     if role not in _ROLE_RANK:
         raise ValueError(f"unknown role {role!r}")
 
     def check(request: Request, ws: WebSession = Depends(require_session)) -> WebSession:
         if _ROLE_RANK.get(ws.account.role, -1) < _ROLE_RANK[role]:
             audit.record_denied(request.app.state.sessionmaker, ws.account, reason=f"needs the {role} role",
-                                method=request.method, path=request.url.path[:200])
+                                method=request.method, path=request.url.path[:200], throttle=route)
             raise HTTPException(403, f"this needs the {role} role")
         return ws
     return check

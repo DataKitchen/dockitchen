@@ -176,10 +176,6 @@ def get_settings(req: Request) -> dict:
 
 def _post_server_models(req: Request, wanted: dict) -> dict:
     from dockitchen.server import audit, db, settings_models
-    if req.account.role != "admin":
-        audit.record_denied(db._require(), req.account, reason="needs the admin role", method=req.method,
-                            path=req.path)
-        raise ApiError(403, "only an admin can change the server's models")
     cfg = req.server.cfg
     was = _server_models(req)
     changes = {ROLE_KEYS[k]: v for k, v in wanted.items() if v != was[k]}
@@ -196,7 +192,7 @@ def _post_server_models(req: Request, wanted: dict) -> dict:
     return {"models": _server_models(req)}
 
 
-@route("POST", "/api/settings/models")
+@route("POST", "/api/settings/models", role="admin")
 def post_models(req: Request) -> dict:
     body = req.body if isinstance(req.body, dict) else {}
     unknown = sorted(set(body) - set(ROLE_KEYS))
