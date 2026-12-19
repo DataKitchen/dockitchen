@@ -15,7 +15,7 @@ from app.http import (CSRF, Live, cookie, get, post, request, set_cookies, sign_
                       write_headers)
 from dockitchen import portable
 from dockitchen.app import routes
-from dockitchen.server import web
+from dockitchen.server import ratelimit, web
 
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
 
@@ -77,13 +77,17 @@ def test_wrong_password_401(served):
     pre = set_cookies(page)
     sent = {"Origin": s["url"], "Content-Type": "application/json", CSRF: token,
             "Cookie": f"{cfg.csrf_cookie}={pre[cfg.csrf_cookie]}"}
-    for n, body in enumerate(({"email": "owner@example.com", "password": "nope-nope-nope"},
-                              {"email": "owner@example.com", "password": "correct horse battery "},
-                              {"email": "nobody@example.com", "password": "correct horse battery"})):
+    for body in ({"email": "owner@example.com", "password": "nope-nope-nope"},
+                 {"email": "owner@example.com", "password": "correct horse battery "},
+                 {"email": "nobody@example.com", "password": "correct horse battery"}):
+        s["app"].state.backoff = ratelimit.Backoff()        # each variant is judged by its credentials, not the limiter
         r = request(port, "POST", "/signin", sent, json.dumps(body))
-        assert r.status == 401 if n == 0 else r.status in (401, 429), body
+        assert r.status == 401, body
         assert r.header("Set-Cookie") is None
         assert body["password"] not in r.text
+    # and the limiter itself answers the next quick failure
+    r = request(port, "POST", "/signin", sent, json.dumps(body))
+    assert r.status == 429
     assert request(port, "GET", "/api/workspace").status == 401
 
 

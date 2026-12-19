@@ -176,3 +176,64 @@ def test_the_site_preview_is_single_user_and_read_only(served, tmp_path, monkeyp
     s["app"].state.web.stopping.set()
     web.stop(s["app"])
     assert not out.exists() and web_state.site_port is None
+
+
+# ---------- B2: a job the web app starts goes through the server's rules (the executor), as an MCP job does
+
+def _job_rows(s):
+    from sqlalchemy import select
+
+    from dockitchen.server.models import Job
+    with s["app"].state.sessionmaker() as db:
+        return list(db.scalars(select(Job)))
+
+
+def test_a_web_started_job_carries_the_resolved_backend_and_the_account(served):
+    from dockitchen.server.config import resolved_backend
+    s = served()
+    app = signed_in(s)
+    r = post(app, "/api/docs/brief-only/draft")
+    assert r.status == 200, r.text
+    rows = _job_rows(s)
+    assert [(j.id, j.tool, j.doc, j.requester_id, j.via, j.backend) for j in rows] == [
+        (r.json()["job"], "draft", "brief-only", "owner", "app", resolved_backend(s["cfg"]))]
+    assert r.json()["status"] in ("queued", "running")
+
+
+def test_a_web_started_job_over_budget_is_refused(served):
+    from dataclasses import replace
+
+    from dockitchen.server.config import Budgets
+    s = served()
+    app = signed_in(s)
+    ex = s["app"].state.executor
+    ex.cfg = replace(ex.cfg, budgets=Budgets(daily_calls=0, api_monthly_usd=500.0))
+    r = post(app, "/api/docs/brief-only/draft")
+    assert r.status == 429, r.text
+    assert "budget" in r.json()["error"]
+    assert _job_rows(s) == []
+
+
+def test_a_second_web_job_on_a_busy_document_is_409_with_the_busy_answer(served):
+    s = served()
+    app = signed_in(s)
+    first = post(app, "/api/docs/brief-only/draft")
+    assert first.status == 200, first.text
+    r = post(app, "/api/docs/brief-only/draft")
+    assert r.status == 409 and r.json()["job"] == first.json()["job"] and r.json()["error"].startswith("Busy:")
+
+
+def test_a_route_may_only_tighten_the_csp_with_a_sandbox_that_runs_nothing(served):
+    sandbox = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
+    for n, (policy, kept) in enumerate(((sandbox, True), ("sandbox allow-scripts allow-same-origin; default-src 'none'", False),
+                         ("sandbox allow-scripts", False), ("SANDBOX allow-same-origin", False),
+                         ("default-src *", False))):
+        routes.route("GET", "/api/test-csp")(lambda req, p=policy: Raw(b"<svg/>", "image/svg+xml", {"Content-Security-Policy": p}))
+        try:
+            app = signed_in(served(f"csp{n}"))
+            csp = get(app, "/api/test-csp").header("Content-Security-Policy")
+        finally:
+            routes.ROUTES[:] = [r for r in routes.ROUTES if r.pattern != "/api/test-csp"]
+        assert (csp == policy) is kept, (policy, csp)
+        if not kept:
+            assert csp.startswith("default-src 'self'; script-src 'self' 'nonce-")

@@ -40,7 +40,7 @@ from dockitchen.app import bridge, command, routes, site, watch
 from dockitchen.app.routes import ApiError, Raw, Request, Stream
 from dockitchen.identity import Requester, normalize
 from dockitchen.server import gate, sessions
-from dockitchen.server.config import ServerConfig
+from dockitchen.server.config import ServerConfig, resolved_backend
 
 LOG = logging.getLogger("dockitchen.server.web")
 
@@ -275,6 +275,7 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     web = Web(cfg=cfg, root=Path(cfg.workspace).resolve(), static=static, with_site=cfg.single_user)
     app.state.web = web
     bridge.set_root(web.root)
+    bridge.set_executor(app.state.executor.submit, resolved_backend(cfg))     # B2: jobs go through the server's rules
     for r in list(routes.ROUTES):
         add_route(app, r)
     for pattern in routes.PAGES:
@@ -302,6 +303,7 @@ def start(app: FastAPI) -> None:
 def stop(app: FastAPI) -> None:
     web: Web = app.state.web
     web.stopping.set()
+    bridge.set_executor(None, "")
     if web.cfg.single_user:
         command._remove(web.root, web, web.previous)
     if web.site_root is not None:

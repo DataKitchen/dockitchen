@@ -87,7 +87,7 @@ def wait_done(app, job, timeout=60):
     while time.time() < end:
         jobs = get(app, "/api/jobs").json()["jobs"]
         st = next((j for j in jobs if j["job"] == job), None)
-        if st and st["status"] != "running":
+        if st and st["status"] not in ("running", "queued"):
             return st
         time.sleep(0.3)
     raise AssertionError("the job did not finish")

@@ -58,6 +58,16 @@ def security_headers(nonce: str, *, path: str = "", hsts: bool = False) -> list[
     return out
 
 
+_SANDBOX_LOOSENERS = (b"allow-scripts", b"allow-same-origin")
+
+
+def _strict_sandbox(policy: bytes) -> bool:
+    """Is `policy` a `sandbox` policy that lets nothing run: it starts with the `sandbox` directive and names neither
+    `allow-scripts` nor `allow-same-origin` anywhere (either would let an uploaded SVG run script as this origin)."""
+    low = policy.lower().strip()
+    return low.split(b";")[0].split()[:1] == [b"sandbox"] and not any(t in low for t in _SANDBOX_LOOSENERS)
+
+
 def _state(scope: Scope) -> dict:
     return scope.setdefault("state", {})
 
@@ -119,7 +129,8 @@ class BodyLimit:
 class SecurityHeaders:
     """Make a fresh CSP nonce per request into `request.state.csp_nonce`, and set the CSP (with that nonce) and the
     other security headers on every response, replacing any copy the app set: each is sent exactly once. The one policy
-    a route may set itself is a `sandbox` one (an uploaded SVG: no script, no frame access), which stands in for ours."""
+    a route may set itself is a strict `sandbox` one (an uploaded SVG: no script, no frame access, never
+    `allow-scripts` or `allow-same-origin`), which stands in for ours."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -135,8 +146,8 @@ class SecurityHeaders:
             if message["type"] == "http.response.start":
                 ours = security_headers(nonce, path=scope.get("path", ""), hsts=bool(state.get("hsts")))
                 own_csp = next((v for k, v in message.get("headers", [])
-                                if k.lower() == b"content-security-policy" and v.lower().startswith(b"sandbox")), None)
-                if own_csp is not None:     # a route may only tighten: a `sandbox` policy (user SVG) replaces ours
+                                if k.lower() == b"content-security-policy" and _strict_sandbox(v)), None)
+                if own_csp is not None:     # a route may only tighten: a strict `sandbox` policy (user SVG) replaces ours
                     ours = [(k, own_csp if k == b"content-security-policy" else v) for k, v in ours]
                 kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in OWNED]
                 if any(k.lower() == b"cache-control" for k, _ in kept):     # a route's own Cache-Control wins

@@ -104,11 +104,11 @@ def wait_done(page, doc: str, job: str, timeout: float = 90) -> dict:
         rows = page.evaluate("() => DK.api('/api/jobs').then((r) => r.jobs)")
         row = next((r for r in rows if r.get("job") == job), None)
         assert row is not None, f"job {job} is not listed"
-        if row["status"] != "running":
+        if row["status"] not in ("running", "queued"):
             break
         assert time.time() < deadline, f"the job on {doc} did not finish"
         time.sleep(0.4)
-    page.wait_for_function("() => !(DK.jobs && DK.jobs.running && DK.jobs.running(%s))" % json.dumps(doc), timeout=30000)
+    page.wait_for_function("() => !(DK.jobs && DK.jobs.running && DK.jobs.running(%s))" % json.dumps(doc), timeout=60000)
     settled(page)
     return state(page, doc)
 
