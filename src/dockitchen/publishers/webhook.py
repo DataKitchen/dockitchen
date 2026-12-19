@@ -6,6 +6,7 @@ is success and the record is `{status}`; anything else fails with the reason."""
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlunsplit
@@ -45,6 +46,14 @@ def safe_reason(err: BaseException, url: str) -> str:
     return reason
 
 
+SERVER_SECRET_PREFIX = "PUBLISH_"
+
+
+def on_server() -> bool:
+    """True in `dockitchen serve` and in the workers it starts."""
+    return "1" in (os.environ.get("DOCKITCHEN_SERVER"), os.environ.get("DOCKITCHEN_SERVER_JOB"))
+
+
 class WebhookDestination:
     name = "webhook"
     CONTRACT_SETTINGS = {"url": "http://127.0.0.1:9/contract"}
@@ -57,6 +66,11 @@ class WebhookDestination:
         secret = settings.get("secret")
         if secret is not None and (not isinstance(secret, str) or not secret):
             problems.append("webhook secret must be the name of a key (an environment variable or keychain entry)")
+        elif secret and on_server() and not secret.startswith(SERVER_SECRET_PREFIX):
+            # a destination file is workspace content: on a server it may name only a PUBLISH_* variable, never a model
+            # key or anything else the server holds, and never a keychain entry
+            problems.append(f"webhook secret {secret} is refused on a server: name an environment variable that "
+                            f"starts with {SERVER_SECRET_PREFIX}")
         return problems
 
     def preview(self, doc, settings: dict) -> str:
@@ -76,7 +90,7 @@ class WebhookDestination:
         name = settings.get("secret")
         if name:
             from dockitchen import keys
-            value = keys.get(name)
+            value = os.environ.get(name) if on_server() else keys.get(name)      # a server never reads the keychain
             if not value:
                 raise ValueError(f"webhook secret {name} is not set (environment variable or keychain entry)")
             headers["Authorization"] = f"Bearer {value}"

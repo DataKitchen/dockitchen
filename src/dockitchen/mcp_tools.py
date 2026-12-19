@@ -599,6 +599,7 @@ def _add_versions() -> None:
 
 _add_versions()
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
+SERVER_JOBS = ("request_publish",)     # a request only locally; a job when the server's executor takes it (Task 24)
 STOP_ON_STOP = ("edit", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
 WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image")    # sync tools that would change what a running job works on
 
@@ -771,9 +772,6 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
         else:
             calls = tool.calls(arguments)
             files = tool.files(arguments) if tool.files else {}
-        check(tool, arguments)
-        calls = tool.calls(arguments)
-        files = tool.files(arguments) if tool.files else {}
         as_job = tool.job
         if name in SERVER_JOBS and submit is not None:
             calls, files, as_job = _publish_calls(arguments), _publish_files(arguments), True

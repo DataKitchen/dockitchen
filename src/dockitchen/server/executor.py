@@ -403,6 +403,8 @@ class Executor:
         out = backend_env.worker_env("", requester, self.root, user_config=settings_models.worker_config(self.cfg),
                                      extra=backend_env.tuning())
         out["DOCKITCHEN_SERVER_JOB"] = "1"
+        out["DOCKITCHEN_SERVER"] = "1"
+        out["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"      # no OS keychain lookup from a publish worker
         out.update(self._destination_secrets(job))
         return out
 

@@ -69,7 +69,7 @@ def test_publish_from_app_publishes_at_once(served):
     body = r.json()
     assert body["queued"] is False and body["job"] and body["target"] == "page"
     out = s["cfg"].workspace / "out" / "from-the-app.md"
-    assert "Draft" in wait_file(out) or out.read_text()
+    assert "# A title" in wait_file(out) or jc.DRAFT.split("\n", 1)[0].lstrip("# ") in out.read_text()
     row = wait_done(s)
     assert (row.tool, row.status, row.requester_id, row.via) == ("publish", "done", "owner", "app")
     assert not list((s["cfg"].workspace / DOC).glob("publish_requests/*"))      # no request file: not the git queue
@@ -220,30 +220,153 @@ def test_destination_secret_only_in_publish_worker(served, tmp_path, monkeypatch
     assert "SERVER_ONLY_TOKEN" not in env[sent["hooked"]]
 
 
-def test_a_publish_never_pushes_the_website_repo(served, tmp_path):
-    """The website repo is the site's `site_repo`: the server writes into it and may commit, never pushes it."""
-    s = served()
-    ws = s["cfg"].workspace
-    bare = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
-    git = lambda *a: subprocess.run(["git", *a], cwd=ws, check=True, capture_output=True, text=True).stdout
-    git("remote", "add", "origin", str(bare))
-    before = git("ls-remote", "origin")
+def git_in(path: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=path, check=True, capture_output=True, text=True).stdout
+
+
+def shim_git(tmp_path: Path, monkeypatch) -> Path:
+    """A `git` ahead of the real one on PATH (workers inherit it) that logs `<cwd> <args>` of every call."""
     shim = tmp_path / "bin"
     shim.mkdir()
     log = tmp_path / "git-calls.log"
-    real = shutil.which("git")
-    (shim / "git").write_text(f'#!/bin/sh\necho "$@" >> {log}\nexec {real} "$@"\n')
+    (shim / "git").write_text(f'#!/bin/sh\necho "$PWD $@" >> {log}\nexec {shutil.which("git")} "$@"\n')
     (shim / "git").chmod(0o755)
-    os.environ["PATH"] = f"{shim}{os.pathsep}{os.environ['PATH']}"
-    try:
-        app = signed_in(s)
-        r = post(app, f"/api/docs/{DOC}/publish", {"target": "page", "version": version_of(app), "notes": "slug: nopush"})
-        assert r.status == 200, r.text
-        wait_file(ws / "out" / "nopush.md")
-        wait_done(s)
-    finally:
-        os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
+    monkeypatch.setenv("PATH", f"{shim}{os.pathsep}{os.environ['PATH']}")
+    return log
+
+
+def test_a_publish_never_pushes_the_website_repo(served, tmp_path, monkeypatch):
+    """`site/` is the website repo: a repo of its own with its own bare remote. A publish through the `website`
+    destination, with `git.sync: auto` on, writes the page into it and pushes nothing there. (Checked by adding a
+    `git push` to publishers/website.py: this test then fails on the shim log and on the remote's refs.)"""
+    s = served()
+    ws = s["cfg"].workspace
+    site, site_remote, ws_remote = ws / "site", tmp_path / "site.git", tmp_path / "ws.git"
+    for bare in (site_remote, ws_remote):
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    site.mkdir()
+    git_in(site, "init", "-q", "-b", "main")
+    (site / "index.md").write_text("home\n")
+    git_in(site, "add", "-A")
+    git_in(site, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "site")
+    git_in(site, "remote", "add", "origin", str(site_remote))
+    git_in(site, "push", "-q", "origin", "main")
+    (ws / ".gitignore").write_text((ws / ".gitignore").read_text() + "\nsite/\n" if (ws / ".gitignore").is_file() else "site/\n")
+    (ws / "org" / "destinations" / "web.yaml").write_text(yaml.safe_dump(
+        {"name": "web", "label": "Web", "runs": "server-queue", "how": "website",
+         "settings": {"site_dir": "site", "section": "pages"}}, sort_keys=False))
+    (ws / "dockitchen.workspace.yaml").write_text(yaml.safe_dump({**(yaml.safe_load(
+        (ws / "dockitchen.workspace.yaml").read_text()) or {}), "git": {"sync": "auto"}, "site_repo": "site"}))
+    git_in(ws, "add", "-A")
+    git_in(ws, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "site and auto sync")
+    git_in(ws, "remote", "add", "origin", str(ws_remote))
+    git_in(ws, "push", "-q", "-u", "origin", "HEAD")
+    site_before = git_in(site, "ls-remote", "origin")
+    log = shim_git(tmp_path, monkeypatch)
+    app = signed_in(s)
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "web", "version": version_of(app), "notes": "slug: to-the-site"})
+    assert r.status == 200, r.text
+    page = site / "pages" / "to-the-site.md"
+    assert "doc: draft-ready" in wait_file(page)            # the files landed in the site repo's working tree
+    assert wait_done(s).status == "done"
     calls = log.read_text().splitlines() if log.is_file() else []
-    assert not [c for c in calls if c.split()[:1] == ["push"] or " push" in f" {c}"], calls
-    assert git("ls-remote", "origin") == before
+    assert any(c.startswith(str(ws.resolve())) or c.startswith(str(ws)) for c in calls)     # the shim saw the sync run
+    pushes = [c for c in calls if c.split(" ", 1)[1:] and c.split(" ", 1)[1].split()[:1] == ["push"]]
+    assert not [c for c in pushes if Path(c.split(" ", 1)[0]).resolve().is_relative_to(site.resolve())], pushes
+    assert git_in(site, "ls-remote", "origin") == site_before
+    assert "pages/" in git_in(site, "status", "--porcelain")      # written, not committed or pushed by the server
+
+
+def test_publish_lock_on_a_published_version_holds(served):
+    """A document published to a website is locked from prune (existing rule): the publish job's step locks it."""
+    s = served()
+    ws = s["cfg"].workspace
+    (ws / "site").mkdir()
+    (ws / "org" / "destinations" / "web.yaml").write_text(yaml.safe_dump(
+        {"name": "web", "label": "Web", "runs": "server-queue", "how": "website",
+         "settings": {"site_dir": "site", "section": "pages"}}, sort_keys=False))
+    app = signed_in(s)
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "web", "version": version_of(app), "notes": "slug: locked"})
+    assert r.status == 200, r.text
+    assert wait_done(s).status == "done"
+    code, out, err = jc.run_json(["prune", DOC, "s001", "--json"], dict(os.environ), ws)
+    assert code != 0 and "published to the website" in out + err, (code, out, err)
+    assert (ws / "site" / "pages" / "locked.md").is_file()
+
+
+class Hits:
+    """A local HTTP server that records every request it gets."""
+
+    def __init__(self):
+        import http.server
+        import threading
+        hits = self.hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                hits.append((self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        self.srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_port}/hook"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+
+
+def test_webhook_secret_outside_publish_prefix_refused(served, monkeypatch):
+    """On a server a webhook's `secret` may name only a PUBLISH_* variable: ANTHROPIC_API_KEY (in the server's env) is
+    refused before any request, from the box and in the worker, and the OS keychain is never read."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-should-never-leave-0123456789")
+    s = served()
+    hits = Hits()
+    try:
+        ws = s["cfg"].workspace
+        (ws / "org" / "destinations" / "leaky.yaml").write_text(yaml.safe_dump(
+            {"name": "leaky", "label": "Leaky", "runs": "server-queue", "how": "webhook",
+             "settings": {"url": hits.url, "secret": "ANTHROPIC_API_KEY"}}, sort_keys=False))
+        app = signed_in(s)
+        r = post(app, f"/api/docs/{DOC}/publish", {"target": "leaky", "version": version_of(app)})
+        assert r.status == 409 and "PUBLISH_" in r.json()["error"], r.text
+        # the worker refuses too, when the job is submitted past the box
+        ex = s["app"].state.executor
+        me = Requester("owner", "Owner", "owner@example.com", "app", "owner")
+        step, sha = publish.pinned(DOC, None)
+        calls, files = publish.calls_for(DOC, step, "leaky", {}, sha)
+        ex.submit(jobs.JobRequest(tool="publish", doc=DOC, calls=calls, files=files, requester=me, backend="",
+                                  estimate_calls=0))
+        row = wait_done(s)
+        assert row.status == "failed" and "PUBLISH_" in (row.error or ""), (row.status, row.error)
+    finally:
+        hits.close()
+    assert hits.hits == []
+
+
+def test_webhook_never_reads_the_keychain_on_a_server(monkeypatch):
+    from dockitchen import keys
+    from dockitchen.publishers.webhook import WebhookDestination
+    reads = []
+
+    class Fake:
+        @staticmethod
+        def get_password(service, name):
+            reads.append(name)
+            return "from-the-keychain"
+    monkeypatch.setattr(keys, "_keyring", lambda: Fake)
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    monkeypatch.delenv("PUBLISH_ONLY_IN_KEYCHAIN", raising=False)
+    hits = Hits()
+    try:
+        doc = type("D", (), {})()
+        dest = WebhookDestination()
+        for secret, why in (("ANTHROPIC_API_KEY", "refused on a server"), ("PUBLISH_ONLY_IN_KEYCHAIN", "is not set")):
+            with pytest.raises(ValueError) as e:
+                dest.publish(doc, {"url": hits.url, "secret": secret})
+            assert why in str(e.value)
+    finally:
+        hits.close()
+    assert reads == [] and hits.hits == []
