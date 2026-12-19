@@ -55,6 +55,18 @@ def executor():
     return srv.executor, resolved_backend(srv.cfg)
 
 
+def busy(doc: str) -> dict | None:
+    """The busy answer for `doc` on this request's server (who runs what on it, since when, `activity` the page's line:
+    "Bea (via Claude Code) is running a review"); None when no job holds it, or there is no server."""
+    srv = current_server.get()
+    ex = getattr(srv, "executor", None) if srv is not None else None
+    if ex is None:
+        return None
+    from dockitchen.server.busy import activity
+    answer = ex.busy_answer(doc)
+    return {**answer, "activity": activity(answer)} if answer is not None else None
+
+
 def root() -> Path:
     if _root is None:
         raise RuntimeError("the app's workspace root is not set (bridge.set_root)")

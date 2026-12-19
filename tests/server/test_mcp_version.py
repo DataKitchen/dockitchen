@@ -205,7 +205,7 @@ def test_edit_changed_paragraph_returns_conflict_and_changes_nothing(client):
     assert client.steps() == steps and client.main() == head
     assert client.text_at(head)[pid] == "Their version."
     schema = next(t for t in client.raw.request("tools/list")["result"]["tools"] if t["name"] == "edit")["inputSchema"]
-    assert "on_conflict" not in schema["properties"]            # Task 34 adds it
+    assert "on_conflict" in schema["properties"]                # Task 34 added it
 
 
 def test_edit_gone_paragraph_is_a_conflict_with_no_text(client):

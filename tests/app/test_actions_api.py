@@ -132,30 +132,20 @@ def test_rebuild_edits_and_comments(ws, app, started):
     assert '1. On p1 ("Some words."): Say who it is for.' in job["files"]["comments.md"]
 
 
-def test_rebuild_edits_on_two_drafts(ws, app, started):
-    """Edits chain only on the same draft: an edit on another draft goes after that draft."""
+def test_rebuild_edits_all_go_on_the_current_draft(ws, app, started):
+    """Step 2.6 Task 34: every hand edit goes on the current draft, each chained onto the one before, never after the
+    step it was made on (which branched the document without anyone asking). This replaces Step 2.5's rule that edits
+    chain per draft. An edit on a step that never ran is refused, and nothing starts."""
     doc = "commented"
     _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
-        {"step": "s001", "target": "p1", "text": "a"}, {"step": "s001", "target": "p2", "text": "b"},
-        {"step": "s002", "target": "p1", "text": "c"}, {"step": "s002", "target": "p2", "text": "d"}]}))
+        {"step": "s001", "target": "p1", "text": "a"}, {"step": "s001", "target": "p2", "text": "b"}]}))
     (job,) = started.jobs
     afters = [next(a for a in c if a.startswith("--after=")) for c in job["calls"] if c[:3] == ["add", doc, "edit"]]
-    assert afters == ["--after=s001", "--after={step}", "--after=s002", "--after={step}"]
+    assert afters == ["--after=s001", "--after={step}"]
     assert job["estimate"] is None                      # hand edits only: no model call
-
-
-def test_rebuild_interleaved_edits_chain_per_draft(ws, app, started):
-    """Edits A, B, A: the second A edit chains onto the first A edit (the edits run grouped by draft)."""
-    doc = "commented"
-    _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [
-        {"step": "s001", "target": "p1", "text": "a1"}, {"step": "s002", "target": "p1", "text": "b1"},
-        {"step": "s001", "target": "p2", "text": "a2"}]}))
-    (job,) = started.jobs
-    adds = [c for c in job["calls"] if c[:3] == ["add", doc, "edit"]]
-    afters = [next(a for a in c if a.startswith("--after=")) for c in adds]
-    texts = [job["files"][next(a for a in c if a.startswith("--body-file="))[len("--body-file={file:"):-1]]
-             for c in adds]
-    assert list(zip(afters, texts)) == [("--after=s001", "a1"), ("--after={step}", "a2"), ("--after=s002", "b1")]
+    r = post(app, f"/api/docs/{doc}/rebuild", {"edits": [{"step": "s002", "target": "p1", "text": "c"}]})
+    assert r.status == 409 and r.json()["error"].startswith("s002 is not a step of commented that has run"), r.text
+    assert len(started.jobs) == 1
 
 
 def test_rebuild_with_comments_and_picks_order(ws, app, started):

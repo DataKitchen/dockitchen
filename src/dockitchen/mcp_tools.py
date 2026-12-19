@@ -282,8 +282,27 @@ def version_for(arguments, root: Path) -> str | None:
         return None
 
 
-def _made(folder: Path, step: str) -> str:
-    """Who made `step` and what it is, for the read-again message: "Pat's edit at 2026-12-18 15:30 UTC"."""
+def _job_that_made(root: Path | None, doc: str, step: str) -> tuple[str, str] | None:
+    """(who asked, what it was) of the job whose run added `step` to `doc`: ("Owner", "rebuild"); None when no job did
+    (the command line, or a job folder that is gone)."""
+    d = Path(root) / jobs.DIR if root is not None else None
+    if d is None or not d.is_dir():
+        return None
+    for folder in sorted((p for p in d.iterdir() if p.is_dir() and jobs.ID_RE.fullmatch(p.name)), reverse=True):
+        try:
+            job = jobs._load(folder)
+        except jobs.JobError:
+            continue
+        if job.get("doc") == doc and step in (job.get("added_steps") or []):
+            who = (job.get("requester") or {}).get("name") if isinstance(job.get("requester"), dict) else None
+            return str(who or "someone"), jobs.label(job.get("tool")).lower()
+    return None
+
+
+def _made(folder: Path, step: str, root: Path | None = None) -> str:
+    """Who made `step` and what it is, for the read-again message: "Pat's rebuild at 2026-12-18 15:30 UTC". A step a
+    job added is named by the job (the person who asked, the action they ran: "Owner's rebuild"); any other by the
+    step (its author, its action)."""
     import datetime as dt
     from dockitchen.engine import ids
     from dockitchen.engine.steps import load_step
@@ -292,7 +311,13 @@ def _made(folder: Path, step: str) -> str:
     if path is None:
         return "someone's earlier change"
     st = load_step(path)
-    who = str(st.extra.get("by") or "").split(" (for ")[0].strip()
+    by = str(st.extra.get("by") or "")
+    asked = re.search(r"\(for ([^<()]+?) <", by)          # "owner (for Owner <owner@example.com> (app))"
+    who = (asked.group(1) if asked else by.split(" (for ")[0]).strip()
+    action = st.action
+    job = _job_that_made(root, folder.name, step)
+    if job is not None:
+        who, action = job
     m = re.fullmatch(r"s(\d{12})-([a-z0-9]{1,16})", step)
     when = None
     if m:
@@ -303,7 +328,7 @@ def _made(folder: Path, step: str) -> str:
         who = who or m.group(2)
     if when is None:
         when = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
-    return f"{who or 'someone'}'s {st.action} at {when:%Y-%m-%d %H:%M} UTC"
+    return f"{who or 'someone'}'s {action} at {when:%Y-%m-%d %H:%M} UTC"
 
 
 def _stale(tool: Tool, arguments: dict, root: Path) -> dict | None:
@@ -315,7 +340,7 @@ def _stale(tool: Tool, arguments: dict, root: Path) -> dict | None:
     head = _main(folder)
     if head is None or head == arguments[key]:
         return None
-    return _error(f"this document changed since your last read ({_made(folder, head)}); read it again")
+    return _error(f"this document changed since your last read ({_made(folder, head, root)}); read it again")
 
 
 def _document_at(folder: Path, step: str):
@@ -328,11 +353,29 @@ def _document_at(folder: Path, step: str):
     return Document.parse(path.read_text(encoding="utf-8")) if path is not None else None
 
 
-def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
-    """The edit step on the current draft, once its paragraph is unchanged since the step the edit was based on."""
+def _norm(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def section_of(document, para: str) -> str | None:
+    """The id of the heading above `para` in `document`: the section it sits in. None when it is not in the document
+    or sits above every heading (or the heading has no id)."""
+    section = None
+    for e in document.elements:
+        if e.kind == "heading":
+            section = e.id or None
+        elif e.id == para:
+            return section
+    return None
+
+
+def _check_paragraph(root: Path, doc: str, base: str, para: str) -> tuple[dict | None, str]:
+    """Is paragraph `para` unchanged on the current draft since step `base`? (conflict result or None, the
+    paragraph's id on the current draft). A paragraph whose id the current draft does not carry but whose text it holds
+    unchanged under another id (a rebuild whose model dropped the id markers: the Task 3 decision) is that paragraph,
+    unchanged. ArgError for no such document, a base that has not run, or a paragraph in neither."""
     from dockitchen.engine import heads
     from dockitchen.engine.runner import _target_text, edit_base
-    doc, para, base = a["doc"], a["paragraph"], a["version"]
     folder = _folder(root, doc)
     head = _main(folder)
     if head is None:
@@ -344,20 +387,78 @@ def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
     if now is None:
         raise ArgError(f"{doc} has no draft yet, so there is nothing to edit")
 
-    def element(document):
+    def element(document, pid):
         try:
-            return document.get(para)
+            return document.get(pid)
         except KeyError:
             return None
-    before, current = element(then), element(now)
+    before, current = element(then, para), element(now, para)
     if before is None and current is None:
         raise ArgError(f"arguments.paragraph: {para} is not in the document")
+    if before is not None and current is None and before.kind == "paragraph":
+        known = set(then.ids())
+        same = [e for e in now.elements if e.kind == "paragraph" and e.id and e.id not in known
+                and _norm(e.text) == _norm(before.text)]
+        if len(same) == 1:
+            return None, same[0].id
     if before is None or current is None or edit_base(then, "paragraph", para) != edit_base(now, "paragraph", para):
-        raise _Early({"conflict": True, "paragraph": para,
-                      "current_text": None if current is None else _target_text(current),
-                      "base_text": None if before is None else _target_text(before), "version": head, "line": f"{para} changed while you were editing; read it again"})
-    scope = "image" if para.startswith("img:") else "paragraph"
-    return [["add", doc, "edit", f"--scope={scope}", f"--target={para}", f"--after={head}",
+        out = {"conflict": True, "paragraph": para,
+               "current_text": None if current is None else _target_text(current),
+               "base_text": None if before is None else _target_text(before), "version": head,
+               "line": f"{para} changed while you were editing; read it again"}
+        if current is None:
+            section = section_of(then, para)
+            out["offer"] = {"comment_on": section if section and element(now, section) is not None else None}
+        return out, para
+    return None, para
+
+
+def paragraph_conflict(root: Path, doc: str, base: str, para: str) -> dict | None:
+    """The conflict result for an edit of `para` based on step `base` (`{conflict: true, paragraph, current_text,
+    base_text, version, line}`, plus `offer: {comment_on}` when the paragraph is gone), or None when the paragraph is
+    unchanged since `base`. The MCP `edit` and the web app's Rebuild both ask it."""
+    return _check_paragraph(root, doc, base, para)[0]
+
+
+def conflict_comment(para: str, text: str, gone: bool, section: str | None) -> str:
+    """The body of the comment an edit that met someone else's change becomes (`on_conflict: comment`)."""
+    if not gone:
+        ask = f"Change {para} to this"
+    elif section:
+        ask = f"{para} is gone; put this in this section"
+    else:
+        ask = f"{para} is gone; put this back where it fits"
+    return f"{ask} (an edit made while someone else changed it):\n\n{text.strip()}\n"
+
+
+def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
+    """The edit step on the current draft, once its paragraph is unchanged since the step the edit was based on. On a
+    conflict, `on_conflict` says what to do: absent, the conflict result; `keep`, the edit applies to the current draft
+    anyway; `take`, nothing is written; `comment`, a comment asking for the change (the next Rebuild applies it)."""
+    doc, para, base = a["doc"], a["paragraph"], a["version"]
+    conflict, target = _check_paragraph(root, doc, base, para)
+    choice = a.get("on_conflict")
+    if conflict is not None:
+        head, gone = conflict["version"], conflict["current_text"] is None
+        if choice is None:
+            raise _Early(conflict)
+        if choice == "take":
+            raise _Early({"taken": True, "paragraph": para, "current_text": conflict["current_text"], "version": head})
+        if choice == "comment":
+            where = conflict["offer"]["comment_on"] if gone else para
+            body = conflict_comment(para, a["text"], gone, where)
+            out = run_sync(["comment", "add", doc, "--body-file={file:body.md}", *_opt("target", where)], root,
+                           {"body.md": body}, requester)
+            if "error" in out:
+                raise _Early(out)
+            cid = (out.get("comment") or {}).get("id") if isinstance(out.get("comment"), dict) else out.get("comment")
+            raise _Early({"comment": cid, "target": where, "version": head})
+        if gone:
+            raise ArgError(f"{para} is gone from the current draft, so there is nothing to keep your text in: use "
+                           f"on_conflict: comment (or take)")
+    head = _main(_folder(root, doc))
+    scope = "image" if target.startswith("img:") else "paragraph"
+    return [["add", doc, "edit", f"--scope={scope}", f"--target={target}", f"--after={head}",
              "--body-file={file:body.md}"], _then_run(doc)], {"body.md": a["text"]}
 
 
@@ -453,11 +554,19 @@ _TOOLS = [
     Tool("edit", "Change one paragraph of the document. `version` is the step you read the paragraph at (the "
          "document's version from status, or a result's): when that paragraph has not changed since, the edit applies "
          "to the current draft even if other paragraphs have; when it has (or is gone) nothing is written and the "
-         "answer is {conflict: true, paragraph, current_text (null when gone), version, line}: read it again. No "
-         "model call; adds an edit step and runs it as a background job (returns a job id; poll job_status, then "
-         "read job_result).",
+         "answer is {conflict: true, paragraph, current_text (null when gone), base_text (what you read), version, "
+         "line}, plus offer: {comment_on: <the section's heading id or null>} when the paragraph is gone. Then show the "
+         "person both texts and ask which they want; never choose for them. Send the edit again with on_conflict: "
+         "keep (your text replaces theirs), take (keep theirs, nothing is written) or comment (a comment asking for "
+         "your change, on the paragraph or offer.comment_on, which the next rebuild applies). No model call; adds an "
+         "edit step and runs it as a background job (returns a job id; poll job_status, then read job_result).",
          _obj({"doc": A_DOC, "version": A_VERSION, "paragraph": _s(ELEMENT, "the paragraph's id, such as p3"),
-               "text": _text("the paragraph's new text")}, ("doc", "version", "paragraph", "text")),
+               "text": _text("the paragraph's new text"),
+               "on_conflict": {"type": "string", "enum": ["keep", "take", "comment"],
+                               "description": "only after a conflict answer, as the person chose: keep (apply this "
+                                              "text anyway), take (keep the current text; nothing is written) or "
+                                              "comment (a comment asking for this change instead)"}},
+              ("doc", "version", "paragraph", "text")),
          lambda a: [], job=True, read_only=False, files=_body("text"), in_files=("text",), version_key="version",
          plan=_edit_plan),
     Tool("rebuild", "Rebuild the document from its comments: a revise step that makes the changes the open comments "

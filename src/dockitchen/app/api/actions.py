@@ -211,9 +211,48 @@ def _points_text(doc: str, review: str, chosen: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+CHOICES = ("keep", "take", "comment")
+
+
+def _held_edits(doc: str, checked: list[tuple[str, str, str, str | None]]) -> tuple[list, list, list, list]:
+    """Each edit checked against the current draft, per paragraph (`mcp_tools.paragraph_conflict`): (the edits that go
+    on the current draft as (target, text), the conflicts no choice resolves yet, the targets taken, the comments to
+    add as (target, body)). A paragraph unchanged since the edit's step is no conflict, whatever else changed."""
+    root = bridge.root()
+    apply, held, taken, comments = [], [], [], []
+    with bridge.reads():
+        for step, target, text, choice in checked:
+            try:
+                conflict, current = mcp_tools._check_paragraph(root, doc, step, target)
+            except mcp_tools.ArgError as e:      # the MCP's wording names its argument; the page's names no field
+                msg = re.sub(r"^arguments\.\w+: ", "", str(e))
+                raise ApiError(409 if "has run" in msg or "not in the document" in msg else 400, msg) from None
+            if conflict is None:
+                apply.append((current, text))
+                continue
+            gone = conflict["current_text"] is None
+            if choice is None:
+                held.append({"target": target, "step": step, "base_text": conflict["base_text"],
+                             "current_text": conflict["current_text"], "offer": conflict.get("offer")})
+            elif choice == "take":
+                taken.append(target)
+            elif choice == "comment":
+                where = conflict["offer"]["comment_on"] if gone else target
+                comments.append((where, mcp_tools.conflict_comment(target, text, gone, where)))
+            elif gone:
+                raise ApiError(409, f"{target} is gone from the current draft: take theirs, or make your edit a comment")
+            else:
+                apply.append((target, text))
+    return apply, held, taken, comments
+
+
 @route("POST", "/api/docs/{doc}/rebuild")
 def rebuild(req: Request) -> dict:
-    """The canvas's unsent changes: `{edits: [{step, target, text}], comments: [id], picks?: {review, points}}`."""
+    """The canvas's unsent changes: `{edits: [{step, target, text, on_conflict?}], comments: [id], picks?: {review,
+    points}}`. Each edit is checked per paragraph against the current draft: one whose paragraph is unchanged since its
+    step goes on the current draft (never on its old step, so nothing branches); one whose paragraph changed (or is
+    gone) is held: 409 `{error, conflicts: [{target, step, base_text, current_text, offer}]}`, and nothing starts, until
+    the request says for each what to do (`on_conflict`: keep, take or comment)."""
     doc, b = _doc(req), _body(req)
     edits, ids, picks = b.get("edits") or [], b.get("comments") or [], b.get("picks")
     if not isinstance(edits, list) or len(edits) > MAX_EDITS or not all(isinstance(e, dict) for e in edits):
@@ -232,25 +271,30 @@ def rebuild(req: Request) -> dict:
             raise ApiError(409, APPLIED)
     if not edits and not ids and picks is None:
         raise ApiError(400, "Nothing to rebuild: edit the text, comment or switch a point first.")
+    checked = []
+    for e in edits:
+        choice = e.get("on_conflict")
+        if choice is not None and choice not in CHOICES:
+            raise ApiError(400, "on_conflict must be keep, take or comment")
+        checked.append((_ident("step", e.get("step")), _ident("target", e.get("target"), ELEMENT),
+                        _text("an edit", e.get("text")), choice))
+    apply, held, taken, to_comment = _held_edits(doc, checked)
+    if held:
+        raise ApiError(409, "Someone changed " + ", ".join(h["target"] for h in held) + " while you were editing: "
+                       "keep yours, take theirs, or make yours a comment.", conflicts=held)
+    added = [bridge.run_cli(["comment", "add", doc, "--body-file={file:body.md}", *([f"--target={t}"] if t else [])],
+                            {"body.md": body}).get("comment") for t, body in to_comment]
+    added = [c.get("id") if isinstance(c, dict) else c for c in added]
 
     calls: list[list[str]] = []
     files: dict[str, str] = {}
     model_steps = 0
-    checked = [(_ident("step", e.get("step")), _ident("target", e.get("target"), ELEMENT), _text("an edit", e.get("text")))
-               for e in edits]
-    # the edits grouped by draft (first-seen order, each draft's own order kept): `{step}` only knows the call before,
-    # so each draft's edits must run together for every edit to chain onto the last edit on its own draft (A, B, A ->
-    # A, A, B)
-    first = {}
-    for step, _t, _x in checked:
-        first.setdefault(step, len(first))
-    checked.sort(key=lambda e: first[e[0]])
-    previous = None
-    for n, (step, target, text) in enumerate(checked, 1):
+    with bridge.reads():
+        head = mcp_tools._main(mcp_tools._folder(bridge.root(), doc))
+    for n, (target, text) in enumerate(apply, 1):
         files[f"edit-{n}.md"] = text
-        # the second and later edits on a draft follow the step the one before made; the first goes on the draft
-        after = "--after={step}" if step == previous else f"--after={step}"
-        previous = step
+        # every edit goes on the current draft: the first on its head, each later one on the step the one before made
+        after = "--after={step}" if calls else f"--after={head}"
         calls += [["add", doc, "edit", "--scope=paragraph", f"--target={target}", after,
                    f"--body-file={{file:edit-{n}.md}}"], ["run", doc, "{step}"]]
     if ids:
@@ -265,7 +309,10 @@ def rebuild(req: Request) -> dict:
         calls += [["add", doc, "apply-review", f"--from-review={review}", *(["--after={step}"] if calls else []),
                    "--body-file={file:points.md}"], ["run", doc, "{step}"]]
         model_steps += 1
-    return _job("rebuild", doc, calls, files, model_steps)
+    if not calls:       # every edit was taken or made a comment: nothing to run
+        return {"job": None, "status": "done", "doc": doc, "estimate_calls": 0, "taken": taken, "comments": added}
+    out = _job("rebuild", doc, calls, files, model_steps)
+    return {**out, **({"taken": taken} if taken else {}), **({"comments": added} if added else {})}
 
 
 @route("POST", "/api/docs/{doc}/review")
