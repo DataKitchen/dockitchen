@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 from urllib.parse import quote, urlsplit
 
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -15,6 +16,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from dockitchen.server.config import ServerConfig, is_loopback
 
 _IP = ipaddress.IPv4Address | ipaddress.IPv6Address
+_NO_HEADER = object()     # no X-Forwarded-For: the client is the proxy's peer address
+_UNKNOWN = object()       # X-Forwarded-For had no valid untrusted address right of garbage
 
 
 def _ip(value: str) -> _IP | None:
@@ -75,6 +78,18 @@ def _header_values(scope: Scope, name: bytes) -> list[str]:
     return [v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == name]
 
 
+def _canon_host(value: str) -> str:
+    """Lowercase, and one trailing dot of a fully qualified name dropped (`h.` and `h.:443` are `h`, `h:443`)."""
+    host = value.strip().lower()
+    m = re.fullmatch(r"(\[[^\]]*\]|[^:\[\]]*)(:\d*)?", host)
+    if not m:
+        return host
+    name, port = m.group(1), m.group(2) or ""
+    if name.endswith(".") and not name.endswith(".."):
+        name = name[:-1]
+    return name + port
+
+
 class HostGate:
     """421 to any Host but this instance's (DNS rebinding); 400 when Host is sent more than once."""
 
@@ -90,7 +105,7 @@ class HostGate:
         if len(hosts) > 1:
             await _refuse(scope, send, 400, "the Host header is sent more than once")
             return
-        if not hosts or hosts[0].strip().lower() not in self.allowed:
+        if not hosts or _canon_host(hosts[0]) not in self.allowed:
             await _refuse(scope, send, 421, "this server answers only at its own address")
             return
         await self.app(scope, receive, send)
@@ -113,15 +128,24 @@ class HttpsOnly:
         self.trusted = frozenset(trusted)
         self.local_plain = local_plain
 
-    def _forwarded_client(self, scope: Scope) -> str | None:
+    def _forwarded_client(self, scope: Scope):
+        """The client a trusted proxy forwarded: walk X-Forwarded-For from the right (the entry the nearest proxy
+        added), skip trusted proxies, and take the first valid address that is not one. An unparsable entry ends the
+        walk: everything to its left is the client's own claim. Returns the address, `_NO_HEADER` when there is no
+        X-Forwarded-For, or `_UNKNOWN` when no valid untrusted address lies right of the garbage (the client is then
+        unknown: `request.client` is None, never the proxy's own, loopback, address)."""
         chain = [p.strip() for v in _header_values(scope, b"x-forwarded-for") for p in v.split(",") if p.strip()]
-        ips = [_ip(p) for p in chain]
-        if not ips or any(ip is None for ip in ips):
-            return None
-        for ip in reversed(ips):
+        if not chain:
+            return _NO_HEADER
+        last_trusted = None
+        for entry in reversed(chain):
+            ip = _ip(entry)
+            if ip is None:
+                return _UNKNOWN
             if ip not in self.trusted:
                 return str(ip)
-        return str(ips[0])
+            last_trusted = ip
+        return str(last_trusted)            # every hop is a trusted proxy: the leftmost one is the client
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -137,8 +161,11 @@ class HttpsOnly:
                 if scope["type"] == "websocket":
                     scheme = "wss" if scheme == "https" else "ws"
             forwarded = self._forwarded_client(scope)
-            scope = {**scope, "scheme": scheme,
-                     "client": (forwarded, 0) if forwarded else client}
+            if forwarded is _UNKNOWN:
+                client = None
+            elif forwarded is not _NO_HEADER:
+                client = (forwarded, 0)
+            scope = {**scope, "scheme": scheme, "client": client}
         if scheme in ("https", "wss"):
             scope.setdefault("state", {})["hsts"] = True
             await self.app(scope, receive, send)

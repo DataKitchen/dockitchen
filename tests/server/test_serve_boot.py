@@ -116,6 +116,26 @@ def run_serve(f: Path, *args: str, env: dict | None = None) -> subprocess.Comple
 
 # ---- the HTTPS-only rule
 
+@pytest.mark.parametrize("check_only", [True, False])
+def test_bad_trusted_proxy_refused_before_postgres(tmp_path, check_only):
+    f = serve_config_file(tmp_path, "badproxy", trusted_proxy="nginx.local", single_user=False,
+                          public_url="https://dk.example.com")
+    env = {"DOCKITCHEN_PORTS_DIR": str(tmp_path / "ports")}
+    if check_only:
+        env["DOCKITCHEN_SERVE_CHECK_ONLY"] = "1"
+    r = run_serve(f, env=env)
+    assert r.returncode == 2, (r.stdout, r.stderr)
+    assert "nginx.local" in r.stderr and "not an IP address" in r.stderr
+    assert not (tmp_path / "state-badproxy" / "pgdata").exists()
+
+
+def test_host_with_one_trailing_dot_is_the_same_host(tmp_path):
+    app = make_app(proxied_cfg(tmp_path))
+    fwd = {"X-Forwarded-Proto": "https"}
+    assert call(app, "GET", "/api/version", host=f"{PUBLIC}.", headers=fwd).status_code == 200
+    assert call(app, "GET", "/api/version", host=f"{PUBLIC}..", headers=fwd).status_code == 421
+
+
 def test_non_loopback_without_tls_refused(tmp_path):
     f = serve_config_file(tmp_path, "open", public_url="https://dk.example.com", single_user=False)
     r = run_serve(f, "--bind", "0.0.0.0", env={"DOCKITCHEN_PORTS_DIR": str(tmp_path / "ports")})
@@ -219,9 +239,23 @@ def test_forwarded_headers_ignored_from_untrusted_address(tmp_path):
     r = call(app, "GET", "/echo", headers={"X-Forwarded-Proto": "https",
                                            "X-Forwarded-For": "198.51.100.1, 203.0.113.9, 127.0.0.1"})
     assert r.json()["client"] == "203.0.113.9"
-    # garbage in X-Forwarded-For is ignored, not trusted
-    r = call(app, "GET", "/echo", headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "not-an-ip"})
-    assert r.json()["client"] == "127.0.0.1"
+    # a garbage entry never makes the client the proxy: the nearest valid entry to its right counts
+    r = call(app, "GET", "/echo", headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "not-an-ip, 203.0.113.9"})
+    assert r.json()["client"] == "203.0.113.9"
+    r = call(app, "GET", "/echo", headers={"X-Forwarded-Proto": "https",
+                                           "X-Forwarded-For": "203.0.113.9, x, 198.51.100.4, 127.0.0.1"})
+    assert r.json()["client"] == "198.51.100.4"
+    # nothing valid to the right of the garbage: the client is unknown, never the proxy's loopback address
+    for xff in ("x", "x, 127.0.0.1"):
+        r = call(app, "GET", "/echo", headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": xff})
+        assert r.status_code == 200 and r.json()["client"] is None, xff
+    # a spoofed loopback entry on the left is just an earlier hop
+    r = call(app, "GET", "/echo", headers={"X-Forwarded-Proto": "https", "X-Forwarded-For": "127.0.0.1, 203.0.113.9"})
+    assert r.json()["client"] == "203.0.113.9"
+    # from an untrusted peer the header counts for nothing, garbage or not
+    for xff in ("x", "not-an-ip, 203.0.113.9", "127.0.0.1"):
+        r = call(app, "GET", "/echo", client="10.0.0.5", host=PUBLIC, scheme="https", headers={"X-Forwarded-For": xff})
+        assert r.json()["client"] == "10.0.0.5", xff
     # with no trusted proxy configured, a loopback peer's forwarded headers are ignored too
     local = make_app(proxied_cfg(tmp_path, trusted_proxies=(), single_user=True, public_url="http://127.0.0.1:8765"))
     r = call(local, "GET", "/echo", host="127.0.0.1:8765", headers=spoof)
