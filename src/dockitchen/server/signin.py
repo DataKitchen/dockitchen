@@ -11,7 +11,10 @@ With `signin.google_domain` set (and the Google client in the environment), `GET
 sign-in and `GET /signin/google/callback` finishes it (`google.py` checks the token). The browser carries `state`,
 `nonce`, the PKCE verifier and `next` in a cookie signed under the session key, HttpOnly, scoped to `/signin/google`
 and good for 10 minutes; the callback clears it, and a `state` is accepted once (a replayed callback, cookie and all,
-is refused). Without Google both routes are 404.
+is refused). The page's Google link carries the page's `next`, so an OAuth sign-in (`GET /oauth/authorize`
+sends the browser to `/signin?next=<that URL>`) returns to the consent page by either method (Task 32). A refused
+Google sign-in goes back to `/signin?error=<code>&next=<that path>` (the signed cookie's `next`, `safe_next`
+again), so a retry does too. Without Google both routes are 404.
 
 `POST /signin/join` (Task 28, `join.py`) asks to join: a JSON post with the pre-session CSRF token, like `POST /signin`.
 404 in single-user mode or with `signin.join` off; 429 past `join.PER_ADDRESS` requests per client address; 400 for a
@@ -179,8 +182,11 @@ def _page(cfg: ServerConfig, *, csrf: str, nonce: str, next_path: str, google: b
     for k, v in values.items():
         out = out.replace("{{" + k + "}}", html.escape(v, quote=True))
     heading = f' <span class="dk-instance">{html.escape(cfg.instance)}</span>' if named else ""
-    button = (f'<p class="dk-alt"><a class="dk-google" href="{GOOGLE_PATH}">Sign in with Google</a></p>'
-              if google else "")
+    # The Google link carries the page's `next` (already `safe_next`), so a sign-in that started at
+    # `/oauth/authorize` comes back to it from Google's callback as a password sign-in does from `POST /signin`.
+    href = GOOGLE_PATH + ("?" + urlencode({"next": next_path}) if next_path != "/" else "")
+    button = (f'<p class="dk-alt"><a class="dk-google" href="{html.escape(href, quote=True)}">Sign in with Google</a>'
+              '</p>' if google else "")
     return (out.replace("{{instance_heading}}", heading).replace("{{google}}", button)
             .replace("{{join}}", JOIN_FORM if join else ""))
 
@@ -504,12 +510,20 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
             response.headers.append("set-cookie", _gstate_cookie(cfg, "", 0))       # the state is used up either way
             return response
 
+        def refused(code: str, fields: dict | None) -> RedirectResponse:
+            # Back to the sign-in page with the refusal, keeping `next` so a retry (password or Google) still ends
+            # where it started (the consent page of an OAuth sign-in). Only a `next` from a cookie whose signature
+            # verified, checked again by `safe_next`; anything else, and `/`, is left out.
+            nxt = safe_next(fields.get("next")) if fields else "/"
+            query = {"error": code, **({"next": nxt} if nxt != "/" else {})}
+            return answer("/signin?" + urlencode(query))
+
         slot = backoff.attempt(by_address)
         if slot.wait:
             with app.state.sessionmaker() as s:
                 audit.record(s, "signin_failed", None, ip=ip, method="google", reason="wait")
-            return answer("/signin?error=wait")
-        acct = identity = None
+            return refused("wait", _unpack_state(key, request.cookies.get(cfg.google_state_cookie), time.time()))
+        acct = identity = fields = None
         with app.state.sessionmaker() as s:
             try:
                 now = time.time()
@@ -530,7 +544,7 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
                 if e.code == "inactive" and identity is not None:      # name the account that was refused
                     acct = s.scalar(select(Account).where(Account.email == identity.email))
                 audit.record(s, "signin_failed", acct, ip=ip, method="google", reason=e.code)
-                return answer(f"/signin?error={e.code}")
+                return refused(e.code, fields)
             backoff.refund(slot, by_address)
             old = request.cookies.get(cfg.session_cookie)
             if old:
