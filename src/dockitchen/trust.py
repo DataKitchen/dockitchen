@@ -146,63 +146,93 @@ _PATHISH = re.compile(r"[A-Za-z0-9_./\-]+\.[A-Za-z0-9]+")
 BINDS: dict[str, dict] = {}        # item sha -> the binds spec it was made from (kept for the pending record)
 
 
-def binds_spec(argv: list[str], settings: dict | None, roots_from: list | None = None) -> dict:
-    """What a command's approval must cover besides its argv (Task 37): the `secret` names it is handed, and every file
-    it runs that lives in the workspace or the org pack: each argv token (or path inside a `sh -c` script string)
-    that names an existing file there (`roots_from`: the layer folders to use without fetching a pack, for the audit), after `$VAR` expansion, plus the files the destination lists under `files:`.
-    {} when there is nothing."""
-    settings = settings or {}
-    sec = settings.get("secret")
-    names = sorted([sec] if isinstance(sec, str) else [str(x) for x in sec] if isinstance(sec, list) else [])
-    roots = []
-    if roots_from is not None:         # the audit: no settings load, which could fetch an org pack
+def _roots(roots_from: list | None) -> list[Path]:
+    """The folders a command's files may live in: the workspace and the org pack's layers. With `roots_from` (the audit,
+    which must not load settings: that could fetch a pack) only the workspace folder and those."""
+    roots: list[Path] = []
+    if roots_from is not None:
         from dockitchen import workspace
         try:
             roots.append(Path(workspace.workspace_root()).resolve())
         except Exception:  # noqa: BLE001
             pass
-    else:
-        root = _root()
-        if root is not None:
-            roots.append(Path(root).resolve())
-    if roots_from is not None:
         roots += [Path(r).resolve() for r in roots_from]
-    else:
-        try:
-            from dockitchen.engine import content
-            roots += [d.parent.resolve() for d in content.content_dirs("destinations")]
-        except Exception:  # noqa: BLE001 - no layers here: the workspace root alone
-            pass
-    found: set[str] = set()
+        return roots
+    root = _root()
+    if root is not None:
+        roots.append(Path(root).resolve())
+    try:
+        from dockitchen.engine import content
+        roots += [d.parent.resolve() for d in content.content_dirs("destinations")]
+    except Exception:  # noqa: BLE001 - no layers here: the workspace root alone
+        pass
+    return roots
 
-    def add(cand: str) -> None:
-        cand = os.path.expandvars(cand)
-        paths = [Path(cand)]
-        if cand.startswith("/"):
-            paths += [Path(cand[1:])]
-        for p in paths:
-            for base in ([None] if p.is_absolute() else roots):
-                f = (p if base is None else base / p)
-                try:
-                    f = f.resolve()
-                except OSError:
-                    continue
-                if f.is_file() and any(_inside(f, r) for r in roots):
-                    found.add(str(f))
-                    return
 
-    for tok in [str(a) for a in argv]:
-        add(tok)
-        for m in _PATHISH.findall(os.path.expandvars(tok)):
-            add(m)
-    for f in settings.get("files") or []:
-        add(str(f))
+def _listed(name: str, roots: list[Path]) -> str:
+    """The real path of one `files:` entry, against the workspace or pack root (an absolute path as it is). ValueError
+    when it is missing or its real path (links followed) is outside every root: refused, never dropped."""
+    p = Path(os.path.expandvars(name))
+    cands = [p] if p.is_absolute() else [r / p for r in roots]
+    for c in cands:
+        if os.path.lexists(c):
+            try:
+                real = c.resolve(strict=True)
+            except OSError:
+                raise ValueError(f"files: {name} does not exist (a link that points nowhere)") from None
+            if not real.is_file():
+                raise ValueError(f"files: {name} is not a file")
+            if not any(_inside(real, r) for r in roots):
+                raise ValueError(f"files: {name} is outside the workspace and the org pack ({real}): "
+                                 "a command may run only code that is inside them")
+            return str(real)
+    raise ValueError(f"files: {name} does not exist in the workspace or the org pack")
+
+
+def binds_spec(argv: list[str], settings: dict | None, roots_from: list | None = None) -> dict:
+    """What a command's approval covers besides its argv (Task 37): the `secret` names it is handed, and the real path
+    of each file the destination lists under `files:` (its code, which is hashed by content). A command that names a
+    `secret` must list `files:`. {} when there is neither. ValueError for a missing or outside file."""
+    settings = settings or {}
+    sec = settings.get("secret")
+    names = sorted([sec] if isinstance(sec, str) else [str(x) for x in sec] if isinstance(sec, list) else [])
+    listed = settings.get("files")
+    if names and not listed:
+        raise ValueError("a command that names a secret must list files: the code it runs "
+                         "(everything it imports too: only the listed files are covered by the approval)")
+    if listed is not None and (not isinstance(listed, list) or not all(isinstance(f, str) and f for f in listed)):
+        raise ValueError("files: must be a list of paths")
     out: dict = {}
     if names:
         out["secret"] = names
-    if found:
-        out["files"] = sorted(found)
+    if listed:
+        roots = _roots(roots_from)
+        out["files"] = sorted({_listed(f, roots) for f in listed})
     return out
+
+
+def unlisted_argv_files(argv: list[str], settings: dict | None, roots_from: list | None = None) -> list[str]:
+    """A helper only, it decides nothing: the workspace or pack files an argv token (or a path inside a `sh -c` string)
+    names that `files:` does not list, for a warning."""
+    roots = _roots(roots_from)
+    try:
+        listed = set(binds_spec(argv, settings, roots_from).get("files") or [])
+    except ValueError:
+        listed = set()
+    found: list[str] = []
+    for tok in [str(a) for a in argv]:
+        for cand in [tok, *_PATHISH.findall(tok)]:
+            for c in {cand, cand.lstrip("/")}:
+                p = Path(c)
+                for f in ([p] if p.is_absolute() else [r / p for r in roots]):
+                    try:
+                        real = f.resolve()
+                    except OSError:
+                        continue
+                    if real.is_file() and any(_inside(real, r) for r in roots) and str(real) not in listed \
+                            and str(real) not in found:
+                        found.append(str(real))
+    return found
 
 
 def _binds(spec: dict) -> dict:

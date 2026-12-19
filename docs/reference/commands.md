@@ -753,7 +753,7 @@ folder and below), a template plugin's `venv` (and the `plugin_pythonpath` folde
 destination's `argv` as the publish resolves it. Installed packages and DocKitchen's own code never ask. An approval
 is for a file's content, kept in `~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when
 that is set): a changed file asks again; moving or copying it does not (a new document's template copy runs without
-asking when the template's code was approved). A `command` destination's approval is for its name and argv together;
+asking when the template's code was approved). A `command` destination's approval is for its name and argv together, plus its `secret` names and the content of each file it lists under `files:` (a destination that names a `secret` must list `files:`; a listed file that is missing, or whose real path is outside the workspace and org pack, is refused). Only the listed files are covered: code they import that is not listed is not, so whoever approves should list everything the command runs;
 a `venv`'s is for that venv (its path, `pyvenv.cfg`, interpreter, and the site-packages files that run at start:
 `.pth`, `sitecustomize.py`, `usercustomize.py`), so approving one venv never approves another. A venv is trusted as a
 whole install: a module changed inside it does not ask again. An approval is of one kind (a file, a command, a venv):

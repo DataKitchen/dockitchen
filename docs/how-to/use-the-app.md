@@ -157,7 +157,7 @@ Where a document goes depends on the destination's `runs` setting:
 - `runs: local`: the app publishes it from the Publish box, on this computer.
 - `runs: server-queue`: the box requests it, and the publish server publishes it. The result shows when it is done.
 
-A destination that runs a program (`how: command`), such as a social calendar or a Google Doc, publishes like any other: the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing.
+A destination that runs a program (`how: command`), such as a social calendar or a Google Doc, publishes like any other: the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing. Such a destination must also list `files:`, the code it runs (workspace paths); approving it covers exactly those files, so list everything the command runs, including what its scripts import.
 
 **Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.
 

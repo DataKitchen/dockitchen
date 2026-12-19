@@ -8,7 +8,11 @@ record is `{exit: 0, stdout: <the last 20 lines>}`; anything else fails with the
 `secret` (Step 2.6 Task 37): the name, or a list of names, of environment variables the program needs, each starting with
 `PUBLISH_`. Their values come from the environment only (on a server, the env file; only a publish job's worker has
 them) and go to the program under the same names. A name that is not set refuses the publish before anything runs, and
-the message names the variable, never a value."""
+the message names the variable, never a value.
+
+`files` (required with `secret`): the workspace-relative paths of the code the command runs. The trust approval hashes
+exactly the argv, the secret names and these files (links followed; a file that is missing or whose real path is outside
+the workspace and org pack is refused). Anything the command imports that is not listed is not covered: list everything."""
 from __future__ import annotations
 
 import os
@@ -33,7 +37,11 @@ def secret_names(settings: dict) -> list[str]:
 
 
 def secret_problems(settings: dict) -> list[str]:
-    """Why a `secret` setting is refused, whether the destination loads or publishes."""
+    """Why a `secret` or `files` setting is refused, whether the destination loads or publishes. A destination that names
+    a secret must list `files:`, the code it runs: the approval hashes exactly those files."""
+    files = settings.get("files")
+    if files is not None and (not isinstance(files, list) or not all(isinstance(f, str) and f for f in files)):
+        return ["command files must be a list of paths"]
     if settings.get("secret") is None:
         return []
     names = secret_names(settings)
@@ -42,6 +50,9 @@ def secret_problems(settings: dict) -> list[str]:
     bad = [n for n in names if not n.startswith(SECRET_PREFIX)]
     if bad:
         return [f"command secret {', '.join(bad)} is refused: name an environment variable that starts with {SECRET_PREFIX}"]
+    if not files:
+        return ["command that names a secret must list files: the code it runs (workspace paths; imports not listed "
+                "there are not covered by the approval, so list everything the command runs)"]
     return []
 
 
@@ -99,6 +110,9 @@ class CommandDestination:
             raise ValueError(f"the destination needs {', '.join(unset)}, which is not set: add it to the environment "
                              f"(on a server, the env file) and publish again")
         from dockitchen import trust    # Step 2.5 Task 8: an argv runs once approved (a dry run runs nothing)
+        for f in trust.unlisted_argv_files(settings["argv"], settings):
+            print(f"warning: the command runs {f}, which files: does not list, so its approval does not cover it",
+                  file=sys.stderr)
         trust.require(trust.command_destination_item(settings["argv"], settings))
         env = {k: os.environ[k] for k in ENV_KEEP if os.environ.get(k)}
         env.update(secrets)
