@@ -48,6 +48,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import uuid
@@ -131,17 +132,134 @@ def item_for_file(kind: str, path, source: str, name: str | None = None) -> Code
     return CodeItem(kind, name or real.name, str(real), source, hashlib.sha256(data).hexdigest(), _preview(data))
 
 
-def command_sha(dest_name: str, argv: list[str]) -> str:
-    text = json.dumps({"argv": [str(a) for a in argv], "destination": dest_name}, sort_keys=True,
-                      separators=(",", ":"))
+def command_sha(dest_name: str, argv: list[str], binds: dict | None = None) -> str:
+    """The key of a command: `{"argv", "destination"}`, plus `"binds"` (the secret names it is handed and the sha256
+    of each workspace or pack file it runs) when it has any, so a destination with neither keeps its old key."""
+    body = {"argv": [str(a) for a in argv], "destination": dest_name}
+    if binds:
+        body["binds"] = binds
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def item_for_command(dest_name: str, argv: list[str], source: str, path: str = "") -> CodeItem:
-    """A `command` destination's argv: sha256 of the canonical JSON `{"argv": argv, "destination": dest_name}`."""
+_PATHISH = re.compile(r"[A-Za-z0-9_./\-]+\.[A-Za-z0-9]+")
+BINDS: dict[str, dict] = {}        # item sha -> the binds spec it was made from (kept for the pending record)
+
+
+def _roots(roots_from: list | None) -> list[Path]:
+    """The folders a command's files may live in: the workspace and the org pack's layers. With `roots_from` (the audit,
+    which must not load settings: that could fetch a pack) only the workspace folder and those."""
+    roots: list[Path] = []
+    if roots_from is not None:
+        from dockitchen import workspace
+        try:
+            roots.append(Path(workspace.workspace_root()).resolve())
+        except Exception:  # noqa: BLE001
+            pass
+        roots += [Path(r).resolve() for r in roots_from]
+        return roots
+    root = _root()
+    if root is not None:
+        roots.append(Path(root).resolve())
+    try:
+        from dockitchen.engine import content
+        roots += [d.parent.resolve() for d in content.content_dirs("destinations")]
+    except Exception:  # noqa: BLE001 - no layers here: the workspace root alone
+        pass
+    return roots
+
+
+def _listed(name: str, roots: list[Path]) -> str:
+    """The real path of one `files:` entry, against the workspace or pack root (an absolute path as it is). ValueError
+    when it is missing or its real path (links followed) is outside every root: refused, never dropped."""
+    p = Path(os.path.expandvars(name))
+    cands = [p] if p.is_absolute() else [r / p for r in roots]
+    for c in cands:
+        if os.path.lexists(c):
+            try:
+                real = c.resolve(strict=True)
+            except OSError:
+                raise ValueError(f"files: {name} does not exist (a link that points nowhere)") from None
+            if not real.is_file():
+                raise ValueError(f"files: {name} is not a file")
+            if not any(_inside(real, r) for r in roots):
+                raise ValueError(f"files: {name} is outside the workspace and the org pack ({real}): "
+                                 "a command may run only code that is inside them")
+            return str(real)
+    raise ValueError(f"files: {name} does not exist in the workspace or the org pack")
+
+
+def binds_spec(argv: list[str], settings: dict | None, roots_from: list | None = None) -> dict:
+    """What a command's approval covers besides its argv (Task 37): the `secret` names it is handed, and the real path
+    of each file the destination lists under `files:` (its code, which is hashed by content). A command that names a
+    `secret` must list `files:`. {} when there is neither. ValueError for a missing or outside file."""
+    settings = settings or {}
+    sec = settings.get("secret")
+    names = sorted([sec] if isinstance(sec, str) else [str(x) for x in sec] if isinstance(sec, list) else [])
+    listed = settings.get("files")
+    if names and not listed:
+        raise ValueError("a command that names a secret must list files: the code it runs "
+                         "(everything it imports too: only the listed files are covered by the approval)")
+    if listed is not None and (not isinstance(listed, list) or not all(isinstance(f, str) and f for f in listed)):
+        raise ValueError("files: must be a list of paths")
+    out: dict = {}
+    if names:
+        out["secret"] = names
+    if listed:
+        roots = _roots(roots_from)
+        out["files"] = sorted({_listed(f, roots) for f in listed})
+    return out
+
+
+def unlisted_argv_files(argv: list[str], settings: dict | None, roots_from: list | None = None) -> list[str]:
+    """A helper only, it decides nothing: the workspace or pack files an argv token (or a path inside a `sh -c` string)
+    names that `files:` does not list, for a warning."""
+    roots = _roots(roots_from)
+    try:
+        listed = set(binds_spec(argv, settings, roots_from).get("files") or [])
+    except ValueError:
+        listed = set()
+    found: list[str] = []
+    for tok in [str(a) for a in argv]:
+        for cand in [tok, *_PATHISH.findall(tok)]:
+            for c in {cand, cand.lstrip("/")}:
+                p = Path(c)
+                for f in ([p] if p.is_absolute() else [r / p for r in roots]):
+                    try:
+                        real = f.resolve()
+                    except OSError:
+                        continue
+                    if real.is_file() and any(_inside(real, r) for r in roots) and str(real) not in listed \
+                            and str(real) not in found:
+                        found.append(str(real))
+    return found
+
+
+def _binds(spec: dict) -> dict:
+    """The spec with each file replaced by the sha256 of its bytes (`missing` when it is gone)."""
+    out = dict(spec)
+    if spec.get("files"):
+        digest = {}
+        for f in spec["files"]:
+            try:
+                digest[f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
+            except OSError:
+                digest[f] = "missing"
+        out["files"] = digest
+    return out
+
+
+def item_for_command(dest_name: str, argv: list[str], source: str, path: str = "", spec: dict | None = None) -> CodeItem:
+    """A `command` destination: sha256 of the canonical JSON `{"argv", "destination"}` (plus `binds`, see command_sha)."""
     import shlex
-    return CodeItem("command-destination", dest_name, path or f"destination:{dest_name}", source,
-                    command_sha(dest_name, argv), " ".join(shlex.quote(str(a)) for a in argv))
+    binds = _binds(spec) if spec else None
+    sha = command_sha(dest_name, argv, binds)
+    preview = " ".join(shlex.quote(str(a)) for a in argv)
+    if spec:
+        BINDS[sha] = spec
+        preview += "".join([f"\nsecret: {', '.join(spec['secret'])}" if spec.get("secret") else "",
+                            "".join(f"\nfile: {f}" for f in spec.get("files") or [])])
+    return CodeItem("command-destination", dest_name, path or f"destination:{dest_name}", source, sha, preview)
 
 
 def _settings():
@@ -298,18 +416,22 @@ def command_destination_item(argv: list[str], settings: dict) -> CodeItem:
     from dockitchen.engine import templates_lib as tl
     try:
         for name in tl.list_destinations():
-            d = tl.load_destination(name)
+            try:
+                d = tl.load_destination(name)
+            except tl.RetiredDestination:       # a retired file is not this command's destination
+                continue
             if (d.get("settings") or {}).get("argv") == list(argv):
                 f = tl.find("destinations", f"{name}.yaml").resolve()
-                return item_for_command(name, argv, source_of(f), str(f))
+                return item_for_command(name, argv, source_of(f), str(f), binds_spec(argv, settings))
     except Exception:  # noqa: BLE001 - a broken destination file: the document's own argv, below
         pass
     root = settings.get("doc_root")
     doc = Path(str(root)).name if root else "?"
     st = _command_step(doc, argv) if root else None
     if st is not None:            # as `dockitchen audit` names it: the publish step's id and its file
-        return item_for_command(st.id, argv, f"document:{doc}", str(Path(st.path).resolve()))
-    return item_for_command("command", argv, f"document:{doc}", str(Path(str(root)).resolve()) if root else "")
+        return item_for_command(st.id, argv, f"document:{doc}", str(Path(st.path).resolve()), binds_spec(argv, settings))
+    return item_for_command("command", argv, f"document:{doc}", str(Path(str(root)).resolve()) if root else "",
+                            binds_spec(argv, settings))
 
 
 def _command_step(doc: str, argv: list[str], path: str | None = None):
@@ -472,6 +594,8 @@ def _write_pending(items: list[CodeItem], argv: dict[str, list[str]] | None = No
         record = {**asdict(i), "asked_at": _now(), "ppid": os.getppid()}
         if i.kind == "command-destination" and argv and i.sha256 in argv:
             record["argv"] = argv[i.sha256]
+        if i.kind == "command-destination" and i.sha256 in BINDS:
+            record["binds"] = BINDS[i.sha256]
         tmp = d / f".{i.sha256}.{os.getpid()}.{uuid.uuid4().hex}.tmp"     # never shared with another process
         try:
             tmp.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -511,7 +635,7 @@ def current(rec: dict) -> CodeItem | None:
         if not isinstance(argv, list):
             return None
         return item_for_command(str(rec.get("name")), [str(a) for a in argv], str(rec.get("source")),
-                                str(rec.get("path")))
+                                str(rec.get("path")), rec.get("binds") if isinstance(rec.get("binds"), dict) else None)
     try:
         if rec.get("kind") == "venv":
             return venv_item(str(rec.get("name")), str(rec.get("path")))
@@ -682,14 +806,14 @@ def _audit_items(file: Path) -> tuple[list[CodeItem], list[dict]]:
                 if st is None:
                     raise ValueError("no command publish step in that file")
                 got = [item_for_command(st.id, [str(a) for a in st.extra["argv"]], source,
-                                        str(Path(path).resolve()))]
+                                        str(Path(path).resolve()), binds_spec(st.extra["argv"], st.extra))]
             elif kind == "command-destination":
                 dest = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
                 argv = (dest.get("settings") or {}).get("argv")
                 if not isinstance(argv, list):
                     raise ValueError("no settings.argv in the destination file")
                 got = [item_for_command(str(dest.get("name") or name or Path(path).stem), [str(a) for a in argv],
-                                        source, str(Path(path).resolve()))]
+                                        source, str(Path(path).resolve()), binds_spec(argv, dest.get("settings"), [Path(path).parent.parent]))]
             elif kind == "step-plugin" and Path(path).name.endswith((".yaml", ".yml")):
                 manifest = {**(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}), "_path": path}
                 got = [CodeItem(i.kind, i.name, i.path, source, i.sha256, i.preview)

@@ -1872,8 +1872,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const dests = Array.isArray(n.destinations) && n.destinations.length ? n.destinations : null;
     const snapD = (D.template && D.template.doc && D.template.doc.destinations) || [];
     const destHelp = (d) => { const f = pageDests().find((x) => x.name === d.name), sd = snapD.find((x) => x.name === d.name);
-      return ((f && f.description) || (sd && sd.description) || (d.runs === 'claude-session' ? 'Done by a Claude session with the connector it needs.' : d.runs === 'local' ? 'Publishes when you press Publish in the app.' : 'Published through the git publish queue within about 20 minutes.')); };
-    const OPTS = dests ? dests.map((d) => [d.name, d.label || d.name, destHelp(d), d.runs || '']) : pageDests().map((x) => [x.name, x.label || x.name, x.description || '', x.name === 'gdoc' ? 'claude-session' : 'server-queue']);
+      return ((f && f.description) || (sd && sd.description) || (d.runs === 'local' ? 'Publishes when you press Publish in the app.' : 'Published through the git publish queue within about 20 minutes.')); };
+    const OPTS = dests ? dests.map((d) => [d.name, d.label || d.name, destHelp(d), d.runs || '']) : pageDests().map((x) => [x.name, x.label || x.name, x.description || '', 'server-queue']);
     const mark = dests ? dests[0].name : n.suggest, markTxt = dests ? "TEMPLATE'S CHOICE" : 'SUGGESTED';
     let choice = OPTS.some((x) => x[0] === PUB.choice) ? PUB.choice : (dests ? dests[0].name : n.suggest || (pageDests()[0] || {}).name || '');
     for (const [k, label, help] of OPTS) {
@@ -1918,7 +1918,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const cf = el('div', 'pubconfirm'); cf.hidden = true;
     go.onclick = () => {
       const [, label, , runs] = OPTS.find((x) => x[0] === choice), prev = mine.find((x) => x.target === choice && x.status === 'done');
-      cf.replaceChildren(el('p', null, (ln ? `Publish the ${ln.label} version as a ` : 'Publish the latest draft as a ') + label + '?' + (prev ? ' This overwrites what was published before.' : '') + (choice === 'gdoc' ? ' A new Google Doc is made in your Drive.' : runs === 'claude-session' ? ' A Claude session does it.' : runs === 'local' ? ' It publishes right away from this machine.' : ' It goes live on the website once it is pushed (within about 20 minutes).')));
+      cf.replaceChildren(el('p', null, (ln ? `Publish the ${ln.label} version as a ` : 'Publish the latest draft as a ') + label + '?' + (prev ? ' This overwrites what was published before.' : '') + (choice === 'gdoc' ? ' A new Google Doc is made in your Drive.' : runs === 'local' ? ' It publishes right away from this machine.' : ' It goes live on the website once it is pushed (within about 20 minutes).')));
       const yes = el('button', 'btn pri', 'Yes, publish'), no = el('button', 'btn', 'Cancel'); yes.type = no.type = 'button';
       no.onclick = () => { cf.hidden = true; go.focus(); };
       yes.onclick = async () => {

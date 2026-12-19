@@ -1,13 +1,23 @@
 """The `command` destination: run a program with the document on its standard input.
 
 Settings: `argv`, a list of strings (run without a shell), and `slug`. The program gets a minimal environment (PATH,
-HOME, LANG, TMPDIR, SYSTEMROOT) plus DOCKITCHEN_DOC and DOCKITCHEN_SLUG, and 300 seconds; it runs in its own process
+HOME, LANG, TMPDIR, SYSTEMROOT) plus DOCKITCHEN_DOC, DOCKITCHEN_SLUG and DOCKITCHEN_PYTHON (the server's own interpreter, which has dockitchen), and 300 seconds; it runs in its own process
 group, and on a timeout the whole group is killed, so nothing it started (a `git push`, a `curl`) finishes later. Exit 0 is success and the
-record is `{exit: 0, stdout: <the last 20 lines>}`; anything else fails with the tail of stderr."""
+record is `{exit: 0, stdout: <the last 20 lines>}`; anything else fails with the tail of stderr.
+
+`secret` (Step 2.6 Task 37): the name, or a list of names, of environment variables the program needs, each starting with
+`PUBLISH_`. Their values come from the environment only (on a server, the env file; only a publish job's worker has
+them) and go to the program under the same names. A name that is not set refuses the publish before anything runs, and
+the message names the variable, never a value.
+
+`files` (required with `secret`): the workspace-relative paths of the code the command runs. The trust approval hashes
+exactly the argv, the secret names and these files (links followed; a file that is missing or whose real path is outside
+the workspace and org pack is refused). Anything the command imports that is not listed is not covered: list everything."""
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from dockitchen import portable
@@ -17,6 +27,33 @@ from .base import PublishResult, doc_name, markdown_of, slug_of
 TIMEOUT = 300
 REAP_TIMEOUT = 5      # seconds to read what is left after a kill; a child that escaped the group may hold the pipes
 ENV_KEEP = ("PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT")
+SECRET_PREFIX = "PUBLISH_"      # the only variables a destination file may ask for: it is workspace content
+
+
+def secret_names(settings: dict) -> list[str]:
+    """The `secret` setting as a list of names (empty when there is none)."""
+    s = settings.get("secret")
+    return [] if s is None else [s] if isinstance(s, str) else list(s) if isinstance(s, list) else [s]
+
+
+def secret_problems(settings: dict) -> list[str]:
+    """Why a `secret` or `files` setting is refused, whether the destination loads or publishes. A destination that names
+    a secret must list `files:`, the code it runs: the approval hashes exactly those files."""
+    files = settings.get("files")
+    if files is not None and (not isinstance(files, list) or not all(isinstance(f, str) and f for f in files)):
+        return ["command files must be a list of paths"]
+    if settings.get("secret") is None:
+        return []
+    names = secret_names(settings)
+    if not names or not all(isinstance(n, str) and n for n in names):
+        return ["command secret must be a variable name, or a list of them"]
+    bad = [n for n in names if not n.startswith(SECRET_PREFIX)]
+    if bad:
+        return [f"command secret {', '.join(bad)} is refused: name an environment variable that starts with {SECRET_PREFIX}"]
+    if not files:
+        return ["command that names a secret must list files: the code it runs (workspace paths; imports not listed "
+                "there are not covered by the approval, so list everything the command runs)"]
+    return []
 
 
 def _tail(text: str, n: int) -> str:
@@ -49,12 +86,16 @@ class CommandDestination:
         argv = settings.get("argv")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
             return ["command needs argv: a non-empty list of strings (the program and its arguments)"]
-        return []
+        return secret_problems(settings)
 
     def preview(self, doc, settings: dict) -> str:
         problems = self.validate(settings)
         if problems:
             raise ValueError("; ".join(problems))
+        unset = [n for n in secret_names(settings) if not os.environ.get(n)]
+        if unset:       # shown in the Publish box's check instead of "Ready"; names only
+            raise ValueError(f"the destination needs {', '.join(unset)}, which is not set: add it to the environment "
+                             f"(on a server, the env file) and publish again")
         return f"would run {settings['argv']!r} with the document on stdin (DOCKITCHEN_SLUG={slug_of(doc, settings)})"
 
     def publish(self, doc, settings: dict, dry_run: bool = False) -> PublishResult:
@@ -63,9 +104,19 @@ class CommandDestination:
             raise ValueError("; ".join(problems))
         if dry_run:
             return PublishResult(target="(dry run)", record={})
+        secrets = {n: os.environ.get(n) for n in secret_names(settings)}
+        unset = [n for n, v in secrets.items() if not v]
+        if unset:       # before the approval and before anything runs; the names, never a value
+            raise ValueError(f"the destination needs {', '.join(unset)}, which is not set: add it to the environment "
+                             f"(on a server, the env file) and publish again")
         from dockitchen import trust    # Step 2.5 Task 8: an argv runs once approved (a dry run runs nothing)
+        for f in trust.unlisted_argv_files(settings["argv"], settings):
+            print(f"warning: the command runs {f}, which files: does not list, so its approval does not cover it",
+                  file=sys.stderr)
         trust.require(trust.command_destination_item(settings["argv"], settings))
         env = {k: os.environ[k] for k in ENV_KEEP if os.environ.get(k)}
+        env.update(secrets)
+        env["DOCKITCHEN_PYTHON"] = sys.executable       # the interpreter that has dockitchen: never the PATH's python3
         env["DOCKITCHEN_DOC"] = doc_name(settings)
         env["DOCKITCHEN_SLUG"] = slug_of(doc, settings)
         root = settings.get("doc_root")

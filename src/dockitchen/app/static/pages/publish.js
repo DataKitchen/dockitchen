@@ -124,7 +124,7 @@
     var go = el('button', 'btn pri pubgo', running ? 'Wait: ' + running : 'Publish');
     go.type = 'button'; go.dataset.f = 'go';
     var why = !cur ? 'Pick a destination.' : !info.step ? 'There is no draft to publish yet.' : info.read_only ? 'This document is read only.'
-      : cur.claude_only ? cur.checks[0].text : !ready(cur) ? 'Fix the problems listed under ' + cur.label + ' first.' : '';
+      : !ready(cur) ? 'Fix the problems listed under ' + cur.label + ' first.' : '';
     go.disabled = !!running || !!why || !!p.sent || p.busy;
     box.append(go);
     if (why && !running) { var w = el('p', 'whynot', why); w.id = 'pub-why'; go.setAttribute('aria-describedby', 'pub-why'); box.append(w); }

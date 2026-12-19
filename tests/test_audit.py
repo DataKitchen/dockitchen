@@ -340,3 +340,23 @@ def test_host_of():
     assert host_of("git@github.com:o/r.git") == ("github.com", 22)
     assert host_of("ssh://git@h.example.com:2222/r") == ("h.example.com", 2222)
     assert host_of("/srv/git/r.git") is None and host_of("file:///srv/r.git") is None and host_of("") is None
+
+
+def test_a_bad_files_entry_does_not_crash_the_audit(tmp_path):
+    ws = each_kind_ws(tmp_path)
+    root = ws["root"]
+    _write(root / "destinations" / "broken.yaml", yaml.safe_dump(
+        {"name": "broken", "label": "Broken", "runs": "server-queue", "how": "command",
+         "settings": {"argv": ["true"], "secret": "PUBLISH_X", "files": ["tools/missing.py"]}}))
+    _write(root / "destinations" / "nofiles.yaml", yaml.safe_dump(
+        {"name": "nofiles", "label": "No files", "runs": "server-queue", "how": "command",
+         "settings": {"argv": ["true"], "secret": "PUBLISH_X"}}))
+    code, out, err = _audit(ws, "--json")
+    assert code == 0, err
+    report = json.loads(out)
+    names = {(i["kind"], i["name"]) for i in report["runs_code"]}
+    assert ("command-destination", "run") in names                         # the others are still listed
+    assert ("command-destination", "broken") not in names
+    notes = " ".join(report["notes"])
+    assert "destination broken" in notes and "tools/missing.py" in notes
+    assert "destination nofiles" in notes and "files" in notes

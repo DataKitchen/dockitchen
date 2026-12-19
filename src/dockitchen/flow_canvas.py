@@ -895,6 +895,18 @@ def _published_to(doc: str) -> list[dict]:
     return sorted(out, key=lambda r: str(r.get("at") or ""), reverse=True)
 
 
+def _destination_choices() -> list[dict]:
+    """Every destination that loads; a file naming the retired `runs` is left out, not fatal."""
+    from dockitchen.engine import templates_lib as tl
+    out = []
+    for n in tl.list_destinations():
+        try:
+            out.append(tl.load_destination(n))
+        except tl.RetiredDestination:
+            continue
+    return out
+
+
 def template_data(docname: str) -> dict:
     """The template badge and viewer (Phase 1): what this document uses (its snapshot) and the template today, with
     the parts that differ, so the viewer needs no request. Plus the choices a page may edit from."""
@@ -911,7 +923,7 @@ def template_data(docname: str) -> dict:
                           "meta_personas": tl.meta_persona_choices(),
                           "destinations": [{**{k: d.get(k) for k in ("name", "label", "runs", "how", "settings", "requires")},
                                             "audience_reviewers": _audience_reviewers(d["name"])}
-                                           for d in (tl.load_destination(n) for n in tl.list_destinations())]}
+                                           for d in _destination_choices()]}
         snap = tl.read_snapshot(docname)
         if snap is None:
             from dockitchen.engine.template_cli import propose

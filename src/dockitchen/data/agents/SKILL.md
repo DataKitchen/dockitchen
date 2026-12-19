@@ -54,9 +54,9 @@ the plugin; tell them to add the second by hand under its own name
 workspace, a step-making command prints `open: <link>` (JSON `url`): give the user that link to look at the step. Code a workspace runs (python steps, plugins, `command` destinations) needs the
 user's approval on their computer: `dockitchen audit` lists it without running it, `dockitchen trust list`,
 `trust approve` and `trust forget` manage approvals, and an unapproved item makes a command exit 2 with "unapproved
-code". Never approve for the user and never set `DOCKITCHEN_TRUST=all` yourself; ask. A destination with `runs:
-claude-session` is published from here, not from the app, and picks on a review that is already applied are changed
-here too.
+code". Never approve for the user and never set `DOCKITCHEN_TRUST=all` yourself; ask. A destination that runs a
+program (`how: command`) is published by the server like any other and may name a `secret` (a `PUBLISH_*` variable in
+the server's env file); picks on a review that is already applied are changed here, not in the app.
 
 ## Rules that always apply
 

@@ -382,7 +382,7 @@ def test_two_five_commands_documented():
 
 def test_how_to_app_mentions_each_tab():
     text = APP_PAGE.read_text()
-    for word in ("Documents", "Templates", "Settings", "Instructions", "Jobs", "Publish…", "claude-session",
+    for word in ("Documents", "Templates", "Settings", "Instructions", "Jobs", "Publish…", "how: command",
                  "dockitchen audit"):
         assert word in text, f"the app page does not mention {word}"
 

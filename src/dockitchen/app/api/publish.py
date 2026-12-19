@@ -13,8 +13,7 @@
          that moved on since is a 409. With no server set (a handler called outside a request), a destination
          the server queue runs (`runs: server-queue`) → `publish-queue request` (a request file the publish server processes): {queued: true, file, target, step}. `runs: local` → a job `publish` running
          `publish <doc> <step> --to=<target> --set-file=<key>={file:note-<key>}...` (the notes are the job's files, never
-         its arguments): {queued: false, job, ...}. `runs: claude-session` is never published from here (409): the box
-         says to publish it from Claude, and its preview and plugin are never run. `notes` is "key: value" lines, only the
+         its arguments): {queued: false, job, ...}. `notes` is "key: value" lines, only the
          keys a request may set (publish_queue.REQUEST_ALLOWED); any other is refused naming it. Both go through the
          publish CLI, so what it checks (the destination's rules, the trust gate) applies here too.
 
@@ -222,22 +221,21 @@ def info(req: Request) -> dict:
         text = _text(doc, step) if step else ""
     checks: dict[str, dict] = {}
     if step:
-        live = [r for r in rows if not r["broken"] and r["runs"] != "claude-session"]
+        live = [r for r in rows if not r["broken"]]
         with ThreadPoolExecutor(max_workers=4) as pool:
             for r, c in zip(live, pool.map(lambda r: _check(doc, step, r["name"]), live)):
                 checks[r["name"]] = c
     out = []
     for r in rows:
         c = checks.get(r["name"], {"problems": [], "would": None})
-        claude = r["runs"] == "claude-session"
-        problems = ([r["broken"]] if r["broken"] else [f"Publish this from Claude: /dockitchen:publish {doc}"] if claude
-                    else [plain(p, r["label"]) for p in c["problems"]] if step else ["There is no draft to publish yet."])
+        problems = ([r["broken"]] if r["broken"] else [plain(p, r["label"]) for p in c["problems"]] if step
+                    else ["There is no draft to publish yet."])
         row = {"name": r["name"], "label": r["label"], "help": r["help"], "template_choice": r["template_choice"],
-               "queue": r["queue"], "claude_only": claude,
+               "queue": r["queue"],
                "checks": [{"ok": False, "text": p} for p in problems] or [{"ok": True, "text": "Ready"}]}
         if c["would"] and not problems:
             row["would"] = c["would"]
-        if r["preview"] == "linkedin" and step and not claude and not r["broken"]:
+        if r["preview"] == "linkedin" and step and not r["broken"]:
             row["preview"] = previews.linkedin(text)
         at = _published_at(history, r["how"], head)
         if at:
@@ -290,12 +288,9 @@ def publish(req: Request) -> dict:
         raise ApiError(404, f"no destination {target}")
     if not step:
         raise ApiError(409, "There is no draft to publish yet.")
-    if dest.get("runs") != "claude-session":
-        problems = [plain(p, str(dest.get("label") or target)) for p in _check(doc, step, target)["problems"]]
-        if problems:
-            raise ApiError(409, f"{dest.get('label') or target} is not ready: {' '.join(problems)}", problems=problems)
-    if dest.get("runs") == "claude-session":
-        raise ApiError(409, f"{dest.get('label') or target} is published from Claude: /dockitchen:publish {doc}")
+    problems = [plain(p, str(dest.get("label") or target)) for p in _check(doc, step, target)["problems"]]
+    if problems:
+        raise ApiError(409, f"{dest.get('label') or target} is not ready: {' '.join(problems)}", problems=problems)
     executor = getattr(req.server, "executor", None)
     if executor is not None:            # `dockitchen serve`: a publish is a job, run at once for the signed-in account
         return _publish_in_serve(req, executor, doc, target, step, head, body.get("version"), settings)
