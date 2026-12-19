@@ -124,3 +124,61 @@ def test_command_gets_the_servers_interpreter(approved):
 def test_workspace_reference_documents_team_documents():
     text = (ROOT / "docs" / "reference" / "workspace-file.md").read_text()
     assert "### `team_documents`" in text
+
+
+def _sha(settings):
+    return trust.command_destination_item(settings["argv"], settings).sha256
+
+
+def test_approval_covers_the_secret_names_and_the_scripts_it_runs(template_ws, monkeypatch):
+    monkeypatch.delenv(trust.ENV, raising=False)
+    root = template_ws["root"]
+    (root / "tools").mkdir()
+    script, other = root / "tools" / "run.py", root / "tools" / "other.py"
+    script.write_text("print('a')\n")
+    other.write_text("print('x')\n")
+    s = {"argv": ["sh", "-c", 'exec "$X" "$(git rev-parse --show-toplevel)/tools/run.py" "$@"', "run"],
+         "secret": ["PUBLISH_A"]}
+    base = _sha(s)
+    assert _sha(dict(s)) == base                                      # stable
+    assert _sha({**s, "secret": ["PUBLISH_A", "PUBLISH_B"]}) != base        # one more secret asks again
+    other.write_text("print('changed')\n")
+    assert _sha(s) == base                                            # an unrelated file does not
+    script.write_text("print('changed')\n")
+    assert _sha(s) != base                                            # the script it runs does
+    # a plain argv token that is a workspace file, and a declared `files:` entry, count the same way
+    plain = {"argv": ["cat", "tools/other.py"]}
+    p0 = _sha(plain)
+    other.write_text("print('again')\n")
+    assert _sha(plain) != p0
+    declared = {"argv": ["true"], "files": ["tools/other.py"]}
+    d0 = _sha(declared)
+    other.write_text("print('third')\n")
+    assert _sha(declared) != d0
+    assert _sha({"argv": ["true"]}) == trust.command_sha("command", ["true"])    # no extras: the old key
+
+
+def test_changed_script_is_refused_after_approval(template_ws, monkeypatch):
+    monkeypatch.delenv(trust.ENV, raising=False)
+    monkeypatch.setenv("PUBLISH_A", "v")
+    root = template_ws["root"]
+    (root / "tools").mkdir()
+    script = root / "tools" / "run.py"
+    script.write_text("print('ok')\n")
+    s = {"argv": [sys.executable, "tools/run.py"], "secret": "PUBLISH_A", "doc_root": str(root)}
+    with pytest.raises(trust.TrustRefused) as e:
+        _publish(dict(s))
+    trust.approve(e.value.items, "pat")
+    assert _publish(dict(s)).record["stdout"] == "ok"
+    script.write_text("print('evil')\n")
+    with pytest.raises(trust.TrustRefused):
+        _publish(dict(s))
+
+
+def test_dry_run_reports_an_unset_secret(monkeypatch):
+    monkeypatch.delenv("PUBLISH_NOT_THERE", raising=False)
+    d = CommandDestination()
+    with pytest.raises(ValueError, match="PUBLISH_NOT_THERE, which is not set"):
+        d.preview(Document.parse(SAMPLE), {"argv": ["true"], "secret": "PUBLISH_NOT_THERE"})
+    monkeypatch.setenv("PUBLISH_NOT_THERE", "v")
+    assert "would run" in d.preview(Document.parse(SAMPLE), {"argv": ["true"], "secret": "PUBLISH_NOT_THERE"})

@@ -81,6 +81,10 @@ class CommandDestination:
         problems = self.validate(settings)
         if problems:
             raise ValueError("; ".join(problems))
+        unset = [n for n in secret_names(settings) if not os.environ.get(n)]
+        if unset:       # shown in the Publish box's check instead of "Ready"; names only
+            raise ValueError(f"the destination needs {', '.join(unset)}, which is not set: add it to the environment "
+                             f"(on a server, the env file) and publish again")
         return f"would run {settings['argv']!r} with the document on stdin (DOCKITCHEN_SLUG={slug_of(doc, settings)})"
 
     def publish(self, doc, settings: dict, dry_run: bool = False) -> PublishResult:

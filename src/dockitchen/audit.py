@@ -65,6 +65,12 @@ def _sha(path: Path) -> str:
         return ""
 
 
+def _trust_command_sha(name: str, argv: list, settings: dict, path: Path) -> str:
+    """What trust will ask to approve for this destination: the argv key, plus its secret names and the files it runs."""
+    from dockitchen import trust
+    return trust.item_for_command(name, argv, "", "", trust.binds_spec(argv, settings, [Path(path).parent.parent])).sha256
+
+
 def command_sha(destination: str, argv: list) -> str:
     """The key of a command destination, as `dockitchen trust` records it: the sha256 (hex) of the UTF-8 bytes of
 
@@ -208,7 +214,7 @@ def _resolved_destination(name: str, how, settings: dict, path: Path, source: st
     if how == "command" and isinstance(argv, list):
         argv = [str(a) for a in argv]
         return [_item("command-destination", name, _real(path), source, _argv_text(argv),
-                      sha=command_sha(name, argv))]
+                      sha=_trust_command_sha(name, argv, settings, path))]
     return []
 
 
