@@ -34,11 +34,21 @@ def _served_ws(tmp_path_factory):
     return build_app_ws(tmp_path_factory.mktemp("servedws"))
 
 
+def _make_pat(info: dict, account, name: str, days: int) -> str:
+    """`served()["pat"](account=None, name, days)`: a personal access token of `account` (default: the owner), its plain
+    text (Task 20, C5)."""
+    from dockitchen.server import pat
+    from dockitchen.server.models import Account
+    with info["app"].state.sessionmaker() as d:
+        who = d.get(Account, account.id if account is not None else info["owner"].id)
+        return pat.create(d, who, name, days, instance=info["cfg"].instance)[0]
+
+
 @pytest.fixture
 def served(request, tmp_path, monkeypatch):
     """`served(instance="default")` starts a single-user server on 127.0.0.1 with the fake backend: a free port,
     `public_url` http://127.0.0.1:<port>, the port registry in tmp. It runs `server.prepare` (the steps `run()` runs),
-    `create_app`, and uvicorn in a thread. Returns {cfg, url, port, server, owner, app}: `owner` is the `local` admin
+    `create_app`, and uvicorn in a thread. Returns {cfg, url, port, server, owner, app, pat}: `owner` is the `local` admin
     account `run()` would have made, signing in with `OWNER_PASSWORD`. `routes(app)`, when given, adds routes before
     the server starts. `workspace`, when given, is served as it is (not a copy of the app workspace, and
     WRITER_FAKE_RESPONSES is left as the caller set it); `mcp_keepalive_s` shortens the MCP's SSE keep-alive. The
@@ -63,6 +73,7 @@ def served(request, tmp_path, monkeypatch):
             root = workspace
         info, prepared = boot(tmp_path / f"state-{instance}", root, instance, routes, mcp_keepalive_s)
         running.append((info["server"], prepared))
+        info["pat"] = lambda account=None, name="test", days=30: _make_pat(info, account, name, days)
         return info
 
     yield start

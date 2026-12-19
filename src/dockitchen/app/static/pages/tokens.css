@@ -1,0 +1,15 @@
+/* Personal access tokens: the new-token form, the show-once box and the table (everything else is app.css's). */
+.ac .tk-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 0 16px 16px; }
+.ac .tk-form input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.ac .tk-form #tk-name { flex: 1 1 260px; min-width: 0; }
+.ac .tk-form #tk-days { width: 5em; }
+.ac .tk-new .err { padding: 0 16px 12px; }
+.ac .tk-shown:empty { display: none; }
+.ac .tk-reveal { padding-bottom: 16px; }
+.ac .tk-reveal > * { margin-left: 16px; margin-right: 16px; }
+.ac .tk-token { width: calc(100% - 32px); box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: 13px; }
+.ac .tk-reveal .row { display: flex; gap: 8px; margin-top: 10px; }
+.ac .tk-table { width: 100%; border-collapse: collapse; }
+.ac .tk-table th, .ac .tk-table td { text-align: left; padding: 8px 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.ac .tk-list { overflow-x: auto; }
+.ac .tk-list > .sub { padding: 0 16px 16px; }

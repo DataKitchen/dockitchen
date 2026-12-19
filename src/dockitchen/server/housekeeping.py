@@ -17,7 +17,9 @@ The jobs:
   family's rows can never be used again (a refresh is refused once the family expired or was revoked, and so is an
   access token whose row is gone).
 - `prune_sessions`: web sessions past their expiry (`sessions.prune`).
-Later tasks add `warn_expiring_pats` (20), `delete_old_audit` (23) and `expire_join_requests` (28).
+- `warn_expiring_pats` (Task 20): one log warning per personal access token within 7 days of expiring
+  (`pat.expiring`), then the token is marked warned. The token jobs above never touch a PAT row (B4).
+Later tasks add `delete_old_audit` (23) and `expire_join_requests` (28).
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from collections.abc import Callable
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
-from dockitchen.server import sessions
+from dockitchen.server import pat, sessions
 from dockitchen.server.config import ServerConfig
 from dockitchen.server.oauth import tokens
 from dockitchen.server.oauth.models import CODE_TTL_S, OAuth2AuthorizationCode, OAuth2Client, OAuth2Token
@@ -62,10 +64,11 @@ def delete_dead_tokens(session: Session, now: dt.datetime, cfg: ServerConfig) ->
     expired = OAuth2Token.family_issued_at + tokens.REFRESH_TTL_S < t - DAY_S
     revoked = ((OAuth2Token.refresh_revoked_at != 0) & (OAuth2Token.refresh_revoked_at < t - DAY_S)
                & (OAuth2Token.issued_at + OAuth2Token.expires_in <= t))
-    dead = select(OAuth2Token.family_id).where(expired | revoked)
+    # Only OAuth rows: a PAT is its own one-row "family" that lives up to 90 days, past the refresh TTL (B4).
+    dead = select(OAuth2Token.family_id).where(OAuth2Token.kind == "oauth", expired | revoked)
     # A family goes whole: rows of a family whose newest row is still live stay (reuse detection reads them).
     live = select(OAuth2Token.family_id).where(~(expired | revoked))
-    n = session.execute(delete(OAuth2Token).where(OAuth2Token.family_id.in_(dead),
+    n = session.execute(delete(OAuth2Token).where(OAuth2Token.kind == "oauth", OAuth2Token.family_id.in_(dead),
                                                   OAuth2Token.family_id.not_in(live))).rowcount
     if n:
         LOG.info("deleted %d rows of dead OAuth token families", n)
@@ -75,8 +78,16 @@ def prune_sessions(session: Session, now: dt.datetime, cfg: ServerConfig) -> Non
     sessions.prune(session, now)
 
 
+def warn_expiring_pats(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
+    for row, account in pat.expiring(session, now):
+        LOG.warning("personal access token %r of %s expires on %s", row.name, account.user_id,
+                    dt.datetime.fromtimestamp(row.issued_at + row.expires_in, dt.UTC).date())
+        row.warned_at = _epoch(now)
+
+
 JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
     delete_unused_clients, delete_expired_codes, delete_dead_tokens, prune_sessions,
+    warn_expiring_pats,
 ]
 
 
