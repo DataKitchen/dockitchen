@@ -541,6 +541,15 @@ dockitchen delete <doc>          # plan: folder, canvas link, Library card. Show
 dockitchen delete <doc> --yes    # deletes, then delete the canvas artifact it names and republish the Library
 ```
 
+## Admin tools (team server)
+
+An admin on a team server also gets four MCP tools: `admin_list_accounts` (`state` narrows it to pending, active or
+disabled), `admin_approve_request`, `admin_disable_account` and `admin_delete_account`; `account` is a user id or an
+email. Anyone else neither sees nor can call them. Approving, disabling and deleting change who can work here: do one
+only when the user asks for it by name. `admin_delete_account` asks the person to confirm; when the client cannot ask,
+it answers an error carrying a token: show the question to the user, and only on their yes call again with the same
+arguments and `confirm_token`. Never confirm on their behalf.
+
 ## Publish
 
 The canvas ends in a **Publish** oval offering the document's template destinations (`<docs>/destinations/`; a gdoc

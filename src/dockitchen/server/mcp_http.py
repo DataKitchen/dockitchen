@@ -18,8 +18,9 @@ The tools are `mcp_tools`, served by the SDK's low-level `Server` (their JSON sc
 Failed bearer attempts are limited per client address (`BEARER_FAILURES` in `BEARER_WINDOW_S`, then 429). Every call
 is authenticated; the account (role included) is read from the database on every request, never from the token or
 the client. A tool runs on a worker thread as that account (`Requester`, via "mcp"); a job tool goes to the server's
-executor (`submit`), and its busy or over-budget answer comes back as a normal tool result. Every result names the
-instance. Long-lived SSE streams carry a keep-alive comment every `SSE_KEEPALIVE_S` seconds, so a proxy does not
+executor (`submit`), and its busy or over-budget answer comes back as a normal tool result. On a team server an admin
+also gets the four `admin_*` tools (`mcp_admin`, Task 31); anyone else neither sees them nor may call one (refused,
+audited as `denied`). A single-user server, with its one account, has none. Every result names the instance. Long-lived SSE streams carry a keep-alive comment every `SSE_KEEPALIVE_S` seconds, so a proxy does not
 close an idle stream. Tokens never reach a log.
 """
 from __future__ import annotations
@@ -51,7 +52,7 @@ from starlette.routing import Route
 
 from dockitchen import __version__, mcp_tools
 from dockitchen.identity import Requester, normalize
-from dockitchen.server import gate, middleware, publish, ratelimit, workers
+from dockitchen.server import gate, mcp_admin, middleware, publish, ratelimit, workers
 from dockitchen.server.busy import BudgetExceeded, Busy
 from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.mcp_errors import MCPPermissionDenied, MCPUserError, mcp_error_handler
@@ -283,6 +284,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
     """The low-level MCP `Server` for one instance: `list_tools` and `call_tool` over `mcp_tools`."""
     server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg))
     backend = resolved_backend(cfg)
+    admin_tools = not cfg.single_user       # a single-user server has one account: no accounts to administer
 
     def submit(req):
         return publish.submit(executor, req)        # `request_publish` becomes a `publish` job (Task 24)
@@ -291,9 +293,11 @@ def build_server(cfg: ServerConfig, executor) -> Server:
     async def list_tools() -> list[types.Tool]:
         who = _caller(server)
         admin = who is not None and who.role == "admin"
+        listed = [t for t in mcp_tools.listing(versioned=True) if not t["name"].startswith(ADMIN_PREFIX)]
+        if admin and admin_tools:
+            listed += mcp_admin.listing()       # Task 31: the four admin tools, for an admin on a team server
         return [types.Tool(name=t["name"], description=t["description"], inputSchema=t["inputSchema"],
-                           annotations=types.ToolAnnotations(**t["annotations"]))
-                for t in mcp_tools.listing(versioned=True) if admin or not t["name"].startswith(ADMIN_PREFIX)]
+                           annotations=types.ToolAnnotations(**t["annotations"])) for t in listed]
 
     def run(name: str, arguments: dict, who: CallingAccount) -> dict:
         token = current_account.set(who)
@@ -335,6 +339,11 @@ def build_server(cfg: ServerConfig, executor) -> Server:
                 lambda: audit.record_denied(db._require(), who, reason="admin tool without the admin role", tool=name,
                                             via="mcp"))
             raise MCPPermissionDenied(f"{name} needs the admin role")
+        if name in mcp_admin.TOOLS:
+            from dockitchen.server import db
+            ctx = server.request_context
+            return await mcp_admin.call(name, arguments or {}, who, db._require(), ctx.session,
+                                        instance=cfg.instance, related_request_id=ctx.request_id)
         LOG.info("tool %s called by %s", name, who.user_id)
         return await workers.run_on_worker_thread(run, name, arguments or {}, who)
 
@@ -342,7 +351,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
 
     async def checked(req: types.CallToolRequest):
         """An unknown tool is a JSON-RPC error (-32602), not a tool result."""
-        if req.params.name not in mcp_tools.TOOLS:
+        if req.params.name not in mcp_tools.TOOLS and not (admin_tools and req.params.name in mcp_admin.TOOLS):
             raise McpError(types.ErrorData(code=types.INVALID_PARAMS, message=f"unknown tool: {req.params.name}"))
         return await sdk_handler(req)
 

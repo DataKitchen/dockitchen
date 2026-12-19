@@ -52,13 +52,16 @@ def token_for(s: dict, account_id=None, resource: str | None = None) -> str:
 
 
 @contextlib.asynccontextmanager
-async def sdk_session(url: str, token: str):
-    """An initialized `mcp` SDK `ClientSession` on `url`/mcp with the bearer `token`; yields (session, init)."""
+async def sdk_session(url: str, token: str, *, verify: bool = True, elicitation_callback=None):
+    """An initialized `mcp` SDK `ClientSession` on `url`/mcp with the bearer `token`; yields (session, init).
+    `verify=False` accepts a self-signed certificate (`served_team`); `elicitation_callback`, when given, makes the
+    client advertise elicitation and answer it."""
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
-    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60) as http, \
+    extra = {"elicitation_callback": elicitation_callback} if elicitation_callback is not None else {}
+    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60, verify=verify) as http, \
             streamable_http_client(url + "/mcp", http_client=http) as (read, write, _), \
-            ClientSession(read, write) as session:
+            ClientSession(read, write, **extra) as session:
         init = await session.initialize()
         yield session, init
 

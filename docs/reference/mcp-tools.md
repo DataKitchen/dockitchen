@@ -82,6 +82,34 @@ Arguments in more detail:
   one fails the job with `unapproved code: ...`, which names the `dockitchen trust approve` command, as any job does.
   See [Make an image maker](../how-to/write-a-step.md#make-an-image-maker).
 
+## Admin tools
+
+A team server gives an admin four more tools, for the accounts on the server (a single-user server, with its one
+account, has none). They are admin-only: a user's
+`tools/list` does not have them, and a user who calls one by name gets the error `<tool> needs the admin role`, which
+the audit log records as `denied`. The role is read from the database on every call, so a role change counts from the
+next call. Each tool does what the Admin page's button does, with the same rules (the last admin cannot be disabled
+or deleted, nor can your own account) and the same audit row naming you and the account. `account` is the account's
+user id or its email.
+
+<!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
+An admin's `tools/list` adds these 4, so an admin sees 36 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+
+| Tool | What it does | Arguments | Reads only | Answers |
+| --- | --- | --- | --- | --- |
+| `admin_list_accounts` | List the server's accounts (admin only): each one's user id, email, name, sign-in method, role, state (pending, active or disabled), who approved it, when it last signed in and how many live tokens it has. | `state` (optional) | yes | at once |
+| `admin_approve_request` | Approve a pending request to join (admin only): the account becomes an active user, approved by you. | `account`, `user_id` (optional) | no | at once |
+| `admin_disable_account` | Disable an account (admin only): it can no longer sign in, and its sessions, personal access tokens and OAuth tokens end at once. | `account` | no | at once |
+| `admin_delete_account` | Delete an account (admin only), once the person confirms: its sessions and tokens go with it; the audit log and its jobs keep its user id. | `account`, `confirm_token` (optional) | no | at once |
+<!-- END admin tools -->
+
+`admin_delete_account` deletes only once the person confirms. A client that supports form elicitation shows them the
+question, a checkbox checked by default; declining, or clearing the box, deletes nothing. Any other client gets an
+`isError` result saying `Confirmation required. Nothing was deleted.`, the question, and a token: show the question to
+the person and, only if they say yes, call again with the same arguments and `confirm_token` set to that token. A
+token works once, for that account and that admin, for 5 minutes, and only while the account's role and state are as
+they were when it was issued.
+
 ## Document versions
 
 A write on an existing document names the document's **version**: its `main` step, which
