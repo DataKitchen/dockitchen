@@ -249,3 +249,45 @@ def test_unit_file_is_written_atomically(tmp_path, units, monkeypatch):
     monkeypatch.setattr(service, "_kind", lambda: "systemd")
     assert install(_config(tmp_path, "team", 8766), _venv(tmp_path)) == 0
     assert [p.name for p in units.iterdir()] == ["dockitchen-team.service"]
+
+
+# ---- fix round 2
+
+def test_missing_home_is_created_first_and_owned_when_state_is_nested_under_it(tmp_path, units, monkeypatch):
+    """useradd --system --home-dir /opt/x (no -m), state_dir /opt/x/state: the home must end up owned by the account,
+    not left root-owned by state_dir's parents=True. An ancestor above every root stays untouched."""
+    home = tmp_path / "opt" / "x"
+    _as_account(monkeypatch, home)
+    chowned = []
+    monkeypatch.setattr(os, "chown", lambda p, u, g: chowned.append(Path(p)))
+    cfg = _config(tmp_path, "team", 8766, state_dir=str(home / "state"), workspace=str(home / "deep" / "ws"))
+    assert install(cfg, _venv(tmp_path), "--system", "--user", "x") == 0
+    assert set(chowned) == {home, home / "state", home / "deep", home / "deep" / "ws"}
+    assert tmp_path / "opt" not in chowned
+
+
+def test_existing_dirs_are_never_chowned(tmp_path, units, monkeypatch):
+    home = tmp_path / "home-exists"
+    home.mkdir()
+    _as_account(monkeypatch, home)
+    chowned = []
+    monkeypatch.setattr(os, "chown", lambda p, u, g: chowned.append(Path(p)))
+    assert install(_config(tmp_path, "team", 8766), _venv(tmp_path), "--system", "--user", "x") == 0
+    assert home not in chowned
+
+
+def test_system_unit_keeps_ssh_read_only(tmp_path, units, monkeypatch):
+    home = tmp_path / "h"
+    _as_account(monkeypatch, home)
+    assert install(_config(tmp_path, "team", 8766), _venv(tmp_path), "--system", "--user", "x") == 0
+    assert f"ReadOnlyPaths=-{home}/.ssh" in (units / "dockitchen-team.service").read_text().splitlines()
+
+
+@pytest.mark.parametrize("bad", ["/nonexistent", "/", "", "relative/home", "/proc/x/../.."])
+def test_refuses_a_home_it_should_not_create(tmp_path, units, monkeypatch, capsys, bad):
+    _as_account(monkeypatch, Path(bad) if bad else Path(""))
+    monkeypatch.setattr(pwd, "getpwnam", lambda name: type("E", (), {"pw_dir": bad, "pw_uid": 1, "pw_gid": 1})())
+    cfg = _config(tmp_path, "team", 8766)
+    assert install(cfg, _venv(tmp_path), "--system", "--user", "x") == 2
+    assert "home" in capsys.readouterr().err
+    assert not units.exists() and not (tmp_path / "team-state").exists()

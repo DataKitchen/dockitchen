@@ -90,7 +90,8 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
         protect = "read-only" if _under_home(venv, config, cfg.state_dir, cfg.workspace, home) else "yes"
         writable = list(dict.fromkeys(str(p) for p in (cfg.state_dir, cfg.workspace, home)))
         lines += ["NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", f"ProtectHome={protect}",
-                  f"ReadWritePaths={' '.join(writable)}"]
+                  f"ReadWritePaths={' '.join(writable)}",
+                  f"ReadOnlyPaths=-{home}/.ssh"]       # the deploy key and authorized_keys stay read-only
     lines += ["", "[Install]", f"WantedBy={'multi-user.target' if account else 'default.target'}", ""]
     return "\n".join(lines)
 
@@ -156,6 +157,26 @@ def _unit_of(instance: str) -> Path | None:
     return None
 
 
+def _make_owned(path: Path, roots: tuple[Path, ...], uid: int, gid: int, created: list[Path]) -> None:
+    """Create `path` and any missing ancestor, top down. A directory made at or under one of `roots` (the account's
+    home, the state dir, the workspace) belongs to the account; a missing ancestor above them stays root's. Existing
+    directories are never touched."""
+    missing = [path, *(a for a in path.parents)]
+    for d in reversed([m for m in missing if not m.exists()]):
+        mine = any(d == r or r in d.parents for r in roots)
+        d.mkdir(mode=0o750 if mine else 0o755)
+        if mine:
+            os.chown(d, uid, gid)
+            created.append(d)
+
+
+def _refuse_home(home: str, account: str) -> None:
+    if (not home or not os.path.isabs(home) or os.path.normpath(home) != home or home in ("/", "/nonexistent")
+            or Path(home).parent == Path("/")):
+        raise ServiceError(f"account {account!r} has home {home or '(none)'!r}, which is not a directory to create "
+                           "and write; give it a real home (usermod -d) or use another account")
+
+
 def install(config: Path, venv: Path | None = None, *, system: bool = False, account: str | None = None,
             kind: str | None = None) -> tuple[Path, list[str]]:
     """Write the instance's unit. Returns (the unit file, the commands to run next). ServiceError on a refusal;
@@ -175,6 +196,7 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
             entry = pwd.getpwnam(account)
         except KeyError:
             raise ServiceError(f"no account {account!r} on this host") from None
+        _refuse_home(entry.pw_dir, account)
     config = Path(config).expanduser().resolve()
     if not config.is_file():
         raise ServiceError(f"{config}: no such configuration file")
@@ -202,11 +224,9 @@ def install(config: Path, venv: Path | None = None, *, system: bool = False, acc
     d.mkdir(parents=True, exist_ok=True)
     created: list[Path] = []
     if system:      # ReadWritePaths fails the unit (226/NAMESPACE) on a missing path: make them, owned by the account
-        for p in dict.fromkeys((cfg.state_dir, cfg.workspace, Path(entry.pw_dir))):
-            if not p.exists():
-                p.mkdir(parents=True, mode=0o750)
-                os.chown(p, entry.pw_uid, entry.pw_gid)
-                created.append(p)
+        roots = (Path(entry.pw_dir), cfg.state_dir, cfg.workspace)
+        for p in dict.fromkeys(roots):          # the home first, so a state dir inside it never makes it root-owned
+            _make_owned(p, roots, entry.pw_uid, entry.pw_gid, created)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(body)
     tmp.replace(path)
