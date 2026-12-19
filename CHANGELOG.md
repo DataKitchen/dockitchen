@@ -4,6 +4,26 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+## 0.4.0 (2026-12-19)
+
+- Team sign-in: Google sign-in for the server's Workspace domain (`signin.google_domain`), and password accounts for
+  everyone else. A person outside the domain asks to join and an admin approves them. Admins and anyone who enrolled
+  confirm sign-in with a TOTP code; an admin without one enrols at their next sign-in.
+- Roles: `user` and `admin`. Admins approve, disable, delete and change the role of accounts on the web or over four
+  admin MCP tools (37 tools for an admin, 33 for a user). The last admin cannot be removed; disabling or deleting an
+  account ends its session, personal tokens and OAuth tokens at once.
+- The OAuth sign-in page offers Google and password sign-in.
+- `/docs/<doc>/read` shows a whole document with its images; `open_document` and the step tools return that link.
+  `/preview/` serves a document's built site through a short-lived, read-only link.
+- Two people on one document: a job on a document that is busy waits, a finished job keeps the other person's pending
+  edits, and an edit that conflicts offers three choices (`on_conflict`).
+- Team documents: `team_documents` in the workspace file names the documents only the server writes. The commands
+  refuse a local step on them; `dockitchen check-writer` lists commits that changed them outside the server (warn-only).
+- `dockitchen ci` can run on the server, on a schedule, and opens a pull request when `DOCKITCHEN_CI_GH_TOKEN` is set.
+- Destinations that ran in a Claude Code session (`runs: claude-session`) become `command` destinations the server
+  runs. A command that uses a `secret` must list its `files:`; approving it covers exactly those files.
+- Notifications for `job_failed`, and `job_waiting` once a job has been queued over an hour.
+
 ## 0.3.0 (2026-12-19)
 
 - `dockitchen serve` runs DocKitchen as a team server: sign-in, the documents and Jobs pages, Settings → Tokens, and
