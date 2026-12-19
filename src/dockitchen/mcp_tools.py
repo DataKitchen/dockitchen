@@ -175,6 +175,22 @@ def _request(a: dict) -> list[list[str]]:
              *_opt("step", a.get("step")), *sets]]
 
 
+def _publish_calls(a: dict) -> list[list[str]]:
+    """On a server, `request_publish` is a `publish` job: the call the server completes (`server.publish.submit` adds the
+    pinned step, the destination's default and the document's hash). The settings' text goes in files."""
+    for k, v in (a.get("settings") or {}).items():
+        if not re.search(KEY.replace("$", r"\Z"), k) or not isinstance(v, str):
+            raise ArgError(f"arguments.settings.{k}: needs a key of lowercase letters, digits and _, and a text value")
+        if len(v) > SETTING_MAX:
+            raise ArgError(f"arguments.settings.{k}: at most {SETTING_MAX} characters")
+    return [["publish", a["doc"], *([a["step"]] if a.get("step") else []), *([f"--to={a['target']}"] if a.get("target") else []),
+             *[f"--set-file={k}={{file:note-{k}}}" for k in sorted(a.get("settings") or {})]]]
+
+
+def _publish_files(a: dict) -> dict[str, str]:
+    return {f"note-{k}": v for k, v in sorted((a.get("settings") or {}).items())}
+
+
 def _comment_add(a: dict) -> list[list[str]]:
     assign = [f"--assign={n}" for n in a.get("assign") or []]
     return [["comment", "add", a["doc"], "--body-file={file:body.md}", *_opt("step", a.get("step")),
@@ -513,8 +529,9 @@ _TOOLS = [
                "step": A_SHOWN}, ("doc", "target")),
          lambda a: [["remove-image", a["doc"], f"--target={a['target']}", *_opt("after", a.get("step"))]],
          job=False, read_only=False),
-    Tool("request_publish", "Ask for a publish: the request is pinned to a step and processed by the publish "
-         "server.",
+    Tool("request_publish", "Publish the document at once: the request is pinned to a step and to the document's text "
+         "as it is now, and on a server it runs as a background job (returns a job id; poll job_status, then read "
+         "job_result). A document changed since is refused. Nothing is pushed to any website repo.",
          _obj({"doc": A_DOC, "target": _s(DOC, "the destination (default: the template's)"),
                "step": _s(STEP, "the step to publish (default: main's)"),
                "settings": {"type": "object", "description": "settings such as slug, description, tags (key -> "
@@ -582,6 +599,7 @@ def _add_versions() -> None:
 
 _add_versions()
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
+SERVER_JOBS = ("request_publish",)     # a request only locally; a job when the server's executor takes it (Task 24)
 STOP_ON_STOP = ("edit", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
 WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image")    # sync tools that would change what a running job works on
 
@@ -762,6 +780,9 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
         else:
             calls = tool.calls(arguments)
             files = tool.files(arguments) if tool.files else {}
+        as_job = tool.job
+        if name in SERVER_JOBS and submit is not None:
+            calls, files, as_job = _publish_calls(arguments), _publish_files(arguments), True
     except ArgError as e:
         return result(_error(str(e)))
     except _Early as e:
@@ -775,7 +796,7 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
             return result(_error(f"job {live} is still running on {doc}: wait until job_status says it is done, "
                                  f"then {name} again"))
     stop_on = 1 if name in STOP_ON_STOP else 2      # a stopped run (a conflict) must not let later calls run on it
-    if tool.job and arguments.get("yes", True):
+    if as_job and arguments.get("yes", True):
         if submit is not None:
             if requester is None:
                 return result(_error("internal: a job needs the account that asks for it"))

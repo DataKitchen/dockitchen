@@ -163,23 +163,22 @@ def test_notes_only_allowed_keys(app, ws):
     assert parse_notes("Slug: a-b\ntags: x,  y\n\ndate: 2026-12-13") == {"slug": "a-b", "tags": "x,y", "date": "2026-12-13"}
 
 
-def test_queue_destination_requests(app, ws):
-    r = post(app, f"/api/docs/{DOC}/publish", {"target": "page", "notes": "slug: pub-box\ntags: a, b"})
+def test_queue_destination_publishes_as_a_job_on_a_server(app, ws):
+    """`dockitchen serve` has no publish queue (Task 24): a `server-queue` destination is a publish job at once, for the
+    signed-in account, pinned to the step the box showed, and no request file is made."""
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "page", "notes": "slug: pub-box\ntags: a, b",
+                                               "version": rows(app)["version"]})
     assert r.status == 200, r.text
     out = r.json()
-    assert out["queued"] is True and out["step"] == "s001" and out["file"].endswith("-page.yaml")
-    (path,) = requests(ws)
-    req = yaml.safe_load(path.read_text())
-    assert req["target"] == "page" and req["status"] == "pending" and req["step"] == "s001"
-    assert req["settings"] == {"slug": "pub-box", "tags": ["a", "b"]}
-    h = rows(app)["history"]
-    assert h[0]["pending"] is True and h[0]["target"] == "page"
-    assert not list((ws.root / "out").glob("*page*")) if (ws.root / "out").exists() else True   # a request publishes nothing itself
-    path.unlink()
+    assert out["queued"] is False and out["step"] == "s001" and out["job"].startswith("j")
+    assert wait_done(app, out["job"])["status"] == "done"
+    assert (ws.root / "out" / "pub-box.md").is_file()
+    assert requests(ws) == []
 
 
 def test_direct_destination_publishes_as_job_then_status_updates(app, ws):
-    r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "notes": "slug: from-the-box"})
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "notes": "slug: from-the-box",
+                                               "version": rows(app)["version"]})
     assert r.status == 200, r.text
     out = r.json()
     assert out["queued"] is False and out["job"].startswith("j")
@@ -362,7 +361,8 @@ def test_set_file_means_set(ws, tmp_path):
 
 def test_job_calls_hold_no_note_text(app, ws):
     note = "TOP-SECRET-TITLE with spaces; $(touch x) {step}"
-    r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "notes": "slug: free-text\ntitle: " + note.replace("{step}", "")})
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "version": rows(app)["version"],
+                                               "notes": "slug: free-text\ntitle: " + note.replace("{step}", "")})
     assert r.status == 200, r.text
     job = r.json()["job"]
     jj = json.loads((ws.root / ".dockitchen" / "jobs" / job / "job.json").read_text())

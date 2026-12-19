@@ -1,0 +1,125 @@
+"""Publishing inside `serve` (Step 2.6 M1, Task 24): a publish is a job, run at once by the executor, asked by the
+signed-in account. The web app (`publish_now`) and MCP (`submit`, the executor's door for `request_publish`) both end
+in one `jobs.JobRequest(tool="publish")` and one `publish` audit row (C23).
+
+- The job runs `dockitchen publish <doc> <step> --to=<target> --set-file=<key>={file:note-<key>}... --doc-sha=<hash>`
+  (`publish_queue.publish_to`): the destination's own rules and the trust gate apply, free text travels in the job's
+  files, and the request is pinned to a step and to the document's hash taken now. A document that changed before the
+  job runs is refused ("changed since this request was made").
+- It makes no model call, so its backend is "" (the executor then counts it against no backend's cap, pause or
+  budget). Only a publish job's worker gets a destination's secret (`executor._worker_env`).
+- It never pushes anything. The `website` destination writes files into the workspace's site folder and runs no git;
+  a push of the website repo can deploy a live site, so only a person does that.
+- Who may publish: any signed-in account (a document's publish is not an admin act; the audit row says who did it).
+"""
+from __future__ import annotations
+
+import dataclasses
+import logging
+
+from sqlalchemy import select
+
+from dockitchen import jobs
+from dockitchen.app.routes import ApiError
+from dockitchen.identity import Requester
+from dockitchen.server import audit
+from dockitchen.server.busy import BudgetExceeded, Busy
+from dockitchen.server.mcp_errors import MCPUserError
+from dockitchen.server.models import Account
+
+LOG = logging.getLogger("dockitchen.server.publish")
+
+MCP_TOOL = "request_publish"        # the MCP tool whose job runs as `publish`
+
+
+def calls_for(doc: str, step: str, target: str, settings: dict, doc_sha: str) -> tuple[list[list[str]], dict[str, str]]:
+    """The job's one call and its files: the settings' values (free text) go in files, never in the call."""
+    keys = sorted(settings)
+    call = ["publish", doc, step, f"--to={target}", *[f"--set-file={k}={{file:note-{k}}}" for k in keys],
+            f"--doc-sha={doc_sha}"]
+    return [call], {f"note-{k}": str(settings[k]) for k in keys}
+
+
+def pinned(doc: str, step: str | None) -> tuple[str, str]:
+    """(step, document hash): `step`, or `main`'s shown step, and the hash of its document now."""
+    from dockitchen import publish_queue
+    step = step or publish_queue._main_step(doc)
+    return step, publish_queue._doc_hash(doc, step)
+
+
+def default_target(doc: str) -> str | None:
+    """The destination the document's template names first, or None."""
+    from dockitchen.engine import templates_lib as tl
+    snap = tl.read_snapshot(doc)
+    names = tl.list_destinations()
+    return next((d["name"] for d in (snap.destinations if snap is not None else []) if d["name"] in names), None)
+
+
+def _account(session, requester: Requester):
+    try:
+        return session.scalar(select(Account).where(Account.user_id == requester.key))
+    except Exception:       # noqa: BLE001 - the audit row names the account when it can; the publish does not depend on it
+        LOG.exception("could not look up the account of a publish")
+        return None
+
+
+def _submit(session, executor, req: jobs.JobRequest, record: dict) -> dict:
+    """Hand `req` to the executor and write the audit row. Busy and BudgetExceeded go to the caller as they are."""
+    out = executor.submit(req)
+    audit.record(session, "publish", _account(session, req.requester), job=out["job"], via=req.requester.via,
+                 requester=req.requester.key, **record)
+    return out
+
+
+def _record(req: jobs.JobRequest, target: str, step: str) -> dict:
+    return {"doc": req.doc, "target": target, "step": step}
+
+
+def check_version(doc: str, version: str) -> None:
+    """ApiError 409 when `version` is not the document's current `main` step: it changed since the caller read it."""
+    from dockitchen.engine import heads
+    if heads.main(doc) != version:
+        raise ApiError(409, "this document changed since your last read; read it again")
+
+
+def publish_now(session, executor, doc: str, version: str | None, target: str, requester: Requester, *,
+                step: str | None = None, head: str | None = None, settings: dict | None = None) -> dict:
+    """Publish `doc` to `target` at once, as a job asked by `requester`: `{queued: False, job, status, doc, position,
+    target, step, head}`. `version` is the document version the caller read (`main`'s step): stale is a 409 that
+    changes nothing. `step` is what the caller was shown (default `main`'s); a busy document is 409, a budget 429."""
+    if version is not None:
+        check_version(doc, version)
+    step, sha = pinned(doc, step)
+    calls, files = calls_for(doc, step, target, settings or {}, sha)
+    req = jobs.JobRequest(tool="publish", doc=doc, calls=calls, files=files, requester=requester, backend="",
+                          estimate_calls=0)
+    try:
+        out = _submit(session, executor, req, {**_record(req, target, step), **({"head": head} if head else {})})
+    except Busy as e:
+        raise ApiError(409, e.result["line"], **{k: v for k, v in e.result.items() if k != "line"}) from None
+    except BudgetExceeded as e:
+        raise ApiError(429, e.result.get("line", "over budget"),
+                       **{k: v for k, v in e.result.items() if k != "line"}) from None
+    return {**out, "queued": False, "target": target, "step": step, "head": head}
+
+
+def submit(executor, req: jobs.JobRequest) -> dict:
+    """The executor's door for MCP: every job goes to `executor.submit`; `request_publish`'s becomes a `publish` job,
+    pinned to its step and the document's hash now, for the destination named (default: the template's), and is
+    audited like the app's."""
+    if req.tool != MCP_TOOL:
+        return executor.submit(req)
+    call = list(req.calls[0])
+    doc = req.doc
+    step = call[2] if len(call) > 2 and not call[2].startswith("--") else None
+    rest = [a for a in call[3 if step else 2:] if not a.startswith(("--to=", "--doc-sha="))]
+    target = next((a[5:] for a in call if a.startswith("--to=")), None) or default_target(doc)
+    if not target:
+        raise MCPUserError("name a target: this document's template names no destination")
+    step, sha = pinned(doc, step)
+    new = dataclasses.replace(req, tool="publish", calls=[["publish", doc, step, f"--to={target}", *rest,
+                                                           f"--doc-sha={sha}"]], backend="", estimate_calls=0)
+    from sqlalchemy.orm import Session
+    with Session(executor.engine) as session:
+        out = _submit(session, executor, new, _record(new, target, step))
+    return {**out, "target": target, "step": step}

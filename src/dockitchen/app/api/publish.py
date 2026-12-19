@@ -7,7 +7,11 @@
          problems of `dockitchen publish <doc> <step> --to <destination> --dry-run --json` (nothing is written), or one
          "Ready" check. `preview` (a destination with `preview: linkedin`) is publishers/preview.linkedin of the text.
     POST /api/docs/{doc}/publish   {target, head?, notes?}
-         A destination the server queue runs (`runs: server-queue`) → `publish-queue request` (a request file the publish
+         On `dockitchen serve` (Task 24), every destination but a Claude-session one is a `publish` job at once for the
+         signed-in account (`server/publish.py`), pinned to the step shown and the document's hash, with no request file
+         and no push; the body must carry `version` (the `version` of the GET: the document's `main` step), and a document
+         that moved on since is a 409. Otherwise (the old `dockitchen app`), a destination the server queue runs
+         (`runs: server-queue`) → `publish-queue request` (a request file the publish
          server processes): {queued: true, file, target, step}. `runs: local` → a job `publish` running
          `publish <doc> <step> --to=<target> --set-file=<key>={file:note-<key>}...` (the notes are the job's files, never
          its arguments): {queued: false, job, ...}. `runs: claude-session` is never published from here (409): the box
@@ -242,9 +246,27 @@ def info(req: Request) -> dict:
         out.append(row)
     words = len(re.sub(r"<!--.*?-->", "", text).split()) if step else None
     sections = len(re.findall(r"^## ", text, flags=re.M)) if step else None
-    return {"step": step, "head": head, "label": label, "picked": picked, "summary": summary, "words": words,
+    from dockitchen.engine import heads
+    return {"step": step, "version": heads.main(doc), "head": head, "label": label, "picked": picked, "summary": summary, "words": words,
             "sections": sections, "markdown": _markdown(text) if step else "", "destinations": out,
             "history": history, "read_only": st.read_only, "running": st.word if st.key == "running" else None}
+
+
+def _publish_in_serve(req: Request, executor, doc: str, target: str, step: str, head: str | None, version,
+                      settings: dict) -> dict:
+    """On a server: `server.publish.publish_now` (the job, its audit row). `version` (the document's `main` step the
+    box showed) is required: a document that has moved on since is refused, changing nothing."""
+    from dockitchen.server import publish as serve_publish
+    if not isinstance(version, str) or not version:
+        raise ApiError(400, "version is needed: the document version the box showed")
+    requester = bridge.current_requester.get()
+    if requester is None:               # fail closed: a job always belongs to an account
+        raise ApiError(403, "a publish needs the account that asks for it")
+    with req.server.sessionmaker() as session:
+        out = serve_publish.publish_now(session, executor, doc, bridge.check("step", version), target, requester,
+                                        step=step, head=head, settings=settings)
+    events.publish("jobs")
+    return out
 
 
 @route("POST", "/api/docs/{doc}/publish")
@@ -275,6 +297,9 @@ def publish(req: Request) -> dict:
             raise ApiError(409, f"{dest.get('label') or target} is not ready: {' '.join(problems)}", problems=problems)
     if dest.get("runs") == "claude-session":
         raise ApiError(409, f"{dest.get('label') or target} is published from Claude: /dockitchen:publish {doc}")
+    executor = getattr(req.server, "executor", None)
+    if executor is not None:            # `dockitchen serve`: a publish is a job, run at once for the signed-in account
+        return _publish_in_serve(req, executor, doc, target, step, head, body.get("version"), settings)
     if dest.get("runs") == "server-queue":
         head_args = [f"--head={head}"] if head else []
         out = bridge.run_cli(["publish-queue", "request", doc, target, f"--step={step}", *head_args, *_sets(settings)])
