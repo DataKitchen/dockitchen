@@ -31,7 +31,7 @@ from dockitchen.server.models import AuditRecord
 LOG = logging.getLogger("dockitchen.server.audit")
 
 ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_created", "token_revoked", "publish",
-           "settings_changed", "job_spend")
+           "settings_changed", "job_spend", "join_requested")
 # The OAuth server's own events (Task 18), kept as they were.
 OAUTH_ACTIONS = ("oauth_consent", "oauth_code_reuse", "oauth_refresh_reuse", "oauth_refresh_replayed",
                  "oauth_token_issued", "oauth_token_refreshed", "oauth_token_revoked")

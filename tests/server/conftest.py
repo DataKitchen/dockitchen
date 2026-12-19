@@ -88,10 +88,11 @@ def served(request, tmp_path, monkeypatch):
 
 @pytest.fixture
 def served_team(request, tmp_path, monkeypatch):
-    """`served_team(instance="team", google=True, admins=(), log_level="warning")` starts a team server (not single-user) on
+    """`served_team(instance="team", google=True, admins=(), log_level="warning", trusted_proxies=(), join=True)` starts a team server (not single-user) on
     https://127.0.0.1:<port> with a self-signed certificate, the fake backend and a copy of the app workspace. With
     `google`, `signin.google_domain` is example.com, DOCKITCHEN_GOOGLE_CLIENT_ID/SECRET are `test-client`/`test-secret`
-    and `app.state.google_endpoints` points at a running `FakeGoogle`. Returns {cfg, url, port, server, owner, app, pat,
+    and `app.state.google_endpoints` points at a running `FakeGoogle`. `trusted_proxies` and `join` (`signin.join`) go
+    into the config as they are. Returns {cfg, url, port, server, owner, app, pat,
     client, google}: `client()` is an `httpx.Client` on the server that does not check the certificate or follow
     redirects; `google` is the FakeGoogle (None without `google`)."""
     import os
@@ -110,7 +111,7 @@ def served_team(request, tmp_path, monkeypatch):
     running, fakes = [], []
 
     def start(instance: str = "team", google: bool = True, admins: tuple[str, ...] = (),
-              log_level: str = "warning") -> dict:
+              log_level: str = "warning", trusted_proxies: tuple[str, ...] = (), join: bool = True) -> dict:
         ws = request.getfixturevalue("_served_ws")
         root = tmp_path / f"ws-{instance}"
         shutil.copytree(ws.root, root, symlinks=True)
@@ -128,8 +129,8 @@ def served_team(request, tmp_path, monkeypatch):
             fakes.append(fake)
         tls = make_cert(tmp_path / f"tls-{instance}")
         info, prepared = boot(tmp_path / f"state-{instance}", root, instance, team=True, tls=tls,
-                              signin=SignIn(google_domain="example.com") if google else SignIn(), admins=admins,
-                              log_level=log_level)
+                              signin=SignIn(google_domain="example.com" if google else None, join=join),
+                              admins=admins, log_level=log_level, trusted_proxies=trusted_proxies)
         running.append((info["server"], prepared))
         if fake is not None:
             info["app"].state.google_endpoints = fake.endpoints

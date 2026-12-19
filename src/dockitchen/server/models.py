@@ -1,5 +1,6 @@
 """ORM classes for the base schema (`dbupgrade/0001_base.sql`) and later tables, each added with its migration:
-`WebSession` (`0002_sessions.sql`), `AuditRecord` (`0006_audit.sql`)."""
+`WebSession` (`0002_sessions.sql`), `AuditRecord` (`0006_audit.sql`). `Account.username`, `join_reason` and
+`requested_at` come with `0007_join.sql`."""
 from __future__ import annotations
 
 import datetime as dt
@@ -42,6 +43,9 @@ class Account(Base):
     created: Mapped[dt.datetime] = mapped_column(_TS, server_default=func.now())
     approved_by: Mapped[str | None] = mapped_column(Text)
     last_sign_in: Mapped[dt.datetime | None] = mapped_column(_TS)
+    username: Mapped[str | None] = mapped_column(Text, unique=True)
+    join_reason: Mapped[str | None] = mapped_column(Text)
+    requested_at: Mapped[dt.datetime | None] = mapped_column(_TS)
 
 
 class Job(Base):
