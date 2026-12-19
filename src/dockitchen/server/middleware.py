@@ -118,7 +118,8 @@ class BodyLimit:
 
 class SecurityHeaders:
     """Make a fresh CSP nonce per request into `request.state.csp_nonce`, and set the CSP (with that nonce) and the
-    other security headers on every response, replacing any copy the app set: each is sent exactly once."""
+    other security headers on every response, replacing any copy the app set: each is sent exactly once. The one policy
+    a route may set itself is a `sandbox` one (an uploaded SVG: no script, no frame access), which stands in for ours."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -133,6 +134,10 @@ class SecurityHeaders:
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":
                 ours = security_headers(nonce, path=scope.get("path", ""), hsts=bool(state.get("hsts")))
+                own_csp = next((v for k, v in message.get("headers", [])
+                                if k.lower() == b"content-security-policy" and v.lower().startswith(b"sandbox")), None)
+                if own_csp is not None:     # a route may only tighten: a `sandbox` policy (user SVG) replaces ours
+                    ours = [(k, own_csp if k == b"content-security-policy" else v) for k, v in ours]
                 kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in OWNED]
                 if any(k.lower() == b"cache-control" for k, _ in kept):     # a route's own Cache-Control wins
                     ours = [(k, v) for k, v in ours if k != b"cache-control"]

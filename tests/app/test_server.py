@@ -14,7 +14,7 @@ import pytest
 
 from dockitchen.app import command, events, routes, security
 
-from .http import TOKEN, cookie, get, post, request, running, static_dir
+from .legacy_http import TOKEN, cookie, get, post, request, running, static_dir
 
 POSIX = os.name == "posix"
 

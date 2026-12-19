@@ -125,7 +125,8 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
                mcp_keepalive_s: float | None = None) -> FastAPI:
     """The instance's FastAPI app. Middleware, outermost first: BodyLimit, SecurityHeaders, HostGate, HttpsOnly,
     RequestGate. Every route runs `gate.require_csrf` (set app-wide); the sign-in routes come from `signin.mount`, the
-    OAuth metadata and endpoints from `oauth.metadata.mount` and `oauth.routes.mount` (`app.state.oauth`).
+    OAuth metadata and endpoints from `oauth.metadata.mount` and `oauth.routes.mount` (`app.state.oauth`), the web app
+    from `web.mount_app_routes`.
     The MCP (`mcp_http.build`, its bearer tokens checked by the same `AuthorizationServer`) answers at "" after
     every route (the router's fallback); the lifespan starts the executor thread and runs the MCP session manager. `mcp_keepalive_s`
     shortens the SSE keep-alive (tests only). Raises ValueError on a trusted proxy that is not an IP address."""
@@ -135,7 +136,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     from starlette.exceptions import HTTPException
 
     from dockitchen import __version__
-    from dockitchen.server import gate, mcp_http, middleware, ratelimit, signin
+    from dockitchen.server import gate, mcp_http, middleware, ratelimit, signin, web
     from dockitchen.server.oauth import metadata as oauth_metadata
     from dockitchen.server.oauth import routes as oauth_routes
     from dockitchen.server.oauth.server import AuthorizationServer
@@ -151,10 +152,12 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         executor.start()
+        web.start(app)
         try:
             async with mcp_sessions.run():
                 yield
         finally:
+            web.stop(app)
             executor.stop()
 
     app = FastAPI(title="DocKitchen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
@@ -178,7 +181,8 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     signin.mount(app, cfg)
     oauth_metadata.mount(app, cfg)
     oauth_routes.mount(app, cfg, oauth_server)
-    # The MCP at "", after every web route (and /static, Task 16): the router's fallback, so it stays behind every
+    web.mount_app_routes(app, cfg)       # the web app's API, pages and /static (Task 16)
+    # The MCP at "", after every web route (and /static): the router's fallback, so it stays behind every
     # route whenever that route is added (a Mount at "" would shadow routes added after it).
     app.router.default = mcp_http.McpOnly(mcp_app, app.router.not_found)
 

@@ -42,18 +42,10 @@ EXPECTED = {"brief-only": "brief", "draft-ready": "draft", "waiting-picks": "pic
 
 def assert_states(proc, ws: "Fixture") -> None:
     """Each `docs_by_state` document is in its named state, as the running app's `/api/docs/{doc}/state` says."""
-    import http.client
-    port = int(proc.url.rsplit(":", 1)[1])
-    token = proc.link.split("?t=", 1)[1]
-    cookie = {"Cookie": f"dk_{port}={token}"}
+    from .http import get
     for state, doc in ws.docs_by_state.items():
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
-        try:
-            conn.request("GET", f"/api/docs/{doc}/state", headers=cookie)
-            r = conn.getresponse()
-            body = json.loads(r.read())
-        finally:
-            conn.close()
+        r = get(proc, f"/api/docs/{doc}/state")
+        body = r.json()
         assert r.status == 200 and body["key"] == EXPECTED[state], (state, doc, r.status, body)
 
 

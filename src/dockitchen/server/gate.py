@@ -110,7 +110,8 @@ async def _refuse(scope: Scope, send: Send, status: int, message: str, extra: li
         await send({"type": "websocket.close", "code": 1008})
         return
     body = json.dumps({"error": message}).encode()
-    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), *(extra or [])]
+    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
+               (b"cache-control", b"no-store"), *(extra or [])]
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
@@ -132,7 +133,8 @@ def _canon_host(value: str) -> str:
 
 
 class HostGate:
-    """421 to any Host but this instance's (DNS rebinding); 400 when Host is sent more than once."""
+    """421 to any Host but this instance's (DNS rebinding); 400 when Host is sent more than once or the request target
+    is not a path."""
 
     def __init__(self, app: ASGIApp, allowed) -> None:
         self.app = app
@@ -145,6 +147,9 @@ class HostGate:
         hosts = _header_values(scope, b"host")
         if len(hosts) > 1:
             await _refuse(scope, send, 400, "the Host header is sent more than once")
+            return
+        if not scope.get("path", "/").startswith("/"):      # an absolute-form target (`GET http://other/x`): uvicorn
+            await _refuse(scope, send, 400, "the request target must be a path")        # hands over the whole URL
             return
         if not hosts or _canon_host(hosts[0]) not in self.allowed:
             await _refuse(scope, send, 421, "this server answers only at its own address")
@@ -249,7 +254,9 @@ class RequestGate:
     - an `Origin` that is not this instance's: 403;
     - every method but GET and HEAD: `Origin` present and `Content-Type: application/json`, else 403. A form post
       cannot carry a JSON content type, so no HTML form on another site, or this one, can make a change. `/mcp`
-      (bearer only, see the module docstring) skips this rule alone.
+      (bearer only, see the module docstring) skips this rule alone;
+    - the same changes may not be chunked (`Transfer-Encoding`): 400, as in 2.5. The browser's `fetch` sends a
+      Content-Length, and the body limit is then known before a byte is read.
     """
 
     def __init__(self, app: ASGIApp, *, origins) -> None:
@@ -290,6 +297,9 @@ class RequestGate:
             ctype = (_header_values(scope, b"content-type") or [""])[0]
             if ctype.split(";")[0].strip().lower() != "application/json":
                 await _refuse(scope, send, 403, "a change needs Content-Type: application/json")
+                return
+            if _header_values(scope, b"transfer-encoding"):
+                await _refuse(scope, send, 400, "a chunked body is refused: send Content-Length")
                 return
         await self.app(scope, receive, send)
 
@@ -332,7 +342,8 @@ def require_session(request: Request) -> WebSession:
     if ws is None:
         if _is_page(request):
             target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-            raise HTTPException(303, "sign in first", headers={"Location": "/signin?next=" + quote(target, safe="")})
+            raise HTTPException(303, "sign in first", headers={"Location": "/signin?next=" + quote(target, safe=""),
+                                                               "Cache-Control": "no-store"})
         raise HTTPException(401, "sign in first")
     request.state.account = ws.account
     return ws
