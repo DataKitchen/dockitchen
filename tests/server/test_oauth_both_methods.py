@@ -267,3 +267,47 @@ def test_wrong_or_pending_password_on_the_oauth_path_same_answer(served_team):
             answers.append((r.status_code, r.json()))
             assert not signed_in(c)
     assert answers[0] == answers[1] and answers[0][0] == 401
+
+
+def test_google_refusal_keeps_next_then_password_reaches_consent(served_team):
+    """A refused Google sign-in sends the browser back to `/signin?error=…&next=<the authorize URL>`; a password
+    sign-in from that page still ends on the consent page."""
+    srv = served_team()
+    make_user(srv)
+    srv["google"].next_identity("eve@other.example", hd="other.example")      # refused: not this server's domain
+    with srv["client"]() as c:
+        cid = register(c)
+        target = authorize_url(authorize_params(srv, cid))
+        _, page = to_signin(c, target)
+        r = through_google(c, srv, google_link(page))
+        assert r.status_code == 303
+        loc = urlsplit(r.headers["location"])
+        assert loc.path == "/signin" and parse_qs(loc.query) == {"error": ["domain"], "next": [target]}
+        assert not signed_in(c)
+        page = c.get(loc.path + "?" + loc.query).text
+        nxt = html.unescape(re.search(r'data-next="([^"]*)"', page).group(1))
+        assert nxt == target and parse_qs(urlsplit(google_link(page)).query)["next"] == [target]
+        srv["app"].state.backoff.reset()        # the refusal backs this address off (Task 27); not what is tested here
+        r = password_post(c, srv, "/signin", page, {"email": USER, "password": USER_PW, "next": nxt})
+        assert r.status_code == 200 and r.json()["next"] == target
+        code, consented = consent(c, srv, target, "Pat Example (pat@example.com)")
+        token_lists_documents(c, srv, cid, code, consented)
+
+
+@pytest.mark.parametrize("evil", ["//evil.example", "https://evil.example", "/\\evil.example"])
+def test_google_refusal_drops_hostile_next(served_team, evil):
+    srv = served_team()
+    srv["google"].next_identity("eve@other.example", hd="other.example")
+    with srv["client"]() as c:
+        r = through_google(c, srv, "/signin/google?" + urlencode({"next": evil}))
+        assert r.status_code == 303
+        assert r.headers["location"] == "/signin?error=domain"
+        assert "evil" not in r.headers["location"]
+
+
+def test_google_refusal_without_valid_state_carries_no_next(served_team):
+    """A callback whose state cookie is missing names no `next`: only a verified cookie's `next` is trusted."""
+    srv = served_team()
+    with srv["client"]() as c:
+        r = c.get("/signin/google/callback", params={"code": "x", "state": "y"})
+        assert r.status_code == 303 and r.headers["location"] == "/signin?error=state"
