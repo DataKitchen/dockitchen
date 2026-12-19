@@ -69,6 +69,7 @@ class Executor:
         self.cfg = cfg
         self.backend_kind = backend_kind or budgets.kind_of      # litellm and anthropic are API spend
         self.clock = clock
+        self._waiting_failed: set[str] = set()      # jobs whose job_waiting failed (logged once)
         self._sessions = sessionmaker(engine, expire_on_commit=False)
         self._lock = threading.RLock()      # row transitions (submit, cancel, claim and settle)
         self._tick_lock = threading.Lock()
@@ -296,17 +297,23 @@ class Executor:
             threading.Thread(target=go, name="dk-job-alert", daemon=True).start()
 
     def _failed_alert(self, job_id: str, doc: str | None, _id: str, tool: str | None, name: str) -> None:
-        from dockitchen import notify
-        with self._session() as s:
-            row = s.get(Job, job_id)
-            error = row.error if row is not None else None
-        first = notify.scrub_error(notify._one_line((error or "").splitlines()[0] if error else "", 200))
-        what = f"{jobs.label(tool).lower()} of {doc}" if doc else jobs.label(tool).lower()
-        self._alert("job_failed", f"DocKitchen: the {what} (asked by {name}) failed: {first or 'no error given'}")
+        """`job_failed` for a job that just settled as failed. Never raised: settling must not depend on it."""
+        try:
+            from dockitchen import notify
+            with self._session() as s:
+                row = s.get(Job, job_id)
+                error = row.error if row is not None else None
+            first = notify.scrub_error(notify._one_line((error or "").splitlines()[0] if error else "", 200))
+            what = f"{jobs.label(tool).lower()} of {doc}" if doc else jobs.label(tool).lower()
+            self._alert("job_failed", f"DocKitchen: the {what} (asked by {name}) failed: {first or 'no error given'}")
+        except Exception as e:      # noqa: BLE001 - the queue goes on
+            LOG.warning("job_failed notification for %s not sent: %s", job_id, type(e).__name__)
 
     def _waiting_alerts(self) -> None:
         """`job_waiting`: one message per job queued for over an hour. A `waiting-notified` file in the job's folder is
-        the memory, so a restart does not tell again. Never raised."""
+        the memory, so a restart does not tell again. The hour runs from the job's creation: a job put back in the queue
+        by a usage-limit pause keeps its `created` and the row holds no requeue time. Never raised; one job's failure
+        skips only that job, and is logged once."""
         if not self.cfg.notify:
             return
         try:
@@ -314,7 +321,11 @@ class Executor:
             with self._session() as s:
                 late = [(r.id, r.doc, r.tool) for r in s.scalars(
                     select(Job).where(Job.status == "queued", Job.created < cutoff).order_by(Job.created))]
-            for job_id, doc, tool in late:
+        except Exception as e:      # noqa: BLE001 - the queue goes on
+            LOG.warning("could not check for waiting jobs: %s", type(e).__name__)
+            return
+        for job_id, doc, tool in late:
+            try:
                 d = self._folder(job_id)
                 mark = d / WAITING_MARK
                 if not d.is_dir() or mark.exists():
@@ -324,8 +335,10 @@ class Executor:
                 what = f"{jobs.label(tool).lower()} of {doc}" if doc else jobs.label(tool).lower()
                 self._alert("job_waiting", f"DocKitchen: the {what} (asked by {name}) has waited over "
                                            f"{WAITING_AFTER_H} hour in the queue")
-        except Exception:       # noqa: BLE001 - the queue goes on
-            LOG.exception("could not check for waiting jobs")
+            except Exception as e:      # noqa: BLE001 - skip this job only
+                if job_id not in self._waiting_failed:
+                    self._waiting_failed.add(job_id)
+                    LOG.warning("job_waiting for %s not sent: %s", job_id, type(e).__name__)
 
     def _name_of(self, job_id: str, tool: str | None) -> str:
         with self._session() as s:

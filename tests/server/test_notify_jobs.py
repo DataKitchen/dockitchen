@@ -40,7 +40,8 @@ def _executor(info, *events):
     return ex
 
 
-def test_job_failed_notifies(served, sent):
+def test_job_failed_notifies(served, sent, monkeypatch):
+    monkeypatch.setenv("OPS_HOOK", "https://hooks.example.com/services/T0SECRET")
     info = served()
     ex = _executor(info, "job_failed")
     job = ex.submit(quick("nosuchdoc"))["job"]
@@ -49,7 +50,8 @@ def test_job_failed_notifies(served, sent):
     assert event == "job_failed" and [r.on for r in rules] == [("job_failed",)]
     text = payload["text"]
     assert "nosuchdoc" in text and "Aarthy" in text and "status of nosuchdoc" in text and "failed" in text
-    assert "\n" not in text and "OPS_HOOK" not in text and "://" not in text
+    assert "\n" not in text and "://" not in text
+    assert "hooks.example.com" not in text and "T0SECRET" not in text      # the rule's URL is never in a message
     assert ex.view(job)["status"] == "failed"
     time.sleep(1.5)
     assert len(sent) == 1                                   # settled once, told once
@@ -81,3 +83,39 @@ def test_job_waiting_notifies_once(served, sent):
     time.sleep(1.0)
     assert len(sent) == 1
     ex.cancel(job, ME)
+
+
+def test_alert_errors_never_break_settling(served, sent, monkeypatch):
+    info = served()
+    ex = _executor(info, "job_failed")
+    monkeypatch.setattr(notify, "scrub_error", lambda text: (_ for _ in ()).throw(RuntimeError("scrub")))
+    job = ex.submit(quick("nosuchdoc"))["job"]
+    assert _wait(lambda: ex.view(job)["status"] == "failed")
+    ex._failed_alert(job, "nosuchdoc", job, "status", "Aarthy")        # raises nothing
+    assert sent == []
+
+
+def test_one_job_failing_to_mark_skips_only_that_job(served, sent, monkeypatch, caplog):
+    from pathlib import Path
+    info = served()
+    ex = _executor(info, "job_waiting")
+    real = dt.datetime.now(dt.timezone.utc)
+    ex.clock = lambda: real
+    ex.pause("claude-cli", real + dt.timedelta(days=30))
+    a = ex.submit(req("alpha", requester=ME))["job"]
+    b = ex.submit(req("beta", requester=ME))["job"]
+    orig = Path.write_text
+
+    def write_text(self, *args, **kw):
+        if self.name == executor_mod.WAITING_MARK and self.parent.name == a:
+            raise OSError("disk")
+        return orig(self, *args, **kw)
+    monkeypatch.setattr(Path, "write_text", write_text)
+    ex.clock = lambda: real + dt.timedelta(hours=2)
+    for _ in range(3):
+        ex.tick()
+    assert _wait(lambda: len(sent) == 1) and "beta" in sent[0][1]["text"]
+    assert [r.message for r in caplog.records if "not sent" in r.message and a in r.message].__len__() == 1
+    assert not any(r.exc_info for r in caplog.records if "job_waiting" in r.message)
+    ex.cancel(a, ME)
+    ex.cancel(b, ME)
