@@ -190,6 +190,10 @@ class Instance:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+        if self.proc is not None:
+            for pipe in (self.proc.stdout, self.proc.stderr):      # the reader threads end at EOF
+                if pipe:
+                    pipe.close()
         pid_file = self.state / "pgdata" / "postmaster.pid"      # a server that was killed leaves its Postgres
         try:
             pid = int(pid_file.read_text().splitlines()[0])

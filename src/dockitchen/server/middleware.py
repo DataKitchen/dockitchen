@@ -104,8 +104,25 @@ async def _drain(receive: Receive) -> None:
 _413_BODY = b'{"error":"the request body is too large"}'
 
 
+def _worth_draining(headers) -> bool:
+    """Draining helps only a client that is already sending. `Expect: 100-continue` waits for permission first (the
+    first read would grant it and invite the body), and a Content-Length past `DRAIN_MAX` cannot be read in full, so the
+    reset would come anyway: both get the 413 at once."""
+    for k, v in headers:
+        if k == b"expect" and v.strip().lower() == b"100-continue":
+            return False
+        if k == b"content-length":
+            try:
+                if int(v) > DRAIN_MAX:
+                    return False
+            except ValueError:
+                pass
+    return True
+
+
 async def _send_413(scope: Scope, receive: Receive, send: Send) -> None:
-    await _drain(receive)
+    if _worth_draining(scope.get("headers", [])):
+        await _drain(receive)
     # BodyLimit sits outside SecurityHeaders, so its one response carries the headers itself.
     headers = [(b"content-type", b"application/json"), (b"content-length", str(len(_413_BODY)).encode()),
                (b"connection", b"close"),
