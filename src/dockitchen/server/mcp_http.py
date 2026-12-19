@@ -269,6 +269,9 @@ class _Table:
     def view(self, job: str):
         return self.executor.view(job)
 
+    def busy_answer(self, doc: str):
+        return self.executor.busy_answer(doc)
+
     def cancel(self, job: str, by):
         return self.executor.cancel(job, by, is_admin=self.admin)
 

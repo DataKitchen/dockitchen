@@ -408,9 +408,6 @@ class Executor:
         for name in others:
             creds = backend_env.backend_env(name, os.environ, models.secret if isinstance(models.secret, dict) else None)
             out.update({k: v for k, v in creds.items() if k not in backend_env.BASE})
-        if "DOCKITCHEN_TRUST_FILE" not in out:      # the approvals a person made in the app (the server's own trust.yaml):
-            from dockitchen import trust                # the worker's DOCKITCHEN_USER_CONFIG is the server's models file in the
-            out["DOCKITCHEN_TRUST_FILE"] = str(trust.store_path())      # state folder, so its own store would be another file
         out["DOCKITCHEN_SERVER_JOB"] = "1"      # the dollar-billed backends then refuse a model prices.py cannot price
         out["WRITER_BACKEND"] = resolved_backend(self.cfg)      # the server's choice, whatever env.tuning() carried
         return out
