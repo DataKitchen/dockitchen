@@ -24,6 +24,7 @@ pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
 
 DOC = "draft-ready"
 READ_AGAIN = re.compile(r"this document changed since your last read \(.+'s \w[\w-]* at .+\); read it again")
+ELSEWHERE = "<text># A title\n\n## Intro\n\n<!-- p:p1 -->\nSome words now.\n\n## FAQ\n\n<!-- p:p2 -->\nA question.\n</text>"   # keeps the ids
 SHORT = "<text># A title\n\n## Only\n\nOne short paragraph.\n</text>"
 
 
@@ -101,8 +102,7 @@ def no_publish_requests(c: Client) -> list[Path]:
 def test_write_without_version_refused(client):
     before = client.steps()
     for name, args in (("review", {}), ("rebuild", {}), ("pick_version", {"version": "s001"}),
-                       ("request_publish", {}), ("claim", {}),
-                       ("comment_reply", {"id": "c20261218-120000-x", "body": "b"}),
+                       ("request_publish", {}),
                        ("add_image", {"target": "p1", "alt": "a", "url": "https://example.com/a.png"})):
         r = client.raw.tool(name, doc=DOC, **args)
         assert r["isError"], name
@@ -127,7 +127,7 @@ def test_stale_version_refused_with_read_again(client):
     steps, requests, new_main = client.steps(), no_publish_requests(client), client.main()
     assert new_main != old
     calls = (("rebuild", {}), ("request_publish", {}), ("review", {}), ("branch", {"step": old, "yes": False}),
-             ("run_step", {"step": old}), ("claim", {}), ("pick_version", {"version": old}))
+             ("run_step", {"step": old}), ("pick_version", {"version": old}))
     for name, args in calls:
         key = "document_version" if name == "pick_version" else "version"
         r = client.raw.tool(name, doc=DOC, **{key: old}, **args)
@@ -138,16 +138,24 @@ def test_stale_version_refused_with_read_again(client):
     assert client.steps() == steps and no_publish_requests(client) == requests
 
 
-def test_current_version_is_accepted(client):
-    r = client.raw.tool("claim", doc=DOC, version=client.main(), note="mine")
-    assert r["isError"] is False, r
+def test_text_neutral_writes_take_a_version_but_do_not_need_one(client):
+    """claim, unclaim, comment_reply and comment_resolve change no text: no version is fine, a current one is fine,
+    and a stale one is still refused."""
+    old = client.main()
+    assert client.raw.tool("claim", doc=DOC, note="mine")["isError"] is False
+    assert client.raw.tool("claim", doc=DOC, version=old, note="again")["isError"] is False
+    pid, text = paragraphs(client)[0]
+    client.finish(client.edit(pid, text + " Moved on."))
+    assert client.raw.tool("unclaim", doc=DOC)["isError"] is False
+    stale = client.raw.tool("claim", doc=DOC, version=old)
+    assert stale["isError"] and READ_AGAIN.search(stale["structuredContent"]["error"])
 
 
 def test_every_result_carries_version(client):
     main = client.main()
     results = [client.raw.tool("status", doc=DOC),
                client.raw.tool("claim", doc=DOC, version=main),
-               client.raw.tool("claim", doc=DOC),                          # refused: no version
+               client.raw.tool("review", doc=DOC),                         # refused: no version
                client.raw.tool("review", doc=DOC, version="s999"),         # refused: stale
                client.raw.tool("comment_add", doc=DOC, body="x"),
                client.raw.tool("edit", doc=DOC, version=main, paragraph="p999", text="x")]   # not in the document
@@ -182,7 +190,7 @@ def test_edit_untouched_paragraph_with_old_base_applies(client):
 
 
 def test_edit_changed_paragraph_returns_conflict_and_changes_nothing(client):
-    pid, _ = paragraphs(client)[0]
+    pid, base_text = paragraphs(client)[0]
     base = client.main()
     client.finish(client.edit(pid, "Their version.", version=base))
     head, steps = client.main(), client.steps()
@@ -191,6 +199,7 @@ def test_edit_changed_paragraph_returns_conflict_and_changes_nothing(client):
     assert r["isError"] is False
     assert out["conflict"] is True and out["paragraph"] == pid
     assert out["current_text"] == "Their version." and out["version"] == head
+    assert out["base_text"] == base_text
     assert out["line"] == f"{pid} changed while you were editing; read it again"
     assert "job" not in out
     assert client.steps() == steps and client.main() == head
@@ -201,7 +210,7 @@ def test_edit_changed_paragraph_returns_conflict_and_changes_nothing(client):
 
 def test_edit_gone_paragraph_is_a_conflict_with_no_text(client):
     base = client.main()
-    gone, _ = paragraphs(client)[-1]
+    gone, gone_text = paragraphs(client)[-1]
     client.answers(*[SHORT] * 4)      # the draft, then the review round it starts
     client.finish(client.tool("draft", doc=DOC, version=base, instruction="Cut it down to one paragraph."))
     assert gone not in client.text_at(client.main()), "the redraft was meant to drop the last paragraph"
@@ -209,7 +218,31 @@ def test_edit_gone_paragraph_is_a_conflict_with_no_text(client):
     out = r["structuredContent"]
     assert r["isError"] is False
     assert out["conflict"] is True and out["current_text"] is None and out["paragraph"] == gone
+    assert out["base_text"] == gone_text
     assert out["version"] == client.main()
+
+
+def test_edit_stops_when_the_paragraph_changes_before_the_job_runs(client, monkeypatch):
+    """The engine re-checks the edit's `base:` when the step runs: a paragraph that changed after the MCP check (here the
+    draft it sits on is replayed with another text, between the edit step being added and run) stops the chain, and
+    the edit is not applied. The job's result says why."""
+    from dockitchen import mcp_tools
+    pid, _ = paragraphs(client)[0]
+    head = client.main()
+    real = mcp_tools.TOOLS["edit"].plan
+
+    def plan(a, root, requester):
+        calls, files = real(a, root, requester)
+        return [calls[0], ["replay", a["doc"], head, "--yes"]], files        # add the edit, then change what it sits on
+    monkeypatch.setattr(mcp_tools.TOOLS["edit"], "plan", plan)
+    client.answers(*[ELSEWHERE] * 6)
+    started = client.edit(pid, "My edit that must not land.", version=head)
+    assert "conflict" not in started and "job" in started, started       # the MCP check passed: it was unchanged then
+    client.raw.wait(started["job"])
+    result = client.tool("job_result", job=started["job"])
+    assert result["stop"]["reason"] == "edit-conflict", result      # why: the paragraph changed since the edit was made
+    shown = heads.shown_step(client.folder(), client.main())         # the edit never ran: the draft it sits on shows
+    assert all("My edit that must not land." not in t for t in client.text_at(shown).values())
 
 
 # ---- rebuild
@@ -259,13 +292,16 @@ def test_schemas_carry_the_version():
         assert ("version" in required) == (name in ("edit", "rebuild", "pick_version")), name   # pick_version's is what to pick
     served_tools = {t["name"]: t["inputSchema"] for t in mcp_tools.listing(versioned=True)}
     writes = {"draft", "run_step", "review", "apply_points", "branch", "loop", "replay", "add_image", "make_image",
-              "remove_image", "request_publish", "comment_reply", "comment_resolve", "claim", "unclaim", "edit",
-              "rebuild"}
+              "remove_image", "request_publish", "edit", "rebuild"}
+    neutral = {"claim", "unclaim", "comment_reply", "comment_resolve"}       # take a version, do not need one
     for name in writes:
         assert "version" in served_tools[name]["required"], name
         assert served_tools[name]["properties"]["version"]["pattern"], name
+    for name in neutral:
+        assert "version" not in served_tools[name].get("required", []), name
+        assert served_tools[name]["properties"]["version"]["pattern"], name
     assert "document_version" in served_tools["pick_version"]["required"]     # `version` there names what to pick
-    for name in set(served_tools) - writes - {"pick_version"}:
+    for name in set(served_tools) - writes - neutral - {"pick_version"}:
         props = served_tools[name]["properties"]
         assert "version" not in props or name == "pick_version", name
         assert "document_version" not in props, name

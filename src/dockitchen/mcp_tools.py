@@ -339,7 +339,7 @@ def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
     if before is None or current is None or edit_base(then, "paragraph", para) != edit_base(now, "paragraph", para):
         raise _Early({"conflict": True, "paragraph": para,
                       "current_text": None if current is None else _target_text(current),
-                      "version": head, "line": f"{para} changed while you were editing; read it again"})
+                      "base_text": None if before is None else _target_text(before), "version": head, "line": f"{para} changed while you were editing; read it again"})
     scope = "image" if para.startswith("img:") else "paragraph"
     return [["add", doc, "edit", f"--scope={scope}", f"--target={para}", f"--after={head}",
              "--body-file={file:body.md}"], _then_run(doc)], {"body.md": a["text"]}
@@ -561,6 +561,7 @@ _TOOLS = [
          lambda a: [["job", "result", a["job"]]], job=False, read_only=True),
 ]
 
+VERSION_OPTIONAL = ("claim", "unclaim", "comment_reply", "comment_resolve")     # change no text: a version is checked when given
 VERSION_FREE = ("new_document", "comment_add")      # a write with no existing document to version (C11), and a note
 
 
@@ -585,7 +586,7 @@ def schema_of(tool: Tool, versioned: bool = False) -> dict:
     """The tool's input schema. `versioned` (the server): the document version is required on a write."""
     key = tool.version_key
     schema = tool.input_schema
-    if not versioned or key is None or key in schema.get("required", []):
+    if not versioned or key is None or key in schema.get("required", []) or tool.name in VERSION_OPTIONAL:
         return schema
     return {**schema, "required": [*schema.get("required", []), key]}
 

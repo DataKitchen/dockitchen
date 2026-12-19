@@ -38,10 +38,10 @@ where several people write to one document; see [Document versions](#document-ve
 | `request_publish` | Ask for a publish: the request is pinned to a step and processed by the publish server. | `doc`, `version`*, `target` (optional), `step` (optional), `settings` (optional) | `dockitchen publish-queue request <doc> [<target>]` | at once |
 | `comment_add` | Comment on a document (or a request: someone is asked to act). | `doc`, `body`, `step` (optional), `target` (optional), `quote` (optional), `request` (optional), `assign` (optional), `due` (optional) | `dockitchen comment add <doc>` | at once |
 | `comment_list` | List comments: open ones by default. | `doc` (optional), `all` (optional), `resolved` (optional), `assigned_to` (optional), `requests` (optional) | `dockitchen comment list` | at once |
-| `comment_reply` | Reply to a comment. | `doc`, `version`*, `id`, `body` | `dockitchen comment reply <doc> <id>` | at once |
-| `comment_resolve` | Mark a comment resolved. | `doc`, `version`*, `id`, `note` (optional) | `dockitchen comment resolve <doc> <id>` | at once |
-| `claim` | Claim a document: tell others you are working on it. | `doc`, `version`*, `note` (optional), `hours` (optional), `force` (optional) | `dockitchen claim <doc>` | at once |
-| `unclaim` | Remove a claim on a document. | `doc`, `version`*, `force` (optional) | `dockitchen unclaim <doc>` | at once |
+| `comment_reply` | Reply to a comment. | `doc`, `version` (optional), `id`, `body` | `dockitchen comment reply <doc> <id>` | at once |
+| `comment_resolve` | Mark a comment resolved. | `doc`, `version` (optional), `id`, `note` (optional) | `dockitchen comment resolve <doc> <id>` | at once |
+| `claim` | Claim a document: tell others you are working on it. | `doc`, `version` (optional), `note` (optional), `hours` (optional), `force` (optional) | `dockitchen claim <doc>` | at once |
+| `unclaim` | Remove a claim on a document. | `doc`, `version` (optional), `force` (optional) | `dockitchen unclaim <doc>` | at once |
 | `claims` | Every claim in the workspace. | none | `dockitchen claims` | at once |
 | `job_status` | A background job's status (running, done, failed or lost) and its last log lines. | `job` | `dockitchen job status <job>` | at once |
 | `job_result` | A finished job's result: the JSON object of its last command (its step, path, lines). | `job` | `dockitchen job result <job>` | at once |
@@ -84,17 +84,17 @@ On `dockitchen serve`, a write on an existing document names the document's **ve
 take none. A write whose version is not the current one is refused, changing nothing: `this document changed since
 your last read (<name>'s <action> at <time>); read it again`. `pick_version` already has a `version` (what to pick), so
 it names the document's version as `document_version`. The local `dockitchen mcp` has one writer and does not require
-it (a version, when given, is checked all the same); `edit` and `rebuild` always need it.
+it (a version, when given, is checked all the same); `edit` and `rebuild` always need it. `claim`, `unclaim`, `comment_reply` and `comment_resolve` change no text and never need one; they take it, and check it when given.
 
 `edit` is checked per paragraph. `version` is the step the paragraph was read at. When that paragraph is the same in
 the current draft, the edit applies to the current draft even though other paragraphs have changed since. When it
 changed, or is gone, nothing is written and the answer is
 
 ```json
-{"conflict": true, "paragraph": "p12", "current_text": "...", "version": "s...", "line": "p12 changed while you were editing; read it again"}
+{"conflict": true, "paragraph": "p12", "current_text": "...", "base_text": "...", "version": "s...", "line": "p12 changed while you were editing; read it again"}
 ```
 
-with `current_text` `null` for a paragraph that is gone. It is a result, not an error: read the paragraph again and
+with `current_text` `null` for a paragraph that is gone and `base_text` the paragraph as it was at `version`'s base step (`null` if it was not there). It is a result, not an error: read the paragraph again and
 decide.
 
 ## Background jobs
