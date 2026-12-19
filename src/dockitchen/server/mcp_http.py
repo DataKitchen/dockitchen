@@ -306,7 +306,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
             try:
                 out = mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
                                      instance=cfg.instance, backend=backend, versioned=True,
-                                     table=_Table(executor, who.role == "admin"))
+                                     table=_Table(executor, who.role == "admin"), public_url=cfg.public_url)
                 try:
                     lost = executor.report_lost(requester.key)
                 except Exception:  # noqa: BLE001 - a report that cannot be made never costs the caller their result

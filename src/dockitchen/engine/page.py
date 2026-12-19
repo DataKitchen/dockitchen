@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from dockitchen.engine.document import Document
 
@@ -32,10 +33,22 @@ th{font-weight:600;border-bottom:2px solid var(--fg)}td:first-child{font-weight:
 """
 
 
+_SAFE_HREF = re.compile(r"(?:https?://|mailto:|#|/|\.{0,2}/|[A-Za-z0-9_-][^:]*\Z)", re.I)
+
+
+def _link(m: re.Match) -> str:
+    """A markdown link: the address keeps its quotes escaped, and only a web, mail, page or relative address is a link
+    (never `javascript:` and the like)."""
+    url = m.group(2)
+    if not _SAFE_HREF.match(url):
+        return m.group(0)
+    return f'<a href="{url.replace(chr(34), "&quot;").replace(chr(39), "&#x27;")}">{m.group(1)}</a>'
+
+
 def _inline(t: str) -> str:
     t = html.escape(t, quote=False)
     t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
-    t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r'<a href="\2">\1</a>', t)
+    t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", _link, t)
     t = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", t)
     t = re.sub(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])", r"<em>\1</em>", t)
     return t
@@ -71,7 +84,18 @@ def _block(text: str) -> str:
     return "<p>" + "<br>".join(_inline(l) for l in lines) + "</p>"
 
 
-def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False) -> str:
+def _img(im, image_base: str | None) -> str:
+    if image_base is None:
+        return f'<img src="{html.escape(im.path)}" alt="{html.escape(im.alt)}" loading="lazy">'
+    src = image_base.rstrip("/") + "/" + quote(im.path, safe="/")
+    return f'<img src="{html.escape(src)}" alt="{html.escape(im.alt)}">'
+
+
+def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False, image_base: str | None = None,
+                back: str | None = None) -> str:
+    """The document as a page. `image_base` (the app's read view): the URL images are served under (each image's
+    document-relative path follows it, and none is lazy), instead of the relative path `current.html` keeps. `back`:
+    a link to the document's own page, in the header line."""
     d = Document.parse(doc_text)
     out, title = [], doc_name
     for e in d.elements:
@@ -85,15 +109,16 @@ def render_page(doc_text: str, doc_name: str, step: str, show_ids: bool = False)
         elif e.kind == "image" and e.image:
             im = e.image
             body = (f'<div class="ph">Image placeholder: {html.escape(im.alt)}</div>' if im.placeholder
-                    else f'<img src="{html.escape(im.path)}" alt="{html.escape(im.alt)}" loading="lazy">')
+                    else _img(im, image_base))
             cap = f"<figcaption>{tag}{_inline(im.caption)}</figcaption>" if im.caption else ""
             out.append(f"<figure>{body}{cap}</figure>")
         elif e.text.strip():
             out.append(_block(e.text))
+    link = f' · <a href="{html.escape(back)}">Back to the document</a>' if back else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{html.escape(re.sub(r'[*`]', '', title))}</title><style>{CSS}</style></head><body><main>"
-            f'<p class="meta">DocKitchen draft · {html.escape(doc_name)} · step {html.escape(step)}</p>'
+            f'<p class="meta">DocKitchen draft · {html.escape(doc_name)} · step {html.escape(step)}{link}</p>'
             + "\n".join(out) + "</main></body></html>\n")
 
 

@@ -13,13 +13,14 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 32 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 33 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
 | `workspace` | The workspace: its root, documents folder, version and settings. | none | yes | at once |
 | `list_documents` | Every document: its template, main and current step, published targets, claim. | none | yes | at once |
 | `status` | A document's steps, which are stale, and which is current. | `doc` | yes | at once |
+| `open_document` | Get a link to the whole document, rendered with its images. | `doc`, `step` (optional) | yes | at once |
 | `list_templates` | The templates a new document can start from. | none | yes | at once |
 | `show_template` | A template's inputs, steps and review panel. | `template` | yes | at once |
 | `diff` | The change a step made (against the step before it), or the difference between two steps. | `doc`, `a`, `b` (optional) | yes | at once |
@@ -29,7 +30,7 @@ It has 32 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `run_step` | Run (or re-run) one step as a background job. | `doc`, `step`, `no_review` (optional), `version` | no | starts a job |
 | `review` | Have the review panel read the whole document: adds a review step and runs it as a background job. | `doc`, `after` (optional), `reviewers` (optional), `version` | no | starts a job |
 | `apply_points` | Apply chosen review points: adds an apply-review step from a review step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `review_step`, `points`, `version` | no | starts a job |
-| `edit` | Change one paragraph of the document. | `doc`, `version`, `paragraph`, `text` | no | starts a job |
+| `edit` | Change one paragraph of the document. | `doc`, `version`, `paragraph`, `text`, `on_conflict` (optional) | no | starts a job |
 | `rebuild` | Rebuild the document from its comments: a revise step that makes the changes the open comments ask for (all of them, or the ones named in `comments`), then those comments are resolved. | `doc`, `version`, `comments` (optional) | no | starts a job |
 | `branch` | Try versions from a step (each from its own instruction), then review or loop them and pick one. | `doc`, `step`, `versions` (optional), `then` (optional), `pick` (optional), `resume` (optional), `yes`, `version` | no | job with `yes: true` |
 | `loop` | Review and revise from a step until a condition holds. | `doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`, `version` | no | job with `yes: true` |
@@ -93,7 +94,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 36 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 37 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |

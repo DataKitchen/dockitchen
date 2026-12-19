@@ -270,6 +270,7 @@
         ['`workspace`', 'The workspace: its root, documents folder, version and settings.', 'none'],
         ['`list_documents`', 'Every document: its template, main and current step, published targets, claim.', 'none'],
         ['`status`', 'A document\'s steps, which are stale, and which is current.', '`doc`'],
+        ['`open_document`', 'A link to the whole document, rendered with its images. Show it to the person.', '`doc`, `step` (optional)'],
         ['`list_templates`', 'The templates a new document can start from.', 'none'],
         ['`show_template`', 'A template\'s inputs, steps and review panel.', '`template`'],
         ['`diff`', 'The change a step made, or the difference between two steps.', '`doc`, `a`, `b` (optional)'],
