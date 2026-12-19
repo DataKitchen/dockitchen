@@ -20,7 +20,7 @@ from dockitchen.app import bridge
 from dockitchen.server import web
 from dockitchen.server.busy import Busy
 from dockitchen.server.models import Job
-from server.mcp_helpers import Raw, token_for
+from server.mcp_helpers import VersionedRaw as Raw, token_for
 
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
 
