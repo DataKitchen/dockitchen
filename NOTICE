@@ -5,5 +5,4 @@ DataKitchen, Inc. (https://datakitchen.io/).
 
 The server's common-password list (src/dockitchen/server/data/common-passwords.txt) is SecLists'
 Passwords/Common-Credentials/10k-most-common.txt, Copyright (c) 2018 Daniel Miessler, MIT License
-(https://github.com/danielmiessler/SecLists). Two entries ("chris", "pharmacy") are removed: the
-product leak scan (tests/test_leaks.py) rejects those words anywhere in shipped files.
+(https://github.com/danielmiessler/SecLists), unmodified.

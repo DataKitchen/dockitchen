@@ -1,8 +1,19 @@
 """The server's front door, after the body limit and the security headers: `HostGate` (the Host must be this
-instance's) and `HttpsOnly` (the trusted proxy's forwarded headers, and the HTTPS-only rule).
+instance's), `HttpsOnly` (the trusted proxy's forwarded headers, and the HTTPS-only rule) and `RequestGate` (the 2.5
+refusals: OPTIONS, cross-site requests, a foreign Origin, and a change without Origin or JSON). Then the FastAPI
+dependencies every route runs through: `require_session`, `require_csrf` (on every route, set app-wide) and
+`require_role`.
 
 HttpsOnly decides whether a request came over https; the HSTS header itself is written by
 `middleware.SecurityHeaders`, which reads the decision from `scope["state"]["hsts"]`.
+
+`MACHINE_PATHS` are called by Claude Code, not a browser: form-encoded, with no Origin and no CSRF header. They skip
+the Origin, CSRF and form-content-type checks and nothing else (C4); PKCE, the one-time code, the client checks and the
+rate limits protect them. They are matched exactly.
+
+`/mcp` (and below it) is called by Claude Code with a bearer token, never a cookie, and sends no Origin: it skips the
+Origin-required and JSON-only rules (the MCP transport checks its own content types, Task 19) but a foreign Origin or a
+cross-site `Sec-Fetch-Site` is still refused. With no cookie there is nothing for a CSRF token to protect.
 """
 from __future__ import annotations
 
@@ -11,9 +22,19 @@ import json
 import re
 from urllib.parse import quote, urlsplit
 
+from fastapi import Depends, HTTPException, Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from dockitchen.server import sessions
 from dockitchen.server.config import ServerConfig, is_loopback
+from dockitchen.server.models import WebSession
+
+MACHINE_PATHS = ("/oauth/register", "/oauth/token", "/oauth/revoke")
+PRESESSION_PATHS = ("/signin",)       # the one write a browser makes before it has a session (double-submit token)
+CSRF_HEADER = "X-DocKitchen-CSRF"
+SAFE = ("GET", "HEAD")
+ONCE = (b"origin", b"sec-fetch-site", b"content-type", b"content-length", b"x-dockitchen-csrf")
+_ROLE_RANK = {"user": 0, "admin": 1}
 
 _IP = ipaddress.IPv4Address | ipaddress.IPv6Address
 _NO_HEADER = object()     # no X-Forwarded-For: the client is the proxy's peer address
@@ -43,6 +64,26 @@ def trusted_proxies(cfg: ServerConfig) -> frozenset[_IP]:
 def local_plain(cfg: ServerConfig) -> bool:
     """Single-user on a loopback host with no proxy: the one setup served over plain http (C3)."""
     return cfg.single_user and is_loopback(cfg.host) and not trusted_proxies(cfg)
+
+
+def allowed_origins(cfg: ServerConfig) -> frozenset[str]:
+    """The Origin values a browser on this instance's own pages sends: the public URL's scheme, host and port (the
+    port left out when it is the scheme's default), and in single-user loopback mode `http://127.0.0.1:<port>` and
+    `http://localhost:<port>`."""
+    out: set[str] = set()
+    if cfg.public_url:
+        u = urlsplit(cfg.public_url)
+        host = (u.hostname or "").lower()
+        if host and u.scheme in ("http", "https"):
+            host = f"[{host}]" if ":" in host else host
+            default = 443 if u.scheme == "https" else 80
+            port = u.port or default
+            out.add(f"{u.scheme}://{host}:{port}")
+            if port == default:
+                out.add(f"{u.scheme}://{host}")
+    if local_plain(cfg):
+        out |= {f"http://127.0.0.1:{cfg.port}", f"http://localhost:{cfg.port}"}
+    return frozenset(out)
 
 
 def allowed_hosts(cfg: ServerConfig) -> frozenset[str]:
@@ -183,3 +224,129 @@ class HttpsOnly:
         qs = scope.get("query_string", b"")
         location = f"https://{host}{target}" + (f"?{qs.decode('latin-1')}" if qs else "")
         await _refuse(scope, send, 308, "this server is served over https", [(b"location", location.encode())])
+
+
+class RequestGate:
+    """The 2.5 refusals, kept for every path but the exact `MACHINE_PATHS`, which skip only the Origin and
+    form-content-type checks here (and CSRF in `require_csrf`):
+    - a security header sent more than once: 400;
+    - OPTIONS: 403, so no CORS preflight ever succeeds (and no `Access-Control-*` header is ever sent);
+    - `Sec-Fetch-Site` other than `same-origin` or `none`: 403;
+    - an `Origin` that is not this instance's: 403;
+    - every method but GET and HEAD: `Origin` present and `Content-Type: application/json`, else 403. A form post
+      cannot carry a JSON content type, so no HTML form on another site, or this one, can make a change. `/mcp`
+      (bearer only, see the module docstring) skips this rule alone.
+    """
+
+    def __init__(self, app: ASGIApp, *, origins) -> None:
+        self.app = app
+        self.origins = frozenset(o.lower() for o in origins)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        names = [k.lower() for k, _ in scope.get("headers", [])]
+        repeated = next((n for n in ONCE if names.count(n) > 1), None)
+        if repeated:
+            await _refuse(scope, send, 400, f"the {repeated.decode()} header is sent more than once")
+            return
+        method = scope.get("method", "GET")
+        if method == "OPTIONS":
+            await _refuse(scope, send, 403, "cross-origin requests are refused")
+            return
+        site = (_header_values(scope, b"sec-fetch-site") or [None])[0]
+        if site is not None and site.strip().lower() not in ("same-origin", "none"):
+            await _refuse(scope, send, 403, "cross-site requests are refused")
+            return
+        path = scope.get("path", "")
+        machine = scope["type"] == "http" and path in MACHINE_PATHS
+        bearer = path == "/mcp" or path.startswith("/mcp/")
+        origin = (_header_values(scope, b"origin") or [None])[0]
+        if not machine and origin is not None and origin.strip().lower() not in self.origins:
+            await _refuse(scope, send, 403, "requests from another origin are refused")
+            return
+        if scope["type"] == "websocket" and origin is None:
+            await _refuse(scope, send, 403, "a websocket needs the Origin header")
+            return
+        if scope["type"] == "http" and method not in SAFE and not machine and not bearer:
+            if origin is None:
+                await _refuse(scope, send, 403, "a change needs the Origin header")
+                return
+            ctype = (_header_values(scope, b"content-type") or [""])[0]
+            if ctype.split(";")[0].strip().lower() != "application/json":
+                await _refuse(scope, send, 403, "a change needs Content-Type: application/json")
+                return
+        await self.app(scope, receive, send)
+
+
+def client_ip(request: Request, cfg: ServerConfig) -> str | None:
+    """The client's address for rate limits: the socket peer, or the address the trusted proxy forwarded (HttpsOnly
+    has already put it in `request.client`). None when it is unknown: the caller limits that as one strict bucket
+    (`ratelimit.UNKNOWN`). Never a reason to trust a request: a loopback value here may be the proxy's own."""
+    client = request.client
+    return client.host if client is not None and client.host else None
+
+
+def current_session(request: Request) -> WebSession | None:
+    """The request's live session (loaded once per request), or None."""
+    state = request.state
+    if getattr(state, "dk_session_loaded", False):
+        return state.dk_session
+    app = request.app
+    cookie = request.cookies.get(app.state.cfg.session_cookie)
+    ws = None
+    if cookie:
+        with app.state.sessionmaker() as s:
+            ws = sessions.load(s, cookie, app.state.keys.session)
+    state.dk_session, state.dk_session_loaded = ws, True
+    return ws
+
+
+def _is_page(request: Request) -> bool:
+    path = request.url.path
+    return request.method in SAFE and not (path == "/api" or path.startswith("/api/"))
+
+
+def require_session(request: Request) -> WebSession:
+    """A live session, else 401 for the API and any write, and for a page a 303 to `/signin?next=<the page>`."""
+    ws = current_session(request)
+    if ws is None:
+        if _is_page(request):
+            target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            raise HTTPException(303, "sign in first", headers={"Location": "/signin?next=" + quote(target, safe="")})
+        raise HTTPException(401, "sign in first")
+    request.state.account = ws.account
+    return ws
+
+
+def require_csrf(request: Request) -> None:
+    """Every method but GET and HEAD carries `X-DocKitchen-CSRF` equal to the session's token, else 403. With no
+    session, only `POST /signin` may go on, with the pre-session token `GET /signin` set: the header equals the CSRF
+    cookie, and the server signed it (double submit). The exact `MACHINE_PATHS` skip this check (C4), and so does
+    `/mcp`, which takes a bearer token and never a cookie. Set on every route app-wide, so no write can forget it."""
+    path = request.url.path
+    if request.method in SAFE or path in MACHINE_PATHS or path == "/mcp" or path.startswith("/mcp/"):
+        return
+    app = request.app
+    cfg, key = app.state.cfg, app.state.keys.session
+    given = request.headers.get(CSRF_HEADER)
+    if current_session(request) is not None:
+        if sessions.same(given, sessions.csrf_for(request.cookies.get(cfg.session_cookie), key)):
+            return
+    elif request.url.path in PRESESSION_PATHS:
+        if sessions.presession_ok(given, key) and sessions.same(given, request.cookies.get(cfg.csrf_cookie)):
+            return
+    raise HTTPException(403, f"a change needs the {CSRF_HEADER} header")
+
+
+def require_role(role: str):
+    """A dependency: a live session whose account has `role` or a higher one (admin over user), else 403."""
+    if role not in _ROLE_RANK:
+        raise ValueError(f"unknown role {role!r}")
+
+    def check(ws: WebSession = Depends(require_session)) -> WebSession:
+        if _ROLE_RANK.get(ws.account.role, -1) < _ROLE_RANK[role]:
+            raise HTTPException(403, f"this needs the {role} role")
+        return ws
+    return check

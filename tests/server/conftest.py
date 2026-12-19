@@ -23,6 +23,9 @@ def pg(_pg_server):
     return _pg_server
 
 
+OWNER_PASSWORD = "correct horse battery"
+
+
 # ---- `served` (Task 13, C5): a single-user server on 127.0.0.1 in this process, on a copy of the app workspace.
 
 def free_port() -> int:
@@ -70,7 +73,9 @@ def _served_ws(tmp_path_factory):
 def served(request, tmp_path, monkeypatch):
     """`served(instance="default")` starts a single-user server on 127.0.0.1 with the fake backend: a free port,
     `public_url` http://127.0.0.1:<port>, the port registry in tmp. It runs `server.prepare` (the steps `run()` runs),
-    `create_app`, and uvicorn in a thread. Returns {cfg, url, port, server, owner}: `owner` is the `local` admin account `run()` would have made. Two calls give two independent servers."""
+    `create_app`, and uvicorn in a thread. Returns {cfg, url, port, server, owner, app}: `owner` is the `local` admin
+    account `run()` would have made, signing in with `OWNER_PASSWORD`. `routes(app)`, when given, adds routes before
+    the server starts. Two calls give two independent servers."""
     import os
     import shutil
 
@@ -81,7 +86,7 @@ def served(request, tmp_path, monkeypatch):
     monkeypatch.setenv("WRITER_BACKEND", "fake")
     running = []
 
-    def start(instance: str = "default") -> dict:
+    def start(instance: str = "default", routes=None) -> dict:
         ws = request.getfixturevalue("_served_ws")
         root = tmp_path / f"ws-{instance}"
         shutil.copytree(ws.root, root, symlinks=True)
@@ -95,13 +100,17 @@ def served(request, tmp_path, monkeypatch):
         try:
             from dockitchen.server import accounts, db
             with db.session() as sess:      # what run() does after prepare when the terminal answers (C25)
-                owner = accounts.create(sess, "owner@example.com", "Owner", "local", "admin", approved_by="owner")
-            srv = start_uvicorn(cfg, server_mod.create_app(cfg, executor=prepared.executor, keys=prepared.keys))
+                owner = accounts.create(sess, "owner@example.com", "Owner", "local", "admin",
+                                        password=OWNER_PASSWORD, approved_by="owner")
+            app = server_mod.create_app(cfg, executor=prepared.executor, keys=prepared.keys)
+            if routes is not None:
+                routes(app)
+            srv = start_uvicorn(cfg, app)
         except BaseException:
             prepared.close()
             raise
         running.append((srv, prepared))
-        return {"cfg": cfg, "url": cfg.public_url, "port": port, "server": srv, "owner": owner}
+        return {"cfg": cfg, "url": cfg.public_url, "port": port, "server": srv, "owner": owner, "app": app}
 
     yield start
     for srv, prepared in reversed(running):

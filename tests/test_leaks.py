@@ -215,6 +215,7 @@ INTERNAL_NOTES = "docs/superpowers/"
 # Files the text scan skips, each with its reason. plugin_host.py's docstring names an old workspace folder; the file
 # can't change by a byte.
 PINNED = {"src/dockitchen/engine/plugin_host.py": "byte-pinned; its hash feeds every recorded image step"}
+THIRD_PARTY = "src/dockitchen/server/data/common-passwords.txt"     # public third-party list (SecLists), kept verbatim
 
 
 # Apache-2.0 requires ported code to keep its attribution, and that names the source repo and the owner. The scan
@@ -243,7 +244,7 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
             if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
                 continue
             rel = f.relative_to(root).as_posix()
-            if rel in PINNED or rel.startswith(INTERNAL_NOTES):
+            if rel in PINNED or rel == THIRD_PARTY or rel.startswith(INTERNAL_NOTES):
                 continue
             if f.suffix == ".json":
                 out += _json_hits(rel, f.read_text())

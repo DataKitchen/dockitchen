@@ -122,13 +122,17 @@ GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwi
 
 
 def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) -> FastAPI:
-    """The instance's FastAPI app. Middleware, outermost first: BodyLimit, SecurityHeaders, HostGate, HttpsOnly.
+    """The instance's FastAPI app. Middleware, outermost first: BodyLimit, SecurityHeaders, HostGate, HttpsOnly,
+    RequestGate. Every route runs `gate.require_csrf` (set app-wide); the sign-in routes come from `signin.mount`.
     The lifespan starts the executor thread and stops it (Task 19 adds the MCP session manager). Raises ValueError
     on a trusted proxy that is not an IP address."""
-    from fastapi import FastAPI
+    from fastapi import Depends, FastAPI, Request
+    from fastapi.responses import JSONResponse
+    from sqlalchemy.orm import sessionmaker
+    from starlette.exceptions import HTTPException
 
     from dockitchen import __version__
-    from dockitchen.server import gate, middleware
+    from dockitchen.server import gate, middleware, ratelimit, signin
 
     trusted = gate.trusted_proxies(cfg)
 
@@ -141,16 +145,25 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) 
             executor.stop()
 
     app = FastAPI(title="DocKitchen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
-                  lifespan=lifespan)
+                  lifespan=lifespan, dependencies=[Depends(gate.require_csrf)])
     app.state.cfg = cfg
     app.state.executor = executor
     app.state.keys = keys
+    app.state.sessionmaker = sessionmaker(executor.engine, expire_on_commit=False)   # this instance's database
+    app.state.backoff = ratelimit.Backoff()
+
+    @app.exception_handler(HTTPException)
+    async def refused(_request: Request, exc: HTTPException) -> JSONResponse:
+        return JSONResponse({"error": exc.detail}, exc.status_code, headers=exc.headers)
 
     @app.get("/api/version")
     def version() -> dict:
         return {"version": __version__, "instance": cfg.instance}
 
+    signin.mount(app, cfg)
+
     # add_middleware is last-in, outermost: add them innermost first.
+    app.add_middleware(gate.RequestGate, origins=gate.allowed_origins(cfg))
     app.add_middleware(gate.HttpsOnly, trusted=trusted, local_plain=gate.local_plain(cfg))
     app.add_middleware(gate.HostGate, allowed=gate.allowed_hosts(cfg))
     app.add_middleware(middleware.SecurityHeaders)
@@ -180,17 +193,41 @@ class _NoOwner(Exception):
     """No account exists and nobody can be asked to make one."""
 
 
+_NO_OWNER = "no owner yet: run `dockitchen serve --config <f> admin add <email> --password-stdin` first"
+
+
 def _ask_terminal(prompt: str) -> str:
     if not sys.stdin.isatty():
-        raise _NoOwner("no owner yet: run `dockitchen serve --config <f> admin add <email> --password-stdin` first")
-    return input(prompt)
+        raise _NoOwner(_NO_OWNER)
+    try:
+        return input(prompt)
+    except EOFError:            # Ctrl-D: nobody answered
+        print(file=sys.stderr)
+        raise _NoOwner(_NO_OWNER) from None
+
+
+def _ask_password(prompt: str) -> str:
+    """The owner's password, typed twice without echo. Never printed or logged."""
+    import getpass
+    if not sys.stdin.isatty():
+        raise _NoOwner(_NO_OWNER)
+    try:
+        pw = getpass.getpass(prompt)
+        again = getpass.getpass("Again: ")
+    except EOFError:
+        print(file=sys.stderr)
+        raise _NoOwner(_NO_OWNER) from None
+    if pw != again:
+        raise ValueError("the two passwords differ")
+    return pw
 
 
 def _owner_and_admins(cfg: config_mod.ServerConfig) -> None:
-    """C25 step 2: the owner (asked on the terminal, only when no account exists), then the configured admins."""
+    """C25 step 2: the owner (asked on the terminal, only when no account exists: email, name and password), then the
+    configured admins."""
     from dockitchen.server import accounts, db
     with db.session() as sess:
-        accounts.ensure_owner(sess, _ask_terminal)
+        accounts.ensure_owner(sess, _ask_terminal, _ask_password)
         accounts.ensure_admins(sess, cfg.admins)
 
 

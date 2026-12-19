@@ -23,11 +23,22 @@ def hash_password(pw: str) -> str:
     return bcrypt.hashpw(_prehash(pw), bcrypt.gensalt()).decode("ascii")
 
 
-def verify(pw: str, hashed: str) -> bool:
+def verify(pw: str, hashed: str | None) -> bool:
+    """Does `pw` match `hashed`? False, never an exception, for a missing (None, "") or malformed hash."""
+    if not isinstance(pw, str) or not isinstance(hashed, str) or not hashed:
+        return False
     try:
         return bcrypt.checkpw(_prehash(pw), hashed.encode("ascii"))
-    except (ValueError, UnicodeError):
+    except (ValueError, TypeError, UnicodeError):
         return False
+
+
+@lru_cache(maxsize=1)
+def dummy_hash() -> str:
+    """A real bcrypt hash of a random password, made once: sign-in verifies against it when there is no account or
+    no password, so those cases cost the same bcrypt work as a wrong password."""
+    import secrets
+    return hash_password(secrets.token_urlsafe(32))
 
 
 @lru_cache(maxsize=1)

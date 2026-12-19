@@ -164,3 +164,78 @@ def test_password_never_logged(sess, caplog, capsys):
     out = capsys.readouterr()
     assert secret not in caplog.text + out.out + out.err
     assert "iloveyou" not in str(exc.value)
+
+
+# ---- Task 15 carries
+
+def test_verify_never_raises_on_a_missing_or_bad_hash():
+    for bad in (None, "", "not a hash", "$2b$12$short", 12, b"\xff"):
+        assert passwords.verify(GOOD, bad) is False
+
+
+def test_owner_asked_for_a_password_when_a_password_prompt_is_given(sess):
+    answers = iter(["owner@example.com", "Olive Owner"])
+    owner = accounts.ensure_owner(sess, lambda prompt: next(answers), ask_password=lambda prompt: GOOD)
+    assert owner.method == "local" and passwords.verify(GOOD, owner.password_hash)
+
+
+def test_owner_password_policy_applies(sess):
+    answers = iter(["owner@example.com", "Olive Owner"])
+    with pytest.raises(ValueError) as exc:
+        accounts.ensure_owner(sess, lambda prompt: next(answers), ask_password=lambda prompt: "iloveyou")
+    assert "iloveyou" not in str(exc.value)
+    assert sess.scalars(select(Account)).all() == []
+
+
+def test_create_race_on_unique_id_maps_to_id_taken(sess, monkeypatch):
+    """Two creates racing past the pre-checks: the database's unique constraint answers, mapped to IdTaken (id) or the
+    usual ValueError (email), and the session is rolled back and usable."""
+    accounts.create(sess, "pat@a.example", "Pat", "password", "user", password=GOOD)
+    monkeypatch.setattr(accounts, "_taken", lambda session, column, value: False)    # the pre-checks saw nothing
+    with pytest.raises(accounts.IdTaken) as exc:
+        accounts.create(sess, "pat@b.example", "Pat Two", "password", "user", password=GOOD)
+    assert exc.value.user_id == "pat" and exc.value.suggestion == "pat-2"
+    with pytest.raises(ValueError, match="exists"):
+        accounts.create(sess, "pat@a.example", "Pat Again", "password", "user", password=GOOD, user_id="pat-9")
+    assert [a.email for a in sess.scalars(select(Account))] == ["pat@a.example"]     # rolled back, still usable
+
+
+def test_eof_at_owner_prompt_exits_2_and_cleans_up(tmp_path, monkeypatch, capfd):
+    """Ctrl-D at the owner prompt prints the "no owner yet" message and returns 2 with no traceback; that exit path
+    stops Postgres and releases serve.lock."""
+    from dockitchen import server
+    from dockitchen.server import pg, statedir
+    from dockitchen.server.config import ServerConfig
+    from .conftest import free_port
+    monkeypatch.setenv("DOCKITCHEN_PORTS_DIR", str(tmp_path / "ports"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def eof(prompt=""):
+        raise EOFError
+    monkeypatch.setattr("builtins.input", eof)
+    (tmp_path / "ws").mkdir()
+    cfg = ServerConfig(state_dir=tmp_path / "state", workspace=tmp_path / "ws", instance="t15", port=free_port(),
+                       single_user=True, public_url="http://127.0.0.1:1")
+    assert server.run(cfg) == 2
+    err = capfd.readouterr().err
+    assert "no owner yet" in err and "Traceback" not in err
+    pgdata = (tmp_path / "state" / "pgdata").resolve()
+    assert pgdata not in pg._servers                       # this process's handle is released
+    assert not (pgdata / "postmaster.pid").exists()        # ... and it was the last one: the postmaster stopped
+    statedir.acquire(cfg.state_dir, instance=cfg.instance).close()     # serve.lock is free
+
+
+def test_no_tty_exit_2_cleans_up(tmp_path, monkeypatch, capfd):
+    from dockitchen import server
+    from dockitchen.server import statedir
+    from dockitchen.server.config import ServerConfig
+    from .conftest import free_port
+    monkeypatch.setenv("DOCKITCHEN_PORTS_DIR", str(tmp_path / "ports"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    (tmp_path / "ws").mkdir()
+    cfg = ServerConfig(state_dir=tmp_path / "state", workspace=tmp_path / "ws", instance="t15b", port=free_port(),
+                       single_user=True, public_url="http://127.0.0.1:1")
+    assert server.run(cfg) == 2
+    assert "no owner yet" in capfd.readouterr().err
+    assert not (tmp_path / "state" / "pgdata" / "postmaster.pid").exists()
+    statedir.acquire(cfg.state_dir, instance=cfg.instance).close()

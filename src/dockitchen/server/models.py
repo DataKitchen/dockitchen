@@ -1,4 +1,5 @@
-"""ORM classes for the base schema (`dbupgrade/0001_base.sql`). Later tables add their class with their migration."""
+"""ORM classes for the base schema (`dbupgrade/0001_base.sql`) and later tables, each added with its migration:
+`WebSession` (`0002_sessions.sql`)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -6,8 +7,8 @@ import enum
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, Text, Uuid, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from dockitchen.server.db import Base
 
@@ -71,3 +72,17 @@ class BackendPause(Base):
     backend: Mapped[str] = mapped_column(Text, primary_key=True)
     until: Mapped[dt.datetime] = mapped_column(_TS)
     reason: Mapped[str | None] = mapped_column(Text)
+
+
+class WebSession(Base):
+    """A browser session (`0002_sessions.sql`). The row holds SHA-256 of the session id, never the id itself; the
+    cookie carries the id signed with the instance's session key."""
+    __tablename__ = "web_session"
+
+    id_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("account.id", ondelete="CASCADE"))
+    created: Mapped[dt.datetime] = mapped_column(_TS)
+    last_seen: Mapped[dt.datetime] = mapped_column(_TS)
+    expires: Mapped[dt.datetime] = mapped_column(_TS)
+    revoked: Mapped[dt.datetime | None] = mapped_column(_TS)
+    account: Mapped[Account] = relationship(lazy="joined")
