@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass
 from mcp.server.auth.provider import AccessToken
 from starlette.authentication import AuthenticationError
 
-from dockitchen.server import pat, workers
+from dockitchen.server import audit, pat, workers
 from dockitchen.server.config import ServerConfig
 from dockitchen.server.oauth import tokens
 from dockitchen.server.statedir import Keys
@@ -74,9 +74,11 @@ class AccessVerifier:
                     raise tokens.InvalidToken("no such personal token")
                 if account.state != "active":
                     raise tokens.AccountInactive("account not active")
+                audit.token_used(session, account, token_hash=tokens.sha256(token))
                 return CallingAccount.of(account), "pat", None
             account = self.oauth.verify_access(session, token)
             claims = tokens.decode_access(self.keys.token, token, self.oauth.audience)
+            audit.token_used(session, account, jti=claims["jti"])      # once an hour per token (C23)
             return CallingAccount.of(account), "oauth", int(claims["exp"])
 
     async def verify_token(self, token: str) -> AccessToken | None:

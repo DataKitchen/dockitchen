@@ -94,6 +94,7 @@ class OAuth2Token(Base):
     last_used = Column(BigInteger)
     revoked_by = Column(Text)
     warned_at = Column(BigInteger)
+    audited_at = Column(BigInteger)     # epoch seconds of the last `token_used` audit row (audit.token_used)
 
     def check_client(self, client) -> bool:
         return self.client_id == client.get_client_id()

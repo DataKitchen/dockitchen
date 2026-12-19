@@ -22,6 +22,18 @@ def _no_real_user_config(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("DOCKITCHEN_CACHE", str(home / ".cache" / "dockitchen"))   # org packs: never the real cache
 
 
+@pytest.fixture(autouse=True)
+def _server_flag_does_not_leak():
+    """`server.prepare()` sets DOCKITCHEN_SERVER=1 for the process; under it the backends ignore a person's user config,
+    so a test that called it must not change the next test's backend resolution on the same worker."""
+    before = os.environ.get("DOCKITCHEN_SERVER")
+    yield
+    if before is None:
+        os.environ.pop("DOCKITCHEN_SERVER", None)
+    else:
+        os.environ["DOCKITCHEN_SERVER"] = before
+
+
 @pytest.fixture
 def tmp_workspace(monkeypatch, tmp_path):
     """make(**keys) writes dockitchen.workspace.yaml with these keys in a fresh folder, points

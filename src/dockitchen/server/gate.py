@@ -25,7 +25,7 @@ from urllib.parse import quote, urlsplit
 from fastapi import Depends, HTTPException, Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from dockitchen.server import sessions
+from dockitchen.server import audit, sessions
 from dockitchen.server.config import ServerConfig, is_loopback
 from dockitchen.server.models import WebSession
 
@@ -103,6 +103,21 @@ def allowed_hosts(cfg: ServerConfig) -> frozenset[str]:
     if local_plain(cfg):
         out |= {f"127.0.0.1:{cfg.port}", f"localhost:{cfg.port}"}
     return frozenset(out)
+
+
+async def _denied(scope: Scope, reason: str) -> None:
+    """The audit row for a request the gate refused (C23): the app's own session factory, the client's address, the
+    method and path. Throttled per address and reason (`audit.record_denied`); never raises."""
+    app = scope.get("app")
+    maker = getattr(getattr(app, "state", None), "sessionmaker", None)
+    client = scope.get("client")
+    try:
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(lambda: audit.record_denied(
+            maker, None, reason=reason, who=(client[0] if client else "unknown"), method=scope.get("method"),
+            path=scope.get("path", "")[:200]))
+    except Exception:       # noqa: BLE001
+        pass
 
 
 async def _refuse(scope: Scope, send: Send, status: int, message: str, extra: list | None = None) -> None:
@@ -274,10 +289,12 @@ class RequestGate:
             return
         method = scope.get("method", "GET")
         if method == "OPTIONS":
+            await _denied(scope, "cross-origin request (OPTIONS)")
             await _refuse(scope, send, 403, "cross-origin requests are refused")
             return
         site = (_header_values(scope, b"sec-fetch-site") or [None])[0]
         if site is not None and site.strip().lower() not in ("same-origin", "none") and not _top_level_link(scope):
+            await _denied(scope, "cross-site request")
             await _refuse(scope, send, 403, "cross-site requests are refused")
             return
         path = scope.get("path", "")
@@ -285,6 +302,7 @@ class RequestGate:
         bearer = _bearer_path(path)
         origin = (_header_values(scope, b"origin") or [None])[0]
         if not machine and origin is not None and origin.strip().lower() not in self.origins:
+            await _denied(scope, "request from another origin")
             await _refuse(scope, send, 403, "requests from another origin are refused")
             return
         if scope["type"] == "websocket" and origin is None:
@@ -292,10 +310,12 @@ class RequestGate:
             return
         if scope["type"] == "http" and method not in SAFE and not machine and not bearer:
             if origin is None:
+                await _denied(scope, "change without an Origin header")
                 await _refuse(scope, send, 403, "a change needs the Origin header")
                 return
             ctype = (_header_values(scope, b"content-type") or [""])[0]
             if ctype.split(";")[0].strip().lower() != "application/json":
+                await _denied(scope, "change that is not JSON")
                 await _refuse(scope, send, 403, "a change needs Content-Type: application/json")
                 return
             if _header_values(scope, b"transfer-encoding"):
@@ -367,6 +387,9 @@ def require_csrf(request: Request) -> None:
     if (path in PRESESSION_PATHS and sessions.presession_ok(given, key)
             and sessions.same(given, request.cookies.get(cfg.csrf_cookie))):
         return
+    who = current_session(request)
+    audit.record_denied(app.state.sessionmaker, who.account if who is not None else None, reason="missing or wrong CSRF token",
+                        who=client_ip(request, cfg), method=request.method, path=path[:200])
     raise HTTPException(403, f"a change needs the {CSRF_HEADER} header")
 
 
@@ -375,8 +398,10 @@ def require_role(role: str):
     if role not in _ROLE_RANK:
         raise ValueError(f"unknown role {role!r}")
 
-    def check(ws: WebSession = Depends(require_session)) -> WebSession:
+    def check(request: Request, ws: WebSession = Depends(require_session)) -> WebSession:
         if _ROLE_RANK.get(ws.account.role, -1) < _ROLE_RANK[role]:
+            audit.record_denied(request.app.state.sessionmaker, ws.account, reason=f"needs the {role} role",
+                                method=request.method, path=request.url.path[:200])
             raise HTTPException(403, f"this needs the {role} role")
         return ws
     return check

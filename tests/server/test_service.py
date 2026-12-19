@@ -130,8 +130,13 @@ def test_system_unit_text(tmp_path, units, monkeypatch):
 
 
 def test_unit_never_carries_secrets(tmp_path, units, monkeypatch):
-    text = _unit(tmp_path, units, monkeypatch, models={"secret": "sk-ant-should-not-appear"})
+    monkeypatch.setenv("DK_MODEL_SECRET", "sk-ant-should-not-appear")
+    text = _unit(tmp_path, units, monkeypatch, models={"secret": "DK_MODEL_SECRET"})
     assert "sk-ant" not in text and "should-not-appear" not in text
+    # a value pasted where the variable's name belongs is refused before any unit is written (Task 23)
+    assert install(_config(tmp_path, "pasted", 8767, models={"secret": "sk-ant-should-not-appear"}),
+                   _venv(tmp_path), "--system", "--user", pwd.getpwuid(os.getuid()).pw_name) != 0
+    assert not (units / "dockitchen-pasted.service").exists()
 
 
 def test_unit_does_not_restart_on_a_refusal(tmp_path, units, monkeypatch):

@@ -19,7 +19,7 @@ The jobs:
 - `prune_sessions`: web sessions past their expiry (`sessions.prune`).
 - `warn_expiring_pats` (Task 20): one log warning per personal access token within 7 days of expiring
   (`pat.expiring`), then the token is marked warned. The token jobs above never touch a PAT row (B4).
-Later tasks add `delete_old_audit` (23) and `expire_join_requests` (28).
+Task 23 adds `delete_old_audit` (rows past 365 days) and `warn_expiring_subscription`. Later tasks add `delete_old_audit` (23) and `expire_join_requests` (28).
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from collections.abc import Callable
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
-from dockitchen.server import pat, sessions
+from dockitchen.server import audit, pat, sessions, settings_models
 from dockitchen.server.config import ServerConfig
 from dockitchen.server.oauth import tokens
 from dockitchen.server.oauth.models import CODE_TTL_S, OAuth2AuthorizationCode, OAuth2Client, OAuth2Token
@@ -87,7 +87,7 @@ def warn_expiring_pats(session: Session, now: dt.datetime, cfg: ServerConfig) ->
 
 JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
     delete_unused_clients, delete_expired_codes, delete_dead_tokens, prune_sessions,
-    warn_expiring_pats,
+    warn_expiring_pats, audit.delete_old_audit, settings_models.warn_expiring_subscription,
 ]
 
 
