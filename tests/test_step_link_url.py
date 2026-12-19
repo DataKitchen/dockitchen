@@ -44,7 +44,7 @@ def app_json(root: Path, pid: int, port: int) -> Path:
     d = Path(root) / ".dockitchen" / "app"
     d.mkdir(parents=True, exist_ok=True)
     f = d / "app.json"
-    f.write_text(json.dumps({"pid": pid, "port": port, "site_port": None, "started_at": "2026-12-13T00:00:00+00:00",
+    f.write_text(json.dumps({"pid": pid, "port": port, "started_at": "2026-12-13T00:00:00+00:00",
                              "version": "0"}))
     return f
 
