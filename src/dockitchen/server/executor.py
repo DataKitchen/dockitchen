@@ -34,6 +34,7 @@ LOG = logging.getLogger("dockitchen.server.executor")
 
 TICK_S = 0.5
 PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
+CI_TOKEN_ENV = "DOCKITCHEN_CI_GH_TOKEN"  # the server's own variable; a ci job's worker gets it as GH_TOKEN, no other does
 Kind = Literal["subscription", "api", "none"]
 
 
@@ -71,7 +72,8 @@ class Executor:
         self._tick_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self.housekeeping: dict = {}        # housekeeping.run_due's state, shared with run()'s start-up call
+        self.housekeeping: dict = {"executor": self}    # housekeeping.run_due's state (and the executor its ci job submits to),
+        #                                       shared with run()'s start-up call
 
     # --- sessions and files ---
 
@@ -104,7 +106,7 @@ class Executor:
 
     def _name(self, row: Job) -> str:
         rec = (self._job_json(row.id) or {}).get("requester") or {}
-        return rec.get("name") or row.requester_id or "someone"
+        return rec.get("name") or row.requester_id or ("the server" if row.tool == "ci" else "someone")
 
     # --- submit ---
 
@@ -117,13 +119,14 @@ class Executor:
                                  .order_by(Job.created)).first()
                 if live is not None:
                     raise Busy(busy_result(live, self._name(live)))
-            budgets.check(s, req.requester.key, self.backend_kind(req.backend or ""), req.estimate_calls,
+            who = req.requester.key if req.requester is not None else None       # a scheduled ci run has no requester
+            budgets.check(s, who or "", self.backend_kind(req.backend or ""), req.estimate_calls,
                           self.clock(), self.cfg.budgets, at="submit", kind_of=self.backend_kind,
                           inflight=self._inflight)
             job_id = jobs.enqueue(self.root, req)
             try:
-                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.key,
-                          via=req.requester.via, backend=req.backend, status=JobStatus.QUEUED.value,
+                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=who,
+                          via=req.requester.via if req.requester is not None else "app", backend=req.backend, status=JobStatus.QUEUED.value,
                           estimate_calls=req.estimate_calls)
                 s.add(row)
                 s.flush()
@@ -133,8 +136,10 @@ class Executor:
             except BaseException:
                 self._discard(job_id)
                 raise
-        _publish("job", doc=req.doc, job=job_id, status="queued", by=req.requester.name or req.requester.user_id,
-                 via=VIA.get(req.requester.via, VIA["app"]), action=jobs.label(req.tool))
+        by = (req.requester.name or req.requester.user_id) if req.requester is not None else "the server"
+        _publish("job", doc=req.doc, job=job_id, status="queued", by=by,
+                 via=VIA.get(req.requester.via if req.requester is not None else "app", VIA["app"]),
+                 action=jobs.label(req.tool))
         return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
 
     def busy_answer(self, doc: str) -> dict | None:
@@ -229,6 +234,8 @@ class Executor:
             ended = self._ended(s, row, job, job_id, state)
         if ended[0] in ("done", "failed", "cancelled", "lost"):      # a lost job queued again has not ended
             self._finished_event(*ended)
+            if ended[3] == "ci":
+                self._ci_settled(job_id, ended[0])
         return gone
 
     def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
@@ -258,6 +265,14 @@ class Executor:
         if state in ("done", "failed", "paused", "lost"):
             self._record_spend(s, row, job)
         return row.status, row.doc, row.id, row.tool, self._name(row)
+
+    def _ci_settled(self, job_id: str, status: str) -> None:
+        """A ci job ended: its worktree goes, a done one moves `ci-since`, and the outcome is announced. Never raised."""
+        try:
+            from dockitchen.server import ci_action
+            ci_action.settled(self, job_id, status)
+        except Exception:       # noqa: BLE001 - the queue goes on
+            LOG.exception("could not settle the ci job %s", job_id)
 
     def _finished_event(self, status: str, doc: str | None, job_id: str, tool: str | None, name: str) -> None:
         action = jobs.label(tool)
@@ -408,8 +423,12 @@ class Executor:
             job = jobs._load(self._folder(job_id))
             rec = job.get("requester")
             requester = Requester(**rec) if isinstance(rec, dict) else None
-            env = (self._publish_env(job, requester) if job.get("tool") == "publish"
-                   else self._worker_env(backend, requester))
+            if job.get("tool") == "publish":
+                env = self._publish_env(job, requester)
+            else:
+                env = self._worker_env(backend, requester)
+                if job.get("tool") == "ci" and os.environ.get(CI_TOKEN_ENV):
+                    env["GH_TOKEN"] = os.environ[CI_TOKEN_ENV]      # only a ci job opens pull requests (Task 36)
             pid = jobs.launch(self.root, job_id, env)
         except (jobs.JobError, TypeError, ValueError) as e:
             self._finish(job_id, "failed", f"the job could not start: {e}")
@@ -484,7 +503,7 @@ class Executor:
                 row = s.get(Job, job_id)
                 if row is None:
                     raise jobs.JobError(f"no job {job_id}")
-                if row.requester_id != getattr(by, "key", None) and not is_admin:
+                if not is_admin and (by is None or row.requester_id != getattr(by, "key", None)):      # fails closed
                     raise NotAllowed(f"job {job_id} is another account's: only its requester or an admin may cancel it")
                 if row.status not in ("queued", "running"):
                     raise jobs.JobError(f"job {job_id} has finished")
@@ -493,6 +512,8 @@ class Executor:
                 row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
                 ended = ("cancelled", row.doc, row.id, row.tool, self._name(row))
             self._finished_event(*ended)
+            if ended[3] == "ci":
+                self._ci_settled(job_id, "cancelled")
             if was == "queued":
                 d = self._folder(job_id)
                 if self._job_json(job_id) is not None:
