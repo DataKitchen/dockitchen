@@ -1,6 +1,6 @@
 """Step 2.5's "done when", in a browser (Task 16): in the example workspace a person starts a document from a template,
 runs a review, switches a pick and rebuilds, branches and picks a version, and publishes, all from the app with no
-terminal after `dockitchen app`; then a step run from the CLI shows in the open canvas without a reload.
+terminal after `dockitchen serve --single-user`; then a step run from the CLI shows in the open canvas without a reload.
 
 The workspace is a clone of the example site (`$DOCKITCHEN_EXAMPLE_SITE`, else `../example-site` beside this repo;
 skipped when there is none), changed in two ways before the app starts, both committed in the clone:

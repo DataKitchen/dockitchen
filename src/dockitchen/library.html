@@ -208,7 +208,7 @@ textarea { min-height: 150px; resize: vertical; }
             <p><b>Set up:</b> nothing. Open a shared link.</p>
             <p class="muted">For reviewers and people following along. Pages update when they are republished.</p></li>
           <li><h3>The installed app</h3>
-            <p><code>dockitchen app</code> runs it on your computer and opens it in your browser. It does everything: start from templates, review, rebuild, branch, publish.</p>
+            <p><code>dockitchen serve --single-user</code> runs it on your computer; you open it in your browser. It does everything: start from templates, review, rebuild, branch, publish.</p>
             <p><b>Set up:</b> install once (below).</p>
             <p class="muted">For people who make and publish documents. Live: a new step shows as soon as it is made.</p></li>
           <li><h3>Claude Code</h3>
@@ -226,9 +226,9 @@ textarea { min-height: 150px; resize: vertical; }
           <li>To use DocKitchen from Claude Code, add the plugin, then restart Claude Code:
 <pre>claude plugin marketplace add <!--DOCKITCHEN_MARKETPLACE-->
 claude plugin install dockitchen@dockitchen</pre></li>
-          <li>In your workspace folder, start the app. It prints a link and opens your browser on it:
-<pre>dockitchen app</pre>
-            <span class="muted">The app listens on this computer only. Press Ctrl-C in the terminal to stop it.</span></li>
+          <li>Start the app with a config file that names your workspace (<code>instance: default</code>, <code>workspace: ~/my-workspace</code>, <code>single_user: true</code>, <code>port: 8765</code>), then open <code>http://127.0.0.1:8765</code> and sign in:
+<pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>
+            <span class="muted">The first start asks for your owner account. The app listens on this computer only. Press Ctrl-C in the terminal to stop it.</span></li>
           <li>The first time, approve the workspace's code. The app asks when a job needs it: read the code, then press <b>Run it</b>. Or approve it all from the terminal:
 <pre>dockitchen audit --json &gt; a.json
 dockitchen trust approve --from-audit a.json</pre>

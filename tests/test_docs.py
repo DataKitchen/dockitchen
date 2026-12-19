@@ -243,7 +243,7 @@ def test_file_input_type_documented():
 TWO_FOUR_PAGES = ["how-to/use-it-from-ai-tools.md", "how-to/comment-and-claim.md", "reference/mcp-tools.md",
                   "reference/json-output.md"]
 STEP_2_4_COMMANDS = ["docs", "branch", "comment add", "comment list", "comment reply", "comment resolve", "claim",
-                     "unclaim", "claims", "job list", "job status", "job result", "mcp", "add <doc> review"]
+                     "unclaim", "claims", "job list", "job status", "job result", "serve", "add <doc> review"]
 
 
 def test_two_four_pages_exist():
@@ -271,6 +271,26 @@ def test_mcp_reference_lists_every_tool():
             assert f"`{arg}`" in row, f"{tool.name}: the argument {arg} is not in its row"
 
 
+def _build_mcp_docs():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_mcp_docs", ROOT / "scripts" / "build_mcp_docs.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_mcp_docs_match_listing():
+    """docs/reference/mcp-tools.md's tool table is what `scripts/build_mcp_docs.py` makes from the server's own
+    `tools/list` (Task 25): regenerate it with `uv run python scripts/build_mcp_docs.py` after changing a tool."""
+    from dockitchen import mcp_tools
+    build = _build_mcp_docs()
+    page = (DOCS / "reference" / "mcp-tools.md").read_text(encoding="utf-8")
+    assert build.generated_block(page) == build.render(mcp_tools.listing(versioned=True))
+    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 32
+    assert build.updated(page) == page
+    assert "dockitchen mcp`" not in page and "stdin and stdout" not in page
+
+
 def test_json_reference_lists_every_schema():
     import dockitchen
     schemas = sorted(p.name for p in (Path(dockitchen.__file__).resolve().parent / "schemas" / "json").glob("*.json"))
@@ -280,34 +300,39 @@ def test_json_reference_lists_every_schema():
 
 
 def test_ai_tool_snippets_parse():
+    """Task 25: every client reaches the server's MCP over HTTP, at a URL ending in /mcp; none starts a stdio
+    `dockitchen mcp` (retired). Claude Desktop reaches it through the mcp-remote bridge."""
     import json
+    import tomllib
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
     blocks = re.findall(r"^```(json|toml)\n(.*?)^```", text, re.S | re.M)
     assert [k for k, _ in blocks].count("json") == 4, "Claude Desktop, Cursor, VS Code and Gemini CLI have a JSON snippet"
-    for kind, body in blocks:
-        if kind == "json":
-            server = json.loads(body)
-            entry = (server.get("mcpServers") or server.get("servers"))["dockitchen"]
-            assert entry["command"] == "dockitchen" and entry["args"][-1] == "mcp", body
-        else:
-            import tomllib
-            entry = tomllib.loads(body)["mcp_servers"]["dockitchen"]
-            assert entry["command"] == "dockitchen" and entry["args"][-1] == "mcp", body
+    toml = [tomllib.loads(b)["mcp_servers"]["dockitchen"] for k, b in blocks if k == "toml"]
+    assert toml == [{"url": "http://127.0.0.1:8765/mcp"}]
     # each client's own key (Review M1): VS Code reads `servers` with a `type`, the others `mcpServers`
     desktop, cursor, vscode, gemini = (json.loads(b) for k, b in blocks if k == "json")
     for client in (desktop, cursor, gemini):
         assert set(client) == {"mcpServers"}, client
-    assert set(vscode) == {"servers"} and vscode["servers"]["dockitchen"]["type"] == "stdio"
+    assert set(vscode) == {"servers"}
+    assert vscode["servers"]["dockitchen"] == {"type": "http", "url": "http://127.0.0.1:8765/mcp"}
+    assert cursor["mcpServers"]["dockitchen"] == {"url": "http://127.0.0.1:8765/mcp"}
+    assert gemini["mcpServers"]["dockitchen"] == {"httpUrl": "http://127.0.0.1:8765/mcp"}
+    assert desktop["mcpServers"]["dockitchen"]["args"][-1] == "http://127.0.0.1:8765/mcp"
     assert ".vscode/mcp.json" in text
-    assert desktop["mcpServers"]["dockitchen"]["args"][:1] == ["--workspace"], "Claude Desktop has no working folder"
+    assert "claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp" in text
+    assert "--transport stdio" not in text and '"args": ["mcp"]' not in text
 
 
-def test_ai_tools_page_counts_the_tools_and_says_how_to_respect_claims():
-    """Review P37, M7: the tool count on the page is the server's; the Safety section says how to respect claims."""
+def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
+    """Review P37: the tool count on the page is the server's. Task 25: the plugin reaches the server DOCKITCHEN_URL
+    names, and the page says to add a second instance by hand under its own name. (The stdio server's
+    `--respect-claims` entry went with it: the HTTP server has no per-client flags.)"""
     from dockitchen import mcp_tools
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
-    assert f"{len(mcp_tools.TOOLS)} tools" in text
-    assert '"DOCKITCHEN_RESPECT_CLAIMS": "1"' in text and '["--respect-claims", "mcp"]' in text
+    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 32
+    assert "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in text
+    second = text.split("### Two instances", 1)[1].split("\n## ", 1)[0]
+    assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second
     assert "@v0.2.12" in text
 
 
@@ -324,7 +349,7 @@ def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():
 
 # -- Step 2.5 Task 15: the app docs ---------------------------------------------------------------------------------------
 
-STEP_2_5_COMMANDS = ["app", "trust list", "trust approve", "trust forget", "audit", "sync", "job cancel"]
+STEP_2_5_COMMANDS = ["serve", "trust list", "trust approve", "trust forget", "audit", "sync", "job cancel"]
 APP_PAGE = HOWTO / "use-the-app.md"
 
 
@@ -354,5 +379,5 @@ def test_how_to_app_mentions_each_tab():
 
 def test_skill_names_the_app_commands():
     text = (ROOT / "skills" / "dockitchen" / "SKILL.md").read_text()
-    for word in ("dockitchen app", "dockitchen trust", "dockitchen audit", "open: <link>"):
+    for word in ("dockitchen serve", "--single-user", "dockitchen trust", "dockitchen audit", "open: <link>"):
         assert word in text

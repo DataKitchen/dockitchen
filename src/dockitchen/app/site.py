@@ -1,6 +1,6 @@
-"""The workspace's web site in the app (Step 2.5, Design call 12).
+"""The workspace's web site in the single-user server (Step 2.5, Design call 12).
 
-When the workspace has `site/`, the app builds it with `dockitchen site build --out <tmp>/dockitchen-app-XXXX/site`
+When the workspace has `site/`, `dockitchen serve --single-user` builds it with `dockitchen site build --out <tmp>/dockitchen-app-XXXX/site`
 (a child process; the output is outside the workspace, in a private 0700 folder from `tempfile.mkdtemp`) and serves the result on a second 127.0.0.1 listener: GET and
 HEAD only, the same Host check as the app (its own port), no cookie, no API. Task 11 rebuilds it after a publish and
 on `site/` changes (`build` again into the same folder).
@@ -19,9 +19,15 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from dockitchen import portable
-from dockitchen.app import security
 
 SITE = "site"
+
+
+def _allowed_hosts(port: int) -> frozenset[str]:
+    """The `Host` values this listener answers: its own address and port, nothing else (DNS rebinding)."""
+    return frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
+
+
 _servers: dict[int, ThreadingHTTPServer] = {}
 _built: dict[Path, Path] = {}       # workspace root -> the folder its site was last built into (`build`)
 
@@ -47,7 +53,7 @@ def build(root: Path, out: Path) -> bool:
     _built[root.resolve()] = Path(out)
     if p.returncode != 0:
         last = (p.stderr.strip().splitlines() or [""])[-1][:300]
-        print(f"dockitchen app: the site did not build (exit {p.returncode}): {last}", file=sys.stderr, flush=True)
+        print(f"dockitchen serve: the site did not build (exit {p.returncode}): {last}", file=sys.stderr, flush=True)
         return False
     return True
 
@@ -89,7 +95,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _file(self, head: bool) -> None:
         port = self.server.server_address[1]
-        if self.headers.get("Host") not in security.allowed_hosts(port) or len(self.headers.get_all("Host") or []) > 1:
+        if self.headers.get("Host") not in _allowed_hosts(port) or len(self.headers.get_all("Host") or []) > 1:
             return self._text(421, "this site answers only at its own address", head)
         rel = unquote(urlsplit(self.path).path).lstrip("/")
         base = self.out.resolve()

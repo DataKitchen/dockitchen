@@ -12,7 +12,8 @@ import pytest
 import yaml
 
 from dockitchen import jobs, mcp_tools, workspace
-from dockitchen.app import docstate, security
+from dockitchen.app import docstate
+from dockitchen.server import middleware as security
 
 from .http import post, request, write_headers, running
 from .workspace import _drafted, build_app_ws

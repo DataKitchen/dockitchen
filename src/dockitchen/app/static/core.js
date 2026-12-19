@@ -81,8 +81,8 @@
   }
 
   // ---------- API ----------
-  // `dockitchen serve` puts the session's CSRF token in <meta name="dk-csrf">; the old `dockitchen app` its launch token
-  // in <meta name="dk-token">. Each has its own header.
+  // `dockitchen serve` puts the session's CSRF token in <meta name="dk-csrf">; the retired `dockitchen app` put its
+  // launch token in <meta name="dk-token">. Each has its own header.
   function token() {
     var m = $('meta[name="dk-csrf"]');
     if (m) return { name: 'X-DocKitchen-CSRF', value: m.getAttribute('content') || '' };
@@ -107,7 +107,7 @@
         if (data && typeof data === 'object') Object.keys(data).forEach(function (k) { if (!(k in out)) out[k] = data[k]; });
         throw out;
       });
-    }, function () { throw { status: 0, error: 'Cannot reach the app. Is dockitchen app still running?' }; });
+    }, function () { throw { status: 0, error: 'Cannot reach the app. Is dockitchen serve still running?' }; });
   }
 
   // ---------- menus ----------

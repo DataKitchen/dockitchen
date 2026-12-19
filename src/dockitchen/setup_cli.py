@@ -9,6 +9,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import yaml
+
 from dockitchen import jsonout, portable, userconfig
 from dockitchen.workspace import FILE, WorkspaceError
 
@@ -228,6 +230,40 @@ def clone(url: str, folder: str | None = None, name: str | None = None) -> Path:
     print(f"cloned {jsonout.scrub(url)} into {root}")
     _register(name, root)
     return root
+
+
+SERVE_PORT = 8765         # the port `dockitchen serve` uses when its config names none (server/config.py)
+
+
+def serve_config(root: Path, instance: str = "default", port: int = SERVE_PORT) -> Path:
+    """The single-user server config for the workspace at `root`, `<user config folder>/serve/<instance>.yaml`, made the
+    first time (Task 25: the first run starts the app with it). A file that is already there is the user's: it is used
+    as it is, never rewritten. The instance's state (database, keys) goes in `~/.dockitchen/<instance>`, the config's
+    default."""
+    path = userconfig.path().parent / "serve" / f"{instance}.yaml"
+    if path.is_file():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"instance": instance, "workspace": str(Path(root).resolve()), "single_user": True, "port": port}
+    path.write_text("# A single-user DocKitchen server for this computer, made by the first run:\n"
+                    f"#   dockitchen serve --config {path} --single-user\n"
+                    + yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def config_port(config: Path) -> int:
+    """The port a server config names (SERVE_PORT when it names none or cannot be read)."""
+    try:
+        data = yaml.safe_load(Path(config).read_text(encoding="utf-8")) or {}
+        return int(data.get("port", SERVE_PORT)) if isinstance(data, dict) else SERVE_PORT
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
+        return SERVE_PORT
+
+
+def start_serve(config: Path) -> int:
+    """`dockitchen serve --config <config> --single-user` in this process, until it stops (Ctrl-C)."""
+    from dockitchen.server import cli as serve_cli
+    return serve_cli.main(["--config", str(config), "--single-user"])
 
 
 def _check_remote(root: Path) -> None:

@@ -24,6 +24,14 @@ def home_env(monkeypatch, tmp_path):
     return home
 
 
+@pytest.fixture(autouse=True)
+def started(monkeypatch):
+    """The first run starts `dockitchen serve --single-user` (Task 25); here it records the config it was given."""
+    seen = []
+    monkeypatch.setattr(setup_cli, "start_serve", lambda config: seen.append(config) or 0)
+    return seen
+
+
 @pytest.fixture
 def example_url(tmp_path, monkeypatch):
     src, bare = tmp_path / "src", tmp_path / "bare.git"
@@ -190,3 +198,41 @@ def test_clone_example_without_git(example_url, home_env, tmp_path, monkeypatch,
 def test_skill_has_first_run_section():
     skill = (Path(__file__).parent.parent / "skills" / "dockitchen" / "SKILL.md").read_text()
     assert "\n## First run\n" in skill and "dockitchen clone example-site" in skill
+    section = skill.split("\n## First run\n", 1)[1].split("\n## ", 1)[0]
+    assert "dockitchen serve" in section and "--single-user" in section and "dockitchen app" not in section
+
+
+def test_first_run_uses_serve(example_url, home_env, monkeypatch, capsys, started):
+    """After the clone the first run writes a single-user server config for the example and starts
+    `dockitchen serve --config <it> --single-user` (Task 25): not the retired `dockitchen app`."""
+    import yaml
+
+    tty(monkeypatch, "y")
+    code, out, _ = run(capsys)
+    assert code == 0
+    assert len(started) == 1
+    config = started[0]
+    assert config == userconfig.path().parent / "serve" / "default.yaml"
+    data = yaml.safe_load(config.read_text())
+    assert data == {"instance": "default", "workspace": str((home_env / "example-site").resolve()),
+                    "single_user": True, "port": 8765}
+    assert f"dockitchen serve --config {config} --single-user" in out
+    assert "http://127.0.0.1:8765" in out and "dockitchen app" not in out
+    # start_serve itself runs `dockitchen serve` with exactly that config, single-user
+    monkeypatch.undo()
+    calls = []
+    import dockitchen.server.cli as serve_cli
+    monkeypatch.setattr(serve_cli, "main", lambda argv: calls.append(argv) or 0)
+    assert setup_cli.start_serve(config) == 0
+    assert calls == [["--config", str(config), "--single-user"]]
+
+
+def test_first_run_keeps_an_existing_config(example_url, home_env, monkeypatch, capsys, started):
+    """A config the user already has for the instance is used as it is, never overwritten."""
+    mine = userconfig.path().parent / "serve" / "default.yaml"
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text("instance: default\nport: 9000\n")
+    tty(monkeypatch, "y")
+    code, out, _ = run(capsys)
+    assert code == 0 and started == [mine]
+    assert mine.read_text() == "instance: default\nport: 9000\n"

@@ -37,7 +37,7 @@ def test_built_library_has_the_install_section(tmp_workspace):
     for s in ("Three ways to work", "Set up:</b> nothing", "/dockitchen:new", "/dockitchen:review", "/dockitchen:open",
               "your team's workspace repository", "gh auth setup-git", "dockitchen --version",
               "claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
-              "<pre>dockitchen app</pre>", "dockitchen audit --json &gt; a.json",
+              "<pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>", "dockitchen audit --json &gt; a.json",
               "dockitchen trust approve --from-audit a.json", "Run it",
               "It shows each item and asks before approving."):
         assert s in sec, s

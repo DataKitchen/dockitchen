@@ -479,3 +479,49 @@ def test_a_job_that_finishes_between_the_checks_still_gets_the_stale_refusal(ser
         assert len(rows(s)) == 1
     finally:
         raw.close()
+
+
+# ---- one trust store: the worker reads the file the server's Run it wrote (Task 25)
+
+WORKER_SEES = """
+import sys
+from dockitchen import trust
+item = trust.item_for_file("python-step", sys.argv[1], "workspace")
+print(trust.store_path())
+print(trust.approved(item))
+"""
+
+
+def test_a_worker_reads_the_trust_store_run_it_writes(served, tmp_path, monkeypatch):
+    """The server runs with a user config of its own (DOCKITCHEN_USER_CONFIG) and a worker is handed the server's
+    models file in that variable: yet the approval the app's Run it writes is the one a job's worker reads, because on a
+    server (DOCKITCHEN_SERVER) `trust.store_path()` never follows DOCKITCHEN_USER_CONFIG, and the worker gets the
+    server's XDG_CONFIG_HOME."""
+    import sys
+
+    from dockitchen import trust
+    custom = tmp_path / "custom" / "config.yaml"
+    custom.parent.mkdir()
+    custom.write_text("")
+    monkeypatch.setenv("DOCKITCHEN_USER_CONFIG", str(custom))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))     # not ~/.config: the worker must follow it too
+    s = served()
+    root = s["cfg"].workspace
+    step = root / "steps" / "hello.py"
+    step.parent.mkdir(exist_ok=True)
+    step.write_text("print('hello')\n")
+    item = trust.item_for_file("python-step", step, "workspace")
+    assert not trust.approved(item)
+    trust._write_pending([item])                     # what a refused job leaves for the app's Run it
+    r = post(signed_in(s), "/api/trust/approve", {"sha256": [item.sha256]})
+    assert r.status == 200, r.text
+    assert os.environ["DOCKITCHEN_SERVER"] and trust.store_path().parent != custom.parent
+    env = s["app"].state.executor._worker_env("fake", None)
+    assert env["DOCKITCHEN_SERVER"] and Path(env["DOCKITCHEN_USER_CONFIG"]) != custom
+    p = subprocess.run([sys.executable, "-c", WORKER_SEES, str(step)], env=env, capture_output=True, text=True,
+                       timeout=60)
+    assert p.returncode == 0, p.stderr
+    path, seen = p.stdout.splitlines()
+    assert Path(path) == trust.store_path()          # one file: Run it (the server) and the worker
+    assert seen == "True"
+    assert trust.store_path().is_file() and item.sha256 in trust.store_path().read_text()

@@ -119,9 +119,11 @@ def test_open_asks_before_publishing():
         assert "no link" in s.lower() and "ask" in s.lower() and "go" in s.lower(), s
 
 
-def test_plugin_declares_mcp_server():
-    """The plugin starts `dockitchen mcp` with the installed command (the skill installs it with `uv tool install`;
-    not `uvx`: the package is not on PyPI)."""
+def test_plugin_mcp_is_http():
+    """The plugin reaches the MCP of a running `dockitchen serve` over streamable HTTP (Task 25): one tool set, the
+    server's, at the URL the user configures in $DOCKITCHEN_URL (default: a single-user server on this computer). No
+    host is written in: the repository is public."""
     m = json.loads(PLUGIN.read_text())
-    assert m["mcpServers"] == {"dockitchen": {"command": "dockitchen", "args": ["mcp"]}}
-    assert FORWARDING["mcp"][0] == "mcp_server"
+    assert m["mcpServers"] == {"dockitchen": {"type": "http", "url": "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp"}}
+    assert "mcp" not in FORWARDING
+    assert "datakitchen.io" not in PLUGIN.read_text()

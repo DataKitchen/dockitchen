@@ -23,7 +23,7 @@ import yaml
 from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
 
 import json_cases
-from dockitchen import jobs, mcp_server, mcp_tools, portable
+from dockitchen import jobs, mcp_tools, portable
 from dockitchen.engine.steps import list_steps
 from dockitchen.server import mcp_http, middleware
 from dockitchen.server.models import Job
@@ -58,6 +58,42 @@ def client(server):
     c.close()
 
 
+# The versions the retired stdio `dockitchen mcp` negotiated (Step 2.4); its clients must find one of them here.
+STDIO_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+
+# Task 19's table: every test of the retired tests/test_mcp_raw.py (29) and its counterpart in this file (C16).
+PORTED_FROM_STDIO = {
+    **{name: name for name in (
+        "test_initialize_negotiates_version", "test_tools_list_schemas_are_valid",
+        "test_every_tool_of_the_brief_is_there", "test_ping", "test_unknown_method_32601", "test_unknown_tool_32602",
+        "test_parse_error_32700", "test_notification_gets_no_reply", "test_status_tool_returns_structured_content",
+        "test_review_points_tool_is_read_only", "test_flag_like_argument_refused", "test_shell_text_travels_as_data",
+        "test_draft_job_then_result", "test_plan_without_yes_is_synchronous", "test_review_defaults_to_the_panel",
+        "test_branch_instructions_never_reach_argv", "test_versions_file_matches_version",
+        "test_unicode_tricks_refused_before_anything_is_written", "test_pick_version_waits_for_a_live_job",
+        "test_add_image_through_the_server", "test_batch_array_32600", "test_second_job_on_a_document_refused")},
+    "test_unknown_version_gets_the_first": "test_unknown_protocol_version_gets_a_supported_one",
+    "test_outside_workspace_tools_error": "test_tools_confined_to_instance_workspace",
+    "test_eof_exits_zero": "test_session_delete_ends_session",
+    "test_stdout_is_only_protocol": "test_responses_are_only_jsonrpc_or_sse",
+    "test_handle_in_process": "test_call_tool_handler_in_process",
+    "test_bad_bytes_and_long_lines_are_parse_errors": "test_bad_bytes_parse_error_and_body_over_1mib_413",
+    "test_max_line_counts_bytes_before_the_newline": "test_body_limit_counts_bytes_not_characters",
+}
+
+
+def test_mcp_raw_ported_before_delete():
+    """Every one of the 29 stdio tests has its streamable-HTTP counterpart in this file (Task 25 deletes
+    tests/test_mcp_raw.py only once this holds), and the stdio file is gone."""
+    import ast
+    here = Path(__file__)
+    defined = {n.name for n in ast.parse(here.read_text(encoding="utf-8")).body if isinstance(n, ast.FunctionDef)}
+    assert len(PORTED_FROM_STDIO) == 29
+    missing = sorted(set(PORTED_FROM_STDIO.values()) - defined)
+    assert missing == [], f"ported tests missing from {here.name}: {missing}"
+    assert not (here.parents[1] / "test_mcp_raw.py").exists()
+
+
 def tree(root: Path) -> dict[str, bytes]:
     """Every file under root (but .git and the server's own job folders, which a refused call never makes) and its
     bytes."""
@@ -75,7 +111,7 @@ def pause(server) -> None:
 
 
 def test_initialize_negotiates_version(server):
-    shared = [v for v in mcp_server.PROTOCOL_VERSIONS if v in SUPPORTED_PROTOCOL_VERSIONS]
+    shared = [v for v in STDIO_PROTOCOL_VERSIONS if v in SUPPORTED_PROTOCOL_VERSIONS]
     assert "2025-06-18" in shared
     token = token_for(server)
     for version in shared:

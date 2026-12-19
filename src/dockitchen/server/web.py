@@ -36,7 +36,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 from starlette.staticfiles import StaticFiles
 
-from dockitchen.app import bridge, command, routes, site, watch
+from dockitchen.app import applink, bridge, routes, site, watch
 from dockitchen.app.routes import ApiError, Raw, Request, Stream
 from dockitchen.identity import Requester, normalize
 from dockitchen.server import gate, sessions
@@ -299,8 +299,8 @@ def start(app: FastAPI) -> None:
         if site.build(web.root, out):
             web.site_out, web.site_port = out, site.serve(out)
     if web.cfg.single_user:         # `dockitchen add` and friends print a link to the running app (app.json)
-        web.previous = command._live_record(web.root)
-        command._write(web.root, web)
+        web.previous = applink.live_record(web.root)
+        applink.write(web.root, web)
     watch.start(web.stopping)
 
 
@@ -309,7 +309,7 @@ def stop(app: FastAPI) -> None:
     web.stopping.set()
     web.executor = None                     # a handler still running gets 503 from the bridge, not a bare jobs.start
     if web.cfg.single_user:
-        command._remove(web.root, web, web.previous)
+        applink.remove(web.root, web, web.previous)
     if web.site_root is not None:
         site.stop(web.site_port, web.site_root)
         web.site_port = web.site_root = None
