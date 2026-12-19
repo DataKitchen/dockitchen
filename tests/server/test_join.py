@@ -13,6 +13,7 @@ import time
 import pytest
 from sqlalchemy import func, select
 
+from app.browser import _skip_if_no_browser       # imported first: it pins Playwright's browser cache before HOME moves
 from dockitchen import notify, portable
 from dockitchen.server import accounts, housekeeping, join, passwords
 from dockitchen.server.models import Account, AuditRecord
@@ -164,21 +165,48 @@ def test_join_closes_at_20_and_alerts(served_team, sent):
 
 
 def test_pending_cannot_sign_in(served_team):
+    """Fix round 1 ruling: a pending account's right password answers exactly as a wrong one (401 WRONG, counted by
+    the backoff), so join-then-sign-in cannot tell whether an email was free. Overrides the brief's 403."""
     srv = served_team()
     with srv["client"]() as c:
         assert ask(c, srv, email="wait@example.org", username="waiter").status_code == 200
     with srv["client"]() as c:
         right = sign_in(c, srv, "wait@example.org", GOOD)
-    assert right.status_code == 403 and "waiting for an admin's approval" in right.json()["error"]
     assert not session_set(right, srv)
+    assert srv["app"].state.backoff.delay("acct:wait@example.org") > 0      # counted like a wrong password
     srv["app"].state.backoff.reset()
     with srv["client"]() as c:
         wrong = sign_in(c, srv, "wait@example.org", GOOD + "x")
     srv["app"].state.backoff.reset()
     with srv["client"]() as c:
         unknown = sign_in(c, srv, "nobody@example.org", GOOD)
-    assert wrong.status_code == unknown.status_code == 401
-    assert wrong.json() == unknown.json() == {"error": "the email or password is wrong"}
+    assert right.status_code == wrong.status_code == unknown.status_code == 401
+    assert right.content == wrong.content == unknown.content
+    assert right.json() == {"error": "the email or password is wrong"}
+
+
+def test_join_then_signin_probe_same_answer(served_team):
+    """The probe: join with X and P, then sign in with X and P. The same answers whether X existed or not."""
+    srv = served_team()
+    with db(srv) as d:
+        accounts.create(d, "taken@example.org", "Taken", "password", "user", password="another fine passphrase",
+                        approved_by="owner", username="takenname")
+    answers = []
+    for email, username in (("free@example.org", "freename"), ("taken@example.org", "probe1"),
+                            ("free2@example.org", "takenname")):
+        srv["app"].state.backoff.reset()
+        with srv["client"]() as c:
+            joined = ask(c, srv, email=email, username=username)
+            by_email = sign_in(c, srv, email, GOOD)
+            by_name = sign_in(c, srv, username, GOOD) if username != "takenname" else by_email
+        answers.append((joined.status_code, joined.content, by_email.status_code, by_email.content))
+        assert not session_set(by_email, srv) and not session_set(by_name, srv)
+    assert answers[0] == answers[1] == answers[2]
+    assert answers[0][2] == 401
+
+
+def test_join_answer_says_wait_for_approval():
+    assert "approved" in join.ANSWER
 
 
 def test_company_domain_password_refused(served_team):
@@ -298,3 +326,38 @@ def test_create_username_shape(served_team):
             with pytest.raises(ValueError):
                 accounts.create(d, f"x{len(bad)}@example.org", "X", "password", "user", password=GOOD,
                                 approved_by="owner", username=bad)
+
+
+def test_signin_field_takes_username():
+    from dockitchen.server import signin as signin_mod
+    page = signin_mod.PAGE.read_text()
+    field = re.search(r'<input name="email"[^>]*>', page).group(0)
+    assert 'type="text"' in field and 'type="email"' not in field and 'autocomplete="username"' in field
+    assert "Email or username" in page
+
+
+def test_signin_by_username_from_page_browser(served_team):
+    pw_mod = pytest.importorskip("playwright.sync_api")
+    srv = served_team()
+    with db(srv) as d:
+        accounts.create(d, "kim@example.org", "Kim", "password", "user", password=GOOD, approved_by="owner",
+                        username="kim.page")
+    pw = pw_mod.sync_playwright().start()
+    try:
+        try:
+            browser = pw.chromium.launch()
+        except Exception as e:      # noqa: BLE001 - skip only when the binary is missing (B7)
+            _skip_if_no_browser(e)
+            raise
+        context = browser.new_context(ignore_https_errors=True)
+        page = context.new_page()
+        page.goto(srv["url"] + "/signin")
+        page.fill("#dk-signin input[name=email]", "kim.page")
+        page.fill("#dk-signin input[name=password]", GOOD)
+        page.click("#dk-signin button[type=submit]")
+        page.wait_for_url(lambda u: u.rstrip("/") == srv["url"])
+        assert srv["cfg"].session_cookie in {c["name"] for c in context.cookies()}
+        assert page.request.get(srv["url"] + "/api/workspace").status == 200
+        browser.close()
+    finally:
+        pw.stop()

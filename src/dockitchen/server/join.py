@@ -35,7 +35,9 @@ STALE_DAYS = 30
 REASON_MAX = 500
 PER_ADDRESS = (5, 3600)
 NAME_MAX = 200
-ANSWER = "Thanks. An admin will look at your request; try signing in later to see the answer."
+# Fix round 1: sign-in answers a pending account as a wrong password, so the answer says so instead of "try later".
+ANSWER = ("Thanks. An admin will look at your request. You can sign in once it is approved; until then, sign-in will "
+          "say the email or password is wrong.")
 CLOSED = "Requests to join are closed for now. Try again later."
 _LOCK_KEY = 0x646B6A6F696E       # "dkjoin": serializes the cap check and the insert
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")

@@ -16,7 +16,10 @@ is refused). Without Google both routes are 404.
 `POST /signin/join` (Task 28, `join.py`) asks to join: a JSON post with the pre-session CSRF token, like `POST /signin`.
 404 in single-user mode or with `signin.join` off; 429 past `join.PER_ADDRESS` requests per client address; 400 for a
 refusal that does not depend on who exists; otherwise 200 with the same body and headers whether or not an account was
-made. `POST /signin` takes an email or a username in its `email` field.
+made. `POST /signin` takes an email or a username in its `email` field. A pending account's right password gets the
+same 401 as a wrong one, so joining and then signing in reveals nothing either. The backoff keys on the identifier as
+typed, so an account's email and username back off separately (about twice the guesses per account; the address
+backoff still holds); resolving the account first would cost a read before the backoff and link the two names.
 """
 from __future__ import annotations
 
@@ -42,8 +45,7 @@ from dockitchen.server.models import Account
 
 PAGE = Path(__file__).resolve().parent.parent / "app" / "static" / "signin.html"
 WRONG = "the email or password is wrong"
-_STATE_MESSAGE = {"pending": "your request to join is waiting for an admin's approval",
-                  "disabled": "this account is disabled"}
+_STATE_MESSAGE = {"disabled": "this account is disabled"}     # pending answers as WRONG (see signin())
 _SIGNS_IN = ("password", "local")      # methods that sign in with a password; Google accounts sign in with Google
 _NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")
 GOOGLE_PATH = "/signin/google"
@@ -221,8 +223,11 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
                 if email else None
             real = acct.password_hash if acct is not None and acct.method in _SIGNS_IN else None
             ok = passwords.verify(body.password, real or passwords.dummy_hash()) and real is not None
-            if not ok:                              # the failure is already counted, for both keys
-                audit.record(s, "signin_failed", acct, ip=ip, email=email)
+            # A pending account (a request to join) answers its right password as a wrong one, and stays counted:
+            # else join-then-sign-in would tell whether an email was free (fix round 1 ruling, overriding a 403).
+            pending = ok and acct.state == "pending"
+            if not ok or pending:                   # the failure is already counted, for both keys
+                audit.record(s, "signin_failed", acct, ip=ip, email=email, **({"reason": "pending"} if pending else {}))
                 return JSONResponse({"error": WRONG}, 401, headers={"cache-control": "no-store"})
             backoff.ok(by_account)                  # the right password: not a guess, for either key
             backoff.refund(slot, by_address)

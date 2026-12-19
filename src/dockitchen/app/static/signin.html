@@ -33,7 +33,8 @@
 <main>
   <h1>DocKitchen{{instance_heading}}</h1>
   <form id="dk-signin" method="post" data-next="{{next}}">
-    <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
+    <label>Email or username <input name="email" type="text" autocomplete="username" autocapitalize="none"
+           spellcheck="false" required autofocus></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
     <button type="submit">Sign in</button>
     <p id="dk-msg" role="alert">{{error}}</p>
