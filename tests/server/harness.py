@@ -73,10 +73,12 @@ def make_cert(directory: Path) -> tuple[Path, Path]:
 
 def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=None, mcp_keepalive_s=None,
          owner_user_id: str | None = None, team: bool = False, tls: tuple[Path, Path] | None = None,
-         signin=None, admins: tuple[str, ...] = (), log_level: str = "warning") -> tuple[dict, object]:
+         signin=None, admins: tuple[str, ...] = (), log_level: str = "warning",
+         trusted_proxies: tuple[str, ...] = ()) -> tuple[dict, object]:
     """Start a server (fake backend) on a free port: `server.prepare`, the owner `run()` would have made,
     `create_app`, uvicorn. Single-user on http://127.0.0.1:<port> by default; `team=True` (with `tls`, a (cert, key)
-    pair) is a team server on https://127.0.0.1:<port>. `signin` is the `config.SignIn`, `admins` the `admins:` list.
+    pair) is a team server on https://127.0.0.1:<port>. `signin` is the `config.SignIn`, `admins` the `admins:` list,
+    `trusted_proxies` the proxies whose X-Forwarded-* count (a test sends them itself).
     Returns ({cfg, url, port, server, owner, app}, prepared); the caller stops it with `stop_uvicorn(info["server"])`
     and then `prepared.close()`."""
     from dockitchen import server as server_mod
@@ -87,7 +89,8 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
     extra = {"tls_cert": tls[0], "tls_key": tls[1]} if team else {}
     cfg = ServerConfig(state_dir=state_dir, workspace=workspace, instance=instance, port=port, single_user=not team,
                        public_url=f"{'https' if team else 'http'}://127.0.0.1:{port}",
-                       models=ModelSetting(backend="fake"), signin=signin or SignIn(), admins=tuple(admins), **extra)
+                       models=ModelSetting(backend="fake"), signin=signin or SignIn(), admins=tuple(admins),
+                       trusted_proxies=tuple(trusted_proxies), **extra)
     prepared = server_mod.prepare(cfg)
     try:
         from dockitchen.server import accounts, db

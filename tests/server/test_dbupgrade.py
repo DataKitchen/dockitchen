@@ -72,3 +72,21 @@ def test_base_schema_and_orm(pg):
             assert s.get(Job, "j2") is None
     finally:
         engine.dispose()
+
+
+def test_0007_keeps_existing_accounts(engine, tmp_path):
+    """Task 28: an account made at revision 0006 survives 0007, its new columns NULL."""
+    import shutil
+    for f in sorted(dbupgrade.SCRIPTS.glob("*.sql")):
+        if int(f.name[:4]) <= 6:
+            shutil.copy(f, tmp_path / f.name)
+    assert dbupgrade.upgrade(engine, tmp_path) == 6
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO account (id, user_id, email, name, method, role, state, password_hash) "
+                          "VALUES (gen_random_uuid(), 'owner', 'owner@example.com', 'Owner', 'password', 'admin', "
+                          "'active', 'h')"))
+    assert dbupgrade.upgrade(engine) >= 7
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT user_id, email, state, password_hash, username, join_reason, requested_at "
+                                "FROM account")).one()
+    assert tuple(row) == ("owner", "owner@example.com", "active", "h", None, None, None)

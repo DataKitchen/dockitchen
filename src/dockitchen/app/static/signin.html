@@ -22,18 +22,25 @@
   .dk-google { display: block; padding: .55rem; text-align: center; font-weight: 600; color: #1d1d1b;
                text-decoration: none; border: 1px solid #c9c9c4; border-radius: 5px; }
   .dk-google:hover { background: #f6f6f4; }
+  textarea { display: block; box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .5rem .6rem;
+             font: inherit; border: 1px solid #c9c9c4; border-radius: 5px; resize: vertical; }
+  #dk-join-box summary { cursor: pointer; font-weight: 600; margin-bottom: .9rem; }
+  #dk-join-msg { min-height: 1.4em; margin: .8rem 0 0; font-size: .9rem; }
+  #dk-join-msg.dk-bad { color: #a3261b; }
 </style>
 </head>
 <body>
 <main>
   <h1>DocKitchen{{instance_heading}}</h1>
   <form id="dk-signin" method="post" data-next="{{next}}">
-    <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
+    <label>Email or username <input name="email" type="text" autocomplete="username" autocapitalize="none"
+           spellcheck="false" required autofocus></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
     <button type="submit">Sign in</button>
     <p id="dk-msg" role="alert">{{error}}</p>
   </form>
   {{google}}
+  {{join}}
 </main>
 <script nonce="{{nonce}}">
 (() => {
@@ -68,6 +75,46 @@
       button.disabled = false;
     }
   });
+
+  // "Request access" (a team server with requests to join on): the same fetch and header, to /signin/join. The answer
+  // is the same whether or not the email has an account; the password field is cleared either way.
+  const join = document.getElementById("dk-join");
+  if (join) {
+    const joinMsg = document.getElementById("dk-join-msg");
+    const joinButton = join.querySelector("button");
+    join.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      joinMsg.textContent = "";
+      joinMsg.classList.remove("dk-bad");
+      joinButton.disabled = true;
+      try {
+        const response = await fetch(join.getAttribute("action"), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-DocKitchen-CSRF": document.querySelector('meta[name="dk-csrf"]').content,
+          },
+          body: JSON.stringify({name: join.name.value, email: join.email.value, username: join.username.value,
+                                password: join.password.value, reason: join.reason.value}),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+          joinMsg.textContent = data.message || "";
+          join.reset();
+          return;
+        }
+        joinMsg.classList.add("dk-bad");
+        joinMsg.textContent = data.error || `The request failed (${response.status}).`;
+      } catch (err) {
+        joinMsg.classList.add("dk-bad");
+        joinMsg.textContent = "The server could not be reached.";
+      } finally {
+        join.password.value = "";
+        joinButton.disabled = false;
+      }
+    });
+  }
 })();
 </script>
 </body>

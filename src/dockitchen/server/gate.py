@@ -30,7 +30,7 @@ from dockitchen.server.config import ServerConfig, is_loopback
 from dockitchen.server.models import WebSession
 
 MACHINE_PATHS = ("/oauth/register", "/oauth/token", "/oauth/revoke")
-PRESESSION_PATHS = ("/signin",)       # the one write a browser makes before it has a session (double-submit token)
+PRESESSION_PATHS = ("/signin", "/signin/join")   # the writes a browser makes before it has a session (double submit)
 CSRF_HEADER = "X-DocKitchen-CSRF"
 SAFE = ("GET", "HEAD")
 ONCE = (b"origin", b"sec-fetch-site", b"content-type", b"content-length", b"x-dockitchen-csrf")
@@ -371,7 +371,7 @@ def require_session(request: Request) -> WebSession:
 
 def require_csrf(request: Request) -> None:
     """Every method but GET and HEAD carries `X-DocKitchen-CSRF` equal to the session's token, else 403. With no
-    session, only `POST /signin` may go on (with or without a live session), with the pre-session token `GET /signin` set: the header equals the CSRF
+    session, only `POST /signin` and `POST /signin/join` may go on (with or without a live session), with the pre-session token `GET /signin` set: the header equals the CSRF
     cookie, and the server signed it (double submit). The exact `MACHINE_PATHS` skip this check (C4), and so does
     `/mcp`, which takes a bearer token and never a cookie. Set on every route app-wide, so no write can forget it."""
     path = request.url.path

@@ -12,6 +12,14 @@ sign-in and `GET /signin/google/callback` finishes it (`google.py` checks the to
 `nonce`, the PKCE verifier and `next` in a cookie signed under the session key, HttpOnly, scoped to `/signin/google`
 and good for 10 minutes; the callback clears it, and a `state` is accepted once (a replayed callback, cookie and all,
 is refused). Without Google both routes are 404.
+
+`POST /signin/join` (Task 28, `join.py`) asks to join: a JSON post with the pre-session CSRF token, like `POST /signin`.
+404 in single-user mode or with `signin.join` off; 429 past `join.PER_ADDRESS` requests per client address; 400 for a
+refusal that does not depend on who exists; otherwise 200 with the same body and headers whether or not an account was
+made. `POST /signin` takes an email or a username in its `email` field. A pending account's right password gets the
+same 401 as a wrong one, so joining and then signing in reveals nothing either. The backoff keys on the identifier as
+typed, so an account's email and username back off separately (about twice the guesses per account; the address
+backoff still holds); resolving the account first would cost a read before the backoff and link the two names.
 """
 from __future__ import annotations
 
@@ -29,19 +37,19 @@ from urllib.parse import urlencode
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
-from dockitchen.server import audit, gate, google, passwords, ratelimit, sessions
+from dockitchen.server import audit, gate, google, join, passwords, ratelimit, sessions
 from dockitchen.server.config import ServerConfig, google_client
 from dockitchen.server.models import Account
 
 PAGE = Path(__file__).resolve().parent.parent / "app" / "static" / "signin.html"
 WRONG = "the email or password is wrong"
-_STATE_MESSAGE = {"pending": "your request to join is waiting for an admin's approval",
-                  "disabled": "this account is disabled"}
+_STATE_MESSAGE = {"disabled": "this account is disabled"}     # pending answers as WRONG (see signin())
 _SIGNS_IN = ("password", "local")      # methods that sign in with a password; Google accounts sign in with Google
 _NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")
 GOOGLE_PATH = "/signin/google"
+JOIN_PATH = "/signin/join"
 GOOGLE_CALLBACK = GOOGLE_PATH + "/callback"
 GSTATE_S = 600
 # What the page says for `/signin?error=<code>` (a Google refusal, or the backoff). Unknown codes say nothing.
@@ -86,8 +94,8 @@ def _set_cookies(response, request: Request, cfg: ServerConfig, *, session: str 
 
 def _page(cfg: ServerConfig, *, csrf: str, nonce: str, next_path: str, google: bool = False, join: bool = True,
           error: str = "") -> str:
-    """The sign-in page. `google`: show "Sign in with Google". `join` is the configured `signin.join` (the join
-    request link is Task 28's). `error`: a refusal code from `/signin?error=`, shown as its fixed message."""
+    """The sign-in page. `google`: show "Sign in with Google". `join`: show the "Request access" form (a team server
+    with `signin.join` on). `error`: a refusal code from `/signin?error=`, shown as its fixed message."""
     named = cfg.instance != "default"
     values = {
         "csrf": csrf, "nonce": nonce, "next": next_path,
@@ -100,7 +108,24 @@ def _page(cfg: ServerConfig, *, csrf: str, nonce: str, next_path: str, google: b
     heading = f' <span class="dk-instance">{html.escape(cfg.instance)}</span>' if named else ""
     button = (f'<p class="dk-alt"><a class="dk-google" href="{GOOGLE_PATH}">Sign in with Google</a></p>'
               if google else "")
-    return out.replace("{{instance_heading}}", heading).replace("{{google}}", button)
+    return (out.replace("{{instance_heading}}", heading).replace("{{google}}", button)
+            .replace("{{join}}", JOIN_FORM if join else ""))
+
+
+JOIN_FORM = f"""<details class="dk-alt" id="dk-join-box">
+    <summary>Request access</summary>
+    <form id="dk-join" method="post" action="{JOIN_PATH}">
+      <label>Name <input name="name" autocomplete="name" maxlength="{join.NAME_MAX}" required></label>
+      <label>Email <input name="email" type="email" autocomplete="email" maxlength="320" required></label>
+      <label>Username <input name="username" autocomplete="username" minlength="3" maxlength="32"
+             title="3 to 32 lowercase letters, digits, '.', '_' and '-'" required></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8"
+             maxlength="128" required></label>
+      <label>Why you need access <textarea name="reason" rows="3" maxlength="{join.REASON_MAX}"></textarea></label>
+      <button type="submit">Request access</button>
+      <p id="dk-join-msg" role="status"></p>
+    </form>
+  </details>"""
 
 
 def _b64(data: bytes) -> str:
@@ -165,6 +190,7 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
     passwords.dummy_hash()      # made now, so the first unknown-email sign-in costs no more than any other
     client = google_client() if cfg.signin.google_domain else None     # read once, at start (B14)
     google_on = client is not None and not cfg.single_user
+    join_on = cfg.signin.join and not cfg.single_user          # requests to join: a team server's only
 
     @app.get("/signin")
     def signin_page(request: Request, next: str = "/", error: str = "") -> HTMLResponse:
@@ -174,7 +200,7 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
         fresh = token is None
         token = token or sessions.presession_token(key)
         page = _page(cfg, csrf=token, nonce=request.state.csp_nonce, next_path=safe_next(next), google=google_on,
-                     join=cfg.signin.join, error=error)
+                     join=join_on, error=error)
         response = HTMLResponse(page, headers={"cache-control": "no-store"})
         if fresh:
             _set_cookies(response, request, cfg, session=None, csrf=token)
@@ -192,12 +218,16 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
                                 headers={"retry-after": str(slot.wait), "cache-control": "no-store"})
         key = app.state.keys.session
         with app.state.sessionmaker() as s:
-            email = body.email.strip().lower()
-            acct = s.scalar(select(Account).where(Account.email == email)) if email else None
+            email = body.email.strip().lower()         # an email or a username, looked up case-folded in either
+            acct = s.scalar(select(Account).where(or_(Account.email == email, Account.username == email))) \
+                if email else None
             real = acct.password_hash if acct is not None and acct.method in _SIGNS_IN else None
             ok = passwords.verify(body.password, real or passwords.dummy_hash()) and real is not None
-            if not ok:                              # the failure is already counted, for both keys
-                audit.record(s, "signin_failed", acct, ip=ip, email=email)
+            # A pending account (a request to join) answers its right password as a wrong one, and stays counted:
+            # else join-then-sign-in would tell whether an email was free (fix round 1 ruling, overriding a 403).
+            pending = ok and acct.state == "pending"
+            if not ok or pending:                   # the failure is already counted, for both keys
+                audit.record(s, "signin_failed", acct, ip=ip, email=email, **({"reason": "pending"} if pending else {}))
                 return JSONResponse({"error": WRONG}, 401, headers={"cache-control": "no-store"})
             backoff.ok(by_account)                  # the right password: not a guess, for either key
             backoff.refund(slot, by_address)
@@ -213,6 +243,26 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
         response = JSONResponse({"ok": True, "next": safe_next(body.next)}, headers={"cache-control": "no-store"})
         _set_cookies(response, request, cfg, session=cookie, csrf=csrf)
         return response
+
+    join_limit = ratelimit.RateLimiter(*join.PER_ADDRESS)
+    app.state.join_limit = join_limit
+
+    @app.post(JOIN_PATH)
+    def join_request(request: Request, body: join.JoinRequest) -> JSONResponse:
+        # require_csrf (app-wide) has already checked the pre-session (or session) token.
+        if not join_on:
+            raise HTTPException(404, "Not Found")
+        key = ratelimit.address_key(gate.client_ip(request, cfg))
+        if not join_limit.allow(key):
+            wait = join_limit.retry_after(key) or join.PER_ADDRESS[1]
+            return JSONResponse({"error": "too many requests to join from this address: try again later"}, 429,
+                                headers={"retry-after": str(wait), "cache-control": "no-store"})
+        with app.state.sessionmaker() as s:
+            try:
+                message = join.request(s, body, cfg)
+            except join.Refused as e:
+                return JSONResponse({"error": str(e)}, 400, headers={"cache-control": "no-store"})
+        return JSONResponse({"message": message}, headers={"cache-control": "no-store"})
 
     used_states = _UsedStates()
     redirect_uri = cfg.public_url.rstrip("/") + GOOGLE_CALLBACK
