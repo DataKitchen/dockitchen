@@ -119,7 +119,8 @@
   }
 
   // ---- Authenticator app (Task 29): codes that confirm a password sign-in. Admins on a team server must have one;
-  // anyone who signs in with a password may. Replacing one asks for a code from the current app first. ----
+  // anyone who signs in with a password may, and is then asked for a code at every password sign-in. Setting one up
+  // asks the password again; replacing one asks for a code from the current app and signs out other browsers. ----
   function authenticatorRow(a) {
     var status = el('span', null, a.totp ? 'On. Each password sign-in asks for a code from your app.'
       : a.totp_required ? 'Off. Your next password sign-in will set it up.' : 'Off.');
@@ -129,7 +130,7 @@
     var wrap = el('div', 'edwrap'); wrap.append(row, box);
     b.onclick = function () {
       b.disabled = true; box.hidden = false; box.replaceChildren();
-      if (a.totp) askCurrent(); else start({});
+      if (a.totp) askCurrent(); else if (a.needs_password) askPassword(); else start({});
     };
     function codeInput(label) {
       var l = el('label', null, label), i = el('input');
@@ -143,6 +144,13 @@
       c.input.focus();
       go.onclick = function () { go.disabled = true; start({ code: c.input.value }); };
     }
+    function askPassword() {
+      var l = el('label', null, 'Your password'), i = el('input'), go = el('button', 'btn pri', 'Continue');
+      i.type = 'password'; i.autocomplete = 'current-password'; l.append(i);
+      box.append(l, go);
+      i.focus();
+      go.onclick = function () { go.disabled = true; start({ password: i.value }); };
+    }
     function start(body) {
       DK.api('/api/account/totp.start', { method: 'POST', body: body }).then(function (r) {
         box.replaceChildren();
@@ -154,7 +162,9 @@
         save.onclick = function () {
           save.disabled = true;
           DK.api('/api/account/totp.confirm', { method: 'POST', body: { ticket: r.ticket, code: c.input.value } }).then(function () {
-            box.replaceChildren(el('span', null, 'Saved. Sign-ins now ask for a code from this app.'));
+            box.replaceChildren(el('span', null, a.totp ? 'Saved. Other browsers were signed out; sign-ins now ask for a code from this app.'
+              : 'Saved. Sign-ins now ask for a code from this app.'));
+            a.needs_password = false;
             a.totp = true; status.textContent = 'On. Each password sign-in asks for a code from your app.';
             b.textContent = 'Replace'; b.disabled = false;
           }, function (e) { save.disabled = false; box.append(el('p', 'err', e.error || 'The code was refused.')); });

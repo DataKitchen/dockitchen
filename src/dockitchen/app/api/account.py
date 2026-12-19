@@ -1,10 +1,11 @@
 """The signed-in account's own authenticator app (Task 29), for an account that signs in with a password:
 
     GET  /api/account                 {method, totp, totp_required, can_enrol}
-    POST /api/account/totp.start      {code?} -> {secret, uri, ticket}; replacing an enrolled secret needs `code`, a
-                                      current code from the app it replaces (a borrowed session alone cannot swap it)
+    POST /api/account/totp.start      {code? | password?} -> {secret, uri, ticket}; replacing an enrolled secret needs
+                                      `code`, a current code from the app it replaces; a first enrolment needs
+                                      `password` again (a borrowed session alone can neither swap nor plant one)
     POST /api/account/totp.confirm    {ticket, code} -> {ok}; stores the secret, sealed, once a code proves the app
-                                      has it
+                                      has it. A replacement ends the account's other browser sessions.
 
 A Google account has no password step, so it gets 403. Wrong codes count against the account's TOTP backoff, the same
 key the sign-in code step uses. The secret is in the start answer only (the person types or scans it); no log line or
@@ -15,10 +16,10 @@ from __future__ import annotations
 import hashlib
 import time
 
-from sqlalchemy import or_, update
+from sqlalchemy import func, or_, update
 
 from dockitchen.app.routes import ApiError, Request, route
-from dockitchen.server import audit, db, totp
+from dockitchen.server import audit, db, passwords, sessions, totp
 from dockitchen.server.models import Account
 
 _METHODS = ("password", "local")
@@ -68,7 +69,7 @@ def _attempt(req: Request, account: Account) -> tuple:
 def account_info(req: Request):
     acct = _fresh(_account(req))
     return {"method": acct.method, "totp": bool(acct.totp_secret), "totp_required": totp.required(acct, req.server.cfg),
-            "can_enrol": acct.method in _METHODS}
+            "can_enrol": acct.method in _METHODS, "needs_password": not acct.totp_secret and bool(acct.password_hash)}
 
 
 @route("POST", "/api/account/totp.start")
@@ -91,6 +92,15 @@ def totp_start(req: Request):
                 .values(totp_last_step=step)).rowcount == 1
         if not won:
             raise ApiError(400, "the code is wrong or has been used: try the next one")
+        if backoff is not None:
+            backoff.ok(key)
+    elif acct.password_hash:
+        pw = (req.body or {}).get("password")
+        if not isinstance(pw, str) or not pw:
+            raise ApiError(400, "enter your password to set up an authenticator app")
+        backoff, key = _attempt(req, acct)
+        if len(pw) > 1024 or not passwords.verify(pw, acct.password_hash):
+            raise ApiError(400, "the password is wrong")
         if backoff is not None:
             backoff.ok(key)
     secret = totp.new_secret()
@@ -116,10 +126,15 @@ def totp_confirm(req: Request):
         raise ApiError(400, "the code is wrong: check the app's clock and try the next one")
     same = Account.totp_secret.is_(None) if acct.totp_secret is None else Account.totp_secret == acct.totp_secret
     with db.session() as s:
+        # The step never goes back (GREATEST), though the secret changes with it.
+        last = func.greatest(func.coalesce(Account.totp_last_step, step), step)
         won = s.execute(update(Account).where(Account.id == acct.id, same)
-                        .values(totp_secret=totp.seal(keys.token, acct.id, secret), totp_last_step=step)).rowcount == 1
+                        .values(totp_secret=totp.seal(keys.token, acct.id, secret), totp_last_step=last)).rowcount == 1
         if won:
             audit.record(s, "totp_enrolled", acct, via="settings", replaced=acct.totp_secret is not None)
+    if won and acct.totp_secret is not None:        # a replaced app may be lost: end the other browsers' sessions
+        with db.session() as s:
+            sessions.revoke_all(s, acct.id, keep=getattr(req.session, "id_hash", None))
     if not won:
         raise ApiError(400, "this setup has expired: start again")
     if backoff is not None:

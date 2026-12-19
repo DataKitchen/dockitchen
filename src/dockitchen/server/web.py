@@ -203,7 +203,7 @@ def add_route(app: FastAPI, r: routes.Route) -> None:
             body = await _body(request)
             requester = requester_for(ws.account)
             req = Request(request.method, request.url.path, params, _query(request), body, web,
-                          request.state.csp_nonce, request.headers.get("range", ""), ws.account)
+                          request.state.csp_nonce, request.headers.get("range", ""), ws.account, ws)
             return _response(await run_in_threadpool(_call, r.handler, req, requester), request)
         except ApiError as e:
             return JSONResponse(e.json(), e.status)

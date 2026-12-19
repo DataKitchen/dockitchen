@@ -319,8 +319,12 @@ def test_account_totp_enrol_from_settings(served_team):
         r = sign_in(c, srv, "pat@example.org", "a long user phrase")
         assert r.json().get("ok") is True                           # a user needs no code
         info = c.get("/api/account").json()
-        assert info == {"method": "password", "totp": False, "totp_required": False, "can_enrol": True}
-        start = c.post("/api/account/totp.start", json={}, headers=write_headers(c, srv))
+        assert info == {"method": "password", "totp": False, "totp_required": False, "can_enrol": True,
+                        "needs_password": True}
+        bare = c.post("/api/account/totp.start", json={}, headers=write_headers(c, srv))
+        assert bare.status_code == 400                              # a first enrolment asks the password again
+        start = c.post("/api/account/totp.start", json={"password": "a long user phrase"},
+                       headers=write_headers(c, srv))
         assert start.status_code == 200, start.text
         s = start.json()
         assert set(s) == {"secret", "uri", "ticket"}
@@ -349,3 +353,89 @@ def test_account_totp_not_for_google_accounts(served_team):
         assert c.get("/api/account").json()["can_enrol"] is False
         r = c.post("/api/account/totp.start", json={}, headers=write_headers(c, srv))
         assert r.status_code == 403
+
+
+# ---- fix round 1: the ticket is bound to its browser and spent on success; any enrolled account is asked
+
+def test_ticket_spent_after_success(served_team):
+    srv = served_team()
+    secret = make_boss(srv, enrolled=True)
+    with srv["client"]() as c:
+        ticket = sign_in(c, srv).json()["ticket"]
+        assert send_code(c, srv, ticket, now_code(secret)).status_code == 200
+        again = send_code(c, srv, ticket, now_code(secret, 30))         # the same ticket, the next code
+        assert again.status_code == 401 and not session_set(again, srv)
+    with db(srv) as d:
+        assert d.query(WebSession).count() == 1
+
+
+def test_ticket_bound_to_its_browser(served_team):
+    srv = served_team()
+    secret = make_boss(srv, enrolled=True)
+    with srv["client"]() as a, srv["client"]() as b:
+        r = sign_in(a, srv)
+        assert any(h.startswith(srv["cfg"].totp_cookie + "=") and "HttpOnly" in h and "Secure" in h
+                   for h in r.headers.get_list("set-cookie"))
+        ticket = r.json()["ticket"]
+        page_token(b)
+        stolen = send_code(b, srv, ticket, now_code(secret))            # no cookie: refused
+        assert stolen.status_code == 401 and not session_set(stolen, srv)
+        assert send_code(a, srv, ticket, now_code(secret)).status_code == 200    # the owner's browser still can
+
+
+def test_enrolled_user_asked_for_code_at_next_signin(served_team):
+    srv = served_team()
+    with db(srv) as d:
+        accounts.create(d, "pat@example.org", "Pat", "password", "user", password="a long user phrase",
+                        approved_by="cli")
+    with srv["client"]() as c:
+        assert sign_in(c, srv, "pat@example.org", "a long user phrase").json().get("ok") is True
+        s = c.post("/api/account/totp.start", json={"password": "a long user phrase"},
+                   headers=write_headers(c, srv)).json()
+        assert c.post("/api/account/totp.confirm", json={"ticket": s["ticket"], "code": now_code(s["secret"])},
+                      headers=write_headers(c, srv)).status_code == 200
+    with srv["client"]() as c:
+        r = sign_in(c, srv, "pat@example.org", "a long user phrase")
+        assert r.json().get("totp") is True and not session_set(r, srv)
+        ok = send_code(c, srv, r.json()["ticket"], now_code(s["secret"], 30))
+        assert ok.status_code == 200 and session_set(ok, srv)
+
+
+def test_replacing_secret_revokes_other_sessions(served_team):
+    srv = served_team()
+    secret = make_boss(srv, enrolled=True)
+
+    def clear_step():
+        with db(srv) as d:
+            d.get(Account, account(srv, BOSS).id).totp_last_step = None
+            d.commit()
+
+    with srv["client"]() as other, srv["client"]() as mine:
+        assert send_code(other, srv, sign_in(other, srv).json()["ticket"], now_code(secret)).status_code == 200
+        clear_step()
+        assert send_code(mine, srv, sign_in(mine, srv).json()["ticket"], now_code(secret)).status_code == 200
+        clear_step()
+        s = mine.post("/api/account/totp.start", json={"code": now_code(secret)}, headers=write_headers(mine, srv))
+        assert s.status_code == 200, s.text
+        s = s.json()
+        ok = mine.post("/api/account/totp.confirm", json={"ticket": s["ticket"], "code": now_code(s["secret"])},
+                       headers=write_headers(mine, srv))
+        assert ok.status_code == 200, ok.text
+        assert mine.get("/api/workspace").status_code == 200
+        assert other.get("/api/workspace").status_code == 401
+
+
+def test_totp_address_backoff_spans_accounts(served_team):
+    srv = served_team()
+    secret = make_boss(srv, enrolled=True)
+    with db(srv) as d:
+        a = accounts.create(d, "lead@example.com", "Lead", "password", "admin", password="a long lead phrase",
+                            approved_by="cli")
+        lead = totp.new_secret()
+        a.totp_secret = totp.seal(srv["app"].state.keys.token, str(a.id), lead)
+        d.commit()
+    with srv["client"]() as c:
+        assert send_code(c, srv, sign_in(c, srv).json()["ticket"], now_code(secret, 3600)).status_code == 401
+        ticket = sign_in(c, srv, "lead@example.com", "a long lead phrase").json()["ticket"]
+        r = send_code(c, srv, ticket, now_code(lead))                # another account, the same address: waits
+        assert r.status_code == 429

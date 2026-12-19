@@ -11,7 +11,9 @@ password on a team server (Task 29, B16 ruling 4). The standard library only: no
   account id as associated data, so a database dump alone reveals no secret and a sealed value cannot be moved to
   another account. AES-GCM comes from `cryptography`, already installed as authlib's dependency.
 - A `ticket` is the half-signed-in state between the password and the code: HMAC-signed under the session key, bound to
-  one account and one purpose (`signin`, `enroll`, `settings`), good for `TICKET_S`. It grants nothing by itself: no
+  one account and one purpose (`signin`, `enroll`, `settings`), good for `TICKET_S`. A sign-in ticket also carries
+  the hash of an HttpOnly nonce cookie set with it (refused without that cookie) and the account's `totp_last_step`
+  at issue (refused once that has moved, so a code accepted spends it). It grants nothing by itself: no
   route but `/signin/totp` and `/api/account/totp.confirm` reads one, and both still need a right code. An `enroll`
   or `settings` ticket carries the new secret, which its answer has shown the person already.
 """
@@ -83,8 +85,15 @@ def uri(secret: str, email: str, instance: str) -> str:
 
 
 def required(account, cfg) -> bool:
-    """Does this account need a code after its password? (B16: a host-made `local` admin signs in with a password.)"""
+    """Must this account have an authenticator app? (B16: a host-made `local` admin signs in with a password.) One
+    without a secret enrols at its next password sign-in."""
     return not cfg.single_user and account.role == "admin" and account.method in ("password", "local")
+
+
+def asks(account, cfg) -> bool:
+    """Does a password sign-in by this account need a code? Those that must have an app, and any password account
+    that enrolled one by choice (fix round 1 ruling: enrolment is a person's choice, and it is kept)."""
+    return account.method in ("password", "local") and (required(account, cfg) or bool(account.totp_secret))
 
 
 # ---- the secret at rest
@@ -122,14 +131,25 @@ def _mac(key: bytes, payload: str) -> str:
     return _b64(hmac.new(key, f"dk-totp-ticket:{payload}".encode(), hashlib.sha256).digest())
 
 
-def ticket(key: bytes, account_id, purpose: str, secret: str | None = None, *, now: float | None = None) -> str:
-    """A signed ticket for `account_id` and `purpose`, good for `TICKET_S`."""
+def bind_hash(nonce: str) -> str:
+    """What a ticket keeps of its browser's nonce cookie."""
+    return hashlib.sha256(f"dk-totp-bind:{nonce}".encode()).hexdigest()
+
+
+def ticket(key: bytes, account_id, purpose: str, secret: str | None = None, *, now: float | None = None,
+           bind: str | None = None, last_step: int | None = None) -> str:
+    """A signed ticket for `account_id` and `purpose`, good for `TICKET_S`. `bind`: `bind_hash` of the nonce cookie
+    set with it (the ticket is good only beside that cookie). `last_step`: the account's `totp_last_step` when it was
+    issued (the ticket is spent once that moves, so a code accepted spends it)."""
     if purpose not in PURPOSES:
         raise ValueError(f"unknown ticket purpose {purpose!r}")
     fields = {"account": str(account_id), "purpose": purpose, "exp": int(time.time() if now is None else now) + TICKET_S,
               "n": secrets.token_urlsafe(8)}
     if secret is not None:
         fields["secret"] = secret
+    if bind is not None:
+        fields["bind"] = bind
+        fields["step"] = -1 if last_step is None else int(last_step)
     payload = _b64(json.dumps(fields, separators=(",", ":")).encode())
     return f"{payload}.{_mac(key, payload)}"
 
@@ -152,5 +172,7 @@ def read_ticket(key: bytes, ticket: str, purpose: str, *, now: float | None = No
     if not isinstance(exp, int) or isinstance(exp, bool) or t >= exp:
         return None
     if "secret" in fields and not isinstance(fields["secret"], str):
+        return None
+    if "bind" in fields and (not isinstance(fields["bind"], str) or not isinstance(fields.get("step"), int)):
         return None
     return fields
