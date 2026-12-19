@@ -42,8 +42,8 @@ def set_root(root: Path) -> None:
 
 
 def executor():
-    """`(executor, backend)` of the server this request came to; None for the old `dockitchen app`, which has no
-    executor (and no `current_server`). A serve app whose executor is gone (it is stopping) is 503, never a bare
+    """`(executor, backend)` of the server this request came to; None when no server is set (`current_server` unset:
+    a handler called outside a request, as some tests do). A serve app whose executor is gone (it is stopping) is 503, never a bare
     `jobs.start` that skips the backend check and the budgets. The executor comes from the request's own app, not from
     a process-wide setting: two apps in one process each keep theirs."""
     srv = current_server.get()
@@ -180,7 +180,7 @@ def _submit_job(ex, backend: str, tool: str, doc: str | None, calls: list[list[s
 
 def cancel_job(job: str, account=None) -> dict:
     """Cancel `job`: on a server through the executor (a queued job is cancelled without ever running, the row says
-    `cancelled`), else the old app's `dockitchen job cancel`. Only the job's requester or an admin (`account.role`) may:
+    `cancelled`), else (no server set) `dockitchen job cancel`. Only the job's requester or an admin (`account.role`) may:
     403 otherwise. A job the CLI started has no row: on a server only an admin may cancel it."""
     from dockitchen.server.busy import NotAllowed
     check("job", job)

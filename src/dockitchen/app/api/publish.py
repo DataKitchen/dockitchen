@@ -10,9 +10,8 @@
          On `dockitchen serve` (Task 24), every destination but a Claude-session one is a `publish` job at once for the
          signed-in account (`server/publish.py`), pinned to the step shown and the document's hash, with no request file
          and no push; the body must carry `version` (the `version` of the GET: the document's `main` step), and a document
-         that moved on since is a 409. Otherwise (the old `dockitchen app`), a destination the server queue runs
-         (`runs: server-queue`) → `publish-queue request` (a request file the publish
-         server processes): {queued: true, file, target, step}. `runs: local` → a job `publish` running
+         that moved on since is a 409. With no server set (a handler called outside a request), a destination
+         the server queue runs (`runs: server-queue`) → `publish-queue request` (a request file the publish server processes): {queued: true, file, target, step}. `runs: local` → a job `publish` running
          `publish <doc> <step> --to=<target> --set-file=<key>={file:note-<key>}...` (the notes are the job's files, never
          its arguments): {queued: false, job, ...}. `runs: claude-session` is never published from here (409): the box
          says to publish it from Claude, and its preview and plugin are never run. `notes` is "key: value" lines, only the

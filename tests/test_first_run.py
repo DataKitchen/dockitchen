@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from dockitchen import cli, setup_cli, userconfig
+from dockitchen import cli, portable, setup_cli, userconfig
 from dockitchen.workspace import FILE
 
 
@@ -213,6 +213,8 @@ def test_first_run_uses_serve(example_url, home_env, monkeypatch, capsys, starte
     assert len(started) == 1
     config = started[0]
     assert config == userconfig.path().parent / "serve" / "default.yaml"
+    if not portable.WINDOWS:
+        assert config.stat().st_mode & 0o777 == 0o600                # only its owner reads it (fix round 1)
     data = yaml.safe_load(config.read_text())
     assert data == {"instance": "default", "workspace": str((home_env / "example-site").resolve()),
                     "single_user": True, "port": 8765}

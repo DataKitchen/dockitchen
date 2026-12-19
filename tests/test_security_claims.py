@@ -51,7 +51,7 @@ CLAIMS: dict[str, str] = {
     "step-no-backend-key": "tests/test_step_protocol.py::test_a_step_may_not_declare_a_backend_key_as_a_secret",
     "command-no-shell": "tests/test_destinations.py::test_command_runs_without_a_shell",
     "command-timeout": "tests/test_destinations.py::test_command_timeout_kills_the_whole_process_group",
-    "server-local-only": "tests/server/test_web_security.py::test_binds_127_0_0_1_only",
+    "server-local-only": "tests/server/test_serve_boot.py::test_single_user_bind_non_loopback_refused",
     "server-tls-off-loopback": "tests/server/test_serve_boot.py::test_non_loopback_without_tls_refused",
     "server-session": "tests/test_security_claims.py::test_serve_needs_a_signed_in_session",
     "server-host-check": "tests/server/test_serve_boot.py::test_bad_host_421",

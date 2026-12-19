@@ -245,9 +245,11 @@ def serve_config(root: Path, instance: str = "default", port: int = SERVE_PORT) 
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"instance": instance, "workspace": str(Path(root).resolve()), "single_user": True, "port": port}
-    path.write_text("# A single-user DocKitchen server for this computer, made by the first run:\n"
-                    f"#   dockitchen serve --config {path} --single-user\n"
-                    + yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    text = ("# A single-user DocKitchen server for this computer, made by the first run:\n"
+            f"#   dockitchen serve --config {path} --single-user\n" + yaml.safe_dump(data, sort_keys=False))
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # only its owner reads it
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
     return path
 
 

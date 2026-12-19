@@ -83,6 +83,14 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+SINGLE_USER_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+def _single_user_host(host: str) -> bool:
+    """The only hosts a single-user server may listen on (SECURITY.md server-local-only)."""
+    return host.strip("[]") in SINGLE_USER_HOSTS
+
+
 def _behind_proxy(cfg: ServerConfig) -> bool:
     return bool(cfg.trusted_proxy or cfg.trusted_proxies)
 
@@ -184,6 +192,9 @@ def validate(cfg: ServerConfig) -> None:
             ipaddress.ip_address(p)
         except ValueError:
             raise ValueError(f"trusted_proxies entry {p!r} is not an IP address") from None
+    if cfg.single_user and not _single_user_host(cfg.host):
+        raise ValueError(f"host {cfg.host}: single-user mode listens on 127.0.0.1, ::1 or localhost only; for "
+                         "network access run the server in team mode (without --single-user or single_user: true)")
     loop = is_loopback(cfg.host)
     proxy = _behind_proxy(cfg)
     if not loop and not (cfg.tls_cert and cfg.tls_key) and not proxy:

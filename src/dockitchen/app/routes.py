@@ -49,7 +49,7 @@ class Request:
     server: Any             # the running server: root, port, static, site_port, site_url, stopping
     nonce: str = ""         # this response's CSP nonce (the server also adds it to every <script> of HTML it serves)
     range: str = ""         # the request's Range header (videos are served in parts)
-    account: Any = None     # the signed-in server.models.Account (`dockitchen serve`); None in the old `dockitchen app`
+    account: Any = None     # the signed-in server.models.Account; None for a call made outside a request
 
 
 @dataclass
