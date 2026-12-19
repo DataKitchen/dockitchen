@@ -286,17 +286,22 @@ def reset_password(session: Session, actor: Account, account_id) -> str:
 
 
 def reset_totp(session: Session, actor: Account, account_id) -> None:
-    """Clear a lost authenticator. An account that must have one enrols again at its next password sign-in. The
-    account's sessions end."""
+    """Clear another account's lost authenticator. An account that must have one enrols again at its next password
+    sign-in. Its sessions, personal access tokens and OAuth tokens end, as when a person replaces their own app (the
+    clients on a lost phone go with it). An admin's own app is replaced in Settings, with a current code: refused
+    here, like disabling or deleting oneself."""
     me = _actor(session, actor)
     acct = _target(session, account_id, lock=True)
+    if acct.id == me.id:
+        session.rollback()
+        raise AdminError(SELF.format(what="reset the authenticator of") + ", or replace it in Settings")
     if not acct.totp_secret:
         session.rollback()
         raise AdminError("this account has no authenticator app")
     acct.totp_secret, acct.totp_last_step = None, None
     session.commit()
-    n = sessions.revoke_all(session, acct.id)
-    _audit(session, "totp_reset", me, acct, sessions=n)
+    ended = _end_access(session, acct, me.user_id)
+    _audit(session, "totp_reset", me, acct, **ended)
 
 
 def set_role(session: Session, actor: Account, account_id, role: str) -> Account:

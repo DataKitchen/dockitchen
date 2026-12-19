@@ -514,10 +514,15 @@ def test_google_email_match_links_sub_once(served_team):
 def test_admin_resets_lost_authenticator(served_team):
     srv = served_team()
     boss = add(srv, BOSS, role="admin", password=BOSS_PW, enrolled=True)
+    pat_token = srv["pat"](boss)
+    pair = oauth_pair(srv, boss.id)
     with signed_in_client(srv, boss.id) as bc, owner_client(srv) as c:
         r = op(c, boss.id, "reset-totp")
         assert r.status_code == 200, r.text
         assert bc.get("/api/account").status_code == 401
+    assert mcp(srv, pat_token).status_code == 401                  # a lost phone's clients go with it
+    assert mcp(srv, pair["access_token"]).status_code == 401
+    assert refresh(srv, pair).status_code == 400
     acct = account(srv, BOSS)
     assert acct.totp_secret is None and acct.totp_last_step is None
     (row,) = actions(srv, "totp_reset")
@@ -525,6 +530,20 @@ def test_admin_resets_lost_authenticator(served_team):
     with srv["client"]() as c:
         body = password_sign_in(c, srv, BOSS, BOSS_PW).json()
         assert body.get("totp_enroll") is True
+
+
+def test_admin_cannot_reset_own_totp(served_team):
+    """An admin replaces their own app in Settings, with a current code; the admin route refuses it."""
+    srv = served_team()
+    with db(srv) as d:
+        d.get(Account, srv["owner"].id).totp_secret = totp.seal(srv["app"].state.keys.token, str(srv["owner"].id),
+                                                                totp.new_secret())
+        d.commit()
+    with owner_client(srv) as c:
+        r = op(c, srv["owner"].id, "reset-totp")
+        assert r.status_code == 409 and "another admin" in r.json()["error"], r.text
+    assert account(srv, OWNER_EMAIL).totp_secret is not None
+    assert actions(srv, "totp_reset") == []
 
 
 def test_replacing_own_authenticator_revokes_tokens(served_team):

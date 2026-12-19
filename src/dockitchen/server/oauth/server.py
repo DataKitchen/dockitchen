@@ -372,9 +372,10 @@ class AuthorizationServer(_AuthlibServer):
             return response
 
     def verify_access(self, session: Session, token: str) -> Account:
-        """The account behind a bearer token on this instance's MCP. Raises tokens.InvalidToken unless the token is a
-        valid access JWT for `cfg.mcp_url` whose row exists, is unrevoked and unexpired, names the same account, and
-        that account is `active`; tokens.AccountInactive (an InvalidToken) when only the last check fails."""
+        """The account behind a bearer token on this instance's MCP, checked in this order: the token is a valid
+        access JWT for `cfg.mcp_url` whose row exists and names the same account (else tokens.InvalidToken); that
+        account is `active` (else tokens.AccountInactive, an InvalidToken: 403, even for a revoked token, since
+        disabling an account revokes its tokens, B3); the row is unrevoked and unexpired (else tokens.InvalidToken)."""
         claims = tokens.decode_access(self.keys.token, token, self.audience)
         row = session.scalars(select(OAuth2Token).where(OAuth2Token.jti == claims["jti"])
                               .execution_options(populate_existing=True)).first()
