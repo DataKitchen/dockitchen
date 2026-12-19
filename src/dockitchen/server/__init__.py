@@ -198,18 +198,40 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     return app
 
 
+class _NoQueryInAccessLog(logging.Filter):
+    """Drops the query string from every `uvicorn.access` record: OAuth, the Google callback and the sign-in page carry
+    codes, states and challenges there, and none of them may reach a log. The path stays."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        return True
+
+
+def install_access_log_filter() -> None:
+    """Put `_NoQueryInAccessLog` on the `uvicorn.access` logger (once). uvicorn logs access lines to that logger
+    itself, so a logger filter runs before every handler, whatever handlers uvicorn's or anyone's logging set up."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _NoQueryInAccessLog) for f in access.filters):
+        access.addFilter(_NoQueryInAccessLog())
+
+
 def uvicorn_config(cfg: config_mod.ServerConfig, app, **over):
     """The uvicorn settings `run` serves with (and the `served` test fixture). One process, no `workers`.
     uvicorn's own proxy-header handling is off: it trusts 127.0.0.1 by default, and HttpsOnly is what decides which
     forwarded headers count. So uvicorn's access log shows the proxy's address for every proxied request: behind
-    nginx, nginx's access log is the authoritative record of client addresses."""
+    nginx, nginx's access log is the authoritative record of client addresses. The access log never shows a query
+    string (`install_access_log_filter`); nginx's should not either (Task 25a's runbook)."""
     import uvicorn
     tls = {}
     if cfg.tls_cert and cfg.tls_key:
         tls = {"ssl_certfile": str(cfg.tls_cert), "ssl_keyfile": str(cfg.tls_key), "ssl_ciphers": SSL_CIPHERS}
     kw = dict(host=cfg.host, port=cfg.port, proxy_headers=False, server_header=False, lifespan="on",
               timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S, log_level="info", **tls)
-    return uvicorn.Config(app, **{**kw, **over})
+    config = uvicorn.Config(app, **{**kw, **over})     # configures uvicorn's logging: filter after it
+    install_access_log_filter()
+    return config
 
 
 class _Shutdown(BaseException):

@@ -133,7 +133,9 @@ def _unpack_state(key: bytes, value: str | None, now: float) -> dict | None:
 
 
 def _gstate_cookie(cfg: ServerConfig, value: str, max_age: int) -> str:
-    return f"{cfg.google_state_cookie}={value}; Max-Age={max_age}; Path={GOOGLE_PATH}; SameSite=Lax; Secure; HttpOnly"
+    """The state cookie: Secure when the public URL is https (a team server on loopback may be plain http)."""
+    secure = "; Secure" if cfg.public_url.startswith("https://") else ""
+    return f"{cfg.google_state_cookie}={value}; Max-Age={max_age}; Path={GOOGLE_PATH}; SameSite=Lax{secure}; HttpOnly"
 
 
 class _UsedStates:
@@ -251,6 +253,8 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
 
         slot = backoff.attempt(by_address)
         if slot.wait:
+            with app.state.sessionmaker() as s:
+                audit.record(s, "signin_failed", None, ip=ip, method="google", reason="wait")
             return answer("/signin?error=wait")
         acct = identity = None
         with app.state.sessionmaker() as s:

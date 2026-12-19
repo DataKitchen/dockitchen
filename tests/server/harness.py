@@ -20,12 +20,13 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def start_uvicorn(cfg, app):
-    """Run `app` with the same uvicorn settings as `dockitchen serve`, in a thread; returns once it listens."""
+def start_uvicorn(cfg, app, log_level: str = "warning"):
+    """Run `app` with the same uvicorn settings as `dockitchen serve`, in a thread; returns once it listens.
+    `log_level="info"` is what `serve` runs at (the access log on)."""
     import uvicorn
 
     from dockitchen import server as server_mod
-    srv = uvicorn.Server(server_mod.uvicorn_config(cfg, app, log_level="warning"))
+    srv = uvicorn.Server(server_mod.uvicorn_config(cfg, app, log_level=log_level))
     t = threading.Thread(target=srv.run, name=f"uvicorn-{cfg.instance}", daemon=True)
     t.start()
     deadline = time.time() + 30
@@ -72,7 +73,7 @@ def make_cert(directory: Path) -> tuple[Path, Path]:
 
 def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=None, mcp_keepalive_s=None,
          owner_user_id: str | None = None, team: bool = False, tls: tuple[Path, Path] | None = None,
-         signin=None, admins: tuple[str, ...] = ()) -> tuple[dict, object]:
+         signin=None, admins: tuple[str, ...] = (), log_level: str = "warning") -> tuple[dict, object]:
     """Start a server (fake backend) on a free port: `server.prepare`, the owner `run()` would have made,
     `create_app`, uvicorn. Single-user on http://127.0.0.1:<port> by default; `team=True` (with `tls`, a (cert, key)
     pair) is a team server on https://127.0.0.1:<port>. `signin` is the `config.SignIn`, `admins` the `admins:` list.
@@ -97,7 +98,7 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
                                     mcp_keepalive_s=mcp_keepalive_s)
         if routes is not None:
             routes(app)
-        srv = start_uvicorn(cfg, app)
+        srv = start_uvicorn(cfg, app, log_level)
     except BaseException:
         prepared.close()
         raise

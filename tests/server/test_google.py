@@ -213,7 +213,12 @@ def test_authorize_redirect_and_state_cookie(served_team):
     (cookie,) = [h for h in r.headers.get_list("set-cookie") if h.startswith(srv["cfg"].google_state_cookie + "=")]
     attrs = {a.strip().lower() for a in cookie.split(";")[1:]}
     assert {"httponly", "secure", "samesite=lax", "path=/signin/google", "max-age=600"} <= attrs
-    assert q["state"] not in cookie.split(";")[0] or "." in cookie.split(";")[0]       # signed, not a bare state
+    from dockitchen.server import signin as signin_mod
+    value = cookie.split(";")[0].split("=", 1)[1]
+    fields = signin_mod._unpack_state(srv["app"].state.keys.session, value, time.time())
+    assert fields is not None and fields["state"] == q["state"] and fields["nonce"] == q["nonce"]
+    assert fields["next"] == "/docs" and 590 <= fields["exp"] - time.time() <= 600
+    assert signin_mod._unpack_state(b"another key" * 3, value, time.time()) is None
 
 
 def test_google_user_starts_user_role(served_team):
@@ -477,3 +482,73 @@ def test_google_signin_end_to_end_browser(served_team):
     finally:
         pw.stop()
     assert account(srv, "ann@example.com").method == "google"
+
+
+# ---- fix round 1
+
+def test_email_domain_must_match_configured_domain(served_team):
+    """`hd` says the Workspace manages the account, but a Workspace may hold users on other domains: an email outside
+    `google_domain` reaches no account and makes none."""
+    srv = served_team()
+    with db(srv) as d:
+        owner = accounts.create(d, "owner@other.example", "Owner", "password", "admin",
+                                password="a long owner passphrase", approved_by="cli",
+                                user_id="other-owner")
+    before = count(srv, Account)
+    srv["google"].next_identity("owner@other.example", hd="example.com")
+    with srv["client"]() as c:
+        r = sign_in_with_google(c, srv)
+        assert error_of(r) == "domain" and not session_set(r, srv)
+        assert not signed_in(c)
+    srv["app"].state.backoff.reset()
+    srv["google"].next_identity("new@alias.example", hd="example.com")
+    with srv["client"]() as c:
+        assert error_of(sign_in_with_google(c, srv)) == "domain"
+    assert count(srv, Account) == before and account(srv, "new@alias.example") is None
+    assert account(srv, "owner@other.example").last_sign_in == owner.last_sign_in
+    assert count(srv, WebSession) == 0
+
+
+def test_backoff_refusal_audited(served_team):
+    srv = served_team()
+    srv["app"].state.backoff.fail("ip:127.0.0.1")
+    with srv["client"]() as c:
+        url, _ = start(c, srv)
+        assert error_of(callback(c, url)) == "wait"
+    (row,) = audit_rows(srv, "signin_failed")
+    assert row.fields.get("reason") == "wait" and row.fields.get("method") == "google"
+
+
+def test_state_cookie_secure_only_on_https(tmp_path):
+    from dockitchen.server import signin as signin_mod
+    https = config.ServerConfig(state_dir=tmp_path, workspace=tmp_path / "w", public_url="https://dk.example.com")
+    http = config.ServerConfig(state_dir=tmp_path, workspace=tmp_path / "w", public_url="http://127.0.0.1:8770")
+    assert "; Secure" in signin_mod._gstate_cookie(https, "v", 600)
+    assert "Secure" not in signin_mod._gstate_cookie(http, "v", 600)
+
+
+def test_access_log_never_carries_query(served_team):
+    """uvicorn's access log at info, as production runs it: the path is logged, a query string (a code, a state) on
+    any path never is."""
+    import io
+    srv = served_team(log_level="info")
+    access = logging.getLogger("uvicorn.access")
+    buf = io.StringIO()
+    handler = logging.StreamHandler(buf)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    access.addHandler(handler)
+    try:
+        with srv["client"]() as c:
+            c.get("/signin/google/callback", params={"code": "SECRETCODE123", "state": "SECRETSTATE"})
+            c.get("/oauth/authorize", params={"client_id": "x", "code_challenge": "SECRETCHALLENGE"})
+            c.get("/signin", params={"next": "/SECRETNEXT"})
+        for _ in range(50):
+            if buf.getvalue().count("\n") >= 3:
+                break
+            time.sleep(0.05)
+    finally:
+        access.removeHandler(handler)
+    out = buf.getvalue()
+    assert "/signin/google/callback" in out and "/oauth/authorize" in out and "GET /signin " in out, out
+    for secret in ("SECRETCODE123", "SECRETSTATE", "SECRETCHALLENGE", "SECRETNEXT", "?"):
+        assert secret not in out, out

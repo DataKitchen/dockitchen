@@ -5,10 +5,12 @@
 - `verify_id_token` checks the ID token Google's token endpoint returned: RS256 only, signed by a key in Google's key
   set, `iss` one of Google's issuers, `aud` exactly this client, `exp` and `iat` within 60 s (Google may backdate
   `iat`), the `nonce` this browser was given, `hd` equal to the configured domain, and `email_verified` true. The
-  email's own domain is never read: only `hd` says that Google manages the account for that Workspace.
+  token check never reads the email's domain: only `hd` says that Google manages the account for that Workspace.
+  `sign_in` then also requires the email to be in the configured domain before it matches or makes an account.
 - `exchange_code` and `fetch_jwks` are the only calls out, through `urllib.request` with a 10 s timeout and no
   environment proxy.
-- `sign_in` finds the account by email whatever its method (an admin made by `serve admin add` signs in with Google
+- `sign_in` refuses an email outside the configured domain (a Workspace may hold other domains), then finds the
+  account by email whatever its method (an admin made by `serve admin add` signs in with Google
   as itself), or makes a `google` one: `admin` when the email is in `admins:`, else `user`.
 
 Never logged or stored: the client secret, the code, the ID token, the PKCE verifier. `GoogleRefused` carries a fixed
@@ -200,10 +202,16 @@ def _clean_name(name: str, email: str) -> str:
 
 
 def sign_in(session: Session, identity: GoogleIdentity, cfg: ServerConfig) -> Account:
-    """The account `identity` signs in to. Found by email (case-folded) whatever its method; it must be `active`, else
+    """The account `identity` signs in to. The email must be in `cfg.signin.google_domain`, else
+    GoogleRefused("domain"), before any account is looked up or made. Found by email (case-folded) whatever its method; it must be `active`, else
     GoogleRefused("inactive"); a `google` account's name follows the token. None found: a new active `google` account,
     `admin` when the email is in `cfg.admins` (no restart needed), else `user`. Sets `last_sign_in`."""
     email = identity.email.strip().lower()
+    domain = (cfg.signin.google_domain or "").strip().lower()
+    if not domain or email.rsplit("@", 1)[-1] != domain:
+        # `hd` says the Workspace manages the account, but a Workspace may hold users on secondary or alias domains:
+        # only an address in the configured domain may reach an account (or make one).
+        raise GoogleRefused("domain")
     acct = session.scalar(select(Account).where(Account.email == email))
     if acct is None:
         admins = {e.strip().lower() for e in cfg.admins}
