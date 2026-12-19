@@ -503,7 +503,7 @@ class Executor:
                 row = s.get(Job, job_id)
                 if row is None:
                     raise jobs.JobError(f"no job {job_id}")
-                if row.requester_id != getattr(by, "key", None) and not is_admin:
+                if not is_admin and (by is None or row.requester_id != getattr(by, "key", None)):      # fails closed
                     raise NotAllowed(f"job {job_id} is another account's: only its requester or an admin may cancel it")
                 if row.status not in ("queued", "running"):
                     raise jobs.JobError(f"job {job_id} has finished")

@@ -309,3 +309,40 @@ def test_ci_run_admin_only(served_team):
     boss = add(srv, "boss@example.org", role="admin")
     r = signed_in_client(srv, boss.id).post("/api/admin/ci.run", json={})
     assert r.status_code == 200 and r.json()["status"] in ("recorded", "nothing", "queued"), r.text
+
+
+def test_scheduled_job_cannot_be_cancelled_by_a_non_admin_or_by_nobody(ci_ws, mk, gh):
+    from dockitchen.server.busy import NotAllowed
+    ex = mk()
+    since = change_source(ci_ws)
+    job = ci_job(ex, ci_ws, requester=None, since=since)["job"]       # a scheduled job: requester_id is NULL
+    with pytest.raises(NotAllowed):
+        ex.cancel(job, ME)                                              # a signed-in non-admin
+    with pytest.raises(NotAllowed):
+        ex.cancel(job, None)                                            # nobody at all
+    assert status_of(ex, job) == "queued"
+    assert ex.cancel(job, ME, is_admin=True)["status"] == "cancelled"
+
+
+def test_two_concurrent_starts_make_at_most_one_ci_job(ci_ws, mk, gh):
+    import threading
+    from dockitchen.server.busy import Busy
+    ex = mk()
+    since = change_source(ci_ws)
+    ex.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    (ex.cfg.state_dir / ci_action.SINCE_FILE).write_text(since + "\n")
+    barrier, results = threading.Barrier(2), []
+
+    def go():
+        barrier.wait()
+        try:
+            results.append(ci_action.start(ex, ex.cfg, None)["status"])
+        except Busy:
+            results.append("busy")
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    assert sorted(results) == ["busy", "queued"], results
+    assert len([r for r in rows(ex).values() if r.tool == "ci"]) == 1

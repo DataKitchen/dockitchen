@@ -111,23 +111,24 @@ def start(executor, cfg: ServerConfig, requester: Requester | None) -> dict:
         record(cfg, head)
         return {"status": "recorded", "head": head,
                 "line": "ci will cover the commits made from now on; nothing to regenerate yet"}
-    live = _live(executor)
-    if live is not None:
-        raise Busy(busy_result(live, executor._name(live)))
-    _sweep(executor, cfg)
-    if since == head:
-        return {"status": "nothing", "since": since, "head": head, "line": "no commits since the last ci run"}
-    docs, calls = _estimate(since)
-    if docs == 0:
-        record(cfg, head)
-        return {"status": "nothing", "since": since, "head": head,
-                "line": "no document is made from a file that changed since the last ci run"}
-    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")
-    worktree = cfg.state_dir / WORKTREES / stamp
-    req = jobs.JobRequest(tool="ci", doc=None, requester=requester, backend=resolved_backend(cfg),
-                          estimate_calls=calls, files={COVERS: head},
-                          calls=[["ci", "--since", since, "--yes", "--pr", "--worktree", str(worktree)]])
-    out = executor.submit(req)
+    docs, calls = _estimate(since) if since != head else (0, 0)       # read-only: outside the lock
+    with executor._lock:        # the live check, the sweep and the submit are one step: two starts make one job, and the
+        live = _live(executor)  # sweep never meets a worktree a job of ours is about to use
+        if live is not None:
+            raise Busy(busy_result(live, executor._name(live)))
+        _sweep(executor, cfg)
+        if since == head:
+            return {"status": "nothing", "since": since, "head": head, "line": "no commits since the last ci run"}
+        if docs == 0:
+            record(cfg, head)
+            return {"status": "nothing", "since": since, "head": head,
+                    "line": "no document is made from a file that changed since the last ci run"}
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")
+        worktree = cfg.state_dir / WORKTREES / stamp
+        req = jobs.JobRequest(tool="ci", doc=None, requester=requester, backend=resolved_backend(cfg),
+                              estimate_calls=calls, files={COVERS: head},
+                              calls=[["ci", "--since", since, "--yes", "--pr", "--worktree", str(worktree)]])
+        out = executor.submit(req)
     return {**out, "since": since, "head": head, "documents": docs}
 
 
