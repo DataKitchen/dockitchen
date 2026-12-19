@@ -64,12 +64,17 @@ class Recorder:
                           "estimate": req.estimate_calls or None})
         return {"job": "j20261213-120000-abcdef", "status": "queued", "doc": req.doc, "position": 1}
 
+    submit = __call__
+
+    @staticmethod
+    def busy_answer(doc):
+        return None
+
 
 @pytest.fixture
 def started(monkeypatch):
     rec = Recorder()
-    monkeypatch.setattr(bridge, "_submit", rec)
-    monkeypatch.setattr(bridge, "_backend", "fake")
+    monkeypatch.setattr(bridge, "executor", lambda: (rec, "fake"))     # the executor this request would reach, and its backend
     return rec
 
 

@@ -415,7 +415,7 @@ def _row(s: dict, job: str) -> Job:
 def test_busy_result_not_error(served):
     s = served()
     ex = s["app"].state.executor
-    ex.pause("fake", datetime.now(timezone.utc) + timedelta(hours=1))      # queued rows stay queued
+    ex.stop(drain=False)        # queued rows stay queued (a pause does not hold the fake backend, whose kind is `none`)
     raw = VersionedRaw(s["url"], token_for(s))
     try:
         raw.initialize()
@@ -430,6 +430,25 @@ def test_busy_result_not_error(served):
         raw.close()
     with s["app"].state.sessionmaker() as db:
         assert len(list(db.scalars(select(Job).where(Job.doc == "draft-ready")))) == 1
+
+
+def test_busy_comes_before_a_changed_since_you_read_refusal(served, monkeypatch):
+    """A live job's own steps make a reader's version stale; the client is told the document is busy, not that it changed."""
+    s = served()
+    s["app"].state.executor.stop(drain=False)
+    raw = VersionedRaw(s["url"], token_for(s))
+    try:
+        raw.initialize()
+        first = raw.tool("draft", doc="draft-ready", instruction="One.")["structuredContent"]
+        real = mcp_tools._stale
+        monkeypatch.setattr(mcp_tools, "_stale", lambda tool, *a: mcp_tools._error("this document changed since your last read")
+                            if tool.name == "run_step" else real(tool, *a))
+        second = raw.tool("run_step", doc="draft-ready", step="s001")
+        assert second["isError"] is False, second
+        assert second["structuredContent"]["busy"] is True
+        assert second["structuredContent"]["job"] == first["job"]
+    finally:
+        raw.close()
 
 
 def test_budget_exceeded_is_a_tool_result(served):

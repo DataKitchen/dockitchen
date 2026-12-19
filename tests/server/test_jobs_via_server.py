@@ -440,3 +440,42 @@ def test_tokens_never_in_job_files_or_git_log(served, tmp_path, monkeypatch, cap
     scratch.mkdir(parents=True)
     (scratch / "job.json").write_text(json.dumps({"note": oauth}))
     assert _found(secrets, _all_text(ws)) == [oauth]
+
+
+# ---- busy before stale, on the executor's own answer
+
+def _cli_job(s):
+    from dockitchen.identity import Requester
+    return jobs.enqueue(s["cfg"].workspace, jobs.JobRequest(
+        tool="draft", doc="draft-ready", calls=[["status", "draft-ready"]], files={},
+        requester=Requester("cli", "Cli", "cli@example.com", "app"), backend="fake", estimate_calls=1, stop_on=1))
+
+
+def test_a_cli_started_job_does_not_excuse_a_stale_version(served):
+    s = served()
+    hold(s)
+    raw = Raw(s["url"], token_for(s))
+    try:
+        raw.initialize()
+        cli = _cli_job(s)
+        assert cli not in rows(s)                      # job.json only: the executor has no row to call the document busy
+        r = raw.tool("run_step", doc="draft-ready", step="s001", version="seed")      # not the document's current step
+        assert r["isError"] is True and "changed since your last read" in r["structuredContent"]["error"], r
+        assert rows(s) == {}                           # nothing was queued on the stale version
+    finally:
+        raw.close()
+
+
+def test_a_job_that_finishes_between_the_checks_still_gets_the_stale_refusal(served, monkeypatch):
+    s = served()
+    hold(s)
+    raw = Raw(s["url"], token_for(s))
+    try:
+        raw.initialize()
+        raw.tool("draft", doc="draft-ready", instruction="One.")             # a live row: the document looks busy
+        monkeypatch.setattr(type(s["app"].state.executor), "busy_answer", lambda self, doc: None)   # it finished since
+        r = raw.tool("run_step", doc="draft-ready", step="s001", version="seed")
+        assert r["isError"] is True and "changed since your last read" in r["structuredContent"]["error"], r
+        assert len(rows(s)) == 1
+    finally:
+        raw.close()

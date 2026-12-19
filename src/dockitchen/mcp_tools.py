@@ -722,7 +722,7 @@ def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Su
     """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result. With `instance` (the server),
     the result's object names it. With `submit` (the server's executor), a job tool is not started here but handed
     to `submit` as a `jobs.JobRequest` for `backend`, asked by `requester`, which must then be set: without it the
-    call is refused (fail closed). With `table` (`view(job)`, `cancel(job, by)`, `cli_cancel_allowed()`: the server's executor for this caller), `job_status`,
+    call is refused (fail closed). With `table` (`view(job)`, `cancel(job, by)`, `busy_answer(doc)`, `cli_cancel_allowed()`: the server's executor for this caller), `job_status`,
     `job_result` and `job_cancel` read and change the jobs table, whose status wins over job.json's. Whatever `submit`
     raises (the server's busy and budget answers) goes to the caller, so this module never imports a server module
     (C15). With `versioned` (the server) a write on an existing
@@ -746,6 +746,14 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
     root = Path(root)
     try:
         check(tool, arguments, versioned)
+        doc = arguments.get("doc")
+        if table is not None and tool.job and arguments.get("yes", True) and doc is not None:
+            # A document with a live job is busy: the executor says so (who, since when), which is more use than "changed
+            # since your last read" when it is the running job's own steps that moved it. Only its own answer counts: a job
+            # it holds no row for (the CLI's), or one that has just finished, is not busy, so the stale check still runs.
+            answer = table.busy_answer(doc)
+            if answer is not None:
+                return result(answer)
         refused = _stale(tool, arguments, root)
         if refused is not None:
             return result(refused)

@@ -333,8 +333,13 @@ def _command_step(doc: str, argv: list[str], path: str | None = None):
 # -- the store ------------------------------------------------------------------------------------------------------
 
 def store_path() -> Path:
-    """`$XDG_CONFIG_HOME/dockitchen/trust.yaml`, else `~/.config/dockitchen/trust.yaml` (beside config.yaml)."""
+    """`$XDG_CONFIG_HOME/dockitchen/trust.yaml`, else `~/.config/dockitchen/trust.yaml` (beside config.yaml). On a server
+    (DOCKITCHEN_SERVER, which its workers inherit) never beside DOCKITCHEN_USER_CONFIG: that names the server's models
+    file, which the workers are handed in the state folder, and the server's Run it and its workers must read one file."""
     from dockitchen import userconfig
+    if os.environ.get("DOCKITCHEN_SERVER"):
+        base = os.environ.get("XDG_CONFIG_HOME")
+        return (Path(base).expanduser() if base else Path.home() / ".config") / "dockitchen" / STORE
     return userconfig.path().with_name(STORE)
 
 
