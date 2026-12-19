@@ -6,20 +6,33 @@ password is wrong: one bcrypt verify each (against a dummy hash when there is no
 Failures back off per address and per account (`ratelimit.Backoff`): a delay that grows to 5 minutes, never a lockout.
 The slot is reserved before bcrypt runs (`Backoff.attempt`), so parallel guesses cannot share one open window.
 A success rotates the session id (the old session, if any, is revoked) and only then sets the cookies.
+
+With `signin.google_domain` set (and the Google client in the environment), `GET /signin/google` starts a Google
+sign-in and `GET /signin/google/callback` finishes it (`google.py` checks the token). The browser carries `state`,
+`nonce`, the PKCE verifier and `next` in a cookie signed under the session key, HttpOnly, scoped to `/signin/google`
+and good for 10 minutes; the callback clears it, and a `state` is accepted once (a replayed callback, cookie and all,
+is refused). Without Google both routes are 404.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
+import json
 import re
+import secrets
+import threading
+import time
 from pathlib import Path
+from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from dockitchen.server import audit, gate, passwords, ratelimit, sessions
-from dockitchen.server.config import ServerConfig
+from dockitchen.server import audit, gate, google, passwords, ratelimit, sessions
+from dockitchen.server.config import ServerConfig, google_client
 from dockitchen.server.models import Account
 
 PAGE = Path(__file__).resolve().parent.parent / "app" / "static" / "signin.html"
@@ -28,6 +41,12 @@ _STATE_MESSAGE = {"pending": "your request to join is waiting for an admin's app
                   "disabled": "this account is disabled"}
 _SIGNS_IN = ("password", "local")      # methods that sign in with a password; Google accounts sign in with Google
 _NEXT = re.compile(r"/(?![/\\])[\x21-\x7e]*")
+GOOGLE_PATH = "/signin/google"
+GOOGLE_CALLBACK = GOOGLE_PATH + "/callback"
+GSTATE_S = 600
+# What the page says for `/signin?error=<code>` (a Google refusal, or the backoff). Unknown codes say nothing.
+_ERRORS = {**{c: google.GoogleRefused(c).args[0] for c in google.CODES},
+           "wait": "too many failed sign-ins: try again in a few minutes"}
 
 
 class SignIn(BaseModel):
@@ -65,31 +84,97 @@ def _set_cookies(response, request: Request, cfg: ServerConfig, *, session: str 
     response.headers.append("set-cookie", _cookie(cfg.csrf_cookie, csrf, max_age, secure=secure, http_only=False))
 
 
-def _page(cfg: ServerConfig, *, csrf: str, nonce: str, next_path: str) -> str:
+def _page(cfg: ServerConfig, *, csrf: str, nonce: str, next_path: str, google: bool = False, join: bool = True,
+          error: str = "") -> str:
+    """The sign-in page. `google`: show "Sign in with Google". `join` is the configured `signin.join` (the join
+    request link is Task 28's). `error`: a refusal code from `/signin?error=`, shown as its fixed message."""
     named = cfg.instance != "default"
     values = {
         "csrf": csrf, "nonce": nonce, "next": next_path,
         "instance_title": f" ({cfg.instance})" if named else "",
+        "error": _ERRORS.get(error, ""),
     }
     out = PAGE.read_text(encoding="utf-8")
     for k, v in values.items():
         out = out.replace("{{" + k + "}}", html.escape(v, quote=True))
     heading = f' <span class="dk-instance">{html.escape(cfg.instance)}</span>' if named else ""
-    return out.replace("{{instance_heading}}", heading)
+    button = (f'<p class="dk-alt"><a class="dk-google" href="{GOOGLE_PATH}">Sign in with Google</a></p>'
+              if google else "")
+    return out.replace("{{instance_heading}}", heading).replace("{{google}}", button)
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _pack_state(key: bytes, fields: dict) -> str:
+    payload = _b64(json.dumps(fields, separators=(",", ":")).encode())
+    return f"{payload}.{sessions._mac(key, 'dk-gstate', payload)}"
+
+
+def _unpack_state(key: bytes, value: str | None, now: float) -> dict | None:
+    """The fields of a state cookie this key signed and that has not expired, else None."""
+    if not isinstance(value, str) or value.count(".") != 1:
+        return None
+    payload, sig = value.split(".")
+    if not payload.isascii() or not sessions.same(sig, sessions._mac(key, "dk-gstate", payload)):
+        return None
+    try:
+        fields = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except ValueError:
+        return None
+    if not isinstance(fields, dict) or not all(isinstance(fields.get(k), str) and fields.get(k)
+                                               for k in ("state", "nonce", "verifier")):
+        return None
+    exp = fields.get("exp")
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool) or now >= exp:
+        return None
+    return fields
+
+
+def _gstate_cookie(cfg: ServerConfig, value: str, max_age: int) -> str:
+    """The state cookie: Secure when the public URL is https (a team server on loopback may be plain http)."""
+    secure = "; Secure" if cfg.public_url.startswith("https://") else ""
+    return f"{cfg.google_state_cookie}={value}; Max-Age={max_age}; Path={GOOGLE_PATH}; SameSite=Lax{secure}; HttpOnly"
+
+
+class _UsedStates:
+    """The `state` values already redeemed and not yet expired (SHA-256, never the value): each is accepted once."""
+
+    def __init__(self, max_keys: int = ratelimit.MAX_KEYS) -> None:
+        self._lock = threading.Lock()
+        self._used: dict[str, float] = {}
+        self.max_keys = max_keys
+
+    def redeem(self, state: str, exp: float, now: float) -> bool:
+        h = hashlib.sha256(state.encode()).hexdigest()
+        with self._lock:
+            if len(self._used) >= self.max_keys:
+                for k in [k for k, e in self._used.items() if e <= now]:
+                    del self._used[k]
+                while len(self._used) >= self.max_keys:     # all live: the ones closest to expiring go first
+                    del self._used[min(self._used, key=self._used.get)]
+            if h in self._used:
+                return False
+            self._used[h] = exp
+            return True
 
 
 def mount(app: FastAPI, cfg: ServerConfig) -> None:
     """Add the sign-in and sign-out routes. `app.state` holds `cfg`, `keys`, `sessionmaker` and `backoff`."""
     passwords.dummy_hash()      # made now, so the first unknown-email sign-in costs no more than any other
+    client = google_client() if cfg.signin.google_domain else None     # read once, at start (B14)
+    google_on = client is not None and not cfg.single_user
 
     @app.get("/signin")
-    def signin_page(request: Request, next: str = "/") -> HTMLResponse:
+    def signin_page(request: Request, next: str = "/", error: str = "") -> HTMLResponse:
         key = app.state.keys.session
         live = gate.current_session(request) is not None
         token = sessions.csrf_for(request.cookies.get(cfg.session_cookie), key) if live else None
         fresh = token is None
         token = token or sessions.presession_token(key)
-        page = _page(cfg, csrf=token, nonce=request.state.csp_nonce, next_path=safe_next(next))
+        page = _page(cfg, csrf=token, nonce=request.state.csp_nonce, next_path=safe_next(next), google=google_on,
+                     join=cfg.signin.join, error=error)
         response = HTMLResponse(page, headers={"cache-control": "no-store"})
         if fresh:
             _set_cookies(response, request, cfg, session=None, csrf=token)
@@ -126,6 +211,80 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
             cookie, csrf = sessions.issue(s, acct, key)
             audit.record(s, "signin", acct, ip=ip)
         response = JSONResponse({"ok": True, "next": safe_next(body.next)}, headers={"cache-control": "no-store"})
+        _set_cookies(response, request, cfg, session=cookie, csrf=csrf)
+        return response
+
+    used_states = _UsedStates()
+    redirect_uri = cfg.public_url.rstrip("/") + GOOGLE_CALLBACK
+
+    def _not_configured() -> None:
+        if not google_on:
+            raise HTTPException(404, "Not Found")
+
+    @app.get(GOOGLE_PATH)
+    def google_start(next: str = "/") -> RedirectResponse:
+        _not_configured()
+        endpoints: google.Endpoints = app.state.google_endpoints
+        state, nonce, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(48)
+        challenge = _b64(hashlib.sha256(verifier.encode("ascii")).digest())
+        query = urlencode({
+            "client_id": client[0], "redirect_uri": redirect_uri, "response_type": "code",
+            "scope": "openid email profile", "state": state, "nonce": nonce, "code_challenge": challenge,
+            "code_challenge_method": "S256", "hd": cfg.signin.google_domain, "prompt": "select_account",
+        })
+        value = _pack_state(app.state.keys.session, {"state": state, "nonce": nonce, "verifier": verifier,
+                                                     "next": safe_next(next), "exp": int(time.time()) + GSTATE_S})
+        response = RedirectResponse(f"{endpoints.authorize}?{query}", 303, headers={"cache-control": "no-store"})
+        response.headers.append("set-cookie", _gstate_cookie(cfg, value, GSTATE_S))
+        return response
+
+    @app.get(GOOGLE_CALLBACK)
+    def google_callback(request: Request, code: str = "", state: str = "") -> RedirectResponse:
+        _not_configured()
+        backoff: ratelimit.Backoff = app.state.backoff
+        ip = gate.client_ip(request, cfg)
+        by_address = ratelimit.address_key(ip)
+        key = app.state.keys.session
+
+        def answer(location: str) -> RedirectResponse:
+            response = RedirectResponse(location, 303, headers={"cache-control": "no-store"})
+            response.headers.append("set-cookie", _gstate_cookie(cfg, "", 0))       # the state is used up either way
+            return response
+
+        slot = backoff.attempt(by_address)
+        if slot.wait:
+            with app.state.sessionmaker() as s:
+                audit.record(s, "signin_failed", None, ip=ip, method="google", reason="wait")
+            return answer("/signin?error=wait")
+        acct = identity = None
+        with app.state.sessionmaker() as s:
+            try:
+                now = time.time()
+                fields = _unpack_state(key, request.cookies.get(cfg.google_state_cookie), now)
+                if fields is None or not sessions.same(state, fields["state"]) \
+                        or not used_states.redeem(fields["state"], fields["exp"], now):
+                    raise google.GoogleRefused("state")
+                if not code or len(code) > 2048:
+                    raise google.GoogleRefused("token")
+                endpoints: google.Endpoints = app.state.google_endpoints
+                id_token = google.exchange_code(endpoints, code, fields["verifier"], redirect_uri, client)
+                identity = google.verify_id_token(
+                    id_token, client[0], cfg.signin.google_domain, jwks=google.jwks_for(endpoints.jwks, id_token),
+                    issuers=endpoints.issuers, nonce=fields["nonce"])
+                acct = google.sign_in(s, identity, cfg)
+            except google.GoogleRefused as e:
+                s.rollback()
+                if e.code == "inactive" and identity is not None:      # name the account that was refused
+                    acct = s.scalar(select(Account).where(Account.email == identity.email))
+                audit.record(s, "signin_failed", acct, ip=ip, method="google", reason=e.code)
+                return answer(f"/signin?error={e.code}")
+            backoff.refund(slot, by_address)
+            old = request.cookies.get(cfg.session_cookie)
+            if old:
+                sessions.revoke(s, old, key)        # rotate, as POST /signin does
+            cookie, csrf = sessions.issue(s, acct, key)
+            audit.record(s, "signin", acct, ip=ip, method="google")
+        response = answer(safe_next(fields.get("next")))
         _set_cookies(response, request, cfg, session=cookie, csrf=csrf)
         return response
 

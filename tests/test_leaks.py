@@ -340,3 +340,44 @@ def test_attribution_header_is_allowed_on_line_one_only(tmp_path):
     (tmp_path / "d.md").write_text(ok + "\n")
     found = shipped_hits(tmp_path, ["a.py", "b.py", "c.py", "d.md"])
     assert [h.split(":")[0] for h in found] == ["b.py", "c.py", "d.md"]
+
+
+# ---- Google sign-in (Step 2.6 Task 27): the client secret, the code, the ID token and the PKCE verifier never reach a
+# log, print or audit call. The runtime check is tests/server/test_google.py::test_google_secrets_never_logged_or_stored.
+
+GOOGLE_FILES = ("server/google.py", "server/signin.py")
+GOOGLE_SECRET_NAMES = {"client", "client_secret", "secret", "id_token", "code", "verifier", "fields", "value",
+                       "body", "token"}
+_SINK_OWNERS = {"LOG", "logging", "logger", "audit"}
+
+
+def _is_sink(call: ast.Call) -> bool:
+    f = call.func
+    if isinstance(f, ast.Name):
+        return f.id in ("print", "warn")
+    return isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in _SINK_OWNERS
+
+
+def secret_sink_hits(src: Path, files=GOOGLE_FILES) -> list[str]:
+    """Calls to a logger, `print` or `audit.*` whose arguments read a variable named like a Google secret."""
+    out = []
+    for rel in files:
+        for call in ast.walk(ast.parse((src / rel).read_text())):
+            if not (isinstance(call, ast.Call) and _is_sink(call)):
+                continue
+            for arg in [*call.args, *(k.value for k in call.keywords)]:
+                for n in ast.walk(arg):
+                    if isinstance(n, ast.Name) and n.id in GOOGLE_SECRET_NAMES:
+                        out.append(f"{rel}:{call.lineno}: {n.id}")
+    return out
+
+
+def test_google_secrets_reach_no_log_or_audit():
+    found = secret_sink_hits(SRC)
+    assert not found, "a Google secret passed to a log, print or audit call:\n" + "\n".join(found)
+
+
+def test_google_secret_scan_catches_planted_names(tmp_path):
+    (tmp_path / "g.py").write_text('LOG.info("x %s", code)\naudit.record(s, "signin", a, t=id_token[:4])\n'
+                                   'audit.record(s, "signin_failed", a, reason=e.code)\nprint(client)\n')
+    assert secret_sink_hits(tmp_path, ("g.py",)) == ["g.py:1: code", "g.py:2: id_token", "g.py:4: client"]
