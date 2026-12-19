@@ -168,3 +168,24 @@ def test_broken_workspace_file_fails_closed(ws, monkeypatch):
         onlywriter.refuse_local(DOC)
     monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
     onlywriter.refuse_local(DOC)        # a server worker is exempt
+
+
+def test_no_workspace_file_allows_the_step(tmp_path, monkeypatch):
+    """No dockitchen.workspace.yaml anywhere: there is no team_documents list, so no document is a team document and
+    the local step goes ahead (fail closed is only for a workspace file that exists but cannot be read)."""
+    from dockitchen import userconfig
+    monkeypatch.delenv("DOCKITCHEN_WORKSPACE", raising=False)
+    monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(userconfig, "load", lambda: {})       # no `current` workspace either
+    with pytest.raises(workspace.WorkspaceError, match="no dockitchen.workspace.yaml"):
+        workspace.workspace_root()
+    onlywriter.refuse_local(DOC)        # allowed: nothing raised
+
+
+def test_workspace_folder_without_its_file_allows_the_step(tmp_path, monkeypatch):
+    """DOCKITCHEN_WORKSPACE names a folder that has no workspace file: no team documents, so the step is allowed."""
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(tmp_path))
+    monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
+    workspace._load.cache_clear()
+    onlywriter.refuse_local(DOC)

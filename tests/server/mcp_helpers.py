@@ -20,6 +20,11 @@ ACCEPT = "application/json, text/event-stream"
 PROTOCOL = "2025-06-18"
 
 
+def _verify(url: str) -> bool:
+    """Check the certificate, except a `served_team` instance's own self-signed one (https on 127.0.0.1)."""
+    return not url.startswith("https://127.0.0.1:")
+
+
 def s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
@@ -32,7 +37,7 @@ def token_for(s: dict, account_id=None, resource: str | None = None) -> str:
     with app.state.sessionmaker() as db:
         cookie, csrf = sessions.issue(db, db.get(Account, account_id), app.state.keys.session)
         db.commit()
-    with httpx.Client(base_url=url, timeout=30) as c:
+    with httpx.Client(base_url=url, timeout=30, verify=_verify(url)) as c:
         r = c.post("/oauth/register", json={"client_name": "Claude Code (test)", "redirect_uris": [REDIRECT],
                                             "token_endpoint_auth_method": "none"})
         assert r.status_code == 201, r.text
@@ -84,7 +89,7 @@ class Raw:
 
     def __init__(self, url: str, token: str | None):
         self.url = url + "/mcp"
-        self.http = httpx.Client(timeout=120)
+        self.http = httpx.Client(timeout=120, verify=_verify(url))
         self.token = token
         self.session_id: str | None = None
         self.n = 0
