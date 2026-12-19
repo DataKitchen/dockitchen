@@ -137,7 +137,7 @@ def test_every_tool_of_the_brief_is_there():
         "workspace", "list_documents", "status", "list_templates", "show_template", "diff", "review_points", "new_document", "draft",
         "run_step", "review", "apply_points", "branch", "loop", "replay", "pick_version", "request_publish",
         "comment_add", "comment_list", "comment_reply", "comment_resolve", "claim", "unclaim", "claims",
-        "job_status", "job_result", "add_image", "make_image", "remove_image"}
+        "job_status", "job_result", "add_image", "make_image", "remove_image", "edit", "rebuild"}
 
 
 def test_ping(client):

@@ -74,7 +74,7 @@ DocKitchen never reads `AGENTS.md` into a prompt. It is for the agent that drive
 ## The MCP server
 
 `dockitchen mcp` speaks the Model Context Protocol on stdin and stdout. A client starts it as a child process. Its
-29 tools are in the [MCP tools reference](../reference/mcp-tools.md). The server finds the workspace as every command
+31 tools are in the [MCP tools reference](../reference/mcp-tools.md). The server finds the workspace as every command
 does: from the folder it starts in, `$DOCKITCHEN_WORKSPACE`, or `--workspace <name|path>` before `mcp`. A client with
 no working folder needs `--workspace`.
 

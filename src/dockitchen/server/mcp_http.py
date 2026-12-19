@@ -73,7 +73,11 @@ TOOL_NOTES = (
     "job_result for the step it made. A document busy with another job answers busy (who, since when): wait and try "
     "again. branch, loop and replay with yes: false only show the plan and its model calls: show it and ask before "
     "running it. Arguments are data: names must match their patterns, and free text (instructions, review points, "
-    "comment bodies) is passed through files.")
+    "comment bodies) is passed through files. A write on a document names its version (`version`: the document's "
+    "`main` step from status, or from the last result): when the document has moved on it is refused, changing "
+    "nothing, with \"read it again\". `edit` is checked per paragraph: `version` is the step you read the paragraph "
+    "at, and only a paragraph that changed since answers {conflict: true, ...}. Every result about a document "
+    "carries its current `version`.")
 
 
 def skill_text(cfg: ServerConfig) -> str:
@@ -270,7 +274,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
         admin = who is not None and who.role == "admin"
         return [types.Tool(name=t["name"], description=t["description"], inputSchema=t["inputSchema"],
                            annotations=types.ToolAnnotations(**t["annotations"]))
-                for t in mcp_tools.listing() if admin or not t["name"].startswith(ADMIN_PREFIX)]
+                for t in mcp_tools.listing(versioned=True) if admin or not t["name"].startswith(ADMIN_PREFIX)]
 
     def run(name: str, arguments: dict, who: CallingAccount) -> dict:
         token = current_account.set(who)
@@ -278,9 +282,11 @@ def build_server(cfg: ServerConfig, executor) -> Server:
             requester = requester_for(who)
             try:
                 return mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
-                                      instance=cfg.instance, backend=backend)
+                                      instance=cfg.instance, backend=backend, versioned=True)
             except (Busy, BudgetExceeded) as e:
-                return mcp_tools.result({**e.result, "instance": cfg.instance})
+                version = mcp_tools.version_for(arguments, cfg.workspace)
+                return mcp_tools.result({**e.result, "instance": cfg.instance,
+                                         **({"version": version} if version else {})})
         finally:
             current_account.reset(token)
 

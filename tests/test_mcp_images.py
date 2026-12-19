@@ -81,14 +81,14 @@ def test_both_tools_are_listed_with_their_schemas():
     assert add["annotations"]["readOnlyHint"] is False and make["annotations"]["readOnlyHint"] is False
     a = add["inputSchema"]
     assert set(a["required"]) == {"doc", "target", "alt"} and a["additionalProperties"] is False
-    assert set(a["properties"]) == {"doc", "target", "alt", "caption", "where", "step", "url", "data", "filename"}
+    assert set(a["properties"]) == {"doc", "target", "alt", "caption", "where", "step", "url", "data", "filename", "version"}
     assert a["properties"]["target"]["pattern"] == mcp_tools.ELEMENT
     assert a["properties"]["where"]["enum"] == ["after", "replace"]
     assert a["properties"]["step"]["pattern"] == mcp_tools.STEP
     assert a["properties"]["url"]["pattern"].startswith("^https://")
     m = make["inputSchema"]
     assert set(m["required"]) == {"doc", "target", "description"}
-    assert set(m["properties"]) == {"doc", "target", "description", "where", "step"}
+    assert set(m["properties"]) == {"doc", "target", "description", "where", "step", "version"}
     assert "image maker" in make["description"] and "max_calls" in make["description"]
     assert mcp_tools.TOOLS["make_image"].job and not mcp_tools.TOOLS["add_image"].job
     assert "add_image" in mcp_tools.WAIT_FOR_JOBS
@@ -213,7 +213,7 @@ def test_make_image_checks_its_arguments(ws):
 def test_remove_image(ws):
     tool = mcp_tools.TOOLS["remove_image"]
     assert not tool.job and "remove_image" in mcp_tools.WAIT_FOR_JOBS
-    assert set(tool.input_schema["properties"]) == {"doc", "target", "step"}
+    assert set(tool.input_schema["properties"]) == {"doc", "target", "step", "version"}
     assert set(tool.input_schema["required"]) == {"doc", "target"}
     doc = "made"            # p2 of "made": no other test uses it
     added = call(ws, "add_image", doc=doc, target="p2", alt="To go", where="replace", data=_b64(PNG))
