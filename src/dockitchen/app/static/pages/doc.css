@@ -3,3 +3,6 @@
 #v-doc > .docmiss { margin: 48px auto; max-width: 560px; }
 /* "Saved with dockitchen X. Upgrade to edit." beside the status chip */
 .top .docbar .roline { color: var(--warn); font-weight: 500; }
+/* Two people (Step 2.6 Task 34): who is running what on this document, and a job on it that finished */
+.top .docbar .busyline { color: var(--info); }
+.top .docbar .doneline { color: var(--accent); }

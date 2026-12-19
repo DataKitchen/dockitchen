@@ -26,7 +26,7 @@ from dockitchen import jobs
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import audit, budgets, housekeeping, settings_models
-from dockitchen.server.busy import BudgetExceeded, Busy, NotAllowed, busy_result
+from dockitchen.server.busy import VIA, BudgetExceeded, Busy, NotAllowed, busy_result, finished_line
 from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
@@ -39,6 +39,15 @@ Kind = Literal["subscription", "api", "none"]
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _publish(type: str, **data) -> None:
+    """An event to the web app's open pages (`app.events`); never raised: a page's notice must not stop the queue."""
+    try:
+        from dockitchen.app import events
+        events.publish(type, **data)
+    except Exception:       # noqa: BLE001
+        LOG.exception("could not publish the %s event", type)
 
 
 def _time(value) -> datetime | None:
@@ -124,6 +133,8 @@ class Executor:
             except BaseException:
                 self._discard(job_id)
                 raise
+        _publish("job", doc=req.doc, job=job_id, status="queued", by=req.requester.name or req.requester.user_id,
+                 via=VIA.get(req.requester.via, VIA["app"]), action=jobs.label(req.tool))
         return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
 
     def busy_answer(self, doc: str) -> dict | None:
@@ -215,30 +226,43 @@ class Executor:
             row = s.get(Job, job_id)
             if row is None or row.status != "running":      # a cancel got there first
                 return False
-            now = self.clock()
-            if state == "done" and row.tool == "publish" and job.get("code") == 1:
-                state = "failed"        # a publish the destination or the pin refused (exit 1) did not publish
-            if state in ("done", "failed"):
-                row.status, row.finished = state, now
-                self._copy(row, job)
-                if state == "failed":
-                    row.error = self._error(d, job)
-            elif state == "paused":
-                limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
-                backend = _canon(limit.get("backend") or row.backend or "")
-                resets = _time(limit.get("resets_at")) if limit.get("resets_at") else None
-                self._copy(row, job)
-                row.resets_at = resets
-                self._pause(s, backend, resets or now + timedelta(seconds=self.cfg.pause_retry_s))
-                self._rewind(job_id)
-                self._reset(row)
-            elif state == "cancelled":
-                row.status, row.finished = "cancelled", now
-            elif state == "lost":
-                self._lost(s, row, job)
-            if state in ("done", "failed", "paused", "lost"):
-                self._record_spend(s, row, job)
-            return gone
+            ended = self._ended(s, row, job, job_id, state)
+        if ended[0] in ("done", "failed", "cancelled", "lost"):      # a lost job queued again has not ended
+            self._finished_event(*ended)
+        return gone
+
+    def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
+        """Settle `row` from its job.json `state`; (status, doc, job, tool, requester's name) for the event."""
+        d = self._folder(job_id)
+        now = self.clock()
+        if state == "done" and row.tool == "publish" and job.get("code") == 1:
+            state = "failed"        # a publish the destination or the pin refused (exit 1) did not publish
+        if state in ("done", "failed"):
+            row.status, row.finished = state, now
+            self._copy(row, job)
+            if state == "failed":
+                row.error = self._error(d, job)
+        elif state == "paused":
+            limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
+            backend = _canon(limit.get("backend") or row.backend or "")
+            resets = _time(limit.get("resets_at")) if limit.get("resets_at") else None
+            self._copy(row, job)
+            row.resets_at = resets
+            self._pause(s, backend, resets or now + timedelta(seconds=self.cfg.pause_retry_s))
+            self._rewind(job_id)
+            self._reset(row)
+        elif state == "cancelled":
+            row.status, row.finished = "cancelled", now
+        elif state == "lost":
+            self._lost(s, row, job)
+        if state in ("done", "failed", "paused", "lost"):
+            self._record_spend(s, row, job)
+        return row.status, row.doc, row.id, row.tool, self._name(row)
+
+    def _finished_event(self, status: str, doc: str | None, job_id: str, tool: str | None, name: str) -> None:
+        action = jobs.label(tool)
+        _publish("job_finished", doc=doc, job=job_id, status=status, by=name, action=action,
+                 line=finished_line(name, action, status))
 
     def _record_spend(self, s: Session, row: Job, job: dict) -> None:
         """`job_spend` (C23): the calls this run of the job made and what they cost (None for a subscription backend,
@@ -373,9 +397,11 @@ class Executor:
                     row.status, row.claimed = JobStatus.RUNNING.value, now
                     total += 1
                     by_kind[kind] += 1
-                    claimed.append((row.id, backend))
-            for job_id, backend in claimed:
+                    claimed.append((row.id, backend, row.doc, row.tool, row.via, self._name(row)))
+            for job_id, backend, doc, tool, via, name in claimed:
                 self._launch(job_id, backend)
+                _publish("job", doc=doc, job=job_id, status="running", by=name, via=VIA.get(via, VIA["app"]),
+                         action=jobs.label(tool))
 
     def _launch(self, job_id: str, backend: str) -> None:
         try:
@@ -465,6 +491,8 @@ class Executor:
                 was = row.status
                 row.status, row.finished = JobStatus.CANCELLED.value, self.clock()
                 row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
+                ended = ("cancelled", row.doc, row.id, row.tool, self._name(row))
+            self._finished_event(*ended)
             if was == "queued":
                 d = self._folder(job_id)
                 if self._job_json(job_id) is not None:

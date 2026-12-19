@@ -2,7 +2,8 @@
 
     GET /api/workspace              {name, root, version, user, git: {branch, state}}
     GET /api/events                 server-sent events (events.py)
-    GET /api/docs/{doc}/state       docstate.state(doc) as JSON (`?step=<id>`: the step a step link names)
+    GET /api/docs/{doc}/state       docstate.state(doc) as JSON (`?step=<id>`: the step a step link names), and
+                                    `busy`: the busy answer while a server job holds the document (else null)
 
 `git.state` is "clean", "<n> to push", "uncommitted changes" or "not a git repo" (branch null). Git is read with
 optional locks off, so reading never touches the index.
@@ -70,5 +71,7 @@ def doc_state(req: Request) -> dict:
     step = req.query.get("step")
     if step is not None:
         bridge.check("step", step)
+    bridge.check("doc", req.params["doc"])
     with bridge.reads():
-        return docstate.as_json(docstate.state(req.params["doc"], step=step))
+        out = docstate.as_json(docstate.state(req.params["doc"], step=step))
+    return {**out, "busy": bridge.busy(req.params["doc"])}

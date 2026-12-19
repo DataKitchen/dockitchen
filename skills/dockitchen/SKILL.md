@@ -83,6 +83,15 @@ here too.
   of the commands. A tool that makes steps starts a background job and returns its id: call `job_status` until it
   is not `running`, then `job_result`. `branch`, `loop` and `replay` answer their plan with `yes: false`; show it
   and call again with `yes: true` only after the user's OK.
+- On a server, other people work on the same document. A write tool names the `version` you read (status's
+  `main`, or the last result's `version`); a stale one is refused with "this document changed since your last read
+  (...); read it again": read it, then try again. A busy answer ("Busy: Bea (via Claude Code) is running Review") means
+  another job holds the document: tell the user who and what, and try again when `job_status` says it is done; a
+  comment is still fine meanwhile. `edit` is checked per paragraph: a `conflict` answer means someone changed that
+  paragraph (or removed it) since you read it. Show the user both texts (`base_text`, what they started from, and
+  `current_text`, what is there now) and ask which they want: keep theirs (`on_conflict: take`), keep yours
+  (`keep`), or turn yours into a comment the next rebuild applies (`comment`; on a removed paragraph it goes on
+  `offer.comment_on`). Never choose for them, and never resend without `on_conflict` hoping it goes through.
 - Look at `dockitchen claims` before you change a document. If someone else has claimed it, tell the user and
   ask before going on, or run with `--respect-claims` so the command refuses.
 - Under `git.sync: auto` the commands that make steps, comment or claim commit and push their own files; do not commit
