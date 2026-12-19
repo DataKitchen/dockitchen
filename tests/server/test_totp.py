@@ -439,3 +439,15 @@ def test_totp_address_backoff_spans_accounts(served_team):
         ticket = sign_in(c, srv, "lead@example.com", "a long lead phrase").json()["ticket"]
         r = send_code(c, srv, ticket, now_code(lead))                # another account, the same address: waits
         assert r.status_code == 429
+
+
+def test_single_user_offers_no_authenticator_app(served):
+    """A single-user server never asks for a code, so Settings offers no authenticator app there (the local app's
+    Settings page keeps its four panels)."""
+    import httpx
+    srv = served()
+    with httpx.Client(base_url=srv["url"]) as c:
+        assert sign_in(c, srv, OWNER_EMAIL, OWNER_PASSWORD).json().get("ok") is True
+        assert c.get("/api/account").json()["can_enrol"] is False
+        r = c.post("/api/account/totp.start", json={"password": OWNER_PASSWORD}, headers=write_headers(c, srv))
+        assert r.status_code == 403

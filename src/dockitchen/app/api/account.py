@@ -7,7 +7,7 @@
     POST /api/account/totp.confirm    {ticket, code} -> {ok}; stores the secret, sealed, once a code proves the app
                                       has it. A replacement ends the account's other browser sessions.
 
-A Google account has no password step, so it gets 403. Wrong codes count against the account's TOTP backoff, the same
+A Google account has no password step, and a single-user server never asks for a code, so both get 403. Wrong codes count against the account's TOTP backoff, the same
 key the sign-in code step uses. The secret is in the start answer only (the person types or scans it); no log line or
 audit record has it.
 """
@@ -23,6 +23,11 @@ from dockitchen.server import audit, db, passwords, sessions, totp
 from dockitchen.server.models import Account
 
 _METHODS = ("password", "local")
+
+
+def _can_enrol(req: Request, acct: Account) -> bool:
+    """A password account on a team server. Single-user mode never asks for a code, so it offers no app."""
+    return acct.method in _METHODS and not req.server.cfg.single_user
 
 
 def _account(req: Request) -> Account:
@@ -69,14 +74,14 @@ def _attempt(req: Request, account: Account) -> tuple:
 def account_info(req: Request):
     acct = _fresh(_account(req))
     return {"method": acct.method, "totp": bool(acct.totp_secret), "totp_required": totp.required(acct, req.server.cfg),
-            "can_enrol": acct.method in _METHODS, "needs_password": not acct.totp_secret and bool(acct.password_hash)}
+            "can_enrol": _can_enrol(req, acct), "needs_password": not acct.totp_secret and bool(acct.password_hash)}
 
 
 @route("POST", "/api/account/totp.start")
 def totp_start(req: Request):
     acct = _fresh(_account(req))
-    if acct.method not in _METHODS:
-        raise ApiError(403, "only an account that signs in with a password uses an authenticator app")
+    if not _can_enrol(req, acct):
+        raise ApiError(403, "only an account that signs in with a password on a team server uses an authenticator app")
     keys = _keys(req)
     if acct.totp_secret:
         code = (req.body or {}).get("code")
@@ -111,8 +116,8 @@ def totp_start(req: Request):
 @route("POST", "/api/account/totp.confirm")
 def totp_confirm(req: Request):
     acct = _fresh(_account(req))
-    if acct.method not in _METHODS:
-        raise ApiError(403, "only an account that signs in with a password uses an authenticator app")
+    if not _can_enrol(req, acct):
+        raise ApiError(403, "only an account that signs in with a password on a team server uses an authenticator app")
     keys = _keys(req)
     body = req.body or {}
     fields = totp.read_ticket(keys.session, body.get("ticket") or "", "settings")
