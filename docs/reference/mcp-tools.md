@@ -44,8 +44,8 @@ where several people write to one document; see [Document versions](#document-ve
 | `unclaim` | Remove a claim on a document. | `doc`, `version` (optional), `force` (optional) | `dockitchen unclaim <doc>` | at once |
 | `claims` | Every claim in the workspace. | none | `dockitchen claims` | at once |
 | `job_status` | A background job's status (running, done, failed or lost) and its last log lines. | `job` | `dockitchen job status <job>` | at once |
-| `job_result` | A finished job's result: the JSON object of its last command (its step, path, lines). | `job` | `dockitchen job result <job>` | at once |
-| `job_cancel` | Cancel a queued or running background job: a queued one never runs; a running one is stopped and the steps it had not finished are dropped. Answers the job's id, `cancelled` and the dropped steps. | `job` | `dockitchen job cancel <job>` | at once |
+| `job_result` | A finished job's result: the JSON object of its last command (its step, path, lines); a cancelled or lost job has none and answers an error naming its status. | `job` | `dockitchen job result <job>` | at once |
+| `job_cancel` | Cancel a queued or running background job: a queued one never runs; a running one is stopped and the steps it had not finished are dropped. Answers the job's id, `cancelled` and the dropped steps. Only the job's requester or an admin may cancel it. | `job` | `dockitchen job cancel <job>` | at once |
 
 Arguments in more detail:
 

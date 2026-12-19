@@ -722,7 +722,7 @@ def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Su
     """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result. With `instance` (the server),
     the result's object names it. With `submit` (the server's executor), a job tool is not started here but handed
     to `submit` as a `jobs.JobRequest` for `backend`, asked by `requester`, which must then be set: without it the
-    call is refused (fail closed). With `table` (the server's executor: `view(job)`, `cancel(job, by)`), `job_status`,
+    call is refused (fail closed). With `table` (`view(job)`, `cancel(job, by)`, `cli_cancel_allowed()`: the server's executor for this caller), `job_status`,
     `job_result` and `job_cancel` read and change the jobs table, whose status wins over job.json's. Whatever `submit`
     raises (the server's busy and budget answers) goes to the caller, so this module never imports a server module
     (C15). With `versioned` (the server) a write on an existing
@@ -795,7 +795,9 @@ def _job_tool(name: str, job: str, root: Path, requester, table) -> dict:
     and reset time) over job.json's, whose progress, percent and left_s still describe the run."""
     view = table.view(job)
     if name == "job_cancel":
-        if view is None:                # a job the CLI started has no row
+        if view is None:                # a job the CLI started has no row: an admin's to stop
+            if not table.cli_cancel_allowed():
+                return _error("only an admin may cancel a job the command line started")
             return run_sync(["job", "cancel", job], root, {}, requester)
         try:
             return table.cancel(job, requester)
@@ -809,11 +811,15 @@ def _job_tool(name: str, job: str, root: Path, requester, table) -> dict:
         st = {**st, "status": view["status"], **({"error": view["error"]} if view["error"] else {}),
               **({"position": view["position"]} if view["position"] is not None else {}),
               **({"resets_at": view["resets_at"]} if view["resets_at"] else {})}
-    if name == "job_result" and st["status"] in ("done", "failed"):
-        try:
-            return jobs.result(job, root)
-        except jobs.JobError as e:
-            return _error(str(e))
+    if name == "job_result":
+        if st["status"] in ("done", "failed"):
+            try:
+                return jobs.result(job, root)
+            except jobs.JobError as e:
+                return _error(str(e))
+        if st["status"] in ("cancelled", "lost"):       # as `dockitchen job result`: no result will come, so an error
+            return {**_error(f"job {job} was {st['status']}: it has no result; its log: {jobs.DIR}/{job}/log.txt"),
+                    "status": st["status"]}
     code = st.pop("code", None)         # the command's envelope, as `dockitchen --json job status`: `code` is the command's
     return {"code": 0, "lines": [], "warnings": [], **st, "job_code": code}
 

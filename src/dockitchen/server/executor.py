@@ -26,7 +26,7 @@ from dockitchen import jobs
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import audit, budgets, housekeeping, settings_models
-from dockitchen.server.busy import BudgetExceeded, Busy, busy_result
+from dockitchen.server.busy import BudgetExceeded, Busy, NotAllowed, busy_result
 from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
@@ -414,15 +414,18 @@ class Executor:
 
     # --- cancel and reconcile ---
 
-    def cancel(self, job_id: str, by) -> dict:
+    def cancel(self, job_id: str, by, is_admin: bool = False) -> dict:
         """Stop a queued or running job: its processes and everything they started are gone (SIGTERM, then SIGKILL
-        after `jobs.CANCEL_GRACE_S`), what it left half done is dropped, the row is `cancelled`. JobError when it has
-        finished or there is no such job."""
+        after `jobs.CANCEL_GRACE_S`), what it left half done is dropped, the row is `cancelled`. Only the job's own
+        requester (`by.key`) or an admin may cancel: `NotAllowed` otherwise. JobError when it has finished or there is
+        no such job."""
         with self._lock:
             with self._session() as s:
                 row = s.get(Job, job_id)
                 if row is None:
                     raise jobs.JobError(f"no job {job_id}")
+                if row.requester_id != getattr(by, "key", None) and not is_admin:
+                    raise NotAllowed(f"job {job_id} is another account's: only its requester or an admin may cancel it")
                 if row.status not in ("queued", "running"):
                     raise jobs.JobError(f"job {job_id} has finished")
                 was = row.status

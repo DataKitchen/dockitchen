@@ -132,7 +132,7 @@ def list_(req: Request) -> dict:
 
 @route("POST", "/api/jobs/{job}/cancel")
 def cancel(req: Request) -> dict:
-    return bridge.cancel_job(req.params["job"])
+    return bridge.cancel_job(req.params["job"], req.account)
 
 
 # --- the watcher: job.json and log.txt sizes and times, no contents ---

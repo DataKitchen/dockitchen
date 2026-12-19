@@ -118,8 +118,9 @@ def test_job_status_reads_row_and_progress(served, tmp_path):
         st = raw.tool("job_status", job=started["job"])["structuredContent"]
         assert st["status"] == "lost" and st["error"] == "worker went away"
         assert "done_calls" in st and "job_code" in st
-        res = raw.tool("job_result", job=started["job"])["structuredContent"]
-        assert res["status"] == "lost"
+        res = raw.tool("job_result", job=started["job"])             # as the CLI: no result will come, so an error
+        assert res["isError"] is True and res["structuredContent"]["status"] == "lost"
+        assert "has no result" in res["structuredContent"]["error"]
         gone = raw.tool("job_status", job="j20200101-000000-abcdef")
         assert gone["isError"] is True
     finally:
@@ -186,7 +187,7 @@ def test_cancelling_a_queued_job_never_runs_it_and_frees_the_document(served, tm
     assert again.status == 200, again.text
 
 
-def test_lost_job_reported_to_requester_on_next_start(served):
+def test_lost_job_reported_to_requester_on_their_next_call(served):
     s = served()
     hold(s)
     raw = Raw(s["url"], token_for(s))
@@ -206,6 +207,90 @@ def test_lost_job_reported_to_requester_on_next_start(served):
         assert rows(s)[job].reported is True
     finally:
         raw.close()
+
+
+# ---- who may cancel
+
+def _user(s, email, name):
+    from dockitchen.server import accounts
+    with s["app"].state.sessionmaker() as db:
+        acct = accounts.create(db, email, name, "password", "user", password="another horse battery",
+                               approved_by="owner")
+        return acct.id, acct.user_id
+
+
+def _signed_in_as(s, email) -> Live:
+    cookies, csrf = sign_in_raw(s["port"], email, "another horse battery")
+    return Live(s["port"], cookies, csrf, s["cfg"].workspace, None, s)
+
+
+def test_cancel_only_by_the_requester_or_an_admin(served):
+    s = served()
+    hold(s)
+    a_id, a_key = _user(s, "ann@example.com", "Ann")
+    b_id, _ = _user(s, "bob@example.com", "Bob")
+    ann, bob, owner = _signed_in_as(s, "ann@example.com"), _signed_in_as(s, "bob@example.com"), signed_in(s)
+    raw_a, raw_b, raw_o = (Raw(s["url"], token_for(s, i)) for i in (a_id, b_id, None))
+    try:
+        for r in (raw_a, raw_b, raw_o):
+            r.initialize()
+        job = post(ann, f"/api/docs/{DOC}/draft").json()["job"]
+        assert rows(s)[job].requester_id == a_key
+        r = post(bob, f"/api/jobs/{job}/cancel")                                   # B on the web
+        assert r.status == 403 and "requester or an admin" in r.json()["error"], r.text
+        m = raw_b.tool("job_cancel", job=job)                                      # B over MCP
+        assert m["isError"] is True and "requester or an admin" in m["structuredContent"]["error"]
+        assert m["structuredContent"]["instance"] == "default" and rows(s)[job].status == "queued"
+        assert post(ann, f"/api/jobs/{job}/cancel").status == 200                  # the requester
+        second = raw_a.tool("draft", doc=DOC, instruction="One.")["structuredContent"]["job"]
+        assert raw_o.tool("job_cancel", job=second)["structuredContent"]["status"] == "cancelled"    # an admin
+        third = post(ann, f"/api/docs/{DOC}/draft").json()["job"]
+        assert post(owner, f"/api/jobs/{third}/cancel").status == 200
+    finally:
+        for r in (raw_a, raw_b, raw_o):
+            r.close()
+
+
+def test_only_an_admin_cancels_a_job_the_cli_started(served):
+    s = served()
+    hold(s)
+    _user(s, "bob@example.com", "Bob")
+    b_id = _user(s, "cy@example.com", "Cy")[0]
+    bob, owner = _signed_in_as(s, "bob@example.com"), signed_in(s)
+    from dockitchen.identity import Requester
+    cli = jobs.enqueue(s["cfg"].workspace, jobs.JobRequest(
+        tool="draft", doc=DOC, calls=[["status", DOC]], files={},
+        requester=Requester("cli", "Cli", "cli@example.com", "app"), backend="fake", estimate_calls=1, stop_on=1))
+    assert cli not in rows(s)                                  # no row: it did not come through the executor
+    raw = Raw(s["url"], token_for(s, b_id))
+    try:
+        raw.initialize()
+        assert post(bob, f"/api/jobs/{cli}/cancel").status == 403
+        m = raw.tool("job_cancel", job=cli)
+        assert m["isError"] is True and "admin" in m["structuredContent"]["error"]
+        assert jobs.status(cli, s["cfg"].workspace)["status"] == "queued"
+        assert post(owner, f"/api/jobs/{cli}/cancel").status != 403        # an admin may (the command then answers)
+    finally:
+        raw.close()
+
+
+def test_queued_cancel_races_a_live_executor_claim(served, tmp_path):
+    """The executor thread is running: a job is either cancelled before it is claimed or stopped after, never both run to
+    the end and cancelled, and the document is free either way."""
+    answers(tmp_path)
+    s = served()
+    app = signed_in(s)
+    ws = s["cfg"].workspace
+    for _ in range(4):
+        job = post(app, f"/api/docs/{DOC}/draft").json()["job"]
+        r = post(app, f"/api/jobs/{job}/cancel")
+        assert r.status in (200, 400), r.text
+        time.sleep(2.5)                                       # past a tick: whatever was going to run has run
+        row = rows(s)[job]
+        assert row.status in ("cancelled", "done"), row.status
+        assert jobs.status(job, ws)["status"] == row.status        # the table and job.json agree
+        assert (r.status == 200) == (row.status == "cancelled") or row.status == "cancelled"
+        assert jobs._live_on(ws / jobs.DIR, DOC) is None
 
 
 # ---- the web app uses its own app's executor (coordinator review of Task 16's fix)

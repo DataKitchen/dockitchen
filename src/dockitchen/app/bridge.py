@@ -47,7 +47,7 @@ def executor():
     `jobs.start` that skips the backend check and the budgets. The executor comes from the request's own app, not from
     a process-wide setting: two apps in one process each keep theirs."""
     srv = current_server.get()
-    if srv is None or not hasattr(srv, "executor"):
+    if srv is None:
         return None
     if srv.executor is None:
         raise ApiError(503, "the server is shutting down: try again when it is back")
@@ -178,16 +178,22 @@ def _submit_job(ex, backend: str, tool: str, doc: str | None, calls: list[list[s
     return {**started, "estimate_calls": estimate_calls}
 
 
-def cancel_job(job: str) -> dict:
+def cancel_job(job: str, account=None) -> dict:
     """Cancel `job`: on a server through the executor (a queued job is cancelled without ever running, the row says
-    `cancelled`), else the old app's `dockitchen job cancel`. A job the CLI started has no row: that goes the old way."""
+    `cancelled`), else the old app's `dockitchen job cancel`. Only the job's requester or an admin (`account.role`) may:
+    403 otherwise. A job the CLI started has no row: on a server only an admin may cancel it."""
+    from dockitchen.server.busy import NotAllowed
     check("job", job)
     served = executor()
     if served is not None:
-        requester = current_requester.get()
+        admin = getattr(account, "role", None) == "admin"
         try:
-            return served[0].cancel(job, requester)
+            return served[0].cancel(job, current_requester.get(), is_admin=admin)
+        except NotAllowed as e:
+            raise ApiError(403, str(e)) from None
         except jobs.JobError as e:
             if not str(e).startswith("no job "):
                 raise ApiError(400, str(e)) from None
+        if not admin:
+            raise ApiError(403, "only an admin may cancel a job the command line started")
     return run_cli(["job", "cancel", job])
