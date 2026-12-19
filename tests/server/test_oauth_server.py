@@ -805,7 +805,9 @@ def test_consent_redirect_to_loopback_is_not_blocked_by_csp(served, monkeypatch)
     try:
         try:
             browser = pw.chromium.launch()
-        except Exception as e:       # noqa: BLE001 - no browser binary: skip, never fail
+        except Exception as e:       # noqa: BLE001 - skip only when the binary is missing
+            if "Executable doesn't exist" not in str(e):
+                raise
             pytest.skip(f"Playwright browsers not installed: {e}")
         page = browser.new_page()
         errors = []

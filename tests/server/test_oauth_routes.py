@@ -690,7 +690,9 @@ def test_signin_and_consent_in_a_browser(served, monkeypatch, decision):
         pw = _browser(monkeypatch)
         try:
             browser = pw.chromium.launch()
-        except Exception as e:       # noqa: BLE001 - no browser binary: skip, never fail
+        except Exception as e:       # noqa: BLE001 - skip only when the binary is missing
+            if "Executable doesn't exist" not in str(e):
+                raise
             pytest.skip(f"Playwright browsers not installed: {e}")
         page = browser.new_page()
         errors = []

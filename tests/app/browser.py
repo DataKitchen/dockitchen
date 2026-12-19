@@ -23,6 +23,19 @@ from .workspace import assert_states
 SKIP = "Playwright browsers not installed: uv run playwright install chromium"
 LOCAL_SCHEMES = ("file", "data", "blob", "about")
 
+# The autouse `_no_real_user_config` fixture points HOME at a temp dir for every test, and Playwright looks for its
+# browsers under HOME, so a launch made inside a test (the first to ask for the package-scoped `_chromium`) found none.
+# Pin the cache to the real one when this module is imported, before any test has changed HOME.
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path(os.path.expanduser("~")) / (
+    "Library/Caches/ms-playwright" if sys.platform == "darwin" else
+    "AppData/Local/ms-playwright" if sys.platform == "win32" else ".cache/ms-playwright")))
+
+
+def _skip_if_no_browser(e: Exception) -> None:
+    """Skip only when the browser executable is genuinely missing; any other launch failure is a real error."""
+    if "Executable doesn't exist" in str(e):
+        pytest.skip(SKIP)
+
 
 @dataclass
 class AppProc:
@@ -105,9 +118,10 @@ def _chromium():
     pw = pw_mod.sync_playwright().start()
     try:
         browser = pw.chromium.launch()
-    except Exception:       # noqa: BLE001 - no browser binary: skip, never fail
+    except Exception as e:
         pw.stop()
-        pytest.skip(SKIP)
+        _skip_if_no_browser(e)
+        raise
     yield browser
     browser.close()
     pw.stop()
