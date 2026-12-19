@@ -3,6 +3,8 @@ from sqlalchemy import create_engine, text
 
 from dockitchen.server import pg as pgmod
 
+from .harness import OWNER_PASSWORD, boot, free_port, start_uvicorn, stop_uvicorn  # noqa: F401 - re-exported
+
 
 @pytest.fixture(scope="module")
 def _pg_server(tmp_path_factory):
@@ -23,44 +25,7 @@ def pg(_pg_server):
     return _pg_server
 
 
-OWNER_PASSWORD = "correct horse battery"
-
-
 # ---- `served` (Task 13, C5): a single-user server on 127.0.0.1 in this process, on a copy of the app workspace.
-
-def free_port() -> int:
-    """A port nobody listens on now: bind port 0, read the port, close. Port 0 itself is never passed on."""
-    import socket
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def start_uvicorn(cfg, app):
-    """Run `app` with the same uvicorn settings as `dockitchen serve`, in a thread; returns once it listens."""
-    import threading
-    import time
-
-    import uvicorn
-
-    from dockitchen import server as server_mod
-    srv = uvicorn.Server(server_mod.uvicorn_config(cfg, app, log_level="warning"))
-    t = threading.Thread(target=srv.run, name=f"uvicorn-{cfg.instance}", daemon=True)
-    t.start()
-    deadline = time.time() + 30
-    while not srv.started:
-        if not t.is_alive() or time.time() > deadline:
-            srv.should_exit = True
-            raise AssertionError(f"uvicorn for {cfg.instance} never started")
-        time.sleep(0.02)
-    srv.thread = t
-    return srv
-
-
-def stop_uvicorn(srv) -> None:
-    srv.should_exit = True
-    srv.thread.join(timeout=30)
-
 
 @pytest.fixture(scope="session")
 def _served_ws(tmp_path_factory):
@@ -81,8 +46,6 @@ def served(request, tmp_path, monkeypatch):
     import os
     import shutil
 
-    from dockitchen import server as server_mod
-    from dockitchen.server.config import ModelSetting, ServerConfig
     monkeypatch.setenv("DOCKITCHEN_PORTS_DIR", str(tmp_path / "ports"))
     monkeypatch.setenv("DOCKITCHEN_SERVER", os.environ.get("DOCKITCHEN_SERVER", "1"))   # prepare() sets it: restore
     monkeypatch.setenv("WRITER_BACKEND", "fake")
@@ -98,25 +61,9 @@ def served(request, tmp_path, monkeypatch):
             monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
         else:
             root = workspace
-        port = free_port()
-        cfg = ServerConfig(state_dir=tmp_path / f"state-{instance}", workspace=root, instance=instance, port=port,
-                           single_user=True, public_url=f"http://127.0.0.1:{port}", models=ModelSetting(backend="fake"))
-        prepared = server_mod.prepare(cfg)
-        try:
-            from dockitchen.server import accounts, db
-            with db.session() as sess:      # what run() does after prepare when the terminal answers (C25)
-                owner = accounts.create(sess, "owner@example.com", "Owner", "local", "admin",
-                                        password=OWNER_PASSWORD, approved_by="owner")
-            app = server_mod.create_app(cfg, executor=prepared.executor, keys=prepared.keys,
-                                        mcp_keepalive_s=mcp_keepalive_s)
-            if routes is not None:
-                routes(app)
-            srv = start_uvicorn(cfg, app)
-        except BaseException:
-            prepared.close()
-            raise
-        running.append((srv, prepared))
-        return {"cfg": cfg, "url": cfg.public_url, "port": port, "server": srv, "owner": owner, "app": app}
+        info, prepared = boot(tmp_path / f"state-{instance}", root, instance, routes, mcp_keepalive_s)
+        running.append((info["server"], prepared))
+        return info
 
     yield start
     for srv, prepared in reversed(running):

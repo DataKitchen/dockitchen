@@ -68,6 +68,7 @@ from dockitchen.engine.progress import ENV as PROGRESS_ENV
 from dockitchen.engine.progress import PREFIX as PROGRESS
 
 DIR = ".dockitchen/jobs"
+LIVE = ("queued", "running")     # a job in either is live: it holds its document (the one place that says so)
 USAGE_LIMIT_EXIT = 75       # backends/limits.py has the same value (a test holds them equal); not imported: the backends register on import
 ID_RE = re.compile(r"j\d{8}-\d{6}-[0-9a-f]{6}")
 FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -210,7 +211,9 @@ def _live_on(jobs_dir: Path, doc: str) -> str | None:
             job = _load(d)
         except JobError:
             continue
-        if job.get("doc") == doc and job.get("status") == "running" and _alive(job, d):
+        if job.get("doc") != doc:
+            continue
+        if job.get("status") == "queued" or (job.get("status") == "running" and _alive(job, d)):
             return d.name
     return None
 

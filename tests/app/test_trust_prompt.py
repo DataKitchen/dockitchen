@@ -155,7 +155,7 @@ def test_run_it_drops_the_step_the_refused_job_added_then_starts_it_again(f):
     calls = [["add", jc.DOC, "python", "--run=code/step.py", "--after=s001"], ["run", jc.DOC, "{step}"]]
     first = jobs.start(f.root, "test", jc.DOC, calls, estimate_calls=0, stop_on=1)
     deadline = time.monotonic() + 60
-    while jobs.status(first["job"], f.root)["status"] == "running" and time.monotonic() < deadline:
+    while jobs.status(first["job"], f.root)["status"] in ("running", "queued") and time.monotonic() < deadline:
         time.sleep(0.1)
     added = jobs.status(first["job"], f.root)["added_steps"]
     assert jobs.status(first["job"], f.root)["status"] == "failed" and len(added) == 1
@@ -166,7 +166,7 @@ def test_run_it_drops_the_step_the_refused_job_added_then_starts_it_again(f):
         r = post(app, "/api/trust/approve", {"sha256": [item["sha256"]], "job": first["job"]})
         assert r.status == 200, r.text()
         again = r.json()["job"]
-        while jobs.status(again, f.root)["status"] == "running" and time.monotonic() < deadline:
+        while jobs.status(again, f.root)["status"] in ("running", "queued") and time.monotonic() < deadline:
             time.sleep(0.1)
     st = jobs.status(again, f.root)
     assert st["status"] == "done", st
@@ -179,7 +179,7 @@ def _refused_job(f: jc.Fixture) -> tuple[str, list[str]]:
     calls = [["add", jc.DOC, "python", "--run=code/step.py", "--after=s001"], ["run", jc.DOC, "{step}"]]
     first = jobs.start(f.root, "test", jc.DOC, calls, estimate_calls=0, stop_on=1)
     deadline = time.monotonic() + 60
-    while jobs.status(first["job"], f.root)["status"] == "running" and time.monotonic() < deadline:
+    while jobs.status(first["job"], f.root)["status"] in ("running", "queued") and time.monotonic() < deadline:
         time.sleep(0.1)
     st = jobs.status(first["job"], f.root)
     assert st["status"] == "failed" and len(st["added_steps"]) == 1, st
@@ -191,7 +191,7 @@ def test_run_it_takes_only_the_job_that_asked(f):
     job, added = _refused_job(f)
     other = jobs.start(f.root, "test", jc.DOC, [["status", jc.DOC]], estimate_calls=0)["job"]
     deadline = time.monotonic() + 60
-    while jobs.status(other, f.root)["status"] == "running" and time.monotonic() < deadline:
+    while jobs.status(other, f.root)["status"] in ("running", "queued") and time.monotonic() < deadline:
         time.sleep(0.1)
     with running(f.root) as app:
         [item] = get(app, "/api/trust/pending").json()["pending"]

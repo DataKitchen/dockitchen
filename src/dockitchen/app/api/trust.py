@@ -37,7 +37,7 @@ def _live_at(job: dict, asked: float | None) -> bool:
     started = jobs._parse_time(job.get("started_at"))
     if asked is None or started is None or started > asked:
         return False
-    if job.get("status") == "running":
+    if job.get("status") in jobs.LIVE:
         return True
     finished = jobs._parse_time(job.get("finished_at"))
     return finished is not None and finished >= asked
@@ -107,7 +107,7 @@ def _ended(job_id: str, root: Path) -> bool:
     deadline = time.monotonic() + END_WAIT
     while True:
         try:
-            if jobs.status(job_id, root)["status"] != "running":
+            if jobs.status(job_id, root)["status"] not in jobs.LIVE:
                 return True
         except jobs.JobError:
             return True             # gone: _restart says so

@@ -1,4 +1,7 @@
-"""The app's security gate (Step 2.5, Design call 1): raw requests against a server on 127.0.0.1:0 with a known
+"""LEGACY: the old `dockitchen app` gate, kept until the old app is retired (Task 25b), where this file is deleted. The web
+app on `dockitchen serve` has its own: tests/server/test_web_security.py.
+
+The app's security gate (Step 2.5, Design call 1): raw requests against a server on 127.0.0.1:0 with a known
 token. Each test forges what a hostile page or a DNS-rebinding attack would send."""
 from __future__ import annotations
 
@@ -10,7 +13,7 @@ import pytest
 
 from dockitchen.app import security
 
-from .http import TOKEN, cookie, get, post, request, running, static_dir, write_headers
+from .legacy_http import TOKEN, cookie, get, post, request, running, static_dir, write_headers
 
 CSP = ("default-src 'self'; script-src 'self' 'nonce-{n}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
@@ -241,3 +244,42 @@ def test_static_files_stay_inside_the_folder(app, tmp_path):
 def test_absolute_form_request_target_refused(app):
     r = request(app.port, "GET", "http://evil.example/api/workspace", cookie(app))
     assert r.status in (400, 421)
+
+
+# ---------- the old app in a browser: core.js still sends the launch token (Task 16 made it choose between two) ----------
+
+def test_old_app_page_uses_the_launch_token_not_a_csrf_meta(page, tmp_workspace):
+    """core.js reads `dk-csrf` first (the server) and `dk-token` otherwise (this app): in a browser on the old app the
+    token header is X-DocKitchen-Token, a change goes through, and a wrong token is still refused."""
+    import os
+    import signal
+    import subprocess
+    import sys
+
+    ws = tmp_workspace()
+    env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(ws)}
+    p = subprocess.Popen([sys.executable, "-m", "dockitchen", "app", "--no-browser", "--port", "0"], cwd=ws, env=env,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        line = p.stdout.readline()
+        assert line.startswith("DocKitchen app: http://127.0.0.1:"), line + p.stderr.read()
+        link = line.split(": ", 1)[1].strip()
+        origin = link.split("/?t=")[0]
+        page.dk_allowed.add(origin)
+        page.goto(link)
+        page.wait_for_selector("html[data-dk-ready]")
+        assert page.evaluate("() => !!document.querySelector('meta[name=dk-token]')")
+        assert page.evaluate("() => !document.querySelector('meta[name=dk-csrf]')")
+        sent = []
+        page.on("request", lambda r: sent.append(r.headers) if r.url.endswith("/api/docs/nothing/delete") else None)
+        out = page.evaluate("""async () => {
+          try { await DK.api('/api/docs/nothing/delete', {method: 'POST', body: {}}); return 'ok'; }
+          catch (e) { return e.status; }
+        }""")
+        assert out != 403 and out != 401, out              # passed the gate: the document is simply not there
+        assert sent and sent[0].get("x-dockitchen-token") == link.split("?t=")[1]
+        assert "x-dockitchen-csrf" not in sent[0]
+        assert page.evaluate("() => DK.api('/api/workspace').then((w) => w.root)") == str(ws.resolve())
+    finally:
+        p.send_signal(signal.SIGINT)
+        p.communicate(timeout=20)

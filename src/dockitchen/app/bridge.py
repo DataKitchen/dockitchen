@@ -32,12 +32,21 @@ from dockitchen.app.routes import PARAMS, ApiError
 _lock = threading.RLock()
 current_requester: ContextVar[Requester | None] = ContextVar("current_requester", default=None)
 _root: Path | None = None
+_submit = None          # the server's `Executor.submit`, when this process is one (`set_executor`)
+_backend = ""           # the backend every job of that server runs on (`config.resolved_backend`)
 _STILL_RUNNING = re.compile(r"job (\S+) is still running on ")
 
 
 def set_root(root: Path) -> None:
     global _root
     _root = Path(root).resolve()
+
+
+def set_executor(submit, backend: str) -> None:
+    """On a server: every job `start_job` starts is handed to `submit` (the executor: its busy answer, its budgets, its
+    caps) as a `jobs.JobRequest` for `backend`, as the MCP tools do. `set_executor(None, "")` goes back to `jobs.start`."""
+    global _submit, _backend
+    _submit, _backend = submit, backend
 
 
 def root() -> Path:
@@ -121,6 +130,8 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
                         raise ApiError(400, "{step} needs a call before it, to give the step")
                 elif m.group(1) not in files:
                     raise ApiError(400, f"{m.group(0)} names a file this job was not given")
+    if _submit is not None:
+        return _submit_job(tool, doc, calls, files, estimate_calls, stop_on)
     try:
         return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on, current_requester.get())
     except jobs.JobError as e:
@@ -128,3 +139,29 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
         if m:
             raise ApiError(409, str(e), job=m.group(1)) from None
         raise ApiError(400, str(e)) from None
+
+
+def _submit_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str], estimate_calls: int | None,
+                stop_on: int) -> dict:
+    """The server's way: a `JobRequest` for the resolved backend, asked by the signed-in account, to the executor.
+    A busy document is 409 (`{"error": line, "job": id, ...}`), a budget that does not allow it 429."""
+    from dockitchen.server.busy import BudgetExceeded, Busy
+    requester = current_requester.get()
+    if requester is None:                       # fail closed: a job always belongs to an account
+        raise ApiError(403, "a job needs the account that asks for it")
+    if doc is not None and (root() / jobs.DIR).is_dir():    # a job started outside the executor (the CLI) is busy too
+        live = jobs._live_on(root() / jobs.DIR, doc)
+        if live:
+            raise ApiError(409, f"job {live} is still running on {doc}", job=live)
+    req = jobs.JobRequest(tool=tool, doc=doc, calls=calls, files=files, requester=requester, backend=_backend,
+                          estimate_calls=estimate_calls or 0, stop_on=stop_on)
+    try:
+        started = _submit(req)
+    except Busy as e:
+        raise ApiError(409, e.result["line"], **{k: v for k, v in e.result.items() if k != "line"}) from None
+    except BudgetExceeded as e:
+        raise ApiError(429, e.result.get("line", "over budget"),
+                       **{k: v for k, v in e.result.items() if k != "line"}) from None
+    except jobs.JobError as e:
+        raise ApiError(400, str(e)) from None
+    return {**started, "estimate_calls": estimate_calls}

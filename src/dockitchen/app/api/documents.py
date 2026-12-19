@@ -86,7 +86,7 @@ def block(doc: str, s: dict | None = None) -> str | None:
     if (s["published"] is not None) if s is not None else _has_publish_record(doc):
         return "Published documents cannot be deleted"
     live = (s["job"] is not None) if s is not None else any(
-        j.get("doc") == doc and j.get("status") == "running" for j in jobs.list_jobs(settings().root))
+        j.get("doc") == doc and j.get("status") in jobs.LIVE for j in jobs.list_jobs(settings().root))
     if live:
         return f"A job is still running on {doc}."
     who = claims.holder(doc)

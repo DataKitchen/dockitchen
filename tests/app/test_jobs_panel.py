@@ -262,16 +262,8 @@ def test_job_outlives_app_and_shows_in_next(env, blocking, tmp_path):
         first.stop()
     second = app_server(env.root, env.env)
     try:
-        import http.client
-        port = int(second.url.rsplit(":", 1)[1])
-        token = second.link.split("?t=", 1)[1]
-
         def listed():
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
-            conn.request("GET", "/api/jobs", headers={"Cookie": f"dk_{port}={token}", "Host": f"127.0.0.1:{port}"})
-            rows = json.loads(conn.getresponse().read())["jobs"]
-            conn.close()
-            return {j["job"]: j for j in rows}
+            return {j["job"]: j for j in get(second, "/api/jobs").json()["jobs"]}
         assert listed()[job]["status"] == "running"
         blocking.release()
         end = time.monotonic() + 60
@@ -289,15 +281,10 @@ def test_ctrl_c_leaves_the_apps_job_running_and_next_app_shows_its_result(env, b
     worker goes on and finishes with no app running; the next app lists the job as done."""
     if portable.WINDOWS:
         pytest.skip("POSIX process groups")
-    from types import SimpleNamespace
-
-    def handle(p):
-        return SimpleNamespace(port=int(p.url.rsplit(":", 1)[1]), token=p.link.split("?t=", 1)[1])
-
     env.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
     first = app_server(env.root, env.env, new_session=True)
     try:
-        r = post(handle(first), "/api/docs/alpha/draft")
+        r = post(first, "/api/docs/alpha/draft")
         assert r.status == 200, r.text
         job = r.json()["job"]
         end = time.monotonic() + 60
@@ -315,7 +302,7 @@ def test_ctrl_c_leaves_the_apps_job_running_and_next_app_shows_its_result(env, b
         time.sleep(0.1)
     second = app_server(env.root, env.env)
     try:
-        rows = {j["job"]: j for j in get(handle(second), "/api/jobs").json()["jobs"]}
+        rows = {j["job"]: j for j in get(second, "/api/jobs").json()["jobs"]}
         assert rows[job]["status"] == "done", jobs.result(job, env.root)
         assert rows[job]["label"] == "First draft"
     finally:
@@ -481,3 +468,20 @@ def test_cancelled_copy_says_what_was_kept(env):
     assert detail(ran_steps=["s001"], dropped=[]) == "Stopped. Kept what finished: s001."
     assert detail(added_steps=["s2", "s3"], ran_steps=["s2"], dropped=["s3"]) == "Stopped. Kept what finished: s2."
     assert detail() == "Stopping. Removing the steps it had not finished."
+
+
+def test_a_queued_job_shows_as_running_in_the_panel(page, jproc, jws):
+    """The server has accepted it and not started it: the count, the row and the document's bar all treat it as live."""
+    from dockitchen.identity import Requester
+    req = jobs.JobRequest(tool="review", doc="alpha", calls=[["status", "alpha"]], files={},
+                          requester=Requester("pat", "Pat", "pat@example.com", "app", "acct"), backend="fake",
+                          estimate_calls=4, stop_on=1)
+    job = jobs.enqueue(jws.root, req)
+    reload(page, jproc)
+    page.wait_for_function("() => document.querySelector('#jobcount').textContent === '· 1 running'")
+    open_panel(page)
+    r = row(page, job)
+    assert r.get_attribute("data-status") == "queued" and r.locator(".l1 .r").inner_text() == "Queued"
+    assert r.locator(".l3 span").inner_text() == "Waiting to start"
+    open_app(page, jproc, "/docs/alpha")
+    page.wait_for_function("() => window.DK && DK.jobs && DK.jobs.running && !!DK.jobs.running('alpha')")
