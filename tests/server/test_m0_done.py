@@ -45,6 +45,14 @@ def write_config(base: Path, instance: str, port: int) -> Path:
     return f
 
 
+def seed_owner(cfg_file: Path, env: dict) -> None:
+    """`run()` refuses to serve with no account and no terminal (Task 14): make the owner the documented way."""
+    r = subprocess.run([sys.executable, "-m", "dockitchen", "serve", "--config", str(cfg_file), "admin", "add",
+                        "owner@example.com", "--password-stdin"], input="correct horse battery\n",
+                       capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+    assert r.returncode == 0, r.stderr
+
+
 class Serve:
     """A `dockitchen serve` subprocess; `ready` is set when it printed its ready line."""
 
@@ -93,6 +101,7 @@ def env(tmp_path):
 
 def test_second_serve_same_state_dir_refused(tmp_path, env):
     f = write_config(tmp_path, "solo", free_port())
+    seed_owner(f, env)
     first = Serve(f, env)
     try:
         assert first.wait_ready().split()[1] == "solo"
@@ -115,6 +124,8 @@ def test_check_only_returns_0_after_claiming_the_port(tmp_path, env):
 
 def test_two_instances_isolated_m0(tmp_path, env):
     fa, fb = write_config(tmp_path, "a", free_port()), write_config(tmp_path, "b", free_port())
+    seed_owner(fa, env)
+    seed_owner(fb, env)
     ca = server_config.load(type("A", (), {"config": str(fa)})())
     cb = server_config.load(type("A", (), {"config": str(fb)})())
     a, b = Serve(fa, env), Serve(fb, env)

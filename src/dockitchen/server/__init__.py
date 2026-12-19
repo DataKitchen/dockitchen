@@ -176,8 +176,26 @@ class _Shutdown(BaseException):
     """SIGTERM or SIGINT arrived while the server was starting."""
 
 
+class _NoOwner(Exception):
+    """No account exists and nobody can be asked to make one."""
+
+
+def _ask_terminal(prompt: str) -> str:
+    if not sys.stdin.isatty():
+        raise _NoOwner("no owner yet: run `dockitchen serve --config <f> admin add <email> --password-stdin` first")
+    return input(prompt)
+
+
+def _owner_and_admins(cfg: config_mod.ServerConfig) -> None:
+    """C25 step 2: the owner (asked on the terminal, only when no account exists), then the configured admins."""
+    from dockitchen.server import accounts, db
+    with db.session() as sess:
+        accounts.ensure_owner(sess, _ask_terminal)
+        accounts.ensure_admins(sess, cfg.admins)
+
+
 def run(cfg: config_mod.ServerConfig) -> int:
-    """`prepare` (C25 step 1); Task 14 adds the owner and admins and Task 18 housekeeping here (step 2); `create_app`
+    """`prepare` (C25 step 1); the owner and admins; Task 18 adds housekeeping here (step 2); `create_app`
     (step 3); uvicorn (step 4), which starts and stops the executor in the app's lifespan. Prints
     `ready <instance> <port>` once it listens. Exit 0 on a clean stop, 2 on a refusal, 1 when it cannot listen."""
     import uvicorn
@@ -220,8 +238,9 @@ def run(cfg: config_mod.ServerConfig) -> int:
         try:
             gate.trusted_proxies(cfg)       # refused here, before prepare() starts Postgres
             prepared = prepare(cfg, held)
+            _owner_and_admins(cfg)
             app = create_app(cfg, executor=prepared.executor, keys=prepared.keys)
-        except (ValueError, statedir.AlreadyRunning, statedir.PortTaken) as e:
+        except (ValueError, statedir.AlreadyRunning, statedir.PortTaken, _NoOwner) as e:
             print(f"dockitchen serve: {e}", file=sys.stderr)
             return 2
         server = _Server(uvicorn_config(cfg, app))
