@@ -16,10 +16,12 @@ adds none, it only puts `request.state.csp_nonce` on the `<script>` tags of the 
 it). A route registered with `role=` (Task 30) also runs `gate.require_role(role)` as a route dependency, before its
 handler and before its body is read.
 
-The workspace's built site is previewed at `/preview/` (Task 33), in both modes, on this port: behind a session like
-any page, only files inside the build folder (`preview_file`: no `..`, no absolute path, no dot-file, no symlink that
-leaves it), and under `middleware.PREVIEW_CSP`, a sandbox without `allow-same-origin`, so the site's own script never
-runs as this origin.
+The workspace's built site is previewed at `/preview/` (Task 33), in both modes, on this port: a signed-in
+`/preview/<path>` is a 303 to the capability URL `/preview/c/<cap>/<path>` (`preview_cap`), which serves only files
+inside the build folder (`preview_file`: no `..`, no absolute path, no dot-file, no symlink that leaves it), read
+only, all under `middleware.PREVIEW_CSP`, a sandbox without `allow-same-origin`, so the site's own script never runs
+as this origin. The capability is what lets the sandboxed page's own images, styles and scripts load: they arrive
+cross-site without the session cookie (`add_preview`).
 
 The files of `static/` need a session too (they are served by `StaticFiles` behind `_Static`; a dot-file or a name
 outside `routes.PARAMS["path"]` is a 404, as in 2.5). The app's state is process-wide (`bridge` root, the event
@@ -47,16 +49,37 @@ from starlette.staticfiles import StaticFiles
 from dockitchen.app import applink, bridge, routes, site, watch
 from dockitchen.app.routes import ApiError, Raw, Request, Stream
 from dockitchen.identity import Requester, normalize
-from dockitchen.server import gate, sessions
+from dockitchen.server import gate, preview_cap, sessions
 from dockitchen.server.config import ServerConfig
 
 LOG = logging.getLogger("dockitchen.server.web")
 
 SAFE = ("GET", "HEAD")
 PREVIEW = "/preview"
-# A root-relative link or source in a preview page (`href="/answers/x/"`, never `//host/...`): the site is built to be
-# served at `/`, so the preview prefixes these with `/preview` to keep the reader inside it.
-_ROOT_LINK = re.compile(r"""(\s(?:href|src|action|poster)\s*=\s*["']?)/(?![/\\])""", re.I)
+PREVIEW_CAP = PREVIEW + "/c"        # + "/<cap>/<path>": what the preview's pages and subresources are served from
+# Root-relative URLs in a preview page (`href="/answers/x/"`, never `//host/...`): the site is built to be served at
+# `/`, so the preview prefixes them with `/preview/c/<cap>` to keep the reader, and the page's own images, styles and
+# scripts, inside it. Attributes, srcset candidates, and CSS url() in a style attribute, an inline <style> or a .css file.
+_ROOT_LINK = re.compile(r"""(\s(?:href|src|action|formaction|poster)\s*=\s*["']?)/(?![/\\])""", re.I)
+_SRCSET = re.compile(r"""(\ssrcset\s*=\s*)(["'])(.*?)\2""", re.I | re.S)
+_SRCSET_URL = re.compile(r"""(^|,)(\s*)/(?![/\\])""")
+_CSS_URL = re.compile(r"""(url\(\s*["']?)/(?![/\\])""", re.I)
+_STYLE_BLOCK = re.compile(r"""(<style\b[^>]*>)(.*?)(</style\s*>)""", re.I | re.S)
+_STYLE_ATTR = re.compile(r"""(\sstyle\s*=\s*)("[^"]*"|'[^']*')""", re.I)
+
+
+def rewrite_css(text: str, prefix: str) -> str:
+    """`url(/x)` in CSS, as `url(<prefix>/x)`."""
+    return _CSS_URL.sub(lambda m: m.group(1) + prefix + "/", text)
+
+
+def rewrite_html(text: str, prefix: str) -> str:
+    """A preview page's root-relative URLs, with `prefix` (`/preview/c/<cap>`) in front (see `_ROOT_LINK`)."""
+    text = _ROOT_LINK.sub(lambda m: m.group(1) + prefix + "/", text)
+    text = _SRCSET.sub(lambda m: m.group(1) + m.group(2) + _SRCSET_URL.sub(
+        lambda u: u.group(1) + u.group(2) + prefix + "/", m.group(3)) + m.group(2), text)
+    text = _STYLE_BLOCK.sub(lambda m: m.group(1) + rewrite_css(m.group(2), prefix) + m.group(3), text)
+    return _STYLE_ATTR.sub(lambda m: m.group(1) + rewrite_css(m.group(2), prefix), text)
 _TOKEN_META = re.compile(r'<meta\s+name="dk-token"[^>]*>', re.I)
 _SCRIPT = re.compile(r"<script\b([^>]*)>", re.I)
 _NONCE_ATTR = re.compile(r"""\snonce\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", re.I)
@@ -310,39 +333,84 @@ def preview_file(out: Path, rel: str) -> tuple[Path, bool] | None:
     return (target, folder) if target.is_file() else None
 
 
+def _account_active(sessionmaker, account_id) -> bool:
+    from dockitchen.server.models import Account
+    with sessionmaker() as d:
+        account = d.get(Account, account_id)
+        return account is not None and account.state == "active"
+
+
 def add_preview(app: FastAPI) -> None:
-    """`GET|HEAD /preview/{path}`: a file of the site build, for a signed-in account only (a page without a session is
-    a 303 to `/signin`). A folder serves its `index.html`, and one named without its trailing slash is a 307 to it, so
-    the page's relative links resolve; an HTML page's root-relative links get the `/preview` prefix (`_ROOT_LINK`).
-    Anything else is a 404."""
+    """The site preview (Task 33; capability URLs since fix round 1, see `preview_cap`).
+
+    - `GET|HEAD /preview/{path}` needs a session (a page without one is a 303 to `/signin`). For a file of the build it
+      answers a 303 to `/preview/c/<cap>/{path}` (the query kept; a folder named without its slash gets it); anything
+      else is a 404.
+    - `GET|HEAD /preview/c/{cap}/{path}` needs no session, only a capability that verifies (this instance, not
+      expired) for an account that is still active; any other cap is a 303 back to `/preview/{path}`, never content.
+      A folder serves its `index.html` (a 307 adds a missing slash), HTML and CSS get their root-relative URLs prefixed
+      (`rewrite_html`, `rewrite_css`), anything else goes out as it is. Nothing here takes a write: other methods are
+      405 (and the gate refuses them cross-site).
+    """
     def missing() -> Response:
         return JSONResponse({"error": "no such page in the site preview"}, 404)
 
-    async def preview(request: HttpRequest, path: str = "", ws=Depends(gate.require_session)) -> Response:
+    def redirect(url: str, status: int, query: str = "") -> Response:
+        return RedirectResponse(url + (f"?{query}" if query else ""), status, headers={"Cache-Control": "no-store"})
+
+    async def find(request: HttpRequest, path: str):
         out = request.app.state.web.site_out
-        found = await run_in_threadpool(preview_file, out, path) if out is not None else None
+        return await run_in_threadpool(preview_file, out, path) if out is not None else None
+
+    async def preview(request: HttpRequest, path: str = "", ws=Depends(gate.require_session)) -> Response:
+        found = await find(request, path)
+        if found is None:
+            return missing()
+        slash = "/" if found[1] and path and not path.endswith("/") else ""
+        cap = preview_cap.issue(request.app.state.keys.token, request.app.state.cfg.instance, ws.account.id)
+        return redirect(f"{PREVIEW_CAP}/{cap}/{quote(path)}{slash}", 303, request.url.query)
+
+    async def capable(request: HttpRequest, cap: str) -> bool:
+        account = preview_cap.verify(request.app.state.keys.token, request.app.state.cfg.instance, cap)
+        return account is not None and await run_in_threadpool(_account_active, request.app.state.sessionmaker,
+                                                               account)
+
+    async def by_cap(request: HttpRequest, cap: str, path: str = "") -> Response:
+        if not await capable(request, cap):
+            return redirect(f"{PREVIEW}/{quote(path)}", 303, request.url.query)
+        found = await find(request, path)
         if found is None:
             return missing()
         target, folder = found
+        prefix = f"{PREVIEW_CAP}/{cap}"
         if folder and path and not path.endswith("/"):
-            return RedirectResponse(f"{PREVIEW}/{quote(path)}/", 307, headers={"Cache-Control": "no-store"})
-        headers = {"Cache-Control": "no-cache"}
-        if target.suffix.lower() in (".html", ".htm"):
+            return redirect(f"{prefix}/{quote(path)}/", 307, request.url.query)
+        headers = {"Cache-Control": "private, no-cache"}
+        suffix = target.suffix.lower()
+        if suffix in (".html", ".htm", ".css"):
             try:
                 text = await run_in_threadpool(target.read_text, encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 text = None
+            if text is not None and suffix == ".css":
+                return Response(rewrite_css(text, prefix), media_type="text/css; charset=utf-8", headers=headers)
             if text is not None:
-                return Response(_ROOT_LINK.sub(lambda m: m.group(1) + PREVIEW + "/", text),
-                                media_type="text/html; charset=utf-8", headers=headers)
+                return Response(rewrite_html(text, prefix), media_type="text/html; charset=utf-8", headers=headers)
         return FileResponse(target, headers=headers)
 
-    async def bare(request: HttpRequest, ws=Depends(gate.require_session)) -> Response:
-        return RedirectResponse(PREVIEW + "/", 307, headers={"Cache-Control": "no-store"})
+    async def cap_bare(request: HttpRequest, cap: str) -> Response:
+        if not await capable(request, cap):
+            return redirect(PREVIEW + "/", 303)
+        return redirect(f"{PREVIEW_CAP}/{cap}/", 307)
 
-    app.add_api_route(PREVIEW + "/{path:path}", preview, methods=["GET", "HEAD"], include_in_schema=False,
-                      name="preview")
-    app.add_api_route(PREVIEW, bare, methods=["GET", "HEAD"], include_in_schema=False, name="preview:bare")
+    async def bare(request: HttpRequest, ws=Depends(gate.require_session)) -> Response:
+        return redirect(PREVIEW + "/", 307)
+
+    opts = {"methods": ["GET", "HEAD"], "include_in_schema": False}
+    app.add_api_route(PREVIEW_CAP + "/{cap}/{path:path}", by_cap, name="preview:cap", **opts)
+    app.add_api_route(PREVIEW_CAP + "/{cap}", cap_bare, name="preview:cap-bare", **opts)
+    app.add_api_route(PREVIEW + "/{path:path}", preview, name="preview", **opts)
+    app.add_api_route(PREVIEW, bare, name="preview:bare", **opts)
 
 
 def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:

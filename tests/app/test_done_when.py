@@ -25,7 +25,7 @@ import pytest
 import yaml
 
 from .browser import app_server, open_app
-from .http import get
+from .http import preview_get
 from .test_actions_page import confirm, settled, start_job, wait_done
 from .test_doc_page import canvas
 
@@ -260,7 +260,7 @@ def _flow(page, proc, ws: Path, env: dict, short: str) -> None:
     end = time.time() + 60
     while True:                                  # the app rebuilds its site after the publish job
         try:                                     # the preview needs the session, as every page does
-            r = get(proc, f"/preview/answers/{SLUG}/", timeout=5)
+            r = preview_get(proc, f"/preview/answers/{SLUG}/", timeout=5)
             if r.status == 200 and QUESTION.replace("?", "") in r.text:
                 break
         except OSError:

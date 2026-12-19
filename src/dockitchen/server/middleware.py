@@ -25,6 +25,9 @@ CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 
 PREVIEW_CSP = ("sandbox allow-scripts allow-popups allow-forms; default-src 'self' data: blob: 'unsafe-inline'; "
                "img-src * data:; frame-ancestors 'self'")
 PREVIEW_PATH = "/preview"
+# The capability URLs under it (`preview_cap`) are requested by an opaque-origin page, which `same-origin` CORP would
+# refuse: they carry `Cross-Origin-Resource-Policy: cross-origin` (they hold only what the cap already grants).
+PREVIEW_CAP_PREFIX = "/preview/c/"
 STATIC_HEADERS = (
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
@@ -63,6 +66,8 @@ def security_headers(nonce: str, *, path: str = "", hsts: bool = False) -> list[
     if path in NO_FRAME_PATHS:
         csp = csp.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
         static = tuple((k, b"DENY" if k == b"x-frame-options" else v) for k, v in STATIC_HEADERS)
+    if path.startswith(PREVIEW_CAP_PREFIX):
+        static = tuple((k, b"cross-origin" if k == b"cross-origin-resource-policy" else v) for k, v in static)
     out = [(b"content-security-policy", csp.encode()), *static]
     if hsts:
         out.append((b"strict-transport-security", HSTS))

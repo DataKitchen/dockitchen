@@ -253,6 +253,18 @@ def _top_level_link(scope: Scope) -> bool:
             and one(b"sec-fetch-dest") == "document")
 
 
+# The site preview's capability URLs (`preview_cap`, Task 33 fix round 1). A sandboxed preview page has an opaque
+# origin, so its own image, stylesheet and script requests arrive cross-site (and, from a module script, with
+# `Origin: null`) and without the session cookie. A GET or HEAD under this exact prefix skips the cross-site and Origin
+# refusals; the route serves it only for a valid capability and never changes anything. Nothing else is exempt.
+PREVIEW_CAP_PREFIX = "/preview/c/"
+
+
+def _preview_cap_read(scope: Scope) -> bool:
+    return (scope["type"] == "http" and scope.get("method") in SAFE
+            and scope.get("path", "").startswith(PREVIEW_CAP_PREFIX))
+
+
 def _bearer_path(path: str) -> bool:
     return path == "/mcp" or path.startswith("/mcp/")
 
@@ -267,6 +279,8 @@ class RequestGate:
       provider's redirect). That is safe because a GET changes nothing and the session cookie is SameSite=Lax;
       a cross-site fetch, form post, frame or subresource is still refused;
     - an `Origin` that is not this instance's: 403;
+    - the one exception to the two rules above: a GET or HEAD under `PREVIEW_CAP_PREFIX` (the site preview's
+      capability URLs, read only, which a sandboxed preview page requests cross-site with `Origin: null`);
     - every method but GET and HEAD: `Origin` present and `Content-Type: application/json`, else 403. A form post
       cannot carry a JSON content type, so no HTML form on another site, or this one, can make a change. `/mcp`
       (bearer only, see the module docstring) skips this rule alone;
@@ -292,8 +306,9 @@ class RequestGate:
             await _denied(scope, "cross-origin request (OPTIONS)")
             await _refuse(scope, send, 403, "cross-origin requests are refused")
             return
+        cap_read = _preview_cap_read(scope)
         site = (_header_values(scope, b"sec-fetch-site") or [None])[0]
-        if site is not None and site.strip().lower() not in ("same-origin", "none") and not _top_level_link(scope):
+        if not cap_read and site is not None and site.strip().lower() not in ("same-origin", "none") and not _top_level_link(scope):
             await _denied(scope, "cross-site request")
             await _refuse(scope, send, 403, "cross-site requests are refused")
             return
@@ -301,7 +316,7 @@ class RequestGate:
         machine = scope["type"] == "http" and path in MACHINE_PATHS
         bearer = _bearer_path(path)
         origin = (_header_values(scope, b"origin") or [None])[0]
-        if not machine and origin is not None and origin.strip().lower() not in self.origins:
+        if not machine and not cap_read and origin is not None and origin.strip().lower() not in self.origins:
             await _denied(scope, "request from another origin")
             await _refuse(scope, send, 403, "requests from another origin are refused")
             return

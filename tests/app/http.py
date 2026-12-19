@@ -135,6 +135,16 @@ def get(app, path: str, **kw) -> Response:
     return request(app.port, "GET", path, {**cookie(app), **kw.pop("headers", {})}, **kw)
 
 
+def preview_get(app, path: str, **kw) -> Response:
+    """GET a `/preview/` path as a browser does: the session's 303 to the capability URL (`/preview/c/<cap>/...`),
+    followed without the cookie, as a sandboxed page's own requests come."""
+    r = get(app, path, **kw)
+    loc = r.header("Location") or ""
+    if r.status == 303 and loc.startswith("/preview/c/"):
+        return request(app.port, "GET", loc, **kw)
+    return r
+
+
 def post(app, path: str, obj=None, **kw) -> Response:
     return request(app.port, "POST", path, write_headers(app, **kw.pop("headers", {})),
                    json.dumps(obj if obj is not None else {}), **kw)

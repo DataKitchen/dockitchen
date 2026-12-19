@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from app.http import Live, cookie, get, post, request, sign_in_raw
+from app.http import Live, cookie, get, post, preview_get, request, sign_in_raw
 from dockitchen import portable
 from dockitchen.app import applink, events, routes
 
@@ -190,7 +190,7 @@ def test_stale_app_json_ignored(tmp_path):
     d.mkdir(parents=True)
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait()
-    (d / "app.json").write_text(json.dumps({"pid": gone.pid, "port": 4321, "site_port": None}))
+    (d / "app.json").write_text(json.dumps({"pid": gone.pid, "port": 4321}))
     assert applink.app_link(ws) is None
     import socket
     with socket.socket() as srv:            # a live pid and a port that accepts: a server
@@ -241,13 +241,15 @@ def test_site_preview_on_the_apps_port(served, tmp_path, monkeypatch):
     out = s["app"].state.web.site_out
     assert app.site_url == f"http://127.0.0.1:{app.port}/preview"
     assert out.is_dir() and ws not in out.parents
-    r = get(app, "/preview/")
+    r = preview_get(app, "/preview/")
     assert r.status == 200 and "Hello from the site." in r.text
     assert r.header("X-Content-Type-Options") == "nosniff"
     assert request(app.port, "POST", "/preview/", {"Content-Type": "application/json"}, "{}").status in (403, 405)
     assert request(app.port, "GET", "/preview/", cookie(app), host="evil.example").status == 421
     assert get(app, "/preview/../../etc/passwd").status == 404
-    assert request(app.port, "HEAD", "/preview/", cookie(app)).body == b""
+    head = request(app.port, "HEAD", "/preview/", cookie(app))
+    assert head.status == 303 and head.body == b""
+    assert request(app.port, "HEAD", head.header("Location")).body == b""
     s["app"].state.web.stopping.set()
     web.stop(s["app"])
     assert not out.exists()

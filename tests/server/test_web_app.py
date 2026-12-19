@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.http import Live, cookie, get, post, request, sign_in_raw, write_headers
+from app.http import Live, cookie, get, post, preview_get, request, sign_in_raw, write_headers
 from dockitchen import portable
 from dockitchen.app import bridge, events, routes
 from dockitchen.app.routes import ApiError, Raw
@@ -165,7 +165,7 @@ def test_the_site_preview_is_on_the_apps_port_and_read_only(served, tmp_path, mo
     s = served(workspace=ws)
     app = signed_in(s)
     web_state = s["app"].state.web
-    r = get(app, "/preview/")
+    r = preview_get(app, "/preview/")
     assert r.status == 200 and "Hello from the site." in r.text
     assert post(app, "/preview/").status == 405
     assert get(app, "/api/documents").json()["site_url"] == "/preview/"

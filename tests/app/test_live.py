@@ -24,7 +24,7 @@ from dockitchen.app import bridge, events
 from dockitchen.app.api import live
 
 from .browser import app_server, open_app
-from .http import get, running
+from .http import preview_get, running
 
 DRAFT = f"<text>{jc.DRAFT}</text>"
 WITHIN = 3000           # ms: the brief's "within 3 s"
@@ -144,7 +144,7 @@ def test_site_rebuilt_on_change(ws_env):
     q = events.subscribe()
     try:
         with running(ws_env.root, with_site=True) as app:
-            assert "The first words." in get(app, "/preview/").text
+            assert "The first words." in preview_get(app, "/preview/").text
             time.sleep(1.5)                     # the watcher's first round is the baseline
             (site / "index.md").write_text("---\ntitle: Home\n---\nThe second words, now longer.\n")
             end, got, text = time.monotonic() + 60, [], ""
@@ -153,7 +153,7 @@ def test_site_rebuilt_on_change(ws_env):
                     got.append(q.get(timeout=0.5))
                 except queue.Empty:
                     pass
-                text = get(app, "/preview/").text
+                text = preview_get(app, "/preview/").text
             assert ("site", {}) in got, got
             assert "The second words, now longer." in text
     finally:

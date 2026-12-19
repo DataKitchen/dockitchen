@@ -717,8 +717,10 @@ stops it (exit 0); a job that is running goes on in its own process and its resu
 second server on the same state folder, or on a port another instance holds, exits 2 naming it. It takes no `--json`.
 
 A server (single-user or team) builds the workspace's `site/` folder into a private folder in the system temp folder
-and serves the preview at `/preview/` on its own port, to signed-in accounts only, under a sandbox Content Security
-Policy (no `allow-same-origin`: the site's scripts cannot read the session or call the API); a `site/` folder added
+and serves the preview at `/preview/` on its own port, to signed-in accounts only: a signed-in request is redirected
+to a read-only capability URL, `/preview/c/<cap>/<path>`, signed with the instance's token key, bound to the account,
+and good for an hour. Every preview response carries a sandbox Content Security Policy (no `allow-same-origin`: the
+site's scripts cannot read the session or call the API) and `Referrer-Policy: no-referrer`; a `site/` folder added
 while it runs is served from the next start. While a
 single-user server runs on a workspace, each step-making command prints `open: <link>` before its result and adds
 `url` to its `--json`; with no server running on that workspace they print and add nothing.

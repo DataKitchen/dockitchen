@@ -32,8 +32,9 @@ The first start asks for the owner account: your email, your name and a password
 - Every page needs you signed in. The session lasts across restarts of the server, so a step command's `open:` link
   works in a browser that is signed in, and goes to the sign-in page in one that is not.
 - When the workspace has a `site/` folder, the server builds it and serves a preview of the built site at
-  `/preview/`, on the same port and behind the same sign-in; the Documents page links to it. The site's own scripts
-  run sandboxed there, so they cannot act as you in the app. A publish or an edit under `site/` builds it again. A
+  `/preview/`, on the same port and behind the same sign-in; the Documents page links to it. Opening it takes you to
+  a private link under `/preview/c/` that works for an hour (open `/preview/` again for a fresh one). The site's own
+  scripts run sandboxed there, so they cannot act as you in the app. A publish or an edit under `site/` builds it again. A
   `site/` folder you add after the server starts is served from the next start.
 - Press Ctrl-C to stop the app. A job that is running is not stopped: it runs in its own process and goes on. Its result shows in Jobs the next time you start the app.
 - To keep it running in the background, and start it again after a restart of the computer, run
