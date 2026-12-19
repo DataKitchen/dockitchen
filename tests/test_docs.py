@@ -333,7 +333,7 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     assert "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in text
     second = text.split("### Two instances", 1)[1].split("\n## ", 1)[0]
     assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second
-    assert "@v0.2.12" in text
+    assert "@v0.3.0" in text
 
 
 def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():

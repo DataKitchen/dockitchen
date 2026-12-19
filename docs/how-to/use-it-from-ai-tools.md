@@ -20,7 +20,7 @@ All four ways need the `dockitchen` command on your `PATH`:
 
 ```
 gh auth setup-git
-uv tool install git+https://github.com/DataKitchen/dockitchen@v0.2.12
+uv tool install git+https://github.com/DataKitchen/dockitchen@v0.3.0
 ```
 
 `gh auth setup-git` lets git fetch the repo while it is private. The package is not on PyPI yet, so `pip install
