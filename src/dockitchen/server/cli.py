@@ -27,6 +27,8 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--user-id", metavar="ID", help="the account's id (default: the email's local part)")
     add.add_argument("--password-stdin", action="store_true",
                      help="read the password as one line from stdin (default: ask on the terminal)")
+    from dockitchen.server import service
+    service.add_parser(sub)
     return ap
 
 
@@ -103,8 +105,11 @@ def admin_add(cfg, args) -> int:
 def main(argv: list[str]) -> int:
     from dockitchen import server
     try:
-        cfg = build_config(argv)
         args = _parser().parse_args(argv)
+        if args.command == "service":
+            from dockitchen.server import service
+            return service.main(args)
+        cfg = build_config(argv)
         if args.command == "admin":
             return admin_add(cfg, args)
     except (ValueError, OSError) as e:
