@@ -18,6 +18,15 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--tls-key", metavar="FILE", help="the certificate's private key")
     ap.add_argument("--trusted-proxy", metavar="IP", action="append",
                     help="a reverse proxy whose X-Forwarded-Proto and X-Forwarded-For count (repeatable)")
+    sub = ap.add_subparsers(dest="command", metavar="admin")
+    admin = sub.add_parser("admin", help="manage accounts on this host (no web route does this)")
+    add = admin.add_subparsers(dest="admin_command", required=True, metavar="add").add_parser(
+        "add", help="create an admin account")
+    add.add_argument("email")
+    add.add_argument("--name", default="", help="the display name")
+    add.add_argument("--user-id", metavar="ID", help="the account's id (default: the email's local part)")
+    add.add_argument("--password-stdin", action="store_true",
+                     help="read the password as one line from stdin (default: ask on the terminal)")
     return ap
 
 
@@ -47,10 +56,57 @@ def build_config(argv: list[str]):
     return cfg
 
 
+def _read_password(from_stdin: bool) -> str:
+    if from_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    import getpass
+    pw = getpass.getpass("Password: ")
+    if getpass.getpass("Again: ") != pw:
+        raise ValueError("the two passwords differ")
+    return pw
+
+
+def admin_add(cfg, args) -> int:
+    """Create an admin account straight in the database, on the host. Starts the embedded Postgres when it is not
+    running (a running one is reused, so this works beside a live server); takes no instance lock."""
+    from sqlalchemy.orm import Session
+
+    from dockitchen.server import accounts, config, db, dbupgrade, pg
+    config.validate(cfg)
+    password = _read_password(args.password_stdin)
+    pgdata = None
+    engine = None
+    try:
+        if cfg.database_url:
+            uri = cfg.database_url
+        else:
+            pgdata = cfg.state_dir / "pgdata"
+            uri = pg.start(pgdata)
+        engine = db.init_engine(uri)
+        dbupgrade.upgrade(engine)
+        with Session(engine) as sess:
+            try:
+                acct = accounts.create(sess, args.email, args.name, "password", "admin", password=password,
+                                       approved_by="cli", user_id=args.user_id)
+            except accounts.IdTaken as e:
+                print(f"dockitchen serve: {e}; pass --user-id {e.suggestion}", file=sys.stderr)
+                return 2
+            print(f"admin {acct.user_id} <{acct.email}> created")
+    finally:
+        if engine is not None:
+            engine.dispose()
+        if pgdata is not None:
+            pg.stop(pgdata)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     from dockitchen import server
     try:
         cfg = build_config(argv)
+        args = _parser().parse_args(argv)
+        if args.command == "admin":
+            return admin_add(cfg, args)
     except (ValueError, OSError) as e:
         print(f"dockitchen serve: {e}", file=sys.stderr)
         return 2

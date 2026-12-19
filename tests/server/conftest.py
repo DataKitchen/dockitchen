@@ -70,7 +70,7 @@ def _served_ws(tmp_path_factory):
 def served(request, tmp_path, monkeypatch):
     """`served(instance="default")` starts a single-user server on 127.0.0.1 with the fake backend: a free port,
     `public_url` http://127.0.0.1:<port>, the port registry in tmp. It runs `server.prepare` (the steps `run()` runs),
-    `create_app`, and uvicorn in a thread. Returns {cfg, url, port, server}. Two calls give two independent servers."""
+    `create_app`, and uvicorn in a thread. Returns {cfg, url, port, server, owner}: `owner` is the `local` admin account `run()` would have made. Two calls give two independent servers."""
     import os
     import shutil
 
@@ -93,12 +93,15 @@ def served(request, tmp_path, monkeypatch):
                            single_user=True, public_url=f"http://127.0.0.1:{port}")
         prepared = server_mod.prepare(cfg)
         try:
+            from dockitchen.server import accounts, db
+            with db.session() as sess:      # what run() does after prepare when the terminal answers (C25)
+                owner = accounts.create(sess, "owner@example.com", "Owner", "local", "admin", approved_by="owner")
             srv = start_uvicorn(cfg, server_mod.create_app(cfg, executor=prepared.executor, keys=prepared.keys))
         except BaseException:
             prepared.close()
             raise
         running.append((srv, prepared))
-        return {"cfg": cfg, "url": cfg.public_url, "port": port, "server": srv}
+        return {"cfg": cfg, "url": cfg.public_url, "port": port, "server": srv, "owner": owner}
 
     yield start
     for srv, prepared in reversed(running):
