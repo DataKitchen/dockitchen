@@ -24,6 +24,7 @@ FORWARDING = {
     "sync": ("sync_cmd", "pull (fast-forward only) and push the workspace's repo: --pull, --push"),
     "trust": ("trust", "approve code from a workspace, template or org pack before it runs: list | approve | forget"),
     "serve": ("server.cli", "run the DocKitchen server for one instance: --config FILE [--single-user] [--state-dir] [--bind]"),
+    "check-writer": ("onlywriter", "warn about commits that changed a team document outside the server (--base, --head, --signers; warn-only)"),
     "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
 }
 
