@@ -33,6 +33,8 @@ from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 LOG = logging.getLogger("dockitchen.server.executor")
 
 TICK_S = 0.5
+WAITING_AFTER_H = 1                # a queued job older than this is told once (`job_waiting`)
+WAITING_MARK = "waiting-notified"  # in the job folder: the job_waiting was sent (it survives a restart)
 PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
 CI_TOKEN_ENV = "DOCKITCHEN_CI_GH_TOKEN"  # the server's own variable; a ci job's worker gets it as GH_TOKEN, no other does
 Kind = Literal["subscription", "api", "none"]
@@ -198,6 +200,7 @@ class Executor:
                 housekeeping.run_due(self.engine, self.cfg, self.clock(), self.housekeeping)
             except Exception:       # noqa: BLE001
                 LOG.exception("housekeeping failed")
+            self._waiting_alerts()
 
     def _running_ids(self) -> list[str]:
         with self._session() as s:
@@ -236,6 +239,8 @@ class Executor:
             self._finished_event(*ended)
             if ended[3] == "ci":
                 self._ci_settled(job_id, ended[0])
+            elif ended[0] == "failed":
+                self._failed_alert(job_id, *ended[1:])
         return gone
 
     def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
@@ -273,6 +278,59 @@ class Executor:
             ci_action.settled(self, job_id, status)
         except Exception:       # noqa: BLE001 - the queue goes on
             LOG.exception("could not settle the ci job %s", job_id)
+
+    def _alert(self, event: str, text: str) -> None:
+        """Tell the server's `notify:` rules (off the executor's thread: a slow receiver must not hold the queue). The text
+        names a document, a kind of job, a person and an error's first line; never a secret, a token or a prompt."""
+        from dockitchen import notify
+        cfg = self.cfg
+
+        def go() -> None:
+            try:
+                rules = notify.rules_from(list(cfg.notify))
+                for failure in notify.send_to(rules, event, {"event": event, "text": text}):
+                    LOG.warning("%s", failure)
+            except Exception as e:      # noqa: BLE001 - a bad rule must not break the queue
+                LOG.warning("%s notification not sent: %s", event, type(e).__name__)
+        if cfg.notify:
+            threading.Thread(target=go, name="dk-job-alert", daemon=True).start()
+
+    def _failed_alert(self, job_id: str, doc: str | None, _id: str, tool: str | None, name: str) -> None:
+        from dockitchen import notify
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            error = row.error if row is not None else None
+        first = notify.scrub_error(notify._one_line((error or "").splitlines()[0] if error else "", 200))
+        what = f"{jobs.label(tool).lower()} of {doc}" if doc else jobs.label(tool).lower()
+        self._alert("job_failed", f"DocKitchen: the {what} (asked by {name}) failed: {first or 'no error given'}")
+
+    def _waiting_alerts(self) -> None:
+        """`job_waiting`: one message per job queued for over an hour. A `waiting-notified` file in the job's folder is
+        the memory, so a restart does not tell again. Never raised."""
+        if not self.cfg.notify:
+            return
+        try:
+            cutoff = self.clock() - timedelta(hours=WAITING_AFTER_H)
+            with self._session() as s:
+                late = [(r.id, r.doc, r.tool) for r in s.scalars(
+                    select(Job).where(Job.status == "queued", Job.created < cutoff).order_by(Job.created))]
+            for job_id, doc, tool in late:
+                d = self._folder(job_id)
+                mark = d / WAITING_MARK
+                if not d.is_dir() or mark.exists():
+                    continue
+                mark.write_text(self.clock().isoformat())
+                name = self._name_of(job_id, tool)
+                what = f"{jobs.label(tool).lower()} of {doc}" if doc else jobs.label(tool).lower()
+                self._alert("job_waiting", f"DocKitchen: the {what} (asked by {name}) has waited over "
+                                           f"{WAITING_AFTER_H} hour in the queue")
+        except Exception:       # noqa: BLE001 - the queue goes on
+            LOG.exception("could not check for waiting jobs")
+
+    def _name_of(self, job_id: str, tool: str | None) -> str:
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            return self._name(row) if row is not None else "someone"
 
     def _finished_event(self, status: str, doc: str | None, job_id: str, tool: str | None, name: str) -> None:
         action = jobs.label(tool)
