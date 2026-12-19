@@ -554,3 +554,17 @@ def test_write_retries_a_windows_sharing_violation(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         jobs._write(tmp_path / "job.json", {"a": 2})
     assert len(calls) == 1
+
+
+def test_pid_alive_zombie_is_not_alive():
+    import subprocess
+    import sys
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        deadline = time.time() + 10
+        while portable.pid_alive(p.pid) and time.time() < deadline:     # exited, not yet reaped: a zombie
+            time.sleep(0.02)
+        assert not portable.pid_alive(p.pid)
+        assert p.poll() is None or p.returncode == 0
+    finally:
+        p.wait()

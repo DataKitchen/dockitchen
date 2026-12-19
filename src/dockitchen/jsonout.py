@@ -27,7 +27,7 @@ NATIVE = frozenset({"workspace", "workspace list", "plugins", "org status", "tem
                     "check-replay", "test", "example suggest", "publish", "publish-queue process"})
 # Never wrapped: `hook` must stay silent for Claude Code, `mcp`'s stdout is the protocol, `job run` is the internal
 # worker of a background job (its output goes to the job's files), `app` prints its link and runs until stopped.
-EXCLUDED = frozenset({"hook", "mcp", "job run", "app"})
+EXCLUDED = frozenset({"hook", "mcp", "job run", "app", "serve"})   # serve: a long-running server, no JSON result
 # Commands whose name has two words: `<group> <subcommand>`.
 GROUPS = {"template", "example", "workspace", "org", "site", "publish-queue", "plugin", "connect", "locks", "comment",
           "job", "trust"}

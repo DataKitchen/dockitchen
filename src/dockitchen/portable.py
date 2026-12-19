@@ -205,8 +205,8 @@ _STILL_ACTIVE = 259     # GetExitCodeProcess's code for a process that has not e
 
 
 def pid_alive(pid: int) -> bool:
-    """Is process `pid` still running? POSIX: `os.kill(pid, 0)` (a process we may not signal is alive; a zombie
-    counts as alive until its parent reaps it). Windows: `OpenProcess` and `GetExitCodeProcess` (unverified: no
+    """Is process `pid` still running? POSIX: `os.kill(pid, 0)` (a process we may not signal is alive) then psutil: a zombie
+    (dead, not yet reaped by its parent) is not alive. Windows: `OpenProcess` and `GetExitCodeProcess` (unverified: no
     Windows runner). Never raises: a pid that is not a positive int is not alive."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
@@ -218,7 +218,13 @@ def pid_alive(pid: int) -> bool:
         return True
     except (ProcessLookupError, OSError):
         return False
-    return True
+    import psutil
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+    except Exception:  # noqa: BLE001 - psutil could not tell: kill(0) said it exists
+        return True
 
 
 def _win_pid_alive(pid: int) -> bool:

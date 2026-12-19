@@ -312,6 +312,9 @@ def kill_worker(ex, j, helper):
     proc = jobs._procs.pop(j, None)
     if proc is not None:
         proc.wait(timeout=10)
+    deadline = time.time() + 10                 # SIGKILL is asynchronous: wait until both are really gone, or the
+    while time.time() < deadline and (portable.pid_alive(worker) or portable.pid_alive(helper)):   # lock may still be held
+        time.sleep(0.02)
 
 
 def test_reconcile_marks_lost_and_requeues_uncommitted(mk, ws, hooked):
