@@ -140,7 +140,7 @@ def test_initialize_reports_version_and_instructions(served):
     assert "name: dockitchen" not in init.instructions      # the front matter is dropped
 
 
-def test_every_result_names_instance(served):
+def test_every_result_names_instance(served, monkeypatch):
     s = served("team")
 
     async def go():
@@ -150,9 +150,52 @@ def test_every_result_names_instance(served):
                      ("status", {"doc": "--yes"}), ("claims", {}))]
     results = run(go())
     assert [r.isError for r in results] == [False, False, True, True, False]
-    for r in results:
-        assert r.structuredContent["instance"] == "team", r
-        assert json.loads(r.content[0].text)["instance"] == "team"
+
+    # the server's own error results name it too: an admin tool asked by a user, a requester the account cannot be,
+    # an unexpected error, and (in process, below) a call with no account at all
+    monkeypatch.setitem(mcp_tools.TOOLS, "admin_list_accounts", mcp_tools.TOOLS["claims"])
+    user = add_user(s)
+    blank = add_raw_account(s, user_id="---", email="blank@example.com")
+
+    def one(account_id, name, **args):
+        raw = Raw(s["url"], token_for(s, account_id))
+        try:
+            raw.initialize()
+            return raw.tool(name, **args)
+        finally:
+            raw.close()
+    denied = one(user.id, "admin_list_accounts")
+    assert denied["isError"] and "admin role" in denied["structuredContent"]["error"]
+    refused = one(blank.id, "claims")
+    assert refused["isError"] and "cannot run" in refused["structuredContent"]["error"]
+
+    def boom(*a, **k):
+        raise RuntimeError("internal detail /secret/path")
+    monkeypatch.setattr(mcp_tools, "call", boom)
+    crashed = one(s["owner"].id, "claims")
+    assert crashed["isError"] and "/secret/path" not in json.dumps(crashed)
+    monkeypatch.undo()
+
+    srv = mcp_http.build_server(s["cfg"], s["app"].state.executor)
+    import mcp.types as types
+    req = types.CallToolRequest(params=types.CallToolRequestParams(name="claims", arguments={}))
+    anonymous = run(srv.request_handlers[types.CallToolRequest](req)).root
+    assert anonymous.isError and "signed-in account" in anonymous.structuredContent["error"]
+
+    as_dicts = [r.model_dump() for r in results] + [denied, refused, crashed, anonymous.model_dump()]
+    for r in as_dicts:
+        assert r["structuredContent"]["instance"] == "team", r
+        assert json.loads(r["content"][0]["text"])["instance"] == "team", r
+
+
+def add_raw_account(s: dict, user_id: str, email: str, name: str = "Blank") -> Account:
+    """An active account written straight to the table, bypassing `accounts.create`'s id rule (an older or imported
+    row)."""
+    with s["app"].state.sessionmaker() as db:
+        acct = Account(user_id=user_id, email=email, name=name, method="password", role="user", state="active")
+        db.add(acct)
+        db.commit()
+        return acct
 
 
 def test_bad_origin_refused(served):
@@ -256,15 +299,21 @@ def test_tool_runs_as_requester(served, tmp_path):
         raw.close()
     root = s["cfg"].workspace
     rec = json.loads((root / jobs.DIR / job / "job.json").read_text())["requester"]
-    assert rec == {"user_id": "patdoe", "name": "Pat Doe", "email": "pat.doe@example.com", "via": "mcp"}
+    assert rec == {"user_id": "patdoe", "name": "Pat Doe", "email": "pat.doe@example.com", "via": "mcp",
+                   "account": "pat.doe"}
     with s["app"].state.sessionmaker() as db:
         row = db.get(Job, job)
-        assert (row.requester_id, row.via) == ("patdoe", "mcp")
+        assert (row.requester_id, row.via) == ("pat.doe", "mcp")      # the account's unique id, not the short form
+    raw = Raw(s["url"], token_for(s, user.id))
+    try:                                    # a claim always commits: the commit is the requester's
+        raw.initialize()
+        assert raw.tool("claim", doc="draft-ready", note="mine")["isError"] is False
+    finally:
+        raw.close()
     log = subprocess.run(["git", "log", "-1", "--format=%an <%ae>%n%B"], cwd=root, capture_output=True,
                          text=True).stdout
-    if "Requested-by" in log:      # when the workspace commits steps, the commit is the requester's
-        assert log.startswith("Pat Doe <pat.doe@example.com>")
-        assert "Requested-by: Pat Doe <pat.doe@example.com> (mcp)" in log
+    assert log.startswith("Pat Doe <pat.doe@example.com>"), log
+    assert "Requested-by: Pat Doe <pat.doe@example.com> (mcp)" in log
 
 
 def test_client_cannot_choose_the_requester(served):
@@ -289,6 +338,42 @@ def test_requester_fails_closed():
     r = mcp_tools.call("draft", {"doc": "alpha", "instruction": "x"}, ".", requester=None,
                        submit=lambda req: pytest.fail("submitted without a requester"))
     assert r["isError"] and "account" in r["structuredContent"]["error"]
+
+
+def _who(user_id: str) -> CallingAccount:
+    return CallingAccount(id=user_id, user_id=user_id, name=user_id, email=f"{user_id}@example.com", role="user")
+
+
+@pytest.mark.parametrize("a, b", [("pat.doe", "patdoe"), ("abcdefghijklmnopq1", "abcdefghijklmnopq2"),
+                                  ("pat-2", "pat2")])
+def test_accounts_whose_short_ids_match_keep_separate_budgets(served, a, b):
+    """The daily budget and the job's requester key on the account's unique id; the normalized form (`patdoe`,
+    16 characters at most) is only the short id steps and git use. One account using its whole day leaves the
+    other's untouched."""
+    from dockitchen.identity import normalize
+    s = served()
+    assert normalize(a) == normalize(b)
+    ex = s["app"].state.executor
+    ex.pause("fake", datetime.now(timezone.utc) + timedelta(hours=1))      # queued rows count at submit
+    daily = s["cfg"].budgets.daily_calls
+
+    def ask(user_id, doc, calls):
+        return ex.submit(jobs.JobRequest(tool="draft", doc=doc, calls=[["status", doc]], files={},
+                                         requester=mcp_http.requester_for(_who(user_id)), backend="fake",
+                                         estimate_calls=calls))
+    ask(a, "draft-ready", daily)
+    with pytest.raises(BudgetExceeded):
+        ask(a, "brief-only", 1)                 # a's day is used up
+    ask(b, "brief-only", 1)                     # b's is not
+    with s["app"].state.sessionmaker() as db:
+        assert sorted(r.requester_id for r in db.scalars(select(Job))) == sorted([a, b])
+
+
+def test_account_whose_id_normalizes_to_nothing_is_refused():
+    from dockitchen.server.mcp_errors import MCPUserError
+    for uid in ("---", "._-", "\u00e9\u00e9"):
+        with pytest.raises(MCPUserError, match="cannot run"):
+            mcp_http.requester_for(_who(uid))
 
 
 def test_job_tool_goes_through_executor(served, tmp_path):
@@ -510,3 +595,42 @@ async def _a1(url: str):
         finally:
             await browser.close()
             listener.close()
+
+
+def test_keepalive_interval_is_per_instance(served):
+    """One instance's short keep-alive does not change another's in the same process."""
+    a = served("one", mcp_keepalive_s=0.3)
+    b = served("two")
+
+    def first_comment(s, wait: float):
+        raw = Raw(s["url"], token_for(s))
+        try:
+            raw.initialize()
+            with httpx.Client(timeout=httpx.Timeout(10, read=wait)) as c, c.stream(
+                    "GET", s["url"] + "/mcp", headers={**raw.headers(), "Accept": "text/event-stream"}) as r:
+                for line in r.iter_lines():
+                    if line.startswith(":"):
+                        return line
+        except httpx.ReadTimeout:
+            return None
+        finally:
+            raw.close()
+    assert first_comment(a, 5) is not None
+    assert first_comment(b, 1.5) is None
+
+
+def test_unknown_paths_404_without_mcp_auth(served):
+    """Only /mcp reaches the MCP app: any other unknown path is the app's own JSON 404, whatever bearer it carries,
+    and a bad bearer there never counts toward the MCP's failed-attempt limit."""
+    s = served()
+    url = s["url"]
+    r = httpx.get(url + "/nope")
+    assert r.status_code == 404 and r.json() == {"error": "Not Found"}
+    for i in range(mcp_http.BEARER_FAILURES + 5):
+        r = httpx.get(url + "/nope", headers={"Authorization": f"Bearer guess-{i}"})
+        assert r.status_code == 404, r.status_code
+    assert raw_post(url, INIT, token="guess").status_code == 401        # not 429: nothing was counted
+    user = add_user(s)
+    token = token_for(s, user.id)
+    set_state(s, user.id, "disabled")
+    assert httpx.get(url + "/nope", headers={"Authorization": f"Bearer {token}"}).status_code == 404

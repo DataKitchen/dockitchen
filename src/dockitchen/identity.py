@@ -47,16 +47,18 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 @dataclass(frozen=True)
 class Requester:
-    """Who asked for a job: its steps carry `user_id`, its git commits are authored by `name <email>`, and the
+    """Who asked for a job: its steps carry `user_id` (the short, normalized form), budgets and the job row key on
+    `account` when the server sets it (`key`), its git commits are authored by `name <email>`, and the
     commit message ends with `Requested-by: ...`. A value with a control character would forge a trailer or a header
     line, so it is refused here, before it reaches an environment variable."""
     user_id: str
     name: str
     email: str
     via: Literal["app", "mcp"]
+    account: str = ""       # the server account's unique id (budgets and job rows key on it); "" outside a server
 
     def __post_init__(self) -> None:
-        for label, v in (("name", self.name), ("email", self.email)):
+        for label, v in (("name", self.name), ("email", self.email), ("account", self.account)):
             if _CONTROL.search(v):
                 raise ValueError(f"requester {label} holds a control character")
         if self.email.count("@") != 1:
@@ -70,5 +72,14 @@ class Requester:
                 "GIT_AUTHOR_EMAIL": self.email,
                 "DOCKITCHEN_REQUESTED_BY": f"{self.name} <{self.email}> ({self.via})"}
 
+    @property
+    def key(self) -> str:
+        """Who to count a job against: the account's unique id, else (no server account) the short user id. The short
+        id is normalized and cut to 16 characters, so two accounts may share it; never key a budget on it."""
+        return self.account or self.user_id
+
     def record(self) -> dict[str, str]:
-        return {"user_id": self.user_id, "name": self.name, "email": self.email, "via": self.via}
+        out = {"user_id": self.user_id, "name": self.name, "email": self.email, "via": self.via}
+        if self.account:
+            out["account"] = self.account
+        return out

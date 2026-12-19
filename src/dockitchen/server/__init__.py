@@ -180,7 +180,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     oauth_routes.mount(app, cfg, oauth_server)
     # The MCP at "", after every web route (and /static, Task 16): the router's fallback, so it stays behind every
     # route whenever that route is added (a Mount at "" would shadow routes added after it).
-    app.router.default = mcp_app
+    app.router.default = mcp_http.McpOnly(mcp_app, app.router.not_found)
 
     # add_middleware is last-in, outermost: add them innermost first.
     app.add_middleware(gate.RequestGate, origins=gate.allowed_origins(cfg))

@@ -107,12 +107,12 @@ class Executor:
                                  .order_by(Job.created)).first()
                 if live is not None:
                     raise Busy(busy_result(live, self._name(live)))
-            budgets.check(s, req.requester.user_id, self.backend_kind(req.backend or ""), req.estimate_calls,
+            budgets.check(s, req.requester.key, self.backend_kind(req.backend or ""), req.estimate_calls,
                           self.clock(), self.cfg.budgets, at="submit", kind_of=self.backend_kind,
                           inflight=self._inflight)
             job_id = jobs.enqueue(self.root, req)
             try:
-                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.user_id,
+                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.key,
                           via=req.requester.via, backend=req.backend, status=JobStatus.QUEUED.value,
                           estimate_calls=req.estimate_calls)
                 s.add(row)

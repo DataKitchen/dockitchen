@@ -24,6 +24,7 @@ close an idle stream. Tokens never reach a log.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 from importlib import resources
@@ -33,6 +34,7 @@ from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, BearerAuthBackend, RequireAuthMiddleware
 from mcp.server.auth.routes import build_resource_metadata_url
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
+from mcp.server import streamable_http
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -115,6 +117,52 @@ class _Backend(BearerAuthBackend):
         return result
 
 
+_keepalive: contextvars.ContextVar[float] = contextvars.ContextVar("dk_mcp_keepalive", default=SSE_KEEPALIVE_S)
+
+
+class _KeepAliveResponse(EventSourceResponse):
+    """The SDK's SSE response with the keep-alive interval of the instance serving this request (`_keepalive`, set by
+    `_PerApp`), so two apps in one process keep their own."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("ping", _keepalive.get())
+        super().__init__(*args, **kwargs)
+
+
+streamable_http.EventSourceResponse = _KeepAliveResponse     # the name the SDK's transport builds its streams with
+
+
+class _PerApp:
+    """Set this instance's keep-alive interval for the request, then hand it on."""
+
+    def __init__(self, app, keepalive_s: float) -> None:
+        self.app = app
+        self.keepalive_s = keepalive_s
+
+    async def __call__(self, scope, receive, send) -> None:
+        token = _keepalive.set(self.keepalive_s)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _keepalive.reset(token)
+
+
+class McpOnly:
+    """The FastAPI router's fallback: `/mcp` (and below, which the MCP app redirects or refuses) goes to the MCP app;
+    every other unknown path is the app's own 404, without touching the MCP's bearer check or its failure limit."""
+
+    def __init__(self, mcp_app, not_found) -> None:
+        self.mcp_app = mcp_app
+        self.not_found = not_found
+
+    async def __call__(self, scope, receive, send) -> None:
+        path = scope.get("path", "")
+        if scope["type"] == "http" and (path == MCP_PATH or path.startswith(MCP_PATH + "/")):
+            await self.mcp_app(scope, receive, send)
+        else:
+            await self.not_found(scope, receive, send)
+
+
 class _JsonRpcGate:
     """In front of the SDK's transport, for a POST: a body that is not UTF-8 JSON is a parse error (-32700) and a
     JSON array (a batch, which this protocol version does not have) an invalid request (-32600), each with `id` null
@@ -177,13 +225,19 @@ def _on_auth_error(_conn: HTTPConnection, exc: Exception) -> JSONResponse:
 
 
 def requester_for(who: CallingAccount | None) -> Requester:
-    """The `Requester` a job of `who` runs as (git author and Requested-by trailer). Raises MCPUserError when there
-    is no account or it cannot be one (fail closed)."""
+    """The `Requester` a job of `who` runs as: `account` is the account's unique user id (budgets and job rows key
+    on it), `user_id` its short normalized form (step ids, DOCKITCHEN_USER), and name and email the git author and
+    Requested-by trailer. Raises MCPUserError when there is no account, its id normalizes to nothing, or a field
+    cannot be one (fail closed; never a shared fallback id)."""
     if who is None:
         raise MCPUserError("this call has no signed-in account")
+    short = normalize(who.user_id)
+    if not short:
+        LOG.warning("account %r cannot run jobs: its id has no letter or digit", who.user_id)
+        raise MCPUserError("this account cannot run jobs: its user id has no letter or digit; ask an admin to fix it")
     try:
-        return Requester(user_id=normalize(who.user_id) or "user", name=who.name or who.user_id, email=who.email,
-                         via="mcp")
+        return Requester(user_id=short, name=who.name or who.user_id, email=who.email, via="mcp",
+                         account=who.user_id)
     except ValueError as e:
         LOG.warning("account %s cannot run jobs: %s", who.user_id, e)
         raise MCPUserError("this account cannot run jobs: ask an admin to fix its name or email") from None
@@ -232,7 +286,9 @@ def build_server(cfg: ServerConfig, executor) -> Server:
 
     @server.call_tool(validate_input=False)     # mcp_tools.check enforces the schemas
     async def call_tool(name: str, arguments: dict) -> types.CallToolResult:
-        return types.CallToolResult.model_validate(await guarded(name, arguments))
+        res = await guarded(name, arguments)        # the server's own error results too: every result names it
+        return types.CallToolResult.model_validate(
+            mcp_tools.result({**res["structuredContent"], "instance": cfg.instance}))
 
     @mcp_error_handler
     async def guarded(name: str, arguments: dict) -> dict:
@@ -259,9 +315,7 @@ def build_server(cfg: ServerConfig, executor) -> Server:
 def build(cfg: ServerConfig, verifier: AccessVerifier, executor, *,
           keepalive_s: float = SSE_KEEPALIVE_S) -> tuple[Starlette, StreamableHTTPSessionManager]:
     """The MCP app and its session manager for one instance. `keepalive_s` is the SSE keep-alive interval (tests
-    shorten it)."""
-    # The SDK makes its SSE responses with sse-starlette's defaults: the keep-alive comment interval is the class's.
-    EventSourceResponse.DEFAULT_PING_INTERVAL = keepalive_s
+    shorten it); it applies to this app's streams only."""
     security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
                                          allowed_hosts=sorted(gate.allowed_hosts(cfg)),
                                          allowed_origins=sorted(gate.allowed_origins(cfg)))
@@ -276,6 +330,7 @@ def build(cfg: ServerConfig, verifier: AccessVerifier, executor, *,
                    on_error=_on_auth_error),
         Middleware(AuthContextMiddleware),
     ]
+    stack.insert(0, Middleware(_PerApp, keepalive_s=keepalive_s))
     app = Starlette(routes=routes, middleware=stack)
     app.state.bearer_limiter = limiter
     return app, manager
