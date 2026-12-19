@@ -40,7 +40,7 @@ from dockitchen.app import bridge, command, routes, site, watch
 from dockitchen.app.routes import ApiError, Raw, Request, Stream
 from dockitchen.identity import Requester, normalize
 from dockitchen.server import gate, sessions
-from dockitchen.server.config import ServerConfig, resolved_backend
+from dockitchen.server.config import ServerConfig
 
 LOG = logging.getLogger("dockitchen.server.web")
 
@@ -77,6 +77,7 @@ class Web:
     site_root: Path | None = None
     site_out: Path | None = None
     previous: dict | None = None        # the app.json this server's own replaced
+    executor: object = None             # this app's `Executor` while it runs (set in `start`, None after `stop`)
 
     @property
     def port(self) -> int:
@@ -178,6 +179,7 @@ def _response(out, request: HttpRequest) -> Response:
 
 def _call(handler, req: Request, requester: Requester):
     bridge.current_requester.set(requester)      # on the worker thread: its own copy of the context
+    bridge.current_server.set(req.server)
     return handler(req)
 
 
@@ -287,7 +289,7 @@ def start(app: FastAPI) -> None:
     from dockitchen import workspace
     web: Web = app.state.web
     web.stopping.clear()
-    bridge.set_executor(app.state.executor.submit, resolved_backend(web.cfg))     # B2: jobs go through the server's rules
+    web.executor = app.state.executor       # B2: this app's jobs go through its own executor (never a process-wide one)
     os.environ[workspace.ENV] = str(web.root)       # in-process reads and every child command use this workspace
     if web.with_site and (web.root / site.SITE).is_dir():
         web.site_root = site.make_root()
@@ -303,7 +305,7 @@ def start(app: FastAPI) -> None:
 def stop(app: FastAPI) -> None:
     web: Web = app.state.web
     web.stopping.set()
-    bridge.set_executor(None, "")
+    web.executor = None                     # a handler still running gets 503 from the bridge, not a bare jobs.start
     if web.cfg.single_user:
         command._remove(web.root, web, web.previous)
     if web.site_root is not None:

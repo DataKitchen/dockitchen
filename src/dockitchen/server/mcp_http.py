@@ -260,6 +260,22 @@ def _caller(server: Server) -> CallingAccount | None:
     return CallingAccount(**info) if isinstance(info, dict) else None
 
 
+class _Table:
+    """The jobs table for one caller: `mcp_tools.call`'s `table`. Cancel is the executor's, with this caller's role."""
+
+    def __init__(self, executor, admin: bool):
+        self.executor, self.admin = executor, admin
+
+    def view(self, job: str):
+        return self.executor.view(job)
+
+    def cancel(self, job: str, by):
+        return self.executor.cancel(job, by, is_admin=self.admin)
+
+    def cli_cancel_allowed(self) -> bool:
+        return self.admin
+
+
 def build_server(cfg: ServerConfig, executor) -> Server:
     """The low-level MCP `Server` for one instance: `list_tools` and `call_tool` over `mcp_tools`."""
     server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg))
@@ -281,8 +297,17 @@ def build_server(cfg: ServerConfig, executor) -> Server:
         try:
             requester = requester_for(who)
             try:
-                return mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
-                                      instance=cfg.instance, backend=backend, versioned=True)
+                out = mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
+                                     instance=cfg.instance, backend=backend, versioned=True,
+                                     table=_Table(executor, who.role == "admin"))
+                try:
+                    lost = executor.report_lost(requester.key)
+                except Exception:  # noqa: BLE001 - a report that cannot be made never costs the caller their result
+                    LOG.exception("could not report lost jobs to %s", who.user_id)
+                    lost = []
+                if lost:        # Review Focus 3: told once, on the requester's next call after the restart
+                    out = mcp_tools.result({**out["structuredContent"], "lost_jobs": lost})
+                return out
             except (Busy, BudgetExceeded) as e:
                 version = mcp_tools.version_for(arguments, cfg.workspace)
                 return mcp_tools.result({**e.result, "instance": cfg.instance,

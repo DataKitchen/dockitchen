@@ -3,7 +3,8 @@
     GET  /api/jobs                  {jobs: [status...]}: this workspace's running jobs (newest first), then the 20
                                     newest that finished within 24 hours. Each is `jobs.status` (without its log
                                     tail) plus `title` (the document's title) and `detail` (the panel's line).
-    POST /api/jobs/{job}/cancel     `dockitchen job cancel <job>` as a child process: {job, status, dropped}
+    POST /api/jobs/{job}/cancel     the executor's cancel on a server (a queued job never runs), else `dockitchen job
+                                    cancel <job>` as a child process: {job, status, dropped}
 
 A `jobs` watcher sends the `jobs` event when a job folder's job.json or log.txt changes (names and sizes only).
 """
@@ -131,7 +132,7 @@ def list_(req: Request) -> dict:
 
 @route("POST", "/api/jobs/{job}/cancel")
 def cancel(req: Request) -> dict:
-    return bridge.run_cli(["job", "cancel", req.params["job"]])
+    return bridge.cancel_job(req.params["job"], req.account)
 
 
 # --- the watcher: job.json and log.txt sizes and times, no contents ---
