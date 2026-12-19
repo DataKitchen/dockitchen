@@ -1,7 +1,7 @@
 # Ported from dataops-testgen tests/unit/api/oauth/test_server.py (Apache-2.0, DataKitchen, Inc.)
 """Step 2.6 M1, Task 17: the OAuth models, the access tokens and the authorization server.
 
-The TestGen tests drove the server through mocks; here they run against the embedded Postgres, through the server's
+The original tests drove the server through mocks; here they run against the embedded Postgres, through the server's
 own entry points (the routes are Task 18). Confidential clients do not exist on this server: the tests that checked
 their methods now check that such a client is refused."""
 from __future__ import annotations
@@ -14,8 +14,8 @@ from urllib.parse import parse_qs, urlparse
 
 import jwt
 import pytest
-from fastapi import Request
 from authlib.oauth2.rfc6749.errors import InvalidRequestError, OAuth2Error
+from fastapi import Request
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
@@ -484,6 +484,53 @@ def test_refresh_reuse_after_60s_revokes_family(srv, sess, alice, pub, clock, au
         assert not accepted(srv, sess, pair["access_token"])
     assert all(r.refresh_revoked_at and r.access_revoked_at for r in all_rows(sess))
     assert "oauth_refresh_reuse" in [a for a, _, _ in audited]
+
+
+def test_grace_replay_is_audited(srv, sess, alice, pub, clock, audited):
+    """The grace answer is recorded, with no token in the record."""
+    first = issue(srv, sess, alice)
+    second = srv.token_response(sess, refresh_form(first["refresh_token"]))[1]
+    clock.t += 5
+    again = srv.token_response(sess, refresh_form(first["refresh_token"]))[1]
+    assert (again["access_token"], again["refresh_token"]) == (second["access_token"], second["refresh_token"])
+    actions = [a for a, _, _ in audited]
+    assert actions[-1] == "oauth_refresh_replayed"
+    _, account, fields = audited[-1]
+    assert account.id == alice.id and fields["client_id"] == "pub"
+    assert not any(v in str(fields) for v in (*first.values(), *second.values()) if isinstance(v, str) and len(v) > 20)
+
+
+def test_grace_reuse_after_successor_rotated_revokes_family(srv, sess, alice, pub, clock, audited):
+    """R0 presented again inside the grace, after its successor R1 has itself been rotated: an honest client almost
+    never does this (it already used R1), so it is treated as theft: audited, and the whole family revoked."""
+    first = issue(srv, sess, alice)
+    second = srv.token_response(sess, refresh_form(first["refresh_token"]))[1]
+    clock.t += 5
+    third = srv.token_response(sess, refresh_form(second["refresh_token"]))[1]
+    clock.t += 5
+    status, payload, _ = srv.token_response(sess, refresh_form(first["refresh_token"]))
+    assert (status, payload["error"]) == (400, "invalid_grant")
+    assert srv.token_response(sess, refresh_form(third["refresh_token"]))[0] == 400
+    for pair in (first, second, third):
+        assert not accepted(srv, sess, pair["access_token"])
+    assert all(r.refresh_revoked_at and r.access_revoked_at for r in all_rows(sess))
+    reuse = [f for a, _, f in audited if a == "oauth_refresh_reuse"]
+    assert reuse and reuse[-1]["within_grace"] is True and reuse[-1]["family_revoked"] is True
+
+
+def test_grace_reuse_after_successor_access_revoked_is_refused_and_audited(srv, sess, alice, pub, clock, audited):
+    """Inside the grace with the successor's access token revoked: the pair cannot be answered again, so the request
+    is refused (and audited) without revoking the family, whose refresh token is still the client's to use."""
+    first = issue(srv, sess, alice)
+    second = srv.token_response(sess, refresh_form(first["refresh_token"]))[1]
+    assert srv.revocation_response(sess, {"token": second["access_token"], "client_id": "pub",
+                                          "token_type_hint": "access_token"})[0] == 200
+    clock.t += 5
+    status, _, _ = srv.token_response(sess, refresh_form(first["refresh_token"]))
+    assert status == 400
+    reuse = [f for a, _, f in audited if a == "oauth_refresh_reuse"]
+    assert reuse and reuse[-1]["within_grace"] is True and reuse[-1]["family_revoked"] is False
+    assert srv.token_response(sess, refresh_form(second["refresh_token"]))[0] == 200
 
 
 def test_refresh_reuse_at_exactly_61s_after_first_rotation(srv, sess, alice, pub, clock):

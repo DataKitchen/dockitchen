@@ -359,8 +359,10 @@ def test_machine_paths_exact(srv):
     with client(srv) as c:
         for path in ("/oauth/tokenx", "/api/oauth/token", "/oauth/token/", "/oauth/Token", "/oauth/token/x"):
             assert c.post(path, data=form).status_code == 403, path
-        for path in gate.MACHINE_PATHS:                              # no Origin, no CSRF, form-encoded: let through
-            assert c.post(path, data=form).status_code in (404, 405), path
+        for path in gate.MACHINE_PATHS:      # no Origin, no CSRF, form-encoded: let through to the route (Task 18)
+            r = c.post(path, data=form)
+            assert r.status_code in (400, 401), (path, r.status_code, r.text)
+            assert "error" in r.json() and "Origin" not in r.text and "CSRF" not in r.text, path
         assert c.request("OPTIONS", "/oauth/token").status_code == 403
     assert gate.MACHINE_PATHS == ("/oauth/register", "/oauth/token", "/oauth/revoke")
 

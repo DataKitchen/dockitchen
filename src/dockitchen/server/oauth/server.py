@@ -7,7 +7,8 @@
 - Refresh, rotating on every use. A rotated refresh token presented again within `REUSE_GRACE_S` of its rotation
   (a retry after a lost answer, or two refreshes racing) gets the pair already issued for it, byte for byte: the pair
   is derived from the presented token (`tokens.successor`), so no plain-text copy is kept. Presented later, it revokes
-  the whole family. A family lives `REFRESH_TTL_S` from its first token.
+  the whole family; so does presenting it inside the grace after its successor has itself been rotated (the client
+  already used the successor, so this is no retry). A family lives `REFRESH_TTL_S` from its first token.
 - RFC 7009 revocation: a refresh token revokes its family, an access token only itself.
 - Only public clients (`token_endpoint_auth_method` "none"). A request carrying a secret is refused.
 - Only `active` accounts get codes or tokens, and `verify_access` (the check behind every MCP call) refuses a token
@@ -17,7 +18,7 @@
 
 The routes (Task 18) call `consent_grant`, `authorization_response`, `token_response` and `revocation_response` with
 their request's database session; each commits what it changed, error answers included (a reuse revocation is an
-error answer that must stick). Issue, refresh, revoke and reuse are passed to `audit.record`, never with a token.
+error answer that must stick). Issue, refresh, grace replay, revoke and reuse are passed to `audit.record`, never with a token.
 """
 from __future__ import annotations
 
@@ -197,27 +198,39 @@ class RefreshTokenGrant(grants.RefreshTokenGrant):
         if item.rotated_at is None:
             return item
         now = tokens.now()
-        if now - item.rotated_at <= tokens.REUSE_GRACE_S:
-            child = self._issued_child(item, refresh_token)
-            if child is not None:
-                self._replay = child
-                return item
-            LOG.info("recently rotated refresh token presented again, its successor is gone: refused "
-                     "(client_id=%s)", item.client_id)
+        account = session.get(Account, item.account_id)
+        if now - item.rotated_at > tokens.REUSE_GRACE_S:
+            revoked = _revoke_family(item.family_id, now)
+            audit.record(session, "oauth_refresh_reuse", account, client_id=item.client_id,
+                         family=str(item.family_id), within_grace=False, family_revoked=True)
+            LOG.warning("rotated refresh token presented again: revoked %d live tokens of its family (client_id=%s)",
+                        revoked, item.client_id)
             return None
-        revoked = _revoke_family(item.family_id, now)
-        audit.record(session, "oauth_refresh_reuse", session.get(Account, item.account_id),
-                     client_id=item.client_id, family=str(item.family_id))
-        LOG.warning("rotated refresh token presented again: revoked %d live tokens of its family (client_id=%s)",
-                    revoked, item.client_id)
+        child = self._issued_child(item, refresh_token)
+        if child is not None and not (child.rotated_at or child.refresh_revoked_at or child.access_revoked_at
+                                      or child.is_expired()):
+            self._replay = child
+            return item
+        if child is not None and child.rotated_at and not child.refresh_revoked_at:
+            # Its successor has itself been rotated: the client already used R1, so R0 coming back is not a retry.
+            revoked = _revoke_family(item.family_id, now)
+            audit.record(session, "oauth_refresh_reuse", account, client_id=item.client_id,
+                         family=str(item.family_id), within_grace=True, family_revoked=True)
+            LOG.warning("recently rotated refresh token presented again after its successor was rotated: revoked %d "
+                        "live tokens of its family (client_id=%s)", revoked, item.client_id)
+            return None
+        audit.record(session, "oauth_refresh_reuse", account, client_id=item.client_id, family=str(item.family_id),
+                     within_grace=True, family_revoked=False)
+        LOG.info("recently rotated refresh token presented again, its successor is gone: refused (client_id=%s)",
+                 item.client_id)
         return None
 
     def _issued_child(self, item: OAuth2Token, refresh_token: str) -> OAuth2Token | None:
-        """The live row `item` rotated to, if it is the pair `refresh_token` derives."""
+        """The row `item` rotated to, if it is the pair `refresh_token` derives (live or not: the caller decides)."""
         nxt, jti = tokens.successor(self.server.keys.token, refresh_token)
-        child = _session().scalars(select(OAuth2Token).where(OAuth2Token.parent_id == item.id)).first()
-        if (child is None or child.jti != jti or child.refresh_hash != tokens.sha256(nxt) or child.rotated_at
-                or child.refresh_revoked_at or child.access_revoked_at or child.is_expired()):
+        child = _session().scalars(select(OAuth2Token).where(OAuth2Token.parent_id == item.id)
+                                   .execution_options(populate_existing=True)).first()
+        if child is None or child.jti != jti or child.refresh_hash != tokens.sha256(nxt):
             return None
         return child
 
@@ -237,6 +250,9 @@ class RefreshTokenGrant(grants.RefreshTokenGrant):
             raise InvalidRequestError("There is no 'user' for this token.")
         nxt, _ = tokens.successor(self.server.keys.token, self.request.form["refresh_token"])
         token = self.server.bearer(child.account_id, child.jti, child.access_exp, nxt, child.scope)
+        session = _session()
+        audit.record(session, "oauth_refresh_replayed", session.get(Account, child.account_id),
+                     client_id=child.client_id, family=str(child.family_id))
         LOG.info("recently rotated refresh token presented again: answered with its pair (client_id=%s)",
                  child.client_id)
         return 200, token, self.TOKEN_RESPONSE_HEADER

@@ -1,0 +1,93 @@
+"""Daily housekeeping (C18): `run_due` runs every job in `JOBS` once when the UTC date has changed since its last run,
+and always on its first call. `run()` calls it once at start (C25 step 2); the executor thread calls it from every
+`tick()`, sharing the same state (`Executor.housekeeping`), so the start run is not repeated the same day.
+
+Each job gets its own database session, committed when it returns and rolled back when it raises; a job that raises
+is logged and the others still run. A job takes `(session, now, cfg)`, `now` an aware UTC datetime.
+
+The jobs:
+- `delete_unused_clients` (Task 18, Review Focus 2): OAuth clients that got no token within 24 hours of registering
+  (Claude Code registers one per sign-in, so abandoned ones pile up). Their codes go with them.
+- `delete_expired_codes`: authorization codes past their five minutes (a used code is deleted when it is used).
+- `delete_dead_tokens`: token families past their 30 days, and families whose refresh token was revoked more than a
+  day ago once their access tokens have expired. Every refresh adds a row, so a live sign-in adds 24 a day; a dead
+  family's rows can never be used again (a refresh is refused once the family expired or was revoked, and so is an
+  access token whose row is gone).
+- `prune_sessions`: web sessions past their expiry (`sessions.prune`).
+Later tasks add `warn_expiring_pats` (20), `delete_old_audit` (23) and `expire_join_requests` (28).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+from collections.abc import Callable
+
+from sqlalchemy import Engine, delete, exists, select
+from sqlalchemy.orm import Session
+
+from dockitchen.server import sessions
+from dockitchen.server.config import ServerConfig
+from dockitchen.server.oauth import tokens
+from dockitchen.server.oauth.models import CODE_TTL_S, OAuth2AuthorizationCode, OAuth2Client, OAuth2Token
+
+LOG = logging.getLogger("dockitchen.server.housekeeping")
+
+UNUSED_CLIENT_S = 24 * 3600
+DAY_S = 86400
+
+
+def _epoch(now: dt.datetime) -> int:
+    return int(now.timestamp())
+
+
+def delete_unused_clients(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
+    used = exists().where(OAuth2Token.client_id == OAuth2Client.client_id)
+    n = session.execute(delete(OAuth2Client).where(~used, OAuth2Client.client_id_issued_at
+                                                   < _epoch(now) - UNUSED_CLIENT_S)).rowcount
+    if n:
+        LOG.info("deleted %d OAuth clients that got no token within 24 hours", n)
+
+
+def delete_expired_codes(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
+    session.execute(delete(OAuth2AuthorizationCode).where(OAuth2AuthorizationCode.auth_time + CODE_TTL_S
+                                                          < _epoch(now)))
+
+
+def delete_dead_tokens(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
+    t = _epoch(now)
+    expired = OAuth2Token.family_issued_at + tokens.REFRESH_TTL_S < t - DAY_S
+    revoked = ((OAuth2Token.refresh_revoked_at != 0) & (OAuth2Token.refresh_revoked_at < t - DAY_S)
+               & (OAuth2Token.issued_at + OAuth2Token.expires_in <= t))
+    dead = select(OAuth2Token.family_id).where(expired | revoked)
+    # A family goes whole: rows of a family whose newest row is still live stay (reuse detection reads them).
+    live = select(OAuth2Token.family_id).where(~(expired | revoked))
+    n = session.execute(delete(OAuth2Token).where(OAuth2Token.family_id.in_(dead),
+                                                  OAuth2Token.family_id.not_in(live))).rowcount
+    if n:
+        LOG.info("deleted %d rows of dead OAuth token families", n)
+
+
+def prune_sessions(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
+    sessions.prune(session, now)
+
+
+JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
+    delete_unused_clients, delete_expired_codes, delete_dead_tokens, prune_sessions,
+]
+
+
+def run_due(engine: Engine, cfg: ServerConfig, now: dt.datetime, state: dict) -> bool:
+    """Run every job when `now`'s UTC date differs from the last run's (and on the first call). True when they ran."""
+    day = now.astimezone(dt.UTC).date()
+    if state.get("day") == day:
+        return False
+    state["day"] = day
+    for job in list(JOBS):
+        with Session(engine) as session:
+            try:
+                job(session, now, cfg)
+                session.commit()
+            except Exception:       # noqa: BLE001 - one failing job must not stop the others or the executor
+                session.rollback()
+                LOG.exception("housekeeping job %s failed", getattr(job, "__name__", job))
+    return True

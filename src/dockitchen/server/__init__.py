@@ -123,7 +123,8 @@ GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwi
 
 def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) -> FastAPI:
     """The instance's FastAPI app. Middleware, outermost first: BodyLimit, SecurityHeaders, HostGate, HttpsOnly,
-    RequestGate. Every route runs `gate.require_csrf` (set app-wide); the sign-in routes come from `signin.mount`.
+    RequestGate. Every route runs `gate.require_csrf` (set app-wide); the sign-in routes come from `signin.mount`, the
+    OAuth metadata and endpoints from `oauth.metadata.mount` and `oauth.routes.mount` (`app.state.oauth`).
     The lifespan starts the executor thread and stops it (Task 19 adds the MCP session manager). Raises ValueError
     on a trusted proxy that is not an IP address."""
     from fastapi import Depends, FastAPI, Request
@@ -133,6 +134,9 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) 
 
     from dockitchen import __version__
     from dockitchen.server import gate, middleware, ratelimit, signin
+    from dockitchen.server.oauth import metadata as oauth_metadata
+    from dockitchen.server.oauth import routes as oauth_routes
+    from dockitchen.server.oauth.server import AuthorizationServer
 
     trusted = gate.trusted_proxies(cfg)
 
@@ -161,6 +165,8 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys) 
         return {"version": __version__, "instance": cfg.instance}
 
     signin.mount(app, cfg)
+    oauth_metadata.mount(app, cfg)
+    oauth_routes.mount(app, cfg, AuthorizationServer(cfg, keys))
 
     # add_middleware is last-in, outermost: add them innermost first.
     app.add_middleware(gate.RequestGate, origins=gate.allowed_origins(cfg))
@@ -232,12 +238,14 @@ def _owner_and_admins(cfg: config_mod.ServerConfig) -> None:
 
 
 def run(cfg: config_mod.ServerConfig) -> int:
-    """`prepare` (C25 step 1); the owner and admins; Task 18 adds housekeeping here (step 2); `create_app`
-    (step 3); uvicorn (step 4), which starts and stops the executor in the app's lifespan. Prints
+    """`prepare` (C25 step 1); the owner and admins, then housekeeping once (step 2, sharing the executor's state so
+    its first tick does not repeat it); `create_app` (step 3); uvicorn (step 4), which starts and stops the executor in the app's lifespan. Prints
     `ready <instance> <port>` once it listens. Exit 0 on a clean stop, 2 on a refusal, 1 when it cannot listen."""
     import uvicorn
 
-    from dockitchen.server import gate, statedir
+    from datetime import datetime, timezone
+
+    from dockitchen.server import gate, housekeeping, statedir
     if _check_only():
         # The refusals only: lock and port, nothing started.
         os.environ["DOCKITCHEN_SERVER"] = "1"
@@ -276,6 +284,7 @@ def run(cfg: config_mod.ServerConfig) -> int:
             gate.trusted_proxies(cfg)       # refused here, before prepare() starts Postgres
             prepared = prepare(cfg, held)
             _owner_and_admins(cfg)
+            housekeeping.run_due(prepared.engine, cfg, datetime.now(timezone.utc), prepared.executor.housekeeping)
             app = create_app(cfg, executor=prepared.executor, keys=prepared.keys)
         except (ValueError, statedir.AlreadyRunning, statedir.PortTaken, _NoOwner) as e:
             print(f"dockitchen serve: {e}", file=sys.stderr)

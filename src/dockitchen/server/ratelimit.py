@@ -177,6 +177,15 @@ class RateLimiter:
             hits.append(now)
             return True
 
+    def retry_after(self, key: str) -> int:
+        """Whole seconds until `key` may be allowed again (0: now)."""
+        with self._lock:
+            hits = self._hits.get(key)
+            if not hits or len(hits) < self.n:
+                return 0
+            wait = hits[-self.n] + self.per_s - self.clock()
+            return max(1, int(wait) + (wait % 1 > 0)) if wait > 0 else 0
+
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()

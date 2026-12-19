@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from dockitchen import jobs
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
-from dockitchen.server import budgets
+from dockitchen.server import budgets, housekeeping
 from dockitchen.server.busy import BudgetExceeded, Busy, busy_result
 from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.models import BackendPause, Job, JobStatus
@@ -61,6 +61,7 @@ class Executor:
         self._tick_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.housekeeping: dict = {}        # housekeeping.run_due's state, shared with run()'s start-up call
 
     # --- sessions and files ---
 
@@ -136,12 +137,18 @@ class Executor:
     # --- tick ---
 
     def tick(self) -> None:
-        """One pass: settle finished workers, lift pauses that are over, claim queued rows and start their workers."""
+        """One pass: settle finished workers, lift pauses that are over, claim queued rows and start their workers;
+        then the daily housekeeping, when a new UTC day has begun (C18). A housekeeping failure is logged, never
+        raised: it must not stop the queue."""
         with self._tick_lock:
             jobs.reap()
             self._settle()
             self._lift()
             self._claim()
+            try:
+                housekeeping.run_due(self.engine, self.cfg, self.clock(), self.housekeeping)
+            except Exception:       # noqa: BLE001
+                LOG.exception("housekeeping failed")
 
     def _running_ids(self) -> list[str]:
         with self._session() as s:

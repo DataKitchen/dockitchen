@@ -26,6 +26,9 @@ STATIC_HEADERS = (
     (b"x-frame-options", b"SAMEORIGIN"),
 )
 HSTS = b"max-age=31536000"
+# Pages a frame could trick someone into clicking through: the OAuth consent page and the sign-in page get
+# `frame-ancestors 'none'` and `X-Frame-Options: DENY` instead of the same-origin defaults.
+NO_FRAME_PATHS = ("/oauth/authorize", "/signin")
 OWNED = {b"content-security-policy", b"strict-transport-security", *(k for k, _ in STATIC_HEADERS)}
 
 
@@ -40,8 +43,14 @@ def new_nonce() -> str:
 
 def security_headers(nonce: str, *, path: str = "", hsts: bool = False) -> list[tuple[bytes, bytes]]:
     """The headers every response carries: the CSP with `nonce`, the static set, HSTS when the request came over
-    https (HttpsOnly decides, through `scope["state"]["hsts"]`), and `Cache-Control: no-store` under /api."""
-    out = [(b"content-security-policy", CSP.format(nonce=nonce).encode()), *STATIC_HEADERS]
+    https (HttpsOnly decides, through `scope["state"]["hsts"]`), and `Cache-Control: no-store` under /api. The
+    `NO_FRAME_PATHS` refuse every frame, their own origin's too."""
+    csp = CSP.format(nonce=nonce)
+    static = STATIC_HEADERS
+    if path in NO_FRAME_PATHS:
+        csp = csp.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
+        static = tuple((k, b"DENY" if k == b"x-frame-options" else v) for k, v in STATIC_HEADERS)
+    out = [(b"content-security-policy", csp.encode()), *static]
     if hsts:
         out.append((b"strict-transport-security", HSTS))
     if path == "/api" or path.startswith("/api/"):
