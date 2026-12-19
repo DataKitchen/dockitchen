@@ -50,6 +50,7 @@ class Request:
     nonce: str = ""         # this response's CSP nonce (the server also adds it to every <script> of HTML it serves)
     range: str = ""         # the request's Range header (videos are served in parts)
     account: Any = None     # the signed-in server.models.Account; None for a call made outside a request
+    session: Any = None     # the request's server.models.WebSession (its `id_hash`); None outside a request
 
 
 @dataclass

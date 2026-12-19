@@ -30,7 +30,7 @@ from dockitchen.server.config import ServerConfig, is_loopback
 from dockitchen.server.models import WebSession
 
 MACHINE_PATHS = ("/oauth/register", "/oauth/token", "/oauth/revoke")
-PRESESSION_PATHS = ("/signin", "/signin/join")   # the writes a browser makes before it has a session (double submit)
+PRESESSION_PATHS = ("/signin", "/signin/join", "/signin/totp")   # the writes a browser makes before it has a session (double submit)
 CSRF_HEADER = "X-DocKitchen-CSRF"
 SAFE = ("GET", "HEAD")
 ONCE = (b"origin", b"sec-fetch-site", b"content-type", b"content-length", b"x-dockitchen-csrf")
