@@ -125,6 +125,38 @@ class Executor:
                 raise
         return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
 
+    def busy_answer(self, doc: str) -> dict | None:
+        """The busy result for `doc`'s queued or running row, None when no row holds it (a job the CLI started has none)."""
+        with self._session() as s:
+            live = s.scalars(select(Job).where(Job.doc == doc, Job.status.in_(("queued", "running")))
+                             .order_by(Job.created)).first()
+            return busy_result(live, self._name(live)) if live is not None else None
+
+    def view(self, job_id: str) -> dict | None:
+        """What the jobs table says of a job: `{status, error, position, resets_at, cost_usd}` (position: its place
+        in the queue while queued), None when there is no such row."""
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            if row is None:
+                return None
+            position = None
+            if row.status == "queued":
+                position = s.scalar(select(text("count(*)")).select_from(Job)
+                                    .where(Job.status == "queued", Job.created <= row.created))
+            return {"status": row.status, "error": row.error, "position": position,
+                    "resets_at": row.resets_at.isoformat() if row.resets_at else None,
+                    "cost_usd": float(row.cost_usd) if row.cost_usd is not None else None}
+
+    def report_lost(self, requester_key: str) -> list[dict]:
+        """The requester's `lost` jobs not yet told to them (and now marked told): `[{job, status, doc, tool, error}]`."""
+        with self._lock, self._session() as s:
+            rows = list(s.scalars(select(Job).where(Job.requester_id == requester_key, Job.status == "lost",
+                                                    Job.reported.is_(False)).order_by(Job.created)))
+            for r in rows:
+                r.reported = True
+            return [{"job": r.id, "status": "lost", "doc": r.doc, "tool": r.tool, "error": r.error or "its worker was lost"}
+                    for r in rows]
+
     def _inflight(self, row: Job) -> float:
         """What a running row's calls have cost so far (from their call.md files), 0 when unknown."""
         job = self._job_json(row.id)

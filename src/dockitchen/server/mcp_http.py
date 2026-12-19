@@ -281,8 +281,12 @@ def build_server(cfg: ServerConfig, executor) -> Server:
         try:
             requester = requester_for(who)
             try:
-                return mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
-                                      instance=cfg.instance, backend=backend, versioned=True)
+                out = mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
+                                     instance=cfg.instance, backend=backend, versioned=True, table=executor)
+                lost = executor.report_lost(requester.key)
+                if lost:        # Review Focus 3: told once, on the requester's next call after the restart
+                    out = mcp_tools.result({**out["structuredContent"], "lost_jobs": lost})
+                return out
             except (Busy, BudgetExceeded) as e:
                 version = mcp_tools.version_for(arguments, cfg.workspace)
                 return mcp_tools.result({**e.result, "instance": cfg.instance,

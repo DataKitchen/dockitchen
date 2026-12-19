@@ -559,10 +559,14 @@ _TOOLS = [
     Tool("job_result", "A finished job's result: the JSON object of its last command (its step, path, lines).",
          _obj({"job": _s(JOB, "the job's id")}, ("job",)),
          lambda a: [["job", "result", a["job"]]], job=False, read_only=True),
+    Tool("job_cancel", "Cancel a queued or running background job: a queued one never runs; a running one is stopped "
+         "and the steps it had not finished are dropped. Answers the job's id, `cancelled` and the dropped steps.",
+         _obj({"job": _s(JOB, "the job's id")}, ("job",)),
+         lambda a: [["job", "cancel", a["job"]]], job=False, read_only=False),
 ]
 
 VERSION_OPTIONAL = ("claim", "unclaim", "comment_reply", "comment_resolve")     # change no text: a version is checked when given
-VERSION_FREE = ("new_document", "comment_add")      # a write with no existing document to version (C11), and a note
+VERSION_FREE = ("new_document", "comment_add", "job_cancel")      # a write with no existing document to version (C11), and a note
 
 
 def _add_versions() -> None:
@@ -714,15 +718,17 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], request
 
 
 def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Submit | None = None,
-         instance: str | None = None, backend: str = "", versioned: bool = False) -> dict:
+         instance: str | None = None, backend: str = "", versioned: bool = False, table=None) -> dict:
     """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result. With `instance` (the server),
     the result's object names it. With `submit` (the server's executor), a job tool is not started here but handed
     to `submit` as a `jobs.JobRequest` for `backend`, asked by `requester`, which must then be set: without it the
-    call is refused (fail closed). Whatever `submit` raises (the server's busy and budget answers) goes to the caller,
-    so this module never imports a server module (C15). With `versioned` (the server) a write on an existing
+    call is refused (fail closed). With `table` (the server's executor: `view(job)`, `cancel(job, by)`), `job_status`,
+    `job_result` and `job_cancel` read and change the jobs table, whose status wins over job.json's. Whatever `submit`
+    raises (the server's busy and budget answers) goes to the caller, so this module never imports a server module
+    (C15). With `versioned` (the server) a write on an existing
     document must name the document's version, and is refused, changing nothing, when it is not the current one.
     A result about a document carries its `version`: the document's `main` step once the call is over."""
-    out = _call(name, arguments, root, requester, submit, backend, versioned)
+    out = _call(name, arguments, root, requester, submit, backend, versioned, table)
     extra = {}
     if "version" not in out["structuredContent"]:
         version = version_for(arguments, Path(root))
@@ -733,7 +739,8 @@ def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Su
     return result({**out["structuredContent"], **extra}) if extra else out
 
 
-def _call(name: str, arguments: dict, root: Path, requester, submit, backend: str, versioned: bool = False) -> dict:
+def _call(name: str, arguments: dict, root: Path, requester, submit, backend: str, versioned: bool = False,
+          table=None) -> dict:
     tool = TOOLS[name]
     arguments = {} if arguments is None else arguments
     root = Path(root)
@@ -751,6 +758,8 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
         return result(_error(str(e)))
     except _Early as e:
         return result(e.obj)
+    if table is not None and name in ("job_status", "job_result", "job_cancel"):
+        return result(_job_tool(name, arguments["job"], root, requester, table))
     doc = arguments.get("doc")
     if name in WAIT_FOR_JOBS and doc and (root / jobs.DIR).is_dir():
         live = jobs._live_on(root / jobs.DIR, doc)
@@ -779,6 +788,34 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
         if "error" in obj:
             break
     return result(obj)
+
+
+def _job_tool(name: str, job: str, root: Path, requester, table) -> dict:
+    """`job_status`, `job_result` and `job_cancel` on a server: the jobs table's status (and its error, queue position
+    and reset time) over job.json's, whose progress, percent and left_s still describe the run."""
+    view = table.view(job)
+    if name == "job_cancel":
+        if view is None:                # a job the CLI started has no row
+            return run_sync(["job", "cancel", job], root, {}, requester)
+        try:
+            return table.cancel(job, requester)
+        except jobs.JobError as e:
+            return _error(str(e))
+    try:
+        st = jobs.status(job, root)
+    except jobs.JobError as e:
+        return _error(str(e))
+    if view is not None:
+        st = {**st, "status": view["status"], **({"error": view["error"]} if view["error"] else {}),
+              **({"position": view["position"]} if view["position"] is not None else {}),
+              **({"resets_at": view["resets_at"]} if view["resets_at"] else {})}
+    if name == "job_result" and st["status"] in ("done", "failed"):
+        try:
+            return jobs.result(job, root)
+        except jobs.JobError as e:
+            return _error(str(e))
+    code = st.pop("code", None)         # the command's envelope, as `dockitchen --json job status`: `code` is the command's
+    return {"code": 0, "lines": [], "warnings": [], **st, "job_code": code}
 
 
 def _stdin_main() -> int:
