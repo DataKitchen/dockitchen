@@ -79,6 +79,8 @@ here too.
   step's files in that folder.
 - Put `--json` on any command to read its result as one JSON object on stdout (`{"error": ..., "code": ...}` when it
   fails, with the same exit code). Read keys, not lines of text. `dockitchen docs --json` lists the documents.
+- When a DocKitchen MCP tool returns `url`, show it to the person as a link: it opens the whole document with its
+  images. When they ask to see or preview a document, call `open_document` and show its `url`.
 - When the DocKitchen MCP tools are loaded (`list_documents`, `draft`, `review`, `job_status` ...), use them in place
   of the commands. A tool that makes steps starts a background job and returns its id: call `job_status` until it
   is not `running`, then `job_result`. `branch`, `loop` and `replay` answer their plan with `yes: false`; show it

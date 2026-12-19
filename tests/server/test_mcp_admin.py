@@ -1,6 +1,6 @@
 """Step 2.6 M2, Task 31: the admin MCP tools on a team server (`server/mcp_admin.py`, `server/mcp_confirm.py`).
 
-An admin's token lists the 32 tools and four `admin_*` ones; a user's lists the 32 and is refused an admin tool by
+An admin's token lists the 33 tools and four `admin_*` ones; a user's lists the 33 and is refused an admin tool by
 name ("<tool> needs the admin role"), audited as `denied`. The role is read from the database on every call, so a
 role change takes effect on the next one. Every operation goes through `admin_ops` (its last-admin lock, its audit rows
 naming actor and target). `admin_delete_account` is confirmed by the person: by elicitation when the client offers it,
@@ -58,7 +58,7 @@ def test_user_token_denied_admin_tool(served_team):
     user = add(srv)
     token = srv["pat"](user)
     names = run(_names(srv["url"], token))
-    assert len(names) == 32 and not [n for n in names if n.startswith("admin_")]
+    assert len(names) == 33 and not [n for n in names if n.startswith("admin_")]
     res = call(srv, token, "admin_list_accounts")
     assert res.isError
     assert res.structuredContent["error"] == "admin_list_accounts needs the admin role"
@@ -70,7 +70,7 @@ def test_user_token_denied_admin_tool(served_team):
 def test_admin_tools_listed_for_admin_only(served_team):
     srv = served_team()
     names = run(_names(srv["url"], srv["pat"]()))
-    assert len(names) == 36 and ADMIN_TOOLS <= set(names)
+    assert len(names) == 37 and ADMIN_TOOLS <= set(names)
     res = call(srv, srv["pat"](), "admin_list_accounts")
     assert not res.isError, res.content
     out = res.structuredContent
@@ -86,14 +86,14 @@ def test_role_change_takes_effect_on_next_call(served_team):
 
     async def go():
         async with sdk_session(srv["url"], token, verify=False) as (session, _):
-            assert len((await session.list_tools()).tools) == 32
+            assert len((await session.list_tools()).tools) == 33
             with db(srv) as d:
                 admin_ops.set_role(d, d.get(Account, srv["owner"].id), boss.id, "admin")
-            assert len((await session.list_tools()).tools) == 36
+            assert len((await session.list_tools()).tools) == 37
             assert not (await session.call_tool("admin_list_accounts", {})).isError
             with db(srv) as d:
                 admin_ops.set_role(d, d.get(Account, srv["owner"].id), boss.id, "user")
-            assert len((await session.list_tools()).tools) == 32
+            assert len((await session.list_tools()).tools) == 33
             res = await session.call_tool("admin_list_accounts", {})
             assert res.isError and "needs the admin role" in res.structuredContent["error"]
 

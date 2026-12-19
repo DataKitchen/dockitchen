@@ -507,6 +507,12 @@ _TOOLS = [
          _obj({}), lambda a: [["docs"]], job=False, read_only=True),
     Tool("status", "A document's steps, which are stale, and which is current.", _obj({"doc": A_DOC}, ("doc",)),
          lambda a: [["status", a["doc"]]], job=False, read_only=True),
+    Tool("open_document", "Get a link to the whole document, rendered with its images. Show the link to the person. "
+         "Answers {url, title, step}: the document's current version, or as of `step`. No model call, nothing "
+         "written.",
+         _obj({"doc": A_DOC, "step": _s(STEP, "a step id to show the document as of (default: the current version)")},
+              ("doc",)),
+         lambda a: [], job=False, read_only=True),
     Tool("list_templates", "The templates a new document can start from.", _obj({}),
          lambda a: [["template", "list"]], job=False, read_only=True),
     Tool("show_template", "A template's inputs, steps and review panel.",
@@ -710,6 +716,7 @@ _add_versions()
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
 SERVER_JOBS = ("request_publish",)     # a request only locally; a job when the server's executor takes it (Task 24)
 STOP_ON_STOP = ("edit", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
+READ_AT_ONCE = ("add_image", "remove_image", "new_document")     # answer at once and change the document: they carry `url`
 WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image")    # sync tools that would change what a running job works on
 
 
@@ -845,7 +852,8 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], request
 
 
 def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Submit | None = None,
-         instance: str | None = None, backend: str = "", versioned: bool = False, table=None) -> dict:
+         instance: str | None = None, backend: str = "", versioned: bool = False, table=None,
+         public_url: str = "") -> dict:
     """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result. With `instance` (the server),
     the result's object names it. With `submit` (the server's executor), a job tool is not started here but handed
     to `submit` as a `jobs.JobRequest` for `backend`, asked by `requester`, which must then be set: without it the
@@ -854,9 +862,14 @@ def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Su
     raises (the server's busy and budget answers) goes to the caller, so this module never imports a server module
     (C15). With `versioned` (the server) a write on an existing
     document must name the document's version, and is refused, changing nothing, when it is not the current one.
-    A result about a document carries its `version`: the document's `main` step once the call is over."""
-    out = _call(name, arguments, root, requester, submit, backend, versioned, table)
+    A result about a document carries its `version`: the document's `main` step once the call is over. With
+    `public_url` (the instance's configured address, never the request's Host), a result that made a step or changed
+    the document at once carries `url`, the read view of it (`read_url`), and `open_document` can answer."""
+    out = _call(name, arguments, root, requester, submit, backend, versioned, table, public_url)
     extra = {}
+    url = read_url(name, arguments, out["structuredContent"], Path(root), public_url)
+    if url is not None:
+        extra["url"] = url
     if "version" not in out["structuredContent"]:
         version = version_for(arguments, Path(root))
         if version is not None:
@@ -866,13 +879,59 @@ def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Su
     return result({**out["structuredContent"], **extra}) if extra else out
 
 
+def read_url(name: str, arguments: dict, obj: dict, root: Path, public_url: str) -> str | None:
+    """The read view's address for a result: `<public_url>/docs/<doc>/read` for a tool that answers at once and changed
+    the document (`READ_AT_ONCE`), `<public_url>/docs/<doc>/steps/<step>/read` for the `job_result` of a finished job
+    that made a step; None for anything else (an error, a job still running, a read)."""
+    if not public_url or "error" in obj:
+        return None
+    base = public_url.rstrip("/")
+    doc = arguments.get("doc") if isinstance(arguments, dict) else None
+    if name in READ_AT_ONCE and isinstance(doc, str):
+        return f"{base}/docs/{doc}/read"
+    if name == "job_result" and isinstance(arguments.get("job"), str):
+        try:
+            st = jobs.status(arguments["job"], root)
+        except jobs.JobError:
+            return None
+        if st.get("status") == "done" and st.get("doc") and st.get("added_steps"):
+            return f"{base}/docs/{st['doc']}/steps/{st['added_steps'][-1]}/read"
+    return None
+
+
+def _open_document(arguments: dict, root: Path, public_url: str) -> dict:
+    """`open_document`: the read view's link for the document (as of `step`), its title and the step. Reads only."""
+    doc, step = arguments["doc"], arguments.get("step")
+    folder = _folder(root, doc)
+    head = _main(folder)
+    if head is None:
+        return _error(f"no document {doc}")
+    if not public_url:
+        return _error("this instance has no public address to link to")
+    if step is None:
+        step = head
+    elif step != "seed" and not any((folder / "recipe" / "steps").glob(f"{step}-*.md")):
+        return _error(f"no step {step} in {doc}")
+    at = _document_at(folder, _shown(folder, step))
+    title = next((e.text for e in at.elements if e.kind == "title" and e.text.strip()), None) if at is not None else None
+    path = f"/docs/{doc}/read" if arguments.get("step") is None else f"/docs/{doc}/steps/{step}/read"
+    return {"code": 0, "url": public_url.rstrip("/") + path, "title": re.sub(r"[*`]", "", title or doc), "step": step}
+
+
+def _shown(folder: Path, step: str) -> str:
+    from dockitchen.engine import heads
+    return heads.shown_step(folder, step)
+
+
 def _call(name: str, arguments: dict, root: Path, requester, submit, backend: str, versioned: bool = False,
-          table=None) -> dict:
+          table=None, public_url: str = "") -> dict:
     tool = TOOLS[name]
     arguments = {} if arguments is None else arguments
     root = Path(root)
     try:
         check(tool, arguments, versioned)
+        if name == "open_document":
+            return result(_open_document(arguments, root, public_url))
         doc = arguments.get("doc")
         if table is not None and tool.job and arguments.get("yes", True) and doc is not None:
             # A document with a live job is busy: the executor says so (who, since when), which is more use than "changed
