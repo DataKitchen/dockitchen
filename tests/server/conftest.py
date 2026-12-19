@@ -82,3 +82,65 @@ def served(request, tmp_path, monkeypatch):
             stop_uvicorn(srv)
         finally:
             prepared.close()
+
+
+# ---- `served_team` (Task 27): a team server over TLS on 127.0.0.1, with Google sign-in against `FakeGoogle`.
+
+@pytest.fixture
+def served_team(request, tmp_path, monkeypatch):
+    """`served_team(instance="team", google=True, admins=())` starts a team server (not single-user) on
+    https://127.0.0.1:<port> with a self-signed certificate, the fake backend and a copy of the app workspace. With
+    `google`, `signin.google_domain` is example.com, DOCKITCHEN_GOOGLE_CLIENT_ID/SECRET are `test-client`/`test-secret`
+    and `app.state.google_endpoints` points at a running `FakeGoogle`. Returns {cfg, url, port, server, owner, app, pat,
+    client, google}: `client()` is an `httpx.Client` on the server that does not check the certificate or follow
+    redirects; `google` is the FakeGoogle (None without `google`)."""
+    import os
+    import shutil
+
+    import httpx
+
+    from dockitchen.server.config import SignIn
+
+    from .fake_google import CLIENT_ID, CLIENT_SECRET, FakeGoogle
+    from .harness import make_cert
+
+    monkeypatch.setenv("DOCKITCHEN_PORTS_DIR", str(tmp_path / "ports"))
+    monkeypatch.setenv("DOCKITCHEN_SERVER", os.environ.get("DOCKITCHEN_SERVER", "1"))
+    monkeypatch.setenv("WRITER_BACKEND", "fake")
+    running, fakes = [], []
+
+    def start(instance: str = "team", google: bool = True, admins: tuple[str, ...] = ()) -> dict:
+        ws = request.getfixturevalue("_served_ws")
+        root = tmp_path / f"ws-{instance}"
+        shutil.copytree(ws.root, root, symlinks=True)
+        responses = tmp_path / f"responses-{instance}.json"
+        responses.write_text("[]")
+        monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
+        if google:
+            monkeypatch.setenv("DOCKITCHEN_GOOGLE_CLIENT_ID", CLIENT_ID)
+            monkeypatch.setenv("DOCKITCHEN_GOOGLE_CLIENT_SECRET", CLIENT_SECRET)
+        else:
+            monkeypatch.delenv("DOCKITCHEN_GOOGLE_CLIENT_ID", raising=False)
+            monkeypatch.delenv("DOCKITCHEN_GOOGLE_CLIENT_SECRET", raising=False)
+        fake = FakeGoogle() if google else None
+        if fake is not None:
+            fakes.append(fake)
+        tls = make_cert(tmp_path / f"tls-{instance}")
+        info, prepared = boot(tmp_path / f"state-{instance}", root, instance, team=True, tls=tls,
+                              signin=SignIn(google_domain="example.com") if google else SignIn(), admins=admins)
+        running.append((info["server"], prepared))
+        if fake is not None:
+            info["app"].state.google_endpoints = fake.endpoints
+        info["pat"] = lambda account=None, name="test", days=30: _make_pat(info, account, name, days)
+        info["client"] = lambda: httpx.Client(base_url=info["url"], verify=False, follow_redirects=False, timeout=30)
+        info["google"] = fake
+        return info
+
+    yield start
+    for srv, prepared in reversed(running):
+        try:
+            stop_uvicorn(srv)
+        finally:
+            prepared.close()
+    for fake in fakes:
+        fake.close()

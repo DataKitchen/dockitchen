@@ -18,6 +18,10 @@
            border: 0; border-radius: 5px; cursor: pointer; }
   button:disabled { opacity: .6; cursor: default; }
   #dk-msg { min-height: 1.4em; margin: .8rem 0 0; color: #a3261b; font-size: .9rem; }
+  .dk-alt { margin: 1.1rem 0 0; padding-top: 1.1rem; border-top: 1px solid #e2e2de; }
+  .dk-google { display: block; padding: .55rem; text-align: center; font-weight: 600; color: #1d1d1b;
+               text-decoration: none; border: 1px solid #c9c9c4; border-radius: 5px; }
+  .dk-google:hover { background: #f6f6f4; }
 </style>
 </head>
 <body>
@@ -27,8 +31,9 @@
     <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
     <button type="submit">Sign in</button>
-    <p id="dk-msg" role="alert"></p>
+    <p id="dk-msg" role="alert">{{error}}</p>
   </form>
+  {{google}}
 </main>
 <script nonce="{{nonce}}">
 (() => {

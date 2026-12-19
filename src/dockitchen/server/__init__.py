@@ -138,7 +138,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     from starlette.exceptions import HTTPException
 
     from dockitchen import __version__
-    from dockitchen.server import gate, mcp_http, middleware, ratelimit, signin, web
+    from dockitchen.server import gate, google, mcp_http, middleware, ratelimit, signin, web
     from dockitchen.server.oauth import metadata as oauth_metadata
     from dockitchen.server.oauth import routes as oauth_routes
     from dockitchen.server.oauth.server import AuthorizationServer
@@ -171,6 +171,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     app.state.mcp_sessions = mcp_sessions
     app.state.mcp_bearer_limiter = mcp_app.state.bearer_limiter
     app.state.backoff = ratelimit.Backoff()
+    app.state.google_endpoints = google.GOOGLE      # tests point it at a fake Google
 
     @app.exception_handler(HTTPException)
     async def refused(_request: Request, exc: HTTPException) -> JSONResponse:
