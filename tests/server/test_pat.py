@@ -99,7 +99,7 @@ def test_live_token_cap(sess, owner, monkeypatch):
     make(sess, owner, "b")
     with pytest.raises(pat.PatError):
         make(sess, owner, "c")
-    first = pat.list_for(sess, owner)[-1]
+    first = next(t for t in pat.list_for(sess, owner) if t.name == "a")   # same-second issue times: pick by name, not position
     pat.revoke(sess, owner, first.id, "owner")
     make(sess, owner, "c")                  # a revoked token frees its place
     assert pat.verify(sess, t1, INSTANCE) is None
