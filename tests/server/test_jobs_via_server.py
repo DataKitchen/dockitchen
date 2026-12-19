@@ -209,6 +209,16 @@ def test_lost_job_reported_to_requester_on_their_next_call(served):
         raw.close()
 
 
+def test_workers_read_the_approvals_made_in_the_app(served):
+    """A worker's DOCKITCHEN_USER_CONFIG is the server's models file in the state folder, so its own trust.yaml would be
+    another file than the one the app's Run it writes: the worker is handed the app's store to read."""
+    from dockitchen import trust
+    s = served()
+    env = s["app"].state.executor._worker_env("fake", None)
+    assert env["DOCKITCHEN_TRUST_FILE"] == str(trust.store_path())
+    assert Path(env["DOCKITCHEN_USER_CONFIG"]).parent != Path(env["DOCKITCHEN_TRUST_FILE"]).parent
+
+
 # ---- who may cancel
 
 def _user(s, email, name):

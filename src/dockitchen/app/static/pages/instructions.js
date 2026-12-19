@@ -279,7 +279,9 @@
         ['`draft`', 'Draft the whole document from an instruction. Starts a job.', '`doc`, `instruction`'],
         ['`run_step`', 'Run or re-run one step. Starts a job.', '`doc`, `step`, `no_review` (optional)'],
         ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional)'],
-        ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`']
+        ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`'],
+        ['`edit`', 'Change one paragraph, from the version you read it at; a conflict is answered, not written. No model call. Starts a job.', '`doc`, `version`, `paragraph`, `text`'],
+        ['`rebuild`', 'Make the changes the open comments ask for, then resolve them. Starts a job.', '`doc`, `version`, `comments` (optional)']
       ]);
       group('Images', [
         ['`add_image`', 'Put in a picture you have, as base64 `data` or an https `url`. No model call.', '`doc`, `target`, `alt`, then optional `caption`, `where`, `step`, `filename`; one of `url` or `data`'],
@@ -306,7 +308,8 @@
       ]);
       group('Jobs', [
         ['`job_status`', 'A job\'s status (running, done, failed or lost) and its last log lines.', '`job`'],
-        ['`job_result`', 'A finished job\'s result: its step and path.', '`job`']
+        ['`job_result`', 'A finished job\'s result: its step and path.', '`job`'],
+        ['`job_cancel`', 'Stop a queued or running job. Only its requester or an admin may.', '`job`']
       ]);
       s.append(
         H3('Long steps run as jobs'),

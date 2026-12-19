@@ -746,7 +746,11 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
     root = Path(root)
     try:
         check(tool, arguments, versioned)
-        refused = _stale(tool, arguments, root)
+        # A document with a live job is busy: a job tool says so (the executor's busy result: who, since when) rather than
+        # "changed since your last read", which is what a running job's own steps look like to a client that read before it.
+        busy = (submit is not None and tool.job and arguments.get("yes", True) and arguments.get("doc") is not None
+                and (root / jobs.DIR).is_dir() and jobs._live_on(root / jobs.DIR, arguments["doc"]) is not None)
+        refused = None if busy else _stale(tool, arguments, root)
         if refused is not None:
             return result(refused)
         if tool.plan is not None:
