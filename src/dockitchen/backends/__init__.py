@@ -103,9 +103,12 @@ def _canon(name: str) -> str:
 
 def _user_config() -> dict:
     """The user's `models:` and `backend:`; nothing under `dockitchen check-replay`, which uses only what the
-    workspace and the document record."""
+    workspace and the document record. Under a server (DOCKITCHEN_SERVER) only the file `DOCKITCHEN_USER_CONFIG` names:
+    the server's own, which `server/executor.py` hands every worker; a person's `~/.config` file is ignored."""
     if os.environ.get("DOCKITCHEN_CHECK_REPLAY"):
         return {}
+    if os.environ.get("DOCKITCHEN_SERVER") and not os.environ.get("DOCKITCHEN_USER_CONFIG"):
+        return {}       # a server runs on its own models (server/settings_models.py): never a person's config file
     from dockitchen import userconfig
     return userconfig.load()
 

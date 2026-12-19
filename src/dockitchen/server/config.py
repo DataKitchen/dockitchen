@@ -193,6 +193,8 @@ def validate(cfg: ServerConfig) -> None:
         raise ValueError("public_url is required (outside single-user loopback mode)")
     if cfg.public_url and (not loop or proxy) and not cfg.public_url.startswith("https://"):
         raise ValueError("public_url must be https:// when the host is not loopback or a trusted proxy is set")
+    from dockitchen.server import settings_models
+    settings_models.check_secret_name(cfg.models.secret)
     validate_backend(cfg)
     validate_prices(cfg)
 

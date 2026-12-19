@@ -296,6 +296,10 @@ def build_server(cfg: ServerConfig, executor) -> Server:
         if who is None:
             raise MCPUserError("this call has no signed-in account")
         if name.startswith(ADMIN_PREFIX) and who.role != "admin":
+            from dockitchen.server import audit, db
+            await workers.run_on_worker_thread(
+                lambda: audit.record_denied(db._require(), who, reason="admin tool without the admin role", tool=name,
+                                            via="mcp"))
             raise MCPPermissionDenied(f"{name} needs the admin role")
         LOG.info("tool %s called by %s", name, who.user_id)
         return await workers.run_on_worker_thread(run, name, arguments or {}, who)

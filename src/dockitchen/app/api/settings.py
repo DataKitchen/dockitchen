@@ -1,7 +1,11 @@
 """The Settings API (Step 2.5, Task 6).
 
     GET  /api/settings              {reviewers, voices, image_styles, git, models, access}
-    POST /api/settings/models       {writer?, judge?}: runs `dockitchen connect model --set-role` for each
+    POST /api/settings/models       {writer?, judge?}: runs `dockitchen connect model --set-role` for each. On a server
+                                    (`dockitchen serve`) the models are the server's setting: only an admin may change
+                                    them (403 and a `denied` audit row for anyone else), the change is checked as the
+                                    config file's models are (allowed backend, priced model, same backend), kept in the
+                                    state folder for every job, and audited as `settings_changed`
     POST /api/settings/git/pull     runs `dockitchen sync --pull`
     POST /api/settings/git/push     runs `dockitchen sync --push`
     POST /api/settings/item         {kind, name} -> {kind, name, text, sha}: a reviewer, voice or image style's text
@@ -145,15 +149,51 @@ def _access() -> list[str]:
     return [format_check(*row) for row in check_all()]
 
 
+def _server_models(req: Request) -> dict:
+    """The server's models for the page: what each role gets now, who may change them (`editable`)."""
+    from dockitchen.backends import builtin_model
+    from dockitchen.backends.prices import PRICES
+    from dockitchen.server import settings_models
+    setting = settings_models.effective(req.server.cfg)
+    cur = {k: settings_models.model_for(setting, role) for k, role in ROLE_KEYS.items()}
+    choices = list(PRICES)
+    for v in (*cur.values(), builtin_model("writer")):
+        if v not in choices:
+            choices.append(v)
+    return {**cur, "choices": choices, "server": True, "editable": req.account.role == "admin"}
+
+
 @route("GET", "/api/settings")
 def get_settings(req: Request) -> dict:
     root = bridge.root()
     with bridge.reads():
         out = _lists()
-        out["models"] = _models(root)
+        out["models"] = _server_models(req) if req.account is not None else _models(root)
     out["git"] = _git_block(root)
     out["access"] = _access()
     return out
+
+
+def _post_server_models(req: Request, wanted: dict) -> dict:
+    from dockitchen.server import audit, db, settings_models
+    if req.account.role != "admin":
+        audit.record_denied(db._require(), req.account, reason="needs the admin role", method=req.method,
+                            path=req.path)
+        raise ApiError(403, "only an admin can change the server's models")
+    cfg = req.server.cfg
+    was = _server_models(req)
+    changes = {ROLE_KEYS[k]: v for k, v in wanted.items() if v != was[k]}
+    if changes:
+        try:
+            settings_models.set_roles(cfg, changes)
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
+        with db.session() as s:
+            audit.record(s, "settings_changed", req.account, what="models",
+                         changes={role: {"from": was[k], "to": v} for k, v in wanted.items()
+                                  if (role := ROLE_KEYS[k]) in changes})
+    events.publish("settings")
+    return {"models": _server_models(req)}
 
 
 @route("POST", "/api/settings/models")
@@ -168,6 +208,8 @@ def post_models(req: Request) -> dict:
             raise ApiError(400, f"{k} is not a model id")
     if not wanted:
         raise ApiError(400, "send writer, judge or both")
+    if req.account is not None:
+        return _post_server_models(req, wanted)
     root = bridge.root()
     with bridge.reads():
         now = _models(root)

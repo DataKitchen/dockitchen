@@ -25,12 +25,18 @@ from sqlalchemy.orm import Session, sessionmaker
 from dockitchen import jobs
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
-from dockitchen.server import budgets, housekeeping
+from dockitchen.server import audit, budgets, housekeeping, settings_models
 from dockitchen.server.busy import BudgetExceeded, Busy, busy_result
 from dockitchen.server.config import ServerConfig, resolved_backend
-from dockitchen.server.models import BackendPause, Job, JobStatus
+from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
 LOG = logging.getLogger("dockitchen.server.executor")
+
+# Task 23's daily jobs. Registered here, not in housekeeping.JOBS's literal, while Task 20 edits that file; move them
+# into the list when both have merged.
+for _job in (audit.delete_old_audit, settings_models.warn_expiring_subscription):
+    if _job not in housekeeping.JOBS:
+        housekeeping.JOBS.append(_job)
 
 TICK_S = 0.5
 Kind = Literal["subscription", "api", "none"]
@@ -201,7 +207,21 @@ class Executor:
                 row.status, row.finished = "cancelled", now
             elif state == "lost":
                 self._lost(s, row, job)
+            if state in ("done", "failed", "paused", "lost"):
+                self._record_spend(s, row, job)
             return gone
+
+    def _record_spend(self, s: Session, row: Job, job: dict) -> None:
+        """`job_spend` (C23): the calls this run of the job made and what they cost (None for a subscription backend,
+        which bills no dollars), by the person who asked. Nothing for a run that made no call."""
+        calls = len(jobs.call_seconds(self._folder(row.id) / "log.txt"))
+        cost = job.get("cost_usd")
+        if not calls and cost is None:
+            return
+        who = s.scalar(select(Account).where(Account.user_id == row.requester_id)) if row.requester_id else None
+        audit.record(s, "job_spend", who, job=row.id, tool=row.tool, doc=row.doc, backend=row.backend, via=row.via,
+                     status=row.status, calls=calls, cost_usd=float(cost) if cost is not None else None,
+                     requester=row.requester_id)
 
     @staticmethod
     def _dead(job: dict, d: Path) -> bool:
@@ -348,9 +368,9 @@ class Executor:
         """The worker's whole environment: `env.worker_env`'s allowlist for the job's backend, plus the credentials of
         every other backend the configuration names (a job's roles and steps may use any of them). Never the server's
         own variables."""
-        models = self.cfg.models
-        out = backend_env.worker_env(backend, requester, self.root, user_config=None, secret=models.secret,
-                                     extra=backend_env.tuning())
+        models = settings_models.effective(self.cfg)      # the file's models with the admin's roles (C8)
+        out = backend_env.worker_env(backend, requester, self.root, user_config=settings_models.worker_config(self.cfg),
+                                     secret=models.secret, extra=backend_env.tuning())
         named = [models.backend, models.default, *models.roles.values(), *models.steps.values()]
         others: list[str] = []
         for i, v in enumerate(named):
@@ -394,6 +414,10 @@ class Executor:
                 with self._session() as s:
                     s.execute(update(Job).where(Job.id == job_id)
                               .values(cost_usd=func.coalesce(Job.cost_usd, 0) + Decimal(str(cost))))
+            with self._session() as s:
+                row = s.get(Job, job_id)
+                if row is not None:
+                    self._record_spend(s, row, self._job_json(job_id) or {})
         except jobs.JobError:
             with self._session() as s:                  # it finished while we were stopping it: settle tells how
                 s.execute(update(Job).where(Job.id == job_id, Job.status == "cancelled")

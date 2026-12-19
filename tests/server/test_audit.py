@@ -1,0 +1,192 @@
+"""Step 2.6 M1, Task 23: the audit log (C7, C23): sign-ins, denials, token use, publishes, settings changes and model
+spend; one `token_used` per token per hour; a year of retention; never a secret."""
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.http import Live, post, request, sign_in_raw
+from dockitchen import jobs, portable
+from dockitchen.server import accounts, audit, db, dbupgrade, housekeeping
+from dockitchen.server.config import ServerConfig
+from dockitchen.server.models import AuditRecord, Job
+
+from .harness import OWNER_EMAIL
+from .mcp_helpers import token_for
+from .test_executor import ME, _req, clock, engines, mk, ws  # noqa: F401 - fixtures
+
+pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
+
+NOW = dt.datetime(2026, 12, 18, 12, 30, tzinfo=dt.UTC)
+
+
+def rows(s, *actions):
+    with s["app"].state.sessionmaker() as d:
+        q = select(AuditRecord).order_by(AuditRecord.id)
+        if actions:
+            q = q.where(AuditRecord.action.in_(actions))
+        return list(d.scalars(q))
+
+
+def user_live(s, email="user@example.com", password="another long passphrase"):
+    with s["app"].state.sessionmaker() as d:
+        accounts.create(d, email, "U", "password", "user", password=password, approved_by="owner")
+        d.commit()
+    return Live(s["port"], *sign_in_raw(s["port"], email, password), Path("."), None, s)
+
+
+def test_audit_records_signin_and_token_and_publish(served):
+    s = served()
+    request(s["port"], "POST", "/signin", {"Origin": s["url"], "Content-Type": "application/json", "X-DocKitchen-CSRF": "x"},
+            "{}")                                                       # refused before it is a sign-in attempt
+    cookies, csrf = sign_in_raw(s["port"])
+    ok = rows(s, "signin")
+    assert len(ok) == 1 and ok[0].user_id == s["owner"].user_id and ok[0].account_id == s["owner"].id
+    with pytest.raises(AssertionError):
+        sign_in_raw(s["port"], OWNER_EMAIL, "wrong password at all")
+    assert len(rows(s, "signin_failed")) == 1
+    live = Live(s["port"], cookies, csrf, Path("."), None, s)
+    assert post(live, "/signout").status == 200
+    assert len(rows(s, "signout")) == 1
+    # token_created / token_revoked (Task 20) and publish (Task 24) write through the same call
+    with s["app"].state.sessionmaker() as d:
+        audit.record(d, "token_created", s["owner"], name="laptop", expires="2027-01-01")
+        audit.record(d, "token_revoked", s["owner"], name="laptop")
+        audit.record(d, "publish", s["owner"], doc="alpha", target="site")
+    assert [r.action for r in rows(s, "token_created", "token_revoked", "publish")] == [
+        "token_created", "token_revoked", "publish"]
+    assert rows(s, "publish")[0].fields == {"doc": "alpha", "target": "site"}
+
+
+def test_audit_records_denial_and_token_use(served):
+    s = served()
+    user = user_live(s)
+    assert post(user, "/api/settings/models", {"writer": "claude-haiku-5-5"}).status == 403
+    denied = rows(s, "denied")
+    assert len(denied) == 1 and denied[0].user_id == "user" and "admin" in denied[0].fields["reason"]
+    # the same refusal again within the minute is not a second row; a CSRF failure is a different one
+    post(user, "/api/settings/models", {"writer": "claude-haiku-5-5"})
+    assert len(rows(s, "denied")) == 1
+    r = request(user.port, "POST", "/api/settings/models",
+                {"Cookie": user.cookies, "Origin": user.origin, "Content-Type": "application/json"}, "{}")
+    assert r.status == 403
+    assert any("CSRF" in d.fields["reason"] for d in rows(s, "denied"))
+    # a cross-site request is refused by the gate and audited without an account
+    r = request(s["port"], "GET", "/api/settings", {"Sec-Fetch-Site": "cross-site", "Cookie": user.cookies})
+    assert r.status == 403
+    assert any(d.account_id is None and "cross-site" in d.fields["reason"] for d in rows(s, "denied"))
+    # an admin MCP tool called by a user
+    tok = token_for(s, account_id=uuid.UUID(_account_id(s, "user@example.com")))
+    import httpx
+    from .mcp_helpers import ACCEPT, PROTOCOL
+    h = {"Authorization": f"Bearer {tok}", "Accept": ACCEPT, "Content-Type": "application/json",
+         "MCP-Protocol-Version": PROTOCOL}
+    init = httpx.post(s["url"] + "/mcp", headers=h, timeout=30, json={
+        "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
+    assert init.status_code == 200
+    for i in (2, 3):
+        c = httpx.post(s["url"] + "/mcp", headers={**h, "Mcp-Session-Id": init.headers.get("mcp-session-id", "")},
+                       timeout=30, json={"jsonrpc": "2.0", "id": i, "method": "tools/list"})
+        assert c.status_code == 200
+    used = rows(s, "token_used")
+    assert len(used) == 1 and used[0].user_id == "user"                  # two calls, one token, one hour: one row
+    # a new UTC hour writes another
+    with s["app"].state.sessionmaker() as d:
+        acct = d.scalar(select(accounts.Account).where(accounts.Account.user_id == "user"))
+        jti = d.scalar(text("SELECT jti FROM oauth_token WHERE account_id = :a"), {"a": acct.id})
+        assert audit.oauth_token_used(d, acct, jti, now=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)) is True
+        assert audit.oauth_token_used(d, acct, jti, now=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)) is False
+    assert len(rows(s, "token_used")) == 2
+
+
+def _account_id(s, email):
+    with s["app"].state.sessionmaker() as d:
+        return str(d.scalar(select(accounts.Account.id).where(accounts.Account.email == email)))
+
+
+def test_personal_token_use_once_an_hour(served):
+    s = served()
+    with s["app"].state.sessionmaker() as d:
+        who = d.get(accounts.Account, s["owner"].id)
+        assert audit.pat_token_used(d, who, "dkp_default_abcdefghijklmnop", now=NOW) is True
+        assert audit.pat_token_used(d, who, "dkp_default_abcdefghijklmnop", now=NOW + dt.timedelta(minutes=20)) is False
+        assert audit.pat_token_used(d, who, "dkp_default_abcdefghijklmnop", now=NOW + dt.timedelta(hours=1)) is True
+    rs = rows(s, "token_used")
+    assert len(rs) == 2 and all("dkp_" not in str(r.fields) for r in rs)
+
+
+def test_job_spend_recorded_on_settle(mk, ws, clock, engines):  # noqa: F811
+    ex = mk()
+    with db_for(ex) as d:
+        accounts.create(d, "aarthy@example.com", "Aarthy", "password", "user", password="a long passphrase here",
+                        approved_by="owner", user_id="aarthy")
+        d.commit()
+    out = ex.submit(_req(ws, n=1))
+    with Session(ex.engine) as sess:
+        row = sess.get(Job, out["job"])
+        row.status, row.claimed = "running", clock()
+        sess.commit()
+    d = ws.root / jobs.DIR / out["job"]
+    (d / "log.txt").write_text("dockitchen-progress: call done 1.5\ndockitchen-progress: call done 2.5\n")
+    jobs._update(d, status="done", cost_usd=1.25)
+    ex.tick()
+    with Session(ex.engine) as sess:
+        spend = list(sess.scalars(select(AuditRecord).where(AuditRecord.action == "job_spend")))
+    assert len(spend) == 1
+    f = spend[0].fields
+    assert f["job"] == out["job"] and f["calls"] == 2 and f["cost_usd"] == 1.25 and f["backend"] == "claude-cli"
+    assert spend[0].user_id == "aarthy"
+
+
+class db_for:
+    def __init__(self, ex):
+        self.s = Session(ex.engine)
+
+    def __enter__(self):
+        return self.s
+
+    def __exit__(self, *a):
+        self.s.close()
+
+
+def test_audit_retention_deletes_over_1_year(pg):
+    engine = db.init_engine(pg)
+    dbupgrade.upgrade(engine)
+    now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.UTC)
+    with Session(engine) as s:
+        s.add_all([AuditRecord(action="signin", at=now - dt.timedelta(days=366)),
+                   AuditRecord(action="signin", at=now - dt.timedelta(days=364)),
+                   AuditRecord(action="denied", at=now)])
+        s.commit()
+    cfg = ServerConfig(state_dir=Path("/nonexistent"), workspace=Path("/nonexistent"), single_user=True,
+                       public_url="http://127.0.0.1:1")
+    assert housekeeping.run_due(engine, cfg, now, {}) is True
+    with Session(engine) as s:
+        left = sorted((r.action, (now - r.at).days) for r in s.scalars(select(AuditRecord)))
+    assert left == [("denied", 0), ("signin", 364)]
+    engine.dispose()
+
+
+def test_audit_never_holds_token_or_password(pg):
+    engine = db.init_engine(pg)
+    dbupgrade.upgrade(engine)
+    with Session(engine) as s:
+        audit.record(s, "signin_failed", None, password="hunter2", token="dkp_x_abcdefghijkl", access_token="a",
+                     cookie="dk_session=zzz", authorization="Bearer abc.def", csrf="c", api_key="k",
+                     note="used dkp_default_abcdefghijklmnop and sk-ant-oat01-abcdefghijkl and Bearer abc123",
+                     nested={"refresh_token": "r", "client_id": "keep-me", "list": ["Bearer q", 3]},
+                     jwt="eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.sig", token_id="42", ip="127.0.0.1")
+    with Session(engine) as s:
+        f = s.scalar(select(AuditRecord)).fields
+    blob = str(f)
+    for leak in ("hunter2", "dkp_", "sk-ant", "abc123", "Bearer", "zzz", "eyJ", "abc.def"):
+        assert leak not in blob, (leak, f)
+    assert f["password"] == f["token"] == f["cookie"] == "[redacted]"
+    assert f["ip"] == "127.0.0.1" and f["token_id"] == "42" and f["nested"]["client_id"] == "keep-me"
+    engine.dispose()

@@ -114,18 +114,21 @@ def test_settings_api_never_holds_a_secret(api, f, monkeypatch):
 
 
 def test_settings_models_post(api, f):
+    """On a server the models are the server's setting (Task 23): kept in its state folder for every job, never in the
+    workspace file."""
+    from dockitchen.server import settings_models
     before = (f.root / FILE).read_text()
     r = post(api, "/api/settings/models", {"writer": "claude-haiku-5-5", "judge": "claude-sonnet-5-5"})
     assert r.status == 200 and r.json()["models"]["writer"] == "claude-haiku-5-5", r.text
-    saved = yaml.safe_load((f.root / FILE).read_text())
-    assert saved["defaults"]["models"] == {"writer": "claude-haiku-5-5", "meta-review": "claude-sonnet-5-5"}
-    assert yaml.safe_load(before)["org"] == saved["org"]
+    assert settings_models.effective(api.app.state.web.cfg).roles == {"writer": "claude-haiku-5-5",
+                                                                      "meta-review": "claude-sonnet-5-5"}
+    assert (f.root / FILE).read_text() == before
     again = get(api, "/api/settings").json()["models"]
     assert (again["writer"], again["judge"]) == ("claude-haiku-5-5", "claude-sonnet-5-5")
     for body in ({}, {"writer": "a b"}, {"writer": "x\ny"}, {"writer": 3}, {"nobody": "m"}, {"judge": "-"}):
         r = post(api, "/api/settings/models", body)
         assert r.status == 400 and r.json()["error"], body
-    assert yaml.safe_load((f.root / FILE).read_text()) == saved
+    assert (f.root / FILE).read_text() == before
 
 
 def test_settings_item_edit_saves_and_commits(api, f):
@@ -182,10 +185,11 @@ def test_settings_edit_in_place(page, own):
     assert "Be brief." in (fx.root / git(fx.root, "ls-files", "*reviewers/editor.md").splitlines()[0]).read_text()
 
 
-def test_settings_models_post_refuses_a_flow_mapping(api, f):
+def test_settings_models_post_ignores_the_workspace_file(api, f):
+    """A hand-written flow mapping in the workspace file does not matter: the server's models are not kept there."""
     (f.root / FILE).write_text("defaults: {models: {writer: a}}\n")
     r = post(api, "/api/settings/models", {"writer": "claude-haiku-5-5"})
-    assert r.status == 400 and "by hand" in r.json()["error"]
+    assert r.status == 200 and (f.root / FILE).read_text() == "defaults: {models: {writer: a}}\n"
 
 
 def test_settings_git_pull_push_api(api, f, tmp_path):
@@ -261,9 +265,9 @@ def test_settings_save_then_saved_line(page, own):
     assert visible_text(page, "#set-msg") == "No changes"           # back to the saved value: nothing to save
     page.select_option("#set-writer", "claude-haiku-5-5")
     page.click("#set-save")
-    page.wait_for_function("() => /^Saved to dockitchen\\.workspace\\.yaml at \\d\\d:\\d\\d$/.test(document.querySelector('#set-msg').textContent)")
+    page.wait_for_function("() => /^Saved for every job on this server at \\d\\d:\\d\\d$/.test(document.querySelector('#set-msg').textContent)")
     assert page.locator("#set-save").is_disabled()
-    assert yaml.safe_load((fx.root / FILE).read_text())["defaults"]["models"] == {"writer": "claude-haiku-5-5"}
+    assert "models" not in (yaml.safe_load((fx.root / FILE).read_text()).get("defaults") or {})     # the server's, not the workspace's
     page.reload()
     page.wait_for_selector("#set-writer")
     assert page.locator("#set-writer").input_value() == "claude-haiku-5-5"
@@ -274,7 +278,7 @@ def test_settings_save_then_saved_line(page, own):
     assert "house voice. 2 words of house rules." in page.locator(".panel", has_text="Voices").inner_text()
 
 
-def test_save_under_auto_sync_leaves_the_git_line_clean(page, _chromium, tmp_path):
+def test_models_save_under_auto_sync_makes_no_workspace_commit(page, _chromium, tmp_path):
     fx = make_ws(tmp_path)
     data = yaml.safe_load((fx.root / FILE).read_text())
     data["git"] = {"sync": "auto"}
@@ -287,23 +291,23 @@ def test_save_under_auto_sync_leaves_the_git_line_clean(page, _chromium, tmp_pat
         assert visible_text(page, "#git-where") == "origin · main · clean"
         page.select_option("#set-writer", "claude-haiku-5-5")
         page.click("#set-save")
-        page.wait_for_function("() => /^Saved to /.test(document.querySelector('#set-msg').textContent)")
+        page.wait_for_function("() => /^Saved /.test(document.querySelector('#set-msg').textContent)")
         page.wait_for_function("() => document.querySelector('#git-where').textContent === 'origin · main · clean'")
-        assert git(fx.root, "log", "-1", "--format=%s", env=fx.env) == "DocKitchen: set writer model"
+        assert git(fx.root, "log", "-1", "--format=%s", env=fx.env) == "auto"       # a server setting, not a commit
         assert git(fx.root, "status", "--porcelain", env=fx.env) == ""
-        assert git(tmp_path / "origin.git", "log", "-1", "--format=%s", "main") == "DocKitchen: set writer model"
     finally:
         proc.stop()
 
 
 def test_settings_save_error_is_shown(page, own):
     fx, proc = own
-    (fx.root / FILE).write_text("defaults: {models: {writer: a}}\n")
     open_app(page, proc, "/settings")
+    page.route("**/api/settings/models", lambda route: route.fulfill(
+        status=400, content_type="application/json", body='{"error": "claude-bogus-9 has no price"}'))
     page.select_option("#set-writer", "claude-haiku-5-5")
     page.click("#set-save")
     page.wait_for_selector(".savebar ~ .err:visible, .err[role=alert]:visible")
-    assert "edit defaults.models in dockitchen.workspace.yaml by hand" in page.locator(".err[role=alert]:visible").first.inner_text()
+    assert "claude-bogus-9 has no price" in page.locator(".err[role=alert]:visible").first.inner_text()
     assert visible_text(page, "#set-msg") == "Unsaved changes" and page.locator("#set-save").is_enabled()
 
 

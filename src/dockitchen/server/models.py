@@ -1,5 +1,5 @@
 """ORM classes for the base schema (`dbupgrade/0001_base.sql`) and later tables, each added with its migration:
-`WebSession` (`0002_sessions.sql`)."""
+`WebSession` (`0002_sessions.sql`), `AuditRecord` (`0006_audit.sql`)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -7,7 +7,8 @@ import enum
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from dockitchen.server.db import Base
@@ -86,3 +87,16 @@ class WebSession(Base):
     expires: Mapped[dt.datetime] = mapped_column(_TS)
     revoked: Mapped[dt.datetime | None] = mapped_column(_TS)
     account: Mapped[Account] = relationship(lazy="joined")
+
+
+class AuditRecord(Base):
+    """One audit row (`0006_audit.sql`). `account_id` has no foreign key: the trail outlives the account. `fields`
+    holds what `audit.record` kept of the caller's keyword arguments (never a secret, see `audit.clean`)."""
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    at: Mapped[dt.datetime] = mapped_column(_TS, server_default=func.now())
+    action: Mapped[str] = mapped_column(Text)
+    account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    user_id: Mapped[str | None] = mapped_column(Text)
+    fields: Mapped[dict] = mapped_column(JSONB, default=dict)
