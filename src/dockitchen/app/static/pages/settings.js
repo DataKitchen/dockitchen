@@ -44,6 +44,10 @@
     var ph = el('div', 'ph'), h = el('div');
     h.append(el('h1', null, 'Settings'),
       el('p', null, 'Models are saved to dockitchen.workspace.yaml. Reviewers, voices and image styles come from the org pack: Edit saves and commits the file.'));
+    var tk = el('a', null, 'personal access token'); tk.href = '/settings/tokens';     // a server account's own page
+    var more = el('p', null, 'A tool that cannot sign in with a browser can call DocKitchen with a ');
+    more.append(tk, '.');
+    h.append(more);
     ph.append(h);
     return ph;
   }

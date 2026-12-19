@@ -1,6 +1,7 @@
 """The MCP's bearer check: `AccessVerifier(cfg, keys)` answers the SDK's `verify_token` for every request to `/mcp`.
 
-- A token starting `dkp_` is a personal access token: `pat.verify` (Task 20; a stub that refuses all until then).
+- A token starting `dkp_` is a personal access token: `pat.verify` (Task 20; the account is
+  checked below like any other).
 - Any other token is an OAuth access token: the instance's `AuthorizationServer.verify_access` (Task 18) decodes it
   (`tokens.decode_access`: HS256 under `keys.token`, `aud` exactly this instance's `/mcp`, `typ` access), finds its
   row by `jti` (unrevoked, unexpired, same account) and loads the account.

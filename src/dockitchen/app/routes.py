@@ -31,9 +31,11 @@ MARKER = "<!--DK:PAGES-->"
 
 PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DOC, "job": mcp_tools.JOB,
           "comment": mcp_tools.COMMENT, "version": mcp_tools.VERSION, "target": mcp_tools.DOC,
+          "token_id": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}
 
-PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/instructions", "/docs/{doc}",
+PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/instructions",
+         "/docs/{doc}",
          "/docs/{doc}/steps/{step}")
 
 

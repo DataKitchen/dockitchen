@@ -72,7 +72,7 @@ class OAuth2Token(Base):
     __tablename__ = "oauth_token"
 
     id = Column(Uuid, primary_key=True, default=uuid.uuid4)
-    client_id = Column(String(48), ForeignKey("oauth_client.client_id", ondelete="CASCADE"), nullable=False)
+    client_id = Column(String(48), ForeignKey("oauth_client.client_id", ondelete="CASCADE"))    # NULL: a PAT (0005)
     account_id = Column(Uuid, ForeignKey("account.id", ondelete="CASCADE"), nullable=False)
     family_id = Column(Uuid, nullable=False)
     parent_id = Column(Uuid, ForeignKey("oauth_token.id", ondelete="SET NULL"))
@@ -87,6 +87,13 @@ class OAuth2Token(Base):
     family_issued_at = Column(BigInteger, nullable=False)
     rotated_at = Column(BigInteger)
     refresh_revoked_at = Column(BigInteger, nullable=False, default=0)
+    # Personal access tokens (`pat.py`, 0005): kind "pat" rows carry a name and the SHA-256 of the whole token.
+    kind = Column(Text, nullable=False, default="oauth")
+    name = Column(Text)
+    token_hash = Column(Text, unique=True)
+    last_used = Column(BigInteger)
+    revoked_by = Column(Text)
+    warned_at = Column(BigInteger)
 
     def check_client(self, client) -> bool:
         return self.client_id == client.get_client_id()
