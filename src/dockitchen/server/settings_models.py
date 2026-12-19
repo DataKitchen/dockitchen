@@ -79,10 +79,32 @@ def load_overlay(cfg: ServerConfig) -> dict:
     return {"roles": {str(k): str(v) for k, v in roles.items()}} if isinstance(roles, dict) else {}
 
 
+_warned: set[str] = set()
+
+
 def effective(cfg: ServerConfig) -> ModelSetting:
-    """The file's `models:` with the admin's roles over its own."""
+    """The file's `models:` with the admin's roles over its own. An overlay that no longer passes `validate` (the
+    operator moved `models.backend`, or the file was edited by hand) is ignored whole, with a warning once: a model of
+    another backend never reaches a worker, nor the credentials that go with it."""
     base = cfg.models
-    return dataclasses.replace(base, roles={**base.roles, **load_overlay(cfg).get("roles", {})})
+    overlay = load_overlay(cfg).get("roles", {})
+    if not overlay:
+        return base
+    merged = dataclasses.replace(base, roles={**base.roles, **overlay})
+    try:
+        validate(cfg, merged)
+    except ValueError as e:
+        message = f"{_overlay_path(cfg)} is ignored: {e}"
+        if message not in _warned:
+            _warned.add(message)
+            LOG.warning("%s", message)
+        return base
+    return merged
+
+
+def check_overlay(cfg: ServerConfig) -> ModelSetting:
+    """At `serve` start: the effective setting, logging (once) a warning when the admin's saved models are ignored."""
+    return effective(cfg)
 
 
 def model_for(setting: ModelSetting, role: str) -> str:

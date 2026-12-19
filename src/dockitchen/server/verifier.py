@@ -74,11 +74,11 @@ class AccessVerifier:
                     raise tokens.InvalidToken("no such personal token")
                 if account.state != "active":
                     raise tokens.AccountInactive("account not active")
-                audit.pat_token_used(session, account, token)
+                audit.token_used(session, account, token_hash=tokens.sha256(token))
                 return CallingAccount.of(account), "pat", None
             account = self.oauth.verify_access(session, token)
             claims = tokens.decode_access(self.keys.token, token, self.oauth.audience)
-            audit.oauth_token_used(session, account, claims["jti"])      # once an hour per token (C23)
+            audit.token_used(session, account, jti=claims["jti"])      # once an hour per token (C23)
             return CallingAccount.of(account), "oauth", int(claims["exp"])
 
     async def verify_token(self, token: str) -> AccessToken | None:

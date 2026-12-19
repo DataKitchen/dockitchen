@@ -32,12 +32,6 @@ from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
 LOG = logging.getLogger("dockitchen.server.executor")
 
-# Task 23's daily jobs. Registered here, not in housekeeping.JOBS's literal, while Task 20 edits that file; move them
-# into the list when both have merged.
-for _job in (audit.delete_old_audit, settings_models.warn_expiring_subscription):
-    if _job not in housekeeping.JOBS:
-        housekeeping.JOBS.append(_job)
-
 TICK_S = 0.5
 Kind = Literal["subscription", "api", "none"]
 

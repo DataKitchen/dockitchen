@@ -100,8 +100,9 @@ def test_audit_records_denial_and_token_use(served):
     with s["app"].state.sessionmaker() as d:
         acct = d.scalar(select(accounts.Account).where(accounts.Account.user_id == "user"))
         jti = d.scalar(text("SELECT jti FROM oauth_token WHERE account_id = :a"), {"a": acct.id})
-        assert audit.oauth_token_used(d, acct, jti, now=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)) is True
-        assert audit.oauth_token_used(d, acct, jti, now=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)) is False
+        later = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
+        assert audit.token_used(d, acct, jti=jti, now=later) is True
+        assert audit.token_used(d, acct, jti=jti, now=later) is False
     assert len(rows(s, "token_used")) == 2
 
 
@@ -110,15 +111,45 @@ def _account_id(s, email):
         return str(d.scalar(select(accounts.Account.id).where(accounts.Account.email == email)))
 
 
-def test_personal_token_use_once_an_hour(served):
+def _mcp_calls(s, token, n=2):
+    import httpx
+
+    from .mcp_helpers import ACCEPT, PROTOCOL
+    h = {"Authorization": f"Bearer {token}", "Accept": ACCEPT, "Content-Type": "application/json",
+         "MCP-Protocol-Version": PROTOCOL}
+    init = httpx.post(s["url"] + "/mcp", headers=h, timeout=30, json={
+        "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
+    assert init.status_code == 200, init.text
+    for i in range(2, 2 + n):
+        c = httpx.post(s["url"] + "/mcp", headers={**h, "Mcp-Session-Id": init.headers.get("mcp-session-id", "")},
+                       timeout=30, json={"jsonrpc": "2.0", "id": i, "method": "tools/list"})
+        assert c.status_code == 200
+
+
+def test_oauth_and_pat_each_write_one_token_used_per_window(served, caplog):
+    """On a database that has applied 0005 (PAT `last_used`, bigint) and then 0006: the hour is kept in `audited_at`."""
+    from dockitchen.server import pat
     s = served()
     with s["app"].state.sessionmaker() as d:
+        token, _ = pat.create(d, d.get(accounts.Account, s["owner"].id), "mcp", instance=s["cfg"].instance)
+    oauth = token_for(s)
+    with caplog.at_level("ERROR"):
+        _mcp_calls(s, oauth)
+        _mcp_calls(s, token)
+    used = rows(s, "token_used")
+    assert sorted(r.fields["kind"] for r in used) == ["oauth", "pat"]
+    assert not [r for r in caplog.records if r.name.startswith("dockitchen.server.audit") or r.exc_info]
+    with s["app"].state.sessionmaker() as d:
+        assert d.scalar(text("SELECT count(*) FROM oauth_token WHERE audited_at IS NOT NULL")) == 2
+        h = d.scalar(text("SELECT audited_at FROM oauth_token WHERE kind = 'pat'"))
+        assert h is not None
+        # the next UTC hour writes again for each, and "last_used" stays the PAT's own business
+        later = dt.datetime.fromtimestamp(h, dt.UTC) + dt.timedelta(hours=1)
         who = d.get(accounts.Account, s["owner"].id)
-        assert audit.pat_token_used(d, who, "dkp_default_abcdefghijklmnop", now=NOW) is True
-        assert audit.pat_token_used(d, who, "dkp_default_abcdefghijklmnop", now=NOW + dt.timedelta(minutes=20)) is False
-        assert audit.pat_token_used(d, who, "dkp_default_abcdefghijklmnop", now=NOW + dt.timedelta(hours=1)) is True
-    rs = rows(s, "token_used")
-    assert len(rs) == 2 and all("dkp_" not in str(r.fields) for r in rs)
+        assert audit.token_used(d, who, token_hash=__import__("dockitchen.server.oauth.tokens",
+                                                              fromlist=["x"]).sha256(token), now=later) is True
+    assert len(rows(s, "token_used")) == 3
 
 
 def test_job_spend_recorded_on_settle(mk, ws, clock, engines):  # noqa: F811
@@ -153,6 +184,21 @@ class db_for:
 
     def __exit__(self, *a):
         self.s.close()
+
+
+def test_audit_retention_batches_its_delete(pg, monkeypatch):
+    engine = db.init_engine(pg)
+    dbupgrade.upgrade(engine)
+    monkeypatch.setattr(audit, "DELETE_BATCH", 7)
+    now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.UTC)
+    with Session(engine) as s:
+        s.add_all([AuditRecord(action="signin", at=now - dt.timedelta(days=400)) for _ in range(20)]
+                  + [AuditRecord(action="signin", at=now)])
+        s.commit()
+        audit.delete_old_audit(s, now, None)
+        s.commit()
+        assert s.scalar(text("SELECT count(*) FROM audit_log")) == 1
+    engine.dispose()
 
 
 def test_audit_retention_deletes_over_1_year(pg):

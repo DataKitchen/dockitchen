@@ -9,23 +9,21 @@ model calls. `record(session, action, account, **fields)` writes one `audit_log`
   JWT) out of every string, however nested. Callers should not pass these at all; this is the backstop.
 - `token_used` is written at most once per token per UTC hour, so a busy client does not flood the log (a decision:
   one row an hour still shows that a token is live and from which client, and a day of use is 24 rows, not
-  thousands). An OAuth access token keeps its hour in the row's `last_used`, set by one conditional UPDATE, so two
-  concurrent calls write one row and a restart does not forget. A personal token's hour is kept in memory until Task 20
-  gives its table the same column.
+  thousands). OAuth and personal tokens alike keep the hour in the row's `audited_at` (epoch seconds), set by one
+  conditional UPDATE, so two concurrent calls write one row and a restart forgets nothing.
 - `denied` rows from the web (`record_denied`) are throttled per (who, reason): the same denial from the same account
   or address is written once a minute. Without that, one unauthenticated client could grow the table without bound.
 """
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import logging
 import re
 import threading
 import uuid
 from collections.abc import Mapping
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from dockitchen.server.models import AuditRecord
@@ -86,6 +84,13 @@ def _account_ids(account) -> tuple[uuid.UUID | None, str | None]:
     return account_id, getattr(account, "user_id", None)
 
 
+def _engine(session):
+    """The engine under `session`, even when the caller's session is bound to a connection: the row is written in a
+    transaction of its own, not the caller's."""
+    bind = session.get_bind()
+    return getattr(bind, "engine", bind)
+
+
 def _write(bind, action: str, account, fields: Mapping) -> None:
     account_id, user_id = _account_ids(account)
     row = AuditRecord(action=action, account_id=account_id, user_id=user_id, fields=clean(fields))
@@ -97,7 +102,7 @@ def _write(bind, action: str, account, fields: Mapping) -> None:
 def record(session, action: str, account, **fields) -> None:
     """Write one row: `action` by `account` (None when unknown) with `fields`. Never raises."""
     try:
-        _write(session.get_bind(), action, account, fields)
+        _write(_engine(session), action, account, fields)
     except Exception:       # noqa: BLE001 - see the module docstring
         LOG.exception("could not write the audit row for %s", action)
 
@@ -138,52 +143,51 @@ def record_denied(sessionmaker, account, *, reason: str, who: str | None = None,
 
 # ---- token use
 
-_pat_hours: dict[str, dt.datetime] = {}
+def _hour(now: dt.datetime) -> int:
+    return int(now.astimezone(dt.UTC).replace(minute=0, second=0, microsecond=0).timestamp())
 
 
-def _hour(now: dt.datetime) -> dt.datetime:
-    return now.astimezone(dt.UTC).replace(minute=0, second=0, microsecond=0)
-
-
-def oauth_token_used(session, account, jti: str, *, now: dt.datetime | None = None, **fields) -> bool:
-    """`token_used` for the OAuth access token `jti`, unless one was written in this UTC hour. True when it wrote."""
+def token_used(session, account, *, jti: str | None = None, token_hash: str | None = None,
+               now: dt.datetime | None = None, **fields) -> bool:
+    """`token_used` for the OAuth access token `jti` or the personal token whose SHA-256 is `token_hash`, unless one was
+    written in this UTC hour. True when it wrote. The hour is the row's `audited_at`, claimed by one conditional UPDATE:
+    two concurrent calls write one row and a restart forgets nothing."""
     from dockitchen.server.oauth.models import OAuth2Token
     now = now or utcnow()
     hour = _hour(now)
+    if (jti is None) == (token_hash is None):
+        raise ValueError("name the token by its jti or its hash")
+    which = OAuth2Token.jti == jti if jti is not None else OAuth2Token.token_hash == token_hash
     try:
-        with Session(session.get_bind()) as own:
-            claimed = own.execute(update(OAuth2Token).where(OAuth2Token.jti == jti,
-                                                            (OAuth2Token.last_used.is_(None))
-                                                            | (OAuth2Token.last_used < hour))
-                                  .values(last_used=now)).rowcount
+        with Session(_engine(session)) as own:
+            claimed = own.execute(update(OAuth2Token).where(which, (OAuth2Token.audited_at.is_(None))
+                                                            | (OAuth2Token.audited_at < hour))
+                                  .values(audited_at=hour)).rowcount
             own.commit()
     except Exception:       # noqa: BLE001
         LOG.exception("could not note a token's use")
         return False
     if claimed:
-        record(session, "token_used", account, kind="oauth", **fields)
+        record(session, "token_used", account, kind="oauth" if jti is not None else "pat", **fields)
     return bool(claimed)
-
-
-def pat_token_used(session, account, token: str, *, now: dt.datetime | None = None, **fields) -> bool:
-    """The same for a personal access token, keyed in memory by a hash of the token (the token itself is not kept)."""
-    now = now or utcnow()
-    key = hashlib.sha256(token.encode()).hexdigest()
-    hour = _hour(now)
-    with _lock:
-        if _pat_hours.get(key) == hour:
-            return False
-        for k in [k for k, h in _pat_hours.items() if h < hour]:
-            del _pat_hours[k]
-        _pat_hours[key] = hour
-    record(session, "token_used", account, kind="pat", **fields)
-    return True
 
 
 # ---- retention
 
+DELETE_BATCH = 10_000
+
+
 def delete_old_audit(session: Session, now: dt.datetime, cfg) -> None:     # noqa: ARG001
-    """Housekeeping (C18): rows older than 365 days."""
-    n = session.execute(delete(AuditRecord).where(AuditRecord.at < now - dt.timedelta(days=RETENTION_DAYS))).rowcount
-    if n:
-        LOG.info("deleted %d audit rows older than %d days", n, RETENTION_DAYS)
+    """Housekeeping (C18): rows older than 365 days, deleted `DELETE_BATCH` at a time so a first run over a large table
+    holds no long lock."""
+    cutoff = now - dt.timedelta(days=RETENTION_DAYS)
+    total = 0
+    while True:
+        ids = select(AuditRecord.id).where(AuditRecord.at < cutoff).limit(DELETE_BATCH)
+        n = session.execute(delete(AuditRecord).where(AuditRecord.id.in_(ids))).rowcount
+        session.commit()
+        total += n
+        if n < DELETE_BATCH:
+            break
+    if total:
+        LOG.info("deleted %d audit rows older than %d days", total, RETENTION_DAYS)

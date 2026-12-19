@@ -194,7 +194,50 @@ def test_subscription_expiry_alert_via_notify(tmp_path, monkeypatch):
 
 
 def test_daily_jobs_are_registered():
-    from dockitchen.server import audit, executor  # noqa: F401 - importing the executor registers them
-    from dockitchen.server import housekeeping
+    """In `housekeeping.JOBS` itself, not added as a side effect of importing the executor."""
+    import inspect
+
+    from dockitchen.server import audit, executor, housekeeping
     assert audit.delete_old_audit in housekeeping.JOBS
     assert settings_models.warn_expiring_subscription in housekeeping.JOBS
+    assert "JOBS.append" not in inspect.getsource(executor) and "JOBS.extend" not in inspect.getsource(executor)
+
+
+# ---- a stale admin overlay is not trusted (B2)
+
+def test_stale_overlay_is_ignored_and_never_reaches_the_worker(tmp_path, monkeypatch, caplog):
+    state = tmp_path / "state"
+    state.mkdir()
+    cfg = cfg_for(tmp_path, backend="claude-cli")
+    # a role of another backend, as left behind by a hand edit
+    (state / "models.json").write_text(json.dumps({"roles": {"writer": "codex-cli:gpt-5"}}))
+    with caplog.at_level("WARNING"):
+        assert settings_models.effective(cfg).roles == {}
+    assert any("models.json" in r.getMessage() for r in caplog.records)
+    data = yaml.safe_load(settings_models.worker_config(cfg).read_text())
+    assert "codex" not in json.dumps(data) and data["backend"] == "claude-cli"
+    # a model fine under claude-cli, then the operator moves the file to a dollar backend that cannot price it
+    (state / "models.json").write_text(json.dumps({"roles": {"writer": "claude-bogus-9"}}))
+    assert settings_models.effective(cfg).roles == {"writer": "claude-bogus-9"}
+    api = cfg_for(tmp_path, backend="anthropic")
+    assert settings_models.effective(api).roles == {}
+    assert "claude-bogus-9" not in settings_models.worker_config(api).read_text()
+
+
+def test_executor_gives_the_worker_no_foreign_credentials_from_a_stale_overlay(mk, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("CODEX_HOME", "/somewhere/codex")
+    ex = mk(models=ModelSetting(backend="claude-cli"))
+    ex.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    (ex.cfg.state_dir / "models.json").write_text(json.dumps({"roles": {"writer": "codex-cli:gpt-5"}}))
+    env = ex._worker_env("claude-cli", None)
+    assert "CODEX_HOME" not in env
+    assert "codex" not in Path(env["DOCKITCHEN_USER_CONFIG"]).read_text()
+
+
+def test_startup_warns_about_a_stale_overlay(tmp_path, caplog):
+    from dockitchen.server import settings_models as sm
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "models.json").write_text(json.dumps({"roles": {"writer": "codex-cli:gpt-5"}}))
+    with caplog.at_level("WARNING"):
+        assert sm.check_overlay(cfg_for(tmp_path, backend="claude-cli")) is not None
+    assert any("ignored" in r.getMessage() for r in caplog.records)

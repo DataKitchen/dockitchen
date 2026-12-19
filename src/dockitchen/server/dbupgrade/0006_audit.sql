@@ -11,6 +11,6 @@ CREATE TABLE audit_log (
 CREATE INDEX audit_log_at_idx ON audit_log (at);
 CREATE INDEX audit_log_action_idx ON audit_log (action, at);
 
--- When an OAuth access token last wrote a `token_used` row: at most one per token per UTC hour.
--- IF NOT EXISTS because Task 20's personal-token table may add the same column to this table.
-ALTER TABLE oauth_token ADD COLUMN IF NOT EXISTS last_used timestamptz;
+-- When a token (OAuth or personal) last wrote a `token_used` row, as epoch seconds: at most one per token per UTC hour.
+-- A column of its own: Task 20's `last_used` (0005) moves every minute for the token's owner to read.
+ALTER TABLE oauth_token ADD COLUMN audited_at bigint;
