@@ -15,8 +15,8 @@ So a step run from the CLI, a teammate's `git pull` or a job's worker shows in t
 The folders to watch (the documents folder, the template layers, the git folders) come from the workspace's settings,
 read once into `_layout` and again only when `dockitchen.workspace.yaml` or the app's root changes: a scan itself
 reads no file. The site is rebuilt on a thread of its own, so the other scanners never wait for a build. Only a site
-the app serves is rebuilt: a `site/` folder that appears after the app started is served after the next app start
-(the site listener and its `Site:` line belong to the app's start-up).
+the server previews is rebuilt: a `site/` folder that appears after the server started is previewed (at `/preview/`)
+after the next start, since the preview's build folder belongs to the server's start-up.
 """
 from __future__ import annotations
 
@@ -230,7 +230,7 @@ _site_thread: threading.Thread | None = None
 
 
 def _site_out(root: Path | None = None) -> Path | None:
-    """The folder the app's site listener serves for this workspace, or None when the app serves no site."""
+    """The folder the server's `/preview/` serves for this workspace, or None when it previews no site."""
     return site.served_out(root or bridge.root())
 
 
@@ -249,7 +249,7 @@ def _site_worker(root: Path) -> None:
 
 
 def rebuild_site() -> None:
-    """Build the site again (when the app serves one) and then send `site`; changes that come while a build runs
+    """Build the site again (when the server previews one) and then send `site`; changes that come while a build runs
     make one more build after it."""
     global _site_due, _site_thread
     with _site_lock:

@@ -105,7 +105,7 @@ class Session:
 class Live(Session):
     """A server `running` in this process."""
     root: Path = Path(".")
-    site_port: int | None = None
+    site: bool | None = None        # the server previews the workspace's site at /preview/
     info: dict | None = None
 
     @property
@@ -114,7 +114,7 @@ class Live(Session):
 
     @property
     def site_url(self) -> str | None:
-        return f"http://127.0.0.1:{self.site_port}" if self.site_port else None
+        return f"{self.origin}/preview" if self.site else None
 
     @property
     def app(self):
@@ -164,10 +164,10 @@ def static_dir(base: Path) -> Path:
 @contextmanager
 def running(root: Path, with_site: bool = False):
     """A `dockitchen serve` server in this process on workspace `root`, signed in as its owner. `with_site`: it also
-    serves the workspace's `site/` build on a port of its own (`.site_port`)."""
+    previews the workspace's `site/` build at `/preview/` (`.site_url`)."""
     def routes(app) -> None:
         app.state.web.with_site = with_site
 
     with tempfile.TemporaryDirectory(prefix="dkweb-") as base, serving(Path(base), Path(root), routes=routes, owner_user_id="pat") as info:
         cookies, csrf = sign_in_raw(info["port"])
-        yield Live(info["port"], cookies, csrf, Path(root), info["app"].state.web.site_port, info)
+        yield Live(info["port"], cookies, csrf, Path(root), info["app"].state.web.site_out is not None, info)

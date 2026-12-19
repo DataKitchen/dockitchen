@@ -24,7 +24,7 @@ from dockitchen.app import bridge, events
 from dockitchen.app.api import live
 
 from .browser import app_server, open_app
-from .http import request, running
+from .http import get, running
 
 DRAFT = f"<text>{jc.DRAFT}</text>"
 WITHIN = 3000           # ms: the brief's "within 3 s"
@@ -144,7 +144,7 @@ def test_site_rebuilt_on_change(ws_env):
     q = events.subscribe()
     try:
         with running(ws_env.root, with_site=True) as app:
-            assert "The first words." in request(app.site_port, "GET", "/").text
+            assert "The first words." in get(app, "/preview/").text
             time.sleep(1.5)                     # the watcher's first round is the baseline
             (site / "index.md").write_text("---\ntitle: Home\n---\nThe second words, now longer.\n")
             end, got, text = time.monotonic() + 60, [], ""
@@ -153,7 +153,7 @@ def test_site_rebuilt_on_change(ws_env):
                     got.append(q.get(timeout=0.5))
                 except queue.Empty:
                     pass
-                text = request(app.site_port, "GET", "/").text
+                text = get(app, "/preview/").text
             assert ("site", {}) in got, got
             assert "The second words, now longer." in text
     finally:
@@ -272,19 +272,21 @@ def test_page_redrawn_on_its_events_only(page, lproc):
 
 
 def test_served_site_is_this_workspaces(tmp_path):
-    """site.served_out(root): the folder a listener serves for that workspace only."""
+    """site.served_out(root): the folder this process previews for that workspace only."""
     from dockitchen.app import site
     a, b = tmp_path / "a", tmp_path / "b"
     for r in (a, b):
         (r / "out").mkdir(parents=True)
         site._built[r.resolve()] = r / "out"
-    port = site.serve(a / "out")
     try:
+        site.preview(a / "out")
         assert site.served_out(a) == a / "out"
-        assert site.served_out(b) is None                  # built, not served
+        assert site.served_out(b) is None                  # built, not previewed
         assert site.served_out(tmp_path / "c") is None
+        site.stop(a / "out")
+        assert site.served_out(a) is None                  # no longer previewed
     finally:
-        site.stop(port)
+        site.stop(a / "out")
         for r in (a, b):
             site._built.pop(r.resolve(), None)
 

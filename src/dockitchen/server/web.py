@@ -16,6 +16,11 @@ adds none, it only puts `request.state.csp_nonce` on the `<script>` tags of the 
 it). A route registered with `role=` (Task 30) also runs `gate.require_role(role)` as a route dependency, before its
 handler and before its body is read.
 
+The workspace's built site is previewed at `/preview/` (Task 33), in both modes, on this port: behind a session like
+any page, only files inside the build folder (`preview_file`: no `..`, no absolute path, no dot-file, no symlink that
+leaves it), and under `middleware.PREVIEW_CSP`, a sandbox without `allow-same-origin`, so the site's own script never
+runs as this origin.
+
 The files of `static/` need a session too (they are served by `StaticFiles` behind `_Static`; a dot-file or a name
 outside `routes.PARAMS["path"]` is a 404, as in 2.5). The app's state is process-wide (`bridge` root, the event
 queue, the watcher): one instance per process, which is what `dockitchen serve` is.
@@ -30,10 +35,10 @@ import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from fastapi import Depends, FastAPI, Request as HttpRequest
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
@@ -48,6 +53,10 @@ from dockitchen.server.config import ServerConfig
 LOG = logging.getLogger("dockitchen.server.web")
 
 SAFE = ("GET", "HEAD")
+PREVIEW = "/preview"
+# A root-relative link or source in a preview page (`href="/answers/x/"`, never `//host/...`): the site is built to be
+# served at `/`, so the preview prefixes these with `/preview` to keep the reader inside it.
+_ROOT_LINK = re.compile(r"""(\s(?:href|src|action|poster)\s*=\s*["']?)/(?![/\\])""", re.I)
 _TOKEN_META = re.compile(r'<meta\s+name="dk-token"[^>]*>', re.I)
 _SCRIPT = re.compile(r"<script\b([^>]*)>", re.I)
 _NONCE_ATTR = re.compile(r"""\snonce\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", re.I)
@@ -70,13 +79,12 @@ def add_nonce(text: str, nonce: str) -> str:
 @dataclass
 class Web:
     """What a handler's `req.server` is: this instance's workspace, its static folder, the stop flag the event stream
-    watches and, in single-user mode, the local site preview (a build of `site/` served on a loopback port)."""
+    watches and the site preview (a build of `site/` in `site_out`, served at `/preview/`)."""
     cfg: ServerConfig
     root: Path
     static: Path
     with_site: bool
     stopping: threading.Event = field(default_factory=threading.Event)
-    site_port: int | None = None
     site_root: Path | None = None
     site_out: Path | None = None
     previous: dict | None = None        # the app.json this server's own replaced
@@ -91,7 +99,8 @@ class Web:
 
     @property
     def site_url(self) -> str | None:
-        return f"http://127.0.0.1:{self.site_port}/" if self.site_port else None
+        """Where the site preview is, on this server's own origin, or None when there is none."""
+        return PREVIEW + "/" if self.site_out is not None else None
 
 
 def requester_for(account) -> Requester:
@@ -277,12 +286,71 @@ class _Static:
         await self.files(scope, receive, send)
 
 
+def preview_file(out: Path, rel: str) -> tuple[Path, bool] | None:
+    """The file `/preview/<rel>` names inside the build folder `out`, and whether `rel` named a folder (its
+    `index.html` is served); None when there is no such file or `rel` could reach outside `out`: an absolute path, a
+    `.` or `..` segment, an empty segment, a dot-file, a backslash or NUL, or a symlink whose target leaves `out`."""
+    if "\x00" in rel or "\\" in rel or rel.startswith("/"):
+        return None
+    parts = rel[:-1].split("/") if rel.endswith("/") else rel.split("/")
+    if rel and any(not p or p.startswith(".") for p in parts):
+        return None
+    try:
+        base = Path(out).resolve(strict=True)
+        target = (base / rel).resolve()
+    except (OSError, RuntimeError):         # a symlink loop
+        return None
+    if not target.is_relative_to(base):
+        return None
+    folder = target.is_dir()
+    if folder:
+        target = (target / "index.html").resolve()
+        if not target.is_relative_to(base):
+            return None
+    return (target, folder) if target.is_file() else None
+
+
+def add_preview(app: FastAPI) -> None:
+    """`GET|HEAD /preview/{path}`: a file of the site build, for a signed-in account only (a page without a session is
+    a 303 to `/signin`). A folder serves its `index.html`, and one named without its trailing slash is a 307 to it, so
+    the page's relative links resolve; an HTML page's root-relative links get the `/preview` prefix (`_ROOT_LINK`).
+    Anything else is a 404."""
+    def missing() -> Response:
+        return JSONResponse({"error": "no such page in the site preview"}, 404)
+
+    async def preview(request: HttpRequest, path: str = "", ws=Depends(gate.require_session)) -> Response:
+        out = request.app.state.web.site_out
+        found = await run_in_threadpool(preview_file, out, path) if out is not None else None
+        if found is None:
+            return missing()
+        target, folder = found
+        if folder and path and not path.endswith("/"):
+            return RedirectResponse(f"{PREVIEW}/{quote(path)}/", 307, headers={"Cache-Control": "no-store"})
+        headers = {"Cache-Control": "no-cache"}
+        if target.suffix.lower() in (".html", ".htm"):
+            try:
+                text = await run_in_threadpool(target.read_text, encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = None
+            if text is not None:
+                return Response(_ROOT_LINK.sub(lambda m: m.group(1) + PREVIEW + "/", text),
+                                media_type="text/html; charset=utf-8", headers=headers)
+        return FileResponse(target, headers=headers)
+
+    async def bare(request: HttpRequest, ws=Depends(gate.require_session)) -> Response:
+        return RedirectResponse(PREVIEW + "/", 307, headers={"Cache-Control": "no-store"})
+
+    app.add_api_route(PREVIEW + "/{path:path}", preview, methods=["GET", "HEAD"], include_in_schema=False,
+                      name="preview")
+    app.add_api_route(PREVIEW, bare, methods=["GET", "HEAD"], include_in_schema=False, name="preview:bare")
+
+
 def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     """Add the web app's API routes, pages and `/static` to `app` (`app.state.web`). Call it before the MCP fallback
     is set; `start` and `stop` run in the app's lifespan."""
     routes.load_api_modules()
     static = routes.STATIC
-    web = Web(cfg=cfg, root=Path(cfg.workspace).resolve(), static=static, with_site=cfg.single_user)
+    web = Web(cfg=cfg, root=Path(cfg.workspace).resolve(), static=static, with_site=True)
     web.keys = getattr(app.state, "keys", None)
     web.backoff = getattr(app.state, "backoff", None)
     app.state.web = web
@@ -291,11 +359,13 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
         add_route(app, r)
     for pattern in routes.PAGES:
         add_page(app, pattern)
+    add_preview(app)
     app.mount("/static", _Static(static), name="static")
 
 
 def start(app: FastAPI) -> None:
-    """The lifespan's start: the site preview (single-user, when the workspace has `site/`) and the folder watcher."""
+    """The lifespan's start: the site preview (when the workspace has `site/`, in both modes) and the folder
+    watcher."""
     from dockitchen import workspace
     web: Web = app.state.web
     web.stopping.clear()
@@ -306,7 +376,8 @@ def start(app: FastAPI) -> None:
         web.site_root = site.make_root()
         out = web.site_root / "site"
         if site.build(web.root, out):
-            web.site_out, web.site_port = out, site.serve(out)
+            web.site_out = out
+            site.preview(out)
     if web.cfg.single_user:         # `dockitchen add` and friends print a link to the running app (app.json)
         web.previous = applink.live_record(web.root)
         applink.write(web.root, web)
@@ -320,5 +391,5 @@ def stop(app: FastAPI) -> None:
     if web.cfg.single_user:
         applink.remove(web.root, web, web.previous)
     if web.site_root is not None:
-        site.stop(web.site_port, web.site_root)
-        web.site_port = web.site_root = None
+        site.stop(web.site_out, web.site_root)
+        web.site_out = web.site_root = None

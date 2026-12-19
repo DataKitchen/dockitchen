@@ -1,6 +1,6 @@
 """Step 2.6 M1, Task 16: what the web app does on the server beyond the 2.5 gate (`test_web_security.py`): the signed-in
 account is the requester (`via="app"`), handlers get the account, a name that fails its pattern is a 400 before the
-handler runs, pages and HEAD, the event stream, the instance's name, and the single-user site preview."""
+handler runs, pages and HEAD, the event stream and the instance's name (the site preview: `test_preview.py`)."""
 from __future__ import annotations
 
 import http.client
@@ -154,7 +154,7 @@ def test_events_stream_reaches_a_signed_in_reader(served):
     assert request(app.port, "GET", "/api/events").status == 401                      # not without a session
 
 
-def test_the_site_preview_is_single_user_and_read_only(served, tmp_path, monkeypatch):
+def test_the_site_preview_is_on_the_apps_port_and_read_only(served, tmp_path, monkeypatch):
     (tmp_path / "responses.json").write_text("[]")
     monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(tmp_path / "responses.json"))
     ws = tmp_path / "ws-site"
@@ -165,17 +165,15 @@ def test_the_site_preview_is_single_user_and_read_only(served, tmp_path, monkeyp
     s = served(workspace=ws)
     app = signed_in(s)
     web_state = s["app"].state.web
-    sp = web_state.site_port
-    assert sp and sp != app.port
-    r = request(sp, "GET", "/", host=f"127.0.0.1:{sp}")
+    r = get(app, "/preview/")
     assert r.status == 200 and "Hello from the site." in r.text
-    assert request(sp, "POST", "/", {"Content-Type": "application/json"}, "{}", host=f"127.0.0.1:{sp}").status == 405
-    assert get(app, "/api/documents").json()["site_url"] == f"http://127.0.0.1:{sp}/"
+    assert post(app, "/preview/").status == 405
+    assert get(app, "/api/documents").json()["site_url"] == "/preview/"
     out = web_state.site_out
     assert out.is_dir() and ws not in out.parents
     s["app"].state.web.stopping.set()
     web.stop(s["app"])
-    assert not out.exists() and web_state.site_port is None
+    assert not out.exists() and web_state.site_out is None and web_state.site_url is None
 
 
 # ---------- B2: a job the web app starts goes through the server's rules (the executor), as an MCP job does

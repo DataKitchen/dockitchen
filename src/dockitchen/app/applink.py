@@ -2,8 +2,8 @@
 step-making command can print an `open:` link into it (Step 2.5, Task 11; Step 2.6 Task 25 moved it here when
 `dockitchen app` was retired).
 
-While a single-user server runs, `.dockitchen/app/app.json` (a folder that ignores itself) holds `{pid, port, site_port,
-started_at, version}`, never a secret. `write` makes it when the server starts; `remove` takes it away when it stops (or,
+While a single-user server runs, `.dockitchen/app/app.json` (a folder that ignores itself) holds `{pid, port, started_at,
+version}`, never a secret. `write` makes it when the server starts; `remove` takes it away when it stops (or,
 when another server on the workspace wrote it before and still runs, names that one again; never one a later server
 wrote). `app_link` reads it, ignoring a stale file.
 """
@@ -65,7 +65,7 @@ def write(root: Path, app) -> Path:
     from dockitchen import __version__
     f = _dir(root) / FILE
     tmp = f.with_name(f"{FILE}.{os.getpid()}.tmp")       # two servers on one workspace never share a temp file
-    tmp.write_text(json.dumps({"pid": os.getpid(), "port": app.port, "site_port": app.site_port,
+    tmp.write_text(json.dumps({"pid": os.getpid(), "port": app.port,
                                "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                "version": __version__}, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, f)

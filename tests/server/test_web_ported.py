@@ -1,7 +1,7 @@
 """Step 2.6 M1, Task 25: the tests of the retired `dockitchen app` (tests/app/test_server.py) whose behaviour
 `dockitchen serve` still has, with the same assertions, on a `served` instance: unknown routes, the API registry, the
 workspace API, the event stream's ping, the watcher, app.json (the `open:` link of a step-making command), the site
-preview on a port of its own in a private folder, page paths and a burst of connections."""
+preview (at /preview/) in a private folder, page paths and a burst of connections."""
 from __future__ import annotations
 
 import http.client
@@ -25,7 +25,7 @@ POSIX = os.name == "posix"
 
 def signed_in(s) -> Live:
     cookies, csrf = sign_in_raw(s["port"])
-    return Live(s["port"], cookies, csrf, s["cfg"].workspace, s["app"].state.web.site_port, s)
+    return Live(s["port"], cookies, csrf, s["cfg"].workspace, s["app"].state.web.site_out is not None, s)
 
 
 def site_ws(tmp_path, monkeypatch, name="ws-site") -> Path:
@@ -171,8 +171,8 @@ def test_app_json_written_and_removed(served):
     ws, port = s["cfg"].workspace, s["port"]
     f = ws / ".dockitchen" / "app" / "app.json"
     data = json.loads(f.read_text())
-    assert set(data) == {"pid", "port", "site_port", "started_at", "version"}
-    assert data["pid"] == os.getpid() and data["port"] == port and data["site_port"] is None
+    assert set(data) == {"pid", "port", "started_at", "version"}
+    assert data["pid"] == os.getpid() and data["port"] == port
     cookies, csrf = sign_in_raw(port)
     for secret in (csrf, *[c.split("=", 1)[1] for c in cookies.split("; ")]):
         assert secret not in f.read_text()
@@ -217,8 +217,8 @@ def test_stopping_server_leaves_the_other_servers_app_json(tmp_path):
         for s in (sa, sb):
             s.bind(("127.0.0.1", 0))
             s.listen()
-        a = SimpleNamespace(port=sa.getsockname()[1], site_port=None)
-        b = SimpleNamespace(port=sb.getsockname()[1], site_port=None)
+        a = SimpleNamespace(port=sa.getsockname()[1])
+        b = SimpleNamespace(port=sb.getsockname()[1])
         before_a = applink.live_record(ws)
         applink.write(ws, a)
         before_b = applink.live_record(ws)
@@ -231,24 +231,23 @@ def test_stopping_server_leaves_the_other_servers_app_json(tmp_path):
         assert not (ws / applink.DIR / applink.FILE).exists()
 
 
-def test_site_on_second_port_no_api(served, tmp_path, monkeypatch):
+def test_site_preview_on_the_apps_port(served, tmp_path, monkeypatch):
+    """Task 33 moved the preview from a port of its own to /preview/ on the app's port, behind the same gate (the
+    Host check, the session; `test_preview.py` holds the rest)."""
     from dockitchen.server import web
     ws = site_ws(tmp_path, monkeypatch)
     s = served(workspace=ws)
     app = signed_in(s)
-    sp, out = app.site_port, s["app"].state.web.site_out
-    assert sp and sp != app.port
+    out = s["app"].state.web.site_out
+    assert app.site_url == f"http://127.0.0.1:{app.port}/preview"
     assert out.is_dir() and ws not in out.parents
-    r = request(sp, "GET", "/")
+    r = get(app, "/preview/")
     assert r.status == 200 and "Hello from the site." in r.text
     assert r.header("X-Content-Type-Options") == "nosniff"
-    assert request(sp, "GET", "/api/workspace").status == 404
-    assert request(sp, "GET", "/api/workspace", cookie(app)).status == 404
-    assert request(sp, "POST", "/", {"Content-Type": "application/json"}, "{}").status == 405
-    assert request(sp, "GET", "/", host="evil.example").status == 421
-    assert request(sp, "GET", "/", host=f"127.0.0.1:{app.port}").status == 421
-    assert request(sp, "GET", "/../../etc/passwd").status == 404
-    assert request(sp, "HEAD", "/").body == b""
+    assert request(app.port, "POST", "/preview/", {"Content-Type": "application/json"}, "{}").status in (403, 405)
+    assert request(app.port, "GET", "/preview/", cookie(app), host="evil.example").status == 421
+    assert get(app, "/preview/../../etc/passwd").status == 404
+    assert request(app.port, "HEAD", "/preview/", cookie(app)).body == b""
     s["app"].state.web.stopping.set()
     web.stop(s["app"])
     assert not out.exists()
@@ -279,7 +278,10 @@ def test_site_folder_is_private_and_unpredictable(served, tmp_path, monkeypatch)
 
 
 def test_no_site_without_site_folder(served):
-    assert served()["app"].state.web.site_port is None
+    s = served()
+    app = signed_in(s)
+    assert s["app"].state.web.site_out is None and s["app"].state.web.site_url is None
+    assert get(app, "/preview/").status == 404
 
 
 def test_post_to_a_page_path_405(served):

@@ -19,6 +19,12 @@ _IMAGE_ADD = re.compile(r"/api/docs/[a-z0-9][a-z0-9-]*/image\.add")    # a docum
 
 CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+# The site preview (Task 33, B16 (10)): the workspace's built site is content this server did not write, served on the
+# app's own origin. Without `allow-same-origin` the page runs in an opaque origin: its script cannot read this origin's
+# cookies or storage, and a fetch to /api or /mcp is cross-origin, so it can neither read an answer nor pass the gate.
+PREVIEW_CSP = ("sandbox allow-scripts allow-popups allow-forms; default-src 'self' data: blob: 'unsafe-inline'; "
+               "img-src * data:; frame-ancestors 'self'")
+PREVIEW_PATH = "/preview"
 STATIC_HEADERS = (
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
@@ -38,6 +44,11 @@ def body_limit(path: str) -> int:
     return IMAGE_ADD_BODY if _IMAGE_ADD.fullmatch(path) else MAX_BODY
 
 
+def is_preview(path: str) -> bool:
+    """Is `path` the site preview (`/preview` or anything under `/preview/`)?"""
+    return path == PREVIEW_PATH or path.startswith(PREVIEW_PATH + "/")
+
+
 def new_nonce() -> str:
     return secrets.token_urlsafe(16)
 
@@ -45,8 +56,9 @@ def new_nonce() -> str:
 def security_headers(nonce: str, *, path: str = "", hsts: bool = False) -> list[tuple[bytes, bytes]]:
     """The headers every response carries: the CSP with `nonce`, the static set, HSTS when the request came over
     https (HttpsOnly decides, through `scope["state"]["hsts"]`), and `Cache-Control: no-store` under /api. The
-    `NO_FRAME_PATHS` refuse every frame, their own origin's too."""
-    csp = CSP.format(nonce=nonce)
+    `NO_FRAME_PATHS` refuse every frame, their own origin's too; the site preview gets `PREVIEW_CSP` instead of the
+    app's policy (still one CSP header)."""
+    csp = PREVIEW_CSP if is_preview(path) else CSP.format(nonce=nonce)
     static = STATIC_HEADERS
     if path in NO_FRAME_PATHS:
         csp = csp.replace("frame-ancestors 'self'", "frame-ancestors 'none'")

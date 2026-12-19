@@ -1,7 +1,7 @@
 """The Documents table's API (Step 2.5, Task 3).
 
     GET  /api/documents             {documents: [DocState + {template_label, deletable, delete_block}], templates: [{name, label}],
-                                    site_url}, newest change first (`site_url`: the local site's address or null)
+                                    site_url}, newest change first (`site_url`: the site preview's path, `/preview/`, or null)
     POST /api/docs/{doc}/delete     `dockitchen delete <doc> --yes`; a published document: 409
 
 Listing reads in memory and writes nothing. A document that does not read is one row with `key` "broken" and its
