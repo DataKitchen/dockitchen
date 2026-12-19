@@ -10,6 +10,6 @@
   "license": "Apache-2.0",
   "keywords": ["writing", "documents", "review", "templates", "content"],
   "mcpServers": {
-    "dockitchen": {"command": "dockitchen", "args": ["mcp"]}
+    "dockitchen": {"type": "http", "url": "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp"}
   }
 }

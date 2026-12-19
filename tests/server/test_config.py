@@ -184,3 +184,21 @@ def test_litellm_with_an_unpriced_model_refuses_startup(tmp_path):
 def test_litellm_with_priced_models_passes(tmp_path):
     _validated(tmp_path, "  backend: litellm\n  default: anthropic/claude-sonnet-5-5\n")
     _validated(tmp_path, "  backend: litellm\n")        # the built-in roles, bare Anthropic ids
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.5", "10.0.0.2", "dk.example.com", "127.0.0.2"])
+def test_single_user_refuses_a_non_loopback_host(tmp_path, host):
+    """SECURITY.md server-local-only (fix round 1): single-user mode listens on loopback only, even with TLS and an
+    https public_url set; network access is team mode."""
+    tls = f"tls_cert: {tmp_path}/c.pem\ntls_key: {tmp_path}/k.pem\n"
+    p = write(tmp_path, f"state_dir: {tmp_path}/s\nsingle_user: true\nhost: '{host}'\npublic_url: https://dk.example\n"
+                        + tls)
+    with pytest.raises(ValueError, match="single-user mode listens on 127.0.0.1, ::1 or localhost only") as e:
+        config.validate(config.load(ns(p), {}))
+    assert "team mode" in str(e.value)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
+def test_single_user_accepts_loopback_hosts(tmp_path, host):
+    config.validate(config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\nsingle_user: true\nhost: '{host}'\n")),
+                                {}))

@@ -1,4 +1,4 @@
-"""The tools of `dockitchen mcp` (Step 2.4, Design calls 4 and 5): each wraps one or more CLI commands.
+"""The MCP tools `dockitchen serve` serves at /mcp (Step 2.4, Design calls 4 and 5; over HTTP since Step 2.6): each wraps one or more CLI commands.
 
 A tool's arguments are data. They are checked against its input schema before anything runs: a document, template,
 step, version, comment id, target or reviewer is an identifier that must match its pattern (none can start with

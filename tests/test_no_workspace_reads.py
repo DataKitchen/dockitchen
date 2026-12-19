@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 SAMPLE = ["test_cli.py", "test_workspace.py", "test_e2e_fake.py", "test_fresh_workspace.py", "test_named_workspaces.py", "test_config.py",
           "test_first_run.py", "test_git_setup.py", "test_library.py", "test_examples.py", "test_orgpack.py",
-          "test_mcp_raw.py", "test_json_output.py"]
+          "test_retired_commands.py", "test_json_output.py"]
 
 SITECUSTOMIZE = r'''
 import os, sys

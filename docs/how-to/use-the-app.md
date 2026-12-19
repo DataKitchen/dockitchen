@@ -6,26 +6,71 @@ history in git is the same.
 
 ## Open the app
 
-Run `dockitchen app` in your workspace. It prints a link:
+The app is served by `dockitchen serve`. For one person on their own computer, write a config file for your workspace
+(any name; `~/.config/dockitchen/serve/default.yaml` is the one the first run writes for the example):
 
-```text
-DocKitchen app: http://127.0.0.1:52817/?t=...
-Site: http://127.0.0.1:52818/
-Press Ctrl-C to stop.
+```yaml
+instance: default
+workspace: ~/my-workspace
+single_user: true
+port: 8765
 ```
 
-Your browser opens on the link. Use `--no-browser` to open it yourself, and `--port N` to choose the port.
+and start the server with it:
 
-- The link has a token, and the token is new each time the app starts. An old link, or a link from a step command, does
-  not work in a browser that has not opened the app's current link. It shows a page that says to open the app with the link `dockitchen app` printed, and that after a restart the link is
-  new. Run `dockitchen app` again, or open the link the running app printed.
-- The app listens on this computer only. Nobody else can open the link.
-- The `Site:` line shows only when the workspace has a `site/` folder. It is a preview of the built site. A `site/`
-  folder you add after the app starts is served from the next start.
+```text
+$ dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user
+Owner email: you@example.com
+...
+ready default 8765
+```
+
+The first start asks for the owner account: your email, your name and a password, typed twice. Then open
+`http://127.0.0.1:8765` and sign in with that email and password.
+
+- The app listens on this computer only (127.0.0.1). Nobody else can open it.
+- Every page needs you signed in. The session lasts across restarts of the server, so a step command's `open:` link
+  works in a browser that is signed in, and goes to the sign-in page in one that is not.
+- When the workspace has a `site/` folder, the server builds it and serves a preview of the built site on a port of
+  its own; the Documents page links to it. A `site/` folder you add after the server starts is served from the next
+  start.
 - Press Ctrl-C to stop the app. A job that is running is not stopped: it runs in its own process and goes on. Its result shows in Jobs the next time you start the app.
+- To keep it running in the background, and start it again after a restart of the computer, run
+  `dockitchen serve service install --config <file>` once. It prints the commands that start the service.
 
 While the app runs on a workspace, the commands that make a step print one more line, `open: <link>`, and their
 `--json` output has a `url`. The link opens the app on that step. It prints nothing extra when the app is not running.
+
+`dockitchen app`, which earlier versions used, is retired: it says that `dockitchen serve --single-user` replaced it, and
+does nothing else.
+
+## Run two instances
+
+One server serves one workspace, so two workspaces (or a team's server and your own) are two instances. Give each a
+config file with its own `instance` name and `port`:
+
+```yaml
+# ~/.config/dockitchen/serve/team.yaml
+instance: team
+workspace: ~/team-workspace
+single_user: true
+port: 8765
+```
+
+```yaml
+# ~/.config/dockitchen/serve/mine.yaml
+instance: mine
+workspace: ~/my-workspace
+single_user: true
+port: 8766
+```
+
+Start each with its own file, in its own terminal or as its own service
+(`dockitchen serve service install --config <file>`, once per file). Each has its own state folder
+(`~/.dockitchen/<instance>`), owner account, sessions and jobs: signing in to one does not sign you in to the other.
+A second instance on a port another one holds is refused, naming the instance that holds it, and so is a second copy
+of the same instance. For AI tools, add each instance's MCP under its own name; see
+[Using it from AI tools](use-it-from-ai-tools.md#two-instances).
 
 ## Documents
 
@@ -123,7 +168,7 @@ A Python venv is approved as a whole install. Approving a file never approves a 
 
 To see all the code and every host a workspace uses, without running any of it, run `dockitchen audit`.
 
-CI and servers cannot answer. A job that runs workspace code there sets `DOCKITCHEN_TRUST=all`, and that includes
+CI cannot answer. A job that runs workspace code there sets `DOCKITCHEN_TRUST=all`, and that includes
 `dockitchen check-replay`. The GitHub Action already sets it by default; see
 [Run DocKitchen in CI](run-dockitchen-in-ci.md). A step that is refused during a replay exits 1.
 
@@ -140,4 +185,4 @@ the save is refused: close it, open it again and redo your change.
 
 The app watches the workspace. When a teammate's pull or a CLI command changes a document, its status and text update
 without a reload. Press Ctrl-C in the terminal to stop it. See the [commands reference](../reference/commands.md) for
-`app`, `trust` and `audit`.
+`serve`, `trust` and `audit`.

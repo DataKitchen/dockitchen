@@ -25,8 +25,9 @@ from typing import Callable
 # `publish-queue process` always prints JSON, so the flag is dropped and nothing is captured.
 NATIVE = frozenset({"workspace", "workspace list", "plugins", "org status", "template list", "template show",
                     "check-replay", "test", "example suggest", "publish", "publish-queue process"})
-# Never wrapped: `hook` must stay silent for Claude Code, `mcp`'s stdout is the protocol, `job run` is the internal
-# worker of a background job (its output goes to the job's files), `app` prints its link and runs until stopped.
+# Never wrapped: `hook` must stay silent for Claude Code, `job run` is the internal worker of a background job (its
+# output goes to the job's files). `app` and `mcp` are retired (Task 25): they print their replacement and exit 2,
+# with or without --json.
 EXCLUDED = frozenset({"hook", "mcp", "job run", "app", "serve"})   # serve: a long-running server, no JSON result
 # Commands whose name has two words: `<group> <subcommand>`.
 GROUPS = {"template", "example", "workspace", "org", "site", "publish-queue", "plugin", "connect", "locks", "comment",

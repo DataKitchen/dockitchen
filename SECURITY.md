@@ -12,21 +12,25 @@ DocKitchen reads and writes these places, and no others:
   file names (`docs:`, `state:`, `templates:`, `personas:`, `destinations:`, `actions:`, `site_repo:`), which may sit
   outside that folder. `<workspace>/.dockitchen/` always holds the job files, the app's files and pending approvals;
   the state folder (`.dockitchen/` unless `state:` names another) holds the Library;
+- a server's state folder, when you run `dockitchen serve`: its config's `state_dir` (default `~/.dockitchen/<instance>`)
+  holds its database, keys and locks, and `~/.dockitchen/ports` (or `$DOCKITCHEN_PORTS_DIR`) records which instance
+  holds which port;
 - its cache: `$DOCKITCHEN_CACHE`, else `$XDG_CACHE_HOME/dockitchen`, else `~/.cache/dockitchen` (org pack checkouts);
 - the user config folder: `$XDG_CONFIG_HOME/dockitchen`, else `~/.config/dockitchen` (`config.yaml`, `trust.yaml`);
-- the system temp folder: `dockitchen view --open` writes its page there, and `dockitchen app` builds the site
-  there, in a private folder only you can read;
+- the system temp folder: `dockitchen view --open` writes its page there, and `dockitchen serve --single-user`
+  builds the site there, in a private folder only you can read;
 - the OS keychain, when you store a key there with `dockitchen connect model`.
 
 ## What DocKitchen never does
 
 - It sends no telemetry: no usage data, no crash reports, no update check. A whole session (a new document, a
-  draft, a review, applying points, a publish, the app) on the fake backend makes no network connection that leaves
-  this computer. <!-- claim: no-telemetry -->
+  draft, a review, applying points, a publish, the app on `dockitchen serve --single-user`) on the fake backend makes no
+  network connection that leaves this computer. <!-- claim: no-telemetry -->
 - It connects only to the hosts you configured: the model's provider, your git remotes, the org pack's repo, your
   destinations and your `notify:` URLs. `dockitchen audit` lists each one. <!-- claim: network-only-configured -->
 - It writes nothing outside the places listed above: the workspace folder and the folders its workspace file
-  names, the cache, the user config folder, the temp folder and the keychain. <!-- claim: no-writes-outside -->
+  names, the cache, the user config folder, a server's state folder, the temp folder and the keychain.
+  <!-- claim: no-writes-outside -->
 - It never prints a secret: model keys, notification URLs and webhook secrets stay out of its output, its `--json`,
   its error messages, the app's pages and API, and `dockitchen audit`, which shows a URL's host only.
   <!-- claim: secrets-never-printed -->
@@ -96,23 +100,33 @@ What DocKitchen does to limit the damage from a mistake, not from an attacker:
 - The `command` destination runs a program without a shell <!-- claim: command-no-shell -->, with a minimal
   environment and a time limit; on a timeout its whole process group is killed. <!-- claim: command-timeout -->
 
-## The app
+## The server
 
-`dockitchen app` serves the workspace on your own computer only:
+`dockitchen serve` runs the web app and the MCP for one workspace (one instance per config file). Every page, API call
+and MCP call needs a signed-in account: a browser session for the app, an OAuth access token or a personal access token
+for the MCP. `--single-user` is one person on their own computer; without it the server is for a team.
 
-- It listens on 127.0.0.1, never on another interface. <!-- claim: app-local-only -->
-- Each launch makes a new random token. Only a browser that opened the printed link gets the cookie; any other
-  request gets 401. <!-- claim: app-token -->
-- A request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` is refused (421), so a web page cannot reach
-  the app through a DNS name it controls. <!-- claim: app-host-check -->
-- A change (anything but GET and HEAD) needs the app's own `Origin`, a JSON body and the token in a header, so another
-  site cannot make your browser change anything. <!-- claim: app-csrf -->
+- In single-user mode it listens on 127.0.0.1, never on another interface. <!-- claim: server-local-only -->
+- It refuses to start on an address other than loopback unless it serves https itself (`tls_cert` and `tls_key`) or
+  sits behind a reverse proxy you name (`trusted_proxies`). <!-- claim: server-tls-off-loopback -->
+- Each page and API call needs a session made by signing in to this server, signed with this server's own key. A
+  request with no session, a forged one, or one another server made gets 401 (a page goes to the sign-in page).
+  <!-- claim: server-session -->
+- A request whose `Host` is not the server's own (its `public_url`, or `127.0.0.1:<port>` and `localhost:<port>` in
+  single-user mode) is refused (421), so a web page cannot reach the server through a DNS name it controls.
+  <!-- claim: server-host-check -->
+- A change (anything but GET and HEAD) needs the server's own `Origin`, a JSON body and the session's CSRF token in a
+  header, so another site cannot make your browser change anything. <!-- claim: server-csrf -->
 - It answers no cross-origin request: OPTIONS is refused and no `Access-Control-*` header is ever sent.
-  <!-- claim: app-no-cors -->
-- Every response carries a Content Security Policy that runs only the app's own scripts (a new nonce per response),
-  plus `nosniff`, `no-referrer` and frame limits. <!-- claim: app-csp -->
-- The site it builds goes in a new private folder in the system temp folder, with a name nobody can guess.
-  <!-- claim: app-site-private -->
+  <!-- claim: server-no-cors -->
+- Every response carries a Content Security Policy that runs only the server's own scripts (a new nonce per
+  response), plus `nosniff`, `no-referrer` and frame limits. <!-- claim: server-csp -->
+- The site a single-user server builds goes in a new private folder in the system temp folder, with a name nobody can
+  guess. <!-- claim: server-site-private -->
+
+A server keeps its approvals of workspace code (`trust.yaml`) in `$XDG_CONFIG_HOME/dockitchen`, else
+`~/.config/dockitchen`, of the account it runs as, whatever `DOCKITCHEN_USER_CONFIG` says, so the app's Run it and the
+jobs it starts read one file.
 
 How to use it: [Start, review and publish from the app](docs/how-to/use-the-app.md).
 

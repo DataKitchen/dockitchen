@@ -11,9 +11,9 @@ import http.server
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 import json_cases
+import serve_proc
 
 ROOT = Path(__file__).resolve().parents[1]
 SECURITY = Path(__file__).resolve().parent / "security"
@@ -50,13 +51,14 @@ CLAIMS: dict[str, str] = {
     "step-no-backend-key": "tests/test_step_protocol.py::test_a_step_may_not_declare_a_backend_key_as_a_secret",
     "command-no-shell": "tests/test_destinations.py::test_command_runs_without_a_shell",
     "command-timeout": "tests/test_destinations.py::test_command_timeout_kills_the_whole_process_group",
-    "app-local-only": "tests/app/test_legacy_security.py::test_binds_127_0_0_1_only",
-    "app-token": "tests/test_security_claims.py::test_app_token_per_launch",
-    "app-host-check": "tests/app/test_legacy_security.py::test_bad_host_421",
-    "app-csrf": "tests/test_security_claims.py::test_app_refuses_cross_site_changes",
-    "app-no-cors": "tests/app/test_legacy_security.py::test_options_403_and_no_cors_headers_anywhere",
-    "app-csp": "tests/app/test_legacy_security.py::test_security_headers_on_every_response",
-    "app-site-private": "tests/app/test_server.py::test_site_folder_is_private_and_unpredictable",
+    "server-local-only": "tests/server/test_serve_boot.py::test_single_user_bind_non_loopback_refused",
+    "server-tls-off-loopback": "tests/server/test_serve_boot.py::test_non_loopback_without_tls_refused",
+    "server-session": "tests/test_security_claims.py::test_serve_needs_a_signed_in_session",
+    "server-host-check": "tests/server/test_serve_boot.py::test_bad_host_421",
+    "server-csrf": "tests/test_security_claims.py::test_serve_refuses_cross_site_changes",
+    "server-no-cors": "tests/server/test_web_security.py::test_options_403_and_no_cors_headers_anywhere",
+    "server-csp": "tests/server/test_web_security.py::test_security_headers_on_every_response",
+    "server-site-private": "tests/server/test_web_ported.py::test_site_folder_is_private_and_unpredictable",
 }
 
 
@@ -65,8 +67,9 @@ CLAIMS: dict[str, str] = {
 def recorded_env(f: json_cases.Fixture, log: Path, **extra: str) -> dict:
     """The case workspace's environment, plus the recorder (tests/security first on PYTHONPATH), no bytecode files
     (the interpreter's own writes are not DocKitchen's), and a temp folder of the test's own."""
-    tmp = f.root.parent / "tmp"
-    tmp.mkdir(exist_ok=True)
+    # a short temp folder of the test's own: the server's embedded Postgres puts its Unix socket there when the state
+    # folder's path is too long for one (about 100 bytes)
+    tmp = Path(tempfile.mkdtemp(prefix="dksec-"))
     return {**f.env, "PYTHONPATH": os.pathsep.join([str(SECURITY), os.environ.get("PYTHONPATH", "")]),
             "DOCKITCHEN_SECURITY_LOG": str(log), "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(tmp),
             "TEMP": str(tmp), "TMP": str(tmp), **extra}
@@ -87,33 +90,19 @@ def say(f: json_cases.Fixture, *replies: str) -> None:
 
 
 @contextmanager
-def app_running(f: json_cases.Fixture, env: dict):
-    """`dockitchen app` in a child process: yields (port, token, output); stopped with Ctrl-C (POSIX) or terminate,
-    after which `output` holds its stdout and stderr."""
-    p = subprocess.Popen([sys.executable, "-m", "dockitchen", "app", "--no-browser", "--port", "0"], cwd=f.root,
-                         env={**os.environ, **env}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, text=True)
-    output: list[str] = []
-    try:
-        line = p.stdout.readline()
-        assert line.startswith("DocKitchen app: http://127.0.0.1:"), line + p.stderr.read()
-        output.append(line)
-        url = line.split(": ", 1)[1].strip()
-        yield int(url.split(":")[2].split("/")[0]), url.split("?t=", 1)[1], output
-    finally:
-        p.send_signal(signal.SIGINT) if POSIX else p.terminate()
-        try:
-            output.extend(p.communicate(timeout=20))
-        except subprocess.TimeoutExpired:
-            p.kill()
-            output.extend(p.communicate())
+def serve_running(f: json_cases.Fixture, env: dict, name: str = "serve"):
+    """`dockitchen serve --single-user` on the case workspace in a child process (tests/serve_proc.py: a generated
+    config, the owner made first, signed in): yields `Served` (its port, the session's cookies and CSRF token, and
+    once it has stopped its output). Its state folder is in the temp folder; the recorder sees it as any process."""
+    base = Path(env.get("TMPDIR") or f.root.parent) / name
+    with serve_proc.running(base, f.root, env=env, cwd=f.root) as served:
+        yield served
 
 
-def get(port: int, path: str, token: str | None = None) -> tuple[int, str]:
+def get(port: int, path: str, cookies: str | None = None) -> tuple[int, str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
     try:
-        conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}",
-                                           **({"Cookie": f"dk_{port}={token}"} if token else {})})
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}", **({"Cookie": cookies} if cookies else {})})
         r = conn.getresponse()
         return r.status, r.read().decode("utf-8", "replace")
     finally:
@@ -125,7 +114,7 @@ DRAFT2 = json_cases.DRAFT.replace("Some words.", "Fewer words.")
 
 def session(f: json_cases.Fixture, env: dict, doc: str = "beta") -> None:
     """A whole session on the fake backend: new, draft, review, apply the points, publish --to a `file`
-    destination, then the app: start it, open one page and the workspace API."""
+    destination, then the server: start `dockitchen serve --single-user`, open one page and the workspace API."""
     must(f, env, "new", doc, "--template", "post", "--input", "title=Beta")
     step = json.loads(must(f, env, "add", doc, "draft", "--scope=document", "--body", "Draft it.", "--json"))["step"]
     say(f, f"<text>{json_cases.DRAFT}</text>")
@@ -139,10 +128,10 @@ def session(f: json_cases.Fixture, env: dict, doc: str = "beta") -> None:
     must(f, env, "run", doc, apply)
     json_cases.add_page_destination(f)
     must(f, env, "publish", doc, "--to", "page")
-    with app_running(f, env) as (port, token, _):
-        assert get(port, f"/?t={token}")[0] == 303
-        assert get(port, "/documents", token)[0] == 200
-        assert get(port, "/api/workspace", token)[0] == 200
+    with serve_running(f, env) as srv:
+        assert get(srv.port, "/")[0] == 303                    # no session: to the sign-in page
+        assert get(srv.port, "/documents", srv.cookies)[0] == 200
+        assert get(srv.port, "/api/workspace", srv.cookies)[0] == 200
 
 
 @pytest.fixture(scope="module")
@@ -319,7 +308,7 @@ def test_network_only_configured(tmp_path):
 
 def test_secrets_never_printed(tmp_path):
     """A canary model key, webhook secret and notification URL: absent from the output of doctor, connect model,
-    audit, the app's pages and API, a failed backend call and a failed publish, and from every file in the
+    audit, the server's pages and API, a failed backend call and a failed publish, and from every file in the
     workspace."""
     f = json_cases.build(tmp_path)
     log = tmp_path / "secrets.jsonl"
@@ -355,10 +344,10 @@ def test_secrets_never_printed(tmp_path):
     # a failed publish: the webhook (its secret) and the notification of the failure (its URL)
     assert run("publish", json_cases.DOC, "s001", "--to", "hook") != 0
     assert any("hook" in s for s in shown[-2:])
-    with app_running(f, env) as (port, token, output):
+    with serve_running(f, env) as srv:
         for path in ("/", "/settings", "/api/workspace", "/api/settings", f"/api/docs/{json_cases.DOC}/state"):
-            shown.append(get(port, path, token)[1])
-    shown.extend(output)
+            shown.append(get(srv.port, path, srv.cookies)[1])
+    shown.extend(srv.output)
     for text in shown:
         assert CANARY not in (text or "")
     files = [p for p in f.root.rglob("*") if p.is_file()]
@@ -424,28 +413,34 @@ def case_ws(tmp_path_factory):
     return json_cases.build(tmp_path_factory.mktemp("appcase"))
 
 
-def test_app_token_per_launch(case_ws):
-    """Each launch makes a new token; a request without the cookie, with a wrong link or with another launch's
-    token is refused (401)."""
+def test_serve_needs_a_signed_in_session(case_ws, tmp_path):
+    """Every page and API call needs a session made by signing in to this server: none, a forged one, or one another
+    server signed (its own key) is refused (401 for the API), and the sign-in page is the only way in."""
     f = case_ws
-    with app_running(f, f.env) as (pa, ta, _), app_running(f, f.env) as (pb, tb, _):
-        assert pa != pb and ta != tb and len(ta) >= 40
-        assert get(pa, "/api/workspace")[0] == 401
-        assert get(pa, f"/?t={tb}")[0] == 401
-        assert get(pa, "/api/workspace", tb)[0] == 401
-        assert get(pb, "/api/workspace", ta)[0] == 401
-        assert get(pa, "/api/workspace", ta)[0] == 200 and get(pb, "/api/workspace", tb)[0] == 200
+    env = {**f.env, "TMPDIR": tempfile.mkdtemp(prefix="dksec-")}
+    with serve_running(f, env, "a") as a, serve_running(f, env, "b") as b:
+        assert a.port != b.port and a.cookies != b.cookies and len(a.csrf) >= 32
+        assert get(a.port, "/api/workspace")[0] == 401
+        assert get(a.port, "/")[0] == 303 and get(a.port, "/signin")[0] == 200
+        forged = "; ".join(c + "x" for c in a.cookies.split("; "))     # each value no longer its signature
+        assert get(a.port, "/api/workspace", forged)[0] == 401
+        assert get(a.port, "/api/workspace", b.cookies)[0] == 401
+        assert get(b.port, "/api/workspace", a.cookies)[0] == 401
+        assert get(a.port, "/api/workspace", a.cookies)[0] == 200 and get(b.port, "/api/workspace", b.cookies)[0] == 200
 
 
-def test_app_refuses_cross_site_changes(case_ws):
-    """A change needs the app's own Origin, a JSON body and the token header: each one missing or wrong is 403."""
+def test_serve_refuses_cross_site_changes(case_ws, tmp_path):
+    """A change needs the server's own Origin, a JSON body and the session's CSRF token in a header: each one missing
+    or wrong is 403."""
     f = case_ws
-    with app_running(f, f.env) as (port, token, _):
-        good = {"Cookie": f"dk_{port}={token}", "Origin": f"http://127.0.0.1:{port}",
-                "Content-Type": "application/json", "X-DocKitchen-Token": token}
-        assert _post(port, "/api/nothing-here", good) not in (401, 403)       # the checks pass; no such route
-        bad = [{k: v for k, v in good.items() if k != "X-DocKitchen-Token"},
-               {**good, "X-DocKitchen-Token": "x" * len(token)},
+    with serve_running(f, {**f.env, "TMPDIR": tempfile.mkdtemp(prefix="dksec-")}) as srv:
+        port = srv.port
+        good = {"Cookie": srv.cookies, "Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
+                serve_proc.CSRF: srv.csrf}
+        change = '{"name": "claims"}'                                     # a real write route: make a token
+        assert _post(port, "/api/tokens.create", good, change) == 201          # the checks pass
+        bad = [{k: v for k, v in good.items() if k != serve_proc.CSRF},
+               {**good, serve_proc.CSRF: "x" * len(srv.csrf)},
                {k: v for k, v in good.items() if k != "Origin"},
                {**good, "Origin": "http://evil.example.com"},
                {**good, "Origin": f"http://127.0.0.1:{port + 1}"},
@@ -453,7 +448,7 @@ def test_app_refuses_cross_site_changes(case_ws):
                {**good, "Content-Type": "application/x-www-form-urlencoded"},
                {**good, "Content-Type": "multipart/form-data; boundary=x"}]
         for headers in bad:
-            assert _post(port, "/api/nothing-here", headers) == 403, headers
+            assert _post(port, "/api/tokens.create", headers, change) == 403, headers
 
 
 def _node_exists(node: str) -> bool:

@@ -144,6 +144,23 @@ def test_non_loopback_without_tls_refused(tmp_path):
     assert not (tmp_path / "state-open" / "pgdata").exists()
 
 
+@pytest.mark.parametrize("bind", ["0.0.0.0", "192.168.1.5"])
+def test_single_user_bind_non_loopback_refused(tmp_path, bind):
+    """SECURITY.md server-local-only: `--single-user --bind <not loopback>` exits 2 before Postgres starts and says to
+    use team mode, even with TLS files and an https public_url, so a single-user server never listens on another
+    interface."""
+    cert, key = tmp_path / "c.pem", tmp_path / "k.pem"
+    cert.write_text("x")
+    key.write_text("x")
+    f = serve_config_file(tmp_path, "lone", public_url="https://dk.example.com", single_user=False)
+    r = run_serve(f, "--single-user", "--bind", bind, "--tls-cert", str(cert), "--tls-key", str(key),
+                  env={"DOCKITCHEN_PORTS_DIR": str(tmp_path / "ports")})
+    assert r.returncode == 2, (r.stdout, r.stderr)
+    assert "single-user mode listens on 127.0.0.1, ::1 or localhost only" in r.stderr
+    assert "team mode" in r.stderr, r.stderr
+    assert not (tmp_path / "state-lone" / "pgdata").exists()
+
+
 def test_loopback_single_user_plain_http_ok(served):
     s = served()
     r = httpx.get(s["url"] + "/api/version", follow_redirects=False)

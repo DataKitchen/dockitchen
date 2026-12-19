@@ -67,7 +67,7 @@ def tick(now: float | None = None) -> int:
         except Exception as e:  # noqa: BLE001 - one scanner must not stop the others
             msg = f"{type(e).__name__}: {e}"
             if msg != s.said:
-                print(f"dockitchen app: watcher {name}: {msg}", file=sys.stderr, flush=True)
+                print(f"dockitchen serve: watcher {name}: {msg}", file=sys.stderr, flush=True)
                 s.said = msg
     return sent
 

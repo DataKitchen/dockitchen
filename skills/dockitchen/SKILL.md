@@ -39,13 +39,19 @@ With no workspace (`dockitchen workspace list` is empty too), offer the example 
 until DocKitchen goes public; if the clone fails, say so and offer `dockitchen init <folder>`. Then walk through its
 three documents in chat: `dockitchen status <doc>` on each, what each one shows (steps, reviews, picks), and
 `dockitchen check-replay` to prove the recorded runs replay. Do not clone without the user's yes. The full tour is in
-`docs/how-to/start-from-the-example.md`.
+`docs/how-to/start-from-the-example.md`. When the user runs `dockitchen` with no workspace, the first run offers the
+same clone and then writes a single-user server config for it and starts the app with
+`dockitchen serve --config <it> --single-user` (port 8765; it asks for an owner account the first time).
 
 ## The app
 
-`dockitchen app` serves the workspace as a local web app and prints `DocKitchen app: <link>`; the link's token is new
-each launch. While the app runs on this workspace, a step-making command prints `open: <link>` (JSON `url`): give the
-user that link to look at the step. Code a workspace runs (python steps, plugins, `command` destinations) needs the
+`dockitchen serve --config <file> --single-user` serves the workspace as a local web app on 127.0.0.1 (the user signs
+in at `http://127.0.0.1:<port>`) and serves the MCP at `/mcp` on the same port; the plugin's MCP entry reaches it at
+`${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp`. The old `app` and `mcp` commands are retired and only say so. A
+user with two instances (two servers, each its own config, port and tools) gets the one `DOCKITCHEN_URL` names from
+the plugin; tell them to add the second by hand under its own name
+(`claude mcp add --transport http dockitchen-<instance> http://127.0.0.1:<port>/mcp`). While the app runs on this
+workspace, a step-making command prints `open: <link>` (JSON `url`): give the user that link to look at the step. Code a workspace runs (python steps, plugins, `command` destinations) needs the
 user's approval on their computer: `dockitchen audit` lists it without running it, `dockitchen trust list`,
 `trust approve` and `trust forget` manage approvals, and an unapproved item makes a command exit 2 with "unapproved
 code". Never approve for the user and never set `DOCKITCHEN_TRUST=all` yourself; ask. A destination with `runs:

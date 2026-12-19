@@ -59,7 +59,7 @@ def test_agents_md_is_generic():
                                                        .replace("DataKitchen/dockitchen", ""))]
         assert not hits, f"{f}: {hits}"
     agents = (PACKAGED / "AGENTS.md").read_text()
-    for need in ("dockitchen workspace --json", "--json", "dockitchen mcp", SKILL_REL, "step <id>: <folder>",
+    for need in ("dockitchen workspace --json", "--json", "dockitchen serve", "/mcp", SKILL_REL, "step <id>: <folder>",
                  "build/"):
         assert need in agents
     assert len(agents.splitlines()) <= 60
@@ -153,8 +153,8 @@ def test_agents_md_commands_are_real(tmp_path):
     cmds = _commands()
     cmds.sort(key=lambda c: not c.startswith("dockitchen new "))      # a document first; the rest in the file's order
     for cmd in cmds:
-        if cmd in ("dockitchen add", "dockitchen mcp") or cmd.startswith("dockitchen workspace"):
-            continue                                              # a name only; mcp serves stdin; workspace: below
+        if cmd in ("dockitchen add", "dockitchen serve") or cmd.startswith("dockitchen workspace"):
+            continue                                              # a name only; serve runs until stopped; workspace: below
         if "<step>" in cmd:                                       # run: the step the line before made
             state["step"] = state.get("made", state.get("step", "s001"))
             go(cmd, [draft] if "draft" in state.get("kind", "draft") else [review])
@@ -172,7 +172,7 @@ def test_agents_md_commands_are_real(tmp_path):
             state["review"] = obj["step"] if " review " in cmd else state.get("review", "")
     assert len(ran) >= 10
     assert json.loads(json_cases.run_json(["workspace", "--json"], f.env, f.root)[1])["root"]
-    assert json_cases.run_json(["mcp", "--help"], f.env, f.root)[0] == 0
+    assert json_cases.run_json(["serve", "--help"], f.env, f.root)[0] == 0
 
 
 def test_agent_files_dangling_symlink_and_blocked_folder(tmp_path, capsys, monkeypatch):

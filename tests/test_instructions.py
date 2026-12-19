@@ -46,7 +46,7 @@ def test_generic_text_covers_the_plugin_and_commands(tmp_workspace):
     tmp_workspace()
     html = page_html(HERE / "library.html")
     for s in ("claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
-              "<pre>dockitchen app</pre>",
+              "<pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>",
               "/dockitchen:dockitchen", "/dockitchen:new", "/dockitchen:review", "/dockitchen:open", "dockitchen view",
               "gh auth setup-git", "your workspace's server", "pinned version"):
         assert s in html, s
@@ -109,4 +109,4 @@ def test_three_places_carry_the_same_install_line(tmp_workspace):
     for part in (section, setup):
         lines = [ln for pre in re.findall(r"<pre[^>]*>(.*?)</pre>", part, re.S) for ln in pre.splitlines()]
         assert [ln for ln in lines if ln.startswith("uv tool install")] == [want]
-        assert plugin in part and "<pre>dockitchen app</pre>" in part
+        assert plugin in part and "<pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>" in part
