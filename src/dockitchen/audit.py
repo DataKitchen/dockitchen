@@ -213,8 +213,12 @@ def _resolved_destination(name: str, how, settings: dict, path: Path, source: st
     argv = settings.get("argv")
     if how == "command" and isinstance(argv, list):
         argv = [str(a) for a in argv]
-        return [_item("command-destination", name, _real(path), source, _argv_text(argv),
-                      sha=_trust_command_sha(name, argv, settings, path))]
+        try:
+            sha = _trust_command_sha(name, argv, settings, path)
+        except ValueError as e:     # one bad `files:` entry must not hide the rest of the audit
+            found.notes.append(f"destination {name}: not listed, it cannot be approved until this is fixed: {e}")
+            return []
+        return [_item("command-destination", name, _real(path), source, _argv_text(argv), sha=sha)]
     return []
 
 
