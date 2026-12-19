@@ -6,9 +6,15 @@ document's own snapshot (the template it was made with, never the template today
 `dockitchen replay <doc> seed --stale-only --yes`. Without `--yes` it only lists what it would do. With `--pr` it puts
 one commit per document on a new branch `dockitchen-ci/<YYYYmmdd-HHMMSS>`, pushes that branch and opens one pull
 request with `gh`; the base branch is never pushed. Any model backend works: the replay uses the workspace's.
+
+`--pr --worktree DIR` (the server's way, `run_pr`) does the whole branch phase in a separate git worktree at DIR, made
+from HEAD and removed at the end, so the checkout it is run from keeps its branch, HEAD and files while other commands
+work in it. There the pull request is opened only when $GH_TOKEN is set (the server hands it over from its own
+DOCKITCHEN_CI_GH_TOKEN); without it the branch is pushed and the run says so.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import os
 import posixpath
@@ -239,8 +245,11 @@ def _open_pr(items: list[CiItem], since: str, base: Optional[str]) -> int:
         _go_back(start, detached, branch, run.pushed)
 
 
-def _regenerate_and_open(items: list[CiItem], since: str, base: str, branch: str, run: _PrRun) -> int:
-    """On the ci branch: regenerate and commit each document, push the branch, open the pull request."""
+def _regenerate_and_open(items: list[CiItem], since: str, base: str, branch: str, run: _PrRun,
+                         token: Optional[str] = None, worktree: bool = False) -> int:
+    """On the ci branch: regenerate and commit each document, push the branch, open the pull request. In a worktree
+    (`worktree`) the pull request needs `token` ($GH_TOKEN); without one the branch stays pushed and no pull request is
+    opened."""
     worst = 0
     for it in items:
         if it.skipped:
@@ -263,6 +272,10 @@ def _regenerate_and_open(items: list[CiItem], since: str, base: str, branch: str
         return worst
     _git("push", "-q", "-u", "origin", branch)
     run.pushed = True
+    if worktree and not token:
+        jsonout.put(branch=branch, commits=n, pr=None, pr_note=NO_TOKEN)
+        print(f"pushed branch {branch} ({n} document{'' if n == 1 else 's'}); {NO_TOKEN}")
+        return worst
     fd, body = tempfile.mkstemp(prefix="dockitchen-ci-", suffix=".md")
     try:
         with os.fdopen(fd, "w") as f:
@@ -276,15 +289,103 @@ def _regenerate_and_open(items: list[CiItem], since: str, base: str, branch: str
         msg = " ".join((p.stderr or p.stdout).split())[-300:]
         raise CiError(f"gh pr create failed: {msg}; the branch {branch} is pushed")
     url = p.stdout.strip().splitlines()[-1] if p.stdout.strip() else None
-    jsonout.put(pr=url)
+    jsonout.put(pr=url, branch=branch, commits=n)
     print(f"pull request: {url or '(gh printed no URL)'}")
     return worst
+
+
+# -- the same, in a worktree (the server's `ci` action) ----------------------------------------------------------------
+
+NO_TOKEN = "no pull request opened: set DOCKITCHEN_CI_GH_TOKEN"
+
+
+@contextlib.contextmanager
+def _in_worktree(main_root: Path, wt_root: Path):
+    """Point this process (and the commands it starts) at the workspace `wt_root`, a worktree of the one at `main_root`:
+    $DOCKITCHEN_WORKSPACE, and $WRITER_DOCS moved from the main checkout to the same folder in the worktree. Restored
+    at the end."""
+    from dockitchen import workspace
+    keep = {k: os.environ.get(k) for k in (workspace.ENV, "WRITER_DOCS")}
+    os.environ[workspace.ENV] = str(wt_root)
+    docs = keep["WRITER_DOCS"]
+    if docs:
+        try:
+            os.environ["WRITER_DOCS"] = str(wt_root / Path(docs).resolve().relative_to(main_root))
+        except ValueError:      # a folder outside the workspace is a sandbox of its own: left as it is
+            pass
+    try:
+        yield
+    finally:
+        for k, v in keep.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def run_pr(since: str, worktree: Path, base: Optional[str] = None) -> int:
+    """`ci --since X --yes --pr --worktree DIR`: `git worktree add --detach DIR HEAD`, regenerate and commit there on
+    `dockitchen-ci/<stamp>`, push only that branch, open the pull request with `gh` when $GH_TOKEN is set, then
+    `git worktree remove`. The main checkout's branch, HEAD and files never change. `base` is the pull request's base
+    (default: the main checkout's branch). The exit code of the worst replay."""
+    main_root = _root()
+    top = Path(_git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
+    name = _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    base = base or (name if name != "HEAD" else None)
+    if not base:
+        raise CiError("HEAD is detached: name the pull request's base branch with --base")
+    worktree = Path(worktree).resolve()
+    if worktree.exists() and any(worktree.iterdir()):
+        raise CiError(f"{worktree} is not empty; name a folder that does not exist yet")
+    worktree.parent.mkdir(parents=True, exist_ok=True)
+    wt_root = worktree / main_root.relative_to(top)
+    with gitsync.lock(main_root):
+        _git("worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+    branch = BRANCH_PREFIX + dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    run = _PrRun()
+    try:
+        with _in_worktree(main_root, wt_root):
+            _git("checkout", "-q", "-b", branch)
+            items = plan(since)
+            if not [it for it in items if not it.skipped]:
+                for it in items:
+                    print(f"skip {it.doc}: {it.skipped}")
+                print("nothing to regenerate")
+                return 0
+            return _regenerate_and_open(items, since, base, branch, run, token=os.environ.get("GH_TOKEN"),
+                                        worktree=True)
+    except KeyboardInterrupt:
+        print("stopped")
+        return INTERRUPTED
+    finally:
+        _drop_worktree(main_root, worktree, branch, run.pushed)
+
+
+def _drop_worktree(main_root: Path, worktree: Path, branch: str, pushed: bool) -> None:
+    """Remove the worktree and, once its branch is on origin (or holds nothing), the local branch. Never raises."""
+    try:
+        with gitsync.lock(main_root):
+            gitsync._run(main_root, "worktree", "remove", "--force", str(worktree))
+            gitsync._run(main_root, "worktree", "prune")
+        if worktree.exists():
+            import shutil
+            shutil.rmtree(worktree, ignore_errors=True)
+        head = gitsync._run(main_root, "rev-parse", "HEAD").stdout.strip()
+        ahead = gitsync._run(main_root, "rev-list", "--count", f"{head}..{branch}").stdout.strip()
+        if pushed or ahead in ("", "0"):
+            gitsync._run(main_root, "branch", "-q", "-D", branch)
+        elif ahead:
+            print(f"your regenerated documents are on branch {branch} (not pushed)")
+    except Exception as e:  # noqa: BLE001 - reported; the run's own result stays the one raised or returned
+        print(f"warning: could not remove the worktree {worktree} ({e})")
 
 
 def cmd_ci(args) -> int:
     from dockitchen.engine.cli import BadInput, OK
     if args.pr and not args.yes:
         raise BadInput("--pr needs --yes (it regenerates, commits and pushes a branch)")
+    if args.worktree and not args.pr:
+        raise BadInput("--worktree goes with --pr")
     try:
         items = plan(args.since)
         jsonout.put(items=[{"doc": it.doc, "files": list(it.files), "skipped": it.skipped} for it in items], pr=None)
@@ -303,6 +404,8 @@ def cmd_ci(args) -> int:
             print("nothing to regenerate")
             return OK
         if args.pr:
+            if args.worktree:
+                return run_pr(args.since, Path(args.worktree), args.base)
             return _open_pr(items, args.since, args.base)
         worst = 0
         for it in todo:
@@ -323,5 +426,8 @@ def add_parser(sub) -> None:
     p.add_argument("--yes", action="store_true", help="regenerate (model calls); without it, only list the plan")
     p.add_argument("--pr", action="store_true", help="with --yes: commit each document on a new dockitchen-ci/<stamp> "
                                                      "branch, push it and open a pull request with gh")
+    p.add_argument("--worktree", metavar="DIR", help="with --pr: do it all in a new git worktree at DIR (made from HEAD, "
+                                                      "removed at the end), so this checkout never changes; the pull "
+                                                      "request is opened only when $GH_TOKEN is set")
     p.add_argument("--base", metavar="BRANCH", help="the pull request's base (default: the current branch)")
     p.set_defaults(fn=cmd_ci)

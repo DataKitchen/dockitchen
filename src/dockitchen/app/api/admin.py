@@ -14,6 +14,7 @@ row (B16 ruling 13). Writes are fetch posts with the session's CSRF header, as e
     POST /api/admin/accounts/{account}.role             {role} -> {account}
     POST /api/admin/accounts/{account}.revoke-tokens    -> {revoked, account}
     GET  /api/admin/audit?action=&user=&before=&limit=  {rows}: newest first, at most 200
+    POST /api/admin/ci.run                              -> {status, ...}: the ci action (`server/ci_action.py`)
 
 `AdminError` is 409 with its message (the last admin, acting on oneself, a request in the wrong state); any other
 ValueError is 400; an unknown account 404.
@@ -159,3 +160,24 @@ def audit_log(req: Request):
     before = _int(q.get("before"), "before")
     return _run(lambda s: {"rows": admin_ops.audit_rows(s, action=q.get("action") or None, user=q.get("user") or None,
                                                         before=before, limit=limit)})
+
+
+@route("POST", "/api/admin/ci.run", role=ADMIN)
+def ci_run(req: Request):
+    """Start the ci action now: regenerate the documents made from files that changed since the last run, on a
+    `dockitchen-ci/` branch (and a pull request, when the server has DOCKITCHEN_CI_GH_TOKEN). The first run only notes
+    where the workspace is."""
+    from dockitchen.app import bridge
+    from dockitchen.server import ci_action
+    from dockitchen.server.busy import Busy
+    from dockitchen.server.web import requester_for
+    actor = _actor(req)
+    served = bridge.executor()
+    if served is None:
+        raise ApiError(409, "ci runs on a server")
+    try:
+        return ci_action.start(served[0], req.server.cfg, requester_for(actor))
+    except Busy as e:
+        raise ApiError(409, e.result["line"], **{k: v for k, v in e.result.items() if k != "line"}) from None
+    except ci_action.CiRefused as e:
+        raise ApiError(409, str(e)) from None

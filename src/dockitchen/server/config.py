@@ -42,6 +42,13 @@ class ModelSetting:
 
 
 @dataclass(frozen=True)
+class CiSetting:
+    """`ci:` in the config file. `schedule`: `off` (the default; an admin starts a run) or `daily` (housekeeping starts
+    one each UTC day). The pull request's token is never here: it is DOCKITCHEN_CI_GH_TOKEN in the environment."""
+    schedule: str = "off"
+
+
+@dataclass(frozen=True)
 class SignIn:
     """`signin:` in the config file. `google_domain`: the Google Workspace domain whose people may sign in with Google
     (the ID token's `hd` claim must equal it); None turns Google sign-in off. `join`: whether people may ask to join.
@@ -70,6 +77,7 @@ class ServerConfig:
     admins: tuple[str, ...] = ()
     models: ModelSetting = ModelSetting()
     signin: SignIn = SignIn()
+    ci: CiSetting = CiSetting()
     notify: tuple[Mapping[str, Any], ...] = ()
     registration_per_hour: int = 10
 
@@ -163,6 +171,19 @@ def _signin(raw: Any) -> SignIn:
     return SignIn(google_domain=domain, join=_bool(raw.get("join", True)))
 
 
+def _ci(raw: Any) -> CiSetting:
+    raw = raw or {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("ci: must be a mapping")
+    unknown = set(raw) - {f.name for f in fields(CiSetting)}
+    if unknown:     # a token put here is refused, never kept (it belongs in the environment)
+        raise ValueError(f"ci: unknown keys {sorted(unknown)}")
+    schedule = str(raw.get("schedule", "off")).strip().lower()
+    if schedule not in ("off", "daily"):
+        raise ValueError(f"ci.schedule must be off or daily, not {schedule!r}")
+    return CiSetting(schedule=schedule)
+
+
 def google_client(environ: Mapping[str, str] = os.environ) -> tuple[str, str] | None:
     """(client id, client secret) from DOCKITCHEN_GOOGLE_CLIENT_ID and DOCKITCHEN_GOOGLE_CLIENT_SECRET, or None when
     either is unset or empty. Never read from the config file."""
@@ -219,6 +240,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         trusted_proxy=str(proxy) if proxy else None, trusted_proxies=proxies,
         caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins")),
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
+        ci=_ci(data.get("ci")),
         notify=tuple(dict(n) for n in (data.get("notify") or ())), registration_per_hour=reg,
     )
 

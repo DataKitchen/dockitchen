@@ -33,7 +33,9 @@ from dockitchen.workspace import FILE, WorkspaceError
 
 EVENTS = ("request", "mention", "publish", "publish_failed",
           # a server's own (its config's `notify:`): Task 23, then Task 28's requests to join
-          "subscription_expiring", "join_request", "join_requests_closed")
+          "subscription_expiring", "join_request", "join_requests_closed",
+          # a server's ci action (Task 36): a branch was pushed, a pull request opened, or the run failed
+          "ci")
 KINDS = ("slack", "webhook")
 TIMEOUT = 10
 ENV_OFF = "DOCKITCHEN_NOTIFY"
@@ -149,7 +151,7 @@ def text_for(event: str, payload: dict) -> str:
     if event == "publish_failed":
         return (f"DocKitchen: publishing {doc} to {p.get('target')} failed: "
                 f"{scrub_error(_one_line(p.get('error'), MAX_ERROR))}")
-    if event in ("subscription_expiring", "join_request", "join_requests_closed"):
+    if event in ("subscription_expiring", "join_request", "join_requests_closed", "ci"):
         return _one_line(payload.get("text"), 400)
     raise ValueError(f"unknown event {event!r}")
 

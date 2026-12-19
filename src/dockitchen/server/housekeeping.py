@@ -21,6 +21,8 @@ The jobs:
   (`pat.expiring`), then the token is marked warned. The token jobs above never touch a PAT row (B4).
 - `expire_join_requests` (Task 28): `pending` accounts (requests to join) whose request is more than
   `join.STALE_DAYS` (30) days old. Approved, disabled and older pending rows without a request date stay.
+- `run_ci` (Task 36): with `ci.schedule: daily`, one `ci` job for the executor in `state["executor"]`, the day's first
+  run: it covers the commits since the last one (`ci_action`). It is not in `JOBS` (it needs the executor, not a session).
 Task 23 adds `delete_old_audit` (rows past 365 days) and `warn_expiring_subscription`.
 """
 from __future__ import annotations
@@ -101,6 +103,25 @@ JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
 ]
 
 
+def _run_ci(cfg: ServerConfig, state: dict) -> bool:
+    """Start the scheduled ci run, when the config asks for one and an executor is there to take it; False when it
+    failed (logged), so the day is tried again an hour later like any housekeeping job."""
+    executor = state.get("executor")
+    if cfg.ci.schedule != "daily" or executor is None:
+        return True
+    from dockitchen.server import ci_action
+    from dockitchen.server.busy import Busy
+    try:
+        out = ci_action.start(executor, cfg, None)
+        LOG.info("scheduled ci run: %s", out.get("line") or out.get("status"))
+    except Busy:
+        LOG.info("scheduled ci run skipped: one is still running")     # today's range joins the next run's
+    except Exception:       # noqa: BLE001 - one failing job must not stop the others
+        LOG.exception("the scheduled ci run failed to start")
+        return False
+    return True
+
+
 def run_due(engine: Engine, cfg: ServerConfig, now: dt.datetime, state: dict) -> bool:
     """Run every job when `now`'s UTC date differs from the last clean run's (and on the first call), at most once an
     hour while a job keeps failing. True when they ran."""
@@ -111,6 +132,8 @@ def run_due(engine: Engine, cfg: ServerConfig, now: dt.datetime, state: dict) ->
     if retry is not None and now < retry:
         return False
     failed = False
+    if not _run_ci(cfg, state):
+        failed = True
     for job in list(JOBS):
         try:
             with Session(engine) as session:
