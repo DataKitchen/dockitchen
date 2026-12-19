@@ -237,3 +237,58 @@ def test_last_admin_cannot_be_disabled_over_mcp(served_team):
     res = call(srv, srv["pat"](), "admin_disable_account", account=OWNER_EMAIL)
     assert res.isError and res.structuredContent["error"] == admin_ops.LAST_ADMIN
     assert account(srv, OWNER_EMAIL).state == "active"
+
+
+def test_delete_elicitation_accept_without_confirm_is_no(served_team):
+    """Fail closed: an accept whose content has no `confirm` key deletes nothing."""
+    srv = served_team()
+    a = add(srv)
+    callback, asked = _elicit({"action": "accept", "content": {}})
+    res = run(_call(srv["url"], srv["pat"](), "admin_delete_account", {"account": a.user_id},
+                    elicitation_callback=callback))
+    assert len(asked) == 1
+    assert res.isError and "Nothing was deleted" in res.structuredContent["error"]
+    assert account(srv, USER) is not None
+
+
+def test_delete_token_of_another_admin_refused(served_team):
+    srv = served_team()
+    a = add(srv)
+    boss = add(srv, BOSS, role="admin", password=BOSS_PW, enrolled=True)
+    t = _token_of(call(srv, srv["pat"](), "admin_delete_account", account=a.user_id))
+    res = call(srv, srv["pat"](boss), "admin_delete_account", account=a.user_id, confirm_token=t)
+    assert res.isError and "Nothing was deleted" in res.structuredContent["error"]
+    assert account(srv, USER) is not None
+
+
+def test_delete_token_refused_after_target_changed(served_team):
+    srv = served_team()
+    a = add(srv)
+    owner = srv["pat"]()
+    t = _token_of(call(srv, owner, "admin_delete_account", account=a.user_id))
+    with db(srv) as d:
+        admin_ops.disable(d, d.get(Account, srv["owner"].id), a.id)
+    res = call(srv, owner, "admin_delete_account", account=a.user_id, confirm_token=t)
+    assert res.isError and "changed after the person was asked" in res.structuredContent["error"]
+    assert account(srv, USER) is not None
+
+
+def test_unexpected_value_error_is_neutral(served_team, monkeypatch):
+    """Only an AdminError's message reaches the client; any other ValueError is the neutral error."""
+    from dockitchen.server import mcp_errors
+
+    def boom(*_a, **_k):
+        raise ValueError("internal detail /var/secret")
+    srv = served_team()
+    monkeypatch.setattr(admin_ops, "list_accounts", boom)
+    res = call(srv, srv["pat"](), "admin_list_accounts")
+    assert res.isError and res.structuredContent["error"] == mcp_errors.NEUTRAL
+    assert res.structuredContent["instance"] == "team"
+
+
+def test_account_email_matched_case_insensitively(served_team):
+    srv = served_team()
+    add(srv, approved=False)
+    res = call(srv, srv["pat"](), "admin_approve_request", account=USER.upper())
+    assert not res.isError, res.content
+    assert account(srv, USER).state == "active"

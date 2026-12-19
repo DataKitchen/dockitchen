@@ -17,7 +17,7 @@ import logging
 import uuid
 from typing import Callable
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from dockitchen import mcp_tools
 from dockitchen.engine.templates_lib import check_schema
@@ -85,7 +85,9 @@ def _actor(d, who: CallingAccount) -> Account:
 def _account(d, value: str) -> Account:
     """The account named by user id or email; NotFound otherwise."""
     value = value.strip()
-    acct = d.scalar(select(Account).where(or_(Account.user_id == value, Account.email == value.lower())))
+    # Every write lowercases an email (accounts.create, google.verify_id_token); lower() on both sides keeps it so regardless.
+    acct = d.scalar(select(Account).where(or_(Account.user_id == value,
+                                              func.lower(Account.email) == value.lower())))
     if acct is None:
         raise admin_ops.NotFound("no such account")
     return acct
@@ -163,7 +165,7 @@ def _translate(fn, *args):
         raise MCPPermissionDenied(str(e)) from None
     except admin_ops.NotFound:
         raise MCPUserError("no such account") from None
-    except ValueError as e:         # AdminError included
+    except admin_ops.AdminError as e:      # only its message is safe to show; any other error is the neutral one
         raise MCPUserError(str(e)) from None
 
 

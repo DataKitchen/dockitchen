@@ -118,7 +118,7 @@ async def confirm(session, *, operation_id: str, scope: str, prompt: str, token:
         else:
             if answer.action != "accept":
                 raise MCPUserError("The person did not confirm. Nothing was deleted.")
-            if answer.content is None or answer.content.get("confirm", True) is not True:
+            if (answer.content or {}).get("confirm") is not True:      # fail closed: missing or falsy is no
                 raise MCPUserError("The person accepted with the confirmation box cleared. Nothing was deleted.")
             return
 
