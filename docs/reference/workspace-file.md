@@ -322,6 +322,14 @@ commit only their own files, so a session no longer commits after them. A push t
 is staged in the checkout is not retried: the commit stays local until you push it. See
 [Git sync](commands.md#git-sync).
 
+### `team_documents`
+
+The documents only the server changes: a list of document names, or `all`. Default: none (the M2 default, because
+the watcher still runs local commands on the organization's documents until the cutover). A local step-making
+command on a team document is refused (exit 2) unless it runs in a server worker. `dockitchen check-writer --base <rev>
+--head <rev> [--signers <file>] [--enforce]` warns about each commit that changes a team document's files without a
+good SSH signature; `--enforce` makes any finding exit 1.
+
 ### `notify`
 
 A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <name>}`. `on` names the events:

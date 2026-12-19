@@ -1,7 +1,7 @@
 """The `command` destination: run a program with the document on its standard input.
 
 Settings: `argv`, a list of strings (run without a shell), and `slug`. The program gets a minimal environment (PATH,
-HOME, LANG, TMPDIR, SYSTEMROOT) plus DOCKITCHEN_DOC and DOCKITCHEN_SLUG, and 300 seconds; it runs in its own process
+HOME, LANG, TMPDIR, SYSTEMROOT) plus DOCKITCHEN_DOC, DOCKITCHEN_SLUG and DOCKITCHEN_PYTHON (the server's own interpreter, which has dockitchen), and 300 seconds; it runs in its own process
 group, and on a timeout the whole group is killed, so nothing it started (a `git push`, a `curl`) finishes later. Exit 0 is success and the
 record is `{exit: 0, stdout: <the last 20 lines>}`; anything else fails with the tail of stderr.
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from dockitchen import portable
@@ -97,6 +98,7 @@ class CommandDestination:
         trust.require(trust.command_destination_item(settings["argv"], settings))
         env = {k: os.environ[k] for k in ENV_KEEP if os.environ.get(k)}
         env.update(secrets)
+        env["DOCKITCHEN_PYTHON"] = sys.executable       # the interpreter that has dockitchen: never the PATH's python3
         env["DOCKITCHEN_DOC"] = doc_name(settings)
         env["DOCKITCHEN_SLUG"] = slug_of(doc, settings)
         root = settings.get("doc_root")

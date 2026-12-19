@@ -38,6 +38,10 @@ class TemplateError(Exception):
     """A template or destination is missing or invalid; the message says what to fix."""
 
 
+class RetiredDestination(TemplateError):
+    """A destination file that still names a retired `runs`: it does not load, and nothing else is affected."""
+
+
 PACKAGED_SCHEMA = Path(__file__).with_name("template_schema.json")
 
 
@@ -450,7 +454,8 @@ def load_destination(name: str) -> dict:
     data = memo.safe_load(f.read_text()) or {}
     from dockitchen import publish_queue
     if isinstance(data, dict) and data.get("runs") == publish_queue.RETIRED_RUNS:
-        raise TemplateError(f"destination {name}: {publish_queue.RETIRED}")
+        raise RetiredDestination(f"destination {name}: {publish_queue.RETIRED_RUNS} is gone; change it to command, see docs "
+                                 f"(docs/how-to/use-the-app.md). {publish_queue.RETIRED}")
     errs = check_schema(data, {"$ref": "#/$defs/destination"}, f"destination {name}", schema())
     if errs:
         raise TemplateError("; ".join(errs))

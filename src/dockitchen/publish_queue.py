@@ -61,7 +61,10 @@ def targets() -> dict[str, tuple[str, dict]]:
     from dockitchen.engine import templates_lib as tl
     out = {}
     for name in tl.list_destinations():
-        d = tl.load_destination(name)
+        try:
+            d = tl.load_destination(name)
+        except tl.RetiredDestination:       # one retired file must not stop the others; a publish to it is refused
+            continue
         if d["runs"] == "server-queue":
             out[name] = (d["how"], dict(d.get("settings") or {}))
     return out

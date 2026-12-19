@@ -100,3 +100,27 @@ def test_server_hands_a_worker_the_secrets_a_command_names(template_ws, monkeypa
     assert Executor._destination_secrets(None, job) == {}           # a bad name makes the destination refuse to load
     _dest(template_ws, "multi", settings={"argv": ["true"], "secret": ["PUBLISH_A", "PUBLISH_B"]})
     assert Executor._destination_secrets(None, job) == {"PUBLISH_A": "a", "PUBLISH_B": "b"}
+
+
+def test_retired_destination_does_not_break_listings_and_is_refused_at_publish(template_ws):
+    _dest(template_ws, "old", runs="claude-session", how="file", settings={"path": "out/x.md"})
+    _dest(template_ws, "fine", runs="server-queue", how="command", settings={"argv": ["true"]})
+    assert "fine" in publish_queue.targets() and "old" not in publish_queue.targets()      # the others still load
+    with pytest.raises(tl.RetiredDestination) as e:
+        tl.load_destination("old")
+    assert "claude-session is gone; change it to command, see docs" in str(e.value)
+    with pytest.raises(tl.TemplateError):
+        publish_queue._destination("old")              # a publish aimed at it is refused
+    from dockitchen import flow_canvas
+    names = [d["name"] for d in flow_canvas._destination_choices()]
+    assert "fine" in names and "old" not in names
+
+
+def test_command_gets_the_servers_interpreter(approved):
+    r = _publish({"argv": [sys.executable, "-c", "import os; print(os.environ['DOCKITCHEN_PYTHON'])"]})
+    assert r.record["stdout"] == sys.executable
+
+
+def test_workspace_reference_documents_team_documents():
+    text = (ROOT / "docs" / "reference" / "workspace-file.md").read_text()
+    assert "### `team_documents`" in text
