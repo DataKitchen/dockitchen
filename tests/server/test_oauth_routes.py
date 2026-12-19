@@ -334,6 +334,20 @@ def test_register_refused_when_too_many_unused_clients(app, eng, monkeypatch):
     assert len(rows(eng, OAuth2Client)) == 3
 
 
+def test_register_cap_counts_only_never_used_clients(app, eng, owner, monkeypatch):
+    """A client that once got a token does not count against the unused cap, even with its tokens pruned."""
+    monkeypatch.setattr(routes, "MAX_UNUSED_CLIENTS", 2)
+    used = new_client(app)
+    code = code_from(consent(app, signed_in(app, eng, owner), authorize_params(used)))
+    assert call(app, "POST", "/oauth/token", data=token_form(code, used)).status_code == 200
+    with Session(eng) as s:
+        s.execute(OAuth2Token.__table__.delete())
+        s.commit()
+    assert register(app, client="127.0.1.1").status_code == 201
+    assert register(app, client="127.0.1.2").status_code == 201
+    assert register(app, client="127.0.1.3").status_code == 503
+
+
 def test_register_total_clients_bounded(app, eng, monkeypatch):
     monkeypatch.setattr(routes, "MAX_CLIENTS", 2)
     assert register(app, client="127.0.2.1").status_code == 201
@@ -511,6 +525,63 @@ def test_token_endpoint_accepts_form_without_origin(app, eng, owner):
         assert app.state.oauth.verify_access(s, pair["access_token"]).id == owner.id
     # the code is good once
     assert call(app, "POST", "/oauth/token", data=token_form(code, cid)).status_code == 400
+
+
+def test_first_code_exchange_marks_the_client_used(app, eng, owner):
+    cid = new_client(app)
+    (client,) = rows(eng, OAuth2Client)
+    assert client.first_token_at is None
+    code = code_from(consent(app, signed_in(app, eng, owner), authorize_params(cid)))
+    before = tokens.now()
+    assert call(app, "POST", "/oauth/token", data=token_form(code, cid)).status_code == 200
+    (client,) = rows(eng, OAuth2Client)
+    assert before - 5 <= client.first_token_at <= tokens.now()
+    first = client.first_token_at
+    code = code_from(consent(app, signed_in(app, eng, owner), authorize_params(cid)))
+    assert call(app, "POST", "/oauth/token", data=token_form(code, cid)).status_code == 200
+    assert rows(eng, OAuth2Client)[0].first_token_at == first          # the first one, kept
+
+
+def test_used_client_can_authorize_after_a_month_away(app, eng, owner):
+    """Its token family expired and was pruned, housekeeping ran for days: Claude Code's cached client_id still
+    gets the consent page."""
+    from dockitchen.server import housekeeping
+    cid = new_client(app)
+    code = code_from(consent(app, signed_in(app, eng, owner), authorize_params(cid)))
+    assert call(app, "POST", "/oauth/token", data=token_form(code, cid)).status_code == 200
+    month = 31 * 86400
+    with Session(eng) as s:
+        s.execute(OAuth2Client.__table__.update().values(client_id_issued_at=OAuth2Client.client_id_issued_at - month))
+        s.execute(OAuth2Token.__table__.update().values(
+            family_issued_at=OAuth2Token.family_issued_at - month - 86400 * 2,
+            issued_at=OAuth2Token.issued_at - month - 86400 * 2))
+        s.commit()
+    now = dt.datetime.now(dt.UTC)
+    for d in range(3):
+        assert housekeeping.run_due(eng, app.state.cfg, now + dt.timedelta(days=d), {})
+    assert rows(eng, OAuth2Token) == []
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params(cid), headers=signed_in(app, eng, owner))
+    assert r.status_code == 200 and 'id="dk-allow"' in r.text
+
+
+def test_unknown_client_page_says_what_to_do(app, eng, owner):
+    r = call(app, "GET", "/oauth/authorize", params=authorize_params("gone-client"),
+             headers=signed_in(app, eng, owner))
+    assert r.status_code == 400 and "location" not in r.headers
+    assert "registration is gone" in r.text
+    assert "/mcp" in r.text and "sign in" in r.text
+
+
+def test_consent_audit_records_the_outcome(app, eng, owner, monkeypatch):
+    from dockitchen.server import audit
+    seen = []
+    monkeypatch.setattr(audit, "record", lambda s, action, acct, **f: seen.append((action, f)))
+    cid = new_client(app)
+    headers = signed_in(app, eng, owner)
+    consent(app, headers, authorize_params(cid))
+    consent(app, headers, authorize_params(cid), decision="deny")
+    outcomes = [(f["decision"], f["outcome"]) for a, f in seen if a == "oauth_consent"]
+    assert outcomes == [("allow", "code"), ("deny", "access_denied")]
 
 
 def test_token_refresh_rotates(app, eng, owner):

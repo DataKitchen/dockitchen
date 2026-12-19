@@ -3,11 +3,14 @@ and always on its first call. `run()` calls it once at start (C25 step 2); the e
 `tick()`, sharing the same state (`Executor.housekeeping`), so the start run is not repeated the same day.
 
 Each job gets its own database session, committed when it returns and rolled back when it raises; a job that raises
-is logged and the others still run. A job takes `(session, now, cfg)`, `now` an aware UTC datetime.
+is logged and the others still run. A day on which a job failed is tried again an hour later (`RETRY_S`), not at every
+tick, until every job has run cleanly. A job takes `(session, now, cfg)`, `now` an aware UTC datetime.
 
 The jobs:
 - `delete_unused_clients` (Task 18, Review Focus 2): OAuth clients that got no token within 24 hours of registering
-  (Claude Code registers one per sign-in, so abandoned ones pile up). Their codes go with them.
+  (Claude Code registers one per sign-in, so abandoned ones pile up). Their codes go with them. "Used" is
+  `first_token_at`, set at the first code exchange and never cleared: a client whose families expired and were pruned
+  stays, because Claude Code keeps its client_id and starts the next sign-in with it.
 - `delete_expired_codes`: authorization codes past their five minutes (a used code is deleted when it is used).
 - `delete_dead_tokens`: token families past their 30 days, and families whose refresh token was revoked more than a
   day ago once their access tokens have expired. Every refresh adds a row, so a live sign-in adds 24 a day; a dead
@@ -22,7 +25,7 @@ import datetime as dt
 import logging
 from collections.abc import Callable
 
-from sqlalchemy import Engine, delete, exists, select
+from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
 from dockitchen.server import sessions
@@ -34,6 +37,7 @@ LOG = logging.getLogger("dockitchen.server.housekeeping")
 
 UNUSED_CLIENT_S = 24 * 3600
 DAY_S = 86400
+RETRY_S = 3600
 
 
 def _epoch(now: dt.datetime) -> int:
@@ -41,8 +45,8 @@ def _epoch(now: dt.datetime) -> int:
 
 
 def delete_unused_clients(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
-    used = exists().where(OAuth2Token.client_id == OAuth2Client.client_id)
-    n = session.execute(delete(OAuth2Client).where(~used, OAuth2Client.client_id_issued_at
+    n = session.execute(delete(OAuth2Client).where(OAuth2Client.first_token_at.is_(None),
+                                                   OAuth2Client.client_id_issued_at
                                                    < _epoch(now) - UNUSED_CLIENT_S)).rowcount
     if n:
         LOG.info("deleted %d OAuth clients that got no token within 24 hours", n)
@@ -77,17 +81,30 @@ JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
 
 
 def run_due(engine: Engine, cfg: ServerConfig, now: dt.datetime, state: dict) -> bool:
-    """Run every job when `now`'s UTC date differs from the last run's (and on the first call). True when they ran."""
+    """Run every job when `now`'s UTC date differs from the last clean run's (and on the first call), at most once an
+    hour while a job keeps failing. True when they ran."""
     day = now.astimezone(dt.UTC).date()
     if state.get("day") == day:
         return False
-    state["day"] = day
+    retry = state.get("retry_at")
+    if retry is not None and now < retry:
+        return False
+    failed = False
     for job in list(JOBS):
-        with Session(engine) as session:
-            try:
-                job(session, now, cfg)
-                session.commit()
-            except Exception:       # noqa: BLE001 - one failing job must not stop the others or the executor
-                session.rollback()
-                LOG.exception("housekeeping job %s failed", getattr(job, "__name__", job))
+        try:
+            with Session(engine) as session:
+                try:
+                    job(session, now, cfg)
+                    session.commit()
+                except BaseException:
+                    session.rollback()
+                    raise
+        except Exception:       # noqa: BLE001 - one failing job (or its rollback) must not stop the others
+            failed = True
+            LOG.exception("housekeeping job %s failed", getattr(job, "__name__", job))
+    if failed:
+        state["retry_at"] = now + dt.timedelta(seconds=RETRY_S)
+    else:
+        state["day"] = day
+        state.pop("retry_at", None)
     return True

@@ -46,8 +46,8 @@ def owner(eng) -> Account:
                                approved_by="owner")
 
 
-def add_client(s, client_id: str, issued_at: int) -> None:
-    c = OAuth2Client(client_id=client_id, client_id_issued_at=issued_at)
+def add_client(s, client_id: str, issued_at: int, first_token_at: int | None = None) -> None:
+    c = OAuth2Client(client_id=client_id, client_id_issued_at=issued_at, first_token_at=first_token_at)
     c.set_client_metadata({"client_name": client_id, "redirect_uris": ["http://localhost:1/cb"],
                            "token_endpoint_auth_method": "none"})
     s.add(c)
@@ -164,7 +164,7 @@ def test_unused_clients_deleted_after_24h(eng, cfg, owner):
     with Session(eng) as s:
         add_client(s, "old-unused", EPOCH - 25 * HOUR)
         add_client(s, "young-unused", EPOCH - 23 * HOUR)
-        add_client(s, "old-used", EPOCH - 25 * HOUR)
+        add_client(s, "old-used", EPOCH - 25 * HOUR, first_token_at=EPOCH - 24 * HOUR)
         add_token(s, "old-used", owner, family_issued_at=EPOCH - 24 * HOUR)
         s.add(OAuth2AuthorizationCode(code="h1", client_id="old-unused", account_id=owner.id, redirect_uri="x",
                                       auth_time=EPOCH - 25 * HOUR, code_challenge="c"))
@@ -192,7 +192,7 @@ def test_dead_token_families_pruned(eng, cfg, owner):
     whole; live families, and revoked ones whose access token could still be presented, stay."""
     day = 86400
     with Session(eng) as s:
-        add_client(s, "c", EPOCH - 60 * day)
+        add_client(s, "c", EPOCH - 60 * day, first_token_at=EPOCH - 60 * day)
         expired = uuid.uuid4()
         add_token(s, "c", owner, family_issued_at=EPOCH - tokens.REFRESH_TTL_S - 2 * day, family=expired)
         add_token(s, "c", owner, family_issued_at=EPOCH - tokens.REFRESH_TTL_S - 2 * day,
@@ -219,3 +219,73 @@ def test_sessions_pruned(eng, cfg, owner):
     with Session(eng) as s:
         assert [w.id_hash for w in s.scalars(select(WebSession))] == [live]
 
+
+
+def test_used_client_survives_after_its_tokens_are_pruned(eng, cfg, owner):
+    """A client that once got a token is not "unused" when its families expire and are pruned: Claude Code keeps its
+    client_id, and deleting it would strand a person back after a month away."""
+    day = 86400
+    with Session(eng) as s:
+        add_client(s, "came-back", EPOCH - 60 * day, first_token_at=EPOCH - 60 * day)
+        add_token(s, "came-back", owner, family_issued_at=EPOCH - 40 * day)
+        s.commit()
+    assert run_all(eng, cfg)
+    with Session(eng) as s:
+        assert list(s.scalars(select(OAuth2Token))) == []        # the dead family went ...
+    assert run_all(eng, cfg, now=NOW + dt.timedelta(days=1))
+    assert run_all(eng, cfg, now=NOW + dt.timedelta(days=2))
+    assert client_ids(eng) == {"came-back"}                      # ... the client stays
+
+
+def test_live_family_with_rotated_rows_survives(eng, cfg, owner):
+    """Reuse detection reads a live family's rotated rows: none of them is deleted while the family lives."""
+    day = 86400
+    fam = uuid.uuid4()
+    with Session(eng) as s:
+        add_client(s, "c", EPOCH - 20 * day, first_token_at=EPOCH - 20 * day)
+        old = add_token(s, "c", owner, family_issued_at=EPOCH - 20 * day, family=fam)
+        old.rotated_at = EPOCH - 19 * day
+        new = add_token(s, "c", owner, family_issued_at=EPOCH - 20 * day, issued_at=EPOCH - 60, family=fam)
+        new.parent_id = old.id
+        s.commit()
+        keep = {old.id, new.id}
+    assert run_all(eng, cfg)
+    with Session(eng) as s:
+        assert {t.id for t in s.scalars(select(OAuth2Token))} == keep
+
+
+def test_a_failed_day_is_retried_after_an_hour(eng, cfg, monkeypatch):
+    calls = []
+
+    def flaky(s, now, c):
+        calls.append(now)
+        if len(calls) == 1:
+            raise RuntimeError("database away")
+    monkeypatch.setattr(housekeeping, "JOBS", [flaky])
+    state: dict = {}
+    assert housekeeping.run_due(eng, cfg, NOW, state) is True
+    assert housekeeping.run_due(eng, cfg, NOW + dt.timedelta(minutes=30), state) is False
+    assert housekeeping.run_due(eng, cfg, NOW + dt.timedelta(hours=1), state) is True
+    assert housekeeping.run_due(eng, cfg, NOW + dt.timedelta(hours=3), state) is False      # done for the day
+    assert len(calls) == 2
+
+
+def test_run_survives_a_housekeeping_error_at_start(cfg, monkeypatch):
+    from unittest.mock import MagicMock
+
+    import uvicorn
+
+    from dockitchen import server as server_mod
+    prepared = MagicMock(engine="ENGINE", executor=MagicMock(housekeeping={}))
+    built = []
+    monkeypatch.setattr(server_mod, "prepare", lambda c, held=None: prepared)
+    monkeypatch.setattr(server_mod, "_owner_and_admins", lambda c: None)
+
+    def boom(*a):
+        raise RuntimeError("housekeeping broke")
+    monkeypatch.setattr(housekeeping, "run_due", boom)
+    monkeypatch.setattr(server_mod, "create_app", lambda c, executor, keys: built.append(1) or MagicMock())
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: None)
+    monkeypatch.setattr(server_mod, "uvicorn_config", lambda c, app, **over: MagicMock())
+    server_mod.run(cfg)
+    assert built == [1]

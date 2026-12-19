@@ -35,6 +35,7 @@ class OAuth2Client(Base, OAuth2ClientMixin):
     client_secret = Column(String(120))
     client_id_issued_at = Column(BigInteger, nullable=False, default=0)
     client_secret_expires_at = Column(BigInteger, nullable=False, default=0)
+    first_token_at = Column(BigInteger)        # the first code exchange; NULL: never used (0004)
 
     def check_client_secret(self, client_secret: str) -> bool:
         return False        # no client holds a secret

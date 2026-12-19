@@ -421,6 +421,10 @@ class AuthorizationServer(_AuthlibServer):
             family_issued_at=parent.family_issued_at if parent else issued_at)
         session = _session()
         session.add(item)
+        if parent is None:      # a code exchange: the client is used from now on, whatever becomes of its tokens
+            session.execute(update(OAuth2Client).where(OAuth2Client.client_id == item.client_id,
+                                                       OAuth2Client.first_token_at.is_(None))
+                            .values(first_token_at=issued_at))
         session.flush()
         audit.record(session, "oauth_token_refreshed" if parent else "oauth_token_issued", request.user,
                      client_id=item.client_id, family=str(item.family_id))

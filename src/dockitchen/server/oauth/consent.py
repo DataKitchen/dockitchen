@@ -21,6 +21,9 @@ from dockitchen.server.oauth import redirects
 
 PAGE = Path(__file__).resolve().parent.parent.parent / "app" / "static" / "consent.html"
 NO_STORE = {"cache-control": "no-store"}
+# An unknown client_id: almost always a registration housekeeping deleted (or another instance's), cached by the app.
+CLIENT_GONE = ("This app's registration is gone. In Claude Code, run /mcp and sign in to this server again; if that "
+               "brings you back here, remove the server and add it again (claude mcp remove, then claude mcp add).")
 
 
 def _instance(cfg: ServerConfig) -> tuple[str, str]:
@@ -53,8 +56,10 @@ def page(cfg: ServerConfig, *, client, account, params: dict, csrf: str, nonce: 
     return HTMLResponse(out, headers=NO_STORE)
 
 
-def error_page(cfg: ServerConfig, error: str, description: str | None, *, nonce: str, status: int = 400) -> HTMLResponse:
-    """A wrong authorization request: shown here, never sent to a redirect URI that may not be the client's."""
+def error_page(cfg: ServerConfig, error: str, description: str | None, *, nonce: str, status: int = 400,
+               advice: str | None = None) -> HTMLResponse:
+    """A wrong authorization request: shown here, never sent to a redirect URI that may not be the client's. `advice`
+    replaces the generic "start again" line."""
     title, heading = _instance(cfg)
     body = f"<code>{html.escape(error)}</code>" + (f": {html.escape(description)}" if description else "")
     return HTMLResponse(f"""<!doctype html>
@@ -63,4 +68,5 @@ def error_page(cfg: ServerConfig, error: str, description: str | None, *, nonce:
 <style nonce="{html.escape(nonce)}">body {{ font: 15px/1.5 system-ui, sans-serif; max-width: 30rem; margin: 12vh auto;
 padding: 0 1rem; color: #1d1d1b; }} .dk-instance {{ font-weight: 400; color: #6b6b66; }}</style></head>
 <body><h1>Cannot sign in{heading}</h1><p>The app that sent you here made a request this server cannot accept:
-{body}.</p><p>Start the sign-in again from the app.</p></body></html>""", status_code=status, headers=NO_STORE)
+{body}.</p><p>{html.escape(advice or "Start the sign-in again from the app.")}</p></body></html>""",
+                        status_code=status, headers=NO_STORE)

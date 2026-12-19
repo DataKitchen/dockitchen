@@ -284,7 +284,10 @@ def run(cfg: config_mod.ServerConfig) -> int:
             gate.trusted_proxies(cfg)       # refused here, before prepare() starts Postgres
             prepared = prepare(cfg, held)
             _owner_and_admins(cfg)
-            housekeeping.run_due(prepared.engine, cfg, datetime.now(timezone.utc), prepared.executor.housekeeping)
+            try:
+                housekeeping.run_due(prepared.engine, cfg, datetime.now(timezone.utc), prepared.executor.housekeeping)
+            except Exception:       # noqa: BLE001 - housekeeping never stops the server; the executor retries it
+                LOG.exception("housekeeping at start failed")
             app = create_app(cfg, executor=prepared.executor, keys=prepared.keys)
         except (ValueError, statedir.AlreadyRunning, statedir.PortTaken, _NoOwner) as e:
             print(f"dockitchen serve: {e}", file=sys.stderr)

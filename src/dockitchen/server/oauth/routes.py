@@ -10,7 +10,8 @@ logic is the instance's `AuthorizationServer` (`server.py`); these routes parse,
     trusted proxy the forwarded address, never the proxy's own; requests whose client is unknown share one bucket).
     Not in the spec: kept as defence in depth (decision C29);
   - bounded rows. Claude Code registers a new client every time someone signs in, and anyone may call this, so:
-    `MAX_UNUSED_CLIENTS` (500) clients that never got a token. At that cap, unused clients older than
+    `MAX_UNUSED_CLIENTS` (500) clients that never got a token (`first_token_at` NULL; a client that once did stays
+    used after its tokens are pruned). At that cap, unused clients older than
     `UNUSED_GRACE_S` (an hour: a sign-in takes minutes and a code lives five) are deleted first; if the cap still
     holds, the registration gets 503 rather than evicting a client someone may be signing in with right now.
     `MAX_CLIENTS` (5000) rows in all is a ceiling no real team reaches. Housekeeping deletes unused clients after
@@ -34,18 +35,19 @@ import logging
 import secrets
 import threading
 import unicodedata
+from urllib.parse import parse_qs, urlsplit
 
 from authlib.oauth2.rfc6749.errors import OAuth2Error
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, func, select
 from starlette.concurrency import run_in_threadpool
 
 from dockitchen.server import audit, gate, ratelimit, sessions
 from dockitchen.server.config import ServerConfig
 from dockitchen.server.models import Account, WebSession
 from dockitchen.server.oauth import consent, redirects, tokens
-from dockitchen.server.oauth.models import OAuth2Client, OAuth2ClientAuthMethod, OAuth2Token
+from dockitchen.server.oauth.models import OAuth2Client, OAuth2ClientAuthMethod
 from dockitchen.server.oauth.server import AuthorizationServer
 
 LOG = logging.getLogger("dockitchen.server")
@@ -164,7 +166,7 @@ def mount(app: FastAPI, cfg: ServerConfig, server: AuthorizationServer) -> None:
     # ---- register
 
     def _store(metadata: dict, key: str) -> JSONResponse:
-        unused = ~exists().where(OAuth2Token.client_id == OAuth2Client.client_id)
+        unused = OAuth2Client.first_token_at.is_(None)
         now = tokens.now()
         with rows_lock, sessionmaker() as s:
             n_unused = s.scalar(select(func.count()).select_from(OAuth2Client).where(unused))
@@ -217,6 +219,8 @@ def mount(app: FastAPI, cfg: ServerConfig, server: AuthorizationServer) -> None:
                 grant = server.consent_grant(s, params)
             except OAuth2Error as e:
                 LOG.info("authorization request refused: %s (client_id=%s)", e.error, params.get("client_id"))
+                if e.error == "invalid_client":
+                    return consent.error_page(cfg, e.error, None, nonce=nonce, advice=consent.CLIENT_GONE)
                 return consent.error_page(cfg, e.error, e.description, nonce=nonce)
             account = s.get(Account, ws.account_id)
             csrf = sessions.csrf_for(request.cookies.get(cfg.session_cookie), app.state.keys.session)
@@ -240,36 +244,37 @@ def mount(app: FastAPI, cfg: ServerConfig, server: AuthorizationServer) -> None:
             if location is None:
                 return JSONResponse(payload or {"error": "invalid_request"}, status if status != 302 else 400,
                                     headers=NO_STORE)
+            sent = parse_qs(urlsplit(location).query)
+            outcome = "code" if "code" in sent else (sent.get("error") or ["unknown"])[0]
             audit.record(s, "oauth_consent", account, client_id=params.get("client_id"),
-                         decision="allow" if allow else "deny")
+                         decision="allow" if allow else "deny", outcome=outcome)
             s.commit()
         return JSONResponse({"redirect": location}, headers=NO_STORE)
 
     # ---- token and revoke
 
-    async def _machine_form(request: Request) -> tuple[dict[str, str] | None, str]:
-        return _flat(await _read(request)), ratelimit.address_key(gate.client_ip(request, cfg))
-
     def _answer(status: int, payload, headers) -> JSONResponse:
         return JSONResponse(payload if payload is not None else {}, status,
                             headers={**{k.lower(): v for k, v in headers}, **NO_STORE})
 
-    @app.post("/oauth/token")
-    def token(request: Request, parsed=Depends(_machine_form)) -> JSONResponse:
-        form, key = parsed
-        if refused := _limited(token_calls, key, "token request"):
+    async def _machine(request: Request, what: str, respond) -> JSONResponse:
+        """The limit first, then the body (each parameter once), then the server's answer on a worker thread."""
+        if refused := _limited(token_calls, ratelimit.address_key(gate.client_ip(request, cfg)), what):
             return refused
+        form = _flat(await _read(request))
         if form is None:
             return _error(400, "invalid_request", "a form with each parameter once")
-        with sessionmaker() as s:
-            return _answer(*server.token_response(s, form, dict(request.headers)))
+        headers = dict(request.headers)
+
+        def work() -> JSONResponse:
+            with sessionmaker() as s:
+                return _answer(*respond(s, form, headers))
+        return await run_in_threadpool(work)
+
+    @app.post("/oauth/token")
+    async def token(request: Request) -> JSONResponse:
+        return await _machine(request, "token request", server.token_response)
 
     @app.post("/oauth/revoke")
-    def revoke(request: Request, parsed=Depends(_machine_form)) -> JSONResponse:
-        form, key = parsed
-        if refused := _limited(token_calls, key, "revocation request"):
-            return refused
-        if form is None:
-            return _error(400, "invalid_request", "a form with each parameter once")
-        with sessionmaker() as s:
-            return _answer(*server.revocation_response(s, form, dict(request.headers)))
+    async def revoke(request: Request) -> JSONResponse:
+        return await _machine(request, "revocation request", server.revocation_response)
