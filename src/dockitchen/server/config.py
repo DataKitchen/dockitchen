@@ -13,6 +13,9 @@ import yaml
 
 INSTANCE_RE = r"^[a-z][a-z0-9-]{0,31}$"
 ENV_PREFIX = "DOCKITCHEN_SERVER_"
+GOOGLE_ID_ENV = "DOCKITCHEN_GOOGLE_CLIENT_ID"
+GOOGLE_SECRET_ENV = "DOCKITCHEN_GOOGLE_CLIENT_SECRET"
+_DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,22 @@ class ModelSetting:
 
 
 @dataclass(frozen=True)
+class CiSetting:
+    """`ci:` in the config file. `schedule`: `off` (the default; an admin starts a run) or `daily` (housekeeping starts
+    one each UTC day). The pull request's token is never here: it is DOCKITCHEN_CI_GH_TOKEN in the environment."""
+    schedule: str = "off"
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """`signin:` in the config file. `google_domain`: the Google Workspace domain whose people may sign in with Google
+    (the ID token's `hd` claim must equal it); None turns Google sign-in off. `join`: whether people may ask to join.
+    The Google client id and secret are never here: they come from the environment (`google_client`)."""
+    google_domain: str | None = None
+    join: bool = True
+
+
+@dataclass(frozen=True)
 class ServerConfig:
     state_dir: Path
     workspace: Path
@@ -57,7 +76,8 @@ class ServerConfig:
     pause_retry_s: int = 900
     admins: tuple[str, ...] = ()
     models: ModelSetting = ModelSetting()
-    signin: Mapping[str, Any] = field(default_factory=dict)
+    signin: SignIn = SignIn()
+    ci: CiSetting = CiSetting()
     notify: tuple[Mapping[str, Any], ...] = ()
     registration_per_hour: int = 10
 
@@ -68,6 +88,20 @@ class ServerConfig:
     @property
     def csrf_cookie(self) -> str:
         return f"dk_{self.instance}_csrf"
+
+    @property
+    def google_state_cookie(self) -> str:
+        return f"dk_{self.instance}_gstate"
+
+    @property
+    def totp_cookie(self) -> str:
+        """The browser half of a TOTP sign-in ticket (Task 29): the ticket holds its hash."""
+        return f"dk_{self.instance}_totp"
+
+    @property
+    def password_cookie(self) -> str:
+        """The browser half of a forced password change's ticket (Task 30): the ticket holds its hash."""
+        return f"dk_{self.instance}_pwchange"
 
     @property
     def mcp_url(self) -> str:
@@ -126,6 +160,37 @@ def _models(raw: Any) -> ModelSetting:
     )
 
 
+def _signin(raw: Any) -> SignIn:
+    raw = raw or {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("signin: must be a mapping")
+    unknown = set(raw) - {f.name for f in fields(SignIn)}
+    if unknown:     # a client id or secret put here is refused, never kept (they belong in the environment)
+        raise ValueError(f"signin: unknown keys {sorted(unknown)}")
+    domain = str(raw.get("google_domain") or "").strip().lower() or None
+    return SignIn(google_domain=domain, join=_bool(raw.get("join", True)))
+
+
+def _ci(raw: Any) -> CiSetting:
+    raw = raw or {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("ci: must be a mapping")
+    unknown = set(raw) - {f.name for f in fields(CiSetting)}
+    if unknown:     # a token put here is refused, never kept (it belongs in the environment)
+        raise ValueError(f"ci: unknown keys {sorted(unknown)}")
+    schedule = str(raw.get("schedule", "off")).strip().lower()
+    if schedule not in ("off", "daily"):
+        raise ValueError(f"ci.schedule must be off or daily, not {schedule!r}")
+    return CiSetting(schedule=schedule)
+
+
+def google_client(environ: Mapping[str, str] = os.environ) -> tuple[str, str] | None:
+    """(client id, client secret) from DOCKITCHEN_GOOGLE_CLIENT_ID and DOCKITCHEN_GOOGLE_CLIENT_SECRET, or None when
+    either is unset or empty. Never read from the config file."""
+    cid, secret = environ.get(GOOGLE_ID_ENV, "").strip(), environ.get(GOOGLE_SECRET_ENV, "").strip()
+    return (cid, secret) if cid and secret else None
+
+
 def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> ServerConfig:
     path = getattr(args, "config", None)
     data: dict[str, Any] = {}
@@ -174,7 +239,8 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         tls_cert=_path(data.get("tls_cert")), tls_key=_path(data.get("tls_key")),
         trusted_proxy=str(proxy) if proxy else None, trusted_proxies=proxies,
         caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins")),
-        models=_models(data.get("models")), signin=dict(data.get("signin") or {}),
+        models=_models(data.get("models")), signin=_signin(data.get("signin")),
+        ci=_ci(data.get("ci")),
         notify=tuple(dict(n) for n in (data.get("notify") or ())), registration_per_hour=reg,
     )
 
@@ -204,10 +270,24 @@ def validate(cfg: ServerConfig) -> None:
         raise ValueError("public_url is required (outside single-user loopback mode)")
     if cfg.public_url and (not loop or proxy) and not cfg.public_url.startswith("https://"):
         raise ValueError("public_url must be https:// when the host is not loopback or a trusted proxy is set")
+    validate_signin(cfg)
     from dockitchen.server import settings_models
     settings_models.check_secret_name(cfg.models.secret)
     validate_backend(cfg)
     validate_prices(cfg)
+
+
+def validate_signin(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> None:
+    domain = cfg.signin.google_domain
+    if domain is None:
+        return
+    if cfg.single_user:
+        raise ValueError("single-user mode has no Google sign-in: remove signin.google_domain, or run in team mode")
+    if not _DOMAIN_RE.fullmatch(domain):
+        raise ValueError("signin.google_domain must be a domain name, like example.com")
+    if google_client(environ) is None:
+        raise ValueError(f"Google sign-in (signin.google_domain) needs {GOOGLE_ID_ENV} and {GOOGLE_SECRET_ENV} set "
+                         "in the environment")
 
 
 def _named(models: ModelSetting) -> list[str]:

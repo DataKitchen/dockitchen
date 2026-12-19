@@ -120,10 +120,13 @@ def revoke(session: Session, cookie: str | None, key: bytes) -> bool:
     return bool(n)
 
 
-def revoke_all(session: Session, account_id) -> int:
-    """End every live session of an account (disabled, password reset, role change). Returns how many."""
-    n = session.execute(update(WebSession).where(WebSession.account_id == account_id, WebSession.revoked.is_(None))
-                        .values(revoked=_now())).rowcount
+def revoke_all(session: Session, account_id, *, keep: str | None = None) -> int:
+    """End every live session of an account (disabled, password reset, role change), except the one whose `id_hash`
+    is `keep` (the browser making the change). Returns how many."""
+    q = update(WebSession).where(WebSession.account_id == account_id, WebSession.revoked.is_(None))
+    if keep is not None:
+        q = q.where(WebSession.id_hash != keep)
+    n = session.execute(q.values(revoked=_now())).rowcount
     session.commit()
     return n
 

@@ -26,19 +26,31 @@ from dockitchen import jobs
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import audit, budgets, housekeeping, settings_models
-from dockitchen.server.busy import BudgetExceeded, Busy, NotAllowed, busy_result
+from dockitchen.server.busy import VIA, BudgetExceeded, Busy, NotAllowed, busy_result, finished_line
 from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
 LOG = logging.getLogger("dockitchen.server.executor")
 
 TICK_S = 0.5
+WAITING_AFTER_H = 1                # a queued job older than this is told once (`job_waiting`)
+WAITING_MARK = "waiting-notified"  # in the job folder: the job_waiting was sent (it survives a restart)
 PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
+CI_TOKEN_ENV = "DOCKITCHEN_CI_GH_TOKEN"  # the server's own variable; a ci job's worker gets it as GH_TOKEN, no other does
 Kind = Literal["subscription", "api", "none"]
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _publish(type: str, **data) -> None:
+    """An event to the web app's open pages (`app.events`); never raised: a page's notice must not stop the queue."""
+    try:
+        from dockitchen.app import events
+        events.publish(type, **data)
+    except Exception:       # noqa: BLE001
+        LOG.exception("could not publish the %s event", type)
 
 
 def _time(value) -> datetime | None:
@@ -57,12 +69,14 @@ class Executor:
         self.cfg = cfg
         self.backend_kind = backend_kind or budgets.kind_of      # litellm and anthropic are API spend
         self.clock = clock
+        self._waiting_failed: set[str] = set()      # jobs whose job_waiting failed (logged once)
         self._sessions = sessionmaker(engine, expire_on_commit=False)
         self._lock = threading.RLock()      # row transitions (submit, cancel, claim and settle)
         self._tick_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self.housekeeping: dict = {}        # housekeeping.run_due's state, shared with run()'s start-up call
+        self.housekeeping: dict = {"executor": self}    # housekeeping.run_due's state (and the executor its ci job submits to),
+        #                                       shared with run()'s start-up call
 
     # --- sessions and files ---
 
@@ -95,7 +109,7 @@ class Executor:
 
     def _name(self, row: Job) -> str:
         rec = (self._job_json(row.id) or {}).get("requester") or {}
-        return rec.get("name") or row.requester_id or "someone"
+        return rec.get("name") or row.requester_id or ("the server" if row.tool == "ci" else "someone")
 
     # --- submit ---
 
@@ -108,13 +122,14 @@ class Executor:
                                  .order_by(Job.created)).first()
                 if live is not None:
                     raise Busy(busy_result(live, self._name(live)))
-            budgets.check(s, req.requester.key, self.backend_kind(req.backend or ""), req.estimate_calls,
+            who = req.requester.key if req.requester is not None else None       # a scheduled ci run has no requester
+            budgets.check(s, who or "", self.backend_kind(req.backend or ""), req.estimate_calls,
                           self.clock(), self.cfg.budgets, at="submit", kind_of=self.backend_kind,
                           inflight=self._inflight)
             job_id = jobs.enqueue(self.root, req)
             try:
-                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=req.requester.key,
-                          via=req.requester.via, backend=req.backend, status=JobStatus.QUEUED.value,
+                row = Job(id=job_id, tool=req.tool, doc=req.doc, requester_id=who,
+                          via=req.requester.via if req.requester is not None else "app", backend=req.backend, status=JobStatus.QUEUED.value,
                           estimate_calls=req.estimate_calls)
                 s.add(row)
                 s.flush()
@@ -124,6 +139,10 @@ class Executor:
             except BaseException:
                 self._discard(job_id)
                 raise
+        by = (req.requester.name or req.requester.user_id) if req.requester is not None else "the server"
+        _publish("job", doc=req.doc, job=job_id, status="queued", by=by,
+                 via=VIA.get(req.requester.via if req.requester is not None else "app", VIA["app"]),
+                 action=jobs.label(req.tool))
         return {"job": job_id, "status": "queued", "doc": req.doc, "position": position}
 
     def busy_answer(self, doc: str) -> dict | None:
@@ -182,6 +201,7 @@ class Executor:
                 housekeeping.run_due(self.engine, self.cfg, self.clock(), self.housekeeping)
             except Exception:       # noqa: BLE001
                 LOG.exception("housekeeping failed")
+            self._waiting_alerts()
 
     def _running_ids(self) -> list[str]:
         with self._session() as s:
@@ -215,30 +235,120 @@ class Executor:
             row = s.get(Job, job_id)
             if row is None or row.status != "running":      # a cancel got there first
                 return False
-            now = self.clock()
-            if state == "done" and row.tool == "publish" and job.get("code") == 1:
-                state = "failed"        # a publish the destination or the pin refused (exit 1) did not publish
-            if state in ("done", "failed"):
-                row.status, row.finished = state, now
-                self._copy(row, job)
-                if state == "failed":
-                    row.error = self._error(d, job)
-            elif state == "paused":
-                limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
-                backend = _canon(limit.get("backend") or row.backend or "")
-                resets = _time(limit.get("resets_at")) if limit.get("resets_at") else None
-                self._copy(row, job)
-                row.resets_at = resets
-                self._pause(s, backend, resets or now + timedelta(seconds=self.cfg.pause_retry_s))
-                self._rewind(job_id)
-                self._reset(row)
-            elif state == "cancelled":
-                row.status, row.finished = "cancelled", now
-            elif state == "lost":
-                self._lost(s, row, job)
-            if state in ("done", "failed", "paused", "lost"):
-                self._record_spend(s, row, job)
-            return gone
+            ended = self._ended(s, row, job, job_id, state)
+        if ended[0] in ("done", "failed", "cancelled", "lost"):      # a lost job queued again has not ended
+            self._finished_event(*ended)
+            if ended[3] == "ci":
+                self._ci_settled(job_id, ended[0])
+            elif ended[0] == "failed":
+                self._failed_alert(job_id, *ended[1:])
+        return gone
+
+    def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
+        """Settle `row` from its job.json `state`; (status, doc, job, tool, requester's name) for the event."""
+        d = self._folder(job_id)
+        now = self.clock()
+        if state == "done" and row.tool == "publish" and job.get("code") == 1:
+            state = "failed"        # a publish the destination or the pin refused (exit 1) did not publish
+        if state in ("done", "failed"):
+            row.status, row.finished = state, now
+            self._copy(row, job)
+            if state == "failed":
+                row.error = self._error(d, job)
+        elif state == "paused":
+            limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
+            backend = _canon(limit.get("backend") or row.backend or "")
+            resets = _time(limit.get("resets_at")) if limit.get("resets_at") else None
+            self._copy(row, job)
+            row.resets_at = resets
+            self._pause(s, backend, resets or now + timedelta(seconds=self.cfg.pause_retry_s))
+            self._rewind(job_id)
+            self._reset(row)
+        elif state == "cancelled":
+            row.status, row.finished = "cancelled", now
+        elif state == "lost":
+            self._lost(s, row, job)
+        if state in ("done", "failed", "paused", "lost"):
+            self._record_spend(s, row, job)
+        return row.status, row.doc, row.id, row.tool, self._name(row)
+
+    def _ci_settled(self, job_id: str, status: str) -> None:
+        """A ci job ended: its worktree goes, a done one moves `ci-since`, and the outcome is announced. Never raised."""
+        try:
+            from dockitchen.server import ci_action
+            ci_action.settled(self, job_id, status)
+        except Exception:       # noqa: BLE001 - the queue goes on
+            LOG.exception("could not settle the ci job %s", job_id)
+
+    def _alert(self, event: str, text: str) -> None:
+        """Tell the server's `notify:` rules (off the executor's thread: a slow receiver must not hold the queue). The text
+        names a document, a kind of job, a person and an error's first line; never a secret, a token or a prompt."""
+        from dockitchen import notify
+        cfg = self.cfg
+
+        def go() -> None:
+            try:
+                rules = notify.rules_from(list(cfg.notify))
+                for failure in notify.send_to(rules, event, {"event": event, "text": text}):
+                    LOG.warning("%s", failure)
+            except Exception as e:      # noqa: BLE001 - a bad rule must not break the queue
+                LOG.warning("%s notification not sent: %s", event, type(e).__name__)
+        if cfg.notify:
+            threading.Thread(target=go, name="dk-job-alert", daemon=True).start()
+
+    def _failed_alert(self, job_id: str, doc: str | None, _id: str, tool: str | None, name: str) -> None:
+        """`job_failed` for a job that just settled as failed. Never raised: settling must not depend on it."""
+        try:
+            from dockitchen import notify
+            with self._session() as s:
+                row = s.get(Job, job_id)
+                error = row.error if row is not None else None
+            first = notify.scrub_error(notify._one_line((error or "").splitlines()[0] if error else "", 200))
+            what = f"{jobs.label(tool).lower()} of {doc}" if doc else jobs.label(tool).lower()
+            self._alert("job_failed", f"DocKitchen: the {what} (asked by {name}) failed: {first or 'no error given'}")
+        except Exception as e:      # noqa: BLE001 - the queue goes on
+            LOG.warning("job_failed notification for %s not sent: %s", job_id, type(e).__name__)
+
+    def _waiting_alerts(self) -> None:
+        """`job_waiting`: one message per job queued for over an hour. A `waiting-notified` file in the job's folder is
+        the memory, so a restart does not tell again. The hour runs from the job's creation: a job put back in the queue
+        by a usage-limit pause keeps its `created` and the row holds no requeue time. Never raised; one job's failure
+        skips only that job, and is logged once."""
+        if not self.cfg.notify:
+            return
+        try:
+            cutoff = self.clock() - timedelta(hours=WAITING_AFTER_H)
+            with self._session() as s:
+                late = [(r.id, r.doc, r.tool) for r in s.scalars(
+                    select(Job).where(Job.status == "queued", Job.created < cutoff).order_by(Job.created))]
+        except Exception as e:      # noqa: BLE001 - the queue goes on
+            LOG.warning("could not check for waiting jobs: %s", type(e).__name__)
+            return
+        for job_id, doc, tool in late:
+            try:
+                d = self._folder(job_id)
+                mark = d / WAITING_MARK
+                if not d.is_dir() or mark.exists():
+                    continue
+                mark.write_text(self.clock().isoformat())
+                name = self._name_of(job_id, tool)
+                what = f"{jobs.label(tool).lower()} of {doc}" if doc else jobs.label(tool).lower()
+                self._alert("job_waiting", f"DocKitchen: the {what} (asked by {name}) has waited over "
+                                           f"{WAITING_AFTER_H} hour in the queue")
+            except Exception as e:      # noqa: BLE001 - skip this job only
+                if job_id not in self._waiting_failed:
+                    self._waiting_failed.add(job_id)
+                    LOG.warning("job_waiting for %s not sent: %s", job_id, type(e).__name__)
+
+    def _name_of(self, job_id: str, tool: str | None) -> str:
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            return self._name(row) if row is not None else "someone"
+
+    def _finished_event(self, status: str, doc: str | None, job_id: str, tool: str | None, name: str) -> None:
+        action = jobs.label(tool)
+        _publish("job_finished", doc=doc, job=job_id, status=status, by=name, action=action,
+                 line=finished_line(name, action, status))
 
     def _record_spend(self, s: Session, row: Job, job: dict) -> None:
         """`job_spend` (C23): the calls this run of the job made and what they cost (None for a subscription backend,
@@ -373,17 +483,23 @@ class Executor:
                     row.status, row.claimed = JobStatus.RUNNING.value, now
                     total += 1
                     by_kind[kind] += 1
-                    claimed.append((row.id, backend))
-            for job_id, backend in claimed:
+                    claimed.append((row.id, backend, row.doc, row.tool, row.via, self._name(row)))
+            for job_id, backend, doc, tool, via, name in claimed:
                 self._launch(job_id, backend)
+                _publish("job", doc=doc, job=job_id, status="running", by=name, via=VIA.get(via, VIA["app"]),
+                         action=jobs.label(tool))
 
     def _launch(self, job_id: str, backend: str) -> None:
         try:
             job = jobs._load(self._folder(job_id))
             rec = job.get("requester")
             requester = Requester(**rec) if isinstance(rec, dict) else None
-            env = (self._publish_env(job, requester) if job.get("tool") == "publish"
-                   else self._worker_env(backend, requester))
+            if job.get("tool") == "publish":
+                env = self._publish_env(job, requester)
+            else:
+                env = self._worker_env(backend, requester)
+                if job.get("tool") == "ci" and os.environ.get(CI_TOKEN_ENV):
+                    env["GH_TOKEN"] = os.environ[CI_TOKEN_ENV]      # only a ci job opens pull requests (Task 36)
             pid = jobs.launch(self.root, job_id, env)
         except (jobs.JobError, TypeError, ValueError) as e:
             self._finish(job_id, "failed", f"the job could not start: {e}")
@@ -420,9 +536,9 @@ class Executor:
             name = (tl.load_destination(target).get("settings") or {}).get("secret")
         except Exception:       # noqa: BLE001 - the publish itself says what is wrong with the destination
             return {}
-        if isinstance(name, str) and name.startswith(PUBLISH_SECRET_PREFIX) and os.environ.get(name):
-            return {name: os.environ[name]}
-        return {}
+        names = [name] if isinstance(name, str) else name if isinstance(name, list) else []      # a command takes a list
+        return {n: os.environ[n] for n in names
+                if isinstance(n, str) and n.startswith(PUBLISH_SECRET_PREFIX) and os.environ.get(n)}
 
     def _worker_env(self, backend: str, requester) -> dict[str, str]:
         """The worker's whole environment: `env.worker_env`'s allowlist for the job's backend, plus the credentials of
@@ -458,13 +574,17 @@ class Executor:
                 row = s.get(Job, job_id)
                 if row is None:
                     raise jobs.JobError(f"no job {job_id}")
-                if row.requester_id != getattr(by, "key", None) and not is_admin:
+                if not is_admin and (by is None or row.requester_id != getattr(by, "key", None)):      # fails closed
                     raise NotAllowed(f"job {job_id} is another account's: only its requester or an admin may cancel it")
                 if row.status not in ("queued", "running"):
                     raise jobs.JobError(f"job {job_id} has finished")
                 was = row.status
                 row.status, row.finished = JobStatus.CANCELLED.value, self.clock()
                 row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
+                ended = ("cancelled", row.doc, row.id, row.tool, self._name(row))
+            self._finished_event(*ended)
+            if ended[3] == "ci":
+                self._ci_settled(job_id, "cancelled")
             if was == "queued":
                 d = self._folder(job_id)
                 if self._job_json(job_id) is not None:

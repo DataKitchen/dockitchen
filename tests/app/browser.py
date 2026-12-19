@@ -3,7 +3,7 @@
 `app_server(ws, env)` runs `python -m dockitchen serve --config <f>` (single-user, the fake backend) on workspace `ws` as
 a child process, makes its owner the documented way (`serve admin add --password-stdin`, B7), waits for its `ready`
 line and signs in over HTTP, so `http.get`/`post` work on the result too. The `page` fixture is a Chromium page whose
-context aborts every request not made to the app's or the site's origin (and records it: a test that made one fails);
+context aborts every request not made to the app's origin (the site preview is on it, at /preview/) (and records it: a test that made one fails);
 a browser whose executable is missing skips the test with the install command, any other launch failure is an error.
 `open_app(page, proc, path)` opens `path` (signing in with the owner's password on the sign-in page when the page has
 no session yet)."""
@@ -138,7 +138,8 @@ def app_server(ws: Path, env: dict, new_session: bool = False) -> AppProc:
     out = AppProc(p, f"http://127.0.0.1:{port}", port, base=base, lines=lines)
     out.drain()
     out.cookies, out.csrf = sign_in_raw(port)
-    out.site_url = (get(out, "/api/documents").json().get("site_url") or "").rstrip("/") or None
+    site = get(out, "/api/documents").json().get("site_url")       # the preview's path on the app's own origin
+    out.site_url = out.url + site.rstrip("/") if site else None
     return out
 
 
@@ -168,7 +169,7 @@ def _chromium():
 @pytest.fixture
 def page(_chromium):
     """A Chromium page (light colour scheme, 1440x800). `page.dk_allowed` holds the origins it may reach (open_app adds
-    the app's and the site's); `page.dk_blocked` the requests it refused. The test fails if any was refused."""
+    the app's, which also serves the site preview); `page.dk_blocked` the requests it refused. The test fails if any was refused."""
     ctx = _chromium.new_context(viewport={"width": 1440, "height": 800}, color_scheme="light", reduced_motion="reduce")
     allowed: set[str] = set()
     blocked: list[str] = []
@@ -198,8 +199,6 @@ def open_app(page, proc: AppProc, path: str = "/"):
     """Open `path` in the browser (signing in as the owner on the sign-in page when the page has no session yet);
     waits until the shell has drawn its first page."""
     page.dk_allowed.add(proc.origin)
-    if proc.site_url:
-        page.dk_allowed.add(_origin(proc.site_url))
     def sign_in() -> None:
         page.goto(proc.url + "/signin")
         page.fill("input[name=email]", OWNER_EMAIL)

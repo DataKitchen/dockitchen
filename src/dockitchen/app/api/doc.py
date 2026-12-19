@@ -1,6 +1,6 @@
 """One document in the app (Step 2.5, Task 4; Design calls 7-9): its state and the canvas page, data and images.
 
-    GET /api/docs/{doc}                     docstate.state(doc) as JSON + {comments_enabled, claims_enabled}
+    GET /api/docs/{doc}                     docstate.state(doc) as JSON + {comments_enabled, claims_enabled, busy}
                                             (`?step=<id>`: the step a step link names, which the canvas opens on)
     GET /docs/{doc}/canvas/                 flow_canvas.html in app mode: <html data-host="app">, the page title,
                                             static/canvas/* at its </head>, a nonce on every <script> (the server)
@@ -44,7 +44,7 @@ def doc(req: Request) -> dict:
         s = docstate.state(req.params["doc"], step=step)
     out = docstate.as_json(s)
     writable = not s.read_only
-    out.update(comments_enabled=writable, claims_enabled=writable)
+    out.update(comments_enabled=writable, claims_enabled=writable, busy=bridge.busy(req.params["doc"]))
     return out
 
 

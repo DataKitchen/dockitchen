@@ -40,7 +40,6 @@ def ws(tmp_path_factory):
                  settings={"path": "out/local-{slug}.md"})
     _destination(f, "linkedin", label="LinkedIn", preview="linkedin", settings={"path": "out/li-{slug}.md"})
     _destination(f, "bare", label="No path")                                      # `file` without its required path
-    _destination(f, "social", label="Social", runs="claude-session", settings={"path": "out/social-{slug}.md"})
     _cli(f, "new", DOC, "--template", "post", "--input", "title=Pub box", "--input", "audience=engineers")
     jc.add_step(f, "s001", doc=DOC, after="seed", action="draft", persona="writers/house", body="Draft.\n")
     f.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
@@ -205,7 +204,6 @@ def box_ws(tmp_path_factory):
                  settings={"path": "out/local-{slug}.md"})
     _destination(f, "linkedin", label="LinkedIn", preview="linkedin", settings={"path": "out/li-{slug}.md"})
     _destination(f, "bare", label="No path")
-    _destination(f, "social", label="Social", runs="claude-session", settings={"path": "out/social-{slug}.md"})
     long = "\n\n".join(f"Paragraph {i} about the thing, with a [link](https://example.com) and **bold** words." for i in range(60))
     (f.docs / jc.DOC / "recipe").mkdir(exist_ok=True)
     _cli(f, "new", "long-one", "--template", "post", "--input", "title=Long")
@@ -320,21 +318,6 @@ def test_like_mockup_shots(page, box_proc, width):
 
 # ---------- Task 12 review fixes ----------
 
-def test_claude_session_destination_is_never_published_from_here(app, ws):
-    # `social` runs in a Claude session though its `how` (file) loads here: `publish --to` refuses it as before
-    code, out, err = jc.run_json(["publish", DOC, "--to", "social", "--dry-run", "--json"], ws.env, ws.root)
-    assert code == 2 and "target must be one of" in out + err
-    info = rows(app)
-    social = dest(info, "social")
-    assert social["claude_only"] is True and social["queue"] is False and "preview" not in social
-    assert social["checks"] == [{"ok": False, "text": f"Publish this from Claude: /dockitchen:publish {DOC}"}]
-    before = len(get(app, "/api/jobs").json()["jobs"])
-    r = post(app, f"/api/docs/{DOC}/publish", {"target": "social"})
-    assert r.status == 409 and "/dockitchen:publish" in r.json()["error"]
-    assert requests(ws) == [] and len(get(app, "/api/jobs").json()["jobs"]) == before
-    assert not list((ws.root / "out").glob("social-*")) if (ws.root / "out").exists() else True
-
-
 def test_direct_loads_the_destination_once(ws, monkeypatch):
     from dockitchen import publish_queue
     from dockitchen.engine import templates_lib as tl
@@ -343,7 +326,7 @@ def test_direct_loads_the_destination_once(ws, monkeypatch):
     monkeypatch.setattr(tl, "load_destination", lambda n: (calls.append(n), real(n))[1])
     assert publish_queue._direct("local")[0] == "file"
     assert calls == ["local"]
-    assert publish_queue._direct("social") is None and publish_queue._direct("page") is None
+    assert publish_queue._direct("page") is None
 
 
 def test_set_file_means_set(ws, tmp_path):
@@ -396,13 +379,9 @@ def test_command_destination_needs_approval_in_the_checklist(tmp_path, monkeypat
         assert dest(rows(app), "runner")["checks"] == [{"ok": True, "text": "Ready"}]
 
 
-def test_box_copy_as_markdown_claude_only_and_bottom_bar(page, box_proc):
+def test_box_copy_as_markdown_and_bottom_bar(page, box_proc):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=box_proc.url)
     box = open_box(page, box_proc, "long-one")
-    social = opt(box, "Social")
-    assert "Publish this from Claude: /dockitchen:publish long-one" in social.inner_text()
-    social.locator("input").check()
-    assert box.locator(".pubgo").is_disabled()
     # the panel ends where the canvas's bottom bar starts
     pb = box.bounding_box()
     foot = page.evaluate("() => { const f = document.querySelector('iframe.cv'); return f.getBoundingClientRect().top"

@@ -261,14 +261,22 @@ def test_two_four_commands_documented():
 
 
 def test_mcp_reference_lists_every_tool():
+    """Every tool has a row naming each of its arguments: the 33 and, in their own section, the four admin tools
+    (Task 31)."""
     from dockitchen import mcp_tools
+    from dockitchen.server import mcp_admin
     text = (DOCS / "reference" / "mcp-tools.md").read_text()
     rows = {m.group(1) for m in re.finditer(r"^\| `([a-z_]+)` \|", text, re.M)}
-    assert rows == set(mcp_tools.TOOLS), f"missing {sorted(set(mcp_tools.TOOLS) - rows)}, unknown {sorted(rows - set(mcp_tools.TOOLS))}"
-    for tool in mcp_tools.TOOLS.values():
-        row = next(line for line in text.splitlines() if line.startswith(f"| `{tool.name}` |"))
-        for arg in tool.input_schema["properties"]:
-            assert f"`{arg}`" in row, f"{tool.name}: the argument {arg} is not in its row"
+    every = set(mcp_tools.TOOLS) | set(mcp_admin.TOOLS)
+    assert rows == every, f"missing {sorted(every - rows)}, unknown {sorted(rows - every)}"
+    schemas = {t.name: t.input_schema for t in mcp_tools.TOOLS.values()}
+    schemas.update({name: t["inputSchema"] for name, t in mcp_admin.TOOLS.items()})
+    for name, schema in schemas.items():
+        row = next(line for line in text.splitlines() if line.startswith(f"| `{name}` |"))
+        for arg in schema["properties"]:
+            assert f"`{arg}`" in row, f"{name}: the argument {arg} is not in its row"
+    admin = text[text.index("## Admin tools"):]
+    assert "admin-only" in admin and "needs the admin role" in admin and "confirm_token" in admin
 
 
 def _build_mcp_docs():
@@ -286,7 +294,9 @@ def test_mcp_docs_match_listing():
     build = _build_mcp_docs()
     page = (DOCS / "reference" / "mcp-tools.md").read_text(encoding="utf-8")
     assert build.generated_block(page) == build.render(mcp_tools.listing(versioned=True))
-    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 32
+    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 33
+    assert build.admin_block(page) == build.admin_rendered()
+    assert "an admin sees 37 tools" in page
     assert build.updated(page) == page
     assert "dockitchen mcp`" not in page and "stdin and stdout" not in page
 
@@ -329,11 +339,11 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     `--respect-claims` entry went with it: the HTTP server has no per-client flags.)"""
     from dockitchen import mcp_tools
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
-    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 32
+    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 33
     assert "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in text
     second = text.split("### Two instances", 1)[1].split("\n## ", 1)[0]
     assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second
-    assert "@v0.3.0" in text
+    assert "@v0.4.0" in text
 
 
 def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():
@@ -372,7 +382,7 @@ def test_two_five_commands_documented():
 
 def test_how_to_app_mentions_each_tab():
     text = APP_PAGE.read_text()
-    for word in ("Documents", "Templates", "Settings", "Instructions", "Jobs", "Publish…", "claude-session",
+    for word in ("Documents", "Templates", "Settings", "Instructions", "Jobs", "Publish…", "how: command",
                  "dockitchen audit"):
         assert word in text, f"the app page does not mention {word}"
 

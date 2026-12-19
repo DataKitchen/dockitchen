@@ -9,7 +9,10 @@ tools. Each row carries the tool's name, the opening sentence of its description
 description), its arguments as the schema states them (required, or "(optional)"), and how it answers: at once, or by
 starting a background job.
 
-Only the part between the two markers is written; the prose around it (argument details, document versions, jobs) is
+A second block, between its own markers, is the admin tools' table (`server/mcp_admin.listing()`): a team server
+lists those four to an admin only, after the others.
+
+Only the parts between the markers are written; the prose around it (argument details, document versions, jobs) is
 kept as it is. `--check` writes nothing and exits 1 when the page is not what this script would write
 (tests/test_docs.py::test_mcp_docs_match_listing checks the same).
 """
@@ -25,6 +28,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = ROOT / "docs" / "reference" / "mcp-tools.md"
 BEGIN = "<!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->"
 END = "<!-- END tools -->"
+ADMIN_BEGIN = ("<!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; "
+               "do not edit by hand -->")
+ADMIN_END = "<!-- END admin tools -->"
 
 _SENTENCE_END_RE = re.compile(r"\.(?=\s|$)")
 # Periods closing an abbreviation rather than a sentence: the summary runs on past them.
@@ -59,7 +65,9 @@ def _arguments(schema: dict) -> str:
 
 def _answers(name: str, schema: dict) -> str:
     from dockitchen import mcp_tools
-    tool = mcp_tools.TOOLS[name]
+    tool = mcp_tools.TOOLS.get(name)
+    if tool is None:            # an admin tool: none starts a job
+        return "at once"
     if tool.job and "yes" in (schema.get("properties") or {}):
         return "job with `yes: true`"
     if tool.job or name in mcp_tools.SERVER_JOBS:
@@ -67,11 +75,14 @@ def _answers(name: str, schema: dict) -> str:
     return "at once"
 
 
-def render(listing: list[dict]) -> str:
-    """The generated block, markers included, for the entries of `tools/list`."""
-    rows = [f"| `{t['name']}` | {_cell(short_description(t['description']))} | {_arguments(t['inputSchema'])} | "
+def _rows(listing: list[dict]) -> list[str]:
+    return [f"| `{t['name']}` | {_cell(short_description(t['description']))} | {_arguments(t['inputSchema'])} | "
             f"{'yes' if (t.get('annotations') or {}).get('readOnlyHint') else 'no'} | "
             f"{_answers(t['name'], t['inputSchema'])} |" for t in listing]
+
+
+def render(listing: list[dict]) -> str:
+    """The generated block, markers included, for the entries of `tools/list`."""
     return "\n".join([
         BEGIN,
         f"It has {len(listing)} tools. An argument with no \"(optional)\" is required. \"Reads only\" is the tool's "
@@ -80,23 +91,56 @@ def render(listing: list[dict]) -> str:
         "",
         "| Tool | What it does | Arguments | Reads only | Answers |",
         "| --- | --- | --- | --- | --- |",
-        *rows,
+        *_rows(listing),
         END,
     ])
 
 
+def render_admin(listing: list[dict], total: int) -> str:
+    """The admin tools' generated block, markers included, for `mcp_admin.listing()`; `total` is what an admin's
+    `tools/list` holds."""
+    return "\n".join([
+        ADMIN_BEGIN,
+        f"An admin's `tools/list` adds these {len(listing)}, so an admin sees {total} tools."
+        " Everyone else sees none of them, and calling one is refused and audited as `denied`.",
+        "",
+        "| Tool | What it does | Arguments | Reads only | Answers |",
+        "| --- | --- | --- | --- | --- |",
+        *_rows(listing),
+        ADMIN_END,
+    ])
+
+
+def _block(page: str, begin: str, end_marker: str) -> str:
+    start, end = page.find(begin), page.find(end_marker)
+    if start < 0 or end < start:
+        raise ValueError(f"the page has no generated block (its {begin[:22]}... and {end_marker} markers)")
+    return page[start:end + len(end_marker)]
+
+
 def generated_block(page: str) -> str:
     """The block between the markers of `page`, markers included. ValueError when the page has none."""
-    start, end = page.find(BEGIN), page.find(END)
-    if start < 0 or end < start:
-        raise ValueError("the page has no generated block (its BEGIN and END markers)")
-    return page[start:end + len(END)]
+    return _block(page, BEGIN, END)
+
+
+def admin_block(page: str) -> str:
+    """The admin tools' block of `page`, markers included. ValueError when the page has none."""
+    return _block(page, ADMIN_BEGIN, ADMIN_END)
+
+
+def admin_rendered() -> str:
+    """The admin block as the server's listings make it now."""
+    from dockitchen import mcp_tools
+    from dockitchen.server import mcp_admin
+    admin = mcp_admin.listing()
+    return render_admin(admin, len(mcp_tools.listing(versioned=True)) + len(admin))
 
 
 def updated(page: str) -> str:
-    """`page` with its generated block made again from the server's listing."""
+    """`page` with its generated blocks made again from the server's listings."""
     from dockitchen import mcp_tools
-    return page.replace(generated_block(page), render(mcp_tools.listing(versioned=True)), 1)
+    page = page.replace(generated_block(page), render(mcp_tools.listing(versioned=True)), 1)
+    return page.replace(admin_block(page), admin_rendered(), 1)
 
 
 def main(argv: list[str] | None = None) -> int:

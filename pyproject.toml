@@ -1,6 +1,6 @@
 [project]
 name = "dockitchen"
-version = "0.3.0"
+version = "0.4.0"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -9,6 +9,7 @@ dependencies = [
     "fastapi==0.135.1",
     "uvicorn==0.41.0",
     "authlib~=1.9.5",
+    "cryptography~=51.0.1",
     "bcrypt==5.0.0",
     "PyJWT==2.15.1",
     "sqlalchemy==2.0.48",

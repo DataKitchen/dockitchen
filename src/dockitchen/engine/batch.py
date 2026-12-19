@@ -107,6 +107,9 @@ def cmd_batch(args) -> int:
     errs = check_names(plan)
     if errs:
         _bad("nothing created: " + "; ".join(errs))
+    from dockitchen import onlywriter
+    for r in plan:      # a team document is the server's: refuse the whole batch before anything is created
+        onlywriter.refuse_local(r["doc"])
     calls = len(plan) * tl.call_count(t)["total"] if args.draft else 0
     for r in plan:
         print(f"  {r['doc']}")

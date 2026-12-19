@@ -325,6 +325,21 @@ def _leaks_case(f: Fixture) -> list[str]:
     return ["leaks", str(f.root), "--words-file", str(words), "--json"]
 
 
+def _check_writer_case(f: Fixture) -> list[str]:
+    """Step 2.6, Task 35: the document is a team document and an unsigned commit changes its seed, so the range has
+    one finding (warn-only: exit 0)."""
+    ws = f.root / "dockitchen.workspace.yaml"
+    data = yaml.safe_load(ws.read_text()) or {}
+    data["team_documents"] = [DOC]
+    ws.write_text(yaml.safe_dump(data))
+    seed = f.docs / DOC / "recipe" / "seed.md"
+    seed.write_text(seed.read_text() + "\nOne more line.\n")
+    git = {**os.environ, **f.env}
+    for args in (("add", "-A"), ("commit", "-q", "-m", "an unsigned change to a team document")):
+        subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=git)
+    return ["check-writer", "--base", "HEAD~1", "--head", "HEAD", "--json"]
+
+
 def _site(f: Fixture) -> None:
     (f.root / "site").mkdir(exist_ok=True)
     (f.root / "site" / "index.md").write_text("---\ntitle: Home\n---\nHello.\n")
@@ -462,6 +477,7 @@ CASES.update({
 
 
     "audit": lambda f: ["audit", "--json"],
+    "check-writer": _check_writer_case,
 })
 
 # `publish`'s step-making forms: a publish step, and --to a destination (both validate publish.json)

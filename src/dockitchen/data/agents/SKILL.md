@@ -11,10 +11,10 @@ it. Every command is `dockitchen <command> ...`, run from inside the workspace (
 
 ## Before anything
 
-Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.3.0.
+Run `dockitchen workspace --json` once at the start of a session. This skill is version 0.4.0.
 
 - If the shell says `dockitchen` is not found, tell the user to install it with
-  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.3.0` (or `uv tool install --editable <path>` for a
+  `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.4.0` (or `uv tool install --editable <path>` for a
   local checkout), and stop. The repo is private: if git asks for credentials, run `gh auth setup-git` first.
 - If its `version` is not this skill's version, tell the user both versions and how to bring them in line:
   `uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>` for the command, and
@@ -54,9 +54,9 @@ the plugin; tell them to add the second by hand under its own name
 workspace, a step-making command prints `open: <link>` (JSON `url`): give the user that link to look at the step. Code a workspace runs (python steps, plugins, `command` destinations) needs the
 user's approval on their computer: `dockitchen audit` lists it without running it, `dockitchen trust list`,
 `trust approve` and `trust forget` manage approvals, and an unapproved item makes a command exit 2 with "unapproved
-code". Never approve for the user and never set `DOCKITCHEN_TRUST=all` yourself; ask. A destination with `runs:
-claude-session` is published from here, not from the app, and picks on a review that is already applied are changed
-here too.
+code". Never approve for the user and never set `DOCKITCHEN_TRUST=all` yourself; ask. A destination that runs a
+program (`how: command`) is published by the server like any other and may name a `secret` (a `PUBLISH_*` variable in
+the server's env file); picks on a review that is already applied are changed here, not in the app.
 
 ## Rules that always apply
 
@@ -79,10 +79,21 @@ here too.
   step's files in that folder.
 - Put `--json` on any command to read its result as one JSON object on stdout (`{"error": ..., "code": ...}` when it
   fails, with the same exit code). Read keys, not lines of text. `dockitchen docs --json` lists the documents.
+- When a DocKitchen MCP tool returns `url`, show it to the person as a link: it opens the whole document with its
+  images. When they ask to see or preview a document, call `open_document` and show its `url`.
 - When the DocKitchen MCP tools are loaded (`list_documents`, `draft`, `review`, `job_status` ...), use them in place
   of the commands. A tool that makes steps starts a background job and returns its id: call `job_status` until it
   is not `running`, then `job_result`. `branch`, `loop` and `replay` answer their plan with `yes: false`; show it
   and call again with `yes: true` only after the user's OK.
+- On a server, other people work on the same document. A write tool names the `version` you read (status's
+  `main`, or the last result's `version`); a stale one is refused with "this document changed since your last read
+  (...); read it again": read it, then try again. A busy answer ("Busy: Bea (via Claude Code) is running Review") means
+  another job holds the document: tell the user who and what, and try again when `job_status` says it is done; a
+  comment is still fine meanwhile. `edit` is checked per paragraph: a `conflict` answer means someone changed that
+  paragraph (or removed it) since you read it. Show the user both texts (`base_text`, what they started from, and
+  `current_text`, what is there now) and ask which they want: keep theirs (`on_conflict: take`), keep yours
+  (`keep`), or turn yours into a comment the next rebuild applies (`comment`; on a removed paragraph it goes on
+  `offer.comment_on`). Never choose for them, and never resend without `on_conflict` hoping it goes through.
 - Look at `dockitchen claims` before you change a document. If someone else has claimed it, tell the user and
   ask before going on, or run with `--respect-claims` so the command refuses.
 - Under `git.sync: auto` the commands that make steps, comment or claim commit and push their own files; do not commit
@@ -540,6 +551,15 @@ from the brief, first draft, publish the canvas, record its link, mark the reque
 dockitchen delete <doc>          # plan: folder, canvas link, Library card. Show it. Wait for OK.
 dockitchen delete <doc> --yes    # deletes, then delete the canvas artifact it names and republish the Library
 ```
+
+## Admin tools (team server)
+
+An admin on a team server also gets four MCP tools: `admin_list_accounts` (`state` narrows it to pending, active or
+disabled), `admin_approve_request`, `admin_disable_account` and `admin_delete_account`; `account` is a user id or an
+email. Anyone else neither sees nor can call them. Approving, disabling and deleting change who can work here: do one
+only when the user asks for it by name. `admin_delete_account` asks the person to confirm; when the client cannot ask,
+it answers an error carrying a token: show the question to the user, and only on their yes call again with the same
+arguments and `confirm_token`. Never confirm on their behalf.
 
 ## Publish
 

@@ -282,8 +282,27 @@ def version_for(arguments, root: Path) -> str | None:
         return None
 
 
-def _made(folder: Path, step: str) -> str:
-    """Who made `step` and what it is, for the read-again message: "Pat's edit at 2026-12-18 15:30 UTC"."""
+def _job_that_made(root: Path | None, doc: str, step: str) -> tuple[str, str] | None:
+    """(who asked, what it was) of the job whose run added `step` to `doc`: ("Owner", "rebuild"); None when no job did
+    (the command line, or a job folder that is gone)."""
+    d = Path(root) / jobs.DIR if root is not None else None
+    if d is None or not d.is_dir():
+        return None
+    for folder in sorted((p for p in d.iterdir() if p.is_dir() and jobs.ID_RE.fullmatch(p.name)), reverse=True):
+        try:
+            job = jobs._load(folder)
+        except jobs.JobError:
+            continue
+        if job.get("doc") == doc and step in (job.get("added_steps") or []):
+            who = (job.get("requester") or {}).get("name") if isinstance(job.get("requester"), dict) else None
+            return str(who or "someone"), jobs.label(job.get("tool")).lower()
+    return None
+
+
+def _made(folder: Path, step: str, root: Path | None = None) -> str:
+    """Who made `step` and what it is, for the read-again message: "Pat's rebuild at 2026-12-18 15:30 UTC". A step a
+    job added is named by the job (the person who asked, the action they ran: "Owner's rebuild"); any other by the
+    step (its author, its action)."""
     import datetime as dt
     from dockitchen.engine import ids
     from dockitchen.engine.steps import load_step
@@ -292,7 +311,13 @@ def _made(folder: Path, step: str) -> str:
     if path is None:
         return "someone's earlier change"
     st = load_step(path)
-    who = str(st.extra.get("by") or "").split(" (for ")[0].strip()
+    by = str(st.extra.get("by") or "")
+    asked = re.search(r"\(for ([^<()]+?) <", by)          # "owner (for Owner <owner@example.com> (app))"
+    who = (asked.group(1) if asked else by.split(" (for ")[0]).strip()
+    action = st.action
+    job = _job_that_made(root, folder.name, step)
+    if job is not None:
+        who, action = job
     m = re.fullmatch(r"s(\d{12})-([a-z0-9]{1,16})", step)
     when = None
     if m:
@@ -303,7 +328,7 @@ def _made(folder: Path, step: str) -> str:
         who = who or m.group(2)
     if when is None:
         when = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
-    return f"{who or 'someone'}'s {st.action} at {when:%Y-%m-%d %H:%M} UTC"
+    return f"{who or 'someone'}'s {action} at {when:%Y-%m-%d %H:%M} UTC"
 
 
 def _stale(tool: Tool, arguments: dict, root: Path) -> dict | None:
@@ -315,7 +340,7 @@ def _stale(tool: Tool, arguments: dict, root: Path) -> dict | None:
     head = _main(folder)
     if head is None or head == arguments[key]:
         return None
-    return _error(f"this document changed since your last read ({_made(folder, head)}); read it again")
+    return _error(f"this document changed since your last read ({_made(folder, head, root)}); read it again")
 
 
 def _document_at(folder: Path, step: str):
@@ -328,11 +353,29 @@ def _document_at(folder: Path, step: str):
     return Document.parse(path.read_text(encoding="utf-8")) if path is not None else None
 
 
-def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
-    """The edit step on the current draft, once its paragraph is unchanged since the step the edit was based on."""
+def _norm(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def section_of(document, para: str) -> str | None:
+    """The id of the heading above `para` in `document`: the section it sits in. None when it is not in the document
+    or sits above every heading (or the heading has no id)."""
+    section = None
+    for e in document.elements:
+        if e.kind == "heading":
+            section = e.id or None
+        elif e.id == para:
+            return section
+    return None
+
+
+def _check_paragraph(root: Path, doc: str, base: str, para: str) -> tuple[dict | None, str]:
+    """Is paragraph `para` unchanged on the current draft since step `base`? (conflict result or None, the
+    paragraph's id on the current draft). A paragraph whose id the current draft does not carry but whose text it holds
+    unchanged under another id (a rebuild whose model dropped the id markers: the Task 3 decision) is that paragraph,
+    unchanged. ArgError for no such document, a base that has not run, or a paragraph in neither."""
     from dockitchen.engine import heads
     from dockitchen.engine.runner import _target_text, edit_base
-    doc, para, base = a["doc"], a["paragraph"], a["version"]
     folder = _folder(root, doc)
     head = _main(folder)
     if head is None:
@@ -344,20 +387,78 @@ def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
     if now is None:
         raise ArgError(f"{doc} has no draft yet, so there is nothing to edit")
 
-    def element(document):
+    def element(document, pid):
         try:
-            return document.get(para)
+            return document.get(pid)
         except KeyError:
             return None
-    before, current = element(then), element(now)
+    before, current = element(then, para), element(now, para)
     if before is None and current is None:
         raise ArgError(f"arguments.paragraph: {para} is not in the document")
+    if before is not None and current is None and before.kind == "paragraph":
+        known = set(then.ids())
+        same = [e for e in now.elements if e.kind == "paragraph" and e.id and e.id not in known
+                and _norm(e.text) == _norm(before.text)]
+        if len(same) == 1:
+            return None, same[0].id
     if before is None or current is None or edit_base(then, "paragraph", para) != edit_base(now, "paragraph", para):
-        raise _Early({"conflict": True, "paragraph": para,
-                      "current_text": None if current is None else _target_text(current),
-                      "base_text": None if before is None else _target_text(before), "version": head, "line": f"{para} changed while you were editing; read it again"})
-    scope = "image" if para.startswith("img:") else "paragraph"
-    return [["add", doc, "edit", f"--scope={scope}", f"--target={para}", f"--after={head}",
+        out = {"conflict": True, "paragraph": para,
+               "current_text": None if current is None else _target_text(current),
+               "base_text": None if before is None else _target_text(before), "version": head,
+               "line": f"{para} changed while you were editing; read it again"}
+        if current is None:
+            section = section_of(then, para)
+            out["offer"] = {"comment_on": section if section and element(now, section) is not None else None}
+        return out, para
+    return None, para
+
+
+def paragraph_conflict(root: Path, doc: str, base: str, para: str) -> dict | None:
+    """The conflict result for an edit of `para` based on step `base` (`{conflict: true, paragraph, current_text,
+    base_text, version, line}`, plus `offer: {comment_on}` when the paragraph is gone), or None when the paragraph is
+    unchanged since `base`. The MCP `edit` and the web app's Rebuild both ask it."""
+    return _check_paragraph(root, doc, base, para)[0]
+
+
+def conflict_comment(para: str, text: str, gone: bool, section: str | None) -> str:
+    """The body of the comment an edit that met someone else's change becomes (`on_conflict: comment`)."""
+    if not gone:
+        ask = f"Change {para} to this"
+    elif section:
+        ask = f"{para} is gone; put this in this section"
+    else:
+        ask = f"{para} is gone; put this back where it fits"
+    return f"{ask} (an edit made while someone else changed it):\n\n{text.strip()}\n"
+
+
+def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
+    """The edit step on the current draft, once its paragraph is unchanged since the step the edit was based on. On a
+    conflict, `on_conflict` says what to do: absent, the conflict result; `keep`, the edit applies to the current draft
+    anyway; `take`, nothing is written; `comment`, a comment asking for the change (the next Rebuild applies it)."""
+    doc, para, base = a["doc"], a["paragraph"], a["version"]
+    conflict, target = _check_paragraph(root, doc, base, para)
+    choice = a.get("on_conflict")
+    if conflict is not None:
+        head, gone = conflict["version"], conflict["current_text"] is None
+        if choice is None:
+            raise _Early(conflict)
+        if choice == "take":
+            raise _Early({"taken": True, "paragraph": para, "current_text": conflict["current_text"], "version": head})
+        if choice == "comment":
+            where = conflict["offer"]["comment_on"] if gone else para
+            body = conflict_comment(para, a["text"], gone, where)
+            out = run_sync(["comment", "add", doc, "--body-file={file:body.md}", *_opt("target", where)], root,
+                           {"body.md": body}, requester)
+            if "error" in out:
+                raise _Early(out)
+            cid = (out.get("comment") or {}).get("id") if isinstance(out.get("comment"), dict) else out.get("comment")
+            raise _Early({"comment": cid, "target": where, "version": head})
+        if gone:
+            raise ArgError(f"{para} is gone from the current draft, so there is nothing to keep your text in: use "
+                           f"on_conflict: comment (or take)")
+    head = _main(_folder(root, doc))
+    scope = "image" if target.startswith("img:") else "paragraph"
+    return [["add", doc, "edit", f"--scope={scope}", f"--target={target}", f"--after={head}",
              "--body-file={file:body.md}"], _then_run(doc)], {"body.md": a["text"]}
 
 
@@ -406,6 +507,12 @@ _TOOLS = [
          _obj({}), lambda a: [["docs"]], job=False, read_only=True),
     Tool("status", "A document's steps, which are stale, and which is current.", _obj({"doc": A_DOC}, ("doc",)),
          lambda a: [["status", a["doc"]]], job=False, read_only=True),
+    Tool("open_document", "Get a link to the whole document, rendered with its images. Show the link to the person. "
+         "Answers {url, title, step}: the document's current version, or as of `step`. No model call, nothing "
+         "written.",
+         _obj({"doc": A_DOC, "step": _s(STEP, "a step id to show the document as of (default: the current version)")},
+              ("doc",)),
+         lambda a: [], job=False, read_only=True),
     Tool("list_templates", "The templates a new document can start from.", _obj({}),
          lambda a: [["template", "list"]], job=False, read_only=True),
     Tool("show_template", "A template's inputs, steps and review panel.",
@@ -453,11 +560,19 @@ _TOOLS = [
     Tool("edit", "Change one paragraph of the document. `version` is the step you read the paragraph at (the "
          "document's version from status, or a result's): when that paragraph has not changed since, the edit applies "
          "to the current draft even if other paragraphs have; when it has (or is gone) nothing is written and the "
-         "answer is {conflict: true, paragraph, current_text (null when gone), version, line}: read it again. No "
-         "model call; adds an edit step and runs it as a background job (returns a job id; poll job_status, then "
-         "read job_result).",
+         "answer is {conflict: true, paragraph, current_text (null when gone), base_text (what you read), version, "
+         "line}, plus offer: {comment_on: <the section's heading id or null>} when the paragraph is gone. Then show the "
+         "person both texts and ask which they want; never choose for them. Send the edit again with on_conflict: "
+         "keep (your text replaces theirs), take (keep theirs, nothing is written) or comment (a comment asking for "
+         "your change, on the paragraph or offer.comment_on, which the next rebuild applies). No model call; adds an "
+         "edit step and runs it as a background job (returns a job id; poll job_status, then read job_result).",
          _obj({"doc": A_DOC, "version": A_VERSION, "paragraph": _s(ELEMENT, "the paragraph's id, such as p3"),
-               "text": _text("the paragraph's new text")}, ("doc", "version", "paragraph", "text")),
+               "text": _text("the paragraph's new text"),
+               "on_conflict": {"type": "string", "enum": ["keep", "take", "comment"],
+                               "description": "only after a conflict answer, as the person chose: keep (apply this "
+                                              "text anyway), take (keep the current text; nothing is written) or "
+                                              "comment (a comment asking for this change instead)"}},
+              ("doc", "version", "paragraph", "text")),
          lambda a: [], job=True, read_only=False, files=_body("text"), in_files=("text",), version_key="version",
          plan=_edit_plan),
     Tool("rebuild", "Rebuild the document from its comments: a revise step that makes the changes the open comments "
@@ -601,6 +716,7 @@ _add_versions()
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
 SERVER_JOBS = ("request_publish",)     # a request only locally; a job when the server's executor takes it (Task 24)
 STOP_ON_STOP = ("edit", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
+READ_AT_ONCE = ("add_image", "remove_image", "new_document")     # answer at once and change the document: they carry `url`
 WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image")    # sync tools that would change what a running job works on
 
 
@@ -736,7 +852,8 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], request
 
 
 def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Submit | None = None,
-         instance: str | None = None, backend: str = "", versioned: bool = False, table=None) -> dict:
+         instance: str | None = None, backend: str = "", versioned: bool = False, table=None,
+         public_url: str = "") -> dict:
     """Run tool `name` with `arguments` in the workspace at `root`: an MCP tool result. With `instance` (the server),
     the result's object names it. With `submit` (the server's executor), a job tool is not started here but handed
     to `submit` as a `jobs.JobRequest` for `backend`, asked by `requester`, which must then be set: without it the
@@ -745,9 +862,14 @@ def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Su
     raises (the server's busy and budget answers) goes to the caller, so this module never imports a server module
     (C15). With `versioned` (the server) a write on an existing
     document must name the document's version, and is refused, changing nothing, when it is not the current one.
-    A result about a document carries its `version`: the document's `main` step once the call is over."""
-    out = _call(name, arguments, root, requester, submit, backend, versioned, table)
+    A result about a document carries its `version`: the document's `main` step once the call is over. With
+    `public_url` (the instance's configured address, never the request's Host), a result that made a step or changed
+    the document at once carries `url`, the read view of it (`read_url`), and `open_document` can answer."""
+    out = _call(name, arguments, root, requester, submit, backend, versioned, table, public_url)
     extra = {}
+    url = read_url(name, arguments, out["structuredContent"], Path(root), public_url)
+    if url is not None:
+        extra["url"] = url
     if "version" not in out["structuredContent"]:
         version = version_for(arguments, Path(root))
         if version is not None:
@@ -757,13 +879,59 @@ def call(name: str, arguments: dict, root: Path, requester=None, submit: jobs.Su
     return result({**out["structuredContent"], **extra}) if extra else out
 
 
+def read_url(name: str, arguments: dict, obj: dict, root: Path, public_url: str) -> str | None:
+    """The read view's address for a result: `<public_url>/docs/<doc>/read` for a tool that answers at once and changed
+    the document (`READ_AT_ONCE`), `<public_url>/docs/<doc>/steps/<step>/read` for the `job_result` of a finished job
+    that made a step; None for anything else (an error, a job still running, a read)."""
+    if not public_url or "error" in obj:
+        return None
+    base = public_url.rstrip("/")
+    doc = arguments.get("doc") if isinstance(arguments, dict) else None
+    if name in READ_AT_ONCE and isinstance(doc, str):
+        return f"{base}/docs/{doc}/read"
+    if name == "job_result" and isinstance(arguments.get("job"), str):
+        try:
+            st = jobs.status(arguments["job"], root)
+        except jobs.JobError:
+            return None
+        if st.get("status") == "done" and st.get("doc") and st.get("added_steps"):
+            return f"{base}/docs/{st['doc']}/steps/{st['added_steps'][-1]}/read"
+    return None
+
+
+def _open_document(arguments: dict, root: Path, public_url: str) -> dict:
+    """`open_document`: the read view's link for the document (as of `step`), its title and the step. Reads only."""
+    doc, step = arguments["doc"], arguments.get("step")
+    folder = _folder(root, doc)
+    head = _main(folder)
+    if head is None:
+        return _error(f"no document {doc}")
+    if not public_url:
+        return _error("this instance has no public address to link to")
+    if step is None:
+        step = head
+    elif step != "seed" and not any((folder / "recipe" / "steps").glob(f"{step}-*.md")):
+        return _error(f"no step {step} in {doc}")
+    at = _document_at(folder, _shown(folder, step))
+    title = next((e.text for e in at.elements if e.kind == "title" and e.text.strip()), None) if at is not None else None
+    path = f"/docs/{doc}/read" if arguments.get("step") is None else f"/docs/{doc}/steps/{step}/read"
+    return {"code": 0, "url": public_url.rstrip("/") + path, "title": re.sub(r"[*`]", "", title or doc), "step": step}
+
+
+def _shown(folder: Path, step: str) -> str:
+    from dockitchen.engine import heads
+    return heads.shown_step(folder, step)
+
+
 def _call(name: str, arguments: dict, root: Path, requester, submit, backend: str, versioned: bool = False,
-          table=None) -> dict:
+          table=None, public_url: str = "") -> dict:
     tool = TOOLS[name]
     arguments = {} if arguments is None else arguments
     root = Path(root)
     try:
         check(tool, arguments, versioned)
+        if name == "open_document":
+            return result(_open_document(arguments, root, public_url))
         doc = arguments.get("doc")
         if table is not None and tool.job and arguments.get("yes", True) and doc is not None:
             # A document with a live job is busy: the executor says so (who, since when), which is more use than "changed

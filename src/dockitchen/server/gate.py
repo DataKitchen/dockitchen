@@ -30,7 +30,7 @@ from dockitchen.server.config import ServerConfig, is_loopback
 from dockitchen.server.models import WebSession
 
 MACHINE_PATHS = ("/oauth/register", "/oauth/token", "/oauth/revoke")
-PRESESSION_PATHS = ("/signin",)       # the one write a browser makes before it has a session (double-submit token)
+PRESESSION_PATHS = ("/signin", "/signin/join", "/signin/totp", "/signin/password")   # the writes a browser makes before it has a session (double submit)
 CSRF_HEADER = "X-DocKitchen-CSRF"
 SAFE = ("GET", "HEAD")
 ONCE = (b"origin", b"sec-fetch-site", b"content-type", b"content-length", b"x-dockitchen-csrf")
@@ -253,6 +253,18 @@ def _top_level_link(scope: Scope) -> bool:
             and one(b"sec-fetch-dest") == "document")
 
 
+# The site preview's capability URLs (`preview_cap`, Task 33 fix round 1). A sandboxed preview page has an opaque
+# origin, so its own image, stylesheet and script requests arrive cross-site (and, from a module script, with
+# `Origin: null`) and without the session cookie. A GET or HEAD under this exact prefix skips the cross-site and Origin
+# refusals; the route serves it only for a valid capability and never changes anything. Nothing else is exempt.
+PREVIEW_CAP_PREFIX = "/preview/c/"
+
+
+def _preview_cap_read(scope: Scope) -> bool:
+    return (scope["type"] == "http" and scope.get("method") in SAFE
+            and scope.get("path", "").startswith(PREVIEW_CAP_PREFIX))
+
+
 def _bearer_path(path: str) -> bool:
     return path == "/mcp" or path.startswith("/mcp/")
 
@@ -267,6 +279,8 @@ class RequestGate:
       provider's redirect). That is safe because a GET changes nothing and the session cookie is SameSite=Lax;
       a cross-site fetch, form post, frame or subresource is still refused;
     - an `Origin` that is not this instance's: 403;
+    - the one exception to the two rules above: a GET or HEAD under `PREVIEW_CAP_PREFIX` (the site preview's
+      capability URLs, read only, which a sandboxed preview page requests cross-site with `Origin: null`);
     - every method but GET and HEAD: `Origin` present and `Content-Type: application/json`, else 403. A form post
       cannot carry a JSON content type, so no HTML form on another site, or this one, can make a change. `/mcp`
       (bearer only, see the module docstring) skips this rule alone;
@@ -292,8 +306,9 @@ class RequestGate:
             await _denied(scope, "cross-origin request (OPTIONS)")
             await _refuse(scope, send, 403, "cross-origin requests are refused")
             return
+        cap_read = _preview_cap_read(scope)
         site = (_header_values(scope, b"sec-fetch-site") or [None])[0]
-        if site is not None and site.strip().lower() not in ("same-origin", "none") and not _top_level_link(scope):
+        if not cap_read and site is not None and site.strip().lower() not in ("same-origin", "none") and not _top_level_link(scope):
             await _denied(scope, "cross-site request")
             await _refuse(scope, send, 403, "cross-site requests are refused")
             return
@@ -301,7 +316,7 @@ class RequestGate:
         machine = scope["type"] == "http" and path in MACHINE_PATHS
         bearer = _bearer_path(path)
         origin = (_header_values(scope, b"origin") or [None])[0]
-        if not machine and origin is not None and origin.strip().lower() not in self.origins:
+        if not machine and not cap_read and origin is not None and origin.strip().lower() not in self.origins:
             await _denied(scope, "request from another origin")
             await _refuse(scope, send, 403, "requests from another origin are refused")
             return
@@ -371,7 +386,7 @@ def require_session(request: Request) -> WebSession:
 
 def require_csrf(request: Request) -> None:
     """Every method but GET and HEAD carries `X-DocKitchen-CSRF` equal to the session's token, else 403. With no
-    session, only `POST /signin` may go on (with or without a live session), with the pre-session token `GET /signin` set: the header equals the CSRF
+    session, only `POST /signin` and `POST /signin/join` may go on (with or without a live session), with the pre-session token `GET /signin` set: the header equals the CSRF
     cookie, and the server signed it (double submit). The exact `MACHINE_PATHS` skip this check (C4), and so does
     `/mcp`, which takes a bearer token and never a cookie. Set on every route app-wide, so no write can forget it."""
     path = request.url.path
@@ -393,15 +408,17 @@ def require_csrf(request: Request) -> None:
     raise HTTPException(403, f"a change needs the {CSRF_HEADER} header")
 
 
-def require_role(role: str):
-    """A dependency: a live session whose account has `role` or a higher one (admin over user), else 403."""
+def require_role(role: str, route: str | None = None):
+    """A dependency: a live session whose account has `role` or a higher one (admin over user), else 403 and a
+    `denied` row. `route`: the route's pattern, so each route's refusal is recorded (throttled per account, reason and
+    route: a bounded set, unlike the raw path)."""
     if role not in _ROLE_RANK:
         raise ValueError(f"unknown role {role!r}")
 
     def check(request: Request, ws: WebSession = Depends(require_session)) -> WebSession:
         if _ROLE_RANK.get(ws.account.role, -1) < _ROLE_RANK[role]:
             audit.record_denied(request.app.state.sessionmaker, ws.account, reason=f"needs the {role} role",
-                                method=request.method, path=request.url.path[:200])
+                                method=request.method, path=request.url.path[:200], throttle=route)
             raise HTTPException(403, f"this needs the {role} role")
         return ws
     return check

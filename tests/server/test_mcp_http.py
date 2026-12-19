@@ -98,26 +98,17 @@ def test_list_tools_requires_token(served):
         raw.close()
 
 
-def test_admin_tools_listed_only_for_admins(served, monkeypatch):
+def test_single_user_server_has_no_admin_tools(served):
+    """The admin tools (Task 31, `server/mcp_admin.py`; tests/server/test_mcp_admin.py on a team server) are not
+    offered by a single-user server, even to its admin owner: none is listed, and calling one is an unknown tool."""
     s = served()
-    user = add_user(s)
-    fake = {"name": "admin_list_accounts", "description": "Every account.", "inputSchema": {"type": "object"},
-            "annotations": {"readOnlyHint": True}}
-    real = mcp_tools.listing
-    monkeypatch.setattr(mcp_tools, "listing", lambda versioned=False: [*real(versioned), fake])
-
-    async def names(token):
-        async with sdk_session(s["url"], token) as (session, _):
-            return [t.name for t in (await session.list_tools()).tools]
-    assert "admin_list_accounts" in run(names(token_for(s)))
-    assert "admin_list_accounts" not in run(names(token_for(s, user.id)))
-    # and the role is checked at call time, against the account read on this request
-    monkeypatch.setitem(mcp_tools.TOOLS, "admin_list_accounts", mcp_tools.TOOLS["claims"])
-    raw = Raw(s["url"], token_for(s, user.id))
+    raw = Raw(s["url"], token_for(s))
     try:
         raw.initialize()
-        r = raw.tool("admin_list_accounts")
-        assert r["isError"] and "admin role" in r["structuredContent"]["error"]
+        names = [t["name"] for t in raw.request("tools/list")["result"]["tools"]]
+        assert names == list(mcp_tools.TOOLS) and not [n for n in names if n.startswith("admin_")]
+        r = raw.request("tools/call", {"name": "admin_list_accounts", "arguments": {}})
+        assert r["error"]["code"] == -32602 and "unknown tool" in r["error"]["message"]
     finally:
         raw.close()
 

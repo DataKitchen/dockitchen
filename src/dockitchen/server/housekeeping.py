@@ -19,7 +19,11 @@ The jobs:
 - `prune_sessions`: web sessions past their expiry (`sessions.prune`).
 - `warn_expiring_pats` (Task 20): one log warning per personal access token within 7 days of expiring
   (`pat.expiring`), then the token is marked warned. The token jobs above never touch a PAT row (B4).
-Task 23 adds `delete_old_audit` (rows past 365 days) and `warn_expiring_subscription`. Later tasks add `delete_old_audit` (23) and `expire_join_requests` (28).
+- `expire_join_requests` (Task 28): `pending` accounts (requests to join) whose request is more than
+  `join.STALE_DAYS` (30) days old. Approved, disabled and older pending rows without a request date stay.
+- `run_ci` (Task 36): with `ci.schedule: daily`, one `ci` job for the executor in `state["executor"]`, the day's first
+  run: it covers the commits since the last one (`ci_action`). It is not in `JOBS` (it needs the executor, not a session).
+Task 23 adds `delete_old_audit` (rows past 365 days) and `warn_expiring_subscription`.
 """
 from __future__ import annotations
 
@@ -30,8 +34,9 @@ from collections.abc import Callable
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
-from dockitchen.server import audit, pat, sessions, settings_models
+from dockitchen.server import audit, join, pat, sessions, settings_models
 from dockitchen.server.config import ServerConfig
+from dockitchen.server.models import Account
 from dockitchen.server.oauth import tokens
 from dockitchen.server.oauth.models import CODE_TTL_S, OAuth2AuthorizationCode, OAuth2Client, OAuth2Token
 
@@ -85,10 +90,36 @@ def warn_expiring_pats(session: Session, now: dt.datetime, cfg: ServerConfig) ->
         row.warned_at = _epoch(now)
 
 
+def expire_join_requests(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
+    cutoff = now - dt.timedelta(days=join.STALE_DAYS)
+    n = session.execute(delete(Account).where(Account.state == "pending", Account.requested_at < cutoff)).rowcount
+    if n:
+        LOG.info("deleted %d requests to join older than %d days", n, join.STALE_DAYS)
+
+
 JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
     delete_unused_clients, delete_expired_codes, delete_dead_tokens, prune_sessions,
-    warn_expiring_pats, audit.delete_old_audit, settings_models.warn_expiring_subscription,
+    warn_expiring_pats, audit.delete_old_audit, settings_models.warn_expiring_subscription, expire_join_requests,
 ]
+
+
+def _run_ci(cfg: ServerConfig, state: dict) -> bool:
+    """Start the scheduled ci run, when the config asks for one and an executor is there to take it; False when it
+    failed (logged), so the day is tried again an hour later like any housekeeping job."""
+    executor = state.get("executor")
+    if cfg.ci.schedule != "daily" or executor is None:
+        return True
+    from dockitchen.server import ci_action
+    from dockitchen.server.busy import Busy
+    try:
+        out = ci_action.start(executor, cfg, None)
+        LOG.info("scheduled ci run: %s", out.get("line") or out.get("status"))
+    except Busy:
+        LOG.info("scheduled ci run skipped: one is still running")     # today's range joins the next run's
+    except Exception:       # noqa: BLE001 - one failing job must not stop the others
+        LOG.exception("the scheduled ci run failed to start")
+        return False
+    return True
 
 
 def run_due(engine: Engine, cfg: ServerConfig, now: dt.datetime, state: dict) -> bool:
@@ -101,6 +132,8 @@ def run_due(engine: Engine, cfg: ServerConfig, now: dt.datetime, state: dict) ->
     if retry is not None and now < retry:
         return False
     failed = False
+    if not _run_ci(cfg, state):
+        failed = True
     for job in list(JOBS):
         try:
             with Session(engine) as session:

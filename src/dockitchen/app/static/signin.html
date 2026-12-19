@@ -18,17 +18,53 @@
            border: 0; border-radius: 5px; cursor: pointer; }
   button:disabled { opacity: .6; cursor: default; }
   #dk-msg { min-height: 1.4em; margin: .8rem 0 0; color: #a3261b; font-size: .9rem; }
+  .dk-alt { margin: 1.1rem 0 0; padding-top: 1.1rem; border-top: 1px solid #e2e2de; }
+  .dk-google { display: block; padding: .55rem; text-align: center; font-weight: 600; color: #1d1d1b;
+               text-decoration: none; border: 1px solid #c9c9c4; border-radius: 5px; }
+  .dk-google:hover { background: #f6f6f4; }
+  textarea { display: block; box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .5rem .6rem;
+             font: inherit; border: 1px solid #c9c9c4; border-radius: 5px; resize: vertical; }
+  #dk-join-box summary { cursor: pointer; font-weight: 600; margin-bottom: .9rem; }
+  #dk-join-msg { min-height: 1.4em; margin: .8rem 0 0; font-size: .9rem; }
+  #dk-join-msg.dk-bad { color: #a3261b; }
+  #dk-totp p { margin: 0 0 .9rem; font-size: .9rem; }
+  #dk-totp-secret { font: 600 1rem/1.4 ui-monospace, monospace; letter-spacing: .05em; word-break: break-all;
+                    padding: .5rem .6rem; background: #f6f6f4; border: 1px solid #e2e2de; border-radius: 5px; }
+  #dk-totp-msg, #dk-newpw-msg { min-height: 1.4em; margin: .8rem 0 0; color: #a3261b; font-size: .9rem; }
+  #dk-newpw p { margin: 0 0 .9rem; font-size: .9rem; }
 </style>
 </head>
 <body>
 <main>
   <h1>DocKitchen{{instance_heading}}</h1>
   <form id="dk-signin" method="post" data-next="{{next}}">
-    <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
+    <label>Email or username <input name="email" type="text" autocomplete="username" autocapitalize="none"
+           spellcheck="false" required autofocus></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
     <button type="submit">Sign in</button>
-    <p id="dk-msg" role="alert"></p>
+    <p id="dk-msg" role="alert">{{error}}</p>
   </form>
+  <form id="dk-newpw" method="post" hidden>
+    <p>An admin reset your password. Choose a new one to finish signing in.</p>
+    <label>New password <input name="password" type="password" autocomplete="new-password" minlength="8"
+           maxlength="1024" required></label>
+    <button type="submit">Set password</button>
+    <p id="dk-newpw-msg" role="alert"></p>
+  </form>
+  <form id="dk-totp" method="post" hidden>
+    <div id="dk-totp-enroll" hidden>
+      <p>Admins confirm each sign-in with an authenticator app. Add this key to yours (Google Authenticator, 1Password,
+         or any app that takes a time-based code), then enter the code it shows.</p>
+      <p id="dk-totp-secret"></p>
+      <p><a id="dk-totp-uri" href="#">Open in an authenticator app on this device</a></p>
+    </div>
+    <label>Code from your authenticator app <input name="code" inputmode="numeric" autocomplete="one-time-code"
+           pattern="[0-9 ]{6,7}" maxlength="7" required></label>
+    <button type="submit">Confirm</button>
+    <p id="dk-totp-msg" role="alert"></p>
+  </form>
+  {{google}}
+  {{join}}
 </main>
 <script nonce="{{nonce}}">
 (() => {
@@ -52,6 +88,14 @@
         body: JSON.stringify({email: form.email.value, password: form.password.value, next: form.dataset.next}),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.ok && data.change_password) {
+        showNewPassword(data);
+        return;
+      }
+      if (response.ok && (data.totp || data.totp_enroll)) {
+        showCode(data);
+        return;
+      }
       if (response.ok) {
         location.assign(data.next || "/");
         return;
@@ -63,6 +107,142 @@
       button.disabled = false;
     }
   });
+
+  // The code step (an admin who signs in with a password on a team server): the password answered a ticket, not a
+  // session. The ticket goes back with the code to /signin/totp; at enrolment the page shows the new key first. Every
+  // value reaches the page as text, never as HTML.
+  const codeForm = document.getElementById("dk-totp");
+  const codeMsg = document.getElementById("dk-totp-msg");
+  const codeButton = codeForm.querySelector("button");
+  let ticket = "";
+  function showCode(data) {
+    ticket = data.ticket;
+    form.hidden = true;
+    form.password.value = "";
+    for (const id of ["dk-join-box"]) { const n = document.getElementById(id); if (n) n.hidden = true; }
+    const enroll = document.getElementById("dk-totp-enroll");
+    enroll.hidden = !data.totp_enroll;
+    if (data.totp_enroll) {
+      document.getElementById("dk-totp-secret").textContent = data.secret.replace(/(.{4})/g, "$1 ").trim();
+      document.getElementById("dk-totp-uri").href = data.uri;
+    }
+    codeForm.hidden = false;
+    codeForm.code.focus();
+  }
+  codeForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    codeMsg.textContent = "";
+    codeButton.disabled = true;
+    try {
+      const response = await fetch("/signin/totp", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-DocKitchen-CSRF": document.querySelector('meta[name="dk-csrf"]').content,
+        },
+        body: JSON.stringify({ticket: ticket, code: codeForm.code.value, next: form.dataset.next}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) {
+        location.assign(data.next || "/");
+        return;
+      }
+      codeMsg.textContent = data.error || `The code was refused (${response.status}).`;
+      codeForm.code.value = "";
+    } catch (err) {
+      codeMsg.textContent = "The server could not be reached.";
+    } finally {
+      codeButton.disabled = false;
+    }
+  });
+
+  // The forced change (an admin reset the password): the temporary password answered a ticket, not a session. The
+  // ticket goes back with the new password to /signin/password, which signs in or asks for the code.
+  const pwForm = document.getElementById("dk-newpw");
+  const pwMsg = document.getElementById("dk-newpw-msg");
+  const pwButton = pwForm.querySelector("button");
+  let pwTicket = "";
+  function showNewPassword(data) {
+    pwTicket = data.ticket;
+    form.hidden = true;
+    form.password.value = "";
+    for (const id of ["dk-join-box"]) { const n = document.getElementById(id); if (n) n.hidden = true; }
+    pwForm.hidden = false;
+    pwForm.password.focus();
+  }
+  pwForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    pwMsg.textContent = "";
+    pwButton.disabled = true;
+    try {
+      const response = await fetch("/signin/password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-DocKitchen-CSRF": document.querySelector('meta[name="dk-csrf"]').content,
+        },
+        body: JSON.stringify({ticket: pwTicket, password: pwForm.password.value, next: form.dataset.next}),
+      });
+      const data = await response.json().catch(() => ({}));
+      pwForm.password.value = "";
+      if (response.ok && (data.totp || data.totp_enroll)) {
+        pwForm.hidden = true;
+        showCode(data);
+        return;
+      }
+      if (response.ok) {
+        location.assign(data.next || "/");
+        return;
+      }
+      pwMsg.textContent = data.error || `The password was refused (${response.status}).`;
+    } catch (err) {
+      pwMsg.textContent = "The server could not be reached.";
+    } finally {
+      pwButton.disabled = false;
+    }
+  });
+
+  // "Request access" (a team server with requests to join on): the same fetch and header, to /signin/join. The answer
+  // is the same whether or not the email has an account; the password field is cleared either way.
+  const join = document.getElementById("dk-join");
+  if (join) {
+    const joinMsg = document.getElementById("dk-join-msg");
+    const joinButton = join.querySelector("button");
+    join.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      joinMsg.textContent = "";
+      joinMsg.classList.remove("dk-bad");
+      joinButton.disabled = true;
+      try {
+        const response = await fetch(join.getAttribute("action"), {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-DocKitchen-CSRF": document.querySelector('meta[name="dk-csrf"]').content,
+          },
+          body: JSON.stringify({name: join.name.value, email: join.email.value, username: join.username.value,
+                                password: join.password.value, reason: join.reason.value}),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+          joinMsg.textContent = data.message || "";
+          join.reset();
+          return;
+        }
+        joinMsg.classList.add("dk-bad");
+        joinMsg.textContent = data.error || `The request failed (${response.status}).`;
+      } catch (err) {
+        joinMsg.classList.add("dk-bad");
+        joinMsg.textContent = "The server could not be reached.";
+      } finally {
+        join.password.value = "";
+        joinButton.disabled = false;
+      }
+    });
+  }
 })();
 </script>
 </body>

@@ -31,6 +31,7 @@ relative to the folder that holds it:
     site_hero_script: <path>      # the website's hero image script, relative to site_repo (hashed into image steps)
     publisher_kinds: {name: kind} # publisher name -> blog|answer, for the template backfill's published records
     voice_references: [paths]     # files in a writer voice's folder appended to its text, in order
+    team_documents: [doc, ...]    # documents only the server changes, or `all` (default none; onlywriter.py)
     org: {name, repo, rev}        # an organization pack: a git repo pinned by commit (orgpack.py)
 
 docs/reference/workspace-file.md documents every key.
@@ -151,6 +152,7 @@ class Settings:
     org: OrgSpec | None = None
     org_root: Path | None = None                  # the pack's folder: the cache checkout or the local override
     notify: tuple = ()                            # notify.Rule per `notify:` entry; never in as_json (Design call 10)
+    team_documents: tuple[str, ...] | str = ()    # documents only the server changes, or "all" (onlywriter.py)
 
     def as_json(self) -> dict:
         s = lambda p: None if p is None else str(p)  # noqa: E731
@@ -205,7 +207,7 @@ KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpa
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
         "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
         "publishers", "plugins", "include_labels", "kind_accent", "site_hero_script", "library_title", "org",
-        "publisher_kinds", "voice_references", "notify")
+        "publisher_kinds", "voice_references", "notify", "team_documents")
 GIT_SYNC = ("manual", "auto")
 CONTENT_KINDS = ("templates", "personas", "destinations")
 
@@ -278,6 +280,18 @@ def _git(data: dict) -> dict:
     return git
 
 
+def _team_documents(data: dict) -> tuple[str, ...] | str:
+    """`team_documents:` a list of document names, or `all`; absent means none (the M2 default)."""
+    value = data.get("team_documents")
+    if value is None:
+        return ()
+    if value == "all":
+        return "all"
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise WorkspaceError(f"{FILE}: team_documents must be a list of document names or `all`, got {value!r}")
+    return tuple(value)
+
+
 def _notify(data: dict) -> tuple:
     from dockitchen import notify
     return notify.rules_from(data.get("notify"))
@@ -334,6 +348,7 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         org=org,
         org_root=None if pack is None else pack.root,
         notify=_notify(data),
+        team_documents=_team_documents(data),
     )
 
 

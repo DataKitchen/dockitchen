@@ -19,13 +19,13 @@ import re
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
 import yaml
 
 from .browser import app_server, open_app
+from .http import preview_get
 from .test_actions_page import confirm, settled, start_job, wait_done
 from .test_doc_page import canvas
 
@@ -259,16 +259,15 @@ def _flow(page, proc, ws: Path, env: dict, short: str) -> None:
     url = f"{proc.site_url}/answers/{SLUG}/"
     end = time.time() + 60
     while True:                                  # the app rebuilds its site after the publish job
-        try:
-            with urllib.request.urlopen(url, timeout=5) as r:
-                html = r.read().decode("utf-8")
-            if QUESTION.replace("?", "") in html:
+        try:                                     # the preview needs the session, as every page does
+            r = preview_get(proc, f"/preview/answers/{SLUG}/", timeout=5)
+            if r.status == 200 and QUESTION.replace("?", "") in r.text:
                 break
         except OSError:
             pass
         assert time.time() < end, f"{url} did not show the page"
         time.sleep(0.5)
-    page.goto(url)                               # in the browser too (the site's origin is allowed)
+    page.goto(url)                               # in the browser too (the preview is on the app's origin)
     assert QUESTION in page.inner_text("body")
     assert "What Larder runs" not in page.inner_text("body")       # the Shorter cut version went out
 

@@ -10,6 +10,10 @@
    - picks on a review whose points are already applied: the server refuses (409; no CLI command rewrites an apply
      step's list), and static/canvas/picks.js greys those switches.
    - comment.add / reply / resolve / list, claim, unclaim and claims for the text panel (static/canvas/comments.js).
+   - rebuild with a hand edit on a paragraph someone else changed meanwhile: the server holds it (409 with
+     `conflicts`) and nothing runs; the conflict box (#c-conflict) shows theirs and yours and offers three choices for
+     each, Keep mine (#c-conflict-keep), Take theirs (#c-conflict-take) and Make mine a comment (#c-conflict-comment),
+     then sends the rebuild again with the choices. A gone paragraph has no Keep mine. Cancel keeps the unsent changes.
    A job started here refreshes Jobs at once; when it finishes (the `jobs` event, DK.jobs) the document refreshes in
    place (DK.emit('doc')). A handler resolves {cancelled: true} when the person cancels, and rejects {error}. */
 (function () {
@@ -148,7 +152,64 @@
       if (!ok) return { cancelled: true };
       var body = { edits: p.edits, comments: p.comments };
       if (p.picks) body.picks = { review: p.picks.review, points: p.picks.points };
-      return post(ctx.doc, 'rebuild', body).then(function (r) { started(ctx.doc, r); return {}; }, failed(ctx.doc));
+      return send(ctx.doc, body);
+    });
+  }
+  // post the rebuild; on held edits (409 with conflicts) ask for each, then post again with the choices
+  function send(doc, body) {
+    return post(doc, 'rebuild', body).then(function (r) { started(doc, r); return {}; }, function (e) {
+      if (!(e && e.status === 409 && Array.isArray(e.conflicts) && e.conflicts.length)) return failed(doc)(e);
+      return chooseAll(e.conflicts).then(function (choices) {
+        if (!choices) return { cancelled: true };
+        var edits = body.edits.map(function (x) {
+          var c = choices[x.step + ' ' + x.target];
+          return c ? Object.assign({}, x, { on_conflict: c }) : x;
+        });
+        return send(doc, Object.assign({}, body, { edits: edits }));
+      });
+    });
+  }
+  function chooseAll(conflicts) {      // resolves {"<step> <target>": choice} or null (cancelled)
+    var out = {}, i = 0;
+    function next() {
+      if (i >= conflicts.length) return Promise.resolve(out);
+      var c = conflicts[i++];
+      return conflictBox(c).then(function (v) { if (!v) return null; out[c.step + ' ' + c.target] = v; return next(); });
+    }
+    return next();
+  }
+  // the box for one held edit: theirs and yours side by side, and the three ways out
+  function conflictBox(c) {
+    var d = frameDoc() || document;
+    var where = d.getElementById('vp') || (d === document ? DK.docView : d.body);
+    function mk(tag, cls, text) { var n = d.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+    var old = d.getElementById('c-conflict'); if (old) old.remove();
+    var gone = c.current_text === null || c.current_text === undefined;
+    var box = mk('div', 'confirm dkconfirm'); box.id = 'c-conflict';
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'c-conflict-t');
+    var cf = mk('div', 'cfbox'), h = mk('h2', null, gone ? 'Someone removed ' + c.target + ' while you edited it' : 'Someone changed ' + c.target + ' while you edited it');
+    h.id = 'c-conflict-t';
+    var ul = mk('ul');
+    var li1 = mk('li'); li1.append(mk('b', null, 'Now'), d.createTextNode(': ' + (gone ? 'the paragraph is gone' + (c.offer && c.offer.comment_on ? ' (a comment goes on ' + c.offer.comment_on + ')' : '') : c.current_text)));
+    var li2 = mk('li'); li2.append(mk('b', null, 'When you started'), d.createTextNode(': ' + (c.base_text || '')));
+    ul.append(li1, li2);
+    var row = mk('div', 'row'), no = mk('button', 'btn', 'Cancel');
+    no.type = 'button'; no.id = 'c-conflict-no';
+    var picks = [['take', 'Take theirs'], ['comment', 'Make mine a comment']];
+    if (!gone) picks.unshift(['keep', 'Keep mine']);
+    row.append(no);
+    var btns = picks.map(function (pk) { var b = mk('button', 'btn' + (pk[0] === 'comment' ? ' pri' : ''), pk[1]); b.type = 'button'; b.id = 'c-conflict-' + pk[0]; b.dataset.choice = pk[0]; row.append(b); return b; });
+    cf.append(h, ul, mk('p', null, 'Nothing has run. Choose what happens to your edit; your other changes go ahead.'), row);
+    box.append(cf);
+    where.append(box);
+    btns[btns.length - 1].focus();
+    return new Promise(function (resolve) {
+      function done(v) { box.remove(); resolve(v); }
+      no.onclick = function () { done(null); };
+      btns.forEach(function (b) { b.onclick = function () { done(b.dataset.choice); }; });
+      box.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } });
+      box.addEventListener('wheel', function (e) { e.stopPropagation(); });
+      box.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
     });
   }
   // the top bar's label from the canvas's unsent changes; null keeps the state's own ("Rebuild", disabled)

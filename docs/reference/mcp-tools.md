@@ -13,13 +13,14 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 32 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 33 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
 | `workspace` | The workspace: its root, documents folder, version and settings. | none | yes | at once |
 | `list_documents` | Every document: its template, main and current step, published targets, claim. | none | yes | at once |
 | `status` | A document's steps, which are stale, and which is current. | `doc` | yes | at once |
+| `open_document` | Get a link to the whole document, rendered with its images. | `doc`, `step` (optional) | yes | at once |
 | `list_templates` | The templates a new document can start from. | none | yes | at once |
 | `show_template` | A template's inputs, steps and review panel. | `template` | yes | at once |
 | `diff` | The change a step made (against the step before it), or the difference between two steps. | `doc`, `a`, `b` (optional) | yes | at once |
@@ -29,7 +30,7 @@ It has 32 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `run_step` | Run (or re-run) one step as a background job. | `doc`, `step`, `no_review` (optional), `version` | no | starts a job |
 | `review` | Have the review panel read the whole document: adds a review step and runs it as a background job. | `doc`, `after` (optional), `reviewers` (optional), `version` | no | starts a job |
 | `apply_points` | Apply chosen review points: adds an apply-review step from a review step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `review_step`, `points`, `version` | no | starts a job |
-| `edit` | Change one paragraph of the document. | `doc`, `version`, `paragraph`, `text` | no | starts a job |
+| `edit` | Change one paragraph of the document. | `doc`, `version`, `paragraph`, `text`, `on_conflict` (optional) | no | starts a job |
 | `rebuild` | Rebuild the document from its comments: a revise step that makes the changes the open comments ask for (all of them, or the ones named in `comments`), then those comments are resolved. | `doc`, `version`, `comments` (optional) | no | starts a job |
 | `branch` | Try versions from a step (each from its own instruction), then review or loop them and pick one. | `doc`, `step`, `versions` (optional), `then` (optional), `pick` (optional), `resume` (optional), `yes`, `version` | no | job with `yes: true` |
 | `loop` | Review and revise from a step until a condition holds. | `doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`, `version` | no | job with `yes: true` |
@@ -81,6 +82,34 @@ Arguments in more detail:
   workspace or an org pack runs only once approved ([`dockitchen trust`](commands.md#dockitchen-trust-approve)); an unapproved
   one fails the job with `unapproved code: ...`, which names the `dockitchen trust approve` command, as any job does.
   See [Make an image maker](../how-to/write-a-step.md#make-an-image-maker).
+
+## Admin tools
+
+A team server gives an admin four more tools, for the accounts on the server (a single-user server, with its one
+account, has none). They are admin-only: a user's
+`tools/list` does not have them, and a user who calls one by name gets the error `<tool> needs the admin role`, which
+the audit log records as `denied`. The role is read from the database on every call, so a role change counts from the
+next call. Each tool does what the Admin page's button does, with the same rules (the last admin cannot be disabled
+or deleted, nor can your own account) and the same audit row naming you and the account. `account` is the account's
+user id or its email.
+
+<!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
+An admin's `tools/list` adds these 4, so an admin sees 37 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+
+| Tool | What it does | Arguments | Reads only | Answers |
+| --- | --- | --- | --- | --- |
+| `admin_list_accounts` | List the server's accounts (admin only): each one's user id, email, name, sign-in method, role, state (pending, active or disabled), who approved it, when it last signed in and how many live tokens it has. | `state` (optional) | yes | at once |
+| `admin_approve_request` | Approve a pending request to join (admin only): the account becomes an active user, approved by you. | `account`, `user_id` (optional) | no | at once |
+| `admin_disable_account` | Disable an account (admin only): it can no longer sign in, and its sessions, personal access tokens and OAuth tokens end at once. | `account` | no | at once |
+| `admin_delete_account` | Delete an account (admin only), once the person confirms: its sessions and tokens go with it; the audit log and its jobs keep its user id. | `account`, `confirm_token` (optional) | no | at once |
+<!-- END admin tools -->
+
+`admin_delete_account` deletes only once the person confirms. A client that supports form elicitation shows them the
+question, a checkbox checked by default; declining, or clearing the box, deletes nothing. Any other client gets an
+`isError` result saying `Confirmation required. Nothing was deleted.`, the question, and a token: show the question to
+the person and, only if they say yes, call again with the same arguments and `confirm_token` set to that token. A
+token works once, for that account and that admin, for 5 minutes, and only while the account's role and state are as
+they were when it was issued.
 
 ## Document versions
 

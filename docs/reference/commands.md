@@ -597,8 +597,7 @@ others, so a daily job does not fail on it for ever.
 
 `dockitchen publish <doc> [<step>] --to <destination> [--set key=value ...] [--dry-run]` does one publish by hand
 with the queue's rules: the destination runs as `server-queue`, or as `local` when its `how` is a publisher this machine has (the app's
-Publish box uses that for a destination the server queue does not run); a `claude-session` destination is never
-published from here. `--set` takes only the keys a request may set (`--set-file KEY=FILE` is the same with the value
+Publish box uses that for a destination the server queue does not run). `--set` takes only the keys a request may set (`--set-file KEY=FILE` is the same with the value
 read from a file), and the publish is pinned to `<step>` (default: `main`'s). No request file, no git. Exit 0
 done, 1 failed, 2 bad arguments. With `--dry-run` nothing is written, nothing is pulled or committed, and the result
 (`record` in `--json`) also has `problems` (what the destination refuses; empty when it is ready) and `preview` (what
@@ -716,8 +715,12 @@ It prints `ready <instance> <port>` once it listens; open `http://127.0.0.1:<por
 stops it (exit 0); a job that is running goes on in its own process and its result shows in Jobs at the next start. A
 second server on the same state folder, or on a port another instance holds, exits 2 naming it. It takes no `--json`.
 
-A single-user server builds the workspace's `site/` folder into a private folder in the system temp folder and serves
-the preview on a port of its own; a `site/` folder added while it runs is served from the next start. While a
+A server (single-user or team) builds the workspace's `site/` folder into a private folder in the system temp folder
+and serves the preview at `/preview/` on its own port, to signed-in accounts only: a signed-in request is redirected
+to a read-only capability URL, `/preview/c/<cap>/<path>`, signed with the instance's token key, bound to the account,
+and good for an hour. Every preview response carries a sandbox Content Security Policy (no `allow-same-origin`: the
+site's scripts cannot read the session or call the API) and `Referrer-Policy: no-referrer`; a `site/` folder added
+while it runs is served from the next start. While a
 single-user server runs on a workspace, each step-making command prints `open: <link>` before its result and adds
 `url` to its `--json`; with no server running on that workspace they print and add nothing.
 
@@ -750,7 +753,7 @@ folder and below), a template plugin's `venv` (and the `plugin_pythonpath` folde
 destination's `argv` as the publish resolves it. Installed packages and DocKitchen's own code never ask. An approval
 is for a file's content, kept in `~/.config/dockitchen/trust.yaml` (`$XDG_CONFIG_HOME/dockitchen/trust.yaml` when
 that is set): a changed file asks again; moving or copying it does not (a new document's template copy runs without
-asking when the template's code was approved). A `command` destination's approval is for its name and argv together;
+asking when the template's code was approved). A `command` destination's approval is for its name and argv together, plus its `secret` names and the content of each file it lists under `files:` (a destination that names a `secret` must list `files:`; a listed file that is missing, or whose real path is outside the workspace and org pack, is refused). Only the listed files are covered: code they import that is not listed is not, so whoever approves should list everything the command runs;
 a `venv`'s is for that venv (its path, `pyvenv.cfg`, interpreter, and the site-packages files that run at start:
 `.pth`, `sitecustomize.py`, `usercustomize.py`), so approving one venv never approves another. A venv is trusted as a
 whole install: a module changed inside it does not ask again. An approval is of one kind (a file, a command, a venv):
@@ -833,7 +836,7 @@ DocKitchen supports Windows with Python 3.11 or later. In 0.1.0, the GitHub Acti
 yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.3.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.4.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself

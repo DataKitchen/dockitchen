@@ -1,4 +1,4 @@
-"""The in-process `serve` harness: one single-user server on 127.0.0.1 in a uvicorn thread. The `served` fixture
+"""The in-process `serve` harness: one server on 127.0.0.1 in a uvicorn thread (single-user, or a team server over TLS). The `served` fixture
 (conftest.py) and `tests/app/http.py` (`running`, the web app's HTTP tests) both start servers through `boot`."""
 from __future__ import annotations
 
@@ -20,12 +20,13 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def start_uvicorn(cfg, app):
-    """Run `app` with the same uvicorn settings as `dockitchen serve`, in a thread; returns once it listens."""
+def start_uvicorn(cfg, app, log_level: str = "warning"):
+    """Run `app` with the same uvicorn settings as `dockitchen serve`, in a thread; returns once it listens.
+    `log_level="info"` is what `serve` runs at (the access log on)."""
     import uvicorn
 
     from dockitchen import server as server_mod
-    srv = uvicorn.Server(server_mod.uvicorn_config(cfg, app, log_level="warning"))
+    srv = uvicorn.Server(server_mod.uvicorn_config(cfg, app, log_level=log_level))
     t = threading.Thread(target=srv.run, name=f"uvicorn-{cfg.instance}", daemon=True)
     t.start()
     deadline = time.time() + 30
@@ -43,16 +44,53 @@ def stop_uvicorn(srv) -> None:
     srv.thread.join(timeout=30)
 
 
+def make_cert(directory: Path) -> tuple[Path, Path]:
+    """A self-signed certificate for 127.0.0.1 (and localhost), valid for a day: (cert.pem, key.pem) in `directory`."""
+    import datetime as dt
+    import ipaddress
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(minutes=5))
+            .not_valid_after(now + dt.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                                                        x509.DNSName("localhost")]), critical=False)
+            .sign(key, hashes.SHA256()))
+    directory.mkdir(parents=True, exist_ok=True)
+    cert_path, key_path = directory / "cert.pem", directory / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    key_path.chmod(0o600)
+    return cert_path, key_path
+
+
 def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=None, mcp_keepalive_s=None,
-         owner_user_id: str | None = None) -> tuple[dict, object]:
-    """Start a single-user server (fake backend) on a free port: `server.prepare`, the owner `run()` would have made,
-    `create_app`, uvicorn. Returns ({cfg, url, port, server, owner, app}, prepared); the caller stops it with
-    `stop_uvicorn(info["server"])` and then `prepared.close()`."""
+         owner_user_id: str | None = None, team: bool = False, tls: tuple[Path, Path] | None = None,
+         signin=None, admins: tuple[str, ...] = (), log_level: str = "warning",
+         trusted_proxies: tuple[str, ...] = ()) -> tuple[dict, object]:
+    """Start a server (fake backend) on a free port: `server.prepare`, the owner `run()` would have made,
+    `create_app`, uvicorn. Single-user on http://127.0.0.1:<port> by default; `team=True` (with `tls`, a (cert, key)
+    pair) is a team server on https://127.0.0.1:<port>. `signin` is the `config.SignIn`, `admins` the `admins:` list,
+    `trusted_proxies` the proxies whose X-Forwarded-* count (a test sends them itself).
+    Returns ({cfg, url, port, server, owner, app}, prepared); the caller stops it with `stop_uvicorn(info["server"])`
+    and then `prepared.close()`."""
     from dockitchen import server as server_mod
-    from dockitchen.server.config import ModelSetting, ServerConfig
+    from dockitchen.server.config import ModelSetting, ServerConfig, SignIn
     port = free_port()
-    cfg = ServerConfig(state_dir=state_dir, workspace=workspace, instance=instance, port=port, single_user=True,
-                       public_url=f"http://127.0.0.1:{port}", models=ModelSetting(backend="fake"))
+    if team and tls is None:
+        raise ValueError("a team server in the harness needs tls=(cert, key)")
+    extra = {"tls_cert": tls[0], "tls_key": tls[1]} if team else {}
+    cfg = ServerConfig(state_dir=state_dir, workspace=workspace, instance=instance, port=port, single_user=not team,
+                       public_url=f"{'https' if team else 'http'}://127.0.0.1:{port}",
+                       models=ModelSetting(backend="fake"), signin=signin or SignIn(), admins=tuple(admins),
+                       trusted_proxies=tuple(trusted_proxies), **extra)
     prepared = server_mod.prepare(cfg)
     try:
         from dockitchen.server import accounts, db
@@ -63,7 +101,7 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
                                     mcp_keepalive_s=mcp_keepalive_s)
         if routes is not None:
             routes(app)
-        srv = start_uvicorn(cfg, app)
+        srv = start_uvicorn(cfg, app, log_level)
     except BaseException:
         prepared.close()
         raise

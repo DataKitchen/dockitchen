@@ -1,0 +1,60 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "check-writer",
+ "description": "`dockitchen check-writer --base <rev> --head <rev> [--signers <file>] [--enforce] --json`: commits in the range that changed a team document's server-only files without a good SSH signature. Warn-only: exit 0 whatever it finds, unless --enforce (exit 1 on a finding).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done (or no finding under --enforce), 1 a finding under --enforce"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "findings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "commit": {
+      "type": "string",
+      "description": "the commit's full sha"
+     },
+     "path": {
+      "type": "string",
+      "description": "the first watched path it changed, relative to the repo"
+     },
+     "reason": {
+      "type": "string",
+      "description": "its signature status in words (not signed, bad signature, ...)"
+     }
+    },
+    "required": [
+     "commit",
+     "path",
+     "reason"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "findings"
+ ]
+}

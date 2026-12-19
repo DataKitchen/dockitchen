@@ -20,7 +20,7 @@ All four ways need the `dockitchen` command on your `PATH`:
 
 ```
 gh auth setup-git
-uv tool install git+https://github.com/DataKitchen/dockitchen@v0.3.0
+uv tool install git+https://github.com/DataKitchen/dockitchen@v0.4.0
 ```
 
 `gh auth setup-git` lets git fetch the repo while it is private. The package is not on PyPI yet, so `pip install
@@ -86,7 +86,7 @@ DocKitchen never reads `AGENTS.md` into a prompt. It is for the agent that drive
 ## The MCP server
 
 `dockitchen serve` serves the MCP at `<public_url>/mcp` over streamable HTTP: `http://127.0.0.1:8765/mcp` for a
-single-user server on this computer, `https://<host>/mcp` for a team's server. Its 32 tools are in the
+single-user server on this computer, `https://<host>/mcp` for a team's server. Its 33 tools are in the
 [MCP tools reference](../reference/mcp-tools.md), and they work on the server's own workspace. The stdio
 `dockitchen mcp` of earlier versions is retired: it says that `dockitchen serve --single-user` replaced it, and does
 nothing else.

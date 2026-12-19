@@ -31,9 +31,11 @@ The first start asks for the owner account: your email, your name and a password
 - The app listens on this computer only (127.0.0.1). Nobody else can open it.
 - Every page needs you signed in. The session lasts across restarts of the server, so a step command's `open:` link
   works in a browser that is signed in, and goes to the sign-in page in one that is not.
-- When the workspace has a `site/` folder, the server builds it and serves a preview of the built site on a port of
-  its own; the Documents page links to it. A `site/` folder you add after the server starts is served from the next
-  start.
+- When the workspace has a `site/` folder, the server builds it and serves a preview of the built site at
+  `/preview/`, on the same port and behind the same sign-in; the Documents page links to it. Opening it takes you to
+  a private link under `/preview/c/` that works for an hour (open `/preview/` again for a fresh one). The site's own
+  scripts run sandboxed there, so they cannot act as you in the app. A publish or an edit under `site/` builds it again. A
+  `site/` folder you add after the server starts is served from the next start.
 - Press Ctrl-C to stop the app. A job that is running is not stopped: it runs in its own process and goes on. Its result shows in Jobs the next time you start the app.
 - To keep it running in the background, and start it again after a restart of the computer, run
   `dockitchen serve service install --config <file>` once. It prints the commands that start the service.
@@ -154,7 +156,8 @@ Where a document goes depends on the destination's `runs` setting:
 
 - `runs: local`: the app publishes it from the Publish box, on this computer.
 - `runs: server-queue`: the box requests it, and the publish server publishes it. The result shows when it is done.
-- `runs: claude-session`: the app does not publish it. Ask Claude to publish it from a Claude session.
+
+A destination that runs a program (`how: command`), such as a social calendar or a Google Doc, publishes like any other: the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing. Such a destination must also list `files:`, the code it runs (workspace paths); approving it covers exactly those files, so list everything the command runs, including what its scripts import.
 
 **Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.
 

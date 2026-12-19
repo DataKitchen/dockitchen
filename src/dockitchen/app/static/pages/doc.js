@@ -12,7 +12,13 @@
    act(name, payload) runs DK.hostActions[name](payload, {doc, state, canvas}); a name with no registered action makes
    can() false and the canvas hides its control. A handler resolves {cancelled: true} when the person cancels its own
    confirm (the canvas then keeps its unsent changes). Comment and claim names also need the document's
-   comments_enabled / claims_enabled; a read-only document can only list. */
+   comments_enabled / claims_enabled; a read-only document can only list.
+
+   Two people (Step 2.6 Task 34): while a server job holds the document, the state's `busy` names it, and the bar shows
+   "Bea (via Claude Code) is running a review" (#c-busy) with Rebuild shown but disabled and Publish disabled; the
+   canvas's own buttons (Review) wait on host.wait. The person's unsent changes stay. A `job` event for this document
+   refreshes it; a `job_finished` one also shows its line ("Owner's Rebuild finished: the document has a new draft",
+   #c-done) until the page is left or another job starts. */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -86,6 +92,10 @@
 
   function actionFor(st) {
     var s = st.state, a = s && s.action;
+    if (s && s.busy && !s.read_only && handler('rebuild')) {     // a job holds it: Rebuild shows, and waits
+      var rf = handler('rebuild'), lab = typeof rf.label === 'function' ? rf.label(s, (st.changes && st.changes.counts) || null) : null;
+      return { label: (lab && lab.label) || 'Rebuild', primary: false, disabled: s.busy.activity || true, run: function () {} };
+    }
     if (!a || s.read_only || !handler(a.key)) return null;
     var run = function () { var cv = canvasOf(st); if (cv) cv.send(a.key); else st.host.act(a.key, {}).catch(function () {}); };
     // the action's own label hook (Task 10's rebuild: "Rebuild (N changes)" from the canvas's unsent changes)
@@ -101,7 +111,7 @@
       title: s.title || st.doc,
       status: { word: s.word, tone: s.tone },
       action: actionFor(st),
-      publish: { visible: !!pub, label: 'Publish…', primary: s.key === 'changed', disabled: s.key === 'running' ? 'Wait: ' + s.word : false,
+      publish: { visible: !!pub, label: 'Publish…', primary: s.key === 'changed', disabled: s.busy ? (s.busy.activity || true) : s.key === 'running' ? 'Wait: ' + s.word : false,
         run: function () { st.host.act('publish', {}).catch(function (e) { if (window.console) console.warn(e); }); } }
     });
     var ro = document.getElementById('c-ro');
@@ -109,6 +119,21 @@
       if (!ro) { ro = el('span', 'jprog roline'); ro.id = 'c-ro'; var chip = document.getElementById('c-status'); chip.parentNode.insertBefore(ro, chip.nextSibling); }
       ro.textContent = s.guide; ro.title = s.guide;
     } else if (ro) ro.remove();
+    line('c-busy', s.busy ? s.busy.activity : '');
+    if (s.busy) line('c-done', '');       // a job runs again: the last one's notice is old news
+  }
+
+  // a line beside the status chip (#c-busy: who is running what; #c-done: a job on this document finished)
+  function line(id, text) {
+    var n = document.getElementById(id);
+    if (!text) { if (n) n.remove(); return; }
+    if (!n) {
+      n = el('span', 'jprog roline ' + (id === 'c-done' ? 'doneline' : 'busyline')); n.id = id;
+      n.setAttribute('role', 'status');
+      var chip = document.getElementById('c-status'), after = document.getElementById(id === 'c-done' ? 'c-busy' : 'c-ro') || chip;
+      chip.parentNode.insertBefore(n, after.nextSibling);
+    }
+    n.textContent = text; n.title = text;
   }
 
   function when(iso) {
@@ -184,8 +209,15 @@
       st.frame = frame;
       view.replaceChildren(frame);
       st.onDoc = function (d) { if (S === st && d && d.doc === st.doc) refresh(st); };
+      st.onJob = function (d) { if (S === st && d && d.doc === st.doc) refresh(st); };
+      st.onFinished = function (d) {
+        if (S !== st || !d || d.doc !== st.doc) return;
+        refresh(st).then(function () { if (S === st && typeof d.line === 'string') line('c-done', d.line); });
+      };
       st.onTheme = function (t) { st.host.theme = t; st.host._theme.slice().forEach(function (cb) { try { cb(t); } catch (e) { /* a closed frame */ } }); };
       DK.on('doc', st.onDoc);
+      DK.on('job', st.onJob);
+      DK.on('job_finished', st.onFinished);
       DK.on('theme', st.onTheme);
     },
     leave: leave
@@ -196,8 +228,10 @@
     if (!st) return;
     S = null;
     DK.off('doc', st.onDoc);
+    DK.off('job', st.onJob);
+    DK.off('job_finished', st.onFinished);
     DK.off('theme', st.onTheme);
-    var ro = document.getElementById('c-ro'); if (ro) ro.remove();
+    ['c-ro', 'c-busy', 'c-done'].forEach(function (id) { var n = document.getElementById(id); if (n) n.remove(); });
     if (st.frame) st.frame.remove();
   }
 })();

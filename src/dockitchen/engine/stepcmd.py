@@ -67,7 +67,9 @@ def before(cmd: str, args: argparse.Namespace) -> None:
     ($DOCKITCHEN_RESPECT_CLAIMS) BadInput, exit 2. A command run inside another one checks its own documents too
     (batch's are known only then)."""
     global _depth
-    from dockitchen import claims
+    from dockitchen import claims, onlywriter
+    for doc in STEP_MAKING[cmd](args):      # a team document is the server's: refuse before anything is written,
+        onlywriter.refuse_local(doc)        # at every depth (batch's nested new/add/run each check their own)
     if _depth == 0:
         _warned.clear()
         _start_sync(cmd, args)
