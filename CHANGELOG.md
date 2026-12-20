@@ -11,6 +11,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Added: server notification event `git_sync_failed`, sent once per distinct failure when the workspace clone cannot
   push (for example GitLab refusing the committer email) or cannot rebase onto the remote. A later success clears it.
   `docs/server/install.md` says the commit email must be one the push account has verified.
+- Fixed: Library thumbnails on Linux. They were made with macOS `sips`, so every command on Linux warned once per
+  document and made none. They are now made with Pillow (a new dependency), same size and format; a failure warns once.
 
 ## 0.5.1 (2026-12-21)
 

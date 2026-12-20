@@ -146,22 +146,51 @@ def hero(d: Path, md: str):
     return p if p.exists() else None
 
 
+THUMB_SIZE = 480         # the longest side of a Library thumbnail, in pixels
+THUMB_QUALITY = 78
+_thumb_warned: list[bool] = [False]     # a failed thumbnail warns once per command, not once per document
+
+
 def thumb(src: Path, doc: str):
-    """A 480px-wide JPEG so the page stays small (sips ships with macOS). Rebuilt when the hero file or its mtime
-    changes; on any failure (no sips, odd image) the card falls back to a title tile."""
+    """A JPEG at most 480px on its longest side (quality 78) so the page stays small, made with Pillow on every
+    platform. Rebuilt when the hero file or its mtime changes; on any failure (an odd image) the card falls back to a
+    title tile, and the command warns once."""
     dst = _out() / "thumbs" / f"{doc}.jpg"
     stamp = dst.with_suffix(".src")
     sig = f"{src}:{src.stat().st_mtime_ns}"
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
         if not dst.exists() or not stamp.exists() or stamp.read_text() != sig:
-            subprocess.run(["sips", "-Z", "480", "-s", "format", "jpeg", "-s", "formatOptions", "78", str(src), "--out", str(dst)],
-                           check=True, capture_output=True)
+            _make_thumb(src, dst)
             stamp.write_text(sig)
         return f"thumbs/{doc}.jpg"
-    except (OSError, subprocess.CalledProcessError) as e:
-        print(f"warning: no thumbnail for {doc}: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - Pillow raises many kinds; any of them means a title tile
+        if not _thumb_warned[0]:
+            _thumb_warned[0] = True
+            print(f"warning: no thumbnail for {doc} (and any other that fails in this command): {e}", file=sys.stderr)
         return None
+
+
+def _make_thumb(src: Path, dst: Path) -> None:
+    """Write `src` as a JPEG of at most THUMB_SIZE on its longest side (never enlarged), through a temp file so a
+    failure leaves no half-written thumbnail."""
+    from PIL import Image, ImageOps
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.Resampling.LANCZOS)
+        if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+            rgba = im.convert("RGBA")
+            flat = Image.new("RGB", rgba.size, (255, 255, 255))
+            flat.paste(rgba, mask=rgba.getchannel("A"))
+            im = flat
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        tmp = dst.with_suffix(".tmp")
+        try:
+            im.save(tmp, "JPEG", quality=THUMB_QUALITY, optimize=True)
+            tmp.replace(dst)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def canvas_status(d: Path) -> str:
@@ -457,6 +486,7 @@ def _template_of(doc: str):
 
 
 def build():
+    _thumb_warned[0] = False      # one thumbnail warning per build
     canvases_f = _state() / "flow_canvases.json"
     canvases = json.loads(canvases_f.read_text()) if canvases_f.is_file() else {}     # a fresh clone has none yet
     before = {r["doc"]: r.get("canvas") for r in _read_json(_out() / "data.json", {}).get("docs", [])}

@@ -119,6 +119,7 @@
     ['Database', '`sqlalchemy`, `psycopg2-binary`, `pixeltable-pgserver`', 'The server\'s tables, the PostgreSQL driver, and the embedded PostgreSQL itself.'],
     ['Files', '`pyyaml`', 'Workspace files, templates, personas and the server configuration.'],
     ['Processes', '`psutil`', 'Checks which worker and database processes are still alive.'],
+    ['Images', '`pillow`', 'Makes the Library\'s thumbnails of each document\'s hero image.'],
     ['Models (optional)', '`anthropic`, `litellm`', 'The `anthropic` and `litellm` backends, installed as extras. The CLI backends need none.'],
     ['Keychain (optional)', '`keyring`', 'Reads a model key from the OS keychain, installed as an extra.']
   ];
