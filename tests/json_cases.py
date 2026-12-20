@@ -362,6 +362,12 @@ def _site_check_case(f: Fixture) -> list[str]:
     return ["site", "check", "--json"]
 
 
+def _set_inputs_case(f: Fixture) -> list[str]:
+    path = f.root.parent / "inputs.yaml"
+    path.write_text("audience: data engineers\n")
+    return ["set-inputs", DOC, "--inputs-file", str(path), "--json"]
+
+
 def _commit_case(f: Fixture) -> list[str]:
     (f.root / "note.md").write_text("a note\n")
     return ["commit", "-m", "A note", "note.md", "--json"]
@@ -381,6 +387,7 @@ CASES.update({
     "template repick": _repick_case,
     "template diff": lambda f: ["template", "diff", DOC, "--json"],
     "template upgrade": lambda f: ["template", "upgrade", DOC, "--json"],
+    "set-inputs": _set_inputs_case,
     "template rule": lambda f: ["template", "rule", "add", "post", "Be brief.", "--no-rebuild", "--json"],
     "check-shape": lambda f: ["check-shape", DOC, "--json"],
     "canvases": lambda f: ["canvases", "rebuild", "--doc", DOC, "--json"],

@@ -4,7 +4,7 @@ A document is a folder in the workspace's `docs` folder. From DocKitchen 0.0.6 i
 
 | Path | What it is | Who writes it |
 | --- | --- | --- |
-| `recipe/seed.md` | the brief the first draft starts from | `new`, `again`, `template upgrade` |
+| `recipe/seed.md` | the brief the first draft starts from | `new`, `again`, `set-inputs`, `template upgrade` |
 | `recipe/steps/<id>-<slug>.md` | one file per step: YAML front matter (action, parent, personas) and its instruction | every command that adds a step |
 | `recipe/template/` | the snapshot of the template the document was made with (`source.yaml`, `template.yaml`, `destinations.yaml`, `files/`) | `new`, `template adopt`, `template upgrade` |
 | `recipe/lock.yaml` | a record of what the document was made with (below) | `new`, `again`, `template upgrade`, `migrate` |

@@ -393,6 +393,47 @@ def cmd_new(args) -> int:
     return OK
 
 
+def cmd_set_inputs(args) -> int:
+    """Change a document's template inputs (its notes) and rebuild its seed from them, with the template snapshot the
+    document was made with (never the template today). Reruns nothing: the steps that read the seed go stale, and
+    `replay <doc> seed` redrafts. Putting the inputs the first draft was made from back makes the seed that draft's
+    again, so nothing is stale."""
+    from dockitchen.engine import templates_lib as tl
+    p = doc_paths(args.doc)
+    if not p.seed.is_file():
+        raise BadInput(f"no document {args.doc}")
+    snap = tl.read_snapshot(args.doc)
+    inputs_f = p.recipe / "inputs.yaml"
+    seed = p.seed.read_text()
+    if snap is None or not inputs_f.is_file() or not re.search(r"<!-- template:[a-z0-9-]+@\d+ part:", seed):
+        raise BadInput(f"{args.doc} was not made from a template's inputs, so its seed cannot be rebuilt from them; "
+                       f"edit recipe/seed.md instead")
+    try:
+        given = memo.safe_load(Path(args.inputs_file).read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        raise BadInput(f"--inputs-file {args.inputs_file}: cannot read it: {e}")
+    if not isinstance(given, dict):
+        raise BadInput("--inputs-file must hold a map of input keys to text")
+    current_inputs = dict(memo.safe_load(inputs_f.read_text()) or {})
+    try:
+        inputs = tl.check_inputs(snap.template, {**current_inputs, **given})
+        new_seed = tl.assemble_seed(snap.template, inputs, files=snap.files)
+    except (tl.TemplateError, KeyError) as e:
+        raise BadInput(str(e).strip("'\""))
+    inputs_f.write_text(yaml.safe_dump(inputs, sort_keys=False, allow_unicode=True))
+    changed = new_seed != seed
+    if changed:
+        p.seed.write_text(new_seed)
+    lockfile.write(args.doc)
+    stale = sorted(_stale(args.doc, _graph(args.doc)), key=_ids.order_key)
+    _refresh(args.doc)
+    print(f"{args.doc}: inputs saved; " + ("the seed was rebuilt from them" if changed else "the seed is unchanged"))
+    print(f"out of date: {', '.join(stale) or 'nothing'}"
+          + (f"; `replay {args.doc} seed` redrafts" if stale else ""))
+    jsonout.put(doc=args.doc, seed_changed=changed, stale=stale)
+    return OK
+
+
 def templates_required() -> bool:
     """Every document starts from a template (2026-12-04). Only the engine's own test suite turns this off
     (WRITER_REQUIRE_TEMPLATE=0 in writer/tests/conftest.py); chat and the pages never do."""
@@ -1257,6 +1298,7 @@ def cmd_replay(args) -> int:
             what = " ".join(x for x in (s.action, s.scope, s.target) if x)
             print(f"{sid}  {what}  ({_calls(rp.model_calls(s))})")
         print(_calls(plan.model_calls))
+        jsonout.put(steps=list(plan.steps))
         print("nothing run; rerun with --yes to run it")
         return OK
     if not plan.steps:
@@ -2232,6 +2274,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--template", help="template name under writing/templates/")
     p.add_argument("--input", action="append", metavar="KEY=VALUE", help="a template input (repeatable)")
     p.add_argument("--inputs-file", help="YAML file of template inputs")
+
+    p = cmd("set-inputs", cmd_set_inputs, "change a document's template inputs and rebuild its seed (reruns nothing)",
+            step=False)
+    p.add_argument("--inputs-file", required=True, help="YAML map of the input keys to change -> text")
 
     p = cmd("add", cmd_add, "write a new step file", step=False)
     p.add_argument("action")

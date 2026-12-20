@@ -291,6 +291,17 @@ document with no draft, a
 target not in the current draft, and an `--after STEP` that is not the current one ("the draft changed"). The app's
 Make image route and the `make_image` MCP tool run it, then `run`.
 
+### `dockitchen set-inputs`
+
+`dockitchen set-inputs <doc> --inputs-file FILE` changes a document's template inputs (its working title and notes)
+and rebuilds `recipe/seed.md` from them with the template snapshot the document was made with (`recipe/template/`),
+never the template today. `FILE` is a YAML map of the input keys to change; the others keep their values, and the
+template's checks apply as in `new`. It reruns nothing: the steps that read the seed go out of date, and `dockitchen
+replay <doc> seed` redrafts. Putting back the inputs the first draft was made from gives that draft's seed again, so
+nothing is out of date. A document not made from a template's inputs (no `recipe/inputs.yaml`, or a seed with no
+template part markers) is refused (exit 2). Under `--json` the object has the usual `doc`, `step` and `path`, `seed_changed` and `stale` (the
+steps out of date now). The app's Notes view saves through it, with `--respect-claims`.
+
 ### `dockitchen docs`
 
 `dockitchen docs [--json]` lists the workspace's documents, one line each: `<doc>  <template>  main <step>  current
