@@ -50,7 +50,7 @@ def _new_drafted(f, doc: str) -> None:
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("docnotes"))
     _article(f)
-    for doc in ("noted", "claimed", "redrafted", "spied"):
+    for doc in ("noted", "claimed", "redrafted", "spied", "switched", "planned", "held"):
         _new_drafted(f, doc)
     _js(f, "new", "fresh", "--template", "article", "--input", "title=Not drafted yet")
     env = {**os.environ, **f.env}
@@ -217,3 +217,107 @@ def test_redraft_shows_plan_before_running(ws, app, started, monkeypatch):
 def test_redraft_checks_yes(ws, app, started):
     r = post(app, "/api/docs/redrafted/redraft", {"yes": "please"})
     assert r.status == 400 and started.jobs == []
+
+
+# ---------- Switch template (Task 48c part 2) ----------
+
+def _snapshot(ws, doc) -> dict:
+    return yaml.safe_load((ws.docs / doc / "recipe" / "template" / "source.yaml").read_text())
+
+
+def _dirty(ws, doc) -> str:
+    env = {**os.environ, **ws.env}
+    return subprocess.run(["git", "status", "--porcelain", "--", str(ws.docs / doc)], cwd=ws.root, capture_output=True,
+                          text=True, env=env).stdout
+
+
+def test_template_adopt_plan_writes_nothing(ws):
+    """`template adopt --switch --plan`: what the switch would make stale and its replay cost; nothing is written."""
+    doc = "planned"
+    before = (ws.docs / doc / "recipe" / "template" / "source.yaml").read_text()
+    out = _js(ws, "template", "adopt", doc, "post", "--switch", "--plan")
+    assert out["plan"] is True and out["mode"] == "switch" and out["from"] == "article@1" and out["template"] == "post"
+    assert out["stale"] == ["s001"] and out["replay_calls"] >= 1
+    assert "step" not in out                                   # a plan changes no step: no step line
+    assert (ws.docs / doc / "recipe" / "template" / "source.yaml").read_text() == before
+    assert _dirty(ws, doc) == ""
+    code, o, e = jc.run_json(["template", "adopt", doc, "post", "--plan", "--json"], ws.env, ws.root)
+    assert code == 2 and "--switch" in o                       # a plan is of a switch
+
+
+def test_template_adopt_is_a_step_making_command(ws):
+    """The switch itself changes the document: the step line, and someone else's claim refuses it under
+    --respect-claims, as every other step-making command."""
+    doc = "held"
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    claims = ws.root / ".claims"
+    claims.mkdir(exist_ok=True)
+    (claims / f"{doc}.yaml").write_text(yaml.safe_dump({"who": "sam", "since": since, "note": "", "expires": until}))
+    try:
+        code, o, e = jc.run_json(["--respect-claims", "template", "adopt", doc, "post", "--switch", "--json"],
+                                 ws.env, ws.root)
+        assert code == 2 and "claimed by sam" in o, (o, e)
+        assert _snapshot(ws, doc)["template"] == "article"
+    finally:
+        (claims / f"{doc}.yaml").unlink()
+    out = _js(ws, "template", "adopt", doc, "post", "--switch")
+    assert out["mode"] == "switch" and out["stale"] == ["s001"] and out["step"] == "s001"
+    assert out["lines"][-1] == f"step s001: {out['path']}"
+    assert _snapshot(ws, doc)["template"] == "post"
+
+
+def test_switch_template_shows_plan_before_switching(ws, app, monkeypatch):
+    doc = "switched"
+    seen = []
+    real = bridge.run_cli
+
+    def spy(argv, files=None, raise_on_error=True):
+        seen.append(list(argv))
+        return real(argv, files, raise_on_error)
+    monkeypatch.setattr(bridge, "run_cli", spy)
+    plan = _ok(post(app, f"/api/docs/{doc}/template", {"template": "post"}))
+    assert seen == [["template", "adopt", doc, "post", "--switch", "--plan"]]
+    assert plan == {"template": "post", "template_label": "Post", "from": "article", "from_label": "Article",
+                    "stale": ["s001"], "steps": 1, "calls": plan["calls"]} and plan["calls"] >= 1
+    assert _snapshot(ws, doc)["template"] == "article"         # the plan switched nothing
+    seen.clear()
+    out = _ok(post(app, f"/api/docs/{doc}/template", {"template": "post", "yes": True}))
+    assert seen[0] == ["--respect-claims", "template", "adopt", doc, "post", "--switch"]
+    assert out["template"] == "post" and out["template_label"] == "Post"
+    assert _snapshot(ws, doc)["template"] == "post"
+    # the same template again: nothing to switch
+    r = post(app, f"/api/docs/{doc}/template", {"template": "post"})
+    assert r.status == 409 and "already" in r.json()["error"]
+
+
+@pytest.mark.parametrize("body, status", [({}, 400), ({"template": "-x"}, 400), ({"template": "nothing"}, 404),
+                                          ({"template": "post", "yes": "please"}, 400)])
+def test_switch_template_checks_its_body(ws, app, body, status):
+    r = post(app, "/api/docs/noted/template", body)
+    assert r.status == status, r.text
+    assert _snapshot(ws, "noted")["template"] == "article"
+
+
+def test_notes_say_who_claims_it(ws, app):
+    """GET notes names someone else's claim, so the Notes view opens read-only."""
+    assert _ok(get(app, "/api/docs/noted/notes"))["claimed"] is None
+    doc = "claimed"
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    claims = ws.root / ".claims"
+    claims.mkdir(exist_ok=True)
+    (claims / f"{doc}.yaml").write_text(yaml.safe_dump({"who": "sam", "since": since, "note": "", "expires": until}))
+    assert "claimed by sam" in _ok(get(app, f"/api/docs/{doc}/notes"))["claimed"]
+
+
+def test_draft_an_existing_document_without_reviewers(ws, app, started):
+    """The Notes view's Draft it, for a document made with "Save notes, draft later": the existing draft route,
+    with or without the review round."""
+    out = _ok(post(app, "/api/docs/fresh/draft", {"reviews": False}))
+    (job,) = started.jobs
+    assert job["calls"][1] == ["run", "fresh", "{step}", "--no-review"] and out["estimate_calls"] == 1
+    started.jobs.clear()
+    _ok(post(app, "/api/docs/fresh/draft", {}))
+    assert started.jobs[0]["calls"][1] == ["run", "fresh", "{step}"]
+    assert post(app, "/api/docs/fresh/draft", {"reviews": "no"}).status == 400

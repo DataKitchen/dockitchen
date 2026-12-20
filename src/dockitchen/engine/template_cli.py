@@ -3,6 +3,7 @@
     template list [--json]
     template show <name> [--json]
     template adopt <doc> <name> [--switch]       baseline (backfill: legacy, nothing stale) or switch (new snapshot)
+    template adopt <doc> <name> --switch --plan  what the switch would make stale and its replay cost; writes nothing
     template backfill --plan | --apply           writing/templates/backfill.csv, then adopt each row (baseline)
     template apply-edit --record FILE            a `templateedits` record from a page: checks, writes, commits, pushes
     template repick <doc> <review step> [--yes]  rerun a meta-review pick and rewrite its apply step's body
@@ -183,8 +184,39 @@ def _replay_cost(doc: str) -> tuple[list[str], int]:
     return plan.steps, plan.model_calls
 
 
+def _adopt_plan(doc: str, name: str) -> tuple[dict, list[str], int]:
+    """What `adopt(doc, name, switch=True)` would do, without doing it: the snapshot is written, the stale steps and
+    the replay's model calls counted, and the old snapshot put back byte for byte (also when counting fails)."""
+    d = tl.snapshot_dir(doc)
+    keep = d.with_name("template.plan")
+    shutil.rmtree(keep, ignore_errors=True)
+    shutil.copytree(d, keep)
+    before = set(_replay_cost(doc)[0])
+    try:
+        res = adopt(doc, name, switch=True)
+        steps, calls = _replay_cost(doc)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        keep.rename(d)
+    return res, [s for s in steps if s not in before], calls
+
+
 def cmd_adopt(args) -> int:
     from dockitchen.engine.cli import _refresh
+    if args.plan:       # Step 2.6 Task 48c: the Notes view's Switch shows this before it switches
+        if not args.switch:
+            _bad("--plan shows a switch: give --switch too")
+        old = tl.read_snapshot(args.doc)
+        if old is None:
+            _bad(f"{args.doc} has no template to switch from (template adopt {args.doc} <name> attaches one)")
+        if old.name == args.name:
+            _bad(f"{args.doc} is already on {args.name}")
+        res, newly, calls = _adopt_plan(args.doc, args.name)
+        print(f"plan: switch {args.doc} from {res['from']} to {res['template']} v{res['version']}; nothing changed")
+        print(f"would make stale: {', '.join(newly) or 'nothing'}"
+              + (f"; replay costs {calls} model calls" if newly else ""))
+        jsonout.put(**res, stale=newly, replay_calls=calls, plan=True)
+        return OK
     before = set(_replay_cost(args.doc)[0])
     res = adopt(args.doc, args.name, args.switch)
     steps, calls = _replay_cost(args.doc)
@@ -1492,6 +1524,8 @@ def add_parsers(sub) -> None:
     q.set_defaults(fn=cmd_show)
     q = ts.add_parser("adopt"); q.add_argument("doc"); q.add_argument("name")
     q.add_argument("--switch", action="store_true", help="replace the document's template")
+    q.add_argument("--plan", action="store_true",
+                   help="with --switch: show the steps it would make stale and the replay cost; change nothing")
     q.set_defaults(fn=cmd_adopt)
     q = ts.add_parser("backfill"); g = q.add_mutually_exclusive_group(required=True)
     g.add_argument("--plan", action="store_true"); g.add_argument("--apply", action="store_true")

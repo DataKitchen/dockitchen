@@ -1,0 +1,23 @@
+/* A document's Notes view (Task 48c part 2): the New document page (new.css, .ac .nd) inside the document view, under
+   the shared header. #v-doc is the column below the top bar; the page's two columns each scroll inside it. */
+#v-doc > .nv { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#v-doc > .nv > .nd { flex: 1 1 auto; min-height: 0; height: auto; }
+#v-doc > .docmiss { margin: 48px auto; max-width: 560px; }
+
+.ac .nv-top { display: flex; flex-direction: column; gap: 8px; margin: -16px 0 4px; }
+.ac .nv-banner, .ac .nv-claim { margin: 0; padding: 10px 14px; border-radius: 8px; font-size: 13px; line-height: 1.45; color: var(--fg); }
+.ac .nv-banner { background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
+.ac .nv-banner b { font-weight: 600; }
+.ac .nv-claim { background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+.ac input.nd-title[readonly], .ac textarea.nd-notes[readonly] { cursor: default; }
+
+.ac .nv-changed { margin: 0; font-size: 13px; color: var(--warn); }
+.ac .nv-match { margin: 0; font-size: 13px; color: var(--muted); }
+.ac .btn.nv-open { height: 40px; width: 100%; justify-content: center; text-decoration: none; }
+
+.top .docbar .nvsave { color: var(--muted); font-weight: 400; }
+
+@media (max-width: 899px) {
+  #v-doc > .nv { display: block; overflow-y: auto; }
+  #v-doc > .nv > .nd { height: auto; }
+}

@@ -140,7 +140,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `site workflow` | `site-workflow.json` | (none) |
 | `status` | `status.json` | `doc`, `current`, `main`, `steps`, `placeholders`, `image_maker`, `image_maker_params`, `problems` |
 | `sync` | `sync.json` | `branch`, `pulled`, `pushed`, `ahead`, `behind` |
-| `template adopt` | `template-adopt.json` | `doc`, `template`, `version`, `mode`, `from`, `stale`, `replay_calls` |
+| `template adopt` | `template-adopt.json` | `doc`, `step`, `path`, `template`, `version`, `mode`, `from`, `stale`, `replay_calls`; `--plan`: `plan: true` and no `step` |
 | `template apply-edit` | `template-apply-edit.json` | `template`, `version`, `commit`, `pushed`, `changed`, `files`, `push_error`, `note`, `rebuilt`, `switch` |
 | `template backfill` | `template-backfill.json` | `csv`, `rows`, `adopted` |
 | `template diff` | `template-diff.json` | `doc`, `template`, `version`, `latest_version`, `changed` |

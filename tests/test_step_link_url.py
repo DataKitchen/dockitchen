@@ -133,7 +133,7 @@ def test_no_open_line_for_a_deleted_document(capsys, ws, listener):
 def test_every_step_making_schema_allows_url():
     from dockitchen.engine.stepcmd import STEP_MAKING
     for name in STEP_MAKING:
-        s = json.loads((SCHEMAS / f"{name}.json").read_text())
+        s = json.loads((SCHEMAS / f"{name.replace(' ', '-')}.json").read_text())
         branches = [s] + s.get("oneOf", [])
         props = [b["properties"] for b in branches if "path" in b.get("properties", {})]
         assert props, name

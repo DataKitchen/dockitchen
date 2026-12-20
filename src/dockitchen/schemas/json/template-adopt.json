@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "template adopt",
- "description": "`dockitchen template adopt <doc> <template> [--switch] --json`: put a document on a template.",
+ "description": "`dockitchen template adopt <doc> <template> [--switch] [--plan] --json`: put a document on a template (a step-making command: the step line), or with --switch --plan show what the switch would make stale, changing nothing.",
  "type": "object",
  "properties": {
   "code": {
@@ -25,6 +25,18 @@
   },
   "doc": {
    "type": "string"
+  },
+  "step": {
+   "type": "string",
+   "description": "the document's current step after the command (`seed` before its first step)"
+  },
+  "path": {
+   "type": "string",
+   "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
+  },
+  "url": {
+   "type": "string",
+   "description": "while `dockitchen serve --single-user` runs on the workspace: the step's page in the app (`http://127.0.0.1:<port>/docs/<doc>/steps/<step>`), also printed as the line `open: <url>` before the step line; left out when no such server runs"
   },
   "template": {
    "type": "string"
@@ -50,10 +62,14 @@
    "items": {
     "type": "string"
    },
-   "description": "the steps the adoption made stale"
+   "description": "the steps the adoption made stale (with --plan: would make stale)"
   },
   "replay_calls": {
    "type": "integer"
+  },
+  "plan": {
+   "type": "boolean",
+   "description": "--plan: nothing was changed; `stale` and `replay_calls` are what the switch would do"
   }
  },
  "required": [

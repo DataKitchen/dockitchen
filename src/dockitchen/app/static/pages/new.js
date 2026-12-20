@@ -7,9 +7,20 @@
    POST /api/templates/<t>/start {title, notes, inputs, draft, reviews}.
 
    The parts are functions of one writer object `w` (DK.newdoc.mount(container, opts) makes it), so a document's own
-   Notes view can reuse the template bar, the tools panel, its tabs and the foot with an existing document (opts.doc,
-   opts.foot). The title and notes are kept in this browser (DK.store) until the document is made, so a reload or a
-   detour to another page loses nothing. Workspace text reaches the page only through DK.el (textContent). */
+   Notes view (notes.js, /docs/<doc>/notes) reuses the template bar, the tools panel, its tabs and the foot with an
+   existing document. Its opts:
+     doc, title, notes, template, templateLabel   the document and what GET /api/docs/<doc>/notes said
+     tab            the tab it opens on ('think')
+     readOnly       someone else claims the document: the fields are read-only, nothing writes the notes
+     banner(w)      a node above the template bar (or null)
+     foot(w)        the panel's foot (DK.newdoc.foot is /new's; with a doc it drafts that document)
+     onChange(w, discrete)   an edit: typed (false) or put in by a tool, an angle or a source (true)
+     onBlur(w)      the title or the notes lost focus
+     onPick(w, name)         a template was picked (the Notes view's Switch)
+     beforeDraft()  a promise settled before Draft it posts (the Notes view saves first)
+   The template bar then says Switch, and the Template tab switches. For /new the title and notes are kept in this
+   browser (DK.store) until the document is made, so a reload or a detour to another page loses nothing. Workspace text
+   reaches the page only through DK.el (textContent). */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -45,23 +56,26 @@
       template: opts.template !== undefined ? opts.template : (saved.template || null),
       links: Array.isArray(saved.links) ? saved.links.filter(function (x) { return typeof x === 'string'; }) : [],
       templates: [], loaded: false, loadError: '',
-      tab: 'template', query: '', cat: 'All', reviews: true,
+      tab: opts.tab || 'template', query: '', cat: 'All', reviews: true, readOnly: !!opts.readOnly,
       suggested: null, helper: 'angles', results: {}, busy: {}, errs: {}, angle: null,
       sort: 'longest', examples: {}, exIdx: 0, exErr: '',
       source: null, footErr: '', starting: false, made: null,
       alive: true, ui: {}, opts: opts
     };
     w.tpl = function () { return w.templates.filter(function (t) { return t.name === w.template; })[0] || null; };
-    w.save = function () {
-      if (w.doc || w.made) return;     // made: the notes went into a document, keep no second copy
+    w.save = function (discrete) {
+      if (w.doc) { if (opts.onChange) opts.onChange(w, !!discrete); return; }      // the document's own page saves it
+      if (w.made) return;     // made: the notes went into a document, keep no second copy
       DK.store.set(STORE, JSON.stringify({ title: w.title, notes: w.notes, template: w.template, links: w.links }));
     };
     w.setNotes = function (text) {
+      if (w.readOnly) return;
       w.notes = text;
       if (w.ui.notes) { w.ui.notes.value = text; grow(w.ui.notes); }
-      w.save();
+      w.save(true);
     };
     w.pick = function (name) {
+      if (w.doc) { if (opts.onPick && !w.readOnly) opts.onPick(w, name); return; }
       w.template = name;
       w.footErr = '';
       w.save();
@@ -99,18 +113,21 @@
   }
 
   function templateBar(w) {
-    var t = w.tpl(), bar = el('div', 'nd-tbar' + (t ? ' picked' : ''));
+    var t = w.tpl(), picked = !!(t || (w.doc && w.opts.templateLabel)), bar = el('div', 'nd-tbar' + (picked ? ' picked' : ''));
     bar.append(el('span', 'nd-tlabel', 'Template'));
     var note = el('span', 'nd-tnote');
     if (t) note.textContent = t.label + ' · ' + templateDetail(t);
+    else if (picked) note.textContent = w.opts.templateLabel;
     else note.textContent = 'Required before you can draft.';
-    var b = button('btn' + (t ? '' : ' nd-choose'), t ? 'Change' : 'Choose a template', function () {
+    bar.append(note);
+    if (w.readOnly) return bar;
+    var b = button('btn' + (picked ? '' : ' nd-choose'), w.doc ? 'Switch' : t ? 'Change' : 'Choose a template', function () {
       w.tab = 'template';
       w.redraw();
       var s = document.getElementById('nd-tsearch');
       if (s) s.focus();
     });
-    bar.append(note, b);
+    bar.append(b);
     return bar;
   }
 
@@ -124,13 +141,18 @@
     ti.value = w.title;
     ti.setAttribute('autocomplete', 'off');
     ti.oninput = function () { w.title = ti.value; w.save(); };
+    ti.readOnly = w.readOnly;
     var nl = el('label', 'sr', 'Your notes'), na = el('textarea', 'nd-notes');
     nl.htmlFor = na.id = 'nd-notes';
     na.placeholder = 'Start writing. What happened? Who is it for? What do most people get wrong about it?';
     na.value = w.notes;
     na.oninput = function () { w.notes = na.value; grow(na); w.save(); };
+    na.readOnly = w.readOnly;
+    ti.onblur = na.onblur = function () { if (w.opts.onBlur) w.opts.onBlur(w); };
     w.ui.title = ti;
     w.ui.notes = na;
+    var top = w.opts.banner ? w.opts.banner(w) : null;
+    if (top) pageEl.append(top);
     pageEl.append(w.ui.bar, tl, ti, nl, na);
     col.append(pageEl);
     return col;
@@ -191,7 +213,9 @@
   function templateTab(w) {
     var box = el('div', 'nd-stack');
     var head = el('div');
-    head.append(el('h2', 'nd-h2', 'Pick a template'),
+    if (w.doc) head.append(el('h2', 'nd-h2', 'Switch the template'),
+      el('p', 'nd-lead', 'Pick another to see which steps go out of date and what a redraft costs. Nothing changes until you confirm.'));
+    else head.append(el('h2', 'nd-h2', 'Pick a template'),
       el('p', 'nd-lead', 'Required. It sets the reviewers, the voice, the shape and where it publishes.'));
     box.append(head, eyebrow('Suggested from your notes'));
     box.append(suggestions(w));
@@ -249,7 +273,7 @@
           o.append(el('span', 'nd-oname', t.label));
           var desc = t.error ? "Can't read this template: " + t.error : (t.description || '');
           if (desc) o.append(el('span', 'nd-odesc', desc));
-          if (t.error) o.disabled = true;
+          if (t.error || w.readOnly) o.disabled = true;
           else o.onclick = function () { w.pick(t.name); };
           grp.append(o);
         });
@@ -272,6 +296,7 @@
         var t = w.templates.filter(function (x) { return x.name === s.template; })[0];
         if (!t) return;
         var on = t.name === w.template, c = button('nd-card', null, function () { w.pick(t.name); });
+        if (w.readOnly) c.disabled = true;
         c.id = 'nd-sug-' + t.name;
         c.setAttribute('aria-pressed', String(on));
         var top = el('span', 'nd-cardtop');
@@ -334,7 +359,7 @@
     wrap.append(row);
     if (w.source) wrap.append(sourceForm(w, w.source));
     var t = w.tpl();
-    if (w.links.length && t && t.links_key) {
+    if (w.links.length && t && t.links_key && !w.doc) {
       var ul = el('ul', 'nd-links');
       w.links.forEach(function (u, i) {
         var li = el('li');
@@ -368,7 +393,7 @@
       field.type = 'url';
       field.placeholder = 'https://example.com/page';
       var t = w.tpl();
-      f.append(label, field, el('small', 'nd-muted', t && t.links_key ? 'It goes to the template\'s links.' : 'It is added to your notes.'));
+      f.append(label, field, el('small', 'nd-muted', t && t.links_key && !w.doc ? 'It goes to the template\'s links.' : 'It is added to your notes.'));
     } else {
       label = el('label', 'nd-eyebrow', kind === 'file' ? 'Paste the file, or choose one' : 'Paste the meeting notes');
       if (kind === 'file') {
@@ -397,7 +422,7 @@
       if (kind === 'link') {
         if (!/^https?:\/\/\S+$/i.test(v) && !/^\/\S*$/.test(v)) { err.textContent = 'A link starts with https://, http:// or /.'; err.hidden = false; return; }
         var t = w.tpl();
-        if (t && t.links_key) { if (w.links.indexOf(v) < 0) w.links.push(v); w.save(); }
+        if (t && t.links_key && !w.doc) { if (w.links.indexOf(v) < 0) w.links.push(v); w.save(); }
         else addToNotes(w, 'Link', v);
       } else {
         addToNotes(w, kind === 'file' ? 'Source: ' + (f.dataset.name || 'a file') : 'Meeting notes', v);
@@ -555,6 +580,7 @@
 
   function startLikeButton(w, e, cls) {
     var b = button(cls, 'Start my notes like this', function () { startLike(w, e); });
+    if (w.readOnly) { b.disabled = true; return b; }
     if (w.notes.trim()) {
       b.setAttribute('aria-disabled', 'true');
       b.title = 'Your notes are not empty. Clear them first.';
@@ -615,7 +641,7 @@
   }
 
   function startLike(w, e) {
-    if (w.notes.trim()) return;
+    if (w.notes.trim() || w.readOnly) return;
     var shape = shapeOf(e.brief);
     if (shape) w.setNotes(shape);
     else if (w.ui.notes) w.ui.notes.placeholder = String(e.brief).split('\n')[0].slice(0, 200);
@@ -739,31 +765,37 @@
       f.append(lab, go);
     }
     var p = el('p', 'nd-small');
-    var later = button('nd-link', 'Save notes, draft later', function () { draftIt(w, false); });
-    if (w.starting) later.disabled = true;
-    p.append('You confirm before anything runs. ', later);
+    if (w.doc) {        // the document exists: its canvas, not a second document
+      var open = el('a', null, 'Open canvas');
+      open.href = '/docs/' + encodeURIComponent(w.doc);
+      p.append('You confirm before anything runs. ', open);
+    } else {
+      var later = button('nd-link', 'Save notes, draft later', function () { draftIt(w, false); });
+      if (w.starting) later.disabled = true;
+      p.append('You confirm before anything runs. ', later);
+    }
     f.append(p);
     if (w.footErr) f.append(errLine(w.footErr));
     return f;
   }
 
-  function confirmDraft(t, reviews) {
-    var calls = reviews ? t.calls : t.calls_draft;
+  // the app's confirm (reuse.css's .ac-dlg box): o = {title, items: [text], cost, note, go}; resolves true or false.
+  // Focus starts on the go button and stays in the box; Escape and a click outside cancel.
+  function confirmBox(o) {
     return new Promise(function (resolve) {
       var opener = document.activeElement;
-      var scrim = el('div', 'ac-dlg'), box = el('div', 'cfbox'), h = el('h2', null, 'Write the first draft?');
+      var scrim = el('div', 'ac-dlg'), box = el('div', 'cfbox'), h = el('h2', null, o.title);
       h.id = 'nd-cf-t';
       scrim.setAttribute('role', 'dialog');
       scrim.setAttribute('aria-modal', 'true');
       scrim.setAttribute('aria-labelledby', 'nd-cf-t');
       var ul = el('ul', 'nd-cflist');
-      ul.append(el('li', null, 'A ' + t.label.toLowerCase() + ' is drafted from your title and notes.'));
-      if (reviews && t.reviewers.length) ul.append(el('li', null, 'Then ' + t.reviewers.join(', ') + ' review it. ' + (t.meta_line || '') + '.'));
-      else ul.append(el('li', null, 'No review round. You can run the reviewers later.'));
-      var row = el('div', 'row'), no = button('btn', 'Cancel'), go = button('btn pri', 'Write it now');
+      (o.items || []).forEach(function (it) { ul.append(el('li', null, it)); });
+      var row = el('div', 'row'), no = button('btn', 'Cancel'), go = button('btn pri', o.go);
       row.append(no, go);
-      box.append(h, ul, el('p', 'nd-cfcost', 'About ' + (calls === 1 ? '1 model call' : calls + ' model calls') + '.'),
-        el('p', null, 'The draft shows on the document\'s canvas when it is done. Progress is in Jobs.'), row);
+      box.append(h, ul, el('p', 'nd-cfcost', o.cost || ''));
+      if (o.note) box.append(el('p', null, o.note));
+      box.append(row);
       scrim.append(box);
       document.body.append(scrim);
       function key(e) {
@@ -784,6 +816,35 @@
     });
   }
 
+  function confirmDraft(t, reviews) {
+    var calls = reviews ? t.calls : t.calls_draft, items = ['A ' + t.label.toLowerCase() + ' is drafted from your title and notes.'];
+    if (reviews && t.reviewers.length) items.push('Then ' + t.reviewers.join(', ') + ' review it. ' + (t.meta_line || '') + '.');
+    else items.push('No review round. You can run the reviewers later.');
+    return confirmBox({ title: 'Write the first draft?', items: items, go: 'Write it now',
+      cost: 'About ' + (calls === 1 ? '1 model call' : calls + ' model calls') + '.',
+      note: 'The draft shows on the document\'s canvas when it is done. Progress is in Jobs.' });
+  }
+
+  // the Notes view's Draft it: the document exists, so the existing draft route drafts it (its notes saved first)
+  function draftDoc(w, t, reviews) {
+    confirmDraft(t, reviews).then(function (ok) {
+      if (!ok || !w.alive) return;
+      w.starting = true;
+      w.redraw();
+      var url = '/api/docs/' + encodeURIComponent(w.doc) + '/draft';
+      Promise.resolve(w.opts.beforeDraft ? w.opts.beforeDraft() : null)
+        .then(function () { return DK.api(url, { method: 'POST', body: { reviews: reviews } }); })
+        .then(function () {
+          if (DK.jobs && DK.jobs.refresh) DK.jobs.refresh().catch(function () {});
+          if (w.alive) DK.go('/docs/' + encodeURIComponent(w.doc));
+        }, function (e) {
+          w.starting = false;
+          w.footErr = (e && e.error) || 'The draft did not start.';
+          w.redraw();
+        });
+    });
+  }
+
   function draftIt(w, draft) {
     var t = w.tpl();
     if (w.made || w.starting) return;      // one document per page: a retry would make <slug>-2
@@ -792,6 +853,7 @@
     if (!t.notes_key) { w.footErr = t.label + ' has no input for notes.'; w.redraw(); return; }
     if (!w.title.trim()) { w.footErr = 'Give it a working title first.'; w.redraw(); if (w.ui.title) w.ui.title.focus(); return; }
     var reviews = w.reviews;
+    if (w.doc) { if (draft && !w.readOnly) draftDoc(w, t, reviews); return; }
     (draft ? confirmDraft(t, reviews) : Promise.resolve(true)).then(function (ok) {
       if (!ok || !w.alive) return;
       var inputs = {};
@@ -832,7 +894,7 @@
         w.templates = (r.templates || []).slice().sort(function (a, b) { return String(a.label).localeCompare(String(b.label)); });
         w.loaded = true;
         w.loadError = '';
-        if (w.template && !w.tpl()) w.template = null;
+        if (w.template && !w.tpl() && !w.doc) w.template = null;      // a document keeps its own, listed or not
         w.redraw();
       }, function (e) {
         w.loaded = true;
@@ -845,7 +907,7 @@
   }
 
   DK.newdoc = { mount: mount, templateBar: templateBar, toolsPanel: toolsPanel, tabs: tabsRow, foot: foot,
-                shapeOf: shapeOf };
+                confirm: confirmBox, shapeOf: shapeOf };
 
   var onTemplates = null;
   DK.page('new', {
