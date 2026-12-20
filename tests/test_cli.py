@@ -583,12 +583,28 @@ def test_drop_refuses_in_a_whole_published_document_but_clears_a_failed_publish_
     pub = doc_paths(DOC).root / "published.json"
     pub.write_text(json.dumps({"site_draft:main": {"path": "/x/sites/main/demo.md", "step": "s001"}}))
     assert cli("add", DOC, "revise", "--after", "s001", "--body", "More.")[0] == 0               # s002
-    code, out = cli("drop", DOC, "s002")
-    assert code == 2 and "a published document cannot be deleted from" in out
-    # the server drops a publish step that failed (publish_queue.process_one): it never ran, nothing names it
-    assert cli("add", DOC, "publish", "--publisher", "site_draft", "--after", "s001")[0] == 0     # s003
+    assert cli("add", DOC, "revise", "--after", "s002", "--body", "Even more.")[0] == 0          # s003
+    for s in ("s001", "s002"):              # a step that ran; an unrun step with a step after it
+        code, out = cli("drop", DOC, s)
+        assert code == 2 and f"cannot drop {s}: this document is published to the website (site_draft:main); " \
+                             "a published document cannot be deleted from" in out, (s, out)
+    # 0.5.1: an unrun step with nothing after it changes nothing the website shows (a refused job's added step)
     code, out = cli("drop", DOC, "s003")
     assert code == 0, out
+    # ...unless published.json names it
+    assert cli("add", DOC, "revise", "--after", "s002", "--body", "Again.")[0] == 0
+    named = get_current(DOC)
+    pub.write_text(json.dumps({"site_draft:main": {"path": "/x/sites/main/demo.md", "step": named}}))
+    code, out = cli("drop", DOC, named)
+    assert code == 2 and "a published document cannot be deleted from" in out
+    pub.write_text(json.dumps({"site_draft:main": {"path": "/x/sites/main/demo.md", "step": "s001"}}))
+    # the server drops a publish step that failed (publish_queue.process_one): it never ran, nothing names it
+    assert cli("add", DOC, "publish", "--publisher", "site_draft", "--after", "s001")[0] == 0
+    code, out = cli("drop", DOC, get_current(DOC))
+    assert code == 0, out
+    # prune keeps the whole-document lock, unrun leaf or not
+    code, out = cli("prune", DOC, named, "--yes")
+    assert code == 2 and f"cannot delete from {named}" in out
 
 
 def test_dropped_version_publish_step_still_locks_the_version(drafted):

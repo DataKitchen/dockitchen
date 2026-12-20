@@ -2226,9 +2226,14 @@ def cmd_drop(args) -> int:
     # A drop changes the text of every step after it, so the delete lock applies. Except a publish step that failed
     # (it never ran and no published.json entry names it; publish_queue drops it): it holds no text and passes its
     # parent's document through, so dropping it changes nothing.
-    failed = (st is not None and st.action == "publish" and store.latest_run(args.doc, args.step) is None
-              and args.step not in _published_steps(args.doc))
-    if st is not None and not failed:
+    unrun = st is not None and store.latest_run(args.doc, args.step) is None \
+        and args.step not in _published_steps(args.doc)
+    failed = unrun and st.action == "publish"
+    # A step that never ran, with nothing after it, that is not a website publish step (a refused job's added step,
+    # which Run it drops before the job starts again): it holds no text the website could show, so the lock does not
+    # apply either. `prune` keeps the lock.
+    leaf = unrun and not g.descendants(args.step) and not (st.action == "publish" and st.publisher in _site_publishers())
+    if st is not None and not failed and not leaf:
         block = _web_publish_block(args.doc, g, args.step)
         if block:
             raise BadInput(f"cannot drop {args.step}: {block}")

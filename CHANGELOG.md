@@ -11,6 +11,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   start. A bad rule stops the start with a message that names the config file. Before, the rule failed only when an
   event fired, so the alert was never sent.
 - Fixed: the `notify:` examples in `docs/server/notifications.md` and `docs/reference/workspace-file.md` work as written.
+- Fixed: **Run it** on a refused job failed on a document published before versions (a `published.json` website entry
+  without `head`). The website lock refused to drop the step the job had added, so the job could not restart and the
+  unrun step stayed. `drop` now allows a step that never ran, has no steps after it, and is not published. `prune`,
+  and dropping a step that ran or has steps after it, are refused as before.
 
 ## 0.5.0 (2026-12-21)
 
