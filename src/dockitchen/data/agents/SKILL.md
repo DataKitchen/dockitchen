@@ -12,7 +12,7 @@ person's name on it.
 
 ## Before anything
 
-Call `workspace` once at the start of a session. This skill is version 0.5.0.
+Call `workspace` once at the start of a session. This skill is version 0.5.1.
 
 - If the DocKitchen tools are not there (no `workspace`, `list_documents` ...), the server is not connected. Tell the
   user to add it and sign in: with the plugin, set `DOCKITCHEN_URL` to the server's address and restart Claude Code;

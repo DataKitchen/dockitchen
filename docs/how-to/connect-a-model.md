@@ -21,7 +21,7 @@ An extra is installed with the command, from the repo (the package is not on PyP
 setup-git` first while the repo is private), naming the extras you want:
 
 ```
-uv tool install "dockitchen[anthropic,keyring] @ git+https://github.com/DataKitchen/dockitchen@v0.5.0"
+uv tool install "dockitchen[anthropic,keyring] @ git+https://github.com/DataKitchen/dockitchen@v0.5.1"
 ```
 
 `dockitchen connect model` lists every backend and whether it is ready, with no network call. `dockitchen doctor`
