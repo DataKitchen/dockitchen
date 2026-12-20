@@ -11,7 +11,9 @@
    existing document. Its opts:
      doc, title, notes, template, templateLabel   the document and what GET /api/docs/<doc>/notes said
      tab            the tab it opens on ('think')
-     readOnly       someone else claims the document: the fields are read-only, nothing writes the notes
+     readOnly       someone else claims the document: the fields are read-only, nothing writes the notes, no template
+                    can be picked
+     lockFields     the fields only are read-only (a document with no template has no notes inputs yet)
      banner(w)      a node above the template bar (or null)
      foot(w)        the panel's foot (DK.newdoc.foot is /new's; with a doc it drafts that document)
      onChange(w, discrete)   an edit: typed (false) or put in by a tool, an angle or a source (true)
@@ -57,6 +59,7 @@
       links: Array.isArray(saved.links) ? saved.links.filter(function (x) { return typeof x === 'string'; }) : [],
       templates: [], loaded: false, loadError: '',
       tab: opts.tab || 'template', query: '', cat: 'All', reviews: true, readOnly: !!opts.readOnly,
+      locked: !!(opts.readOnly || opts.lockFields),
       suggested: null, helper: 'angles', results: {}, busy: {}, errs: {}, angle: null,
       sort: 'longest', examples: {}, exIdx: 0, exErr: '',
       source: null, footErr: '', starting: false, made: null,
@@ -69,7 +72,7 @@
       DK.store.set(STORE, JSON.stringify({ title: w.title, notes: w.notes, template: w.template, links: w.links }));
     };
     w.setNotes = function (text) {
-      if (w.readOnly) return;
+      if (w.locked) return;
       w.notes = text;
       if (w.ui.notes) { w.ui.notes.value = text; grow(w.ui.notes); }
       w.save(true);
@@ -121,7 +124,7 @@
     else note.textContent = 'Required before you can draft.';
     bar.append(note);
     if (w.readOnly) return bar;
-    var b = button('btn' + (picked ? '' : ' nd-choose'), w.doc ? 'Switch' : t ? 'Change' : 'Choose a template', function () {
+    var b = button('btn' + (picked ? '' : ' nd-choose'), w.doc ? (picked ? 'Switch' : 'Attach a template') : t ? 'Change' : 'Choose a template', function () {
       w.tab = 'template';
       w.redraw();
       var s = document.getElementById('nd-tsearch');
@@ -141,13 +144,13 @@
     ti.value = w.title;
     ti.setAttribute('autocomplete', 'off');
     ti.oninput = function () { w.title = ti.value; w.save(); };
-    ti.readOnly = w.readOnly;
+    ti.readOnly = w.locked;
     var nl = el('label', 'sr', 'Your notes'), na = el('textarea', 'nd-notes');
     nl.htmlFor = na.id = 'nd-notes';
     na.placeholder = 'Start writing. What happened? Who is it for? What do most people get wrong about it?';
     na.value = w.notes;
     na.oninput = function () { w.notes = na.value; grow(na); w.save(); };
-    na.readOnly = w.readOnly;
+    na.readOnly = w.locked;
     ti.onblur = na.onblur = function () { if (w.opts.onBlur) w.opts.onBlur(w); };
     w.ui.title = ti;
     w.ui.notes = na;
@@ -213,7 +216,9 @@
   function templateTab(w) {
     var box = el('div', 'nd-stack');
     var head = el('div');
-    if (w.doc) head.append(el('h2', 'nd-h2', 'Switch the template'),
+    if (w.doc && !w.template) head.append(el('h2', 'nd-h2', 'Attach a template'),
+      el('p', 'nd-lead', 'This document has none yet. Pick one; it shows what goes out of date first, if anything. Nothing reruns.'));
+    else if (w.doc) head.append(el('h2', 'nd-h2', 'Switch the template'),
       el('p', 'nd-lead', 'Pick another to see which steps go out of date and what a redraft costs. Nothing changes until you confirm.'));
     else head.append(el('h2', 'nd-h2', 'Pick a template'),
       el('p', 'nd-lead', 'Required. It sets the reviewers, the voice, the shape and where it publishes.'));
@@ -580,7 +585,7 @@
 
   function startLikeButton(w, e, cls) {
     var b = button(cls, 'Start my notes like this', function () { startLike(w, e); });
-    if (w.readOnly) { b.disabled = true; return b; }
+    if (w.locked) { b.disabled = true; return b; }
     if (w.notes.trim()) {
       b.setAttribute('aria-disabled', 'true');
       b.title = 'Your notes are not empty. Clear them first.';
@@ -641,7 +646,7 @@
   }
 
   function startLike(w, e) {
-    if (w.notes.trim() || w.readOnly) return;
+    if (w.notes.trim() || w.locked) return;
     var shape = shapeOf(e.brief);
     if (shape) w.setNotes(shape);
     else if (w.ui.notes) w.ui.notes.placeholder = String(e.brief).split('\n')[0].slice(0, 200);

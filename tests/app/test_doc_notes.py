@@ -53,6 +53,8 @@ def ws(tmp_path_factory):
     for doc in ("noted", "claimed", "redrafted", "spied", "switched", "planned", "held"):
         _new_drafted(f, doc)
     _js(f, "new", "fresh", "--template", "article", "--input", "title=Not drafted yet")
+    _js(f, "new", "bare")                       # no template (made before every document had one)
+    _js(f, "new", "bare-api")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "article documents")):
         subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=env)
@@ -321,3 +323,68 @@ def test_draft_an_existing_document_without_reviewers(ws, app, started):
     _ok(post(app, "/api/docs/fresh/draft", {}))
     assert started.jobs[0]["calls"][1] == ["run", "fresh", "{step}"]
     assert post(app, "/api/docs/fresh/draft", {"reviews": "no"}).status == 400
+
+
+def _tree(ws, doc) -> dict:
+    root = ws.docs / doc
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_adopt_plan_never_touches_the_document(ws, monkeypatch):
+    """The plan is worked out in a temporary folder: the document's files and git status are byte for byte the same
+    afterwards, also when counting the cost fails halfway."""
+    from dockitchen import workspace
+    from dockitchen.engine import template_cli
+    workspace._load.cache_clear()
+    doc = "planned"
+    before, status = _tree(ws, doc), _dirty(ws, doc)
+    res, stale, calls = template_cli._adopt_plan(doc, "post")
+    assert res["mode"] == "switch" and stale == ["s001"] and calls >= 1
+    assert _tree(ws, doc) == before and _dirty(ws, doc) == status
+    real, n = template_cli._replay_cost, []
+
+    def boom(d):
+        n.append(d)
+        if len(n) == 2:          # the count with the candidate snapshot in place
+            raise RuntimeError("the cost could not be counted")
+        return real(d)
+    monkeypatch.setattr(template_cli, "_replay_cost", boom)
+    with pytest.raises(RuntimeError):
+        template_cli._adopt_plan(doc, "post")
+    assert len(n) == 2 and _tree(ws, doc) == before and _dirty(ws, doc) == status
+    from dockitchen.engine import templates_lib as tl
+    assert tl.snapshot_dir(doc) == ws.docs / doc / "recipe" / "template"      # the override is gone
+
+
+def test_adopt_plan_for_a_document_with_no_template(ws):
+    before = _tree(ws, "bare")
+    out = _js(ws, "template", "adopt", "bare", "article", "--plan")
+    assert out["plan"] is True and out["mode"] == "baseline" and out["stale"] == [] and "from" not in out
+    assert _tree(ws, "bare") == before
+
+
+def test_attach_a_template_through_the_route(ws, app, monkeypatch):
+    """A document with no template (on a team document a local adopt is refused) gets one from the Notes view."""
+    doc = "bare-api"
+    seen = []
+    real = bridge.run_cli
+
+    def spy(argv, files=None, raise_on_error=True):
+        seen.append(list(argv))
+        return real(argv, files, raise_on_error)
+    monkeypatch.setattr(bridge, "run_cli", spy)
+    plan = _ok(post(app, f"/api/docs/{doc}/template", {"template": "article"}))
+    assert seen == [["template", "adopt", doc, "article", "--plan"]]
+    assert plan["from"] is None and plan["steps"] == 0 and plan["template_label"] == "Article"
+    assert not (ws.docs / doc / "recipe" / "template").exists()
+    out = _ok(post(app, f"/api/docs/{doc}/template", {"template": "article", "yes": True}))
+    assert seen[-1] == ["--respect-claims", "template", "adopt", doc, "article"]
+    assert out["template"] == "article" and _snapshot(ws, doc)["template"] == "article"
+
+
+def test_reuse_points_at_attach_a_template(ws):
+    from dockitchen.app.api import reuse
+    from dockitchen.app.routes import ApiError
+    with pytest.raises(ApiError) as e:
+        reuse._need_template("bare")
+    assert "Attach a template on its Notes view (/docs/bare/notes)" in e.value.message

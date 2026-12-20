@@ -10,8 +10,8 @@ command and may stand anywhere on the line; see [the user config](user-config.md
   steps refuse, with exit 2 and before it writes anything, when someone else has claimed the document. Without it
   the command only warns. See [`dockitchen claim`](#dockitchen-claim).
 - **The step line.** A command that makes steps (`new`, `set-inputs`, `add`, `run`, `replay`, `improve`, `loop`,
-  `branch`, `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish`
-  of a step or `--to`, `template adopt` without `--plan`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
+  `branch`, `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`,
+  `publish` of a step or `--to`, `template adopt` without `--plan`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
   the command and `<folder>` its folder, relative to the workspace root (`<docs>/<doc>/build/<id>`;
   `<docs>/<doc>/recipe` for `seed`), or absolute when the documents folder is outside the root. With `--json` the
   same are the keys `doc`, `step` and `path`.
@@ -431,9 +431,11 @@ template gets the template's snapshot (`recipe/template/`) marked legacy, and no
 replaces the template of a document that has one; the seed and the steps stay, and the steps that depend on the
 template go out of date (it prints them and the replay's model calls; `replay <doc> seed` reruns them). It reruns
 nothing either way. It makes steps in the sense above: the step line, the claims check under `--respect-claims`,
-and under `git.sync: auto` a pull, a commit and a push. `--switch --plan` changes nothing: it prints the steps the
-switch would put out of date and what a replay would cost, and `--json` adds `plan: true`. The app's Notes view
-shows that plan before its **Switch** runs the command.
+and under `git.sync: auto` a pull, a commit and a push; on a team document it is refused locally, like every such
+command. `--plan` (with `--switch` for a document that has a template) changes nothing: it prints the steps the
+adoption would put out of date and what a replay would cost, working them out from a copy of the new snapshot in a
+temporary folder, never in the document's own; `--json` adds `plan: true`. The app's Notes view shows that plan
+before its **Switch** (or, for a document with no template, **Attach a template**) runs the command.
 
 ### `dockitchen save-template`
 

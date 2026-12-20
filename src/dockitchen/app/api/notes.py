@@ -11,12 +11,14 @@ written from.
     POST /api/docs/{doc}/redraft    {yes}: without it the plan, `replay <doc> seed`'s JSON `steps` and `calls` ->
                                     {steps, calls, lines}; with `yes: true` the replay as a job ->
                                     {job, status, doc, estimate_calls}
-    POST /api/docs/{doc}/template   {template, yes}: Switch template (Task 48c part 2). Without `yes` the plan,
-                                    `template adopt <doc> <t> --switch --plan` -> {template, template_label, from,
-                                    from_label, stale, steps, calls}; it writes nothing. With `yes: true`
-                                    `--respect-claims template adopt <doc> <t> --switch` (a step-making command, so a
-                                    server commits it) -> answers as GET notes. Switching reruns nothing: the steps
-                                    the plan named go out of date, and Redraft reruns them.
+    POST /api/docs/{doc}/template   {template, yes}: Switch template, or Attach a template to a document that has
+                                    none (Task 48c part 2). Without `yes` the plan, `template adopt <doc> <t>
+                                    [--switch] --plan` -> {template, template_label, from, from_label, stale, steps,
+                                    calls} (`from` null when attaching); it writes nothing. With `yes: true`
+                                    `--respect-claims template adopt <doc> <t> [--switch]` (a step-making command, so a
+                                    server commits it) -> answers as GET notes. Neither reruns anything: the steps
+                                    the plan named go out of date, and Redraft reruns them. On a team document this
+                                    is the only way to give it a template (a local `template adopt` is refused).
 
 Saving is a step-making command, so under `git.sync: auto` every save that changes something is a pull, a commit and
 a push. Two things keep that from becoming one commit per keystroke pause: a PUT whose title and notes equal what is
@@ -106,10 +108,16 @@ def save_notes(req: Request) -> dict:
                          {"inputs.yaml": yaml.safe_dump(given, allow_unicode=True, sort_keys=False)},
                          raise_on_error=False)
     if "error" in out:
-        msg = str(out["error"])
-        raise ApiError(409 if _CLAIMED.search(msg) or out.get("code") != 2 else 400, msg)
+        raise _refused(out)
     events.publish("doc", doc=doc)
     return _summary(doc)
+
+
+def _refused(out: dict) -> ApiError:
+    """A command's error as the answer: someone else's claim (exit 2, "is claimed by") is 409 like a stop (exit 1);
+    any other exit 2 is the request's mistake, 400."""
+    msg = str(out["error"])
+    return ApiError(409 if _CLAIMED.search(msg) or out.get("code") != 2 else 400, msg)
 
 
 @route("POST", "/api/docs/{doc}/redraft")
@@ -143,25 +151,23 @@ def switch_template(req: Request) -> dict:
         if name not in tl.list_templates():
             raise ApiError(404, f"There is no template {name}.")
         snap = tl.read_snapshot(doc)
-        if snap is None:
-            raise ApiError(409, f"{doc} was not made from a template, so it has none to switch")
-        if snap.name == name:
+        if snap is not None and snap.name == name:
             raise ApiError(409, f"{doc} is already on the {snap.label} template")
         try:
             label = tl.load(name)["label"]
         except tl.TemplateError as e:
             raise ApiError(400, str(e)) from None
-        old = (snap.name, snap.label)
+        old = (snap.name, snap.label) if snap is not None else (None, None)
+    switch = ["--switch"] if snap is not None else []      # none yet: a plain adopt attaches it
     if not yes:
-        plan = bridge.run_cli(["template", "adopt", doc, name, "--switch", "--plan"])
+        plan = bridge.run_cli(["template", "adopt", doc, name, *switch, "--plan"])
         stale = [s for s in plan.get("stale") or [] if isinstance(s, str)]
         calls = plan["replay_calls"] if isinstance(plan.get("replay_calls"), int) else 0
         return {"template": name, "template_label": label, "from": old[0], "from_label": old[1], "stale": stale,
                 "steps": len(stale), "calls": calls}
     _no_live_job(doc)
-    out = bridge.run_cli(["--respect-claims", "template", "adopt", doc, name, "--switch"], raise_on_error=False)
+    out = bridge.run_cli(["--respect-claims", "template", "adopt", doc, name, *switch], raise_on_error=False)
     if "error" in out:
-        msg = str(out["error"])
-        raise ApiError(409 if _CLAIMED.search(msg) or out.get("code") != 2 else 400, msg)
+        raise _refused(out)
     events.publish("doc", doc=doc)
     return _summary(doc)

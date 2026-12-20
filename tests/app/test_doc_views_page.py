@@ -23,8 +23,9 @@ def vws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("docviews"))
     _article(f)
     _column(f)
-    for doc in ("viewed", "edited", "saved", "redraftv", "switchv", "claimedv"):
+    for doc in ("viewed", "edited", "saved", "redraftv", "switchv", "claimedv", "failsave"):
         _new_drafted(f, doc)
+    _js(f, "new", "bare")                   # no template
     inputs = f.root.parent / "undrafted-inputs.yaml"
     inputs.write_text(yaml.safe_dump({"title": "Drafted later", "brief": "Some notes, no draft yet."}))
     _js(f, "new", "undrafted", "--template", "article", "--inputs-file", str(inputs))
@@ -283,3 +284,47 @@ def test_notes_view_claimed_is_read_only(page, vproc, vws):
     page.locator("#nd-title").focus()
     page.wait_for_timeout(300)
     assert page.locator("#nd-notes").input_value() == NOTES and puts == []
+
+
+def test_notes_view_stops_when_the_save_fails(page, vproc):
+    """Redraft, Switch and Draft it save first; a failed save stops them with the reason, before any plan or job."""
+    doc = "failsave"
+    page.route(f"**/api/docs/{doc}/notes", lambda route: route.fulfill(
+        status=500, content_type="application/json", body=json.dumps({"error": "the disk is full"}))
+        if route.request.method == "PUT" else route.continue_())
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" and f"/api/docs/{doc}/" in r.url else None)
+    put = request(vproc.port, "PUT", f"/api/docs/{doc}/notes", write_headers(vproc),
+                  json.dumps({"title": TITLE, "notes": NOTES + "\n\nChanged once."}))
+    assert put.json()["changed"] is True
+    open_notes(page, vproc, doc)
+    page.locator("#nd-notes").fill(NOTES + "\n\nChanged on screen, never saved.")
+    page.locator(".nd-foot button", has_text="Redraft from these notes").click()
+    err = page.locator(".nd-foot [role=alert]")
+    err.wait_for()
+    assert "The notes were not saved (the disk is full), so nothing ran." in err.inner_text()
+    assert page.locator(".ac-dlg").count() == 0 and posts == []
+    assert "Not saved: the disk is full" in page.locator("#nv-save").inner_text()
+    # Switch stops the same way
+    page.locator(".nd-tbar button", has_text="Switch").click()
+    page.locator(".nd-tlist [role=option]", has_text="Column").click()
+    page.wait_for_function("() => (document.querySelector('.nd-foot [role=alert]') || {}).textContent"
+                           " && document.querySelector('.nd-foot [role=alert]').textContent.includes('not saved')")
+    assert page.locator(".ac-dlg").count() == 0 and posts == []
+    assert notes_api(vproc, doc)["template"] == "article"
+
+
+def test_notes_view_attach_a_template(page, vproc):
+    """A document with no template: read-only fields, Attach a template, and an attach that puts nothing out of date
+    runs without a confirm."""
+    open_notes(page, vproc, "bare")
+    assert "has no template yet" in page.locator(".nv-claim").inner_text()
+    assert page.locator("#nd-notes").evaluate("(e) => e.readOnly") is True
+    assert page.locator("#nd-tab-template").get_attribute("aria-selected") == "true"
+    assert page.locator(".nd-tbar button").inner_text() == "Attach a template"
+    page.locator(".nd-tlist [role=option]", has_text="Article").click()
+    page.wait_for_function("() => document.querySelector('.nd-tbar') && document.querySelector('.nd-tbar').textContent.includes('Article')"
+                           " && !!document.querySelector('#v-doc[data-notes-drawn]')")
+    assert page.locator(".ac-dlg").count() == 0
+    assert notes_api(vproc, "bare")["template"] == "article"
+    assert page.locator(".nd-tbar button").inner_text() == "Switch"

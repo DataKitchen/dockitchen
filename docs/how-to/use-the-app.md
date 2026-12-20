@@ -67,7 +67,9 @@ A document has three views, in tabs under its title (`Documents / <title>`):
   "Saved". When they differ from what the draft was made from, the foot says "Notes changed since the draft · N steps
   out of date" and offers **Redraft from these notes**; otherwise it says "Notes match the draft". **Switch** on the
   template bar moves the document to another template (pick it on the **Template** tab), after it shows which steps
-  go out of date and what a redraft costs. A document that was never drafted has no banner, and its foot offers
+  go out of date and what a redraft costs. If saving the notes fails, Redraft, Switch and Draft it stop and say why,
+  so nothing runs from notes you did not save. A document with no template has read-only notes and offers **Attach a
+  template** instead of Switch. A document that was never drafted has no banner, and its foot offers
   **Draft it**, with **Include reviewers when I draft it**, as on the New document page. While someone else claims the
   document, its Notes view says so and is read-only.
 - **Canvas**: the flow of steps and the latest text (below). The first card is the **Notes** card: the title, the

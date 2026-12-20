@@ -14,8 +14,13 @@
    - Saving (notes.py's rule): when the title or the notes lose focus, before the page is left (another page, a reload,
      the tab hidden), and after 10 s without typing as a backstop; never per keystroke. A save with nothing changed
      sends nothing. The header says "Saving…" / "Saved" (#nv-save, a status line).
+     Redraft, Switch and Draft it save first and stop with the reason when that save failed or was skipped (an empty
+     title), so nothing ever runs from notes other than the ones on screen.
    - Switch (the template bar): pick another template on the Template tab; the confirm shows what goes out of date and
-     what a redraft costs (`template adopt --switch --plan`), and only then does it switch.
+     what a redraft costs (`template adopt --switch --plan`), and only then does it switch. A document with no template
+     (its fields read-only: it has no notes inputs) gets Attach a template instead, opening on the Template tab: the
+     same route with a plain adopt, which asks first only when it would put a step out of date. On a team document it
+     is the only way to give one a template, since a local `template adopt` is refused.
    - Someone else's claim: the page opens read-only with the claim in words; nothing on it writes.
    Workspace text reaches the page only through DK.el (textContent). */
 (function () {
@@ -41,6 +46,7 @@
       n = el('span', 'jprog roline nvsave'); n.id = 'nv-save';
       n.setAttribute('role', 'status');
       var chip = document.getElementById('c-status');
+      if (!chip) return;
       chip.parentNode.insertBefore(n, chip.nextSibling);
     }
     n.textContent = text; n.title = text;
@@ -49,38 +55,61 @@
   // ---- saving ----
   function dirty(st) {
     var w = st.w;
-    return !!w && !st.data.claimed && (w.title.trim() !== st.saved.title || w.notes.trim() !== st.saved.notes);
+    return !!w && !w.locked && (w.title.trim() !== st.saved.title || w.notes.trim() !== st.saved.notes);
   }
 
+  // resolves true when what is on screen is saved (or nothing needed saving), false when it is not: a failed PUT, or
+  // a title left empty. A save asked for while one is in flight runs after it (keepalive if either asked for it).
   function save(st, leaving) {
     clearTimeout(st.timer);
-    if (st.saving) { st.again = true; return st.saving; }
-    if (!dirty(st)) return Promise.resolve();
+    if (st.saving) { st.again = true; st.againLeaving = st.againLeaving || !!leaving; return st.saving; }
+    if (!dirty(st)) return Promise.resolve(true);
     var w = st.w;
-    if (!w.title.trim()) { status(st, 'Not saved: give it a working title'); return Promise.resolve(); }
+    if (!w.title.trim()) {
+      st.lastErr = 'give it a working title';
+      status(st, 'Not saved: give it a working title');
+      return Promise.resolve(false);
+    }
     status(st, 'Saving…');
     st.saving = DK.api(url(st, 'notes'), { method: 'PUT', body: { title: w.title, notes: w.notes }, keepalive: !!leaving })
       .then(function (d) {
         st.saved = { title: d.title, notes: d.notes };
-        if (S !== st) return;
+        if (S !== st) return true;
         var moved = d.changed !== st.data.changed || d.stale_steps !== st.data.stale_steps;
         st.data = d;
         status(st, 'Saved');
         DK.docbar.set({ title: d.title || st.doc });
         views(st);
         if (moved) w.redraw();         // only when the foot says something else: a redraw under a click would eat it
+        return true;
       }, function (e) {
-        status(st, 'Not saved: ' + ((e && e.error) || 'try again'));
+        st.lastErr = (e && e.error) || 'try again';
+        status(st, 'Not saved: ' + st.lastErr);
+        return false;
       })
-      .then(function () {
+      .then(function (ok) {
         st.saving = null;
-        if (st.again) { st.again = false; return save(st, leaving); }
+        if (st.again) {
+          var l = st.againLeaving;
+          st.again = st.againLeaving = false;
+          return save(st, l);
+        }
+        return ok;
       });
     return st.saving;
   }
 
+  // before Redraft, Switch and Draft it: the notes on screen are saved, or the action stops with why (a replay must
+  // never run from notes other than the ones on screen)
+  function saved(st) {
+    return save(st).then(function (ok) {
+      if (!ok) throw { error: 'The notes were not saved (' + (st.lastErr || 'try again') + '), so nothing ran. ' +
+        'Fix that and try again.' };
+    });
+  }
+
   function edited(st, discrete) {
-    if (S !== st || st.data.claimed) return;
+    if (S !== st || !st.w || st.w.locked) return;
     clearTimeout(st.timer);
     if (discrete) { save(st); return; }          // an angle or a source put in: one edit, saved now
     status(st, '');
@@ -98,6 +127,12 @@
       var c = el('p', 'nv-claim', d.claimed + '. These notes are read-only until the claim ends.');
       c.setAttribute('role', 'status');
       box.append(c);
+    }
+    if (!d.template && !d.claimed) {
+      var n = el('p', 'nv-claim', 'This document has no template yet, so its notes cannot be edited here. ');
+      n.append(el('b', null, 'Attach a template'), ' gives it one; nothing reruns.');
+      n.setAttribute('role', 'status');
+      box.append(n);
     }
     if (d.drafted) {
       var b = el('div', 'nv-banner');
@@ -161,7 +196,7 @@
     w.footErr = '';
     st.busy = true;
     w.redraw();
-    save(st).then(function () {
+    saved(st).then(function () {
       return DK.api(url(st, 'redraft'), { method: 'POST', body: { yes: false } });
     }).then(function (plan) {
       if (!plan.steps) throw { error: 'Nothing to redraft: no step reads the notes yet.' };
@@ -179,25 +214,30 @@
     }).catch(function (e) { failed(st, e, 'The redraft did not start. Try again.'); });
   }
 
-  // ---- Switch: the plan (what goes out of date, a redraft's cost) in the confirm, then the switch ----
+  // ---- Switch (or Attach a template, for a document with none): the plan in the confirm, then the switch. An attach
+  // that puts nothing out of date runs without asking: it costs nothing and reruns nothing. ----
   function switchTo(st, w, name) {
     if (st.busy || name === w.template) return;
+    var attach = !w.template;
     w.footErr = '';
     st.busy = true;
-    save(st).then(function () {
+    saved(st).then(function () {
       return DK.api(url(st, 'template'), { method: 'POST', body: { template: name } });
     }).then(function (plan) {
-      var items = ['From ' + plan.from_label + ' to ' + plan.template_label + '. Your title and notes stay as they are.'];
+      if (attach && !plan.steps) return true;
+      var items = [attach ? 'Put this document on ' + plan.template_label + '.'
+        : 'From ' + plan.from_label + ' to ' + plan.template_label + '. Your title and notes stay as they are.'];
       items.push(plan.steps ? DK.plural(plan.steps, 'step') + (plan.steps === 1 ? ' goes' : ' go') + ' out of date: ' + plan.stale.join(', ') +
         '. Nothing reruns until you choose Redraft.' : 'No step goes out of date.');
-      return DK.newdoc.confirm({ title: 'Switch to the ' + plan.template_label + ' template?', items: items,
-        cost: plan.steps ? 'A redraft afterwards: about ' + DK.plural(plan.calls, 'model call') + '.' : 'No model calls.',
-        go: 'Switch' });
+      return DK.newdoc.confirm({ title: (attach ? 'Attach the ' : 'Switch to the ') + plan.template_label + ' template?',
+        items: items, go: attach ? 'Attach' : 'Switch',
+        cost: plan.steps ? 'A redraft afterwards: about ' + DK.plural(plan.calls, 'model call') + '.' : 'No model calls.' });
     }).then(function (ok) {
       if (!ok) { st.busy = false; return; }
       return DK.api(url(st, 'template'), { method: 'POST', body: { template: name, yes: true } }).then(function (d) {
         st.busy = false;
         if (S !== st) return;
+        if (attach) { DK.rerender(); return; }        // the notes' inputs exist now: draw the page again from them
         st.data = d;
         st.saved = { title: d.title, notes: d.notes };
         w.template = d.template;
@@ -211,7 +251,7 @@
         views(st);
         w.redraw();
       });
-    }).catch(function (e) { failed(st, e, 'The template was not switched. Try again.'); });
+    }).catch(function (e) { failed(st, e, attach ? 'The template was not attached. Try again.' : 'The template was not switched. Try again.'); });
   }
 
   // ---- the page ----
@@ -225,13 +265,13 @@
     view.replaceChildren(wrap);
     st.w = DK.newdoc.mount(wrap, {
       doc: st.doc, title: d.title, notes: d.notes, template: d.template, templateLabel: d.template_label,
-      tab: 'think', readOnly: !!d.claimed,
+      tab: d.template ? 'think' : 'template', readOnly: !!d.claimed, lockFields: !d.template,
       banner: function () { return banner(st); },
       foot: function (w) { return foot(st, w); },
       onChange: function (w, discrete) { edited(st, discrete); },
       onBlur: function () { if (S === st) save(st); },
       onPick: function (w, name) { switchTo(st, w, name); },
-      beforeDraft: function () { return save(st); }
+      beforeDraft: function () { return saved(st); }
     });
     return st.w.reload().then(function () { if (S === st) view.dataset.notesDrawn = '1'; });
   }
@@ -246,7 +286,7 @@
       var view = DK.docView;
       if (S) leave();
       var st = { doc: params[0], data: { claimed: null }, saved: { title: '', notes: '' }, w: null, timer: null,
-                 saving: null, again: false, busy: false };
+                 saving: null, again: false, againLeaving: false, lastErr: '', busy: false };
       S = st;
       delete view.dataset.notesDrawn;
       view.replaceChildren();
