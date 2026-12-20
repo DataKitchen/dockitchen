@@ -10,12 +10,15 @@ from dockitchen import library
 INSTALL = f"uv tool install --force git+https://github.com/DataKitchen/dockitchen@v{dockitchen.__version__}"
 
 
-def test_install_line_matches_the_app_instructions_page():
-    """The same command as the app's Instructions page (instructions.js installLine) and the plugin docs."""
+def test_install_line_uses_the_app_instructions_repo():
+    """get_app's install line names the same repo as the app's Instructions page, which itself carries no install
+    line: it covers only the web app and the MCP (Task 49)."""
     from dockitchen import get_app
     js = (library.HERE / "app" / "static" / "pages" / "instructions.js").read_text()
-    assert f"var REPO = '{get_app.REPO}';" in js and "'uv tool install --force git+' + REPO + '@v'" in js
+    assert f"var REPO = '{get_app.REPO}';" in js
+    assert "uv tool install" not in js
     assert get_app.install_line("1.2.3") == f"uv tool install --force git+{get_app.REPO}@v1.2.3"
+    assert get_app.install_line(dockitchen.__version__) == INSTALL
 
 
 def _built(tmp_workspace) -> str:

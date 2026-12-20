@@ -86,17 +86,21 @@ text show them.
 | "try a shorter version and a warmer one" | `branch` (below) |
 | "loop this until the AI score is under 0.3" | `loop` (below) |
 | "pick the warm version" / "go back to sN" | `pick_version` |
-| "rerun from sN" / "the brief changed, redo it" | `replay` (below) |
+| "rerun from sN" | `replay` (below) |
+| "the brief changed, redo it" / "move this to the blog template" | send the user to the document's **Notes** view (below) |
 | "add this picture" / "make a hero image" / "take that image out" | `add_image` / `make_image` / `remove_image` (below) |
 | "publish it" | `request_publish` (below) |
 | "cancel that" | `job_cancel` |
 
 Some things are done in the web app, not through the tools: starting from notes with the **New document** page
 (templates suggested from the notes, angles, questions, examples), editing a voice, a reviewer or an image style
-(**Settings**), deleting a document, and approving code a workspace runs (**Run it**). Tell the user where; the page
-is `<server>/new` for a new document, and `open_document`'s link for a document. Templates are edited in neither: they
-are changed in the workspace's content repo, in git, and checked with `dockitchen test` there. Say so when the user
-asks to change one.
+(**Settings**), changing a document's title and notes, **Redraft from these notes**, and moving it to another template
+(**Switch**, or **Attach a template**) on the document's **Notes** view (`<server>/docs/<doc>/notes`), deleting a
+document, and approving code a workspace runs (**Run it**). Tell the user where; the page is `<server>/new` for a new
+document, and `open_document`'s link for a document. Template files are edited in neither: they are changed in the
+workspace's content repo, in git, and checked with `dockitchen test` there. Say so when the user asks to change one.
+Two web-app buttons add to templates: **Make this a rule** on a comment adds a must/never line to the document's
+template, and **Save as template…** makes a new one.
 
 ## Start a document
 

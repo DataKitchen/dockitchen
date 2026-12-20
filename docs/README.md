@@ -19,8 +19,8 @@ For the admin who installs and looks after a team's server.
 
 ## Author templates and plugins
 
-Templates, reviewers, steps, destinations and org packs live in the content repo. Some can also be edited in the web
-app; each page says where.
+Templates, reviewers, steps, destinations and org packs live in the content repo. Voices, reviewers and image styles
+can also be edited in the web app's **Settings**; templates cannot.
 
 - [Test a template](how-to/test-a-template.md)
 - [Write a reviewer](how-to/write-a-reviewer.md)

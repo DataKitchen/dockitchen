@@ -156,7 +156,7 @@
             'Green boxes are the document after a step. Dashed boxes have not run yet.']),
         P('Click a box to read it. Scroll or pinch to zoom, drag to pan, and press **Fit** to see everything. The bar at the top shows the status and one button for what comes next, such as **Write the first draft** for a document that has only a brief.'),
         H3('Templates'),
-        P('Templates are kept in the workspace\'s content repo, in git, and checked there with `dockitchen test`. This app shows them but does not edit them. Voices, reviewers and image styles can be edited in [Settings](/settings).')
+        P('Templates are kept in the workspace\'s content repo, in git, and checked there with `dockitchen test`. This app shows them but does not edit a template\'s files. Two buttons add to templates: **Make this a rule** on a comment adds a must/never line to the document\'s template, and **Save as template…** makes a new one. Voices, reviewers and image styles can be edited in [Settings](/settings).')
       );
     } },
     { id: 'review', nav: 'Review and change', title: 'Review and change', build: function (s) {
@@ -269,26 +269,27 @@
       ]);
       group('Write', [
         ['`new_document`', 'Start a document from a template, with its inputs.', '`doc`, `template`, `inputs` (optional)'],
-        ['`draft`', 'Draft the whole document from an instruction. Starts a job.', '`doc`, `instruction`'],
-        ['`run_step`', 'Run or re-run one step. Starts a job.', '`doc`, `step`, `no_review` (optional)'],
-        ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional)'],
-        ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`'],
-        ['`edit`', 'Change one paragraph, from the version you read it at; a conflict is answered, not written. No model call. Starts a job.', '`doc`, `version`, `paragraph`, `text`'],
+        ['`draft`', 'Draft the whole document from an instruction. Starts a job.', '`doc`, `instruction`, `version`'],
+        ['`run_step`', 'Run or re-run one step. Starts a job.', '`doc`, `step`, `no_review` (optional), `version`'],
+        ['`review`', 'Have the review panel read the document. Starts a job.', '`doc`, `after` (optional), `reviewers` (optional), `version`'],
+        ['`apply_points`', 'Apply the review points you chose, one per line. Starts a job.', '`doc`, `review_step`, `points`, `version`'],
+        ['`edit`', 'Change one paragraph, from the version you read it at; a conflict is answered, not written. No model call. Starts a job.', '`doc`, `version`, `paragraph`, `text`, `on_conflict` (optional)'],
         ['`rebuild`', 'Make the changes the open comments ask for, then resolve them. Starts a job.', '`doc`, `version`, `comments` (optional)']
       ]);
+      s.append(P('A write on an existing document names the `version` you read (the `main` step `status` reports); see `docs/reference/mcp-tools.md`, Document versions.'));
       group('Images', [
-        ['`add_image`', 'Put in a picture you have, as base64 `data` or an https `url`. No model call.', '`doc`, `target`, `alt`, then optional `caption`, `where`, `step`, `filename`; one of `url` or `data`'],
-        ['`make_image`', 'Have the document\'s image maker draw one, up to its `max_calls` model calls. Starts a job.', '`doc`, `target`, `description`, then optional `where`, `step`'],
-        ['`remove_image`', 'Take a picture or a placeholder out. No model call; its file stays.', '`doc`, `target`, `step` (optional)']
+        ['`add_image`', 'Put in a picture you have, as base64 `data` or an https `url`. No model call.', '`doc`, `target`, `alt`, `version`, then optional `caption`, `where`, `step`, `filename`; one of `url` or `data`'],
+        ['`make_image`', 'Have the document\'s image maker draw one, up to its `max_calls` model calls. Starts a job.', '`doc`, `target`, `description`, `version`, then optional `where`, `step`'],
+        ['`remove_image`', 'Take a picture or a placeholder out. No model call; its file stays.', '`doc`, `target`, `step` (optional), `version`']
       ]);
       group('Versions', [
-        ['`branch`', 'Try versions from a step, each from its own instruction, then review or loop them and pick one.', '`doc`, `step`, `versions`, `then`, `pick`, `resume` (all optional), `yes`'],
-        ['`loop`', 'Review and revise from a step until a condition holds, such as `ai_score<0.3`.', '`doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`'],
-        ['`replay`', 'Re-run a step and everything after it.', '`doc`, `step`, `stale_only` (optional), `yes`'],
-        ['`pick_version`', 'Make a step or a named version the current one.', '`doc`, `version`']
+        ['`branch`', 'Try versions from a step, each from its own instruction, then review or loop them and pick one.', '`doc`, `step`, `versions`, `then`, `pick`, `resume` (all optional), `yes`, `version`'],
+        ['`loop`', 'Review and revise from a step until a condition holds, such as `ai_score<0.3`.', '`doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`, `version`'],
+        ['`replay`', 'Re-run a step and everything after it.', '`doc`, `step`, `stale_only` (optional), `yes`, `version`'],
+        ['`pick_version`', 'Make a step or a named version the current one.', '`doc`, `version`, `document_version`']
       ]);
       group('Publish', [
-        ['`request_publish`', 'Publish a step to a destination. On this server it runs at once, as a job.', '`doc`, `target`, `step`, `settings` (all optional)']
+        ['`request_publish`', 'Publish a step to a destination. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`']
       ]);
       group('Comments and claims', [
         ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],
@@ -306,7 +307,7 @@
       ]);
       s.append(
         H3('Long steps run as jobs'),
-        OL(['`draft`, `run_step`, `review`, `apply_points`, `rebuild`, `make_image` and `request_publish` start a job and answer at once with its id. The job also shows in **Jobs** here.',
+        OL(['`draft`, `run_step`, `review`, `apply_points`, `edit`, `rebuild`, `make_image` and `request_publish` start a job and answer at once with its id. The job also shows in **Jobs** here.',
             'Call `job_status` until it is no longer `queued` or `running`.',
             'Call `job_result` for the step it made.']),
         P('`branch`, `loop` and `replay` answer their plan and its model calls with `yes: false` and change nothing. They start a job only with `yes: true`, so the agent shows you the plan and asks first. One job runs on a document at a time.'),

@@ -763,9 +763,9 @@ single-user server runs on a workspace, each step-making command prints `open: <
 
 The MCP is at `<public_url>/mcp` (`http://127.0.0.1:8765/mcp` single-user), over streamable HTTP. A client signs in
 with OAuth in the browser, or sends a personal access token (made on the app's Tokens page) as
-`Authorization: Bearer <token>`. See [Using it from AI tools](../how-to/use-it-from-ai-tools.md) and the
-[MCP tools reference](mcp-tools.md). See [Start, review and publish from the app](../how-to/use-the-app.md) for the
-app, and for running two instances.
+`Authorization: Bearer <token>`. See [Use it from Claude Code](../how-to/use-it-from-ai-tools.md) and the
+[MCP tools reference](mcp-tools.md), [Start, review and publish in the web app](../how-to/use-the-app.md) for the app,
+and [Two instances on one host](../server/install.md#two-instances-on-one-host).
 
 ### `dockitchen serve service install`
 
@@ -805,7 +805,7 @@ database's own tools.
 
 ### `dockitchen serve drain`
 
-`dockitchen serve drain [--config FILE | --instance NAME] [--wait SECONDS] [--json]` empties a running instance of
+`dockitchen serve drain [--config FILE | --instance NAME] [--wait SECONDS] [--off] [--json]` empties a running instance of
 jobs before an upgrade. It sets a drain mark in the instance's own database (so two instances on one machine drain
 separately): while it is set the server starts no new job. New jobs are still accepted and wait in the queue; the
 app's Jobs panel and the MCP `job_status` say "the server is being upgraded; your job is queued" for them, and
@@ -820,8 +820,8 @@ starting again. `--json` prints one object instead (`instance`, `drained`,
 start clears a mark left from before, and logs that it did. A stopped server is already drained: the command says so
 and exits 0. To upgrade, drain the instance, back it up (`dockitchen serve backup`), install the new dockitchen, restart
 the server (which clears the mark and upgrades the database), and check that `GET /api/version` names the new version
-with `"draining": false`; to roll back, reinstall the previous version and restore the backup with
-`dockitchen serve restore`.
+with `"draining": false`; to roll back, see [Upgrade a server](../server/upgrade.md#roll-back). 0.4.0 has no
+`serve drain` or `serve backup`: to upgrade from it, see [From 0.4.0](../server/upgrade.md#from-040).
 
 ## Security
 
@@ -915,9 +915,8 @@ error (exit 2).
 
 ## Windows
 
-DocKitchen supports Windows with Python 3.11 or later. In 0.1.0, the GitHub Action, the commands and inputs new in
-0.0.11 (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) and the MCP server's background jobs are not
-yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
+DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `dockitchen test`, `dockitchen ci`,
+`type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
 `uv tool install git+https://github.com/DataKitchen/dockitchen@v0.4.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
@@ -934,8 +933,9 @@ commands that use them.
 
 ## Git sync
 
-The workspace file's `git: {sync: manual|auto}` (default `manual`) decides what DocKitchen does with git when a page
-or chat changes a template, reviewer, voice or image style:
+The workspace file's `git: {sync: manual|auto}` (default `manual`) decides what DocKitchen does with git when the
+Settings page changes a voice, reviewer or image style, or a command changes a template (`template rule add`,
+`save-template`, `example add|remove`):
 
 - `manual`: it commits the change and stops. You pull and push.
 - `auto`: it runs `git pull --ff-only` before the change (a failure stops it: `pull failed: <git's message>; resolve
@@ -946,7 +946,8 @@ or chat changes a template, reviewer, voice or image style:
 The commit uses your own git identity (`git config user.name` and `user.email`).
 
 With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`,
-`drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish <doc> <step>`,
+`drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `set-inputs`,
+`template adopt` without `--plan`, `publish <doc> <step>`,
 `publish <doc> --to <destination>`), `publish-queue request`, `comment add|reply|resolve` and `claim|unclaim` commit and push
 themselves (a comment or a claim commits in both modes; under `manual` it does not push):
 
