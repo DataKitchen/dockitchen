@@ -94,14 +94,16 @@ def test_canvas_build_inserts_the_fragment(tmp_workspace, monkeypatch):
 
 
 def test_three_places_carry_the_same_install_line(tmp_workspace):
-    """The app's Instructions page, the Library's "Get the DocKitchen app" section and the shared Instructions panel's
-    Set up tab give one install line and one pair of plugin lines (2026-12-14)."""
+    """The Library's "Get the DocKitchen app" section and the shared Instructions panel's Set up tab give one install
+    line and one pair of plugin lines (2026-12-14). The app's Instructions page gives the same plugin lines and no
+    install line: it covers only the web app and the MCP (Task 49)."""
     from dockitchen import get_app
     tmp_workspace()
     want = get_app.install_line(dockitchen.__version__)
     plugin = (f"claude plugin marketplace add {get_app.MARKETPLACE}\nclaude plugin install dockitchen@dockitchen")
     js = (HERE / "app" / "static" / "pages" / "instructions.js").read_text()
-    assert f"var REPO = '{get_app.REPO}';" in js and "return 'uv tool install --force git+' + REPO + '@v'" in js
+    assert f"var REPO = '{get_app.REPO}';" in js
+    assert "uv tool install" not in js
     assert f"'claude plugin marketplace add {get_app.MARKETPLACE}', 'claude plugin install dockitchen@dockitchen'" in js
     page = page_html(HERE / "library.html")
     section = page.split('<details class="getapp"', 1)[1].split("</details>", 1)[0]

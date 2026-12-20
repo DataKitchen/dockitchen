@@ -1,6 +1,7 @@
 """The app's core API (Step 2.5, Task 1): the workspace, the event stream and one document's state.
 
-    GET /api/workspace              {name, root, version, user, git: {branch, state}}
+    GET /api/workspace              {name, root, version, user, welcome, git: {branch, state}}; `welcome`: open the
+                                    Welcome screen for the signed-in person (api/me.py)
     GET /api/events                 server-sent events (events.py)
     GET /api/docs/{doc}/state       docstate.state(doc) as JSON (`?step=<id>`: the step a step link names), and
                                     `busy`: the busy answer while a server job holds the document (else null)
@@ -55,10 +56,11 @@ def _name(root: Path) -> str:
 @route("GET", "/api/workspace")
 def workspace(req: Request) -> dict:
     from dockitchen import __version__, identity
+    from dockitchen.app.api.me import show_welcome
     root = bridge.root()
     who = bridge.current_requester.get()        # on a server: the signed-in account, else the machine's user
     return {"name": _name(root), "root": str(root), "version": __version__, "user": who.user_id if who else identity.user(),
-            "git": git_state(root)}
+            "welcome": show_welcome(req.account), "git": git_state(root)}
 
 
 @route("GET", "/api/events")

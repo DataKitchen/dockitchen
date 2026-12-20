@@ -25,8 +25,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from dockitchen import jobs
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
-from dockitchen.server import audit, budgets, housekeeping, settings_models
-from dockitchen.server.busy import VIA, BudgetExceeded, Busy, NotAllowed, busy_result, finished_line
+from dockitchen.server import audit, budgets, drain, housekeeping, settings_models
+from dockitchen.server.busy import VIA, DRAINING_QUEUED, BudgetExceeded, Busy, NotAllowed, busy_result, finished_line
 from dockitchen.server.config import ServerConfig, resolved_backend
 from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
@@ -152,20 +152,28 @@ class Executor:
                              .order_by(Job.created)).first()
             return busy_result(live, self._name(live)) if live is not None else None
 
+    def draining(self) -> bool:
+        """Is the drain mark set (`dockitchen serve drain`)? While it is, nothing is claimed."""
+        with self._session() as s:
+            return drain.is_draining(s)
+
     def view(self, job_id: str) -> dict | None:
-        """What the jobs table says of a job: `{status, error, position, resets_at, cost_usd}` (position: its place
-        in the queue while queued), None when there is no such row."""
+        """What the jobs table says of a job: `{status, error, position, resets_at, cost_usd, note}` (position: its
+        place in the queue while queued; note: `DRAINING_QUEUED` for a queued job while the server drains, else None),
+        None when there is no such row."""
         with self._session() as s:
             row = s.get(Job, job_id)
             if row is None:
                 return None
-            position = None
+            position = note = None
             if row.status == "queued":
                 position = s.scalar(select(text("count(*)")).select_from(Job)
                                     .where(Job.status == "queued", Job.created <= row.created))
+                if drain.is_draining(s):
+                    note = DRAINING_QUEUED
             return {"status": row.status, "error": row.error, "position": position,
                     "resets_at": row.resets_at.isoformat() if row.resets_at else None,
-                    "cost_usd": float(row.cost_usd) if row.cost_usd is not None else None}
+                    "cost_usd": float(row.cost_usd) if row.cost_usd is not None else None, "note": note}
 
     def report_lost(self, requester_key: str) -> list[dict]:
         """The requester's `lost` jobs not yet told to them (and now marked told): `[{job, status, doc, tool, error}]`."""
@@ -455,9 +463,13 @@ class Executor:
     # --- claim ---
 
     def _claim(self) -> None:
+        """Start queued rows up to the caps, oldest first; none while the drain mark is set (they stay queued)."""
         with self._lock:
             claimed: list[tuple[str, str]] = []
             with self._session() as s:
+                drain.claim_lock(s)         # so a drain that has set its mark sees every row this claim makes running
+                if drain.is_draining(s):
+                    return
                 running = list(s.scalars(select(Job).where(Job.status == "running")))
                 total = len(running)
                 by_kind = Counter(self.backend_kind(r.backend or "") for r in running)

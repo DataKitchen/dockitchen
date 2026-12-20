@@ -1,6 +1,7 @@
 """What the document view does (Step 2.5, Task 10): every host action but `publish` and `rule`, as CLI commands.
 
-    POST /api/docs/{doc}/draft            job  add draft (the body DRAFT_BODY), run              estimate 1
+    POST /api/docs/{doc}/draft            job  add draft (the body DRAFT_BODY), run; {reviews: false} runs it
+                                               with --no-review (the Notes view's Draft it)  estimate 1
     POST /api/docs/{doc}/rebuild          job  per hand edit: add edit + run; the comments: add revise + run; the
                                                picks: add apply-review + run; then resolve the comments it used
                                                                                                   1 per model step
@@ -162,9 +163,12 @@ def _ceiling(obj: dict) -> int | None:
 @route("POST", "/api/docs/{doc}/draft")
 def draft(req: Request) -> dict:
     doc = _doc(req)
+    reviews = _body(req).get("reviews", True)
+    if not isinstance(reviews, bool):
+        raise ApiError(400, "reviews must be true or false")
     from dockitchen.engine.batch import DRAFT_BODY
     return _job("draft", doc, [["add", doc, "draft", "--scope=document", "--body-file={file:body.md}"],
-                               ["run", doc, "{step}"]], {"body.md": DRAFT_BODY}, 1)
+                               ["run", doc, "{step}"] + ([] if reviews else ["--no-review"])], {"body.md": DRAFT_BODY}, 1)
 
 
 def _comments_text(doc: str, ids: list[str]) -> str:

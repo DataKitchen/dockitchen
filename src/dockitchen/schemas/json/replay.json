@@ -45,6 +45,13 @@
    "minimum": 0,
    "description": "the model-call count the command printed last"
   },
+  "steps": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the plan only (no --yes): the steps the replay would run, in order"
+  },
   "stop": {
    "type": "object",
    "properties": {

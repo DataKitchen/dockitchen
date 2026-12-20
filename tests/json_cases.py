@@ -281,6 +281,13 @@ def _meta_review_case(f: Fixture) -> list[str]:
     return ["meta-review", DOC, add_review(f), "--json"]
 
 
+def _think_case(f: Fixture) -> list[str]:
+    notes = f.root.parent / "think-notes.md"
+    notes.write_text("Working title: Green and wrong\n\nTests passed. The dashboard was wrong.\n")
+    f.responses.write_text(json.dumps([json.dumps({"items": ["Intro", "What broke", "What we changed", "FAQ"]})]))
+    return ["think", "outline", f"--notes-file={notes}", "--template=post", "--json"]
+
+
 def _repick_case(f: Fixture) -> list[str]:
     return ["template", "repick", DOC, add_review(f), "--json"]
 
@@ -355,6 +362,12 @@ def _site_check_case(f: Fixture) -> list[str]:
     return ["site", "check", "--json"]
 
 
+def _set_inputs_case(f: Fixture) -> list[str]:
+    path = f.root.parent / "inputs.yaml"
+    path.write_text("audience: data engineers\n")
+    return ["set-inputs", DOC, "--inputs-file", str(path), "--json"]
+
+
 def _commit_case(f: Fixture) -> list[str]:
     (f.root / "note.md").write_text("a note\n")
     return ["commit", "-m", "A note", "note.md", "--json"]
@@ -374,6 +387,7 @@ CASES.update({
     "template repick": _repick_case,
     "template diff": lambda f: ["template", "diff", DOC, "--json"],
     "template upgrade": lambda f: ["template", "upgrade", DOC, "--json"],
+    "set-inputs": _set_inputs_case,
     "template rule": lambda f: ["template", "rule", "add", "post", "Be brief.", "--no-rebuild", "--json"],
     "check-shape": lambda f: ["check-shape", DOC, "--json"],
     "canvases": lambda f: ["canvases", "rebuild", "--doc", DOC, "--json"],
@@ -386,6 +400,7 @@ CASES.update({
     "library": lambda f: ["library", "--json"],
     "publish-queue request": lambda f: ["publish-queue", "request", DOC, "blog", "--by", "pat", "--json"],
     "meta-review": _meta_review_case,
+    "think": _think_case,
     "review-points": lambda f: ["review-points", DOC, add_review(f), "--json"],
     "gdoc-export": _gdoc_case,
     "leaks": _leaks_case,

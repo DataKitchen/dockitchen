@@ -9,9 +9,9 @@ command and may stand anywhere on the line; see [the user config](user-config.md
 - `--respect-claims` (or `DOCKITCHEN_RESPECT_CLAIMS=1`, which child processes inherit) makes a command that makes
   steps refuse, with exit 2 and before it writes anything, when someone else has claimed the document. Without it
   the command only warns. See [`dockitchen claim`](#dockitchen-claim).
-- **The step line.** A command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`,
-  `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish` of a step or
-  `--to`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
+- **The step line.** A command that makes steps (`new`, `set-inputs`, `add`, `run`, `replay`, `improve`, `loop`,
+  `branch`, `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`,
+  `publish` of a step or `--to`, `template adopt` without `--plan`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
   the command and `<folder>` its folder, relative to the workspace root (`<docs>/<doc>/build/<id>`;
   `<docs>/<doc>/recipe` for `seed`), or absolute when the documents folder is outside the root. With `--json` the
   same are the keys `doc`, `step` and `path`.
@@ -291,6 +291,17 @@ document with no draft, a
 target not in the current draft, and an `--after STEP` that is not the current one ("the draft changed"). The app's
 Make image route and the `make_image` MCP tool run it, then `run`.
 
+### `dockitchen set-inputs`
+
+`dockitchen set-inputs <doc> --inputs-file FILE` changes a document's template inputs (its working title and notes)
+and rebuilds `recipe/seed.md` from them with the template snapshot the document was made with (`recipe/template/`),
+never the template today. `FILE` is a YAML map of the input keys to change; the others keep their values, and the
+template's checks apply as in `new`. It reruns nothing: the steps that read the seed go out of date, and `dockitchen
+replay <doc> seed` redrafts. Putting back the inputs the first draft was made from gives that draft's seed again, so
+nothing is out of date. A document not made from a template's inputs (no `recipe/inputs.yaml`, or a seed with no
+template part markers) is refused (exit 2). Under `--json` the object has the usual `doc`, `step` and `path`, `seed_changed` and `stale` (the
+steps out of date now). The app's Notes view saves through it, with `--respect-claims`.
+
 ### `dockitchen docs`
 
 `dockitchen docs [--json]` lists the workspace's documents, one line each: `<doc>  <template>  main <step>  current
@@ -303,6 +314,18 @@ Make image route and the `make_image` MCP tool run it, then `run`.
 `<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, then the text. `--json` puts `doc`,
 `step`, `points` (each with `reviewer`, `number`, `severity`, `text`, `picked`) and `picked` (the meta-reviewer's
 picked lines). Read-only. The `review_points` MCP tool runs it.
+
+### `dockitchen think`
+
+`dockitchen think <kind> --notes-file=<f> [--template=<t>] [--json]` makes exactly one model call on a writer's notes,
+before there is a document: the New document page's Think helpers and its template suggestions run it as a background
+job. The notes (a working title and the notes, as text) are read from the file, never from the command line. `kind`
+is `suggest-template` (the two templates that fit the notes best, each with a one-line reason; only templates that
+exist), `angles` (four angles, each a working title and why it works), `questions` (four questions that would make the
+piece better), `reader` (one paragraph: how the template's reader reads the notes) or `outline` (five to seven section
+headings). `--template` tells the helper what the document will be. The call goes through the workspace's backend for
+the writer role, with the kind's short prompt from the package. Nothing is written to the workspace. `--json` puts
+`kind` and `items`.
 
 ### `dockitchen add <doc> review`
 
@@ -401,6 +424,19 @@ result is byte for byte what the same flags give, and a flag wins over the file.
 and commits it. `--rule-file F` reads the line from `F` (trailing newlines dropped) so free text need not travel on
 the command line; give the rule or the file, not both.
 
+### `dockitchen template adopt`
+
+`dockitchen template adopt <doc> <template> [--switch] [--plan]` puts a document on a template. A document with no
+template gets the template's snapshot (`recipe/template/`) marked legacy, and nothing goes out of date. `--switch`
+replaces the template of a document that has one; the seed and the steps stay, and the steps that depend on the
+template go out of date (it prints them and the replay's model calls; `replay <doc> seed` reruns them). It reruns
+nothing either way. It makes steps in the sense above: the step line, the claims check under `--respect-claims`,
+and under `git.sync: auto` a pull, a commit and a push; on a team document it is refused locally, like every such
+command. `--plan` (with `--switch` for a document that has a template) changes nothing: it prints the steps the
+adoption would put out of date and what a replay would cost, working them out from a copy of the new snapshot in a
+temporary folder, never in the document's own; `--json` adds `plan: true`. The app's Notes view shows that plan
+before its **Switch** (or, for a document with no template, **Attach a template**) runs the command.
+
 ### `dockitchen save-template`
 
 `dockitchen save-template <doc> <template> [--input KEY=TEXT]... [--inputs-file F] [--extends T] [--yes]` makes a new template from one
@@ -461,7 +497,8 @@ case is a folder `templates/<template>/tests/<case>/` (the template's own folder
 - `approved.md`: the text of the document's `main` version, with LF line ends on every system;
 - `sources/`: the document's source files, when it had any.
 
-The folder is never copied into a document's template snapshot, shown in the template viewer or the Library, or listed
+The folder is never copied into a document's template snapshot, shown in the app's template viewer (which is
+read-only) or the Library, or listed
 as a template, so adding a case changes no document. For each case, with no model call, the check:
 
 1. reads the case files (a folder with no `case.yaml`, or an unreadable file, is one failed case with the reason, and the
@@ -726,9 +763,9 @@ single-user server runs on a workspace, each step-making command prints `open: <
 
 The MCP is at `<public_url>/mcp` (`http://127.0.0.1:8765/mcp` single-user), over streamable HTTP. A client signs in
 with OAuth in the browser, or sends a personal access token (made on the app's Tokens page) as
-`Authorization: Bearer <token>`. See [Using it from AI tools](../how-to/use-it-from-ai-tools.md) and the
-[MCP tools reference](mcp-tools.md). See [Start, review and publish from the app](../how-to/use-the-app.md) for the
-app, and for running two instances.
+`Authorization: Bearer <token>`. See [Use it from Claude Code](../how-to/use-it-from-ai-tools.md) and the
+[MCP tools reference](mcp-tools.md), [Start, review and publish in the web app](../how-to/use-the-app.md) for the app,
+and [Two instances on one host](../server/install.md#two-instances-on-one-host).
 
 ### `dockitchen serve service install`
 
@@ -738,6 +775,53 @@ launchd agent in `~/Library/LaunchAgents` on macOS, or a systemd user unit
 `<venv>/bin/dockitchen serve --config FILE`. `--system --user ACCOUNT` writes a system unit that runs as that account
 instead (as root). One unit per instance: it refuses a port another installed instance uses (naming it) and an
 instance name already installed with another config. It prints the commands that start the unit.
+
+### `dockitchen serve backup`
+
+`dockitchen serve backup [--config FILE | --instance NAME] [--to DIR] [--s3 s3://bucket/prefix/] [--json]` backs up
+one instance: its database (a `pg_dump` in custom format) and its `session.key` and `token.key`, in one
+`<instance>-<YYYY-MM-DDTHHMMSSZ>.tar.gz` (mode 0600) with a `manifest.json` (the instance, the dockitchen version, the
+schema revision, when, and each file's sha256). It works while the server runs; when it does not, it starts the
+embedded Postgres for the dump and stops it after. The archive goes into DIR (default: `<state dir>/backups/`).
+`--s3` copies it with `aws s3 cp --sse AES256` (the AWS CLI must be installed and signed in) and keeps the local copy
+only when `--to` is given too. It prints `backup <instance> <stamp> <bytes> bytes <path or s3 URL>`; `--json` gives
+the same fields (`instance`, `stamp`, `bytes`, `location`). The keys are never printed. `pg_dump` is the one that
+ships with the embedded Postgres, else the one on PATH. Keep backups for as long as you need them: expire old ones in
+the bucket (a lifecycle rule) or the folder yourself. A nightly backup is one line in a timer or cron job, for example
+`dockitchen serve backup --config /opt/dockitchen/docs/config.yaml --s3 s3://example-bucket/docs/`.
+
+### `dockitchen serve restore`
+
+`dockitchen serve restore ARCHIVE [--config FILE | --instance NAME] [--yes]` puts a backup back. ARCHIVE is a local
+path or an `s3://` URL (fetched with `aws s3 cp`). It refuses, exit 2, while the instance's server runs (naming its
+`serve.lock`), an archive of another instance (naming both), one from a newer schema than this dockitchen knows, and
+one whose files do not match their sha256; it checks all of that before changing anything. Without `--yes` it says
+what it would replace and changes nothing. With `--yes` it moves the current `pgdata`, `session.key` and `token.key`
+aside to `<state dir>/pre-restore-<stamp>/` (it never deletes that folder), makes a fresh embedded Postgres, restores
+the dump into it, puts both keys back (mode 0600) and runs the usual upgrades, so an older backup comes up to the
+current schema. Sessions and tokens made before the backup work again; anything made after it is gone. A restore that
+fails puts the previous state back and says where the failed attempt went. An instance on an external database (`database_url`) is backed up and restored with that
+database's own tools.
+
+### `dockitchen serve drain`
+
+`dockitchen serve drain [--config FILE | --instance NAME] [--wait SECONDS] [--off] [--json]` empties a running instance of
+jobs before an upgrade. It sets a drain mark in the instance's own database (so two instances on one machine drain
+separately): while it is set the server starts no new job. New jobs are still accepted and wait in the queue; the
+app's Jobs panel and the MCP `job_status` say "the server is being upgraded; your job is queued" for them, and
+`GET /api/version` answers `"draining": true` (`null` when the database does not answer; the version still comes
+back). Jobs already running are never stopped: the command waits for them,
+printing each one still running (its id, kind, document, who asked, minutes so far) every 30 seconds, and exits 0
+with `drained <instance>: 0 running, <n> queued` once none runs. After `--wait` seconds (default 1800) it exits 1,
+listing what still runs, and leaves the mark set (as it does when you stop it with Ctrl-C). If the mark
+disappears while it waits (the server restarted, or someone ran `--off`), it exits 1 saying so, since jobs are
+starting again. `--json` prints one object instead (`instance`, `drained`,
+`running`, `queued`; `stopped` for a stopped server, `mark_cleared` when the mark disappeared). `dockitchen serve drain --off` clears the mark and the server starts queued jobs again; a server
+start clears a mark left from before, and logs that it did. A stopped server is already drained: the command says so
+and exits 0. To upgrade, drain the instance, back it up (`dockitchen serve backup`), install the new dockitchen, restart
+the server (which clears the mark and upgrades the database), and check that `GET /api/version` names the new version
+with `"draining": false`; to roll back, see [Upgrade a server](../server/upgrade.md#roll-back). 0.4.0 has no
+`serve drain` or `serve backup`: to upgrade from it, see [From 0.4.0](../server/upgrade.md#from-040).
 
 ## Security
 
@@ -831,12 +915,11 @@ error (exit 2).
 
 ## Windows
 
-DocKitchen supports Windows with Python 3.11 or later. In 0.1.0, the GitHub Action, the commands and inputs new in
-0.0.11 (`dockitchen test`, `dockitchen ci`, `type: file` template inputs) and the MCP server's background jobs are not
-yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
+DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `dockitchen test`, `dockitchen ci`,
+`type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.4.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
@@ -850,8 +933,9 @@ commands that use them.
 
 ## Git sync
 
-The workspace file's `git: {sync: manual|auto}` (default `manual`) decides what DocKitchen does with git when a page
-or chat changes a template, reviewer, voice or image style:
+The workspace file's `git: {sync: manual|auto}` (default `manual`) decides what DocKitchen does with git when the
+Settings page changes a voice, reviewer or image style, or a command changes a template (`template rule add`,
+`save-template`, `example add|remove`):
 
 - `manual`: it commits the change and stops. You pull and push.
 - `auto`: it runs `git pull --ff-only` before the change (a failure stops it: `pull failed: <git's message>; resolve
@@ -862,7 +946,8 @@ or chat changes a template, reviewer, voice or image style:
 The commit uses your own git identity (`git config user.name` and `user.email`).
 
 With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`,
-`drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish <doc> <step>`,
+`drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `set-inputs`,
+`template adopt` without `--plan`, `publish <doc> <step>`,
 `publish <doc> --to <destination>`), `publish-queue request`, `comment add|reply|resolve` and `claim|unclaim` commit and push
 themselves (a comment or a claim commits in both modes; under `manual` it does not push):
 

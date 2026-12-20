@@ -6,6 +6,7 @@ from dockitchen import jobs
 from dockitchen.server.models import Job
 
 VIA = {"mcp": "via Claude Code", "app": "in the web app"}
+DRAINING_QUEUED = "the server is being upgraded; your job is queued"    # a queued job while `serve drain` runs
 
 
 class Busy(Exception):

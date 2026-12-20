@@ -30,12 +30,22 @@ _DOC: Callable[[argparse.Namespace], list[str]] = lambda a: [a.doc]     # noqa: 
 
 # engine command -> the documents it changes
 STEP_MAKING: dict[str, Callable[[argparse.Namespace], list[str]]] = {
-    **{name: _DOC for name in ("new", "add", "add-image", "make-image", "remove-image", "run", "replay", "improve", "loop",
+    **{name: _DOC for name in ("new", "set-inputs", "add", "add-image", "make-image", "remove-image", "run", "replay", "improve", "loop",
                                "branch", "checkout", "drop", "keep-edit", "retarget", "edit-to-revise", "prune", "delete")},
     "again": lambda a: [a.new_doc],
     "batch": lambda a: list(getattr(a, "created", None) or []),      # batch.cmd_batch sets args.created
     "publish": lambda a: [] if a.pending else [a.doc],
+    # `template adopt` writes the document's template snapshot (Task 48c: the Notes view's Switch runs it on a server,
+    # where only a step-making command is committed and pushed); its --plan writes nothing
+    "template adopt": lambda a: [] if a.plan else [a.doc],
 }
+
+
+def command_name(args: argparse.Namespace) -> str:
+    """The STEP_MAKING key of a parsed command: `template adopt` for that subcommand, else the command's name."""
+    if args.cmd == "template" and getattr(args, "tcmd", None) == "adopt":
+        return "template adopt"
+    return args.cmd
 
 _depth = 0      # step-making commands running in this process (an in-process chain: batch -> new/add/run)
 _sync: tuple[Path, str] | None = None     # (git top, sync mode) of the outermost command when it syncs (auto)
@@ -104,6 +114,8 @@ def _git_top(folder: Path) -> Path | None:
 def _syncs(cmd: str, args: argparse.Namespace) -> bool:
     """`publish --pending` commits and pushes each request itself (publish_queue.process_pending); a `publish --dry-run`
     writes nothing, so it neither pulls nor commits (the app checks a destination with one before every Publish)."""
+    if cmd == "template adopt" and args.plan:
+        return False
     return not (cmd == "publish" and (getattr(args, "pending", False) or getattr(args, "dry_run", False)))
 
 

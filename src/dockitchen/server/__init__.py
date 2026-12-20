@@ -105,6 +105,10 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
         engine = db.init_engine(uri)
         undo.callback(engine.dispose)
         dbupgrade.upgrade(engine)
+        from dockitchen.server import drain
+        if drain.clear_mark(engine):        # an upgrade ends with a restart: the drain it began is over
+            LOG.warning("instance %s: cleared the drain mark left from before this start; jobs are claimed again",
+                        cfg.instance)
         executor = Executor(engine, cfg.workspace, cfg, backend_kind)
         executor.reconcile()
         prepared = Prepared(lock, port_lock, keys, engine, executor, cfg, pgdata)
@@ -179,7 +183,15 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
 
     @app.get("/api/version")
     def version() -> dict:
-        return {"version": __version__, "instance": cfg.instance}
+        """Public and cheap: the post-upgrade check. `draining` is None when the database does not answer, so the
+        version still comes back."""
+        from sqlalchemy.exc import SQLAlchemyError
+        try:
+            draining = executor.draining()
+        except SQLAlchemyError:
+            LOG.warning("/api/version: could not read the drain mark (the database did not answer)")
+            draining = None
+        return {"version": __version__, "instance": cfg.instance, "draining": draining}
 
     signin.mount(app, cfg)
     oauth_metadata.mount(app, cfg)

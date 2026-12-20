@@ -4,6 +4,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+# The Welcome screen (Task 48d) opens over the first page a new account loads, which would cover every browser test's
+# page. Set at import, so the servers the tests start (in this process or as children) inherit it; the welcome's own
+# tests set it to 0 (src/dockitchen/app/api/me.py).
+os.environ["DOCKITCHEN_TEST_NO_WELCOME"] = "1"
+
 
 @pytest.fixture(autouse=True)
 def _no_outside_workspace(monkeypatch):

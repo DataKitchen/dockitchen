@@ -1,0 +1,43 @@
+# DocKitchen docs
+
+## Use it
+
+Start here if your team has a DocKitchen server.
+
+- [Start, review and publish in the web app](how-to/use-the-app.md)
+- [Use it from Claude Code](how-to/use-it-from-ai-tools.md)
+- [Comment on a document and claim it](how-to/comment-and-claim.md)
+- [Start from the example workspace](how-to/start-from-the-example.md)
+
+## Run a server
+
+For the admin who installs and looks after a team's server.
+
+- [Running a server](server/README.md): [install](server/install.md), [sign-in](server/sign-in.md),
+  [people](server/people.md), [upgrade](server/upgrade.md), [backup](server/backup.md), [models](server/models.md),
+  [publishing](server/publishing.md), [notifications](server/notifications.md)
+
+## Author templates and plugins
+
+Templates, reviewers, steps, destinations and org packs live in the content repo. Voices, reviewers and image styles
+can also be edited in the web app's **Settings**; templates cannot.
+
+- [Test a template](how-to/test-a-template.md)
+- [Write a reviewer](how-to/write-a-reviewer.md)
+- [Write a step](how-to/write-a-step.md)
+- [Write a destination](how-to/write-a-destination.md)
+- [Share settings across your organization](how-to/share-settings-across-your-organization.md), and
+  [why org packs work as they do](explanation/organization-packs.md)
+- [Make many documents, and templates from the good ones](how-to/make-many-documents.md)
+- [Set up and share a workspace](how-to/workspaces.md)
+- [Connect a model](how-to/connect-a-model.md)
+- [Run DocKitchen in CI](how-to/run-dockitchen-in-ci.md)
+- [Running without a server (advanced)](how-to/run-without-a-server.md)
+
+## Reference
+
+- [MCP tools](reference/mcp-tools.md)
+- [Commands](reference/commands.md) and [`--json` output](reference/json-output.md)
+- [Workspace file](reference/workspace-file.md), [org pack file](reference/org-pack-file.md),
+  [user config](reference/user-config.md), [document files](reference/document-files.md)
+- [Plugin API](reference/plugin-api.md)

@@ -1,0 +1,86 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "think",
+ "description": "`dockitchen think <kind> --notes-file=<f> [--template=<t>] --json`: one model call on a writer's notes (the New document page's Think helpers and template suggestions).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "kind": {
+   "enum": [
+    "suggest-template",
+    "angles",
+    "questions",
+    "reader",
+    "outline"
+   ]
+  },
+  "items": {
+   "type": "array",
+   "description": "suggest-template: at most two {template, reason}, only templates that exist; angles: four {title, why}; questions: four strings; reader: one paragraph; outline: five to seven headings",
+   "items": {
+    "oneOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "template": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "template",
+       "reason"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string"
+       },
+       "why": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "title",
+       "why"
+      ],
+      "additionalProperties": false
+     }
+    ]
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "kind",
+  "items"
+ ]
+}

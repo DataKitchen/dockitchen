@@ -3,15 +3,15 @@ description: Run a DocKitchen review round on a document
 argument-hint: "<doc> [step] [reviewers]"
 ---
 
-Use the dockitchen skill. Run a review round on the document (and step, and reviewers, if named) below, following the
-skill's "Reviews" section and its "Review this draft" row:
+Use the dockitchen skill. Run a review round on the document (and step, and reviewers, if named) below with the
+DocKitchen MCP tools, following the skill's "Reviews" section:
 
-1. Run `dockitchen workspace --json` and follow what it says.
-2. Run `dockitchen status <doc>` to find the current step (or use the step named below).
-3. Say the cost (reviewers + 2 calls) and wait for the user's go.
-4. Run `dockitchen add <doc> review --scope document --after <step> --reviewers <panel>` (the document's panel unless
-   reviewers are named), then `dockitchen run <doc> <new step>`.
-5. Show every review point, numbered per reviewer, then the meta-review's picks and the new version's diff. End on the
-   canvas, as the skill says.
+1. Call `workspace` and follow what the skill says about its answer.
+2. Call `status` for the document to find its current step and version (or use the step named below).
+3. Say the cost (one call per reviewer, plus the meta-review and its apply) and wait for the user's go.
+4. Call `review` (the document's panel unless reviewers are named; `after` for a named step) and follow the job with
+   `job_status` and `job_result`.
+5. Call `review_points` and show every point, numbered per reviewer, then the meta-review's picks and the new
+   version's `diff`. Give the user the `open_document` link.
 
 Document: $ARGUMENTS

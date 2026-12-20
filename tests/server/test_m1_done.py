@@ -330,4 +330,4 @@ def test_two_instances_side_by_side(two_instances):
     # 5. each /api/version names its own instance and the version installed in its own venv
     for inst in (team, chris):
         v = httpx.get(inst.url + "/api/version", timeout=30).json()
-        assert v == {"version": inst.installed_version(), "instance": inst.name}, v
+        assert v == {"version": inst.installed_version(), "instance": inst.name, "draining": False}, v

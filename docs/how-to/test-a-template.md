@@ -5,6 +5,12 @@ with no model call, that the template still fits the case: the inputs still matc
 approved text still has the shape the template asks for, and the voice's own check still passes. Edit a template, run
 the tests, and you know what the edit broke before a writer finds out.
 
+**Where this is done.** In a clone of the content repo, with the `dockitchen` command (see
+[Running without a server](run-without-a-server.md)), or in CI. The commands below use a fake model, so they make no
+model calls. On a team server, the web app's **Templates** page shows each template and the documents made from it, but does not
+edit a template's files. Two buttons add to templates: **Make this a rule** on a comment adds a must/never line to the
+document's template, and **Save as template…** makes a new one.
+
 Every `console` block on this page runs in the package's tests, so the commands and the lines they print are the real
 ones (`...` stands for a path or an id that differs on your machine). None of them makes a model call.
 
@@ -105,3 +111,13 @@ passes the voice check, and the points the reviewers raised. A template file you
 one, is part of the copy. It makes real model calls and costs money, so it first prints the number of calls it
 would make (`live test of 1 cases costs 3 model calls; add --yes`), and it makes none until you add `--yes`. Run it on the cases that matter before you publish a template
 change; it never runs by itself.
+
+## A template on the New document page
+
+The web app's **New document** page lists templates under a chip per category. Set the group with `category:` in
+`template.yaml` (text, optional); a template without one is listed under **Other**.
+
+The page has two fields, a working title and the notes, and fills the template's inputs from them. The title goes into
+the template's first input. The notes go into the input keyed `brief`, or, when there is none, the first other input
+of type `text`. A template with no such input has no place for the notes and cannot be started there; start it from
+the **Templates** page instead. A document's **Notes** view maps the two fields the same way.

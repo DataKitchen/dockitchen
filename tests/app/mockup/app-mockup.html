@@ -91,8 +91,11 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
 .ac .btn.pri:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .ac .btn.danger { color: var(--danger); border-color: var(--danger); }
 .ac .btn.sm { height: 28px; padding: 0 10px; font-size: 13px; }
-.ac .btn:disabled, .ac .btn[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
-.ac .btn.pri:disabled:hover { background: var(--accent); }
+/* Disabled (Task 48e): a quiet ground, muted text, no hover change, the not-allowed cursor; the same for every variant */
+.ac .btn:disabled, .ac .btn[aria-disabled="true"],
+.ac .btn:disabled:hover, .ac .btn[aria-disabled="true"]:hover,
+.ac .btn.pri:disabled, .ac .btn.pri[aria-disabled="true"], .ac .btn.danger:disabled, .ac .btn.danger[aria-disabled="true"] {
+  background: var(--sunken); border-color: var(--line); color: var(--muted); opacity: .75; cursor: not-allowed; box-shadow: none; }
 .ac input[type=search], .ac input[type=text], .ac select, .ac textarea { height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); max-width: 100%; }
 .ac textarea { height: auto; min-height: 88px; padding: 8px 10px; resize: vertical; width: 100%; line-height: 1.5; }
 .ac input[type=text] { width: 100%; }
@@ -233,19 +236,19 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
 }
 @media (prefers-reduced-motion: reduce) { .ac * { transition: none !important; } }
 
-/* Top bar, document part: breadcrumb, status badge, the due action and Publish */
+/* Document bar (Task 48e): on a document's pages a second header row under the app row, about 46px, a hairline above
+   and a slightly raised ground. Left: breadcrumb and title, the view tabs, the status chip and job progress; right:
+   the actions. The app row above stays 52px. */
 .top .docbar { display: none; }
-body.docmode .top .docbar { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 10px; }
+body.docmode .top .docbar { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 46px; padding: 0 24px;
+  border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, var(--fg)); }
 .top .dcrumb { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; font-size: 14px; white-space: nowrap; }
 .top .dcrumb a { color: var(--muted); flex: none; }
 .top .dcrumb a:hover { color: var(--fg); }
 .top .dcrumb .sep { color: var(--muted); flex: none; }
-.top .dcrumb .dtitle { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.top .dcrumb .dtitle { font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .top .docbar .st { flex: 0 0 auto; min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
 .top .dacts { display: flex; gap: 8px; margin-left: auto; flex: none; }
-.ac .btn[aria-disabled="true"]:hover { background: var(--surface); }
-body.docmode .top .ws { display: none; }
-@media (min-width: 1600px) { body.docmode .top .ws { display: flex; } }
 /* Section tabs fold into one Menu button on narrow screens (JS sets .folded) */
 .navwrap { position: relative; display: flex; align-items: stretch; flex: none; }
 .top .menubtn { display: none; align-self: center; }
@@ -259,13 +262,11 @@ body.docmode .top .ws { display: none; }
 .top.folded .tabs a:hover, .top.folded .tabs a:focus-visible { background: var(--sunken); }
 .top.folded .tabs a[aria-current="page"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .top.folded .tabs a:focus-visible { outline-offset: -2px; }
-@media (max-width: 1600px) { body.docmode .jobsbtn .n { display: none; } body.docmode .jobsbtn .ns { display: inline; } }
-/* Small screens: the document part takes its own row under the app row */
+/* Small screens: the document bar wraps onto more lines; it never pushes the page sideways */
 @media (max-width: 1000px) {
-  body.docmode .top .in { flex-wrap: wrap; height: auto; min-height: 52px; row-gap: 0; }
-  body.docmode .top .brand, body.docmode .top .navwrap { height: 52px; }
-  body.docmode .top .docbar { order: 10; flex: 1 1 100%; flex-wrap: wrap; gap: 6px 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  body.docmode .top .docbar { flex-wrap: wrap; gap: 6px 8px; padding-top: 6px; padding-bottom: 6px; }
 }
+@media (max-width: 760px) { body.docmode .top .docbar { padding-left: 12px; padding-right: 12px; } body.docmode .top .ws { display: none; } }   /* the document bar names the page */
 @media (max-width: 700px) {
   .top .dcrumb { flex: 1 1 100%; }
   .top .docbar .st { max-width: calc(100% - 250px); }
@@ -561,18 +562,18 @@ body.docmode .top .ws { display: none; }
       <a href="#instructions" data-tab="instructions">Instructions</a>
     </nav>
     </div>
-    <div class="docbar" id="docbar">
-      <div class="dcrumb"><span class="dtitle" id="c-title"></span></div>
-      <span class="st idle" id="c-status"></span>
-      <span class="jprog" id="c-jprog" hidden></span>
-      <div class="dacts">
-        <button type="button" class="btn" id="c-jcancel" hidden>Cancel</button>
-        <button type="button" class="btn" id="c-rb"></button>
-        <button type="button" class="btn" id="c-pub">Publish…</button>
-      </div>
-    </div>
     <button class="btn jobsbtn" id="jobsbtn" type="button" aria-expanded="false" aria-controls="jobs">Jobs <span class="n" id="jobcount"></span><span class="ns" id="jobcount-s"></span></button>
     <button class="btn icon themebtn" id="c-theme" type="button" aria-label="Theme: auto" title="Theme: auto"></button>
+  </div>
+  <div class="docbar" id="docbar">
+    <div class="dcrumb"><span class="dtitle" id="c-title"></span></div>
+    <span class="st idle" id="c-status"></span>
+    <span class="jprog" id="c-jprog" hidden></span>
+    <div class="dacts">
+      <button type="button" class="btn" id="c-jcancel" hidden>Cancel</button>
+      <button type="button" class="btn" id="c-rb"></button>
+      <button type="button" class="btn" id="c-pub">Publish…</button>
+    </div>
   </div>
 </header>
 
@@ -1626,7 +1627,7 @@ body.docmode .top .ws { display: none; }
   }
   // ---- narrow screens: the section tabs fold into one Menu button ----
   const TOP = $('.top'), MB = $('#menubtn');
-  function fold() { const f = window.innerWidth <= (document.body.classList.contains('docmode') ? 1280 : 960); TOP.classList.toggle('folded', f); if (!f) setMenu(false); }
+  function fold() { const f = window.innerWidth <= 960; TOP.classList.toggle('folded', f); if (!f) setMenu(false); }
   function setMenu(open, focusFirst) { TOP.classList.toggle('menuopen', open); MB.setAttribute('aria-expanded', String(open)); if (open && focusFirst) { const a = $('#navtabs a[aria-current="page"]') || $('#navtabs a'); a.focus(); } }
   MB.onclick = (e) => { e.stopPropagation(); setMenu(!TOP.classList.contains('menuopen'), e.detail === 0); };
   $('#navwrap').addEventListener('keydown', (e) => {

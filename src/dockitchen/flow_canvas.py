@@ -753,6 +753,11 @@ def _build(docname: str, light: bool = False):
            "current": cfg.get("current"), "status": status, "pending": status if pending_calls else "",
            "nodes": nodes, "edges": edges, "frames": frames, "timeline": timeline, "procedures": _procedures(),
            **page_labels(), "published_to": _published_to(docname)}
+    try:     # the Notes card (Task 48c): the inputs the draft is written from, and whether they changed since
+        from dockitchen import doc_notes
+        out["notes"] = doc_notes.card(docname)
+    except Exception:  # noqa: BLE001  (a canvas still builds without its card)
+        pass
     if status == "Waiting for your picks":      # the canvas opens its text panel where the picks wait
         out["picks"] = picks_box(nodes, pick, lane_picks if lanes else [], lanes or [], cfg.get("current"))
     if lane_rows:       # only with heads: a document without them builds exactly as before

@@ -9,6 +9,8 @@ The name avoids engine/templates/, which holds the prompt templates.
 """
 from __future__ import annotations
 
+import contextlib
+
 import copy
 import datetime as dt
 import json
@@ -825,6 +827,21 @@ def has_loop(t: dict) -> bool:
     return any(s.get("action") == "loop" for s in t.get("steps") or [])
 
 
+def category(t: dict) -> str:
+    """The template's `category:` (the group the New document page lists it under), "" when it has none."""
+    c = t.get("category")
+    return c.strip() if isinstance(c, str) else ""
+
+
+def draft_only(t: dict) -> dict:
+    """`t` as `run --no-review` runs it, for its call count: no review panel and no loop step (a branch is counted as
+    it stands)."""
+    out = dict(t)
+    out["review"] = {**(t.get("review") or {}), "panel": []}
+    out["steps"] = [s for s in t.get("steps") or [] if s.get("action") != "loop"]
+    return out
+
+
 def call_count(t: dict) -> dict:
     """Model calls for a first draft: the draft, steps after it that call a model, one per reviewer, the
     meta-review if on, the apply step. A `loop` step counts its ceiling and replaces the review round; a `branch`
@@ -867,8 +884,22 @@ def git_commit() -> str:
         return ""
 
 
+_SNAPSHOT_AT: dict[str, Path] = {}      # doc -> a snapshot folder read instead of its own (snapshot_at)
+
+
 def snapshot_dir(doc: str) -> Path:
-    return doc_paths(doc).recipe / "template"
+    return _SNAPSHOT_AT.get(doc) or doc_paths(doc).recipe / "template"
+
+
+@contextlib.contextmanager
+def snapshot_at(doc: str, folder: Path):
+    """In this process, read and write `doc`'s template snapshot at `folder` instead of recipe/template/: how
+    `template adopt --plan` works out a switch without touching the document's own folder."""
+    _SNAPSHOT_AT[doc] = Path(folder)
+    try:
+        yield
+    finally:
+        _SNAPSHOT_AT.pop(doc, None)
 
 
 def write_snapshot(doc: str, t: dict, *, legacy: bool, adopted_after: str, mode: str) -> Path:

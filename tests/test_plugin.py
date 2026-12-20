@@ -56,18 +56,23 @@ def test_skill_has_no_old_prefix():
         assert "writer.py" not in text, p.name
 
 
-def test_skill_says_how_to_install():
+def test_skill_says_how_to_connect():
+    """Task 49: the skill drives a server's MCP tools; with no tools it says how to add the server and sign in.
+    Installing the command is on the advanced page."""
     text = SKILL.read_text()
-    assert f"uv tool install git+https://github.com/DataKitchen/dockitchen@v{dockitchen.__version__}" in text
-    assert "gh auth setup-git" in text          # the repo is private: git needs credentials
+    before = text.split("## Before anything", 1)[1].split("\n## ", 1)[0]
+    assert "DOCKITCHEN_URL" in before and "claude mcp add --transport http dockitchen" in before
+    assert "sign in" in before
+    assert "uv tool install" not in text
 
 
 def test_skill_checks_its_version_against_the_cli():
-    """`dockitchen workspace --json` carries the CLI's version; the skill names its own and says how to upgrade."""
+    """The `workspace` tool carries the server's version; the skill names its own and says how to update the plugin
+    (the server's version is its admin's to change)."""
     text = SKILL.read_text()
     assert f"This skill is version {dockitchen.__version__}" in text
     before = text.split("## Before anything", 1)[1].split("\n## ", 1)[0]
-    assert "`version`" in before and "uv tool install --force" in before
+    assert "`version`" in before and "`workspace`" in before
     assert "claude plugin update dockitchen@dockitchen" in before
 
 
@@ -76,9 +81,9 @@ def test_skill_says_what_to_do_when_agent_rules_is_missing():
     assert "does not exist" in before and "ask" in before
 
 
-def test_open_reads_either_link_shape():
+def test_open_prints_the_open_document_link():
     text = (ROOT / "commands" / "open.md").read_text()
-    assert "`url`" in text and "string" in text
+    assert "`open_document`" in text and "`url`" in text
 
 
 def _code(text: str) -> list[str]:
@@ -89,15 +94,21 @@ def _code(text: str) -> list[str]:
 
 
 def test_skill_commands_exist():
+    """Any `dockitchen` command still named is a real one; since Task 49 the skill and the slash commands drive MCP
+    tools, so every tool they name is one the server serves, and the slash commands name no command."""
+    from dockitchen.mcp_tools import TOOLS
     sub = next(a for a in _parser()._actions if isinstance(a, argparse._SubParsersAction)).choices
     known = set(sub) | set(FORWARDING)
-    seen = set()
     for p in [SKILL, *COMMANDS]:
         for code in _code(p.read_text()):
-            for name in re.findall(r"(?:^|[\s;(])dockitchen ([a-z][a-z-]*)", code, re.M):
-                seen.add(name)
+            for name in re.findall(r"(?:^|[\s;(])dockitchen ([a-z][a-z-]*)(?![a-z:-])", code, re.M):
                 assert name in known, f"{p.name}: `dockitchen {name}` is not a dockitchen subcommand"
-    assert {"workspace", "new", "add", "run", "canvas", "publish-queue", "canvases"} <= seen, seen
+    for p in COMMANDS:
+        codes = _code(p.read_text())
+        assert not [c for c in codes if c.startswith("dockitchen ")], p.name
+        tools = [c for c in codes if re.fullmatch(r"[a-z]+(?:_[a-z]+)+|workspace|status|diff|draft|review|edit", c)]
+        assert tools, f"{p.name} names no MCP tool"
+        assert set(tools) <= set(TOOLS), (p.name, set(tools) - set(TOOLS))
 
 
 def test_commands_reference_skill():
@@ -109,14 +120,10 @@ def test_commands_reference_skill():
         assert "dockitchen" in text.split("---\n", 2)[2], p.name
 
 
-def test_open_asks_before_publishing():
-    """/dockitchen:open prints a link; with no link yet it says so and publishes only after the user says go."""
+def test_open_publishes_nothing():
+    """/dockitchen:open only prints the web app's link (Task 49: there is no canvas to publish any more)."""
     text = (ROOT / "commands" / "open.md").read_text().split("---\n", 2)[2]
-    steps = [s for s in re.split(r"\n(?=\d+\. )", text) if re.match(r"\d+\. ", s) and "publish" in s.lower()]
-    assert steps, "open.md never says what happens when there is no link"
     assert "publishes\nnothing" in text or "publishes nothing" in text
-    for s in steps:
-        assert "no link" in s.lower() and "ask" in s.lower() and "go" in s.lower(), s
 
 
 def test_plugin_mcp_is_http():

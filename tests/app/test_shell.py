@@ -14,7 +14,7 @@ from .browser import open_app
 from .compare import MOCKUP, WIDTHS, assert_chrome_like_mockup, box, mockup_page, set_viewport, shot_pair, styles, tokens
 
 STATIC = Path(__file__).resolve().parents[2] / "src" / "dockitchen" / "app" / "static"
-MOCKUP_SHA256 = "ac61f5252e29d36ef17d6abc8921ec5042e6f8b9c2c7bd08980f801f0e0b5704"
+MOCKUP_SHA256 = "d1be3ea7c3daaa4ed51b789bc341ee81c1ccd22ff0a7db530d417f7fea59aa0a"   # re-pinned in Task 48e: the document bar is a second row
 TABS = {"documents": "/documents", "templates": "/templates", "settings": "/settings", "instructions": "/instructions"}
 
 
@@ -107,16 +107,16 @@ def test_menu_folds_at_960_not_961(app):
     assert not is_folded(app) and not app.is_visible("#menubtn") and app.is_visible("#navtabs")
 
 
-def test_menu_folds_at_1280_in_docmode(page, proc, app_ws):
+def test_menu_folds_at_960_in_docmode_too(page, proc, app_ws):
+    """Task 48e: a document's bar is its own row under the app row, so the app row folds where every page's does."""
     open_app(page, proc, f"/docs/{app_ws.docs_by_state['draft-ready']}")
     assert page.evaluate("() => document.body.classList.contains('docmode')")
     resized(page, 1280)
+    assert not is_folded(page)
+    resized(page, 961)
+    assert not is_folded(page)
+    resized(page, 960)
     assert is_folded(page)
-    resized(page, 1281)
-    assert not is_folded(page)
-    open_app(page, proc, "/documents")                 # a page, not a document: 1280 is not folded
-    resized(page, 1280)
-    assert not is_folded(page)
 
 
 def test_menu_keyboard(app):
@@ -240,7 +240,7 @@ def test_dk_el_never_parses_html(app):
 
 def test_api_adds_token_and_rejects_with_status(app):
     ok = app.evaluate("() => DK.api('/api/workspace').then((w) => Object.keys(w).sort())")
-    assert ok == ["git", "name", "root", "user", "version"]
+    assert ok == ["git", "name", "root", "user", "version", "welcome"]
     bad = app.evaluate("() => DK.api('/api/nothing-here').then(() => null, (e) => e)")
     assert bad["status"] == 404 and bad["error"]
     # a change carries the CSRF token: a POST to a missing route answers 404, not 403
@@ -443,3 +443,24 @@ def test_a_canvas_that_left_the_page_never_writes_the_bar(page, proc, app_ws):
     page.evaluate("() => window.__cv.refresh()")
     assert page.evaluate("() => window.__writes") == 0
     assert page.inner_text("#c-title") == "Mine"
+
+
+def test_disabled_button_style(app):
+    """Task 48e: a disabled .btn (disabled or aria-disabled) reads as disabled in both themes: a different look from the
+    enabled one, the not-allowed cursor, and no hover change."""
+    app.evaluate("""() => { const m = document.querySelector('#main');
+      for (const [id, cls, how] of [['on', 'btn', ''], ['off', 'btn', 'disabled'], ['aoff', 'btn', 'aria'], ['pon', 'btn pri', ''], ['poff', 'btn pri', 'aria']]) {
+        const b = DK.el('button', cls, id); b.id = 't-' + id; b.type = 'button';
+        if (how === 'disabled') b.disabled = true; if (how === 'aria') b.setAttribute('aria-disabled', 'true'); m.prepend(b); } }""")
+    props = ["background-color", "color", "border-top-color", "opacity", "cursor"]
+    for theme in ("light", "dark"):
+        app.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
+        on, off, aoff, pon, poff = (styles(app, f"#t-{n}", props) for n in ("on", "off", "aoff", "pon", "poff"))
+        for d, e in ((off, on), (aoff, on), (poff, pon)):
+            assert d["cursor"] == "not-allowed" and e["cursor"] == "pointer", theme
+            assert (d["background-color"], d["color"]) != (e["background-color"], e["color"]), (theme, d, e)
+            assert float(d["opacity"]) < 1
+        assert off == aoff and poff["background-color"] == off["background-color"], theme      # one disabled look
+        app.hover("#t-aoff")
+        assert styles(app, "#t-aoff", props) == aoff, theme                     # no hover change
+        app.mouse.move(0, 0)

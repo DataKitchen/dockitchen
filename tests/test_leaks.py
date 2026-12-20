@@ -222,7 +222,8 @@ THIRD_PARTY = "src/dockitchen/server/data/common-passwords.txt"     # public thi
 # allows exactly this header, and only as line 1 of a .py file; the same text anywhere else is still a hit.
 ATTRIBUTION = re.compile(
     r"^# (Ported from dataops-testgen \S+ \(Apache-2\.0, DataKitchen, Inc\.\)"
-    r"|Copied from dataops-testgen-enterprise \S+ \(DataKitchen, Inc\.\))$"
+    r"|Copied from dataops-testgen-enterprise \S+ \(DataKitchen, Inc\.\)"
+    r"|Adapted from DataKitchen's TestGen Enterprise \(DataKitchen, Inc\.\))$"      # the PAT code (Task 49)
 )
 
 

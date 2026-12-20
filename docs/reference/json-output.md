@@ -130,16 +130,17 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `publish-queue process` | `publish-queue-process.json` | a list: `file`, `doc`, `target`, `status`, and more as they apply |
 | `publish-queue request` | `publish-queue-request.json` | `file`, `doc`, `target`, `step`, `doc_sha`, `saved_with`, `commit`, `pushed` |
 | `publish` | `publish.json` | `file`, `doc`, `target`, `status`, `step`, `path`, `calls`, `stop`, `record`, `commit`, `pushed` |
-| `replay` | `replay.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `replay` | `replay.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed`; the plan (no `--yes`) also `steps`, the steps it would run |
 | `retarget` | `retarget.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `run` | `run.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `save-template` | `save-template.json` | `template`, `version`, `commit`, `pushed` |
+| `set-inputs` | `set-inputs.json` | `doc`, `step`, `path`, `seed_changed`, `stale` |
 | `site build` | `site-build.json` | `pages`, `out` |
 | `site check` | `site-check.json` | `ok`, `problems`, `unchecked` |
 | `site workflow` | `site-workflow.json` | (none) |
 | `status` | `status.json` | `doc`, `current`, `main`, `steps`, `placeholders`, `image_maker`, `image_maker_params`, `problems` |
 | `sync` | `sync.json` | `branch`, `pulled`, `pushed`, `ahead`, `behind` |
-| `template adopt` | `template-adopt.json` | `doc`, `template`, `version`, `mode`, `from`, `stale`, `replay_calls` |
+| `template adopt` | `template-adopt.json` | `doc`, `step`, `path`, `template`, `version`, `mode`, `from`, `stale`, `replay_calls`; `--plan`: `plan: true` and no `step` |
 | `template apply-edit` | `template-apply-edit.json` | `template`, `version`, `commit`, `pushed`, `changed`, `files`, `push_error`, `note`, `rebuilt`, `switch` |
 | `template backfill` | `template-backfill.json` | `csv`, `rows`, `adopted` |
 | `template diff` | `template-diff.json` | `doc`, `template`, `version`, `latest_version`, `changed` |
@@ -149,6 +150,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `template show` | `template-show.json` | `name`, `label`, `description`, `version`, `extends`, `template`, `files`, `sources`, `destinations`, `calls`, `documents` |
 | `template upgrade` | `template-upgrade.json` | `doc`, `template`, `version`, `upgraded` |
 | `test` | `test.json` | `cases`, `failed`; with `--live`, `live` instead |
+| `think` | `think.json` | `kind`, `items` (`suggest-template`: at most two `{template, reason}`; `angles`: four `{title, why}`; `questions`: four questions; `reader`: one paragraph; `outline`: five to seven headings) |
 | `trust approve` | `trust-approve.json` | `approved` (each `sha256`, `kind`, `name`, `source`, `path`), `refused` (each `path`, `reason`) |
 | `trust forget` | `trust-forget.json` | `forgot` |
 | `trust list` | `trust-list.json` | `items`: `sha256`, `kind`, `name`, `source`, `path`, `status` (`approved` or `pending`) |

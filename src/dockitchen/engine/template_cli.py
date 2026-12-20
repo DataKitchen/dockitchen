@@ -3,6 +3,7 @@
     template list [--json]
     template show <name> [--json]
     template adopt <doc> <name> [--switch]       baseline (backfill: legacy, nothing stale) or switch (new snapshot)
+    template adopt <doc> <name> [--switch] --plan  what it would make stale and the replay cost; writes nothing
     template backfill --plan | --apply           writing/templates/backfill.csv, then adopt each row (baseline)
     template apply-edit --record FILE            a `templateedits` record from a page: checks, writes, commits, pushes
     template repick <doc> <review step> [--yes]  rerun a meta-review pick and rewrite its apply step's body
@@ -183,8 +184,49 @@ def _replay_cost(doc: str) -> tuple[list[str], int]:
     return plan.steps, plan.model_calls
 
 
+def _adopt_plan(doc: str, name: str) -> tuple[dict, list[str], int]:
+    """What `adopt(doc, name, switch=True)` (or, for a document with no template, a plain adopt) would do, worked out
+    without touching the document's folder: the candidate snapshot is written to a temporary folder outside it, and
+    the stale steps and the replay's model calls are counted with the engine reading that folder as the snapshot
+    (`templates_lib.snapshot_at`). The temporary folder goes away also when counting fails."""
+    import tempfile
+    try:
+        t = tl.load(name)
+    except tl.TemplateError as e:
+        _bad(str(e))
+    old = tl.read_snapshot(doc)
+    before = set(_replay_cost(doc)[0])
+    if old is None:
+        res = {"doc": doc, "template": name, "version": t["version"], "mode": "baseline"}
+        legacy, after, mode = True, _last_step(doc), "baseline"
+    else:
+        res = {"doc": doc, "template": name, "version": t["version"], "mode": "switch",
+               "from": f"{old.name}@{old.version}"}
+        legacy, after, mode = old.legacy, str(old.source.get("adopted_after") or SEED), "switch"
+    with tempfile.TemporaryDirectory(prefix="dockitchen-adopt-plan-") as tmp:
+        with tl.snapshot_at(doc, Path(tmp) / "template"):
+            tl.write_snapshot(doc, t, legacy=legacy, adopted_after=after, mode=mode)
+            steps, calls = _replay_cost(doc)
+    return res, [s for s in steps if s not in before], calls
+
+
 def cmd_adopt(args) -> int:
     from dockitchen.engine.cli import _refresh
+    if args.plan:       # Step 2.6 Task 48c: the Notes view's Switch / Attach shows this before it runs
+        old = tl.read_snapshot(args.doc)
+        if old is not None and not args.switch:
+            _bad(f"{args.doc} is already on {old.name} v{old.version}; use --switch to move it to {args.name}")
+        if old is not None and old.name == args.name:
+            _bad(f"{args.doc} is already on {args.name}")
+        res, newly, calls = _adopt_plan(args.doc, args.name)
+        if old is None:
+            print(f"plan: put {args.doc} on {res['template']} v{res['version']}; nothing changed")
+        else:
+            print(f"plan: switch {args.doc} from {res['from']} to {res['template']} v{res['version']}; nothing changed")
+        print(f"would make stale: {', '.join(newly) or 'nothing'}"
+              + (f"; replay costs {calls} model calls" if newly else ""))
+        jsonout.put(**res, stale=newly, replay_calls=calls, plan=True)
+        return OK
     before = set(_replay_cost(args.doc)[0])
     res = adopt(args.doc, args.name, args.switch)
     steps, calls = _replay_cost(args.doc)
@@ -1492,6 +1534,8 @@ def add_parsers(sub) -> None:
     q.set_defaults(fn=cmd_show)
     q = ts.add_parser("adopt"); q.add_argument("doc"); q.add_argument("name")
     q.add_argument("--switch", action="store_true", help="replace the document's template")
+    q.add_argument("--plan", action="store_true",
+                   help="show the steps it would make stale and the replay cost; change nothing")
     q.set_defaults(fn=cmd_adopt)
     q = ts.add_parser("backfill"); g = q.add_mutually_exclusive_group(required=True)
     g.add_argument("--plan", action="store_true"); g.add_argument("--apply", action="store_true")

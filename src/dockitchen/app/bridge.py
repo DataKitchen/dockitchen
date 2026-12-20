@@ -67,6 +67,13 @@ def busy(doc: str) -> dict | None:
     return {**answer, "activity": activity(answer)} if answer is not None else None
 
 
+def draining() -> bool:
+    """Is this request's server draining for an upgrade (`dockitchen serve drain`)? False with no server."""
+    srv = current_server.get()
+    ex = getattr(srv, "executor", None) if srv is not None else None
+    return bool(ex is not None and ex.draining())
+
+
 def root() -> Path:
     if _root is None:
         raise RuntimeError("the app's workspace root is not set (bridge.set_root)")

@@ -441,6 +441,7 @@ li.blk.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--
 .insp .tabs button[aria-selected="true"] { background: var(--fg); color: var(--surface); border-color: var(--fg); }
 .insp .ib { position: relative; overflow: auto; padding: 20px max(16px, 4vw) 60px; font-size: 14px; min-height: 0; }
 .insp .meta { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.insp .ipaths { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; display: grid; gap: 2px; }   /* the box's files, behind Details (Task 48e) */
 .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 @media (max-width: 1180px) { .legend { display: none; } }
 .zfoot .btn { white-space: nowrap; }
@@ -572,7 +573,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     <button type="button" class="helpbtn" id="help" aria-label="What is this page?">?</button>
     <div class="banner" id="banner" hidden role="status"><span class="spin" id="bspin"></span><span id="btext"></span></div>
     <aside class="insp" id="insp" aria-label="Box details">
-      <div class="ih"><div class="row"><h2 id="ititle" tabindex="-1"></h2><button type="button" class="x" id="iprev" aria-label="Previous draft">‹ Draft</button><button type="button" class="x" id="inext" aria-label="Next draft">Draft ›</button><button type="button" class="x" id="ifull">Full screen</button><button type="button" class="x" id="iclose">Close</button></div><div class="meta" id="imeta"></div></div>
+      <div class="ih"><div class="row"><h2 id="ititle" tabindex="-1"></h2><button type="button" class="x" id="iprev" aria-label="Previous draft">‹ Draft</button><button type="button" class="x" id="inext" aria-label="Next draft">Draft ›</button><button type="button" class="x" id="idetails" aria-expanded="false" aria-controls="ipaths">Details</button><button type="button" class="x" id="ifull">Full screen</button><button type="button" class="x" id="iclose">Close</button></div><div class="meta" id="imeta"></div><div class="meta ipaths" id="ipaths" hidden></div></div>
       <div class="tabs" id="itabs" role="tablist"></div>
       <div class="cstate" id="cstate">Select words to comment on them.</div>
       <div class="ib md" id="ibody"></div>
@@ -1752,7 +1753,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     document.getElementById('ititle').textContent = n.title;
     document.getElementById('imeta').textContent = n.kind === 'doc'   // drafts: no attempt numbers or file names (2026-12-01)
       ? [n.step_label, n.pending ? 'not run yet' : n.latest ? 'Latest draft' : 'Earlier draft'].filter(Boolean).join(' · ')
-      : [n.step_label, KIND[n.kind] || n.kind, n.pending ? 'not run yet' : '', n.sub].filter(Boolean).join(' · ');
+      : [n.step_label, KIND[n.kind] || n.kind, n.pending ? 'not run yet' : '', ...subParts(n.sub).words].filter(Boolean).join(' · ');   // its files are behind Details (Task 48e)
     const drafts = D.nodes.filter((x) => x.kind === 'doc' && !x.pending), di = drafts.findIndex((x) => x.id === n.id);
     document.getElementById('iprev').hidden = document.getElementById('inext').hidden = di < 0;
     document.getElementById('iprev').disabled = di <= 0; document.getElementById('inext').disabled = di < 0 || di >= drafts.length - 1;
@@ -1763,6 +1764,39 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     show(n, 0); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
     cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null });
   }
+  // Writers do not need file paths (Task 48e): the meta line is "Step 2 · Input", and the box's files (its own, the one
+  // a comment on this tab changes) sit behind the header's Details toggle, closed by default and remembered per browser.
+  const PKEY = 'dk-canvas-details';
+  // a repo path: no spaces, and a file extension or a known repo folder in front (so "vendor/model" stays a word)
+  const FILEY = /^(?=\S+$)(?:.*\.(?:md|py|ya?ml|json|txt|html|png|jpe?g|svg)$|(?:[\w.-]+\/)?(?:recipe|reviews|runs|writing|personas|templates|org|images)\/)/i;
+  const isPath = (v) => typeof v === 'string' && FILEY.test(v);
+  function subParts(sub) {   // "recipe/seed.md · earlier version" -> files ["recipe/seed.md"], words ["earlier version"]
+    const parts = typeof sub === 'string' && sub ? sub.split(' · ') : [];
+    return { files: parts.filter(isPath), words: parts.filter((x) => !isPath(x) && x !== 'not run yet') };
+  }
+  function editWhat(edit) {   // what a comment here changes, in words
+    if (!isPath(edit)) return 'this box';
+    if (/(^|\/)recipe\/steps\//.test(edit)) return "this step's instruction";
+    if (/(^|\/)recipe\/seed[^/]*$/.test(edit)) return 'the brief';
+    if (/(^|\/)personas?\//.test(edit)) return 'this persona';
+    return 'this file';
+  }
+  function detailsOpen() { try { return localStorage.getItem(PKEY) === '1'; } catch (e) { return false; } }
+  function setDetails(on) {
+    const b = document.getElementById('idetails'), box = document.getElementById('ipaths');
+    b.setAttribute('aria-expanded', String(on)); box.hidden = !on || !box.childElementCount;
+  }
+  function paths(n, t) {
+    const own = subParts(n.sub).files, ed = t && isPath(t.edit) && !own.some((f) => t.edit === f || t.edit.endsWith('/' + f)) ? [t.edit] : [];
+    const box = document.getElementById('ipaths'), b = document.getElementById('idetails'), list = own.concat(ed);
+    box.replaceChildren(...own.map((v) => el('span', null, (ed.length ? 'File: ' : '') + v)), ...ed.map((v) => el('span', null, 'Comments here change: ' + v)));
+    b.hidden = !list.length; setDetails(detailsOpen());
+  }
+  document.getElementById('idetails').onclick = () => {
+    const on = document.getElementById('idetails').getAttribute('aria-expanded') !== 'true';
+    try { localStorage.setItem(PKEY, on ? '1' : '0'); } catch (e) {}
+    setDetails(on);
+  };
   let cur = null;   // {n, i}
   const key = (n) => n.id + '@' + (n.run || '');
   function show(n, i, keepScroll) {
@@ -1774,6 +1808,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (t && t.publish) wrap.append(APP ? appPublishPanel(n) : publishPanel(n)); else if (t && t.switches) wrap.append(switchList(n)); else wrap.append(t && t.text ? md(t.text, 0, true, t && t.diff) : el('p', null, 'Empty.'));
     body.append(wrap);
     const tabLabel = t ? t.label : '', edit = t && !lockedNode(n) ? t.edit : null;
+    paths(n, t);
     if (edit !== null && edit !== undefined && !n.stale) for (const b of wrap.querySelectorAll('.blk')) decorate(b, n, tabLabel, edit);
     if (APP && edit === 'revise') imgBoxes(wrap, n);
     const canEdit = edit === 'revise' && !n.stale && n.kind === 'doc' && writable() && (n.latest || !!EDITOLD[key(n)]);
@@ -1791,7 +1826,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       : edit === 'revise' ? (canEdit ? 'Click the text to edit · Comment beside any paragraph · Rebuild makes a new version.'
         : 'Press Comment beside a paragraph to comment. On Rebuild your comments become a revise step on this post.')
       : edit === 'pick' ? (n.reviewer_key ? 'Switch points on or off for the next version (the meta-reviewer\'s picks start on). Add a comment to say how, then press Rebuild.' : 'Press Apply on the points you want in the next draft. Add a comment to say how.')
-      : 'Comments here change ' + edit + '. That makes the later steps run again.';
+      : 'Comments here change ' + editWhat(edit) + '. That makes the later steps run again.';
     const cs = document.getElementById('cstate');
     cs.textContent = APP ? appStateLine(n, edit, canEdit, open, what) : !DB ? 'Comments are not available in this view.' : (open ? open + ' open on this box. ' : '') + what;
     if (edc) {   // "3 paragraphs edited · Discard edits"

@@ -36,7 +36,7 @@ PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DO
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}
 
 PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/instructions",
-         "/admin", "/docs/{doc}",
+         "/admin", "/new", "/docs/{doc}", "/docs/{doc}/notes",
          "/docs/{doc}/steps/{step}")
 
 

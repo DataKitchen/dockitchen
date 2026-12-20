@@ -2,7 +2,7 @@
 
 `dockitchen serve` serves its workspace to MCP clients over streamable HTTP at `<public_url>/mcp` (on a single-user
 server on this computer, `http://127.0.0.1:8765/mcp`). A client signs in with OAuth, or sends a personal access token
-as its bearer; see [Using it from AI tools](../how-to/use-it-from-ai-tools.md). Each tool runs a `dockitchen` command
+as its bearer; see [Use it from Claude Code](../how-to/use-it-from-ai-tools.md). Each tool runs a `dockitchen` command
 with `--json` and answers that command's JSON object, as text and as `structuredContent`. A tool that fails answers
 `isError: true` and the error object `{"error": "...", "code": 2}`. Only an unknown tool or a malformed request is a
 JSON-RPC error.
@@ -134,7 +134,7 @@ decide.
 ## Background jobs
 
 A step-making tool starts a job and answers `{job, status, doc, estimate_calls, next}` at once. `draft`, `run_step`,
-`review`, `apply_points`, `make_image`, `edit` and `rebuild` always start one. `branch`, `loop` and `replay` start one when `yes` is
+`review`, `apply_points`, `edit`, `rebuild`, `make_image` and `request_publish` (on a server) always start one. `branch`, `loop` and `replay` start one when `yes` is
 `true`; with `yes: false` they answer the plan (what would run, how many model calls) and change nothing. Show the
 plan to the person and wait for their yes before you call again with `yes: true`.
 

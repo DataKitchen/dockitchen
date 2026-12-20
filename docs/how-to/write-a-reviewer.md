@@ -4,10 +4,14 @@ A reviewer reads a document and returns numbered points. There are two ways to m
 model what to look for (no code), or a step plugin that checks the document with a program and reports
 [findings](#findings-from-a-step).
 
+**Where this is done.** Write a new reviewer in the content repo (or an org pack) and commit it. An existing persona
+reviewer can be edited in the web app's **Settings**.
+
 ## A reviewer persona
 
 A reviewer is a Markdown file in the workspace's personas folder: `personas/reviewers/<name>.md`. The file is the
-reviewer's whole instruction. This one looks for padding:
+reviewer's whole instruction. Write a new one in the content repo and commit it; an existing one can also be edited
+in the web app's **Settings**. This one looks for padding:
 
 ```markdown
 # Reviewer: plain language
@@ -29,8 +33,8 @@ The answer format is what DocKitchen reads. A point starts a line with `1.`, `1)
 `[high]`, `[medium]` or `[low]` tag is its severity (no tag counts as medium); the first quoted phrase is where it
 points; "No changes needed." alone means no points. High and medium points are the actionable ones; low points are shown but not applied.
 
-Add the reviewer to a document with `dockitchen add <doc> review --reviewers plain-language`, or list it in a template's
-review panel.
+List it in a template's review panel (templates are changed in the content repo, in git), or name it for one
+round: from Claude Code, "have plain-language review it" (the `review` tool's `reviewers`).
 
 ### Header lines
 

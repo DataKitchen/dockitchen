@@ -2,7 +2,34 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.5.0 (2026-12-21)
+
+- Upgrading from 0.4.0: 0.4.0 has no `serve drain` or `serve backup`, so follow "From 0.4.0" in
+  `docs/server/upgrade.md`. The first start runs database upgrades 0010 and 0011.
+- The New document page (`/new`): a working title and your notes on the left, and three tabs on the right. A template
+  is required; **Suggest from my notes** proposes two (one model call). **Think** has helpers that each make one model
+  call on your notes (Find angles, Ask me questions, Read it as the reader, Rough outline). **Examples** shows how
+  other documents started. **Include reviewers when I draft it** runs the review round after the first draft.
+- Templates can set `category:`. The New document page groups templates by it; a template without one is under Other.
+- A document has three views: **Notes**, **Canvas** and **Read**. You can edit the notes after the draft, and
+  **Redraft from these notes** shows the plan and its model calls, then runs the steps again. **Switch** moves a
+  document to another template, and a document with no template offers **Attach a template**.
+- The Welcome screen opens on first sign-in. It comes back on each page load until you tick **Don't show this again**,
+  and the setting is kept for your account (`POST /api/me/welcome`). Everyone with an account sees it once after the
+  upgrade. **Show the welcome again** on the Instructions page reopens it.
+- `dockitchen serve backup` and `dockitchen serve restore` back up and restore one instance: its database and its two
+  key files, to a folder or to S3.
+- `dockitchen serve drain` stops a server from starting new jobs before an upgrade and waits for the running ones.
+  `--off` clears it. `GET /api/version` answers `"draining"`.
+- `dockitchen think` makes one model call on a writer's notes; the New document page runs it as a job.
+- `dockitchen set-inputs` changes a document's title and notes and rebuilds its seed. It reruns nothing.
+- `dockitchen template adopt` now makes a step: it prints the step line, checks claims under `--respect-claims`, and
+  syncs under `git.sync: auto`. A local adopt on a team document is refused. `--plan` shows what would go out of date
+  and changes nothing.
+- The docs have a "Run a server" section: install, sign-in, people, upgrade, backup, models, publishing and
+  notifications. The pages for writers and the in-app Instructions page cover only the web app and the MCP; running
+  without a server is one advanced page.
+- `THIRD_PARTY_NOTICES.md` lists the runtime dependencies and their licenses, and ships in the wheel.
 
 ## 0.4.0 (2026-12-19)
 

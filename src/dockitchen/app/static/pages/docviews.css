@@ -1,0 +1,11 @@
+/* A document's view tabs, Notes · Canvas · Read (Task 48c): beside the breadcrumb in the document bar */
+.top .docbar .dviews { display: flex; gap: 2px; align-self: stretch; flex: none; }
+.top .docbar .dviews .dview { display: flex; align-items: center; gap: 6px; padding: 0 12px; color: var(--muted); text-decoration: none;
+  font-weight: 500; white-space: nowrap; box-shadow: inset 0 -2px 0 transparent; transition: color .15s ease; }
+.top .docbar .dviews .dview:hover { color: var(--fg); }
+.top .docbar .dviews .dview[aria-current="page"] { color: var(--fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.top .docbar .dviews .dview:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.top .docbar .dviews .dvdot { width: 7px; height: 7px; border-radius: 4px; background: var(--warn); flex: none; }
+@media (max-width: 1000px) { .top .docbar .dviews { align-self: center; } .top .docbar .dviews .dview { padding: 6px 10px; } }
+/* the tabs take room from the title (it ellipsizes), never from Jobs or Theme */
+body.docmode .top .jobsbtn, body.docmode .top .themebtn { flex-shrink: 0; }

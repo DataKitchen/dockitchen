@@ -22,6 +22,11 @@ def _scripts(directory: Path) -> list[tuple[int, Path]]:
     return found
 
 
+def latest_revision(scripts: Path = SCRIPTS) -> int:
+    """The newest revision this dockitchen knows: its last upgrade script's number (0 with none)."""
+    return max((n for n, _ in _scripts(scripts)), default=0)
+
+
 def current_revision(engine: Engine) -> int:
     with engine.connect() as conn:
         if conn.execute(text("SELECT to_regclass('schema_revision')")).scalar() is None:
