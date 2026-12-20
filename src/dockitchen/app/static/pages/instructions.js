@@ -231,7 +231,7 @@
         H3('Commands'),
         UL(['`/dockitchen:new <template> <what the document is about>` starts a document from a template.',
             '`/dockitchen:review <doc> [step] [reviewers]` runs a review round on a document, on a step and with reviewers when you name them.',
-            '`/dockitchen:open <doc>` prints a document\'s canvas link.']),
+            '`/dockitchen:open <doc>` prints the link to a document in the app.']),
         H3('Plain words'),
         P('Or just ask. For example:'),
         table('says', 'What you can say and what Claude does', ['You say', 'Claude does'], [
@@ -239,7 +239,7 @@
           ['"p1 is too slow"', 'Takes it as a comment on paragraph 1 and rewrites the paragraph.'],
           ['"apply engineer 2 and buyer 1"', 'Applies those two review points.'],
           ['"try a shorter version"', 'Makes a second version to compare.'],
-          ['"go back to s004"', 'Opens step s004 to work from (`dockitchen checkout`). Nothing is deleted.'],
+          ['"go back to s004"', 'Makes step s004 current again (`pick_version`). Nothing is deleted.'],
           ['"publish it"', 'Publishes the document.']
         ]),
         P('Claude shows each change as a diff, and asks before anything that costs many model calls or removes work.'),

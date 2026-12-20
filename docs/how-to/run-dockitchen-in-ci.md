@@ -2,6 +2,9 @@
 
 Three jobs fit in a GitHub workflow, and the DocKitchen action runs each one:
 
+**Where this is done.** In the content repo's GitHub workflow. A team server can run the same `ci` job itself, on a
+schedule; see [Publishing and CI](../server/publishing.md#ci-on-the-server).
+
 | `mode` | What it runs | Needs a model |
 | --- | --- | --- |
 | `test` | `dockitchen test --all`: every template's test cases, the result table in the job summary | no |

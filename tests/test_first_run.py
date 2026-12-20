@@ -195,10 +195,11 @@ def test_clone_example_without_git(example_url, home_env, tmp_path, monkeypatch,
     assert userconfig.load()["workspaces"] == {}
 
 
-def test_skill_has_first_run_section():
-    skill = (Path(__file__).parent.parent / "skills" / "dockitchen" / "SKILL.md").read_text()
-    assert "\n## First run\n" in skill and "dockitchen clone example-site" in skill
-    section = skill.split("\n## First run\n", 1)[1].split("\n## ", 1)[0]
+def test_advanced_page_has_first_run_section():
+    """Task 49: the skill drives a server's MCP tools, so the first run on your own computer is on the advanced page."""
+    page = (Path(__file__).parent.parent / "docs" / "how-to" / "run-without-a-server.md").read_text()
+    assert "\n## Start from the example\n" in page and "dockitchen clone example-site" in page
+    section = page.split("\n## Start from the example\n", 1)[1].split("\n## ", 1)[0]
     assert "dockitchen serve" in section and "--single-user" in section and "dockitchen app" not in section
 
 

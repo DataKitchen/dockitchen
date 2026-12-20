@@ -4,6 +4,9 @@ An organization pack holds what your workspaces share: settings, voices, reviewe
 destinations. Each workspace names the pack in its `org:` key. This page shows both ways to keep a pack, and ends
 with one pack two workspaces share.
 
+**Where this is done.** An org pack is a git repo (or a folder) that you edit in a clone and commit. On a team server,
+the voices, reviewers and image styles it holds can also be edited in the web app's **Settings**.
+
 The examples use a company called Acme. The commands on this page are shown as `text`, so they are not run by the
 package's tests; the pack's rules are in [the pack file](../reference/org-pack-file.md).
 

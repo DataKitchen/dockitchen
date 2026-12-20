@@ -238,8 +238,10 @@ def _codes() -> list[str]:
 
 
 def _docs() -> str:
+    # Task 49: the command-line half of the old app and AI-tools pages moved to run-without-a-server.md
     parts = [ROOT / "docs" / "reference" / "commands.md", ROOT / "docs" / "how-to" / "use-the-app.md",
-             ROOT / "docs" / "how-to" / "use-it-from-ai-tools.md", ROOT / "skills" / "dockitchen" / "SKILL.md"]
+             ROOT / "docs" / "how-to" / "use-it-from-ai-tools.md", ROOT / "docs" / "how-to" / "run-without-a-server.md",
+             ROOT / "skills" / "dockitchen" / "SKILL.md"]
     return "\n".join(p.read_text(encoding="utf-8") for p in parts)
 
 

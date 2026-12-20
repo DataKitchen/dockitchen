@@ -315,21 +315,23 @@ def test_ai_tool_snippets_parse():
     import json
     import tomllib
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
+    url = "https://dockitchen.example.com/mcp"          # Task 49: the page leads with a team server's address
     blocks = re.findall(r"^```(json|toml)\n(.*?)^```", text, re.S | re.M)
     assert [k for k, _ in blocks].count("json") == 4, "Claude Desktop, Cursor, VS Code and Gemini CLI have a JSON snippet"
     toml = [tomllib.loads(b)["mcp_servers"]["dockitchen"] for k, b in blocks if k == "toml"]
-    assert toml == [{"url": "http://127.0.0.1:8765/mcp"}]
+    assert toml == [{"url": url}]
     # each client's own key (Review M1): VS Code reads `servers` with a `type`, the others `mcpServers`
     desktop, cursor, vscode, gemini = (json.loads(b) for k, b in blocks if k == "json")
     for client in (desktop, cursor, gemini):
         assert set(client) == {"mcpServers"}, client
     assert set(vscode) == {"servers"}
-    assert vscode["servers"]["dockitchen"] == {"type": "http", "url": "http://127.0.0.1:8765/mcp"}
-    assert cursor["mcpServers"]["dockitchen"] == {"url": "http://127.0.0.1:8765/mcp"}
-    assert gemini["mcpServers"]["dockitchen"] == {"httpUrl": "http://127.0.0.1:8765/mcp"}
-    assert desktop["mcpServers"]["dockitchen"]["args"][-1] == "http://127.0.0.1:8765/mcp"
+    assert vscode["servers"]["dockitchen"] == {"type": "http", "url": url}
+    assert cursor["mcpServers"]["dockitchen"] == {"url": url}
+    assert gemini["mcpServers"]["dockitchen"] == {"httpUrl": url}
+    assert desktop["mcpServers"]["dockitchen"]["args"][-1] == url
     assert ".vscode/mcp.json" in text
-    assert "claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp" in text
+    assert f"claude mcp add --transport http dockitchen {url}" in text
+    assert "claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp" in text   # a single-user server
     assert "--transport stdio" not in text and '"args": ["mcp"]' not in text
 
 
@@ -341,20 +343,25 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
     assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 33
     assert "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in text
-    second = text.split("### Two instances", 1)[1].split("\n## ", 1)[0]
+    second = text.split("## Two instances", 1)[1].split("\n## ", 1)[0]
     assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second
-    assert "@v0.4.0" in text
+    # Task 49: installing the command moved to the advanced page; the release pin is checked there
+    assert "@v0.4.0" in (HOWTO / "run-without-a-server.md").read_text()
 
 
-def test_packaged_skill_is_the_plugin_skill_and_names_the_new_commands():
+def test_packaged_skill_is_the_plugin_skill_and_drives_the_mcp_tools():
+    """Task 49: the skill drives the server's MCP tools only. It names every tool, and no `dockitchen` command."""
     import dockitchen
+    from dockitchen import mcp_tools
     skill = ROOT / "skills" / "dockitchen" / "SKILL.md"
     packaged = Path(dockitchen.__file__).resolve().parent / "data" / "agents" / "SKILL.md"
     assert skill.read_bytes() == packaged.read_bytes()
     text = skill.read_text()
-    for word in ("comment add", "comment resolve", "dockitchen claim", "dockitchen unclaim", "step <id>: <folder>",
-                 "--json", "job_status"):
-        assert word in text, f"the skill does not mention {word}"
+    missing = [t for t in mcp_tools.TOOLS if f"`{t}`" not in text]
+    assert not missing, f"the skill does not name {missing}"
+    body = text.split("\n---", 1)[1]
+    assert not re.findall(r"`dockitchen [a-z]", body), "the skill tells the agent to run a dockitchen command"
+    assert "--json" not in body and "dockitchen app" not in body
 
 
 # -- Step 2.5 Task 15: the app docs ---------------------------------------------------------------------------------------
@@ -387,7 +394,56 @@ def test_how_to_app_mentions_each_tab():
         assert word in text, f"the app page does not mention {word}"
 
 
-def test_skill_names_the_app_commands():
-    text = (ROOT / "skills" / "dockitchen" / "SKILL.md").read_text()
+def test_advanced_page_names_the_app_commands():
+    """Task 49: the single-user server and its commands moved from the skill to the advanced page."""
+    text = (HOWTO / "run-without-a-server.md").read_text()
     for word in ("dockitchen serve", "--single-user", "dockitchen trust", "dockitchen audit", "open: <link>"):
         assert word in text
+
+
+LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
+
+
+def _anchors(md: str) -> set[str]:
+    """GitHub's heading anchors: lowercase, punctuation dropped, spaces to dashes; a repeat gets -1, -2..."""
+    md = re.sub(r"(?ms)^```.*?^```", "", md)
+    seen: dict[str, int] = {}
+    out = set()
+    for h in re.findall(r"(?m)^#{1,6} +(.+?) *#*$", md):
+        a = re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-")
+        n = seen.get(a, 0)
+        out.add(a if n == 0 else f"{a}-{n}")
+        seen[a] = n + 1
+    return out
+
+
+def test_every_relative_link_in_the_docs_resolves():
+    """Every relative link in docs/ (and the top-level docs) names a file that exists, and an anchor the target's
+    headings make. docs/superpowers holds working notes, not user docs, and is left out."""
+    pages = [p for p in (ROOT / "docs").rglob("*.md") if "superpowers" not in p.parts]
+    pages += [ROOT / "SECURITY.md", ROOT / "CHANGELOG.md", ROOT / "skills" / "dockitchen" / "SKILL.md"]
+    broken = []
+    for page in pages:
+        text = re.sub(r"(?ms)^```.*?^```", "", page.read_text(encoding="utf-8"))
+        text = re.sub(r"`[^`\n]*`", "", text)
+        for target in LINK.findall(text):
+            if re.match(r"[a-z]+:", target) or target.startswith("//"):
+                continue
+            path, _, anchor = target.partition("#")
+            dest = (page.parent / path).resolve() if path else page
+            if not dest.exists():
+                broken.append(f"{page.relative_to(ROOT)}: {target} (no such file)")
+            elif anchor and dest.suffix == ".md" and anchor not in _anchors(dest.read_text(encoding="utf-8")):
+                broken.append(f"{page.relative_to(ROOT)}: {target} (no such heading)")
+    assert not broken, "\n".join(broken)
+
+
+def test_docs_index_links_every_user_page():
+    index = (ROOT / "docs" / "README.md").read_text()
+    for page in [*(ROOT / "docs" / "how-to").glob("*.md"), ROOT / "docs" / "server" / "README.md"]:
+        assert str(page.relative_to(ROOT / "docs")) in index, page.name
+    server = (ROOT / "docs" / "server" / "README.md").read_text()
+    for page in (ROOT / "docs" / "server").glob("*.md"):
+        if page.name != "README.md":
+            assert f"({page.name}" in server, page.name
+    assert "750 KB" in server

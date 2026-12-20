@@ -4,6 +4,10 @@ A destination is where a finished document goes. Four ship with DocKitchen: `fil
 `command` (a program that reads the document on stdin), `webhook` (a JSON POST) and `website` (a page in the
 workspace's site folder, built by `dockitchen site build`). Write your own when the document must go somewhere else.
 
+**Where this is done.** A destination is a file (and, for your own, code) in the content repo or an org pack: write
+it in a clone and commit it. On a team server, people publish to it from the web app's **Publish…** box or from Claude
+Code; see [Publishing and CI](../server/publishing.md).
+
 A destination is a class or an object with three methods and a name:
 
 ```python
@@ -37,7 +41,7 @@ DESTINATION = Wiki
 
 - `doc` is the document: `doc.render(markers=False)` is its Markdown, `doc.elements` its parts. The helpers in
   `dockitchen.publishers.base` (`markdown_of`, `html_of`, `title_of`, `slug_of`) cover the common needs.
-- `settings` are the publish step's settings (`--set key=value` on `dockitchen add <doc> publish`), plus `doc_root`, the
+- `settings` are the destination file's settings and the publish's own (slug, description and the like), plus `doc_root`, the
   document's folder. A value that is a JSON array or object becomes a list or dict
   (`--set 'argv=["./publish.sh", "--live"]'`), `tags` is a comma list (`--set tags=a,b`), and anything else is a
   string. The publish queue passes list and dict settings the same way.
@@ -92,5 +96,7 @@ under the temporary folder changed. Without contract settings the dry run cannot
 destination refuse before it writes), so the command prints a note and does not fail. The check cannot see writes
 outside the temporary folders, so keep a dry run free of side effects.
 
-Then publish a document with it: `dockitchen add <doc> publish --publisher wiki --set folder=wiki`, and
-`dockitchen publish <doc> <step> --dry-run` to see what would happen.
+Then add a destination file that names it, commit it, and publish a document to it from the web app's **Publish…**
+box or from Claude Code (`request_publish`). In a clone, `dockitchen publish <doc> <step> --to <destination>
+--dry-run` shows what would happen without publishing. On a server, the code runs only after someone approves it;
+see [Publishing and CI](../server/publishing.md).

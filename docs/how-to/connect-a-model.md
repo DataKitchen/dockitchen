@@ -3,6 +3,10 @@
 DocKitchen makes every model call through a backend. This page shows which backends there are, how to connect one,
 where keys live, and how to pick a model for each kind of call.
 
+This page is for the `dockitchen` command on your own computer (see
+[Running without a server](run-without-a-server.md)). On a team server, the admin sets one backend and its key for
+everyone; see [Models and budgets](../server/models.md).
+
 ## The backends
 
 | Backend | What it runs | Needs |
@@ -87,8 +91,7 @@ step's or reviewer's own `model:`, then your user config, then the workspace's d
 Two things the order does not cover:
 
 - A document remembers the models it was made with (`default_model`, `judge_model` in `state.yaml`), so recorded
-  documents replay the same way. `dockitchen add <doc> review` writes no `model:` into the step unless you pass
-  `--model`, so your `models.reviewer` (or `models.design` for a reviewer that looks at images) reaches it when it
+  documents replay the same way. A review step writes no `model:` unless one is given, so your `models.reviewer` (or `models.design` for a reviewer that looks at images) reaches it when it
   runs. Review steps that review rounds, loops and branches make record the document's default model, so the role
   setting does not reach them.
 - Score and judge steps use the step's own `model:`, then the document's `judge_model`. Role settings do not change

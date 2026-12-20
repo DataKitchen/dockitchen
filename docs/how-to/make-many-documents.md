@@ -4,6 +4,10 @@
 `dockitchen save-template` turns a finished document into a new template, and `dockitchen example` picks the
 documents a template shows its writer.
 
+**Where this is done.** In a clone of the content repo, with the `dockitchen` command (see
+[Running without a server](run-without-a-server.md)). In the web app, a document's **⋯** menu has **Make another like
+this** and **Save as template…**, and the **New document** page's **Examples** tab shows the examples a template has.
+
 Every `console` block on this page runs in the package's tests, so the commands and the lines they print are the real
 ones (`...` stands for a path or a commit id that differs on your machine). None of them makes a model call.
 

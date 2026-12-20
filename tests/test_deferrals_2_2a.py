@@ -66,6 +66,6 @@ def test_batch_csv_with_bom(template_ws, tmp_path, capsys):
 
 
 def test_skill_names_template_edit():
-    rows = [l for l in SKILL.read_text().splitlines() if l.startswith("|")]
-    assert any("edit" in l.lower() and "template" in l.lower() and "apply-edit" in l for l in rows
-               if "make a copy" not in l)
+    """Task 49: the MCP has no template tool, so the skill sends a template edit to the web app's template viewer."""
+    text = SKILL.read_text()
+    assert "editing a template" in text and "template viewer" in text

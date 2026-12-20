@@ -3,6 +3,10 @@
 A workspace is a git repo with a `dockitchen.workspace.yaml` at its top. One person makes it, the others clone it,
 and everyone names it once so `dockitchen` finds it from any folder.
 
+**Where this is done.** A workspace is the content repo. Making one and naming it are done with the `dockitchen`
+command in a clone. On a team server, the server keeps its own clone of the workspace; its admin sets that up (see
+[Install a server](../server/install.md)), and people use it through the web app and Claude Code.
+
 The examples use `https://git.example.com/team/docs.git` as the shared repo; use your own. Every `console` block on
 this page runs in the package's tests, so the commands and the lines they print are the real ones (`...` stands for a
 path or a commit id that differs on your machine).
