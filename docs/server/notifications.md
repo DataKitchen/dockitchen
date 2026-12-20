@@ -46,7 +46,8 @@ NOTIFY_CI_HOOK=https://ops.example.com/hooks/dockitchen
 - `secret` is the variable's name. A URL written there (or under `url:`) is refused: a Slack webhook keeps its token in
   the URL.
 
-Restart the service after a change. Sending happens off the server's main work: a slow or failing receiver never holds
+Restart the service after a change. A rule the server cannot read stops the start, and the message names the
+config file. Sending happens off the server's main work: a slow or failing receiver never holds
 up a job, and a failed send is a warning in the server's log (naming the rule by its variable, never the URL).
 
 ## The workspace's own rules

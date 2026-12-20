@@ -45,7 +45,6 @@ URL_KEYS = ("url", "webhook", "webhook_url")
 RULE_KEYS = ("on", "kind", "secret")
 MAX_QUOTE = 200
 MAX_ERROR = 300
-_NO_URL = "notify: put the URL in a secret (secret: <name>), never in the workspace file"
 _WORD = re.compile(r"^[a-z_]{1,32}$")             # a key or an event name that is safe to echo
 SECRET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
 TOKEN_PREFIXES = ("xox", "ghp_", "gho_", "github_pat_", "sk-")      # a token where its name belongs
@@ -59,18 +58,23 @@ class Rule:
     secret: str
 
 
-def _has_url(value, seen: set[int] | None = None) -> bool:
+def _no_url(src: str) -> str:
+    where = "the workspace file" if src == FILE else src
+    return f"notify: put the URL in a secret (secret: <name>), never in {where}"
+
+
+def _has_url(value, seen: set[int] | None = None, src: str = FILE) -> bool:
     """Does any key or value of `value` (nested) hold `://`? Such a text is never echoed. A YAML anchor that holds
     itself is followed once (WorkspaceError: not plain data)."""
     seen = set() if seen is None else seen
     if isinstance(value, (dict, list, tuple)):
         if id(value) in seen:
-            raise WorkspaceError(f"{FILE}: notify is not plain data (an entry holds itself)")
+            raise WorkspaceError(f"{src}: notify is not plain data (an entry holds itself)")
         seen.add(id(value))
     if isinstance(value, dict):
-        return any(_has_url(k, seen) or _has_url(v, seen) for k, v in value.items())
+        return any(_has_url(k, seen, src) or _has_url(v, seen, src) for k, v in value.items())
     if isinstance(value, (list, tuple)):
-        return any(_has_url(v, seen) for v in value)
+        return any(_has_url(v, seen, src) for v in value)
     return "://" in str(value)
 
 
@@ -87,12 +91,16 @@ def scrub_error(text: str) -> str:
     return _HOST_PATH.sub(r"\1/***", scrub(text))
 
 
-def _rule(n: int, item) -> Rule:
-    where = f"{FILE}: notify entry {n}"
+def _rule(n: int, item, src: str = FILE) -> Rule:
+    where = f"{src}: notify entry {n}"
     if not isinstance(item, dict):
         raise WorkspaceError(f"{where} must be a mapping of on, kind and secret")
-    if any(k in item for k in URL_KEYS) or _has_url(item):
-        raise WorkspaceError(_NO_URL)
+    if any(k in item for k in URL_KEYS) or _has_url(item, src=src):
+        raise WorkspaceError(_no_url(src))
+    if any(k is True for k in item):     # YAML 1.1 (yaml.safe_load) reads a bare `on:` key as the boolean true
+        if "on" in item:
+            raise WorkspaceError(f"{where}: on is set twice (on: and \"on\":); keep one")
+        item = {("on" if k is True else k): v for k, v in item.items()}
     unknown = [k for k in item if k not in RULE_KEYS]
     if unknown:
         raise WorkspaceError(f"{where}: unknown key {_echo(unknown[0])}; a rule has on, kind and secret")
@@ -110,7 +118,7 @@ def _rule(n: int, item) -> Rule:
     if not isinstance(secret, str) or not secret.strip():
         raise WorkspaceError(f"{where} needs secret: the name of the key that holds the URL")
     if "://" in secret or "/" in secret or "?" in secret:   # the URL itself where its name belongs; never echoed
-        raise WorkspaceError(_NO_URL)
+        raise WorkspaceError(_no_url(src))
     name = secret.strip()
     if not SECRET_RE.match(name) or name.lower().startswith(TOKEN_PREFIXES):   # a token, not a name; never echoed
         raise WorkspaceError(f"{where}: secret must be the name of a key (letters, digits, _ . -; at most 64), not "
@@ -118,15 +126,16 @@ def _rule(n: int, item) -> Rule:
     return Rule(on=tuple(dict.fromkeys(on)), kind=kind, secret=secret.strip())
 
 
-def rules_from(value) -> tuple[Rule, ...]:
-    """The workspace file's `notify:` as rules (() when absent). WorkspaceError for anything else than a list of
-    `{on, kind, secret}`, an unknown event or kind, a missing secret, or a URL in the file. No message shows a value
-    that could be the URL."""
+def rules_from(value, src: str = FILE) -> tuple[Rule, ...]:
+    """A `notify:` (the workspace file's, or a server config's: `src` names the file in messages) as rules (() when
+    absent). WorkspaceError for anything else than a list of `{on, kind, secret}`, an unknown event or kind, a missing
+    secret, or a URL in the file. No message shows a value that could be the URL. `on` may be the key `"on"` or the
+    boolean true, which is what YAML 1.1 makes of a bare `on:`; a rule with both is refused."""
     if value is None:
         return ()
     if not isinstance(value, list):
-        raise WorkspaceError(f"{FILE}: notify must be a list of {{on, kind, secret}} entries")
-    return tuple(_rule(n, item) for n, item in enumerate(value, 1))
+        raise WorkspaceError(f"{src}: notify must be a list of {{on, kind, secret}} entries")
+    return tuple(_rule(n, item, src) for n, item in enumerate(value, 1))
 
 
 # -- messages -------------------------------------------------------------------------------------------------------

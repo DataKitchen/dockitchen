@@ -119,3 +119,18 @@ def test_one_job_failing_to_mark_skips_only_that_job(served, sent, monkeypatch, 
     assert not any(r.exc_info for r in caplog.records if "job_waiting" in r.message)
     ex.cancel(a, ME)
     ex.cancel(b, ME)
+
+
+def test_job_failed_through_a_bare_on_rule(served, sent, monkeypatch):
+    """0.5.1: a rule written with `on:` unquoted (YAML 1.1 reads the key as true) still alerts."""
+    import yaml
+    monkeypatch.setenv("SLACK_HOOK", "https://hooks.example.com/services/T0SECRET")
+    info = served()
+    ex = info["app"].state.executor
+    rules = yaml.safe_load("- on: [job_failed]\n  kind: slack\n  secret: SLACK_HOOK\n")
+    assert True in rules[0]
+    ex.cfg = dataclasses.replace(ex.cfg, notify=tuple(rules))
+    ex.submit(quick("nosuchdoc"))
+    assert _wait(lambda: sent)
+    (event, _payload, got), = sent
+    assert event == "job_failed" and got == (notify.Rule(on=("job_failed",), kind="slack", secret="SLACK_HOOK"),)

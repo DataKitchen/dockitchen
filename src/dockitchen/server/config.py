@@ -184,6 +184,18 @@ def _ci(raw: Any) -> CiSetting:
     return CiSetting(schedule=schedule)
 
 
+def _notify(raw: Any, src: str) -> tuple[Mapping[str, Any], ...]:
+    """`notify:` checked when the config loads, so a bad rule stops the start instead of an alert never being sent.
+    The entries are kept as written; whoever sends reads them with `notify.rules_from`."""
+    from dockitchen import notify
+    from dockitchen.workspace import WorkspaceError
+    try:
+        notify.rules_from(raw, src=src)
+    except WorkspaceError as e:
+        raise ValueError(str(e)) from None
+    return tuple(dict(n) for n in (raw or ()))
+
+
 def google_client(environ: Mapping[str, str] = os.environ) -> tuple[str, str] | None:
     """(client id, client secret) from DOCKITCHEN_GOOGLE_CLIENT_ID and DOCKITCHEN_GOOGLE_CLIENT_SECRET, or None when
     either is unset or empty. Never read from the config file."""
@@ -233,6 +245,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     proxy = data.get("trusted_proxy") or None
     if not public_url and single_user and is_loopback(host) and not proxy and not proxies:
         public_url = f"http://127.0.0.1:{port}"
+    notify = _notify(data.get("notify"), str(path or "the server config"))
     return ServerConfig(
         instance=instance, state_dir=state_dir, workspace=workspace, host=host, port=port,
         single_user=single_user, public_url=public_url, database_url=data.get("database_url") or None,
@@ -241,7 +254,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins")),
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
         ci=_ci(data.get("ci")),
-        notify=tuple(dict(n) for n in (data.get("notify") or ())), registration_per_hour=reg,
+        notify=notify, registration_per_hour=reg,
     )
 
 

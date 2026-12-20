@@ -2,6 +2,16 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.5.1 (2026-12-21)
+
+- Fixed: a `notify:` rule written with a bare `on:` key, as the docs show it, was refused as "unknown key (not shown)"
+  because YAML reads a bare `on` as true. It now loads in the server config and in the workspace file; `"on":` still
+  works, and a rule that has both is refused.
+- Fixed: `dockitchen serve` (and `DOCKITCHEN_SERVE_CHECK_ONLY=1`) now checks the server config's `notify:` rules at
+  start. A bad rule stops the start with a message that names the config file. Before, the rule failed only when an
+  event fired, so the alert was never sent.
+- Fixed: the `notify:` examples in `docs/server/notifications.md` and `docs/reference/workspace-file.md` work as written.
+
 ## 0.5.0 (2026-12-21)
 
 - Upgrading from 0.4.0: 0.4.0 has no `serve drain` or `serve backup`, so follow "From 0.4.0" in
