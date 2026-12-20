@@ -50,9 +50,10 @@ tabs.
    runs; **Save notes, draft later** keeps the notes and writes nothing yet.
 
 **Templates** lists the templates in the workspace. Open one to see how it works: its steps, reviewers, rules and the
-documents made from it. A template that does not load shows why, and cannot start a document. Templates themselves
-are changed in the template viewer (if your role allows it) or in the content repo; see
-[Test a template](test-a-template.md) and [Write a reviewer](write-a-reviewer.md).
+documents made from it. A template that does not load shows why, and cannot start a document. The app does not edit
+templates: they are changed in the workspace's content repo, in git, and checked there with `dockitchen test`; see
+[Test a template](test-a-template.md). Voices, reviewers and image styles can be edited in **Settings** (below); see
+[Write a reviewer](write-a-reviewer.md).
 
 ## A document: Notes, Canvas and Read
 

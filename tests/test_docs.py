@@ -360,7 +360,9 @@ def test_packaged_skill_is_the_plugin_skill_and_drives_the_mcp_tools():
     missing = [t for t in mcp_tools.TOOLS if f"`{t}`" not in text]
     assert not missing, f"the skill does not name {missing}"
     body = text.split("\n---", 1)[1]
-    assert not re.findall(r"`dockitchen [a-z]", body), "the skill tells the agent to run a dockitchen command"
+    # the one command named is `dockitchen test`, where a template is checked in the content repo (not run by the agent)
+    named = re.findall(r"`dockitchen ([a-z][a-z-]*)", body)
+    assert set(named) <= {"test"}, f"the skill tells the agent to run a dockitchen command: {named}"
     assert "--json" not in body and "dockitchen app" not in body
 
 

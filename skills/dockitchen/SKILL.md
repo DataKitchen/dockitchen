@@ -92,9 +92,11 @@ text show them.
 | "cancel that" | `job_cancel` |
 
 Some things are done in the web app, not through the tools: starting from notes with the **New document** page
-(templates suggested from the notes, angles, questions, examples), editing a template, a reviewer or a voice (the
-template viewer and Settings), deleting a document, and approving code a workspace runs (**Run it**). Tell the user
-where; the page is `<server>/new` for a new document, and `open_document`'s link for a document.
+(templates suggested from the notes, angles, questions, examples), editing a voice, a reviewer or an image style
+(**Settings**), deleting a document, and approving code a workspace runs (**Run it**). Tell the user where; the page
+is `<server>/new` for a new document, and `open_document`'s link for a document. Templates are edited in neither: they
+are changed in the workspace's content repo, in git, and checked with `dockitchen test` there. Say so when the user
+asks to change one.
 
 ## Start a document
 

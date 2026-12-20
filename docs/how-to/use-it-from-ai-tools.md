@@ -73,13 +73,14 @@ The server has 33 tools, listed with every argument in the [MCP tools reference]
 | follow a job | `job_status`, `job_result`, `job_cancel` |
 | see the document | `open_document` |
 
-Some things are done in the web app: the **New document** page's suggestions and helpers, editing templates and
-reviewers, deleting a document, and approving code a workspace runs.
+Some things are done in the web app: the **New document** page's suggestions and helpers, editing voices, reviewers
+and image styles (**Settings**), deleting a document, and approving code a workspace runs. Templates are edited in
+neither: they are changed in the workspace's content repo, in git, and checked with `dockitchen test`.
 
 ## Long steps run as jobs
 
-A draft or a review takes a while. The tools `draft`, `run_step`, `review`, `apply_points`, `rebuild` and `make_image`
-start a background job on the server and answer at once with its id. Claude then:
+A draft or a review takes a while. The tools `draft`, `run_step`, `review`, `apply_points`, `rebuild`, `make_image`
+and `request_publish` start a background job on the server and answer at once with its id. Claude then:
 
 1. calls `job_status` with the id until `status` is `done`, `failed`, `cancelled` or `lost` (not `queued` or
    `running`);

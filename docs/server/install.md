@@ -59,7 +59,7 @@ sudo -u dockitchen -H uv pip install --python /opt/dockitchen/venvs/team \
 
 ## Lay out the instance
 
-One instance is three things on disk:
+One instance is these things on disk:
 
 | What | Where (example) | Owner and mode |
 | --- | --- | --- |

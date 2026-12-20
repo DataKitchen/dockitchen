@@ -66,6 +66,8 @@ def test_batch_csv_with_bom(template_ws, tmp_path, capsys):
 
 
 def test_skill_names_template_edit():
-    """Task 49: the MCP has no template tool, so the skill sends a template edit to the web app's template viewer."""
+    """Task 49: neither the MCP nor the web app edits a template: the skill says templates are changed in the
+    content repo and checked with `dockitchen test`, and that voices, reviewers and image styles are edited in Settings."""
     text = SKILL.read_text()
-    assert "editing a template" in text and "template viewer" in text
+    assert "content repo" in text and "`dockitchen test`" in text and "(**Settings**)" in text
+    assert "template viewer" not in text

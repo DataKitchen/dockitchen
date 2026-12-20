@@ -99,70 +99,49 @@
   }
 
   // ---------- the topics, in order ----------
+  var MCP_URL = location.origin + '/mcp';       // this server's own MCP address
   var TOPICS = [
     { id: 'new', nav: 'New to DocKitchen', title: 'New to DocKitchen', build: function (s) {
       s.append(
         P('DocKitchen helps a team write documents with AI, one recorded step at a time. The model writes a draft. Reviewers comment on it. You pick the changes you want, and the model makes them. Every version is kept, so you can compare, go back or try another direction. When the document is ready, you publish it.'),
-        H3('Three ways in'),
-        P('All three work on the same workspace: a folder of documents kept in git. A document you start in one way, you can review in another.'),
-        table('cmp', 'The three ways in, compared', ['', 'The installed app', 'Claude Code', 'The web version'], [
-          ['What it is', 'This app. `dockitchen serve --single-user` runs it on your computer; you open it in your browser.', 'The DocKitchen plugin for Claude Code, at the command line.', 'The shared canvases and the Library on claude.ai.'],
-          ['Set up', 'Install once.', 'Install the command and the plugin.', 'Nothing. Open a shared link.'],
-          ['What you do', 'Everything: start from templates, run reviews, pick changes, rebuild, branch, publish, change settings.', 'Everything the app does. Ask in plain words or use the commands.', 'Read, comment and ask Claude for changes.'],
-          ['Updates', 'Live: a new step shows as soon as it is made.', 'Claude shows each new step and its diff.', 'When the page is republished.'],
-          ['For', 'People who make and publish documents.', 'People who like to work in chat or a terminal.', 'Reviewers and people following along.']
+        H3('Two ways in'),
+        P('Both work on this server\'s documents. A document you start in one, you can review in the other, and every step carries the name of whoever made it.'),
+        table('cmp', 'The two ways in, compared', ['', 'The web app', 'Claude Code'], [
+          ['What it is', 'This app, in your browser.', 'Claude Code, talking to this server through its MCP tools.'],
+          ['Set up', 'Nothing. Sign in.', 'Add the server once, then sign in from the browser. See [Use it from Claude Code](#claude-code).'],
+          ['What you do', 'Start documents, run reviews, pick changes, rebuild, branch, publish, edit voices and reviewers.', 'The same, in plain words. Claude asks before anything that costs model calls.'],
+          ['Updates', 'Live: a new step shows as soon as it is made, by you or anyone else.', 'Claude shows each new step and its diff, and gives you a link to it here.'],
+          ['For', 'Everyone.', 'People who like to work in chat.']
         ]),
-        P('The installed app and the web version are different things. The app runs on your computer, works on your own copy of the workspace and can do everything. The web version is a set of pages on claude.ai that someone published from a workspace. There you read and comment, and Claude makes the changes.'),
         H3('How to start'),
-        UL(['**To review:** open the Library link a writer shared with you. You need nothing else.',
-            '**To write and publish:** [install DocKitchen](#install), then [start the app](#start).'])
+        UL(['[Sign in](#sign-in), open [Documents](/documents) and press **New document**.',
+            'Your admin looks after the server itself: its accounts, models, upgrades and backups.'])
       );
     } },
-    { id: 'install', nav: 'Install', title: 'Install', build: function (s, ctx) {
-      var pre = PRE([installLine(null)], 'Install command');
-      ctx.installCode = pre.firstChild;
+    { id: 'sign-in', nav: 'Sign in', title: 'Sign in', build: function (s) {
       s.append(
-        P('You need `uv` and `git`. This installs the `dockitchen` command, or brings it to this version:'),
-        pre,
-        P('While the repo is private, run `gh auth setup-git` first, so git can fetch it. Check the install with `dockitchen --version`.'),
-        H3('The Claude Code plugin'),
-        P('To use DocKitchen from Claude Code, add the plugin:'),
-        PRE(['claude plugin marketplace add DataKitchen/dockitchen', 'claude plugin install dockitchen@dockitchen'], 'Plugin install commands'),
-        P('To update it later:'),
-        PRE(['claude plugin marketplace update dockitchen', 'claude plugin update dockitchen@dockitchen'], 'Plugin update commands'),
-        P('Restart Claude Code after either one.'),
-        H3('Check it'),
-        P('Run `dockitchen doctor` in your workspace. It prints one line per check: the installed version, the workspace, its `requires`, the org pack and the model backends. It exits 1 when a check fails.')
-      );
-    } },
-    { id: 'start', nav: 'Start the app', title: 'Start the app', build: function (s) {
-      s.append(
-        P('The app is served by `dockitchen serve`. Write a config file for your workspace, for example `~/.config/dockitchen/serve/default.yaml`:'),
-        PRE(['instance: default', 'workspace: ~/my-workspace', 'single_user: true', 'port: 8765'], 'Config file'),
-        P('Then run:'),
-        PRE(['dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user'], 'Start command'),
-        P('The first start asks for your owner account: email, name and a password. When it prints `ready default 8765`, open `http://127.0.0.1:8765` and sign in.'),
-        UL(['The app listens on this computer only (127.0.0.1). Nobody else can open it.',
-            'Your session lasts across restarts. A browser that is not signed in goes to the sign-in page.',
-            'When the workspace has a `site/` folder, the server serves a preview of the built site. A `site/` folder you add while the app runs is served from the next start.',
-            'Press Ctrl-C in the terminal to stop the app. A running job keeps going in its own process. Its result shows in **Jobs** the next time you start the app.',
-            'To keep it running, run `dockitchen serve service install --config <file>` once.',
-            'Two workspaces are two instances: give each config its own `instance` name and `port`.'])
+        P('Every page and every tool call needs you signed in to this server. The sign-in page offers what your admin set up:'),
+        UL(['**With Google**, when the server accepts your team\'s Google Workspace accounts. Your account is made the first time.',
+            '**With a password**, when an admin made you an account or approved your request to join. To ask, use the request form on the sign-in page.']),
+        P('An admin who signs in with a password also gives a code from an authenticator app. Anyone else can turn codes on in [Settings](/settings).'),
+        P('Your session lasts across server restarts. A tool that cannot sign in through a browser uses a personal access token from the **Tokens** page instead.')
       );
     } },
     { id: 'first-document', nav: 'A first document', title: 'A first document', build: function (s) {
       s.append(
-        OL(['Open [Templates](/templates) and pick a template. Its page shows its steps, reviewers and rules.',
+        OL(['Press **New document** on [Documents](/documents), or open [Templates](/templates), and pick a template. Every document starts from one: it sets the reviewers, the voice, the shape and where it publishes.',
             'Fill in the form under **Start a document**. The page shows what the first draft costs in model calls.',
             'Press **Start document**. To keep the brief and write nothing yet, press **Save brief only**.',
-            'The document opens, and its first draft runs as a job. **Jobs** in the top bar shows its progress and the time left. You can keep working.',
+            'The document opens, and its first draft runs as a job on the server. **Jobs** in the top bar shows its progress and the time left. You can keep working, or close the page.',
             'When the job is done, the draft shows. Open the document again any time from [Documents](/documents).']),
         H3('Read a document'),
         P('A document opens on the text of its current version. Close the text panel to see the flow: how the document was made, read left to right.'),
         UL(['Grey boxes are inputs: the brief, the writer persona, each step\'s instruction.',
             'Blue boxes are model calls. Open one to see the exact prompt that was sent.',
             'Green boxes are the document after a step. Dashed boxes have not run yet.']),
-        P('Click a box to read it. Scroll or pinch to zoom, drag to pan, and press **Fit** to see everything. The bar at the top shows the status and one button for what comes next, such as **Write the first draft** for a document that has only a brief.')
+        P('Click a box to read it. Scroll or pinch to zoom, drag to pan, and press **Fit** to see everything. The bar at the top shows the status and one button for what comes next, such as **Write the first draft** for a document that has only a brief.'),
+        H3('Templates'),
+        P('Templates are kept in the workspace\'s content repo, in git, and checked there with `dockitchen test`. This app shows them but does not edit them. Voices, reviewers and image styles can be edited in [Settings](/settings).')
       );
     } },
     { id: 'review', nav: 'Review and change', title: 'Review and change', build: function (s) {
@@ -181,9 +160,7 @@
     { id: 'publish', nav: 'Publish', title: 'Publish', build: function (s) {
       s.append(
         P('Press **Publish…** in the top bar, or open the Publish box at the end of the flow. Pick where the current version goes, add **Notes (optional)** and any settings, such as the slug. Press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the text as it will look.'),
-        P('Where the publish happens depends on the destination\'s `runs` setting:'),
-        UL(['`runs: local`: the app publishes it from this computer.',
-            '`runs: server-queue`: the app sends a request to the queue, and the publish server publishes it. The result shows when it is done.']),
+        P('The server publishes it at once, as a job, and the result shows when it is done.'),
         P('A destination that runs a program, such as a social calendar or a Google Doc, uses `how: command`. It publishes like any other, and the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing.'),
         P('The published page and its address show on [Documents](/documents). After you change a published document, its status reads "Changed since publish" until you publish again.'),
         P('**Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.')
@@ -191,43 +168,45 @@
     } },
     { id: 'code-approval', nav: 'Code approval', title: 'Code approval', build: function (s) {
       s.append(
-        P('A workspace can hold code: a Python step, a plugin, or a command that a destination runs. DocKitchen runs such code only after you approve it on your computer. Installed packages and DocKitchen\'s own code never ask.'),
-        P('When a job needs code that nobody approved on this computer, the command refuses to run it. The app then asks in a dialog, "This document runs code from <source>", with each file and its first lines. Read them. **Run it** approves exactly what is shown and starts the job again. **Cancel** keeps it waiting.'),
+        P('A workspace can hold code: a Python step, a plugin, or a command that a destination runs. The server runs such code only after a person approves it. Installed packages and DocKitchen\'s own code never ask.'),
+        P('When a job needs code that nobody approved on this server, the job does not run it. The app then asks in a dialog, "This document runs code from <source>", with each file and its first lines. Read them. **Run it** approves exactly what is shown and starts the job again. **Cancel** keeps it waiting.'),
         P('An approval follows the file\'s content. A copy of the same file does not ask again. A file that changed asks again.'),
-        H3('From the terminal'),
-        UL(['`dockitchen audit` lists all the code in the workspace and every host DocKitchen talks to. It runs none of it.',
-            '`dockitchen trust list --pending` lists what this workspace refused and nobody approved since.',
-            '`dockitchen trust approve <path>` approves one file. `dockitchen trust approve --pending` approves everything on that list. Both show each item first and ask.']),
-        P('**Never approve code you do not recognise.** Approved code runs with your full access to this computer.')
+        P('**Never approve code you do not recognise.** Approved code runs on the server with the server\'s access.')
       );
     } },
     { id: 'security', nav: 'Security and privacy', title: 'Security and privacy', build: function (s) {
       s.append(
         P('What DocKitchen sends, keeps and runs. Each point is a claim in [SECURITY.md](' + REPO + '/blob/main/SECURITY.md), and a test fails when one stops being true.'),
         H3('Where your content goes'),
-        UL(['Only to the hosts you set up: your model provider, your git remotes, the org pack\'s repo, your destinations and your `notify:` URLs. `dockitchen audit` lists each one.',
+        UL(['Only to the hosts the workspace and the server are set up for: your model provider, your git remotes, the org pack\'s repo, your destinations and your `notify:` URLs.',
             'No telemetry: no usage data, no crash reports, no update check.',
             'It writes only to the workspace, its cache, your config folder, a server\'s state folder, the temp folder and the keychain.']),
         H3('Keys'),
-        UL(['Model keys are read from the environment, then the OS keychain (`dockitchen connect model` stores one there).',
-            'A key is never written to a workspace, a template or a document, and never shown in the app, its output or `dockitchen audit`.',
+        UL(['Model keys are read from the environment, then the OS keychain, on the server.',
+            'A key is never written to a workspace, a template or a document, and never shown in the app or a tool\'s answer.',
             'Steps never get a model key.']),
-        H3('This app'),
-        UL(['It listens on this computer only (127.0.0.1). Nobody else can open it.',
-            'Every page needs you signed in to this server.',
+        H3('This server'),
+        UL(['It serves over https, itself or behind a reverse proxy its admin names.',
+            'Every page needs you signed in to this server, and every MCP call a token it issued.',
             'Another website cannot read the app or make your browser change anything in it.']),
         H3('Code'),
         UL(['Model output never runs: no text a model writes becomes a command or a setting.',
             'Code that comes with a workspace asks before it runs. See [Code approval](#code-approval).',
-            'Approved code and plugins run with your full access to this computer, like any package you install. There is no sandbox, so approve only code whose author you trust.',
-            'For the most caution, run DocKitchen in a container that sees only the workspace. `SECURITY.md` has the command.']),
+            'Approved code and plugins run with the server\'s full access, like any package installed on it. There is no sandbox, so approve only code whose author you trust.',
+            'For the most caution, the admin can run DocKitchen in a container that sees only the workspace. `SECURITY.md` has the command.']),
         H3('Report a problem'),
-        P('Use GitHub\'s private vulnerability reporting: on [DataKitchen/dockitchen](' + REPO + '), open the Security tab and choose "Report a vulnerability". Do not open a public issue. Include `dockitchen --version`, what you did and what happened.')
+        P('Use GitHub\'s private vulnerability reporting: on [DataKitchen/dockitchen](' + REPO + '), open the Security tab and choose "Report a vulnerability". Do not open a public issue. Include the server\'s version (at [/api/version](/api/version)), what you did and what happened.')
       );
     } },
     { id: 'claude-code', nav: 'Use it from Claude Code', title: 'Use it from Claude Code', build: function (s) {
       s.append(
-        P('With the plugin [installed](#install), Claude Code knows how to drive DocKitchen. Start it in your workspace folder.'),
+        P('Claude Code works on this server\'s documents through its MCP tools. Add the server once:'),
+        UL(['**With the plugin**, which also teaches Claude the DocKitchen rules (it asks before spending model calls, and never picks review points for you). Install it, set `DOCKITCHEN_URL` in your shell profile, and restart Claude Code:']),
+        PRE(['claude plugin marketplace add DataKitchen/dockitchen', 'claude plugin install dockitchen@dockitchen', 'export DOCKITCHEN_URL=' + location.origin], 'Plugin install commands'),
+        P('To update the plugin later, then restart Claude Code:'),
+        PRE(['claude plugin marketplace update dockitchen', 'claude plugin update dockitchen@dockitchen'], 'Plugin update commands'),
+        UL(['**Without the plugin:** `claude mcp add --transport http dockitchen ' + MCP_URL + '`. Add `--scope project` to write it to the project\'s `.mcp.json`.']),
+        P('The first time Claude calls a DocKitchen tool, your browser opens this server\'s sign-in page. Sign in and allow Claude Code. In Claude Code, `/mcp` shows whether DocKitchen is connected.'),
         H3('Commands'),
         UL(['`/dockitchen:new <template> <what the document is about>` starts a document from a template.',
             '`/dockitchen:review <doc> [step] [reviewers]` runs a review round on a document, on a step and with reviewers when you name them.',
@@ -242,9 +221,7 @@
           ['"go back to s004"', 'Makes step s004 current again (`pick_version`). Nothing is deleted.'],
           ['"publish it"', 'Publishes the document.']
         ]),
-        P('Claude shows each change as a diff, and asks before anything that costs many model calls or removes work.'),
-        P('Behind the scenes the plugin uses the [MCP tools](#mcp), the same ones other AI tools can use.'),
-        P('While the app runs on the same workspace, each step Claude makes prints an `open:` link that opens the app on that step, and the app updates live. Switch between Claude and the app at any time: both work on the same files.')
+        P('Claude shows each change as a diff, and asks before anything that costs many model calls or removes work. Each step it makes shows here at once, with your name on it.')
       );
     } },
     { id: 'mcp', nav: 'MCP tools', title: 'MCP tools', build: function (s) {
@@ -252,19 +229,18 @@
         s.append(H3(name), table('tools', name + ' tools', ['Tool', 'What it does', 'Arguments'], rows));
       };
       s.append(
-        P('`dockitchen serve` also serves the MCP, on the same port at `/mcp` (`http://127.0.0.1:8765/mcp` here), to any AI tool that speaks the Model Context Protocol: Claude Code, Claude Desktop, Codex CLI, Cursor, VS Code and Gemini CLI. Each tool runs a `dockitchen` command with `--json` and answers its JSON. The same documents show here in the app, and the app updates live.'),
+        P('This server serves the MCP at `' + MCP_URL + '` to any AI tool that speaks the Model Context Protocol over streamable HTTP: Claude Code, Claude Desktop, Codex CLI, Cursor, VS Code and Gemini CLI. The same documents show here in the app, and the app updates live.'),
         H3('Set it up'),
-        UL(['**Claude Code with the plugin:** nothing to do. The plugin connects to `${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp`; set `DOCKITCHEN_URL` for another server.',
-            '**Claude Code without the plugin:** `claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp`. Add `--scope project` to write it to the project\'s `.mcp.json`.',
+        UL(['**Claude Code:** see [Use it from Claude Code](#claude-code).',
             '**Claude Desktop:** it starts servers as commands, so use the `mcp-remote` bridge. Add this to `claude_desktop_config.json`, then restart Claude Desktop:']),
-        PRE(['{', '  "mcpServers": {', '    "dockitchen": {', '      "command": "npx",', '      "args": ["-y", "mcp-remote", "http://127.0.0.1:8765/mcp"]', '    }', '  }', '}'], 'Claude Desktop entry'),
+        PRE(['{', '  "mcpServers": {', '    "dockitchen": {', '      "command": "npx",', '      "args": ["-y", "mcp-remote", "' + MCP_URL + '"]', '    }', '  }', '}'], 'Claude Desktop entry'),
         table('mcpcfg', 'Where other tools keep the entry', ['Tool', 'File', 'Entry'], [
-          ['Codex CLI', '`~/.codex/config.toml`', '`[mcp_servers.dockitchen]` with `url = "http://127.0.0.1:8765/mcp"`'],
-          ['Cursor', '`.cursor/mcp.json`', 'under `mcpServers`: `"dockitchen": {"url": "http://127.0.0.1:8765/mcp"}`'],
-          ['VS Code', '`.vscode/mcp.json`', 'under `servers`: `"dockitchen": {"type": "http", "url": "http://127.0.0.1:8765/mcp"}`'],
-          ['Gemini CLI', '`~/.gemini/settings.json`', 'under `mcpServers`: `"dockitchen": {"httpUrl": "http://127.0.0.1:8765/mcp"}`']
+          ['Codex CLI', '`~/.codex/config.toml`', '`[mcp_servers.dockitchen]` with `url = "' + MCP_URL + '"`'],
+          ['Cursor', '`.cursor/mcp.json`', 'under `mcpServers`: `"dockitchen": {"url": "' + MCP_URL + '"}`'],
+          ['VS Code', '`.vscode/mcp.json`', 'under `servers`: `"dockitchen": {"type": "http", "url": "' + MCP_URL + '"}`'],
+          ['Gemini CLI', '`~/.gemini/settings.json`', 'under `mcpServers`: `"dockitchen": {"httpUrl": "' + MCP_URL + '"}`']
         ]),
-        P('The tool signs in through your browser the first time, or sends a personal access token from the **Tokens** page. With two instances, add the second under its own name, such as `dockitchen-mine`, with its own port.')
+        P('The tool signs in through your browser the first time, or sends a personal access token from the **Tokens** page. A second server is added under its own name, such as `dockitchen-lab`, with its own address.')
       );
       group('Read', [
         ['`workspace`', 'The workspace: its root, documents folder, version and settings.', 'none'],
@@ -297,7 +273,7 @@
         ['`pick_version`', 'Make a step or a named version the current one.', '`doc`, `version`']
       ]);
       group('Publish', [
-        ['`request_publish`', 'Ask for a publish, pinned to a step. The publish server processes it.', '`doc`, `target`, `step`, `settings` (all optional)']
+        ['`request_publish`', 'Publish a step to a destination. On this server it runs at once, as a job.', '`doc`, `target`, `step`, `settings` (all optional)']
       ]);
       group('Comments and claims', [
         ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],
@@ -309,13 +285,13 @@
         ['`claims`', 'Every claim in the workspace.', 'none']
       ]);
       group('Jobs', [
-        ['`job_status`', 'A job\'s status (running, done, failed or lost) and its last log lines.', '`job`'],
+        ['`job_status`', 'A job\'s status (queued, running, done, failed, cancelled or lost) and its last log lines.', '`job`'],
         ['`job_result`', 'A finished job\'s result: its step and path.', '`job`'],
         ['`job_cancel`', 'Stop a queued or running job. Only its requester or an admin may.', '`job`']
       ]);
       s.append(
         H3('Long steps run as jobs'),
-        OL(['`draft`, `run_step`, `review`, `apply_points` and `make_image` start a job and answer at once with its id. The job also shows in **Jobs** here.',
+        OL(['`draft`, `run_step`, `review`, `apply_points`, `rebuild`, `make_image` and `request_publish` start a job and answer at once with its id. The job also shows in **Jobs** here.',
             'Call `job_status` until it is no longer `queued` or `running`.',
             'Call `job_result` for the step it made.']),
         P('`branch`, `loop` and `replay` answer their plan and its model calls with `yes: false` and change nothing. They start a job only with `yes: true`, so the agent shows you the plan and asks first. One job runs on a document at a time.'),
@@ -330,32 +306,33 @@
       s.append(
         H3('The big picture'),
         diagram('dgm-big', 'Diagram: the big picture', [
-          node('The app', 'on your computer', null, '1'), node('Claude Code', 'the plugin', null, '3'), node('Web canvases and Library', 'on claude.ai, through Claude', null, '5'),
+          node('The web app', 'in your browser', null, '1'), node('Claude Code', 'through the MCP', null, '3'), node('Other AI tools', 'through the MCP', null, '5'),
           arrow('both', null, '1'), arrow('both', null, '3'), arrow('both', null, '5'),
-          node('One workspace folder', 'documents, templates and every step, kept in git', 'hub', wide),
+          node('This server', 'signs you in and runs each step as a job', 'hub', wide),
           arrow('both', 'steps in, results recorded', wide),
-          node('The engine', 'runs each step with the AI model', null, wide),
+          node('The engine', 'runs each step with the AI model, in the workspace kept in git', null, wide),
           arrow('down', 'publish', wide),
           node('Destinations', 'a site, a file or another tool', null, wide)
-        ], 'In words: there are three ways in: the app, Claude Code, and the web canvases and Library. Each one turns a request into steps in one workspace folder kept in git, and results and live updates come back the same way. The engine runs each step with the AI model and records the result in the workspace. When a document is ready, it is published to its destinations.'),
+        ], 'In words: there are three ways in: the web app, Claude Code and other AI tools through the MCP. Each one sends requests to this server, which signs you in and runs each request as a job. The engine runs each step with the AI model and records the result in the workspace, kept in git, and live updates come back the same way. When a document is ready, it is published to its destinations.'),
         H3('Who does what'),
         diagram('dgm-who', 'Diagram: who does what', [
-          node('claude.ai', 'shared canvases and the Library', null, wide),
-          arrow('both', 'Claude publishes the pages; comments and requests come back to Claude', wide),
-          node('Your laptop', 'the app and Claude Code, on your copy of the workspace', null, wide),
+          node('You and your team', 'the web app and Claude Code, signed in to this server', null, wide),
+          arrow('both', 'every step is recorded with the name of whoever made it', wide),
+          node('This server', 'its own copy of the workspace; runs the jobs', null, wide),
           arrow('both', 'push and pull', '3', 'aside'),
-          node('Teammates', 'their laptops', null, '1'), arrow('side', null, '2'),
-          node('Git', 'keeps everyone in sync', 'hub', '3'), arrow('side', null, '4'),
-          node('A server', 'optional: publishes from the queue on a schedule', 'opt', '5')
-        ], 'In words: your laptop runs the app and Claude Code on your copy of the workspace. Claude publishes the shared canvases and the Library to claude.ai, and comments and requests come back to Claude from there. Your copy, your teammates\' copies and an optional server all push to and pull from one git remote, so everyone stays in sync. The server publishes waiting requests from the queue on a schedule.')
+          node('Maintainers', 'change templates in a clone of the content repo', null, '1'), arrow('side', null, '2'),
+          node('Git', 'keeps the workspace and its history', 'hub', '3'), arrow('side', null, '4'),
+          node('CI', 'optional: checks templates and documents', 'opt', '5')
+        ], 'In words: you and your team use the web app and Claude Code, both signed in to this server, and every step is recorded with the name of whoever made it. The server keeps its own copy of the workspace and runs the jobs. It pushes to and pulls from one git remote. Maintainers change templates in their own clone of the content repo and push them there, and an optional CI job checks templates and documents on each push.')
       );
     } },
     { id: 'help', nav: 'Help', title: 'Help', build: function (s) {
       var dl = el('dl', 'faq');
-      [['The page asks you to sign in', 'This browser has no session for this server. Sign in with the owner account (or yours). If the page does not load at all, start the server again with `dockitchen serve --config <file> --single-user`.'],
-       ['A dialog says "This document runs code from …"', 'A job needs code nobody approved on this computer, so the command refused to run it. See [Code approval](#code-approval).'],
-       ['A message says "this workspace requires dockitchen …"', 'The workspace\'s `requires` asks for another version. Install it with the line under [Install](#install), then start the app again.'],
-       ['A document says "Saved with dockitchen X. Upgrade to edit."', 'A newer version saved it. It opens read only until you upgrade.'],
+      [['The page asks you to sign in', 'This browser has no session for this server, or it ended. Sign in again. If your account was disabled, ask your admin.'],
+       ['A dialog says "This document runs code from …"', 'A job needs code nobody approved on this server, so it did not run it. See [Code approval](#code-approval).'],
+       ['A job waits in the queue', 'The server is busy, your daily budget of model calls is reached (the job says when it resets), or the server is being upgraded. It starts on its own when it can.'],
+       ['A message says "this workspace requires dockitchen …"', 'The workspace asks for a newer DocKitchen than this server runs. Ask your admin to upgrade the server.'],
+       ['A document says "Saved with dockitchen X. Upgrade to edit."', 'A newer version saved it. It opens read only until the server is upgraded.'],
        ['A job failed', 'Open **Jobs**. The failed job says why. Fix the cause, then start it again.']
       ].forEach(function (q) { dl.append(el('dt', null, q[0]), rich(el('dd'), q[1])); });
       s.append(
@@ -364,17 +341,13 @@
         P('The full documentation is in the `docs/` folder of the repo, [github.com/DataKitchen/dockitchen](' + REPO + '):'),
         UL(['`docs/how-to/use-the-app.md`: this app, page by page.',
             '`docs/how-to/use-it-from-ai-tools.md`: Claude Code and other AI tools.',
-            '`docs/reference/commands.md`: every command.',
             '`docs/reference/mcp-tools.md`: every MCP tool and its arguments.',
+            '`docs/server/`: for admins: install, sign-in, people, upgrade, backup, models, publishing and notifications.',
             '`SECURITY.md`: what runs code, and how approval works.'])
       );
     } }
   ];
   var WS = { id: 'workspace', nav: 'In this workspace', title: 'In this workspace' };
-
-  function installLine(version) {
-    return 'uv tool install --force git+' + REPO + '@v' + (version || '<version>');
-  }
 
   // ---------- page state: one guide on screen at a time ----------
   var S = null;               // {topics, sections, links, select, io, bottom, pinned, off}
@@ -450,7 +423,7 @@
     var redraw = pending && pending.href === location.href ? pending.y : null;
     pending = null;
     var ph = el('div', 'ph'), h = el('div');
-    h.append(el('h1', null, 'Instructions'), el('p', null, 'What DocKitchen is, how to install it, and how to write, review and publish a document.'));
+    h.append(el('h1', null, 'Instructions'), el('p', null, 'What DocKitchen is, how to sign in, and how to write, review and publish a document.'));
     ph.append(h);
 
     var layout = el('div', 'ilayout'), nav = el('nav', 'itoc'), toc = el('ol');
@@ -521,9 +494,6 @@
     });
 
     var ticket = render.n = (render.n || 0) + 1;
-    DK.api('/api/workspace').then(function (w) {
-      if (ticket === render.n && ctx.installCode && w && w.version) ctx.installCode.textContent = installLine(w.version);
-    }, function () { /* the line keeps <version> */ });
     DK.api('/api/instructions').then(function (r) {
       if (ticket !== render.n || S !== state || !r.workspace || !r.workspace.length) return;
       var sec = section(WS), listEl = null;

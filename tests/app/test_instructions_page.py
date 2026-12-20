@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-import dockitchen
 from dockitchen.workspace import FILE
 
 from .browser import open_app
@@ -18,9 +17,10 @@ from .test_settings_page import HOSTILE, make_ws, own_server
 
 ROOT = Path(__file__).resolve().parents[2]
 JS = ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "instructions.js"
-TOPICS = ["new", "install", "start", "first-document", "review", "publish", "code-approval", "security", "claude-code",
+# Task 49: the guide is for a team server; the Install and Start the app topics (the local CLI) went, Sign in came
+TOPICS = ["new", "sign-in", "first-document", "review", "publish", "code-approval", "security", "claude-code",
           "mcp", "how-it-fits", "help"]
-NAV = ["New to DocKitchen", "Install", "Start the app", "A first document", "Review and change", "Publish",
+NAV = ["New to DocKitchen", "Sign in", "A first document", "Review and change", "Publish",
        "Code approval", "Security and privacy", "Use it from Claude Code", "MCP tools", "How it fits together", "Help"]
 
 CURRENT = "() => { const a = document.querySelector('.itoc a[aria-current]'); return a && a.dataset.topic; }"
@@ -52,15 +52,19 @@ def test_every_topic_has_a_nav_entry_and_a_section(page, proc):
     assert page.evaluate("() => [...document.querySelectorAll('#itopic-select option')].map((o) => o.value)") == TOPICS
     assert page.locator(".iguide > section > h2").all_inner_texts()[0] == "New to DocKitchen"
     assert page.evaluate(CURRENT) == "new"
-    # the comparison table names the three ways in
-    assert page.locator("table.cmp thead th").all_inner_texts()[1:] == ["The installed app", "Claude Code", "The web version"]
+    # the comparison table names the two ways in
+    assert page.locator("table.cmp thead th").all_inner_texts()[1:] == ["The web app", "Claude Code"]
     assert errors == []
 
 
-def test_install_line_names_this_version(page, proc):
+def test_mcp_snippets_name_this_server(page, proc):
+    """Task 49: the MCP address on the page is the server's own (its origin), never a typed-in localhost."""
     guide(page, proc)
-    want = f"uv tool install --force git+https://github.com/DataKitchen/dockitchen@v{dockitchen.__version__}"
-    page.wait_for_function("(w) => document.querySelector('#install pre.cmd code').textContent === w", arg=want)
+    origin = page.evaluate("() => location.origin")
+    cli = page.locator("#claude-code code").all_inner_texts()
+    assert f"claude mcp add --transport http dockitchen {origin}/mcp" in cli
+    assert f"export DOCKITCHEN_URL={origin}" in page.locator("#claude-code pre.cmd code").first.inner_text()
+    assert f'"args": ["-y", "mcp-remote", "{origin}/mcp"]' in page.locator("#mcp pre.cmd code").inner_text()
 
 
 def test_hash_opens_its_section_also_after_reload(page, proc):
@@ -84,11 +88,11 @@ def test_topic_list_moves_marks_and_works_with_the_keyboard(page, proc):
     assert 0 <= section_top(page, "code-approval") <= 80
     assert page.evaluate("() => document.activeElement.id") == "code-approval-h"
     # keyboard: focus a topic link and press Enter
-    page.focus(".itoc a[href='#install']")
+    page.focus(".itoc a[href='#sign-in']")
     page.keyboard.press("Enter")
-    page.wait_for_function("() => location.hash === '#install'")
-    assert page.evaluate(CURRENT) == "install"
-    assert 0 <= section_top(page, "install") <= 80
+    page.wait_for_function("() => location.hash === '#sign-in'")
+    assert page.evaluate(CURRENT) == "sign-in"
+    assert 0 <= section_top(page, "sign-in") <= 80
     # an in-text link to another topic moves the same way; a link to another page goes through the router
     page.click("#help dd a[href='#code-approval']")
     page.wait_for_function("() => location.hash === '#code-approval'")
@@ -98,7 +102,7 @@ def test_topic_list_moves_marks_and_works_with_the_keyboard(page, proc):
 
 def test_marking_follows_the_scroll(page, proc):
     guide(page, proc)
-    for topic in ("review", "claude-code", "install"):
+    for topic in ("review", "claude-code", "sign-in"):
         page.evaluate("(id) => window.scrollTo(0, window.scrollY + document.getElementById(id).getBoundingClientRect().top - 60)", topic)
         page.mouse.wheel(0, 1)                                                     # the reader scrolls
         page.wait_for_function(IS_CURRENT, arg=topic)
@@ -246,34 +250,28 @@ def _docs() -> str:
 
 
 def test_page_commands_are_the_documented_ones():
+    """Task 49: the page shows only the server's web app and Claude Code through MCP: the plugin commands, and no
+    `dockitchen` command, local install, single-user server or localhost address."""
     docs = _docs()
-    assert "uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>" in docs
-    assert "'uv tool install --force git+' + REPO + '@v'" in _text()
+    text = _text()
+    for local in ("uv tool install", "--single-user", "127.0.0.1", "localhost", "dockitchen doctor", "dockitchen trust",
+                  "dockitchen serve", "claude.ai", "`runs:"):
+        assert local not in text, local
     plugin = [c for c in _codes() if c.startswith("claude plugin")]
     assert plugin == ["claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
                       "claude plugin marketplace update dockitchen", "claude plugin update dockitchen@dockitchen"]
     for c in plugin:
         assert c in docs, c
     commands = [c for c in _codes() if c.startswith("dockitchen ")]
-    assert {"dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user", "dockitchen doctor", "dockitchen audit", "dockitchen trust list --pending",
-            "dockitchen trust approve <path>", "dockitchen trust approve --pending", "dockitchen --version"} <= set(commands)
-    for c in commands:
-        words = [w for w in c.split() if not w.startswith("<")]
-        sub = " ".join(w for w in words[1:3] if not w.startswith("-"))
-        if sub:
-            assert re.search(rf"`dockitchen {sub.split()[0]}[ `]", docs), c        # a heading or a documented use
-        for flag in (w for w in words if w.startswith("--")):
-            assert flag in docs, (c, flag)
-    for flag in ("--config", "--single-user"):
-        assert flag in docs
+    assert commands == ["dockitchen test"], commands             # where templates are checked, in the content repo
+    assert "`dockitchen test`" in (ROOT / "docs" / "how-to" / "use-the-app.md").read_text()
     slash = [c for c in _codes() if c.startswith("/dockitchen:")]
     assert [c.split()[0] for c in slash] == ["/dockitchen:new", "/dockitchen:review", "/dockitchen:open"]
     for c in slash:
         name = c.split()[0].split(":")[1]
         hint = re.search(r'argument-hint: "(.*)"', (ROOT / "commands" / f"{name}.md").read_text()).group(1)
         assert c.startswith(f"/dockitchen:{name} {hint}"), (c, hint)
-    assert "dockitchen serve" in docs and "Ctrl-C" in docs
-    assert "dockitchen app" not in " ".join(commands)
+    assert "dockitchen app" not in text
 
 
 # text a reader never sees: accessible names, tooltips, screen-reader-only elements
@@ -305,8 +303,8 @@ def test_visible_code_drops_what_only_a_screen_reader_gets():
 def test_page_buttons_are_the_apps():
     """Every **bold** name in the text is a label the app or its canvas shows on screen (N stands for a number)."""
     code = _app_code()
-    words = {"To review:", "To write and publish:", "Never approve code you do not recognise.",
-             "Claude Code with the plugin:", "Claude Code without the plugin:", "Claude Desktop:"}
+    words = {"Never approve code you do not recognise.", "With the plugin", "Without the plugin:", "Claude Code:",
+             "Claude Desktop:", "With Google", "With a password"}
     for label in sorted(set(re.findall(r"\*\*([^*]+)\*\*", _text())) - words):
         if "(N " in label:
             stem = label.split("(N ")[0] + "("
@@ -336,9 +334,11 @@ def test_mcp_topic_lists_every_tool():
     rows = re.findall(r"\['`([a-z_]+)`',", topic)
     assert sorted(rows) == sorted(TOOLS), set(rows) ^ set(TOOLS)
     assert len(rows) == len(set(rows))
-    cmd = "claude mcp add --transport http dockitchen http://127.0.0.1:8765/mcp"
-    assert cmd in topic and cmd in _docs()
-    assert "--transport stdio" not in topic and "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in topic
+    # Task 49: the address is this server's own (MCP_URL, from location.origin), as in the docs' example server
+    assert "var MCP_URL = location.origin + '/mcp';" in text
+    assert "`claude mcp add --transport http dockitchen ' + MCP_URL + '`" in text
+    assert "claude mcp add --transport http dockitchen https://dockitchen.example.com/mcp" in _docs()
+    assert "--transport stdio" not in topic and "127.0.0.1" not in text
 
 
 def test_security_topic_matches_security_md():
@@ -353,7 +353,7 @@ def test_security_topic_matches_security_md():
         ("read from the environment, then the OS keychain", "Keys are read from the environment, then the OS keychain."),
         ("never written to a workspace, a template or a document", "They are not written to a workspace, a template or a document"),
         ("Steps never get a model key.", "Backend keys are not passed to steps"),
-        ("127.0.0.1", "In single-user mode it listens on 127.0.0.1, never on another interface."),
+        ("behind a reverse proxy its admin names", "sits behind a reverse proxy you name (`trusted_proxies`)"),
         ("Every page needs you signed in to this server", "Each page and API call needs a session made by signing in to this server"),
         ("Model output never runs", "Model output never runs: no text a model writes becomes a command"),
         ("There is no sandbox", "DocKitchen does not claim a sandbox"),
