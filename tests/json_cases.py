@@ -281,6 +281,13 @@ def _meta_review_case(f: Fixture) -> list[str]:
     return ["meta-review", DOC, add_review(f), "--json"]
 
 
+def _think_case(f: Fixture) -> list[str]:
+    notes = f.root.parent / "think-notes.md"
+    notes.write_text("Working title: Green and wrong\n\nTests passed. The dashboard was wrong.\n")
+    f.responses.write_text(json.dumps([json.dumps({"items": ["Intro", "What broke", "What we changed", "FAQ"]})]))
+    return ["think", "outline", f"--notes-file={notes}", "--template=post", "--json"]
+
+
 def _repick_case(f: Fixture) -> list[str]:
     return ["template", "repick", DOC, add_review(f), "--json"]
 
@@ -386,6 +393,7 @@ CASES.update({
     "library": lambda f: ["library", "--json"],
     "publish-queue request": lambda f: ["publish-queue", "request", DOC, "blog", "--by", "pat", "--json"],
     "meta-review": _meta_review_case,
+    "think": _think_case,
     "review-points": lambda f: ["review-points", DOC, add_review(f), "--json"],
     "gdoc-export": _gdoc_case,
     "leaks": _leaks_case,

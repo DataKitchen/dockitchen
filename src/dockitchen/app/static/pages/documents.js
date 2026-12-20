@@ -234,7 +234,7 @@
   // ---------- page ----------
   function render(main) {
     var ph = el('div', 'ph'), head = el('div'), acts = el('div', 'acts'), nu = el('a', 'btn pri', 'New document');
-    nu.href = '/templates';
+    nu.href = '/new';
     acts.append(nu);
     head.append(el('h1', null, 'Documents'), el('p', null, 'Every document in this workspace. Open one to see its flow and its latest text.'), acts);
     ph.append(head);

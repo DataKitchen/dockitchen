@@ -149,6 +149,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `template show` | `template-show.json` | `name`, `label`, `description`, `version`, `extends`, `template`, `files`, `sources`, `destinations`, `calls`, `documents` |
 | `template upgrade` | `template-upgrade.json` | `doc`, `template`, `version`, `upgraded` |
 | `test` | `test.json` | `cases`, `failed`; with `--live`, `live` instead |
+| `think` | `think.json` | `kind`, `items` (`suggest-template`: at most two `{template, reason}`; `angles`: four `{title, why}`; `questions`: four questions; `reader`: one paragraph; `outline`: five to seven headings) |
 | `trust approve` | `trust-approve.json` | `approved` (each `sha256`, `kind`, `name`, `source`, `path`), `refused` (each `path`, `reason`) |
 | `trust forget` | `trust-forget.json` | `forgot` |
 | `trust list` | `trust-list.json` | `items`: `sha256`, `kind`, `name`, `source`, `path`, `status` (`approved` or `pending`) |
