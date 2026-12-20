@@ -174,7 +174,8 @@ def _history(doc: str) -> list[dict]:
             continue
         base = str(key).split("@", 1)[0]
         rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": rec.get("url"),
-                     "path": rec.get("path"), "head": rec.get("head"), "pending": False})
+                     "path": rec.get("path"), "head": rec.get("head"), "pending": False,
+                     "commit": rec.get("site_commit")})        # a server's push of the website clone (sitepush.py)
     rows.sort(key=lambda r: str(r["at"] or ""), reverse=True)
     for p in sorted((root / "publish_requests").glob("*.yaml"), reverse=True) if (root / "publish_requests").is_dir() else []:
         try:

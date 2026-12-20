@@ -138,6 +138,8 @@ Every key, with its default:
 | `pause_retry_s` | `900` | How long the queue waits after a usage limit when the backend does not say when it resets. |
 | `notify` | none | Alert rules. See [Notifications](notifications.md). |
 | `ci.schedule` | `off` | `daily` starts a CI run once a UTC day. See [Publishing](publishing.md#ci-on-the-server). |
+| `publish.site_repo` | none | The server's own clone of the website repo. It replaces the workspace file's `site_repo` for the server and its jobs. |
+| `publish.push` | `off` | The branch a website publish commits to and pushes, such as `main`. A Publish then deploys the live site with no review. See [Publishing](publishing.md#publish-to-the-website-from-the-server). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
 
 The top-level single values (`instance`, `state_dir`, `workspace`, `bind`, `port`, `public_url`, `database_url`,

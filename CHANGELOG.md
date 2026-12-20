@@ -2,6 +2,13 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.5.2 (2026-12-21)
+
+- A server can publish to the website: with `publish: {site_repo: <clone>, push: main}` in its configuration, a
+  website Publish commits only the files it wrote into the server's clone (author: the person who published) and
+  pushes them, rebasing onto newer remote commits first. A failed sync or push fails the publish, leaves the clone as
+  it was and raises `git_sync_failed`. Default `push: off`, as before. See `docs/server/publishing.md`.
+
 ## 0.5.1 (2026-12-21)
 
 - Fixed: a `notify:` rule written with a bare `on:` key, as the docs show it, was refused as "unknown key (not shown)"

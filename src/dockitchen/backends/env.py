@@ -20,10 +20,11 @@ CREDENTIALS = {
 }
 
 
-# Non-secret folders and trust policy a worker must share with the server, plus the ai_score checker's key: a worker's
-# `loop` runs that check itself, and no model backend or step ever sees it.
+# Non-secret folders, trust policy and the site clone settings a worker must share with the server, plus the ai_score
+# checker's key: a worker's `loop` runs that check itself, and no model backend or step ever sees it.
 TUNING = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DOCKITCHEN_CACHE", "DOCKITCHEN_TRUST", "DOCKITCHEN_TRUST_FILE",
-          "SAPLING_API_KEY", "SAPLING_URL")
+          "SAPLING_API_KEY", "SAPLING_URL",
+          "DOCKITCHEN_SITE_REPO", "DOCKITCHEN_SITE_PUSH")      # the config's publish: (sitepush.py)
 
 
 def tuning(environ: Mapping[str, str] = os.environ) -> dict[str, str]:

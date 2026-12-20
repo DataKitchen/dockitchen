@@ -367,9 +367,18 @@ def _load(root: Path) -> Settings:
     return _from_mapping(root, data)
 
 
+ENV_SITE_REPO = "DOCKITCHEN_SITE_REPO"      # a server's own site clone (its config's publish.site_repo; sitepush.py)
+
+
 def settings(root: Path | None = None) -> Settings:
-    """The workspace's settings (cached per root)."""
-    return _load(workspace_root() if root is None else Path(root).resolve())
+    """The workspace's settings (cached per root). $DOCKITCHEN_SITE_REPO, which a server sets from its configuration
+    for itself and its workers, replaces `site_repo`."""
+    s = _load(workspace_root() if root is None else Path(root).resolve())
+    site = (os.environ.get(ENV_SITE_REPO) or "").strip()
+    if site and s.site_repo != Path(site).expanduser():
+        import dataclasses
+        s = dataclasses.replace(s, site_repo=Path(site).expanduser())
+    return s
 
 
 def current() -> Settings | None:

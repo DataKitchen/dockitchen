@@ -86,6 +86,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     from dockitchen.server import db, dbupgrade, pg, statedir
     os.environ["DOCKITCHEN_SERVER"] = "1"
     config_mod.validate(cfg)
+    os.environ.update(config_mod.publish_env(cfg))     # the site clone and push branch: this process and its workers
     from dockitchen.server import settings_models
     settings_models.check_overlay(cfg)       # warns when the admin's saved models are stale (B2)
     lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)

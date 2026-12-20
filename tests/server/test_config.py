@@ -226,3 +226,50 @@ def test_bad_notify_rule_fails_load_naming_the_config(tmp_path, rules, msg):
         config.load(ns(p), {})
     assert str(e.value).startswith(f"{p}: notify") or f"never in {p}" in str(e.value)
     assert "workspace" not in str(e.value) and "hooks.example.test" not in str(e.value)
+
+
+def test_publish_defaults_to_no_push(tmp_path):
+    """0.5.2: `publish:` is off unless set, so an install without it publishes as before."""
+    cfg = config.load(ns(), {"HOME": str(tmp_path)})
+    assert cfg.publish == config.PublishSetting(site_repo=None, push="off")
+    assert config.publish_env(cfg) == {"DOCKITCHEN_SITE_PUSH": "off"}
+
+
+def test_publish_push_needs_a_git_clone(tmp_path):
+    import subprocess
+    base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"
+    with pytest.raises(ValueError, match="set publish.site_repo"):
+        config.validate(config.load(ns(write(tmp_path, base + "publish: {push: main}\n")), {}))
+    with pytest.raises(ValueError, match="is not a git clone"):
+        config.validate(config.load(ns(write(tmp_path, base + f"publish: {{push: main, site_repo: {tmp_path}/nope}}\n")),
+                                    {}))
+    site = tmp_path / "site"
+    subprocess.run(["git", "init", "-q", str(site)], check=True)
+    cfg = config.load(ns(write(tmp_path, base + f"publish:\n  site_repo: {site}\n  push: main\n")), {})
+    config.validate(cfg)
+    assert cfg.publish.push == "main" and cfg.publish.site_repo == site
+    assert config.publish_env(cfg) == {"DOCKITCHEN_SITE_PUSH": "main", "DOCKITCHEN_SITE_REPO": str(site)}
+
+
+@pytest.mark.parametrize("raw, msg", [
+    ("publish: {push: 'main; rm -rf'}\n", "publish.push must be off or a branch name"),
+    ("publish: {site_repo: /x, branch: main}\n", "publish: unknown keys"),
+    ("publish: main\n", "publish: must be a mapping"),
+])
+def test_bad_publish_setting_refused(tmp_path, raw, msg):
+    with pytest.raises(ValueError, match=msg):
+        config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
+
+
+def test_site_repo_setting_reaches_workers_and_the_workspace(tmp_path, monkeypatch):
+    """The server's clone replaces the workspace file's `site_repo` (the server and its workers: TUNING)."""
+    from dockitchen import workspace
+    from dockitchen.backends import env as backend_env
+    (tmp_path / "dockitchen.workspace.yaml").write_text("site_repo: ../laptop-site\n")
+    monkeypatch.delenv("DOCKITCHEN_SITE_REPO", raising=False)
+    assert workspace.settings(tmp_path).site_repo.name == "laptop-site"
+    monkeypatch.setenv("DOCKITCHEN_SITE_REPO", str(tmp_path / "server-site"))
+    monkeypatch.setenv("DOCKITCHEN_SITE_PUSH", "main")
+    assert workspace.settings(tmp_path).site_repo == tmp_path / "server-site"
+    assert backend_env.tuning()["DOCKITCHEN_SITE_REPO"] == str(tmp_path / "server-site")
+    assert backend_env.tuning()["DOCKITCHEN_SITE_PUSH"] == "main"

@@ -385,8 +385,11 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
     in the workspace root. `result` plus status done (step, path, copied, webp_note, overwrote) or failed (error);
     a publish step that failed is dropped again. The new step is `add --json`'s `step`, the publisher's record
     `publish --json`'s `record`."""
+    from dockitchen import sitepush
     from dockitchen.notify import ENV_OFF
     env = {**env, ENV_OFF: "off"}       # the publish subprocess never notifies: the caller does, once (Design call 10)
+    if result.get("target"):
+        env[sitepush.ENV_TARGET] = str(result["target"])     # a server's site push names it in its commit message
     sets = [x for k, v in settings.items() for x in ("--set", _set_arg(k, v))]
     after = ["--after", pinned] if pinned else []
     code, added, err = _json_run(["add", doc, "publish", "--publisher", publisher, *after, *sets], env)
@@ -396,7 +399,8 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
     else:
         code, pub, err = _json_run(["publish", doc, step], env)
         if code != 0:
-            out = {**result, "status": "failed", "step": step, "error": err[-600:]}
+            out = {**result, "status": "failed", "step": step, "error": err[-600:],
+                   **({"site_sync_failed": True} if sitepush.MARK in err else {})}
             # Drop the step that failed (2026-12-02): left in place it stays `current`, so the next request's step
             # hangs off a step that never ran and fails with "parent sNNN has not run".
             subprocess.run(WRITER + ["drop", doc, step], cwd=_root(), capture_output=True, text=True,
@@ -405,7 +409,8 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
             rec = pub.get("record") if isinstance(pub.get("record"), dict) else {}
             out = {**result, "status": "done", "step": step, "path": rec.get("path"),
                    "copied": (rec.get("images_copied") or []) + (rec.get("images") or []),
-                   "webp_note": rec.get("webp_note"), "overwrote": rec.get("overwrote")}
+                   "webp_note": rec.get("webp_note"), "overwrote": rec.get("overwrote"),
+                   **{k: rec[k] for k in ("pushed", "site_commit", "branch", "url", "note") if k in rec}}
     return out
 
 

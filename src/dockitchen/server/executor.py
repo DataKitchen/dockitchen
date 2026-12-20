@@ -250,6 +250,8 @@ class Executor:
                 self._ci_settled(job_id, ended[0])
             elif ended[0] == "failed":
                 self._failed_alert(job_id, *ended[1:])
+                if ended[3] == "publish":
+                    self._site_sync_alert(job_id, ended[1], ended[4])
         return gone
 
     def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
@@ -316,6 +318,29 @@ class Executor:
             self._alert("job_failed", f"DocKitchen: the {what} (asked by {name}) failed: {first or 'no error given'}")
         except Exception as e:      # noqa: BLE001 - the queue goes on
             LOG.warning("job_failed notification for %s not sent: %s", job_id, type(e).__name__)
+
+    def _site_sync_alert(self, job_id: str, doc: str | None, name: str) -> None:
+        """A publish job that failed because the website clone could not be synced or pushed (its result carries
+        `site_sync_failed`, sitepush.MARK) raises `git_sync_failed`. Never raised."""
+        try:
+            res = jobs._read(self._folder(job_id) / "result.json")
+            rec = res.get("record") if isinstance(res, dict) else None
+            if isinstance(rec, dict) and rec.get("site_sync_failed"):
+                self._alert_git_sync_failed(doc, name, str(rec.get("error") or ""))
+        except Exception as e:      # noqa: BLE001 - the queue goes on
+            LOG.warning("git_sync_failed notification for %s not sent: %s", job_id, type(e).__name__)
+
+    def _alert_git_sync_failed(self, doc: str | None, name: str, error: str) -> None:
+        """`git_sync_failed` for the website clone: a website publish could not sync it or push to it. The message
+        names the instance, the clone and the first line of git's error (URLs and credentials scrubbed). It goes to
+        the `notify:` rules through `_alert`; the once-per-distinct-failure rule of the workspace's own sync alert is
+        wired in when the two are merged."""
+        from dockitchen import notify, sitepush
+        first = next((ln for ln in error.splitlines() if sitepush.MARK in ln), error.splitlines()[0] if error else "")
+        first = notify.scrub_error(notify._one_line(first.split(sitepush.MARK, 1)[-1], 300))
+        where = os.environ.get(sitepush.ENV_REPO) or "the website clone"
+        self._alert("git_sync_failed", f"DocKitchen ({self.cfg.instance}): publishing {doc or 'a document'} (asked by "
+                                       f"{name}) could not sync or push {where}: {first or 'no error given'}")
 
     def _waiting_alerts(self) -> None:
         """`job_waiting`: one message per job queued for over an hour. A `waiting-notified` file in the job's folder is

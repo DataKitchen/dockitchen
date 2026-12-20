@@ -134,3 +134,39 @@ def test_job_failed_through_a_bare_on_rule(served, sent, monkeypatch):
     assert _wait(lambda: sent)
     (event, _payload, got), = sent
     assert event == "job_failed" and got == (notify.Rule(on=("job_failed",), kind="slack", secret="SLACK_HOOK"),)
+
+
+def _bare_executor(tmp_path, got):
+    import types
+    ex = executor_mod.Executor.__new__(executor_mod.Executor)
+    ex.cfg = types.SimpleNamespace(instance="team")
+    ex._folder = lambda job_id: tmp_path
+    ex._alert = lambda event, text: got.append((event, text))
+    return ex
+
+
+def test_site_push_failure_raises_git_sync_failed(tmp_path, monkeypatch):
+    """0.5.2: a website publish whose push was refused raises `git_sync_failed`, naming the instance and the remote's
+    words, with the URL's credentials scrubbed."""
+    import json
+    monkeypatch.setenv("DOCKITCHEN_SITE_REPO", "/srv/site")
+    error = ("warning: something else\nerror: publish s002: website push failed: the push to origin was refused: You "
+             "cannot push commits for 'bot@example.com'. https://user:tok3n@git.example.com/site.git")
+    (tmp_path / "result.json").write_text(json.dumps({"target": "blog", "record": {
+        "status": "failed", "site_sync_failed": True, "error": error}}))
+    got = []
+    _bare_executor(tmp_path, got)._site_sync_alert("j1", "alpha", "Ana")
+    (event, text), = got
+    assert event == "git_sync_failed"
+    assert "team" in text and "alpha" in text and "Ana" in text and "/srv/site" in text
+    assert "You cannot push commits" in text and "something else" not in text
+    assert "tok3n" not in text and "user:" not in text
+
+
+def test_other_publish_failures_raise_no_git_sync_alert(tmp_path):
+    import json
+    (tmp_path / "result.json").write_text(json.dumps({"target": "blog", "record": {
+        "status": "failed", "error": "error: publish s002: blog_draft needs setting: slug"}}))
+    got = []
+    _bare_executor(tmp_path, got)._site_sync_alert("j1", "alpha", "Ana")
+    assert got == []
