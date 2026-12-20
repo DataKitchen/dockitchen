@@ -35,6 +35,9 @@ LOG = logging.getLogger("dockitchen.server.executor")
 TICK_S = 0.5
 WAITING_AFTER_H = 1                # a queued job older than this is told once (`job_waiting`)
 SYNC_TOLD = "git-sync-notified.json"     # in the state dir: the git sync failures already told (git_sync_failed)
+WORKSPACE_KEYS = ("push", "pull")          # its keys for the workspace clone (gitsync.failures)
+SITE_KEY = "site"                          # and for the website clone (a server's site push, sitepush.py)
+_TOLD_LOCK = threading.Lock()              # settling (a publish job) and the tick's _sync_alerts both write it
 WAITING_MARK = "waiting-notified"  # in the job folder: the job_waiting was sent (it survives a restart)
 PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
 CI_TOKEN_ENV = "DOCKITCHEN_CI_GH_TOKEN"  # the server's own variable; a ci job's worker gets it as GH_TOKEN, no other does
@@ -254,6 +257,8 @@ class Executor:
                 self._failed_alert(job_id, *ended[1:])
                 if ended[3] == "publish":
                     self._site_sync_alert(job_id, ended[1], ended[4])
+            elif ended[0] == "done" and ended[3] == "publish":
+                self._site_sync_alert(job_id, ended[1], ended[4])     # a site push that worked clears the alert
         return gone
 
     def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
@@ -322,27 +327,71 @@ class Executor:
             LOG.warning("job_failed notification for %s not sent: %s", job_id, type(e).__name__)
 
     def _site_sync_alert(self, job_id: str, doc: str | None, name: str) -> None:
-        """A publish job that failed because the website clone could not be synced or pushed (its result carries
-        `site_sync_failed`, sitepush.MARK) raises `git_sync_failed`. Never raised."""
+        """A publish job settled. One that failed because the website clone could not be synced or pushed (its result
+        carries `site_sync_failed`, sitepush.MARK) raises `git_sync_failed`; one that pushed to the website (`pushed`)
+        takes back a told site failure, so the next one is told again. Never raised."""
         try:
             res = jobs._read(self._folder(job_id) / "result.json")
             rec = res.get("record") if isinstance(res, dict) else None
-            if isinstance(rec, dict) and rec.get("site_sync_failed"):
+            if not isinstance(rec, dict):
+                return
+            if rec.get("site_sync_failed"):
                 self._alert_git_sync_failed(doc, name, str(rec.get("error") or ""))
+            elif rec.get("pushed") is True:
+                self._untell(SITE_KEY)
         except Exception as e:      # noqa: BLE001 - the queue goes on
             LOG.warning("git_sync_failed notification for %s not sent: %s", job_id, type(e).__name__)
 
     def _alert_git_sync_failed(self, doc: str | None, name: str, error: str) -> None:
         """`git_sync_failed` for the website clone: a website publish could not sync it or push to it. The message
-        names the instance, the clone and the first line of git's error (URLs and credentials scrubbed). It goes to
-        the `notify:` rules through `_alert`; the once-per-distinct-failure rule of the workspace's own sync alert is
-        wired in when the two are merged."""
+        names the instance, the clone, the document, who asked and the first line of git's error (URLs and
+        credentials scrubbed). Like the workspace's own sync alert (_sync_alerts) each distinct failure is told once:
+        the error line is kept under `site` in `git-sync-notified.json`, so the same refusal on the next publish (of
+        any document, by anyone) or after a restart is not told again, and a later successful site push clears it."""
         from dockitchen import notify, sitepush
         first = next((ln for ln in error.splitlines() if sitepush.MARK in ln), error.splitlines()[0] if error else "")
         first = notify.scrub_error(notify._one_line(first.split(sitepush.MARK, 1)[-1], 300))
         where = os.environ.get(sitepush.ENV_REPO) or "the website clone"
+        if not self._tell_once(SITE_KEY, first):
+            return
         self._alert("git_sync_failed", f"DocKitchen ({self.cfg.instance}): publishing {doc or 'a document'} (asked by "
                                        f"{name}) could not sync or push {where}: {first or 'no error given'}")
+
+    # --- the git_sync_failed memory (git-sync-notified.json): {"push"|"pull": workspace reason, "site": site reason}
+
+    def _told(self) -> dict[str, str]:
+        import json
+        mark = Path(self.cfg.state_dir) / SYNC_TOLD
+        try:
+            told = json.loads(mark.read_text()) if mark.is_file() else {}
+        except (OSError, ValueError):
+            told = {}
+        return {k: str(v) for k, v in told.items()} if isinstance(told, dict) else {}
+
+    def _save_told(self, told: dict[str, str]) -> None:
+        import json
+        (Path(self.cfg.state_dir) / SYNC_TOLD).write_text(json.dumps(told, sort_keys=True))
+
+    def _tell_once(self, key: str, reason: str) -> bool:
+        """Whether `reason` under `key` is new (and now remembered as told). False without notify rules."""
+        if not self.cfg.notify:
+            return False
+        with _TOLD_LOCK:
+            told = self._told()
+            if told.get(key) == reason:
+                return False
+            told[key] = reason
+            self._save_told(told)
+            return True
+
+    def _untell(self, key: str) -> None:
+        if not self.cfg.notify:
+            return
+        with _TOLD_LOCK:
+            told = self._told()
+            if key in told:
+                del told[key]
+                self._save_told(told)
 
     def _waiting_alerts(self) -> None:
         """`job_waiting`: one message per job queued for over an hour. A `waiting-notified` file in the job's folder is
@@ -379,29 +428,25 @@ class Executor:
         """`git_sync_failed`: the workspace clone's recorded push and pull failures (gitsync.failures, written by the
         server's own commands and its workers). Each distinct failure is told once: `git-sync-notified.json` in the
         state dir holds what was told, so a restart does not tell again; a failure that clears (a later success) drops
-        out, so the next one is told. Never raised."""
+        out, so the next one is told. The website clone's entry (`site`, _alert_git_sync_failed) is left alone here.
+        Never raised."""
         if not self.cfg.notify:
             return
-        import json
         from dockitchen import gitsync, notify
         try:
             now = gitsync.failures(self.cfg.workspace)
-            mark = Path(self.cfg.state_dir) / SYNC_TOLD
-            try:
-                told = json.loads(mark.read_text()) if mark.is_file() else {}
-            except (OSError, ValueError):
-                told = {}
-            if not isinstance(told, dict):
-                told = {}
-            if now == told:
-                return
-            for kind, reason in sorted(now.items()):
-                if told.get(kind) == reason:
-                    continue
-                first = notify.scrub_error(notify._one_line(reason, 300))
-                self._alert("git_sync_failed", f"DocKitchen ({self.cfg.instance}): git {kind} failed for the workspace "
-                                               f"{self.cfg.workspace}: {first}")
-            mark.write_text(json.dumps(now, sort_keys=True))
+            with _TOLD_LOCK:
+                told = self._told()
+                mine = {k: v for k, v in told.items() if k in WORKSPACE_KEYS}
+                if now == mine:
+                    return
+                for kind, reason in sorted(now.items()):
+                    if mine.get(kind) == reason:
+                        continue
+                    first = notify.scrub_error(notify._one_line(reason, 300))
+                    self._alert("git_sync_failed", f"DocKitchen ({self.cfg.instance}): git {kind} failed for the "
+                                                   f"workspace {self.cfg.workspace}: {first}")
+                self._save_told({**{k: v for k, v in told.items() if k not in WORKSPACE_KEYS}, **now})
         except Exception as e:      # noqa: BLE001 - the queue goes on
             LOG.warning("git_sync_failed notification not sent: %s", type(e).__name__)
 

@@ -204,7 +204,7 @@ def test_a_refused_push_on_a_server_is_recorded_and_a_success_clears_it(tmp_path
 def _bare_executor(tmp_path, got):
     import types
     ex = executor_mod.Executor.__new__(executor_mod.Executor)
-    ex.cfg = types.SimpleNamespace(instance="team")
+    ex.cfg = types.SimpleNamespace(instance="team", notify=(_rule("git_sync_failed"),), state_dir=tmp_path)
     ex._folder = lambda job_id: tmp_path
     ex._alert = lambda event, text: got.append((event, text))
     return ex
@@ -235,3 +235,62 @@ def test_other_publish_failures_raise_no_git_sync_alert(tmp_path):
     got = []
     _bare_executor(tmp_path, got)._site_sync_alert("j1", "alpha", "Ana")
     assert got == []
+
+
+REFUSED = ("error: publish s002: website push failed: the push to origin was refused: remote: GitLab: You cannot push "
+           "commits for 'bot@example.com'. Nothing was published; publish again once that is fixed")
+
+
+def _site_result(ex, job_id, record):
+    import json
+    d = ex._folder(job_id)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "result.json").write_text(json.dumps({"target": "blog", "record": record}))
+
+
+def test_refused_site_push_is_told_once_and_a_pushed_publish_clears_it(served, sent, monkeypatch):
+    """0.5.2 (items 2 + 7): a refused website push goes through the same once-per-distinct-failure rule as the
+    workspace's: one `git_sync_failed` through the notify rule, none for the same refusal again (another document,
+    another person, or after a restart), told again after a publish that pushed."""
+    monkeypatch.setenv("DOCKITCHEN_SITE_REPO", "/srv/site")
+    info = served()
+    ex = _executor(info, "git_sync_failed")
+    failed = {"status": "failed", "site_sync_failed": True, "error": REFUSED}
+    _site_result(ex, "j-site-1", failed)
+    _site_result(ex, "j-site-2", failed)
+    _site_result(ex, "j-site-ok", {"status": "done", "pushed": True, "site_commit": "abc", "branch": "main"})
+    ex._site_sync_alert("j-site-1", "alpha", "Ana")
+    assert _wait(lambda: len(sent) == 1)
+    (event, payload, rules), = sent
+    assert event == "git_sync_failed" and [r.on for r in rules] == [("git_sync_failed",)]
+    assert "alpha" in payload["text"] and "Ana" in payload["text"] and "You cannot push commits" in payload["text"]
+    ex._site_sync_alert("j-site-2", "beta", "Bo")           # the same refusal: not told again
+    ex.tick()                                               # the workspace's own sync alert leaves `site` alone
+    fresh = executor_mod.Executor(ex.engine, ex.root, ex.cfg, ex.backend_kind, clock=ex.clock)
+    fresh._site_sync_alert("j-site-1", "alpha", "Ana")      # a restart: told already
+    time.sleep(0.5)
+    assert len(sent) == 1
+    ex._site_sync_alert("j-site-ok", "alpha", "Ana")        # a site push worked: cleared
+    ex._site_sync_alert("j-site-2", "beta", "Bo")           # and failed again: told again
+    assert _wait(lambda: len(sent) == 2)
+    assert "beta" in sent[1][1]["text"]
+
+
+def test_workspace_and_site_sync_failures_are_remembered_apart(served, sent, monkeypatch):
+    """The workspace clone's push failure and the website clone's are distinct: each told once, and clearing one
+    does not re-tell or forget the other."""
+    from dockitchen import gitsync
+    info = served()
+    ex = _executor(info, "git_sync_failed")
+    state = {"now": {"push": "remote: GitLab: You cannot push commits for 'bot@example.org'."}}
+    monkeypatch.setattr(gitsync, "failures", lambda root: dict(state["now"]))
+    _site_result(ex, "j-site-1", {"status": "failed", "site_sync_failed": True, "error": REFUSED})
+    ex.tick()
+    ex._site_sync_alert("j-site-1", "alpha", "Ana")
+    assert _wait(lambda: len(sent) == 2)
+    state["now"] = {}                                       # the workspace push works again
+    ex.tick()
+    ex._site_sync_alert("j-site-1", "alpha", "Ana")         # the site refusal is still remembered
+    ex.tick()
+    time.sleep(0.5)
+    assert len(sent) == 2

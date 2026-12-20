@@ -115,7 +115,8 @@ What one publish does, holding a lock on the clone so two publishes never mix:
 When any step fails, the publish fails with a message that says why (for example the conflicting files, or what the
 remote said when it refused the push), the clone is put back as it was before, and nothing is recorded as published.
 A failed sync or push also raises the `git_sync_failed` alert to the `notify:` rules (see
-[Notifications](notifications.md)). Fix the cause, then publish again.
+[Notifications](notifications.md)), once per distinct failure: the same refusal on the next publish is not told
+again, and a later publish that pushes clears it. Fix the cause, then publish again.
 
 The result says it was pushed: the web app's Publish box shows the commit, and `request_publish`'s `job_result` has
 `pushed`, `site_commit`, `branch`, `url` and the note "the site deploys in a few minutes". The page address comes
