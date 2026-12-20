@@ -109,6 +109,20 @@
     return p;
   }
 
+  // About DocKitchen (Task 48f): the tagline is the Welcome screen's and pyproject's description; LIBS is every package in
+  // pyproject's [project.dependencies] and its extras, each once (tests/app/test_instructions_page.py checks both)
+  var TAGLINE = 'Repeatable content, made by your team with AI.';
+  var LIBS = [
+    ['Web server', '`fastapi`, `uvicorn`', 'The web app\'s pages and API, sign-in, and the HTTP server they run on.'],
+    ['MCP', '`mcp`', 'The MCP endpoint that Claude Code and other AI tools call.'],
+    ['Sign-in and tokens', '`authlib`, `PyJWT`, `bcrypt`, `cryptography`', 'OAuth for AI tools and Google sign-in, signed access tokens, password hashes, and sealing authenticator-app secrets.'],
+    ['Database', '`sqlalchemy`, `psycopg2-binary`, `pixeltable-pgserver`', 'The server\'s tables, the PostgreSQL driver, and the embedded PostgreSQL itself.'],
+    ['Files', '`pyyaml`', 'Workspace files, templates, personas and the server configuration.'],
+    ['Processes', '`psutil`', 'Checks which worker and database processes are still alive.'],
+    ['Models (optional)', '`anthropic`, `litellm`', 'The `anthropic` and `litellm` backends, installed as extras. The CLI backends need none.'],
+    ['Keychain (optional)', '`keyring`', 'Reads a model key from the OS keychain, installed as an extra.']
+  ];
+
   // ---------- the topics, in order ----------
   var MCP_URL = location.origin + '/mcp';       // this server's own MCP address
   var TOPICS = [
@@ -360,6 +374,58 @@
             '`docs/reference/mcp-tools.md`: every MCP tool and its arguments.',
             '`docs/server/`: for admins: install, sign-in, people, upgrade, backup, models, publishing and notifications.',
             '`SECURITY.md`: what runs code, and how approval works.'])
+      );
+    } },
+    { id: 'about', nav: 'About DocKitchen', title: 'About DocKitchen', build: function (s) {
+      var wide = '1 / -1', ver = el('code', 'about-ver', '…'), run = el('p');
+      run.append(document.createTextNode('This server runs version '), ver, document.createTextNode('.'));
+      DK.api('/api/version').then(function (r) { if (r && r.version) ver.textContent = r.version; }, function () { ver.textContent = 'unknown'; });
+      s.append(
+        P(TAGLINE),
+        run,
+        H3('How it is built'),
+        P('One server process does the work for everyone. Browsers and AI tools talk to it over HTTPS. It keeps its own records in a database and the documents in a git repo, and it calls one model backend.'),
+        diagram('dgm-arch', 'Diagram: how DocKitchen is built', [
+          node('The web app', 'in your browser', null, '1'), node('Claude Code', 'MCP over OAuth', null, '3'), node('Other AI tools', 'MCP over OAuth', null, '5'),
+          arrow('both', null, '1'), arrow('both', null, '3'), arrow('both', null, '5'),
+          node('The DocKitchen server', 'a FastAPI app: the web pages and API, the MCP endpoint at /mcp, sign-in, and the job executor', 'hub', wide),
+          arrow('both', 'starts each step as a job worker process', wide),
+          node('Job workers', 'run the engine: templates, steps, reviews and images', null, wide),
+          arrow('both', null, '1'), arrow('both', null, '3'), arrow('both', null, '5'),
+          node('Embedded PostgreSQL', 'accounts, sessions, jobs, audit log', null, '1'),
+          node('The content git repo', 'documents, templates, personas', null, '3'),
+          node('A model backend', 'Claude or another provider', null, '5'),
+          arrow('down', 'publish', wide),
+          node('Destinations', 'a website repo, a file, a webhook or a command', 'opt', wide)
+        ], 'In words: the web app in your browser, Claude Code and other AI tools all talk to one DocKitchen server. The web app uses its pages and API; the AI tools use its MCP endpoint at /mcp, signed in with OAuth. The server is a FastAPI app that signs people in and queues each request as a job. Its job executor starts each step as a separate worker process. The server keeps accounts, sessions, jobs and the audit log in an embedded PostgreSQL that listens only on a local socket. The workers read and write the documents, templates and personas, kept as Markdown and YAML in the content git repo, and the server commits each step and can push it. The workers call the one model backend the server is set up for. A finished document is published to its destinations.'),
+        table('about', 'The parts and where they live', ['Part', 'What it is'], [
+          ['Web app', 'Plain JavaScript pages served by the server. No build step and no framework.'],
+          ['MCP endpoint', 'The same tools the web app uses, at `/mcp`, over streamable HTTP. Each AI tool signs in with OAuth.'],
+          ['Job executor', 'Runs queued jobs up to the server\'s limits, one at a time per document. Workers are separate processes, so a restart leaves them running.'],
+          ['Database', 'An embedded PostgreSQL in the state folder, from `pixeltable-pgserver`. An admin can point `database_url` at their own PostgreSQL instead.'],
+          ['Content repo', 'A git clone. Every step is a commit, with the name of whoever asked for it. With `git: {sync: auto}` the server pushes each one.'],
+          ['Model backends', '`claude-cli` (the default, a Claude subscription), `codex-cli`, `anthropic` (the Anthropic API) or `litellm` (other providers). One per server.']
+        ]),
+        H3('Install requirements'),
+        P('For an admin setting up a server:'),
+        UL(['Linux with systemd, or macOS with launchd.',
+            'Python 3.11 or newer. `uv` installs the package, and Python with it when the host has none.',
+            'git, and read and write access to the content repo from the server\'s account, usually a deploy key.',
+            'No database to install: PostgreSQL comes embedded and keeps its data in the instance\'s state folder. Leave disk for that folder, its backups and the workspace clone.',
+            'A credential for the model backend, in the server\'s env file. The default, `claude-cli`, also needs Claude Code 2.1.0 or newer on the server account\'s `PATH`.',
+            'Optional: a Google OAuth client, for sign-in with Google accounts. Without it, people sign in with a password.',
+            'nginx, or another reverse proxy, with a TLS certificate in front. The server listens on one port (8765 unless set) and streams, so the proxy must not buffer.',
+            'Optional: the AWS CLI, when backups go to S3.']),
+        P('The steps are in [docs/server/install.md](' + REPO + '/blob/main/docs/server/install.md).'),
+        H3('Source and docs'),
+        UL(['The code: [github.com/DataKitchen/dockitchen](' + REPO + ').',
+            'The docs: [the docs folder](' + REPO + '/tree/main/docs), for people, AI tools and admins.',
+            'What changed in each release: [CHANGELOG.md](' + REPO + '/blob/main/CHANGELOG.md).',
+            'The license: Apache-2.0, in [LICENSE](' + REPO + '/blob/main/LICENSE) and [NOTICE](' + REPO + '/blob/main/NOTICE).',
+            'Every package it runs with, and its license: [THIRD_PARTY_NOTICES.md](' + REPO + '/blob/main/THIRD_PARTY_NOTICES.md).']),
+        H3('Libraries used'),
+        P('The packages DocKitchen depends on directly, and what it uses each one for. Markdown rendering and git need no library: the Markdown converter is its own, and git runs as the `git` command.'),
+        table('libs', 'The libraries DocKitchen uses', ['Area', 'Packages', 'What for'], LIBS)
       );
     } }
   ];

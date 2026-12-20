@@ -19,9 +19,10 @@ ROOT = Path(__file__).resolve().parents[2]
 JS = ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "instructions.js"
 # Task 49: the guide is for a team server; the Install and Start the app topics (the local CLI) went, Sign in came
 TOPICS = ["new", "sign-in", "first-document", "review", "publish", "code-approval", "security", "claude-code",
-          "mcp", "how-it-fits", "help"]
+          "mcp", "how-it-fits", "help", "about"]
 NAV = ["New to DocKitchen", "Sign in", "A first document", "Review and change", "Publish",
-       "Code approval", "Security and privacy", "Use it from Claude Code", "MCP tools", "How it fits together", "Help"]
+       "Code approval", "Security and privacy", "Use it from Claude Code", "MCP tools", "How it fits together", "Help",
+       "About DocKitchen"]
 
 CURRENT = "() => { const a = document.querySelector('.itoc a[aria-current]'); return a && a.dataset.topic; }"
 IS_CURRENT = "(t) => { const a = document.querySelector('.itoc a[aria-current]'); return !!a && a.dataset.topic === t; }"
@@ -32,7 +33,7 @@ def guide(page, proc, path="/instructions"):
     errors: list[str] = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     open_app(page, proc, path)
-    page.wait_for_selector(".iguide section#help")
+    page.wait_for_selector(".iguide section#about")
     return errors
 
 
@@ -107,7 +108,7 @@ def test_marking_follows_the_scroll(page, proc):
         page.mouse.wheel(0, 1)                                                     # the reader scrolls
         page.wait_for_function(IS_CURRENT, arg=topic)
     page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight)")
-    page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'help'")
+    page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'about'")
     page.evaluate("() => window.scrollTo(0, 0)")
     page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'new'")
     assert page.locator(".itoc a[aria-current]").count() == 1
@@ -380,3 +381,80 @@ def test_generic_text():
     text = _text()
     assert "DataKitchen" not in text.replace("DataKitchen/dockitchen", "")
     assert "innerHTML" not in text
+
+
+# ---------- About DocKitchen (Task 48f) ----------
+
+REPO = "https://github.com/DataKitchen/dockitchen"
+
+
+def test_instructions_about_topic(page, proc):
+    """The topic carries the tagline, the running version (from /api/version), the repo link and the install link,
+    and its architecture diagram has a name and words."""
+    import dockitchen
+    errors = guide(page, proc, "/instructions#about")
+    page.wait_for_function(IS_CURRENT, arg="about")
+    sec = page.locator("section#about")
+    assert sec.locator("h2").inner_text() == "About DocKitchen"
+    assert sec.locator("p").first.inner_text() == "Repeatable content, made by your team with AI."
+    page.wait_for_function("(v) => document.querySelector('#about .about-ver').textContent === v", arg=dockitchen.__version__)
+    hrefs = sec.locator("a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
+    for want in (REPO, f"{REPO}/blob/main/docs/server/install.md", f"{REPO}/tree/main/docs", f"{REPO}/blob/main/CHANGELOG.md",
+                 f"{REPO}/blob/main/LICENSE", f"{REPO}/blob/main/THIRD_PARTY_NOTICES.md"):
+        assert want in hrefs, want
+    assert sec.locator("a[target=_blank][rel='noopener noreferrer']").count() == len(hrefs)
+    g = page.locator("#dgm-arch")
+    assert g.get_attribute("role") == "img" and g.get_attribute("aria-label") == "Diagram: how DocKitchen is built"
+    assert len(page.locator("#dgm-arch-text").inner_text()) > 200
+    names = sec.locator(".dgm .node b").all_inner_texts()
+    for part in ("The DocKitchen server", "Embedded PostgreSQL", "The content git repo", "A model backend"):
+        assert part in names, part
+    assert errors == []
+
+
+@pytest.mark.parametrize("width,theme", [(1440, "dark"), (1440, "light"), (390, "light")])
+def test_about_topic_fits_and_shots(page, proc, width, theme):
+    set_viewport(page, width)
+    guide(page, proc, "/instructions#about")
+    page.evaluate("(t) => DK.theme.set(t)", theme)
+    page.wait_for_function(IS_CURRENT, arg="about")
+    assert page.evaluate(NO_OVERFLOW)
+    over = page.evaluate("""() => [...document.querySelectorAll('#about *')].filter((e) => {
+        const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1; }).length""")
+    assert over == 0
+    SHOTS.mkdir(exist_ok=True)
+    page.locator("section#about").screenshot(path=str(SHOTS / f"instructions-about-{width}-{theme}.png"))
+
+
+def _pyproject() -> dict:
+    import tomllib
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+
+def _dep_name(spec: str) -> str:
+    return re.split(r"[<>=~!\[; ]", spec, maxsplit=1)[0].lower().replace("_", "-")
+
+
+def test_about_libraries_are_pyprojects():
+    """Every package the Libraries table names is a dependency in pyproject (direct or an extra), each once, and every
+    direct dependency and every extra appears."""
+    text = _text()
+    libs = text[text.index("var LIBS = ["):text.index("];", text.index("var LIBS = ["))]
+    listed = [n.lower() for row in re.findall(r"\['[^']+', '([^']+)'", libs) for n in re.findall(r"`([^`]+)`", row)]
+    project = _pyproject()
+    direct = {_dep_name(d) for d in project["dependencies"]}
+    extras = {_dep_name(d) for deps in project["optional-dependencies"].values() for d in deps}
+    assert len(listed) == len(set(listed)), listed
+    assert set(listed) == direct | extras, set(listed) ^ (direct | extras)
+    assert "table('libs', 'The libraries DocKitchen uses', ['Area', 'Packages', 'What for'], LIBS)" in text
+
+
+def test_about_tagline_is_pyprojects():
+    """The tagline is pyproject's description, as on the Welcome screen."""
+    desc = _pyproject()["description"]
+    assert desc.startswith("DocKitchen: ")
+    tag = desc.removeprefix("DocKitchen: ")
+    assert f"var TAGLINE = '{tag}';" in _text()
+    assert f"'{tag}'" in (ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "welcome.js").read_text()
+    assert "requires-python" in (ROOT / "pyproject.toml").read_text() and _pyproject()["requires-python"] == ">=3.11"
+    assert "Python 3.11 or newer" in _text()
