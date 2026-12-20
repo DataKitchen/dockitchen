@@ -16,7 +16,7 @@ ones (`...` stands for a path, a time or an id that differs on your machine). No
 
 ```
 gh auth setup-git
-uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.0
+uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.1
 ```
 
 `gh auth setup-git` lets git fetch the repo while it is private. The package is not on PyPI yet, so `pip install

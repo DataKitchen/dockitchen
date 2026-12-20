@@ -202,3 +202,27 @@ def test_single_user_refuses_a_non_loopback_host(tmp_path, host):
 def test_single_user_accepts_loopback_hosts(tmp_path, host):
     config.validate(config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\nsingle_user: true\nhost: '{host}'\n")),
                                 {}))
+
+
+def test_notify_bare_on_loads(tmp_path):
+    """0.5.1: `on:` unquoted, as docs/server/notifications.md writes it, is a rule (YAML 1.1 reads the key as true)."""
+    from dockitchen import notify
+    p = write(tmp_path, f"state_dir: {tmp_path}/s\nnotify:\n  - on: [job_failed, job_waiting]\n    kind: slack\n"
+                        "    secret: SLACK_HOOK\n")
+    cfg = config.load(ns(p), {})
+    assert notify.rules_from(list(cfg.notify)) == \
+        (notify.Rule(on=("job_failed", "job_waiting"), kind="slack", secret="SLACK_HOOK"),)
+
+
+@pytest.mark.parametrize("rules, msg", [
+    ("  - on: [job_failed]\n    kind: email\n    secret: X\n", "kind must be slack or webhook"),
+    ("  - on: [deploy]\n    kind: slack\n    secret: X\n", "unknown event 'deploy'"),
+    ("  - slack\n", "must be a mapping"),
+    ("  - on: [job_failed]\n    kind: slack\n    url: https://hooks.example.test/x\n", "put the URL in a secret"),
+])
+def test_bad_notify_rule_fails_load_naming_the_config(tmp_path, rules, msg):
+    p = write(tmp_path, f"state_dir: {tmp_path}/s\nnotify:\n{rules}")
+    with pytest.raises(ValueError, match=msg) as e:
+        config.load(ns(p), {})
+    assert str(e.value).startswith(f"{p}: notify") or f"never in {p}" in str(e.value)
+    assert "workspace" not in str(e.value) and "hooks.example.test" not in str(e.value)

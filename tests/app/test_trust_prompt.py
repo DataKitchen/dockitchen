@@ -174,6 +174,26 @@ def test_run_it_drops_the_step_the_refused_job_added_then_starts_it_again(f):
     assert len(st["added_steps"]) == 1 and st["added_steps"][0] in jobs.step_ids(f.root, jc.DOC)
 
 
+def test_run_it_drops_the_added_step_on_a_document_published_before_versions(f):
+    """0.5.1: a published.json web entry without `head` locks the whole document, but the refused job's added step
+    never ran and has nothing after it, so Run it drops it and the job starts again."""
+    (f.docs / jc.DOC / "published.json").write_text(json.dumps(
+        {"site_draft:main": {"path": "/x/sites/main/demo.md", "step": "s001"}}))
+    job, added = _refused_job(f)
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+        r = post(app, "/api/trust/approve", {"sha256": [item["sha256"]], "job": job})
+        assert r.status == 200, (r.status, r.text)
+        again = r.json()["job"]
+        deadline = time.monotonic() + 60
+        while jobs.status(again, f.root)["status"] in ("running", "queued") and time.monotonic() < deadline:
+            time.sleep(0.1)
+    st = jobs.status(again, f.root)
+    assert st["status"] == "done", st
+    assert added[0] not in jobs.step_ids(f.root, jc.DOC)
+    assert len(st["added_steps"]) == 1 and st["added_steps"][0] in jobs.step_ids(f.root, jc.DOC)
+
+
 def _refused_job(f: jc.Fixture) -> tuple[str, list[str]]:
     """A job that adds a python step and runs it, refused at the run: its id and the steps it added."""
     calls = [["add", jc.DOC, "python", "--run=code/step.py", "--after=s001"], ["run", jc.DOC, "{step}"]]

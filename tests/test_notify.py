@@ -595,3 +595,24 @@ def test_workspace_json_unchanged(tmp_path, hook):
     assert workspace.settings(f.root).notify == (notify.Rule(on=tuple(ALL), kind="slack", secret="SLACK_HOOK"),)
     workspace._load.cache_clear()
     shutil.rmtree(tmp_path / "a", ignore_errors=True)
+
+
+def test_bare_on_key_as_documented(tmp_path):
+    """0.5.1: YAML 1.1 reads a bare `on:` as the boolean true. The rule as the docs write it loads, the quoted spelling
+    still does, and a rule with both is refused."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / workspace.FILE).write_text("notify:\n  - on: [request, publish]\n    kind: slack\n    secret: SLACK_HOOK\n")
+    workspace._load.cache_clear()
+    try:
+        assert workspace.settings(root).notify == \
+            (notify.Rule(on=("request", "publish"), kind="slack", secret="SLACK_HOOK"),)
+    finally:
+        workspace._load.cache_clear()
+    quoted = yaml.safe_load('- "on": [publish]\n  kind: webhook\n  secret: OPS_HOOK\n')
+    assert notify.rules_from(quoted) == (notify.Rule(on=("publish",), kind="webhook", secret="OPS_HOOK"),)
+    both = yaml.safe_load('- on: [request]\n  "on": [publish]\n  kind: slack\n  secret: X\n')
+    with pytest.raises(workspace.WorkspaceError, match=f"{workspace.FILE}: notify entry 1: on is set twice"):
+        notify.rules_from(both)
+    with pytest.raises(workspace.WorkspaceError, match="^dk.yaml: notify entry 1: unknown key 'channel'"):
+        notify.rules_from([{True: ["request"], "kind": "slack", "secret": "X", "channel": "#a"}], src="dk.yaml")
