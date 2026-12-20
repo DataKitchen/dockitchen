@@ -14,6 +14,7 @@ import yaml
 import json_cases as jc
 from dockitchen import jobs
 from dockitchen.app import bridge
+from dockitchen.app.routes import ApiError
 from dockitchen.engine import templates_lib as tl
 
 from .browser import app_server, open_app
@@ -142,6 +143,18 @@ def test_new_page_draft_without_reviewers(app, monkeypatch):
     assert r.status == 200 and r.json()["estimate_calls"] == 4
     assert seen[-1][0][1] == ["run", r.json()["doc"], "{step}"]
     assert post(app, "/api/templates/essay/start", {"title": "x", "notes": "n", "reviews": "no"}).status == 400
+
+
+def test_new_page_start_made_but_draft_did_not_start(ws, app, monkeypatch):
+    """A budget or a busy document stops the draft after `new` made the document: the error names it (`doc`)."""
+    def refuse(tool, doc, calls, files=None, estimate_calls=None):
+        raise ApiError(429, "You have used today's model calls.")
+    monkeypatch.setattr(bridge, "start_job", refuse)
+    r = post(app, "/api/templates/essay/start", {"title": "Over budget", "notes": "Some notes.", "draft": True})
+    body = r.json()
+    assert r.status == 429 and body["doc"] == "over-budget", body
+    assert "was made, but its first draft did not start" in body["error"]
+    assert (ws.docs / "over-budget" / "recipe" / "inputs.yaml").is_file()
 
 
 # ---------- think: one model call each ----------
@@ -331,3 +344,33 @@ def test_new_page_think_angles(page, new_proc, ws):
       .slice(0, 8).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right))""")
     assert not wide, wide
     page.screenshot(path=str(SHOTS / "new-390.png"), full_page=True)
+
+
+def test_new_page_draft_refused_after_the_document_was_made(page, new_proc):
+    """The start answers 429 with `doc` (the document was made, its draft did not start): the foot shows the error and
+    an Open link, the stored notes are cleared, and nothing can start a second document (no <slug>-2)."""
+    starts = []
+
+    def refuse(route):
+        starts.append(route.request.post_data)
+        route.fulfill(status=429, content_type="application/json",
+                      body=json.dumps({"error": "refused-doc was made, but its first draft did not start: "
+                                                "You have used today's model calls.", "doc": "refused-doc"}))
+    page.route("**/api/templates/*/start", refuse)
+    open_app(page, new_proc, "/new")
+    page.wait_for_selector("#main[data-new-drawn]")
+    page.locator(".nd-tlist [role=option]", has_text="Essay").click()
+    page.fill("#nd-title", "Refused doc")
+    page.fill("#nd-notes", "Notes that went into the document.")
+    page.locator(".nd-foot .nd-draft", has_text="Draft it").click()
+    page.locator(".ac-dlg button", has_text="Write it now").click()
+    link = page.locator(".nd-foot a", has_text="Open refused-doc")
+    link.wait_for()
+    assert link.get_attribute("href") == "/docs/refused-doc"
+    assert "did not start" in page.locator(".nd-foot [role=alert]").inner_text()
+    assert page.locator(".nd-foot button").count() == 0          # no Draft it, no Save notes: no retry
+    page.locator("#nd-notes").fill("More notes after the refusal.")
+    assert len(starts) == 1
+    page.reload()
+    page.wait_for_selector("#main[data-new-drawn]")
+    assert page.locator("#nd-notes").input_value() == "" and page.locator("#nd-title").input_value() == ""

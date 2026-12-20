@@ -48,12 +48,12 @@
       tab: 'template', query: '', cat: 'All', reviews: true,
       suggested: null, helper: 'angles', results: {}, busy: {}, errs: {}, angle: null,
       sort: 'longest', examples: {}, exIdx: 0, exErr: '',
-      source: null, footErr: '', starting: false,
+      source: null, footErr: '', starting: false, made: null,
       alive: true, ui: {}, opts: opts
     };
     w.tpl = function () { return w.templates.filter(function (t) { return t.name === w.template; })[0] || null; };
     w.save = function () {
-      if (w.doc) return;
+      if (w.doc || w.made) return;     // made: the notes went into a document, keep no second copy
       DK.store.set(STORE, JSON.stringify({ title: w.title, notes: w.notes, template: w.template, links: w.links }));
     };
     w.setNotes = function (text) {
@@ -708,6 +708,14 @@
   // ---------- the foot: draft it ----------
   function foot(w) {
     var f = el('div', 'nd-foot'), t = w.tpl();
+    if (w.made) {       // the document was made but its first draft did not start: open it, never make a second one
+      var msg = el('p', 'nd-err', w.made.error + ' ');
+      msg.setAttribute('role', 'alert');
+      var open = el('a', 'btn pri nd-draft nd-open', 'Open ' + w.made.doc);
+      open.href = '/docs/' + encodeURIComponent(w.made.doc);
+      f.append(msg, open, el('p', 'nd-small', 'Your title and notes are in it. Run the draft from its canvas.'));
+      return f;
+    }
     if (!t) {
       var no = button('nd-nodraft', 'Pick a template to draft');
       no.disabled = true;
@@ -778,6 +786,7 @@
 
   function draftIt(w, draft) {
     var t = w.tpl();
+    if (w.made || w.starting) return;      // one document per page: a retry would make <slug>-2
     w.footErr = '';
     if (!t) { w.footErr = 'Pick a template first.'; w.tab = 'template'; w.redraw(); return; }
     if (!t.notes_key) { w.footErr = t.label + ' has no input for notes.'; w.redraw(); return; }
@@ -797,7 +806,13 @@
           DK.go('/docs/' + encodeURIComponent(r.doc));
         }, function (e) {
           w.starting = false;
-          w.footErr = (e && e.error) || 'The document could not be started.';
+          if (e && e.doc) {   // made, but the draft did not start (a budget, a busy document): as templates.js's fail()
+            w.made = { doc: e.doc, error: e.error || (e.doc + ' was made, but its first draft did not start.') };
+            DK.store.set(STORE, '{}');
+            if (DK.jobs && DK.jobs.refresh) DK.jobs.refresh().catch(function () {});
+          } else {
+            w.footErr = (e && e.error) || 'The document could not be started.';
+          }
           w.redraw();
         });
     });
