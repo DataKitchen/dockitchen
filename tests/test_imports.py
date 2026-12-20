@@ -107,8 +107,9 @@ SRC = PKG.parent
 # page defaults to `server-queue` (page behaviour only).
 # 2026-12-20 (Step 2.6 Task 48e): flow_canvas.html's side panel keeps file paths behind a Details toggle (its meta line
 # and comment hint say "this step's instruction" instead of the path); page text and behaviour only.
+# Fix round 1: only real repo paths (a file extension or a known repo folder) go behind Details.
 ASSET_SHA256 = {
-    "flow_canvas.html": "67010a27aa4f1eea7a380d53629222ebb1273c7c3c8d8d91df0fe4af63457fec",
+    "flow_canvas.html": "31a348066574d3708f0a177e477d512664769d41960fade784712b47a2402997",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

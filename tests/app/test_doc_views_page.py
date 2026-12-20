@@ -376,8 +376,10 @@ def test_doc_header_two_rows(page, vproc, width):
     page.wait_for_timeout(350)
     h = _header(page)
     assert h["frame"]["top"] >= h["top"]["bottom"] - 0.5 and h["over"][0] <= h["over"][1], h
-    insp = f.evaluate("() => document.querySelector('#insp').getBoundingClientRect().top")
-    assert insp >= 0, insp
+    # the panel in page coordinates: its top (the frame's top plus its own offset in the frame) is under the header
+    insp = h["frame"]["top"] + f.evaluate("() => document.querySelector('#insp').getBoundingClientRect().top")
+    title = h["frame"]["top"] + f.evaluate("() => document.querySelector('#ititle').getBoundingClientRect().top")
+    assert insp >= h["top"]["bottom"] - 0.5 and title > h["top"]["bottom"], (insp, title, h["top"])
     if width in (1440, 1024):
         SHOTS.mkdir(exist_ok=True)
         for theme in ("light", "dark"):
@@ -406,8 +408,7 @@ def test_step_panel_hides_paths(page, vproc):
     assert det.is_visible() and det.get_attribute("aria-expanded") == "false" and det.evaluate("(b) => b.tagName") == "BUTTON"
     hint = f.inner_text("#cstate")
     assert "recipe/" not in hint
-    if hint.startswith("Comments here change"):
-        assert hint == "Comments here change this step's instruction. That makes the later steps run again.", hint
+    assert hint == "Comments here change this step's instruction. That makes the later steps run again.", hint
     det.click()
     assert det.get_attribute("aria-expanded") == "true"
     assert f.inner_text("#ipaths").startswith("recipe/steps/s001-") and "recipe/" in f.inner_text("#insp")
@@ -435,3 +436,16 @@ def test_canvas_notes_card_reads_at_fit_zoom(page, vproc):
     assert got["w"] == got["ow"], got                                            # as wide as the other input cards
     assert got["title"] >= got["oh3"] - 0.5, got                                 # the title reads like the cards beside it
     assert got["edit"] >= 11.5 and got["editW"] < 0.9 and got["inside"], got     # Edit notes: a normal button, on the card
+
+
+def test_panel_path_rule_spares_model_names(page):
+    """Task 48e fix round: only real repo paths go behind Details; a model name with a slash stays in the meta line."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "src" / "dockitchen" / "flow_canvas.html").read_text(encoding="utf-8")
+    rx = re.search(r"const FILEY = (/.+/i);\n", src).group(1)
+    got = page.evaluate(f"""() => {{ const R = {rx};
+      return ['recipe/steps/s001-x.md', 'release-notes/recipe/steps/s2-review.md', 'recipe/seed.md', 'document.md',
+              'reviews/editor.md', 'writing/personas/house', 'vendor/model-name', 'openai/gpt-5', 'Claude Opus 5.5',
+              'Review call · x', 'Writer persona = system prompt', 'earlier version'].map((v) => R.test(v)); }}""")
+    assert got == [True, True, True, True, True, True, False, False, False, False, False, False], got

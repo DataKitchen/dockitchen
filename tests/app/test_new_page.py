@@ -374,3 +374,33 @@ def test_new_page_draft_refused_after_the_document_was_made(page, new_proc):
     page.reload()
     page.wait_for_selector("#main[data-new-drawn]")
     assert page.locator("#nd-notes").input_value() == "" and page.locator("#nd-title").input_value() == ""
+
+
+def test_start_like_buttons_look_disabled(page, new_proc):
+    """Task 48e: "Start my notes like this" looks disabled when the notes are not empty (aria-disabled) and when the
+    document is locked (disabled), on the page and in the full view, whatever its own variant's colours."""
+    open_app(page, new_proc, "/new")
+    page.wait_for_selector("#main[data-new-drawn]")
+    page.fill("#nd-notes", "Some notes already.")
+    page.locator("[role=tab]", has_text="Examples").click()
+    page.wait_for_selector(".nd-ex-list button")
+    look = """(b) => { const cs = getComputedStyle(b), p = document.createElement('i'); document.body.append(p);
+      p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--sunken'); const sunken = getComputedStyle(p).color;
+      p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--muted'); const muted = getComputedStyle(p).color; p.remove();
+      return [cs.backgroundColor === sunken, cs.color === muted, cs.cursor, parseFloat(cs.opacity) < 1]; }"""
+    inline = page.locator(".nd-ex-cur button", has_text="Start my notes like this")
+    assert inline.get_attribute("aria-disabled") == "true"
+    assert inline.evaluate(look) == [True, True, "not-allowed", True]
+    page.locator(".nd-ex-cur button", has_text="Full view").click()
+    modal = page.locator("[role=dialog] button", has_text="Start my notes like this")
+    assert modal.get_attribute("aria-disabled") == "true" and "nd-dark" in modal.get_attribute("class")
+    assert modal.evaluate(look) == [True, True, "not-allowed", True]
+    modal.hover()
+    assert modal.evaluate(look) == [True, True, "not-allowed", True]
+    # locked: the real `disabled` (startLikeButton's locked branch) gets the same look
+    modal.evaluate("(b) => { b.removeAttribute('aria-disabled'); b.disabled = true; }")
+    assert modal.evaluate(look) == [True, True, "not-allowed", True]
+    page.keyboard.press("Escape")
+    inline = page.locator(".nd-ex-cur button", has_text="Start my notes like this")
+    inline.evaluate("(b) => { b.removeAttribute('aria-disabled'); b.disabled = true; }")
+    assert inline.evaluate(look) == [True, True, "not-allowed", True]

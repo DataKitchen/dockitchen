@@ -1767,7 +1767,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // Writers do not need file paths (Task 48e): the meta line is "Step 2 · Input", and the box's files (its own, the one
   // a comment on this tab changes) sit behind the header's Details toggle, closed by default and remembered per browser.
   const PKEY = 'dk-canvas-details';
-  const FILEY = /^[\w.@-]*\/|\.(md|py|ya?ml|json|txt|html)$/i;
+  // a repo path: no spaces, and a file extension or a known repo folder in front (so "vendor/model" stays a word)
+  const FILEY = /^(?=\S+$)(?:.*\.(?:md|py|ya?ml|json|txt|html|png|jpe?g|svg)$|(?:[\w.-]+\/)?(?:recipe|reviews|runs|writing|personas|templates|org|images)\/)/i;
   const isPath = (v) => typeof v === 'string' && FILEY.test(v);
   function subParts(sub) {   // "recipe/seed.md · earlier version" -> files ["recipe/seed.md"], words ["earlier version"]
     const parts = typeof sub === 'string' && sub ? sub.split(' · ') : [];
