@@ -254,3 +254,77 @@ def test_drain_on_stopped_server_is_noop(tmp_path, capsys):
     code, out, err = _run(capsys, "drain", "--config", str(config))
     assert code == 0 and "not running" in out
     assert dict(pg._servers) == before
+
+
+def test_version_answers_when_the_database_does_not(served, monkeypatch):
+    """`/api/version` is the documented post-upgrade check: a database that does not answer gives `draining: null`,
+    never a 500."""
+    from dockitchen import __version__
+    from sqlalchemy.exc import OperationalError
+    s = served()
+
+    def down():
+        raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+    monkeypatch.setattr(s["app"].state.executor, "draining", down)
+    assert _version(s) == {"version": __version__, "instance": "default", "draining": None}
+
+
+def test_drain_exits_nonzero_when_the_mark_is_cleared(served, fake_workers, tmp_path, capsys, monkeypatch):
+    """A server restart (or `--off`) while drain waits clears the mark: drain says so and fails, never "drained"."""
+    monkeypatch.setattr(drain, "POLL_S", 0.1)
+    s = served()
+    config = _config(s, tmp_path)
+    a = _submit(s)
+    _wait(lambda: _status(s, a) == "running", what="job A running")
+    box: dict = {}
+    t = threading.Thread(target=lambda: box.setdefault("code", serve_cli.main(
+        ["drain", "--config", str(config), "--wait", "30"])))
+    t.start()
+    try:
+        _wait(lambda: _draining(s), what="the drain mark")
+        drain.clear_mark(s["app"].state.executor.engine)        # what the next server start does
+        t.join(timeout=30)
+        assert not t.is_alive()
+    finally:
+        fake_workers.finish(s["cfg"].workspace, a)
+        t.join(timeout=30)
+    out, err = capsys.readouterr()
+    assert box["code"] == 1
+    assert "drain mark was cleared" in err and "drained" not in out
+
+
+def test_drain_from_another_process(served, fake_workers, tmp_path):
+    """The real setup: the server's process holds the embedded Postgres; `serve drain` from another process attaches
+    to it, waits, and leaves it running for the server."""
+    import subprocess
+    import sys
+    s = served()
+    config = _config(s, tmp_path)
+    a = _submit(s)
+    _wait(lambda: _status(s, a) == "running", what="job A running")
+    proc = subprocess.Popen([sys.executable, "-m", "dockitchen", "serve", "drain", "--config", str(config),
+                             "--wait", "60", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        _wait(lambda: _draining(s), timeout=60, what="the drain mark from the other process")
+        b = _submit(s)
+        time.sleep(1.0)
+        assert proc.poll() is None and _status(s, b) == "queued"
+        fake_workers.finish(s["cfg"].workspace, a)
+        out, err = proc.communicate(timeout=60)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    import json
+    assert proc.returncode == 0, err
+    assert json.loads(out) == {"instance": "default", "drained": True, "running": [], "queued": 1}
+    from dockitchen.server import pg
+    assert (s["cfg"].state_dir / "pgdata").resolve() in pg._servers          # the server still holds its Postgres
+    assert _version(s)["draining"] is True                                   # ...and it still answers
+    proc = subprocess.run([sys.executable, "-m", "dockitchen", "serve", "drain", "--config", str(config), "--off"],
+                          capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    _wait(lambda: _status(s, b) == "running", what="job B claimed after --off")
+    fake_workers.finish(s["cfg"].workspace, b)
+    _wait(lambda: _status(s, b) == "done", what="job B done")

@@ -57,6 +57,11 @@ def is_draining(session: Session) -> bool:
     return session.get(DrainMark, True) is not None
 
 
+def _marked(engine: Engine) -> bool:
+    with Session(engine) as s:
+        return is_draining(s)
+
+
 # ---- the jobs
 
 def _running(engine: Engine, now: datetime) -> list[dict]:
@@ -144,6 +149,14 @@ def drain(cfg: config_mod.ServerConfig, wait_s: float, as_json: bool, out=None, 
         next_report = time.monotonic()
         while True:
             running = _running(eng, datetime.now(timezone.utc))
+            if not _marked(eng):        # asked after the count: a zero counted while the mark held is a real zero
+                if as_json:
+                    print(json.dumps({"instance": cfg.instance, "drained": False, "running": running,
+                                      "queued": _queued(eng), "mark_cleared": True}), file=out)
+                print(f"dockitchen serve drain: the drain mark was cleared while waiting (the server restarted, or "
+                      f"`dockitchen serve drain --off` ran), so {cfg.instance} is starting jobs again; nothing was "
+                      "drained. Run `dockitchen serve drain` again.", file=err)
+                return 1
             if not running:
                 queued = _queued(eng)
                 if as_json:

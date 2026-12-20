@@ -183,7 +183,15 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
 
     @app.get("/api/version")
     def version() -> dict:
-        return {"version": __version__, "instance": cfg.instance, "draining": executor.draining()}
+        """Public and cheap: the post-upgrade check. `draining` is None when the database does not answer, so the
+        version still comes back."""
+        from sqlalchemy.exc import SQLAlchemyError
+        try:
+            draining = executor.draining()
+        except SQLAlchemyError:
+            LOG.warning("/api/version: could not read the drain mark (the database did not answer)")
+            draining = None
+        return {"version": __version__, "instance": cfg.instance, "draining": draining}
 
     signin.mount(app, cfg)
     oauth_metadata.mount(app, cfg)
