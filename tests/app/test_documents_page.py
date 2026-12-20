@@ -51,7 +51,7 @@ def test_table_columns_and_copy(docs, app_ws):
     assert page.inner_text("#main h1") == "Documents"
     assert page.inner_text("#main .ph p") == "Every document in this workspace. Open one to see its flow and its latest text."
     new = page.locator("#main .ph a.btn.pri")
-    assert new.inner_text() == "New document" and new.get_attribute("href") == "/templates"
+    assert new.inner_text() == "New document" and new.get_attribute("href") == "/new"
     assert page.get_attribute("#main input[type=search]", "placeholder") == "Title or template"
     assert page.eval_on_selector_all("#main select option", "(o) => o.map((x) => x.textContent)")[0] == "All templates"
     assert page.eval_on_selector_all("#main .seg button", "(b) => b.map((x) => x.textContent)") == ["All", "Yes", "No"]

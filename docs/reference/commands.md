@@ -304,6 +304,18 @@ Make image route and the `make_image` MCP tool run it, then `run`.
 `step`, `points` (each with `reviewer`, `number`, `severity`, `text`, `picked`) and `picked` (the meta-reviewer's
 picked lines). Read-only. The `review_points` MCP tool runs it.
 
+### `dockitchen think`
+
+`dockitchen think <kind> --notes-file=<f> [--template=<t>] [--json]` makes exactly one model call on a writer's notes,
+before there is a document: the New document page's Think helpers and its template suggestions run it as a background
+job. The notes (a working title and the notes, as text) are read from the file, never from the command line. `kind`
+is `suggest-template` (the two templates that fit the notes best, each with a one-line reason; only templates that
+exist), `angles` (four angles, each a working title and why it works), `questions` (four questions that would make the
+piece better), `reader` (one paragraph: how the template's reader reads the notes) or `outline` (five to seven section
+headings). `--template` tells the helper what the document will be. The call goes through the workspace's backend for
+the writer role, with the kind's short prompt from the package. Nothing is written to the workspace. `--json` puts
+`kind` and `items`.
+
 ### `dockitchen add <doc> review`
 
 `dockitchen add <doc> review [--scope document] [--reviewers a,b]` adds a review step. Without `--reviewers` it uses the

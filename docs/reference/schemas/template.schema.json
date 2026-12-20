@@ -26,6 +26,12 @@
       "type": "string",
       "maxLength": 300
     },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "The group the New document page lists the template under (Email, Website, ...). Templates without one are listed under Other."
+    },
     "version": {
       "type": "integer",
       "minimum": 1,

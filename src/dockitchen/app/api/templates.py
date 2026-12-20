@@ -3,11 +3,19 @@
     GET  /api/templates                          {templates: [summary]}
     GET  /api/templates/{template}               summary + {rules, shape, steps, plugins, inputs, versions, documents, comments}
     GET  /api/templates/{template}/like/{target} {doc, template, inputs}: the inputs document `target` was made with
-    POST /api/templates/{template}/start         {inputs: {key: text}, draft: bool} -> {doc, job?, estimate_calls?}
+    POST /api/templates/{template}/start         {inputs: {key: text}, title?, notes?, draft: bool, reviews: bool}
+                                                 -> {doc, job?, estimate_calls?}
 
-A summary is `{name, label, version, description, destinations: [label], reviewers: [label], meta_line, calls (the
-first draft's model calls), calls_text, extends, sample, used: {count, last_by}}`; a template that does not load has
-`error` (and the same keys, empty). Reading writes nothing. Starting a document runs `dockitchen new` as a child
+A summary is `{name, label, version, description, category, destinations: [label], reviewers: [label], meta_line,
+calls (the first draft's model calls), calls_text, calls_draft (the same without the review round), extends, sample,
+used: {count, last_by}, title_key, notes_key, links_key}`; a template that does not load has `error` (and the same
+keys, empty). `title_key` and `notes_key` are the inputs the New document page's title and notes go to
+(`notes_inputs.title_and_notes_keys`; `notes_key` null when the template has no input for notes), `links_key` the
+input a link added there goes to (an input keyed `links`, else null).
+
+Starting: `title` and `notes` (the New document page, Step 2.6 plan B17) fill the title and notes inputs over
+`inputs`; a template with no notes input is a 400. `reviews: false` runs the first draft with `--no-review` and
+estimates the draft-only calls. Reading writes nothing. Starting a document runs `dockitchen new` as a child
 process with the inputs in a file (`--inputs-file={file:inputs.yaml}`), never in argv, then, with `draft`, a background
 job: `add <doc> draft --scope=document --body-file={file:body.md}` and `run <doc> {step}`. A command error is a 400
 with the command's own text (Design call 16f: the form shows it).
@@ -21,6 +29,7 @@ import yaml
 
 from dockitchen import comments
 from dockitchen.app import bridge, docstate
+from dockitchen.app.notes_inputs import title_and_notes_keys
 from dockitchen.app.routes import ApiError, Request, route
 from dockitchen.engine import memo
 
@@ -139,14 +148,23 @@ def _summary(name: str, made: dict[str, list[dict]]) -> dict:
         dests = [d.get("label") or d["name"] for d in tl.resolve_destinations(t)]
         panel = list((t.get("review") or {}).get("panel") or [])
         calls = tl.call_count(t)["total"]
+        title_key, notes_key = title_and_notes_keys(t)
         return {"name": name, "label": t["label"], "version": t["version"], "description": t.get("description", ""),
+                "category": tl.category(t),
                 "destinations": dests, "reviewers": [_humanize(r.rsplit("/", 1)[-1]) for r in panel],
                 "meta_line": _meta_line(t), "calls": calls, "calls_text": _calls_text(calls),
-                "extends": t.get("extends") or "", "sample": _sample(t, docs), "used": used}, t
+                "calls_draft": tl.call_count(tl.draft_only(t))["total"],
+                "extends": t.get("extends") or "", "sample": _sample(t, docs), "used": used,
+                "title_key": title_key, "notes_key": notes_key, "links_key": _links_key(t)}, t
     except tl.TemplateError as e:
-        return {"name": name, "label": name, "version": None, "description": "", "destinations": [],
-                "reviewers": [], "meta_line": "", "calls": 0, "calls_text": "", "extends": "", "sample": "",
-                "used": used, "error": str(e)}, None
+        return {"name": name, "label": name, "version": None, "description": "", "category": "", "destinations": [],
+                "reviewers": [], "meta_line": "", "calls": 0, "calls_text": "", "calls_draft": 0, "extends": "",
+                "sample": "", "used": used, "title_key": None, "notes_key": None, "links_key": None,
+                "error": str(e)}, None
+
+
+def _links_key(t: dict) -> str | None:
+    return "links" if any(isinstance(i, dict) and i.get("key") == "links" for i in t.get("inputs") or []) else None
 
 
 def _input(i: dict) -> dict:
@@ -304,9 +322,15 @@ def start(req: Request) -> dict:
     if not isinstance(given, dict) or not all(isinstance(k, str) and KEY.match(k) and isinstance(v, str)
                                               for k, v in given.items()):
         raise ApiError(400, "inputs must be an object of text values")
-    draft = body.get("draft", False)
+    given = dict(given)
+    draft, reviews = body.get("draft", False), body.get("reviews", True)
     if not isinstance(draft, bool):
         raise ApiError(400, "draft must be true or false")
+    if not isinstance(reviews, bool):
+        raise ApiError(400, "reviews must be true or false")
+    title, notes = body.get("title"), body.get("notes")
+    if any(v is not None and not isinstance(v, str) for v in (title, notes)):
+        raise ApiError(400, "title and notes must be text")
     with bridge.reads():
         if name not in tl.list_templates():
             raise ApiError(404, f"There is no template {name}.")
@@ -314,18 +338,28 @@ def start(req: Request) -> dict:
             t = tl.load(name)
         except tl.TemplateError as e:
             raise ApiError(400, str(e)) from None
+        if title is not None or notes is not None:      # the New document page: a title and notes
+            title_key, notes_key = title_and_notes_keys(t)
+            if notes_key is None:
+                raise ApiError(400, f"The template {t['label']} has no input for notes, so it cannot start from "
+                                    "notes. Pick another template.")
+            if title is not None:
+                given[title_key] = title
+            if notes is not None:
+                given[notes_key] = notes
         first = (t.get("inputs") or [{}])[0].get("key")
         doc = free_name(slug(given.get(first, "") if first else ""))
-        calls = tl.call_count(t)["total"]
+        calls = tl.call_count(t if reviews else tl.draft_only(t))["total"]
     bridge.check("doc", doc)
     inputs_text = yaml.safe_dump(dict(given), sort_keys=False, allow_unicode=True)
     bridge.run_cli(["new", doc, f"--template={name}", "--inputs-file={file:inputs.yaml}"], {"inputs.yaml": inputs_text})
     out: dict = {"doc": doc}
     if draft:
         from dockitchen.engine.batch import DRAFT_BODY
+        run = ["run", doc, "{step}"] + ([] if reviews else ["--no-review"])
         try:
             job = bridge.start_job("draft", doc, [["add", doc, "draft", "--scope=document",
-                                                   "--body-file={file:body.md}"], ["run", doc, "{step}"]],
+                                                   "--body-file={file:body.md}"], run],
                                    {"body.md": DRAFT_BODY}, calls)
         except ApiError as e:
             raise ApiError(e.status, f"{doc} was made, but its first draft did not start: {e.message}", doc=doc) from None

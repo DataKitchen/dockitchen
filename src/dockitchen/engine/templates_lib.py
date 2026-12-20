@@ -825,6 +825,21 @@ def has_loop(t: dict) -> bool:
     return any(s.get("action") == "loop" for s in t.get("steps") or [])
 
 
+def category(t: dict) -> str:
+    """The template's `category:` (the group the New document page lists it under), "" when it has none."""
+    c = t.get("category")
+    return c.strip() if isinstance(c, str) else ""
+
+
+def draft_only(t: dict) -> dict:
+    """`t` as `run --no-review` runs it, for its call count: no review panel and no loop step (a branch is counted as
+    it stands)."""
+    out = dict(t)
+    out["review"] = {**(t.get("review") or {}), "panel": []}
+    out["steps"] = [s for s in t.get("steps") or [] if s.get("action") != "loop"]
+    return out
+
+
 def call_count(t: dict) -> dict:
     """Model calls for a first draft: the draft, steps after it that call a model, one per reviewer, the
     meta-review if on, the apply step. A `loop` step counts its ceiling and replaces the review round; a `branch`

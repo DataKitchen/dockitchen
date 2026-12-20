@@ -13,6 +13,7 @@ FORWARDING = {
     "library": ("library", "build the Library page"),
     "publish-queue": ("publish_queue", "request or process publishes"),
     "meta-review": ("meta_review", "pick the review points to apply"),
+    "think": ("think", "one model call on your notes: suggest-template | angles | questions | reader | outline"),
     "gdoc-export": ("gdoc_export", "export a document as .docx for Google Docs"),
     "leaks": ("leaks", "look for leak words in a repo's tracked files (--history: commits too)"),
     "site": ("site_cli", "build the web site from the site folder (build), check its pages (check) or write its Pages workflow (workflow)"),
