@@ -4,6 +4,7 @@ version = "0.4.0"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 requires-python = ">=3.11"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
 dependencies = [
     "pyyaml",
     "fastapi==0.135.1",
