@@ -106,6 +106,9 @@
     });
   }
 
+  DK.docConfirm = confirmBox;          // the same confirm and job follow-up for docviews.js's Redraft (Task 48c)
+  DK.docJobStarted = started;
+
   // ---- draft: the top bar's "Write the first draft" ----
   DK.hostAction('draft', function (p, ctx) {
     return data(ctx.doc).then(function (d) {

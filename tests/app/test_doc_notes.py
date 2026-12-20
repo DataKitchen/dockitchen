@@ -1,0 +1,205 @@
+"""A document's notes and the way back to them (Step 2.6, plan B17, Task 48c): `GET`/`PUT /api/docs/{doc}/notes`,
+`POST /api/docs/{doc}/redraft`, and what the canvas's data says when the notes changed after the first draft.
+
+The notes are the template's inputs (`notes_inputs.title_and_notes_keys`): the `article` template here has a title and
+a `brief`. Saving rewrites `recipe/inputs.yaml` and the seed through `dockitchen set-inputs` and reruns nothing; the
+draft steps are then out of date, exactly as the canvas already dashes steps made with an earlier brief."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import subprocess
+
+import pytest
+import yaml
+
+import json_cases as jc
+from dockitchen.app import bridge
+
+from .http import post, request, running, write_headers
+from .test_actions_api import Recorder
+from .workspace import DRAFT, _answers, _js, build_app_ws
+
+NOTES = "Tests all passed. The revenue dashboard was still wrong.\n\nAngle: Passing tests are not right data."
+TITLE = "Green dashboard, wrong numbers"
+
+
+def _article(f) -> None:
+    """A template whose second input is the notes (`brief`, type text)."""
+    t = f.root / "org" / "templates" / "article"
+    t.mkdir(parents=True)
+    (t / "template.yaml").write_text(yaml.safe_dump({
+        "name": "article", "label": "Article", "description": "a long read", "version": 1, "voice": "writers/house",
+        "inputs": [{"key": "title", "label": "Working title", "required": True},
+                   {"key": "brief", "label": "Notes", "type": "text"}],
+        "brief": "brief.md", "review": {"panel": ["editor"]}}, sort_keys=False))
+    (t / "brief.md").write_text("# {title}\n\nAn article.\n")
+
+
+def _new_drafted(f, doc: str) -> None:
+    inputs = f.root.parent / f"{doc}-inputs.yaml"
+    inputs.write_text(yaml.safe_dump({"title": TITLE, "brief": NOTES}, allow_unicode=True))
+    _js(f, "new", doc, "--template", "article", "--inputs-file", str(inputs))
+    jc.add_step(f, "s001", doc=doc, after="seed", action="draft", persona="writers/house", body="Draft.\n")
+    _answers(f, DRAFT)
+    _js(f, "run", doc, "s001", "--no-review", "--no-steps")
+
+
+@pytest.fixture(scope="module")
+def ws(tmp_path_factory):
+    f = build_app_ws(tmp_path_factory.mktemp("docnotes"))
+    _article(f)
+    for doc in ("noted", "claimed", "redrafted"):
+        _new_drafted(f, doc)
+    _js(f, "new", "fresh", "--template", "article", "--input", "title=Not drafted yet")
+    env = {**os.environ, **f.env}
+    for args in (("add", "-A"), ("commit", "-q", "-m", "article documents")):
+        subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=env)
+    return f
+
+
+@pytest.fixture(scope="module")
+def app(ws):
+    with running(ws.root) as a:
+        yield a
+
+
+@pytest.fixture(autouse=True)
+def _env(ws, monkeypatch):
+    for k, v in ws.env.items():
+        monkeypatch.setenv(k, v)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+
+
+@pytest.fixture
+def started(monkeypatch):
+    rec = Recorder()
+    monkeypatch.setattr(bridge, "executor", lambda: (rec, "fake"))
+    return rec
+
+
+def get(app, path):
+    return request(app.port, "GET", path, {"Cookie": app.cookies})
+
+
+def put(app, path, obj):
+    return request(app.port, "PUT", path, write_headers(app), json.dumps(obj))
+
+
+def _ok(r, status=200):
+    assert r.status == status, (r.status, r.text)
+    return r.json()
+
+
+def canvas(app, doc) -> dict:
+    return _ok(get(app, f"/docs/{doc}/canvas/data.json"))
+
+
+# ---------- GET ----------
+
+def test_notes_of_a_drafted_document(ws, app):
+    out = _ok(get(app, "/api/docs/noted/notes"))
+    assert out["title"] == TITLE and out["notes"] == NOTES
+    assert out["template"] == "article" and out["template_label"] == "Article" and out["template_detail"] == "a long read"
+    assert out["drafted"] is True and out["changed"] is False and out["stale_steps"] == 0
+    assert out["version"] == 1 and out["reviewers"] == 0
+    assert dt.datetime.fromisoformat(out["drafted_at"]).tzinfo is not None
+    card = canvas(app, "noted")["notes"]
+    assert card["title"] == TITLE and card["changed"] is False and card["template_label"] == "Article"
+    assert card["angle"] == "Passing tests are not right data."
+    assert card["excerpt"].startswith("Tests all passed.") and len(card["excerpt"]) <= 141
+
+
+def test_notes_before_any_draft(ws, app):
+    out = _ok(get(app, "/api/docs/fresh/notes"))
+    assert out["title"] == "Not drafted yet" and out["notes"] == ""
+    assert out["drafted"] is False and out["drafted_at"] is None and out["changed"] is False and out["version"] == 0
+
+
+def test_notes_of_a_missing_document(ws, app):
+    assert get(app, "/api/docs/no-such-doc/notes").status == 404
+
+
+# ---------- PUT ----------
+
+def test_notes_edit_marks_draft_stale(ws, app):
+    doc = "noted"
+    seed = ws.docs / doc / "recipe" / "seed.md"
+    before = seed.read_text()
+    out = _ok(put(app, f"/api/docs/{doc}/notes", {"title": TITLE, "notes": NOTES + "\n\nFinance found it first."}))
+    assert out["changed"] is True and out["stale_steps"] > 0 and out["notes"].endswith("Finance found it first.")
+    assert "Finance found it first." in seed.read_text()
+    inputs = yaml.safe_load((ws.docs / doc / "recipe" / "inputs.yaml").read_text())
+    assert inputs["brief"].endswith("Finance found it first.") and inputs["title"] == TITLE
+    assert not list((ws.docs / doc / "build" / "s001" / "runs").glob("2-*")), "saving reruns nothing"
+    data = canvas(app, doc)
+    assert data["notes"]["changed"] is True and data["notes"]["stale_steps"] == out["stale_steps"]
+    draft = next(n for n in data["nodes"] if n["id"] == "s001-out")
+    assert draft["stale"] is True
+    assert any(n["id"] == "pending-seed" for n in data["nodes"])        # the edited brief, not run yet
+    # the original text back: the seed is the one the draft was made from again
+    out = _ok(put(app, f"/api/docs/{doc}/notes", {"title": TITLE, "notes": NOTES}))
+    assert out["changed"] is False and out["stale_steps"] == 0
+    assert seed.read_text() == before
+    assert canvas(app, doc)["notes"]["changed"] is False
+
+
+def test_put_notes_refused_while_someone_else_claims_it(ws, app):
+    doc = "claimed"
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    claims = ws.root / ".claims"
+    claims.mkdir(exist_ok=True)
+    (claims / f"{doc}.yaml").write_text(yaml.safe_dump({"who": "sam", "since": since, "note": "", "expires": until}))
+    seed = ws.docs / doc / "recipe" / "seed.md"
+    before = seed.read_text()
+    r = put(app, f"/api/docs/{doc}/notes", {"title": TITLE, "notes": "Something else."})
+    assert r.status == 409, r.text
+    assert "claimed by sam" in r.json()["error"]
+    assert seed.read_text() == before
+
+
+@pytest.mark.parametrize("body, why", [
+    ({"title": "", "notes": "x"}, "title"),
+    ({"title": "A title", "notes": 3}, "notes"),
+    ({"title": "A\x00b" * 200, "notes": "x"}, "title"),
+])
+def test_put_notes_checks_its_body(ws, app, body, why):
+    r = put(app, "/api/docs/noted/notes", body)
+    assert r.status == 400 and why in r.json()["error"], r.text
+
+
+def test_put_notes_never_puts_text_on_a_command_line(ws, app, monkeypatch):
+    seen = []
+    real = bridge.run_cli
+
+    def spy(argv, files=None, raise_on_error=True):
+        seen.append((list(argv), dict(files or {})))
+        return real(argv, files, raise_on_error)
+    monkeypatch.setattr(bridge, "run_cli", spy)
+    _ok(put(app, "/api/docs/redrafted/notes", {"title": TITLE, "notes": NOTES}))
+    (argv, files), = [s for s in seen if "set-inputs" in s[0]]
+    assert argv == ["--respect-claims", "set-inputs", "redrafted", "--inputs-file={file:inputs.yaml}"]
+    assert yaml.safe_load(files["inputs.yaml"]) == {"title": TITLE, "brief": NOTES}
+
+
+# ---------- Redraft ----------
+
+def test_redraft_shows_plan_before_running(ws, app, started):
+    doc = "redrafted"
+    _ok(put(app, f"/api/docs/{doc}/notes", {"title": TITLE, "notes": "New notes for the redraft."}))
+    plan = _ok(post(app, f"/api/docs/{doc}/redraft", {}))
+    assert plan["steps"] >= 1 and plan["calls"] >= 1 and "job" not in plan
+    assert started.jobs == []
+    out = _ok(post(app, f"/api/docs/{doc}/redraft", {"yes": True}))
+    assert out["job"] and out["estimate_calls"] == plan["calls"]
+    (job,) = started.jobs
+    assert job["tool"] == "replay" and job["doc"] == doc and job["calls"] == [["replay", doc, "seed", "--yes"]]
+    assert job["estimate"] == plan["calls"]
+
+
+def test_redraft_checks_yes(ws, app, started):
+    r = post(app, "/api/docs/redrafted/redraft", {"yes": "please"})
+    assert r.status == 400 and started.jobs == []

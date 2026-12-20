@@ -18,7 +18,10 @@
    "Bea (via Claude Code) is running a review" (#c-busy) with Rebuild shown but disabled and Publish disabled; the
    canvas's own buttons (Review) wait on host.wait. The person's unsent changes stay. A `job` event for this document
    refreshes it; a `job_finished` one also shows its line ("Owner's Rebuild finished: the document has a new draft",
-   #c-done) until the page is left or another job starts. */
+   #c-done) until the page is left or another job starts.
+
+   The bar also carries the document's view tabs, Notes · Canvas · Read, with Canvas current (DK.docViews,
+   static/pages/docviews.js; Task 48c); the Notes tab's dot comes from the canvas data's `notes.changed`. */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -62,7 +65,12 @@
         // a canvas whose frame has left the page (or was replaced) no longer speaks for the bar: its late answers
         // (the comment list it asked for on load lands after) would put this document's bar back over another's
         var mine = function () { return S === st && st.canvas === cv && !!st.frame && st.frame.isConnected; };
-        cv.on('data', function (d) { if (!mine()) return; st.hasPublish = !!(d && (d.nodes || []).some(function (n) { return n.kind === 'publish'; })); bar(st); });
+        cv.on('data', function (d) {
+          if (!mine()) return;
+          st.hasPublish = !!(d && (d.nodes || []).some(function (n) { return n.kind === 'publish'; }));
+          st.notesChanged = !!(d && d.notes && d.notes.changed);      // the Notes tab's dot (Task 48c)
+          bar(st);
+        });
         cv.on('changes', function (c) { if (!mine()) return; st.changes = c; bar(st); });
         meta(st);
       }
@@ -107,6 +115,7 @@
   function bar(st) {
     if (S !== st || !st.state) return;
     var s = st.state, pub = st.hasPublish && can(st, 'publish') && s.key !== 'brief';
+    if (DK.docViews) DK.docViews.set(st.doc, 'canvas', { changed: st.notesChanged });     // Notes · Canvas · Read
     DK.docbar.set({
       title: s.title || st.doc,
       status: { word: s.word, tone: s.tone },
@@ -208,6 +217,7 @@
       frame.src = canvasBase(st);
       st.frame = frame;
       view.replaceChildren(frame);
+      if (DK.docViews) DK.docViews.set(st.doc, 'canvas', {});
       st.onDoc = function (d) { if (S === st && d && d.doc === st.doc) refresh(st); };
       st.onJob = function (d) { if (S === st && d && d.doc === st.doc) refresh(st); };
       st.onFinished = function (d) {

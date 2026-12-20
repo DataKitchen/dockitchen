@@ -30,7 +30,7 @@ _DOC: Callable[[argparse.Namespace], list[str]] = lambda a: [a.doc]     # noqa: 
 
 # engine command -> the documents it changes
 STEP_MAKING: dict[str, Callable[[argparse.Namespace], list[str]]] = {
-    **{name: _DOC for name in ("new", "add", "add-image", "make-image", "remove-image", "run", "replay", "improve", "loop",
+    **{name: _DOC for name in ("new", "set-inputs", "add", "add-image", "make-image", "remove-image", "run", "replay", "improve", "loop",
                                "branch", "checkout", "drop", "keep-edit", "retarget", "edit-to-revise", "prune", "delete")},
     "again": lambda a: [a.new_doc],
     "batch": lambda a: list(getattr(a, "created", None) or []),      # batch.cmd_batch sets args.created
