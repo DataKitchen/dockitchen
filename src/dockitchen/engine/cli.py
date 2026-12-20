@@ -685,6 +685,27 @@ def _require_maker_trusted(maker: str) -> None:
     trust.require(trust.step_plugin_items(maker, p.source, p.obj))
 
 
+HERO = "img:hero"       # the hero's id: the images plugin puts it under the title, and the publishers look for it
+
+
+def _hero_placeholder(doc: str, cur: str) -> str:
+    """Add and run the bundled `hero-placeholder` step on `cur` (an `img:hero` placeholder under the title, no model
+    call), so Make image can replace it. Its step id. When it cannot run it is dropped again and BadInput says so."""
+    if main(["add", doc, "plugin", "--plugin", "hero-placeholder", "--after", cur, "--slug", "hero-placeholder"]) != OK:
+        raise BadInput("the hero's place under the title could not be made, so nothing was changed")
+    step_id = get_current(doc)
+    if main(["run", doc, step_id]) != OK:
+        try:
+            dropped = main(["drop", doc, step_id]) == OK
+        except Exception:
+            dropped = False
+        if not dropped:
+            print(f"warning: the step {step_id} could not be taken back and is still in {doc}; drop it by hand",
+                  file=sys.stderr)
+        raise BadInput("the hero's place under the title could not be made, so nothing was changed")
+    return step_id
+
+
 def cmd_make_image(args) -> int:
     """Add the document's image maker's step (0.2.10): the maker is `runner.image_maker_setting(doc)` (the template's
     `image_maker:`, else `defaults.image_maker`), so the caller need not know its name. The setting's params (0.2.11)
@@ -720,9 +741,11 @@ def cmd_make_image(args) -> int:
         found = parent.get(args.target) is not None
     except KeyError:
         found = False
-    if not found:
+    if not found and args.target != HERO:
         raise BadInput(f"target {args.target} is not in the current draft")
     _require_maker_trusted(maker)       # last check, before the step is added: a refusal leaves no un-run step
+    if not found:       # a draft with no hero yet (0.5.2): its placeholder goes under the title first, then is replaced
+        cur = _hero_placeholder(doc, cur)
     # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
     scope = "image" if args.target.startswith("img:") else "paragraph"
     where = args.where or ("replace" if scope == "image" else "after")

@@ -40,8 +40,8 @@ def _findings(r):
     return json.loads((r.run_dir / "findings.json").read_text())
 
 
-def test_all_four_are_registered_bundled_steps():
-    for name in ("word-count", "remove-element", "run-sql-examples", "link-check"):
+def test_all_five_are_registered_bundled_steps():
+    for name in ("word-count", "remove-element", "run-sql-examples", "link-check", "hero-placeholder"):
         p = registry.find("step", name)
         assert p.source == "bundled" and p.obj["command"][1:3] == ["-m", f"dockitchen.steps_bundled.{name.replace('-', '_')}"]
         assert registry.step_manifest_problems(p.obj) == []
@@ -263,3 +263,24 @@ def test_unreachable_host_is_a_broken_link(tmp_doc):
     doc = _doc(tmp_doc, "# T\n\nSee http://127.0.0.1:1/x now.\n")
     r = _run(doc, "link-check", params={"timeout": 0.5})
     assert r.stop is None and len(_findings(r)[0]["findings"]) == 1
+
+
+def test_hero_placeholder_goes_under_the_title_once(tmp_doc):
+    """0.5.2: an img:hero placeholder right after the title; a document that has one (SAMPLE does) is left as it is."""
+    from dockitchen.engine.document import Document
+    plain = Document.parse(SAMPLE)
+    plain.elements = [e for e in plain.elements if e.id != "img:hero"]
+    doc = _doc(tmp_doc, plain.render())
+    r = _run(doc, "hero-placeholder")
+    assert r.stop is None, r.stop
+    d = Document.parse(_text(r))
+    assert d.elements[0].kind == "title" and d.elements[1].id == "img:hero"
+    assert d.elements[1].image.placeholder and d.elements[1].image.path == "pending"
+    assert [e.id for e in d.elements[2:]] == [e.id for e in plain.elements[1:]]
+
+
+def test_hero_placeholder_leaves_a_document_with_a_hero_alone(tmp_doc):
+    from dockitchen.engine.document import Document
+    r = _run(_doc(tmp_doc), "hero-placeholder")
+    assert r.stop is None, r.stop
+    assert Document.parse(_text(r)).ids() == Document.parse(SAMPLE).ids()

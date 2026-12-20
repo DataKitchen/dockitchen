@@ -56,6 +56,12 @@
     },
     {
       "kind": "step",
+      "name": "hero-placeholder",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "step",
       "name": "link-check",
       "source": "bundled",
       "api_version": 1

@@ -242,3 +242,33 @@ def test_every_valid_param_records_as_itself(ws):
         assert all(type(got[k]) is type(v) for k, v in params.items())
     finally:
         _cli(ws, "drop", DOC, obj["step"])
+
+
+def test_make_image_on_img_hero_without_one_puts_its_place_under_the_title(ws):
+    """0.5.2 (Add hero image): a draft with no img:hero gets one placeholder under the title (a no-model step), and the
+    maker's step replaces it, so the image is the hero the publishers look for."""
+    from dockitchen.engine.steps import get_current
+    from dockitchen.engine.store import latest_document
+    before = get_current(DOC)
+    assert "img:hero" not in latest_document(DOC, before).ids()
+    code, obj, err = _cli(ws, "make-image", DOC, "--target", "img:hero", "--body", "The title card")
+    assert code == 0, (obj, err)
+    try:
+        st = _step(obj)
+        assert st.target == "img:hero" and st.extra["params"] == {"where": "replace"} and st.after != before
+        held = latest_document(DOC, st.after)
+        assert held.elements[0].kind == "title" and held.elements[1].id == "img:hero"
+        assert held.elements[1].image.placeholder and held.elements[1].image.path == "pending"
+        code, ran, err = _cli(ws, "run", DOC, obj["step"])
+        assert code == 0, (ran, err)
+        made = latest_document(DOC, obj["step"])       # the test maker appends its figure (a real one replaces)
+        assert "img:hero" in made.ids() and any(e.image and e.image.alt == "The title card" for e in made.elements)
+    finally:
+        _cli(ws, "drop", DOC, obj["step"])
+        _cli(ws, "drop", DOC, get_current(DOC)) if get_current(DOC) != before else None
+    assert get_current(DOC) == before
+
+
+def test_make_image_on_another_missing_target_still_refuses(ws):
+    code, obj, _ = _cli(ws, "make-image", DOC, "--target", "img:nope", "--body", "A figure")
+    assert code == 2 and obj["error"] == "target img:nope is not in the current draft"

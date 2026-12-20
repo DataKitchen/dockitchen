@@ -6,7 +6,7 @@ registry as bundled plugins; the registry calls it, and it is idempotent.
 """
 from __future__ import annotations
 
-NAMES = ("word_count", "remove_element", "run_sql_examples", "link_check")
+NAMES = ("word_count", "remove_element", "run_sql_examples", "link_check", "hero_placeholder")
 
 
 def register() -> None:

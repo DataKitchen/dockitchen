@@ -60,9 +60,12 @@ def test_make_image_adds_the_makers_step(ws):
 def test_make_image_target_must_be_in_the_draft(ws, tmp_path):
     body = tmp_path / "d.md"
     body.write_text("A hero picture\n")
-    code, obj, err = _cli(ws, "make-image", DOC, "--target", "img:hero", "--body-file", str(body))
-    # img:hero is not in the draft: refused before a step is added
-    assert code == 2 and obj["error"] == "target img:hero is not in the current draft", obj
+    before = [s["id"] for s in _steps(ws)["steps"]]
+    code, obj, err = _cli(ws, "make-image", DOC, "--target", "img:figure", "--body-file", str(body))
+    # img:figure is not in the draft: refused before a step is added (img:hero is the one exception, 0.5.2:
+    # its placeholder goes under the title first; tests/test_image_maker_params.py)
+    assert code == 2 and obj["error"] == "target img:figure is not in the current draft", obj
+    assert [s["id"] for s in _steps(ws)["steps"]] == before
 
 
 def test_make_image_where_and_scope(ws):

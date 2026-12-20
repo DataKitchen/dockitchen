@@ -13,6 +13,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `docs/server/install.md` says the commit email must be one the push account has verified.
 - Fixed: Library thumbnails on Linux. They were made with macOS `sips`, so every command on Linux warned once per
   document and made none. They are now made with Pillow (a new dependency), same size and format; a failure warns once.
+- Added: a canvas comment that asks for a picture (image, picture, figure, illustration, diagram, photo, hero) shows
+  "Rebuild changes the words. To make a picture, use **Make one** in the Image dialog." with a button that opens that
+  dialog on the commented paragraph, or on the hero for a whole-draft comment. `make-image --target img:hero` on a draft
+  with no hero puts its placeholder under the title first.
 
 ## 0.5.1 (2026-12-21)
 

@@ -420,6 +420,12 @@ li.blk.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--
 .cm .who button { border: 0; background: none; color: var(--muted); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
 .cm p { margin: 0; white-space: pre-wrap; }
 .cform { display: grid; gap: 6px; margin: 6px 0 14px; }
+.imghint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--model); background: var(--model-soft); color: var(--fg); font-size: 13px; line-height: 1.45; }
+.imghint[hidden] { display: none; }
+.imghint span { flex: 1 1 220px; min-width: 0; }
+.imghint button { font: 600 12px var(--body); height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--model); background: var(--surface); color: var(--model); cursor: pointer; white-space: nowrap; }
+.imghint button:hover { background: var(--model-soft); }
 .cform textarea { font: 14px/1.5 var(--body); padding: 8px 10px; border: 1px solid var(--amber); border-radius: 8px; background: var(--surface); color: var(--fg); min-height: 80px; resize: vertical; width: 100%; }
 .cform .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .cform .row span { margin-right: auto; font-size: 12px; color: var(--muted); }
@@ -2305,11 +2311,41 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       row.append(btn); f.append(row);
     }
   }
-  function askImage(b, from) {
+  // the hero (0.5.2): img:hero in the draft on screen, else a stand-in for one; Make image then puts its place under the
+  // title (where the templates put the hero) and fills it (make-image on img:hero)
+  const HERO = 'img:hero';
+  function heroBlock() {
+    const have = document.querySelector('#ibody .blk[data-pid="' + HERO + '"]');
+    if (have) return have;
+    const f = el('figure', 'imgmiss'); f.dataset.pid = HERO; f.dataset.newHero = '1'; return f;
+  }
+  // a comment that asks for a picture (0.5.2): Rebuild revises words and cannot draw, so say where pictures are made
+  const IMG_ASK = /\b(images?|pictures?|figures?|illustrations?|diagrams?|photos?|photographs?|hero(?:es)?)\b/i;
+  function imgHint(ta, n, aim) {   // aim(): the block the Image dialog opens on
+    const box = el('p', 'imghint'); box.hidden = true; box.setAttribute('role', 'note');
+    const canMake = APP && imgable(n) && hostCan('image.make');
+    const words = el('span');
+    if (canMake) words.append('Rebuild changes the words. To make a picture, use ', el('b', null, 'Make one'), ' in the Image dialog.');
+    else words.append('Rebuild changes the words. It cannot make a picture.');
+    box.append(words);
+    if (canMake) {
+      const open = el('button', null, 'Open the Image dialog'); open.type = 'button';
+      open.addEventListener('click', () => { const b = aim(); askImage(b, open, { make: true, desc: ta.value.trim() }); });
+      box.append(open);
+    }
+    const check = () => { box.hidden = !IMG_ASK.test(ta.value); };
+    ta.addEventListener('input', check); check();
+    return box;
+  }
+  function askImage(b, from, opts) {
     if (!cur || !b) return;
-    const choices = imgChoices(b); if (!choices.length) return;
+    opts = opts || {};
+    const newHero = b.dataset.newHero === '1';
+    let choices = imgChoices(b);
+    if (newHero) choices = choices.filter((k) => k === 'make');      // nothing to replace or remove yet: only Make one
+    if (!choices.length) return;
     const pid = b.dataset.pid, isImg = b.tagName === 'FIGURE' || /^img:/.test(pid);
-    const desc = b.dataset.alt || '', hole = b.classList.contains('imgmiss');
+    const desc = opts.desc != null ? opts.desc : (b.dataset.alt || ''), hole = b.classList.contains('imgmiss');
     const shown = stepKey(cur.n.id);   // the draft on screen: the server refuses (409) when it is no longer the current one
     const { d, cf, close } = runDialog('Image', from); d.classList.add('imgcf');
     const field = (text, input) => { const l = el('label', 'fl'); l.append(el('span', null, text), input); return l; };
@@ -2327,11 +2363,13 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     // the choice: a radio list in the canvas's own fieldset style, then the chosen part below it
     const kinds = { own: 'Use my own picture', make: 'Make one · up to ' + callsText(makerCalls()), remove: hole ? 'Remove this placeholder' : 'Remove this image' };
     const kf = el('fieldset', 'fset imkind'); kf.append(el('legend', null, 'What do you want to do?'));
-    choices.forEach((k, i) => kf.append(radio('imkind', k, i === 0, kinds[k])));
+    const first = opts.make && choices.includes('make') ? 'make' : choices[0];
+    choices.forEach((k) => kf.append(radio('imkind', k, k === first, kinds[k])));
     const wf = el('fieldset', 'fset'); wf.append(el('legend', null, 'Where'));
-    if (isImg) wf.append(radio('imwhere', 'after', false, 'After this image'), radio('imwhere', 'replace', true, 'Replace this image'));
+    if (newHero) wf.append(el('p', 'imwhere-hero', 'Under the title, as the hero'));
+    else if (isImg) wf.append(radio('imwhere', 'after', false, 'After this image'), radio('imwhere', 'replace', true, 'Replace this image'));
     else wf.append(radio('imwhere', 'after', true, 'After this paragraph'));
-    const where = () => (cf.querySelector('input[name=imwhere]:checked') || {}).value || 'after';
+    const where = () => newHero ? 'replace' : (cf.querySelector('input[name=imwhere]:checked') || {}).value || 'after';
     // your own picture (image.add)
     const own = el('div', 'impane own');
     let file = null, reading = Promise.resolve();
@@ -2396,7 +2434,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       return k;
     };
     kf.addEventListener('change', pick);
-    cf.append(el('h2', null, 'Image'), ...(choices.length > 1 ? [kf] : []), own, make, rm, wf, err, dlgRow(cancel, go));
+    cf.append(el('h2', null, opts.title || 'Image'), ...(choices.length > 1 ? [kf] : []), own, make, rm, wf, err, dlgRow(cancel, go));
     for (const [name, pane] of Object.entries(panes)) if (!choices.includes(name)) pane.remove();
     const k = pick();
     (k === 'own' ? fi : k === 'make' ? dsc : go).focus();
@@ -2512,7 +2550,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     ta.setAttribute('aria-label', 'Overall comment on this draft');
     const row = el('div', 'row'), msg = el('span', 'ohelp', 'Goes into the next revise with your paragraph comments when you press Rebuild.');
     const save = el('button', 'btn pri', 'Save comment'); save.type = 'submit';
-    row.append(msg, save); f.append(ta, row); box.append(f);
+    row.append(msg, save); f.append(ta, imgHint(ta, n, heroBlock), row); box.append(f);
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text) return;
       save.disabled = true; save.textContent = 'Saving…';
@@ -2547,7 +2585,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const row = el('div', 'row'); row.append(el('span', null, 'On ' + (quote ? '“' + (quote.length > 60 ? quote.slice(0, 60) + '…' : quote) + '” in ' : '') + pidLabel(b.dataset.pid)));
     const cancel = el('button', 'btn', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => { f.remove(); if (pendingShow) safeShow(); };
     const save = el('button', 'btn pri', 'Save comment'); save.type = 'submit';
-    row.append(cancel, save); f.append(ta, row);
+    row.append(cancel, save);
+    const aimAt = () => (imgTarget(b.dataset.pid) ? b : heroBlock());   // the paragraph, else the hero
+    f.append(ta, imgHint(ta, n, aimAt), row);
     (list || b).after(f); ta.focus();
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text) return;

@@ -281,6 +281,9 @@ adds a step of the document's image maker, as the app's Make image does, without
 template's `image_maker`, else `defaults.image_maker` in the workspace file or org pack (`dockitchen status` prints
 it). The body is the description of the image. A `--target` named `img:...` (an image or a placeholder) makes an
 image step that replaces it; any other id a paragraph step that adds the image after it; `--where` overrides that.
+`--target img:hero` on a draft that has no hero first adds and runs a `hero-placeholder` step (a bundled step, no model
+call) that puts an `img:hero` placeholder under the title, where the templates put the hero; the maker's step then
+replaces it, so the image is the hero the publishers look for.
 The step is `dockitchen add <doc> plugin --plugin <maker> --scope paragraph|image --target ID --set where=...`; when
 the setting is `image_maker: {plugin: <maker>, params: {...}}`, each param comes first as its own `--set key=value`
 (`where` is always Make image's own), so the maker reads them in `ctx.params` and the recorded step replays with them.
