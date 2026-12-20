@@ -15,6 +15,7 @@ INSTANCE_RE = r"^[a-z][a-z0-9-]{0,31}$"
 ENV_PREFIX = "DOCKITCHEN_SERVER_"
 GOOGLE_ID_ENV = "DOCKITCHEN_GOOGLE_CLIENT_ID"
 GOOGLE_SECRET_ENV = "DOCKITCHEN_GOOGLE_CLIENT_SECRET"
+CODE_APPROVAL = ("ask", "off")      # `code_approval:`; `off` runs workspace code nobody approved (DOCKITCHEN_TRUST=all)
 _DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 
 
@@ -80,6 +81,7 @@ class ServerConfig:
     ci: CiSetting = CiSetting()
     notify: tuple[Mapping[str, Any], ...] = ()
     registration_per_hour: int = 10
+    code_approval: str = "ask"
 
     @property
     def session_cookie(self) -> str:
@@ -143,6 +145,22 @@ def _bool(v: Any) -> bool:
 
 def _path(v: Any) -> Path | None:
     return Path(str(v)).expanduser() if v not in (None, "") else None
+
+
+def _code_approval(v: Any) -> str:
+    """`code_approval:` as written. YAML reads a bare `off` (or `no`) as false, which means `off` here."""
+    if v is False:
+        return "off"
+    return str(v).strip().lower() if v is not None else "ask"
+
+
+def trust_env(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """What `code_approval: off` adds to the server's environment and every worker's: DOCKITCHEN_TRUST=all. A
+    DOCKITCHEN_TRUST already in the environment is honored as it is, whatever the config says."""
+    from dockitchen import trust
+    if cfg.code_approval == "off" and not environ.get(trust.ENV):
+        return {trust.ENV: "all"}
+    return {}
 
 
 def _models(raw: Any) -> ModelSetting:
@@ -218,7 +236,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         data["host"] = bind
     for key in ("instance", "state_dir", "workspace", "host", "port", "single_user", "public_url",
                 "database_url", "tls_cert", "tls_key", "trusted_proxy", "trusted_proxies", "pause_retry_s",
-                "admins", "registration_per_hour"):
+                "admins", "registration_per_hour", "code_approval"):
         if key == "host" and {ENV_PREFIX + "BIND", ENV_PREFIX + "HOST"} <= set(environ) \
                 and environ[ENV_PREFIX + "BIND"] != environ[ENV_PREFIX + "HOST"]:
             raise ValueError("DOCKITCHEN_SERVER_HOST and DOCKITCHEN_SERVER_BIND are both set and differ")
@@ -254,13 +272,15 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins")),
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
         ci=_ci(data.get("ci")),
-        notify=notify, registration_per_hour=reg,
+        notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),
     )
 
 
 def validate(cfg: ServerConfig) -> None:
     if not re.match(INSTANCE_RE, cfg.instance):
         raise ValueError(f"instance {cfg.instance!r} must match {INSTANCE_RE}")
+    if cfg.code_approval not in CODE_APPROVAL:
+        raise ValueError(f"code_approval {cfg.code_approval!r} must be one of: {', '.join(CODE_APPROVAL)}")
     if not 1 <= cfg.port <= 65535:
         raise ValueError(f"port {cfg.port} must be in 1..65535")
     state, ws = cfg.state_dir.expanduser().resolve(), cfg.workspace.expanduser().resolve()

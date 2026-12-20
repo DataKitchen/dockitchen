@@ -226,3 +226,33 @@ def test_bad_notify_rule_fails_load_naming_the_config(tmp_path, rules, msg):
         config.load(ns(p), {})
     assert str(e.value).startswith(f"{p}: notify") or f"never in {p}" in str(e.value)
     assert "workspace" not in str(e.value) and "hooks.example.test" not in str(e.value)
+
+
+# ---- code_approval: ask (the default) or off (DOCKITCHEN_TRUST=all for the server and its workers)
+
+@pytest.mark.parametrize("text, want", [("", "ask"), ("code_approval: ask\n", "ask"), ("code_approval: off\n", "off"),
+                                        ("code_approval: 'off'\n", "off"), ("code_approval: OFF\n", "off")])
+def test_code_approval_loads(tmp_path, text, want):
+    cfg = config.load(ns(write(tmp_path, f"single_user: true\nstate_dir: {tmp_path}/s\n{text}")), {})
+    config.validate(cfg)
+    assert cfg.code_approval == want
+
+
+def test_code_approval_from_the_environment(tmp_path):
+    p = write(tmp_path, "code_approval: ask\n")
+    assert config.load(ns(p), {"DOCKITCHEN_SERVER_CODE_APPROVAL": "off"}).code_approval == "off"
+
+
+@pytest.mark.parametrize("value", ["never", "on", "all", "''"])
+def test_unknown_code_approval_refused(tmp_path, value):
+    cfg = config.load(ns(write(tmp_path, f"single_user: true\nstate_dir: {tmp_path}/s\ncode_approval: {value}\n")), {})
+    with pytest.raises(ValueError, match="code_approval .* must be one of: ask, off"):
+        config.validate(cfg)
+
+
+def test_trust_env_off_sets_trust_all_and_honors_the_variable(tmp_path):
+    off = config.load(ns(write(tmp_path, "code_approval: off\n")), {})
+    ask = config.load(ns(), {})
+    assert config.trust_env(off, {}) == {"DOCKITCHEN_TRUST": "all"}
+    assert config.trust_env(ask, {}) == {}
+    assert config.trust_env(off, {"DOCKITCHEN_TRUST": "refuse"}) == {}      # the variable, when set, wins

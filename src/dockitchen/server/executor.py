@@ -27,7 +27,7 @@ from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import audit, budgets, drain, housekeeping, settings_models
 from dockitchen.server.busy import VIA, DRAINING_QUEUED, BudgetExceeded, Busy, NotAllowed, busy_result, finished_line
-from dockitchen.server.config import ServerConfig, resolved_backend
+from dockitchen.server.config import ServerConfig, resolved_backend, trust_env
 from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
 LOG = logging.getLogger("dockitchen.server.executor")
@@ -562,6 +562,7 @@ class Executor:
         secret its destination names. Only a publish job gets one (Task 24)."""
         out = backend_env.worker_env("", requester, self.root, user_config=settings_models.worker_config(self.cfg),
                                      extra=backend_env.tuning())
+        out.update(trust_env(self.cfg))      # code_approval: off
         out["DOCKITCHEN_SERVER_JOB"] = "1"
         out["DOCKITCHEN_SERVER"] = "1"
         out["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"      # no OS keychain lookup from a publish worker
@@ -602,6 +603,7 @@ class Executor:
         for name in others:
             creds = backend_env.backend_env(name, os.environ, models.secret if isinstance(models.secret, dict) else None)
             out.update({k: v for k, v in creds.items() if k not in backend_env.BASE})
+        out.update(trust_env(self.cfg))      # code_approval: off
         out["DOCKITCHEN_SERVER_JOB"] = "1"      # the dollar-billed backends then refuse a model prices.py cannot price
         out["WRITER_BACKEND"] = resolved_backend(self.cfg)      # the server's choice, whatever env.tuning() carried
         return out
