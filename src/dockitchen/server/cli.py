@@ -18,7 +18,7 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--tls-key", metavar="FILE", help="the certificate's private key")
     ap.add_argument("--trusted-proxy", metavar="IP", action="append",
                     help="a reverse proxy whose X-Forwarded-Proto and X-Forwarded-For count (repeatable)")
-    sub = ap.add_subparsers(dest="command", metavar="admin|service|backup|restore")
+    sub = ap.add_subparsers(dest="command", metavar="admin|service|backup|restore|drain")
     admin = sub.add_parser("admin", help="manage accounts on this host (no web route does this)")
     add = admin.add_subparsers(dest="admin_command", required=True, metavar="add").add_parser(
         "add", help="create an admin account")
@@ -27,9 +27,10 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--user-id", metavar="ID", help="the account's id (default: the email's local part)")
     add.add_argument("--password-stdin", action="store_true",
                      help="read the password as one line from stdin (default: ask on the terminal)")
-    from dockitchen.server import backup, service
+    from dockitchen.server import backup, drain, service
     service.add_parser(sub)
     backup.add_parsers(sub)
+    drain.add_parser(sub)
     return ap
 
 
@@ -38,7 +39,7 @@ def build_config(argv: list[str]):
 
     from dockitchen.server import config
     args = _parser().parse_args(argv)
-    instance = getattr(args, "instance", None)          # `backup`/`restore --instance NAME`, instead of --config
+    instance = getattr(args, "instance", None)          # `backup`/`restore`/`drain --instance NAME`, not --config
     if instance and getattr(args, "config", None):
         raise ValueError("--instance and --config both name the instance; pass one")
     cfg = config.load(args, {**os.environ, config.ENV_PREFIX + "INSTANCE": instance} if instance else os.environ)
@@ -121,6 +122,9 @@ def main(argv: list[str]) -> int:
         if args.command in ("backup", "restore"):
             from dockitchen.server import backup
             return backup.main(cfg, args)
+        if args.command == "drain":
+            from dockitchen.server import drain
+            return drain.main(cfg, args)
     except (ValueError, OSError) as e:
         print(f"dockitchen serve: {e}", file=sys.stderr)
         return 2
