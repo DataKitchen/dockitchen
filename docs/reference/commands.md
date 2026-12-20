@@ -739,6 +739,33 @@ launchd agent in `~/Library/LaunchAgents` on macOS, or a systemd user unit
 instead (as root). One unit per instance: it refuses a port another installed instance uses (naming it) and an
 instance name already installed with another config. It prints the commands that start the unit.
 
+### `dockitchen serve backup`
+
+`dockitchen serve backup [--config FILE | --instance NAME] [--to DIR] [--s3 s3://bucket/prefix/] [--json]` backs up
+one instance: its database (a `pg_dump` in custom format) and its `session.key` and `token.key`, in one
+`<instance>-<YYYY-MM-DDTHHMMSSZ>.tar.gz` (mode 0600) with a `manifest.json` (the instance, the dockitchen version, the
+schema revision, when, and each file's sha256). It works while the server runs; when it does not, it starts the
+embedded Postgres for the dump and stops it after. The archive goes into DIR (default: `<state dir>/backups/`).
+`--s3` copies it with `aws s3 cp --sse AES256` (the AWS CLI must be installed and signed in) and keeps the local copy
+only when `--to` is given too. It prints `backup <instance> <stamp> <bytes> bytes <path or s3 URL>`; `--json` gives
+the same fields (`instance`, `stamp`, `bytes`, `location`). The keys are never printed. `pg_dump` is the one that
+ships with the embedded Postgres, else the one on PATH. Keep backups for as long as you need them: expire old ones in
+the bucket (a lifecycle rule) or the folder yourself. A nightly backup is one line in a timer or cron job, for example
+`dockitchen serve backup --config /opt/dockitchen/docs/config.yaml --s3 s3://example-bucket/docs/`.
+
+### `dockitchen serve restore`
+
+`dockitchen serve restore ARCHIVE [--config FILE | --instance NAME] [--yes]` puts a backup back. ARCHIVE is a local
+path or an `s3://` URL (fetched with `aws s3 cp`). It refuses, exit 2, while the instance's server runs (naming its
+`serve.lock`), an archive of another instance (naming both), one from a newer schema than this dockitchen knows, and
+one whose files do not match their sha256; it checks all of that before changing anything. Without `--yes` it says
+what it would replace and changes nothing. With `--yes` it moves the current `pgdata`, `session.key` and `token.key`
+aside to `<state dir>/pre-restore-<stamp>/` (it never deletes that folder), makes a fresh embedded Postgres, restores
+the dump into it, puts both keys back (mode 0600) and runs the usual upgrades, so an older backup comes up to the
+current schema. Sessions and tokens made before the backup work again; anything made after it is gone. A restore that
+fails puts the previous state back. An instance on an external database (`database_url`) is restored with that
+database's own tools.
+
 ## Security
 
 
