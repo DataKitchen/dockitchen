@@ -1,16 +1,29 @@
 /* The Notes card and the notes-changed bar (Task 48c; design-newdoc/Canvas.dc.html), in the app's canvas only */
-[data-host="app"] .card.dk-notes { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-color: var(--ac-accent); overflow: hidden; }
-[data-host="app"] .dk-notes .dkn-hd { display: flex; justify-content: space-between; align-items: center; }
-[data-host="app"] .dk-notes .dkn-label { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ac-accent); }
-[data-host="app"] .dk-notes .dkn-changed { font-size: 12px; font-weight: 600; color: var(--ac-warn); }
+/* Sizes follow the zoom the way the other cards' titles do (Task 48e): at the default fit zoom the title and the first
+   lines read like the neighbouring cards' titles, and Edit notes is a normal-size button, not a band across the card */
+[data-host="app"] .card.dk-notes { display: flex; flex-direction: column; align-items: flex-start; gap: clamp(6px, calc(3px / var(--s, 1)), 10px);
+  padding: clamp(14px, calc(6px / var(--s, 1)), 20px) clamp(16px, calc(8px / var(--s, 1)), 24px); border-color: var(--ac-accent); overflow: hidden; }
+[data-host="app"] .dk-notes > * { max-width: 100%; }
+[data-host="app"] .dk-notes .dkn-hd { display: flex; justify-content: space-between; align-items: center; align-self: stretch; gap: 8px; }
+[data-host="app"] .dk-notes .dkn-label, [data-host="app"] .dk-notes .dkn-changed { font-size: clamp(12px, calc(9px / var(--s, 1)), 22px); font-weight: 600; line-height: 1.2; }
+[data-host="app"] .dk-notes .dkn-label { letter-spacing: .04em; text-transform: uppercase; color: var(--ac-accent); }
+[data-host="app"] .dk-notes .dkn-changed { color: var(--ac-warn); }
 [data-host="app"] .dk-notes p { margin: 0; }
-[data-host="app"] .dk-notes .dkn-title { font-family: Georgia, "Times New Roman", serif; font-size: 17px; font-weight: 500; line-height: 1.3; color: var(--ac-fg);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-[data-host="app"] .dk-notes .dkn-text { font-family: Georgia, "Times New Roman", serif; font-size: 14px; line-height: 1.45; color: var(--ac-muted);
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-[data-host="app"] .dk-notes .dkn-meta { font-size: 12px; color: var(--ac-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-[data-host="app"] .dk-notes .dkn-edit { margin-top: auto; display: flex; align-items: center; justify-content: center; min-height: 36px; border-radius: 8px;
-  background: var(--ac-accent); color: var(--ac-on-accent); font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; }
+[data-host="app"] .dk-notes .dkn-title { font-family: Georgia, "Times New Roman", serif; font-size: clamp(17px, calc(13px / var(--s, 1)), 36px); font-weight: 600; line-height: 1.2; color: var(--ac-fg);
+  flex: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+[data-host="app"] .dk-notes .dkn-text { font-family: Georgia, "Times New Roman", serif; font-size: clamp(14px, calc(11px / var(--s, 1)), 26px); line-height: 1.4; color: var(--ac-muted);
+  flex: 0 1 auto; min-height: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+[data-host="app"] .dk-notes .dkn-meta { font-size: clamp(12px, calc(9px / var(--s, 1)), 20px); color: var(--ac-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; align-self: stretch; flex: none; }
+/* zoomed out, like the other cards: the title, the first line, the button; the "Notes" label goes the way of their kind row */
+[data-host="app"] .world.mid .dk-notes .dkn-meta, [data-host="app"] .world.far .dk-notes .dkn-meta { display: none; }
+[data-host="app"] .world.far .dk-notes .dkn-text { -webkit-line-clamp: 1; }
+[data-host="app"] .world.far .dk-notes .dkn-label { display: none; }
+[data-host="app"] .world.far .dk-notes:not([data-dk-notes="changed"]) .dkn-hd { display: none; }
+[data-host="app"] .world.far .dk-notes[data-dk-notes="changed"] .dkn-text { display: none; }
+[data-host="app"] .dk-notes .dkn-edit { margin-top: auto; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-height: clamp(34px, calc(24px / var(--s, 1)), 60px); padding: 0 1.1em; border-radius: clamp(8px, calc(6px / var(--s, 1)), 14px);
+  background: var(--ac-accent); color: var(--ac-on-accent); font-family: var(--font); font-size: clamp(14px, calc(12px / var(--s, 1)), 28px); font-weight: 600; line-height: 1;
+  white-space: nowrap; text-decoration: none; cursor: pointer; }
 [data-host="app"] .dk-notes .dkn-edit:hover { background: var(--ac-accent-hover); }
 [data-host="app"] .dk-notes .dkn-edit:focus-visible { outline: 2px solid var(--ac-ring); outline-offset: 2px; }
 

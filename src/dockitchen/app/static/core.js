@@ -187,7 +187,7 @@
     if (open && focusFirst) { var a = $('#navtabs a[aria-current="page"]') || $('#navtabs a'); a.focus(); }
   }
   function fold() {
-    var f = window.innerWidth <= (document.body.classList.contains('docmode') ? 1280 : 960);
+    var f = window.innerWidth <= 960;      // a document's bar has its own row (Task 48e): the same fold everywhere
     TOP.classList.toggle('folded', f);
     if (!f) setMenu(false);
   }
@@ -218,6 +218,11 @@
       closeMenus();
     });
     window.addEventListener('resize', function () { fold(); if (!$('#jobs').hidden) jobsSlot.place(); });
+    // --hdr-h: the header's height without its bottom hairline (52px; more on a document's pages, where the
+    // document bar is a second row), for whatever sits or sticks under the header
+    var hdr = function () { document.documentElement.style.setProperty('--hdr-h', TOP.clientHeight + 'px'); };
+    hdr();
+    if (window.ResizeObserver) new ResizeObserver(hdr).observe(TOP); else window.addEventListener('resize', hdr);
     $('#c-theme').onclick = function () { themeSet(MODES[(MODES.indexOf(themeGet()) + 1) % MODES.length]); };
     $('#jobsbtn').onclick = function (e) { e.stopPropagation(); jobsSlot.toggle(); };
   }

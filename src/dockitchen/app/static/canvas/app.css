@@ -63,7 +63,7 @@
 [data-host="app"] .insp h2:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 [data-host="app"] .insp .x { height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); border-radius: 8px; cursor: pointer; font: 500 13px var(--font); white-space: nowrap; }
 [data-host="app"] .insp .x:hover:not(:disabled) { background: var(--sunken); }
-[data-host="app"] .insp .x:disabled { opacity: .55; cursor: not-allowed; }
+[data-host="app"] .insp .x:disabled { background: var(--sunken); border-color: var(--line); color: var(--muted); opacity: .75; cursor: not-allowed; box-shadow: none; }
 [data-host="app"] .insp .meta { font-size: 12.5px; color: var(--muted); font-family: var(--font); }
 [data-host="app"] .insp .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
 [data-host="app"] .insp .tabs button { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); border-radius: 0; padding: 10px 10px 8px; font: 500 13.5px var(--font); cursor: pointer; }
@@ -75,7 +75,7 @@
 [data-host="app"] .insp .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 [data-host="app"] .insp .btn.pri:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 [data-host="app"] .insp .btn.big { height: 36px; padding: 0 16px; font-size: 14px; margin: 4px 0 8px; }
-[data-host="app"] .insp .btn:disabled { opacity: .55; cursor: not-allowed; }
+[data-host="app"] .insp .btn:disabled, [data-host="app"] .insp .btn.pri:disabled { background: var(--sunken); border-color: var(--line); color: var(--muted); opacity: .75; cursor: not-allowed; box-shadow: none; }
 [data-host="app"] .insp button:focus-visible, [data-host="app"] .insp textarea:focus-visible, [data-host="app"] .insp input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 [data-host="app"] .insp .cstate { font-size: 12.5px; color: var(--muted); padding: 6px 16px 8px; }
 [data-host="app"] .insp .cstate .edc { color: var(--accent); font-weight: 600; }
@@ -157,3 +157,5 @@
 /* Zoomed out, a card's title is cut at two lines: on hover or keyboard focus it shows in full (a long template step
    label on a brief-only document's plan, Task 16). The card keeps its size; its summary gives way. */
 [data-host="app"] .world.far .card:is(:hover, :focus-visible) h3 { display: block; -webkit-line-clamp: unset; overflow: visible; }
+/* the box's files, behind the panel's Details toggle (Task 48e) */
+[data-host="app"] .insp .ipaths { font-family: var(--ac-mono); font-size: 12px; }

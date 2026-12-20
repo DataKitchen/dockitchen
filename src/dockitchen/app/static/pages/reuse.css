@@ -15,7 +15,7 @@
 .ac-dlg .btn:hover { background: var(--sunken); }
 .ac-dlg .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .ac-dlg .btn.pri:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-.ac-dlg .btn:disabled { opacity: .55; cursor: not-allowed; }
+.ac-dlg .btn:disabled, .ac-dlg .btn:disabled:hover, .ac-dlg .btn.pri:disabled { background: var(--sunken); border-color: var(--line); color: var(--muted); opacity: .75; cursor: not-allowed; box-shadow: none; }
 .ac-dlg .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ac-dlg .err { margin: 0; color: var(--danger); font-size: 13px; }
 .ac-dlg ul.pick { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

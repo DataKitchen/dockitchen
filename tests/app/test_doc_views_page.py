@@ -328,3 +328,124 @@ def test_notes_view_attach_a_template(page, vproc):
     assert page.locator(".ac-dlg").count() == 0
     assert notes_api(vproc, "bare")["template"] == "article"
     assert page.locator(".nd-tbar button").inner_text() == "Switch"
+
+
+# ---------- the document header's two rows, the step panel's paths (Task 48e) ----------
+
+HEADER = """() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect();
+    return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height, shown: !!(b.width && b.height) }; };
+  return { app: r('.top .in'), bar: r('#docbar'), top: r('.top'), frame: r('iframe.cv'), view: r('#v-doc'), title: r('#c-title'),
+           tabs: r('#c-views'), acts: r('.top .dacts'),
+           hdr: getComputedStyle(document.documentElement).getPropertyValue('--hdr-h').trim(),
+           over: [document.documentElement.scrollWidth, window.innerWidth],
+           titleFont: [getComputedStyle(document.querySelector('#c-title')).fontSize, getComputedStyle(document.querySelector('#c-title')).fontWeight] }; }"""
+
+
+def _header(page) -> dict:
+    page.wait_for_timeout(150)
+    return page.evaluate(HEADER)
+
+
+@pytest.mark.parametrize("width", [1440, 1024, 390])
+def test_doc_header_two_rows(page, vproc, width):
+    from .compare import SHOTS, set_viewport
+    set_viewport(page, width)
+    f = open_doc(page, vproc, "/docs/viewed")
+    for path in ("/docs/viewed", "/docs/viewed/notes"):
+        if path.endswith("/notes"):
+            page.click('nav[aria-label="Document views"] a:has-text("Notes")')
+            page.wait_for_selector("#v-doc[data-notes-drawn]")
+        h = _header(page)
+        assert abs(h["app"]["height"] - 52) <= 0.5, (path, width, h["app"])         # the app row keeps its 52px
+        bar = h["bar"]
+        assert bar["shown"] and bar["top"] >= h["app"]["bottom"] - 0.5, (path, width, h)   # the document bar is a second row
+        if width > 1000:
+            assert abs(bar["height"] - 47) <= 2, (path, width, bar)                 # about 46px and its hairline
+            assert h["tabs"]["top"] >= bar["top"] and h["acts"]["right"] <= width - 20, h
+        assert abs(h["view"]["top"] - h["top"]["bottom"]) <= 0.5, (path, width, h)  # the page starts under the header
+        assert h["hdr"] == f"{round(h['top']['height'] - 1)}px", h                  # --hdr-h: the header's height
+        assert h["over"][0] <= h["over"][1], (path, width, h["over"])               # nothing pushes the page sideways
+        assert h["titleFont"] == ["16px", "600"]
+    # the canvas and its side panel start below the header
+    page.click('nav[aria-label="Document views"] a:has-text("Canvas")')
+    f = canvas(page)
+    if f.locator("#insp.open").count():                    # it opens on the draft (full width on a phone)
+        f.click("#iclose")
+    f.locator('.card[data-id$="-step"]').first.click()
+    f.wait_for_selector("#insp.open")
+    page.wait_for_timeout(350)
+    h = _header(page)
+    assert h["frame"]["top"] >= h["top"]["bottom"] - 0.5 and h["over"][0] <= h["over"][1], h
+    # the panel in page coordinates: its top (the frame's top plus its own offset in the frame) is under the header
+    insp = h["frame"]["top"] + f.evaluate("() => document.querySelector('#insp').getBoundingClientRect().top")
+    title = h["frame"]["top"] + f.evaluate("() => document.querySelector('#ititle').getBoundingClientRect().top")
+    assert insp >= h["top"]["bottom"] - 0.5 and title > h["top"]["bottom"], (insp, title, h["top"])
+    if width in (1440, 1024):
+        SHOTS.mkdir(exist_ok=True)
+        for theme in ("light", "dark"):
+            page.evaluate("(t) => DK.theme.set(t)", theme)
+            page.wait_for_timeout(250)
+            page.screenshot(path=str(SHOTS / f"doc-two-rows-{width}-{theme}.png"))
+        page.evaluate("() => DK.theme.set('auto')")
+    # Read: the server's own page; its view links sit at the top and nothing scrolls sideways
+    page.goto(vproc.url + "/docs/viewed/read")
+    got = page.evaluate("""() => [document.querySelector('nav.dkviews').getBoundingClientRect().top,
+      document.documentElement.scrollWidth, window.innerWidth]""")
+    assert got[0] <= 1 and got[1] <= got[2], got
+
+
+def test_step_panel_hides_paths(page, vproc):
+    f = open_doc(page, vproc, "/docs/viewed")
+    f.evaluate("() => localStorage.removeItem('dk-canvas-details')")
+    if f.locator("#insp.open").count():
+        f.click("#iclose")
+    f.locator('.card[data-id$="-step"]').first.click()
+    f.wait_for_selector("#insp.open")
+    meta = f.inner_text("#imeta")
+    assert meta == "Step 1 · Input", meta
+    assert "recipe/" not in f.inner_text("#insp")                              # no path shows until Details opens
+    det = f.locator("#idetails")
+    assert det.is_visible() and det.get_attribute("aria-expanded") == "false" and det.evaluate("(b) => b.tagName") == "BUTTON"
+    hint = f.inner_text("#cstate")
+    assert "recipe/" not in hint
+    assert hint == "Comments here change this step's instruction. That makes the later steps run again.", hint
+    det.click()
+    assert det.get_attribute("aria-expanded") == "true"
+    assert f.inner_text("#ipaths").startswith("recipe/steps/s001-") and "recipe/" in f.inner_text("#insp")
+    # remembered per browser: the next box opens with Details open, until it is closed again
+    f.locator("#iclose").click()
+    f.locator('.card[data-id$="-brief"] .dkn-title').click()
+    f.wait_for_selector("#insp.open")
+    assert f.locator("#idetails").get_attribute("aria-expanded") == "true" and f.inner_text("#ipaths") == "recipe/seed.md"
+    f.locator("#idetails").click()
+    assert f.locator("#ipaths").is_hidden() and "recipe/" not in f.inner_text("#insp")
+    assert f.evaluate("() => localStorage.getItem('dk-canvas-details')") == "0"
+
+
+def test_canvas_notes_card_reads_at_fit_zoom(page, vproc):
+    f = open_doc(page, vproc, "/docs/viewed")
+    f.locator(".card.dk-notes").wait_for()
+    f.click("#zfit")
+    page.wait_for_timeout(300)
+    got = f.evaluate("""() => { const c = document.querySelector('.card.dk-notes'), s = parseFloat(getComputedStyle(document.querySelector('#world')).getPropertyValue('--s')) || 1;
+      const other = document.querySelector('.card[data-id$="-persona"]'), px = (e, p) => parseFloat(getComputedStyle(e)[p]);
+      const edit = c.querySelector('.dkn-edit').getBoundingClientRect(), card = c.getBoundingClientRect();
+      return { w: c.offsetWidth, ow: other.offsetWidth, s, title: px(c.querySelector('.dkn-title'), 'fontSize') * s,
+               oh3: px(other.querySelector('h3'), 'fontSize') * s, edit: px(c.querySelector('.dkn-edit'), 'fontSize') * s,
+               editW: edit.width / card.width, inside: edit.bottom <= card.bottom + 0.5 }; }""")
+    assert got["w"] == got["ow"], got                                            # as wide as the other input cards
+    assert got["title"] >= got["oh3"] - 0.5, got                                 # the title reads like the cards beside it
+    assert got["edit"] >= 11.5 and got["editW"] < 0.9 and got["inside"], got     # Edit notes: a normal button, on the card
+
+
+def test_panel_path_rule_spares_model_names(page):
+    """Task 48e fix round: only real repo paths go behind Details; a model name with a slash stays in the meta line."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "src" / "dockitchen" / "flow_canvas.html").read_text(encoding="utf-8")
+    rx = re.search(r"const FILEY = (/.+/i);\n", src).group(1)
+    got = page.evaluate(f"""() => {{ const R = {rx};
+      return ['recipe/steps/s001-x.md', 'release-notes/recipe/steps/s2-review.md', 'recipe/seed.md', 'document.md',
+              'reviews/editor.md', 'writing/personas/house', 'vendor/model-name', 'openai/gpt-5', 'Claude Opus 5.5',
+              'Review call · x', 'Writer persona = system prompt', 'earlier version'].map((v) => R.test(v)); }}""")
+    assert got == [True, True, True, True, True, True, False, False, False, False, False, False], got

@@ -1,7 +1,7 @@
 """The document view in a browser (Step 2.5, Task 4; Design calls 7-9): the canvas in the app's frame opens where the
 state says, the top bar shows the status and the action due now, the bottom bar the document's meta and colour key,
 the text panel takes the app's chrome and theme, unregistered actions are hidden, a doc event reloads the data in
-place, a newer document is read only, and the long title folds at 1280 px. Screenshot pairs against the mockup."""
+place, a newer document is read only, and the long title ellipsizes (the app row folds at 960 px). Screenshot pairs against the mockup."""
 from __future__ import annotations
 
 import json
@@ -288,18 +288,18 @@ def test_read_only_banner(page, odd):
     assert f.locator(".overall textarea, .revbar").count() == 0
 
 
-def test_title_ellipsis_and_fold_at_1280(page, odd):
+def test_title_ellipsis_and_fold_at_960(page, odd):
     open_doc(page, odd, "/docs/long")
-    for width in (1281, 1280):
+    for width in (1280, 961, 960):                 # the document bar is its own row (Task 48e): the app row folds at 960
         set_viewport(page, width)
         page.wait_for_function("(w) => window.innerWidth === w", arg=width)
         page.wait_for_timeout(100)
         folded = page.evaluate("() => document.querySelector('.top').classList.contains('folded')")
-        assert folded == (width <= 1280)
+        assert folded == (width <= 960)
         t = page.evaluate("""() => { const e = document.querySelector('#c-title'), cs = getComputedStyle(e);
           return [e.scrollWidth > e.clientWidth, cs.textOverflow, cs.whiteSpace, e.textContent.length]; }""")
         assert t[0] and t[1] == "ellipsis" and t[2] == "nowrap" and t[3] > 250, t
-        assert abs(box(page, ".top .in")[3] - 52) <= 0.5                     # one row: nothing wraps
+        assert abs(box(page, ".top .in")[3] - 52) <= 0.5                     # the app row: nothing wraps
         x, _, w, _ = box(page, "#c-status")
         assert x + w <= width                                                # the chip stays on screen
     SHOTS.mkdir(exist_ok=True)
@@ -317,16 +317,15 @@ def test_like_mockup_shots(page, proc, app_ws, width):
     page.wait_for_timeout(300)
     a, m = shot_pair("doc-picks", page, mock, width)
     assert a.stat().st_size > 1000 and m.stat().st_size > 1000
-    # the chrome matches: the brand and Jobs where the mockup has them, the title row folded below 1280px the same
+    # the chrome matches: the brand and Jobs where the mockup has them, the app row folded at 960px the same
     # way (the mockup's own row is taller where its sample shows Rebuild and Publish), the status chip; the canvas
     # fills the rest
     for sel in (".brand", "#jobsbtn", "#c-theme"):     # top and right edges (the mockup's Jobs shows a count)
         (ax, ay, aw, _), (mx, my, mw, _) = box(page, sel), box(mock, sel)
         assert abs(ay - my) <= 2 and abs(ax + aw - mx - mw) <= 2, sel
     folded = page.evaluate("() => document.querySelector('.top').classList.contains('folded')")
-    assert folded == mock.evaluate("() => document.querySelector('.top').classList.contains('folded')") == (width <= 1280)
-    if not folded:
-        assert abs(box(page, ".top .in")[3] - 52) <= 0.5
+    assert folded == mock.evaluate("() => document.querySelector('.top').classList.contains('folded')") == (width <= 960)
+    assert abs(box(page, ".top .in")[3] - 52) <= 0.5                           # the app row; the document bar is below it
     assert page.is_visible("#c-status") and mock.is_visible("#c-status")
     assert abs(box(page, "#c-title")[1] - box(mock, "#c-title")[1]) <= 8
     fb = box(page, "iframe.cv")
