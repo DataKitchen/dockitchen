@@ -34,6 +34,7 @@ LOG = logging.getLogger("dockitchen.server.executor")
 
 TICK_S = 0.5
 WAITING_AFTER_H = 1                # a queued job older than this is told once (`job_waiting`)
+SYNC_TOLD = "git-sync-notified.json"     # in the state dir: the git sync failures already told (git_sync_failed)
 WAITING_MARK = "waiting-notified"  # in the job folder: the job_waiting was sent (it survives a restart)
 PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
 CI_TOKEN_ENV = "DOCKITCHEN_CI_GH_TOKEN"  # the server's own variable; a ci job's worker gets it as GH_TOKEN, no other does
@@ -210,6 +211,7 @@ class Executor:
             except Exception:       # noqa: BLE001
                 LOG.exception("housekeeping failed")
             self._waiting_alerts()
+            self._sync_alerts()
 
     def _running_ids(self) -> list[str]:
         with self._session() as s:
@@ -347,6 +349,36 @@ class Executor:
                 if job_id not in self._waiting_failed:
                     self._waiting_failed.add(job_id)
                     LOG.warning("job_waiting for %s not sent: %s", job_id, type(e).__name__)
+
+    def _sync_alerts(self) -> None:
+        """`git_sync_failed`: the workspace clone's recorded push and pull failures (gitsync.failures, written by the
+        server's own commands and its workers). Each distinct failure is told once: `git-sync-notified.json` in the
+        state dir holds what was told, so a restart does not tell again; a failure that clears (a later success) drops
+        out, so the next one is told. Never raised."""
+        if not self.cfg.notify:
+            return
+        import json
+        from dockitchen import gitsync, notify
+        try:
+            now = gitsync.failures(self.cfg.workspace)
+            mark = Path(self.cfg.state_dir) / SYNC_TOLD
+            try:
+                told = json.loads(mark.read_text()) if mark.is_file() else {}
+            except (OSError, ValueError):
+                told = {}
+            if not isinstance(told, dict):
+                told = {}
+            if now == told:
+                return
+            for kind, reason in sorted(now.items()):
+                if told.get(kind) == reason:
+                    continue
+                first = notify.scrub_error(notify._one_line(reason, 300))
+                self._alert("git_sync_failed", f"DocKitchen ({self.cfg.instance}): git {kind} failed for the workspace "
+                                               f"{self.cfg.workspace}: {first}")
+            mark.write_text(json.dumps(now, sort_keys=True))
+        except Exception as e:      # noqa: BLE001 - the queue goes on
+            LOG.warning("git_sync_failed notification not sent: %s", type(e).__name__)
 
     def _name_of(self, job_id: str, tool: str | None) -> str:
         with self._session() as s:

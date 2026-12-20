@@ -8,6 +8,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   commits onto the remote and goes on (on a server it then pushes them). A rebase that conflicts is undone, leaving the
   clone as it was, and the message names the conflicting files. Before, every write failed until someone fixed the
   clone by hand.
+- Added: server notification event `git_sync_failed`, sent once per distinct failure when the workspace clone cannot
+  push (for example GitLab refusing the committer email) or cannot rebase onto the remote. A later success clears it.
+  `docs/server/install.md` says the commit email must be one the push account has verified.
 
 ## 0.5.1 (2026-12-21)
 

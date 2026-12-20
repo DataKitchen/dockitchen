@@ -68,6 +68,13 @@ def _err(p: subprocess.CompletedProcess) -> str:
     return jsonout.scrub(" ".join(lines))[-300:]
 
 
+def _first(p: subprocess.CompletedProcess) -> str:
+    """git's first line of error (hints dropped, secrets scrubbed): for a refused push, the remote's own reason."""
+    from dockitchen import jsonout
+    lines = [ln.strip() for ln in (p.stderr or p.stdout).splitlines() if ln.strip() and not ln.startswith("hint:")]
+    return jsonout.scrub(lines[0])[:300] if lines else ""
+
+
 @contextlib.contextmanager
 def lock(root: Path | str | None):
     """Hold the clone's sync lock (`<git dir>/dockitchen-sync.lock`) for the `with` block; waits for another holder.
@@ -394,7 +401,7 @@ def push_own(root: Path | str, sha: str) -> dict:
             return {"pushed": False, "push_error": problem}
         p = _run(root, "push", remote, f"HEAD:{merge}")
     if p.returncode != 0:
-        _note(root, "push", _err(p))
+        _note(root, "push", _first(p) or _err(p))
         return {"pushed": False, "push_error": f"push rejected twice: {_err(p)}; the commit is local. Push it from "
                                                f"{root} (git pull --rebase --autostash, then git push)"}
     _note(root, "push", None)
@@ -457,7 +464,7 @@ def push_head(root: Path | str) -> str:
     try:
         out = _push_head(root)
     except SyncError as e:
-        _note(root, "push", str(e))
+        _note(root, "push", getattr(e, "first", None) or str(e))
         raise
     if out == "pushed":
         _note(root, "push", None)
@@ -502,8 +509,10 @@ def _push_head(root: Path | str) -> str:
                         f"conflicts, drop that stash entry once its changes are back, then push")
     p = _run(root, "push", remote, f"HEAD:{merge}")
     if p.returncode != 0:
-        raise SyncError(f"push to {remote} was rejected twice in {root}: {_err(p)}; the commits are local. Push "
+        err = SyncError(f"push to {remote} was rejected twice in {root}: {_err(p)}; the commits are local. Push "
                         f"them from there (git pull --rebase, then git push)")
+        err.first = _first(p)
+        raise err
     return "pushed"
 
 

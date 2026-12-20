@@ -134,3 +134,68 @@ def test_job_failed_through_a_bare_on_rule(served, sent, monkeypatch):
     assert _wait(lambda: sent)
     (event, _payload, got), = sent
     assert event == "job_failed" and got == (notify.Rule(on=("job_failed",), kind="slack", secret="SLACK_HOOK"),)
+
+
+def test_git_sync_failed_is_told_once_per_distinct_failure(served, sent, monkeypatch):
+    """0.5.2: the clone's recorded push/pull failures (gitsync.failures) reach `git_sync_failed` once each, the
+    credential in a URL scrubbed; a failure that clears and comes back is told again; a restart does not re-tell."""
+    from dockitchen import gitsync
+    info = served()
+    ex = _executor(info, "git_sync_failed")
+    state = {"now": {}}
+    monkeypatch.setattr(gitsync, "failures", lambda root: dict(state["now"]))
+    ex.tick()
+    assert sent == []
+    refused = ("remote: GitLab: You cannot push commits for 'bot@example.org'. You can only push commits if the "
+               "committer email is one of your own verified emails. To https://oauth2:glpat-SECRET@git.example.com/a/b")
+    state["now"] = {"push": refused}
+    for _ in range(3):
+        ex.tick()
+    assert _wait(lambda: len(sent) == 1)
+    event, payload, _ = sent[0]
+    text = payload["text"]
+    assert event == "git_sync_failed" and text.startswith(f"DocKitchen ({ex.cfg.instance}): git push failed for the "
+                                                         f"workspace {ex.cfg.workspace}: remote: GitLab: You cannot")
+    assert "glpat-SECRET" not in text and "oauth2" not in text
+    fresh = executor_mod.Executor(ex.engine, ex.root, ex.cfg, ex.backend_kind, clock=ex.clock)
+    fresh.tick()                                            # a restart: told already
+    state["now"] = {}                                       # a push worked
+    ex.tick()
+    state["now"] = {"push": refused}                        # and failed again: told again
+    ex.tick()
+    assert _wait(lambda: len(sent) == 2)
+    state["now"] = {"push": refused, "pull": "pull stopped in /w: ... conflicts in a.md. The rebase was undone"}
+    ex.tick()
+    assert _wait(lambda: len(sent) == 3)
+    assert "git pull failed" in sent[2][1]["text"] and "a.md" in sent[2][1]["text"]
+    time.sleep(0.5)
+    assert len(sent) == 3
+
+
+def test_a_refused_push_on_a_server_is_recorded_and_a_success_clears_it(tmp_path, monkeypatch):
+    import subprocess
+    from dockitchen import gitsync
+
+    def git(cwd, *a):
+        return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    origin, work = tmp_path / "o.git", tmp_path / "w"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(work))
+    for k, v in (("user.name", "T"), ("user.email", "t@example.com")):
+        git(work, "config", k, v)
+    (work / "a.md").write_text("a\n")
+    git(work, "add", "a.md")
+    git(work, "commit", "-qm", "a")
+    git(work, "push", "-q", "-u", "origin", "main")
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'You cannot push commits for x@example.org.' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    (work / "a.md").write_text("b\n")
+    sha = gitsync.commit(work, ["a.md"], "b")
+    out = gitsync.push_own(work, sha)
+    assert out["pushed"] is False
+    assert "You cannot push commits for x@example.org" in gitsync.failures(work)["push"]
+    hook.unlink()
+    gitsync.push_head(work)
+    assert gitsync.failures(work) == {}

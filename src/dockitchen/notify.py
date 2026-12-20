@@ -37,7 +37,9 @@ EVENTS = ("request", "mention", "publish", "publish_failed",
           # a server's ci action (Task 36): a branch was pushed, a pull request opened, or the run failed
           "ci",
           # a server's job executor (Task 38): a job failed, or has waited over an hour in the queue
-          "job_failed", "job_waiting")
+          "job_failed", "job_waiting",
+          # a server's clone could not push, or could not rebase onto its remote (0.5.2)
+          "git_sync_failed")
 KINDS = ("slack", "webhook")
 TIMEOUT = 10
 ENV_OFF = "DOCKITCHEN_NOTIFY"
@@ -163,7 +165,7 @@ def text_for(event: str, payload: dict) -> str:
         return (f"DocKitchen: publishing {doc} to {p.get('target')} failed: "
                 f"{scrub_error(_one_line(p.get('error'), MAX_ERROR))}")
     if event in ("subscription_expiring", "join_request", "join_requests_closed", "ci", "job_failed",
-                 "job_waiting"):
+                 "job_waiting", "git_sync_failed"):
         return _one_line(payload.get("text"), 400)
     raise ValueError(f"unknown event {event!r}")
 

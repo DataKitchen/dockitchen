@@ -35,6 +35,18 @@ sudo -u dockitchen -H git config --global user.email "dockitchen@example.com"
 Give the account an SSH key and add its public half to the content repo as a deploy key with write access. The server
 commits every step it makes and pushes it when the workspace file says `git: {sync: auto}`.
 
+The commit identity (`git config user.email`) must be an email that the push credential's account has verified, when
+the git host checks it. GitLab push rules do: with "Reject unverified users" or "Check whether the commit author is a
+GitLab user" on, every push is refused with:
+
+```text
+You cannot push commits for '<email>'. You can only push commits if the committer email is one of your own verified emails.
+```
+
+Use the email of the account that owns the key (or the deploy key's bot user), or turn the rule off for this repo. A
+refused push leaves the commit on the server; add `git_sync_failed` to a [notification](notifications.md) rule so an
+admin hears about it. The server pushes the waiting commits again before its next change.
+
 ## Install the package
 
 Install one release, pinned, as the service account:
