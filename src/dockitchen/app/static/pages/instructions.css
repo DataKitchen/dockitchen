@@ -1,7 +1,7 @@
 /* Instructions (0.2.1): a topic list beside one readable column; on phones a Topic select instead of the list. */
 .ac .ilayout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
 .ac .imain { min-width: 0; }
-.ac .itoc { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow: auto; }
+.ac .itoc { position: sticky; top: calc(var(--hdr-h, 52px) + 24px); max-height: calc(100vh - var(--hdr-h, 52px) - 40px); overflow: auto; }
 .ac .itoc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); }
 .ac .itoc a { display: block; margin-left: -1px; padding: 6px 12px; border-left: 2px solid transparent; color: var(--muted);
   text-decoration: none; font-size: 13.5px; line-height: 1.35; transition: color .15s ease; }
@@ -68,7 +68,7 @@
 @media (max-width: 760px) {
   .ac .ilayout { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .ac .itoc { display: none; }
-  .ac .itopic { position: sticky; top: 52px; z-index: 5; display: flex; align-items: center; gap: 10px; margin: -8px -16px 12px; padding: 8px 16px;
+  .ac .itopic { position: sticky; top: var(--hdr-h, 52px); z-index: 5; display: flex; align-items: center; gap: 10px; margin: -8px -16px 12px; padding: 8px 16px;
     background: var(--bg); border-bottom: 1px solid var(--line); }
   .ac .itopic span { font-weight: 500; flex: none; }
   .ac .itopic select { flex: 1 1 auto; min-width: 0; }
