@@ -250,13 +250,70 @@ def test_sync_auto_no_upstream(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "no upstream; not pushed"
 
 
-def test_pull_failure_says_where(tmp_path, remote):
+def _commit(work, name, text, msg):
+    _change(work, name, text)
+    sh(work, "git", "add", name)
+    sh(work, "git", "commit", "-qm", msg)
+
+
+def test_diverged_pull_rebases_and_the_server_pushes(tmp_path, remote, monkeypatch):
+    """0.5.2: the remote has a commit the clone lacks and the clone has one the remote lacks, on other files: the pull
+    rebases the local commit onto the remote (no merge commit) and, on a server, pushes it."""
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
     work = checkout(tmp_path, remote, "w")
     other = checkout(tmp_path, remote, "o")
-    _change(other, "a.md", "theirs\n"); sh(other, "git", "add", "a.md"); sh(other, "git", "commit", "-qm", "t"); sh(other, "git", "push", "-q")
-    _change(work, "a.md", "mine\n"); sh(work, "git", "add", "a.md"); sh(work, "git", "commit", "-qm", "m")
-    with pytest.raises(gitsync.SyncError, match=rf"^pull failed: .*; resolve it in {re.escape(str(work))} \(git status; when the branch has "
-                                                    r"diverged, git pull --rebase --autostash, then git push\), then retry$"):
+    _commit(other, "theirs.md", "theirs\n", "theirs"); sh(other, "git", "push", "-q")
+    _commit(work, "mine.md", "mine\n", "mine")
+    gitsync.before_change(work)
+    assert (work / "theirs.md").is_file() and (work / "mine.md").is_file()
+    assert sh(work, "git", "log", "--merges", "--oneline").stdout == ""          # linear
+    assert remote_subjects(remote)[:2] == ["mine", "theirs"]                    # rebased onto theirs, and pushed
+    assert sh(work, "git", "rev-parse", "HEAD").stdout == sh(remote, "git", "rev-parse", "main").stdout
+    assert gitsync.failures(work) == {}
+
+
+def test_diverged_pull_off_a_server_rebases_but_keeps_other_commits_local(tmp_path, remote, monkeypatch):
+    monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
+    work = checkout(tmp_path, remote, "w")
+    other = checkout(tmp_path, remote, "o")
+    _commit(other, "theirs.md", "theirs\n", "theirs"); sh(other, "git", "push", "-q")
+    _commit(work, "mine.md", "mine\n", "mine")
+    gitsync.before_change(work)
+    assert sh(work, "git", "log", "--format=%s", "-2").stdout.split("\n")[:2] == ["mine", "theirs"]
+    assert remote_subjects(remote)[0] == "theirs"                               # a person's commit is not pushed for them
+
+
+def test_diverged_pull_with_a_conflict_is_undone_and_names_the_files(tmp_path, remote, monkeypatch):
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    work = checkout(tmp_path, remote, "w")
+    other = checkout(tmp_path, remote, "o")
+    _commit(other, "a.md", "theirs\n", "t"); sh(other, "git", "push", "-q")
+    _commit(work, "a.md", "mine\n", "m")
+    _change(work, "notes.txt", "untracked work\n")                             # left exactly where it was
+    before = sh(work, "git", "rev-parse", "HEAD").stdout
+    status = sh(work, "git", "status", "--porcelain").stdout
+    with pytest.raises(gitsync.SyncError, match=rf"^pull stopped in {re.escape(str(work))}: the branch has diverged "
+                                                r"from its upstream, and rebasing its 1 local commits onto it conflicts "
+                                                r"in a\.md\. The rebase was undone; nothing changed\."):
+        gitsync.before_change(work)
+    assert sh(work, "git", "rev-parse", "HEAD").stdout == before
+    assert sh(work, "git", "status", "--porcelain").stdout == status
+    assert (work / "a.md").read_text() == "mine\n" and (work / "notes.txt").read_text() == "untracked work\n"
+    assert not (Path(sh(work, "git", "rev-parse", "--absolute-git-dir").stdout.strip()) / "rebase-merge").exists()
+    assert "a.md" in gitsync.failures(work)["pull"]                            # for the server's git_sync_failed
+    # once the conflict is resolved upstream, the next pull succeeds and takes the failure back
+    sh(work, "git", "reset", "-q", "--hard", "@{u}")
+    gitsync.before_change(work)
+    assert gitsync.failures(work) == {}
+
+
+def test_pull_failure_that_is_not_a_divergence_says_where(tmp_path, remote):
+    work = checkout(tmp_path, remote, "w")
+    other = checkout(tmp_path, remote, "o")
+    _commit(other, "a.md", "theirs\n", "t"); sh(other, "git", "push", "-q")
+    _change(work, "a.md", "untracked here\n")                                  # the pull would overwrite it
+    with pytest.raises(gitsync.SyncError, match=rf"^pull failed: .*; resolve it in {re.escape(str(work))} "
+                                                r"\(git status\), then retry$"):
         gitsync.before_change(work)
 
 

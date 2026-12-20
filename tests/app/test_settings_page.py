@@ -332,15 +332,27 @@ def test_pull_push_buttons(page, own, tmp_path):
     page.wait_for_function("() => /^Pushed 1 commit at \\d\\d:\\d\\d$/.test(document.querySelector('#git-msg').textContent)")
     assert git(tmp_path / "origin.git", "log", "--format=%s", "-1", "main") == "add mine.txt"
     page.wait_for_function("() => document.querySelector('#git-where').textContent === 'origin · main · clean'")
-    # a failed pull says why and keeps the buttons usable
+    # diverged on other files (0.5.2): the pull rebases the local commit onto the remote
     git(other, "pull", "-q", env=fx.env)
     commit_file(other, "theirs2.txt", fx.env)
     git(other, "push", "-q", env=fx.env)
     commit_file(fx.root, "mine2.txt", fx.env)
     page.click("#git-pull")
+    page.wait_for_function("() => /^Pulled 1 commit at \\d\\d:\\d\\d$/.test(document.querySelector('#git-msg').textContent)")
+    assert (fx.root / "theirs2.txt").is_file() and git(fx.root, "log", "--merges", "--oneline") == ""
+    # a pull that cannot be rebased (both sides changed one file) says why and keeps the buttons usable
+    git(fx.root, "push", "-q", env=fx.env)
+    git(other, "pull", "-q", env=fx.env)
+    (other / "same.txt").write_text("theirs\n"); git(other, "add", "same.txt", env=fx.env)
+    git(other, "commit", "-qm", "theirs same", env=fx.env); git(other, "push", "-q", env=fx.env)
+    (fx.root / "same.txt").write_text("mine\n"); git(fx.root, "add", "same.txt", env=fx.env)
+    git(fx.root, "commit", "-qm", "mine same", env=fx.env)
+    page.click("#git-pull")
     page.wait_for_selector(".err[role=alert]:visible")
-    assert "diverged" in page.locator(".err[role=alert]:visible").first.inner_text()
+    said = page.locator(".err[role=alert]:visible").first.inner_text()
+    assert "diverged" in said and "conflicts in same.txt" in said and "undone" in said, said
     assert visible_text(page, "#git-msg") == "Pull failed" and page.locator("#git-pull").is_enabled()
+    assert (fx.root / "same.txt").read_text() == "mine\n"
 
 
 def test_no_remote_state(page, _chromium, tmp_path):                

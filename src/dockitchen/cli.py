@@ -22,7 +22,7 @@ FORWARDING = {
     "review-points": ("review_points", "list a review step's numbered points (who, number, severity, picked)"),
     "docs": ("docs_cmd", "list the workspace's documents: template, main and current step, published targets"),
     "job": ("jobs", "background jobs: list | status <id> | result <id> | cancel <id>"),
-    "sync": ("sync_cmd", "pull (fast-forward only) and push the workspace's repo: --pull, --push"),
+    "sync": ("sync_cmd", "pull (rebasing a diverged branch) and push the workspace's repo: --pull, --push"),
     "trust": ("trust", "approve code from a workspace, template or org pack before it runs: list | approve | forget"),
     "serve": ("server.cli", "run the DocKitchen server for one instance: --config FILE [--single-user] [--state-dir] [--bind]"),
     "check-writer": ("onlywriter", "warn about commits that changed a team document outside the server (--base, --head, --signers; warn-only)"),

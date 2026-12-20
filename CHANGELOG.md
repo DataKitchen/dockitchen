@@ -2,6 +2,13 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.5.2 (2026-12-21)
+
+- Fixed: under `git.sync: auto`, a pull that cannot fast-forward because the branch has diverged now rebases the local
+  commits onto the remote and goes on (on a server it then pushes them). A rebase that conflicts is undone, leaving the
+  clone as it was, and the message names the conflicting files. Before, every write failed until someone fixed the
+  clone by hand.
+
 ## 0.5.1 (2026-12-21)
 
 - Fixed: a `notify:` rule written with a bare `on:` key, as the docs show it, was refused as "unknown key (not shown)"

@@ -111,7 +111,8 @@ paths has changed (a command under `git.sync: auto` committed them already) it p
 ### `dockitchen sync`
 
 `dockitchen sync [--pull | --push]` brings the workspace's repo level with its remote; with neither flag it does both,
-pull first. Pull is fast-forward only (it never merges, and says why when it cannot). Push happens only when the branch
+pull first. Pull fast-forwards; when the branch has diverged it rebases the local commits onto the remote (a rebase
+that conflicts is undone, and the message names the conflicting files). It never makes a merge commit. Push happens only when the branch
 is ahead of its upstream, and never forces: a rejected push gets one `pull --rebase` and one more push. It prints
 `pulled <n> commits` or `up to date`, then `pushed <n> commits` or `nothing to push`. With `--json` it adds `branch`,
 `pulled`, `pushed`, `ahead` and `behind` (the last two as they stand after the run). A workspace with no git remote
@@ -610,8 +611,8 @@ with nothing recorded.
 
 ### `dockitchen publish --pending`
 
-`dockitchen publish --pending [--dry-run] [--no-pull] [--no-push] [--json]` publishes the queue: `git pull --ff-only`,
-then each pending request (`<docs>/<doc>/publish_requests/*.yaml`), one commit per request (the document's folder and
+`dockitchen publish --pending [--dry-run] [--no-pull] [--no-push] [--json]` publishes the queue: `git pull --ff-only`
+(rebasing a diverged branch, as under [Git sync](#git-sync)), then each pending request (`<docs>/<doc>/publish_requests/*.yaml`), one commit per request (the document's folder and
 the files the publish wrote that are inside the repo; message `Publish <doc> step <id>, requested by <by>` or
 `Publish <doc> to <target> failed`, with a `Requested-by:` trailer), then one push. A rejected push gets one
 `pull --rebase` and one more push; it never forces. `--no-pull --no-push` is for a server that runs git itself (it
@@ -938,8 +939,12 @@ Settings page changes a voice, reviewer or image style, or a command changes a t
 `save-template`, `example add|remove`):
 
 - `manual`: it commits the change and stops. You pull and push.
-- `auto`: it runs `git pull --ff-only` before the change (a failure stops it: `pull failed: <git's message>; resolve
-  it in <folder> (git status), then retry`), commits, then pushes, only when that commit is the one commit ahead of
+- `auto`: it runs `git pull --ff-only` before the change. When the branch has diverged (the remote has commits this
+  clone lacks, and this clone has commits the remote lacks), it rebases the local commits onto the remote
+  (`--autostash`) and goes on. A rebase that conflicts is undone, leaving the clone exactly as it was, and stops the
+  change with `pull stopped in <folder>: ... conflicts in <files>`. Any other failure stops it: `pull failed: <git's
+  message>; resolve it in <folder> (git status), then retry`. On a server the commits the remote lacks are pushed
+  right after the pull. Then it commits, then pushes, only when that commit is the one commit ahead of
   the upstream. A rejected push gets one `pull --rebase` and one more push; it never forces. With no upstream it
   prints `no upstream; not pushed`.
 
@@ -953,7 +958,7 @@ themselves (a comment or a claim commits in both modes; under `manual` it does n
 
 - Before the command runs: when its document's folder already has uncommitted files it stops with `<files> are not
   committed; commit them (dockitchen commit -m "<msg>" <folder>) or remove them if they are junk` (exit 2, nothing
-  run); otherwise it pulls (`git pull --ff-only`).
+  run); otherwise it pulls (`git pull --ff-only`, rebasing a diverged branch as above).
 - The Library files the engine rebuilds after every step command (`<state>/library/data.json`, `files.json`,
   `index.html` and the thumbnails in `thumbs/`) are never committed by these commands. A local copy of them that would stop a pull is put back to the
   committed version first; the command writes them again.

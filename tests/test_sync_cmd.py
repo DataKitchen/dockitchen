@@ -62,14 +62,26 @@ def test_sync_pull_ff_only(repos, capsys):
     code, out, _ = run(capsys, "--pull")
     assert (code, out.strip()) == (0, "pulled 2 commits")
     assert (root / "b.txt").is_file()
-    # diverged: a local commit and a remote one. Fast-forward only: the pull stops, nothing is merged or rewritten
+    # diverged (0.5.2): a local commit and a remote one on other files: the local one is rebased onto the remote,
+    # never merged; --pull alone pushes nothing
     commit(root, "mine.txt")
     commit(other, "theirs.txt")
     git(other, "push", "-q")
+    code, out, err = run(capsys, "--pull")
+    assert (code, out.strip()) == (0, "pulled 1 commit"), err
+    assert (root / "theirs.txt").is_file() and (root / "mine.txt").is_file()
+    assert git(root, "log", "--merges", "--oneline") == ""
+    assert git(root, "log", "-2", "--format=%s").split("\n")[:2] == ["add mine.txt", "add theirs.txt"]
+    # diverged with a conflict: the rebase is undone, nothing changes, the message names the file
+    git(root, "reset", "-q", "--hard", "@{u}")
+    commit(root, "same.txt", "mine\n")
+    commit(other, "same.txt", "theirs\n")
+    git(other, "pull", "-q", "--rebase")
+    git(other, "push", "-q")
     here = git(root, "rev-parse", "HEAD")
     code, out, err = run(capsys, "--pull")
-    assert code == 2 and "pull stopped" in err and "diverged" in err
-    assert git(root, "rev-parse", "HEAD") == here and not (root / "theirs.txt").exists()
+    assert code == 2 and "pull stopped" in err and "conflicts in same.txt" in err and "undone" in err
+    assert git(root, "rev-parse", "HEAD") == here and (root / "same.txt").read_text() == "mine\n"
     assert git(root, "log", "--merges", "--oneline") == ""
 
 

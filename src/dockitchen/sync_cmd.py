@@ -1,6 +1,7 @@
 """`dockitchen sync [--pull | --push]`: bring the workspace's repo level with its remote (Step 2.5, Task 6).
 
-Pull is `gitsync.before_change`: fast-forward only, so it never merges or rewrites anything. Push runs only when the
+Pull is `gitsync.before_change`: fast-forward, or when the branch has diverged, its local commits rebased onto the
+upstream (a rebase that conflicts is undone and names the files); it never makes a merge commit. Push runs only when the
 branch is ahead of its upstream and never forces (`gitsync.push_head`: a rejected push gets one rebase and one more
 push). With neither flag it pulls, then pushes. Prints `pulled <n> commits` or `up to date`, then `pushed <n> commits`
 or `nothing to push`. A workspace with no git remote, or a branch with no upstream, exits 2.
@@ -32,8 +33,8 @@ def _drift(root: Path) -> tuple[int, int]:
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="dockitchen sync", description="Pull (fast-forward only) and push the "
-                                 "workspace's repo. With neither flag, both.")
+    ap = argparse.ArgumentParser(prog="dockitchen sync", description="Pull (rebasing local commits when the branch "
+                                 "has diverged) and push the workspace's repo. With neither flag, both.")
     ap.add_argument("--pull", action="store_true", help="only pull")
     ap.add_argument("--push", action="store_true", help="only push (never forces)")
     a = ap.parse_args(argv)
@@ -50,9 +51,9 @@ def main(argv: list[str]) -> int:
     pulled = pushed = 0
     try:
         if do_pull:
-            before = gitsync._run(root, "rev-parse", "HEAD").stdout.strip()
-            gitsync.before_change(root, mode="auto")
-            pulled = _count(root, f"{before}..HEAD") if before else 0
+            before = gitsync._run(root, "rev-parse", "@{u}").stdout.strip()     # a rebase rewrites HEAD: count theirs
+            gitsync.before_change(root, mode="auto", push=False)     # --push (or both) pushes below
+            pulled = _count(root, before + "..@{u}") if before else 0
             print(f"pulled {_plural(pulled)}" if pulled else "up to date")
         if do_push:
             ahead, _ = _drift(root)
@@ -63,11 +64,7 @@ def main(argv: list[str]) -> int:
             else:
                 print("nothing to push")
     except gitsync.SyncError as e:
-        msg = str(e)
-        if "fast-forward" in msg or "diverge" in msg:       # git's own text carries paths and progress lines
-            msg = ("pull stopped: this branch has diverged from its upstream, so it cannot be fast-forwarded; "
-                   "nothing was merged. Resolve it in git (git pull --rebase), then retry")
-        raise WorkspaceError(jsonout.scrub(msg)) from None
+        raise WorkspaceError(jsonout.scrub(str(e))) from None
     ahead, behind = _drift(root)
     jsonout.put(branch=branch, pulled=pulled, pushed=pushed, ahead=ahead, behind=behind)
     return 0

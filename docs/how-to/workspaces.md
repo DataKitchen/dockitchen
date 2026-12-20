@@ -61,8 +61,8 @@ pushed ...
 ## Pull and push for every change
 
 By default (`git: {sync: manual}` in the workspace file), a change made from a page or chat is committed and left for
-you to push. Set `git: {sync: auto}` and DocKitchen pulls (`git pull --ff-only`) before each change and pushes the
-change's own commit after it. It never pushes other local commits and never forces a push. Under `auto` every
+you to push. Set `git: {sync: auto}` and DocKitchen pulls (`git pull --ff-only`, or when the branch has diverged, a
+rebase of its local commits onto the remote) before each change and pushes the change's own commit after it. It never pushes other local commits and never forces a push. Under `auto` every
 command that makes steps commits its document's folder and pushes it too (see
 [Git sync](../reference/commands.md#git-sync)); a session that runs `dockitchen commit` afterwards gets `nothing to
 commit` and carries on.

@@ -168,18 +168,38 @@ def test_a_request_the_queue_refuses_is_committed_as_failed(repo, capsys):
     assert git(repo.origin, "log", "-1", "--format=%s").strip() == f"Publish {D} to out failed"
 
 
-def test_diverged_pull_publishes_nothing(repo, capsys):
+def test_diverged_pull_rebases_then_publishes(repo, capsys):
+    """0.5.2: a local commit and a remote one on other files: the local commit is rebased onto the remote, the queue
+    is published, and the one push carries everything, linear."""
     other = competitor(repo, "other")
     push_from(other, 1)
     (repo.root / "local.txt").write_text("local\n")
     git(repo.top, "add", "local.txt")
     git(repo.top, "commit", "-q", "-m", "local")
     code, out, err = cli(capsys, "publish", "--pending")
+    assert code == 0, out + err
+    assert status(repo.req) == "done"
+    assert git(repo.origin, "log", "--format=%s", "-3").split("\n")[1:3] == ["local", "other 1"]
+    assert git(repo.top, "log", "--merges", "--oneline") == ""
+
+
+def test_diverged_pull_with_a_conflict_publishes_nothing(repo, capsys):
+    other = competitor(repo, "other")
+    (other / "same.txt").write_text("theirs\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", "theirs")
+    git(other, "push", "-q")
+    (repo.top / "same.txt").write_text("mine\n")
+    git(repo.top, "add", "same.txt")
+    git(repo.top, "commit", "-q", "-m", "local")
+    here = git(repo.top, "rev-parse", "HEAD")
+    code, out, err = cli(capsys, "publish", "--pending")
     assert code == 2, out + err
-    assert "pull --ff-only failed" in err and str(repo.top) in err
+    assert "pull stopped" in err and "conflicts in same.txt" in err and str(repo.top) in err
+    assert git(repo.top, "rev-parse", "HEAD") == here
     assert status(repo.req) == "pending"
     assert not (repo.root / "out").exists()
-    assert git(repo.origin, "log", "-1", "--format=%s").strip() == "other 1"
+    assert git(repo.origin, "log", "-1", "--format=%s").strip() == "theirs"
 
 
 @pytest.mark.parametrize("races", [1, 2])

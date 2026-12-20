@@ -316,7 +316,7 @@ stops and names `dockitchen org fetch`; nothing runs on the product's defaults. 
 ### `git`
 
 How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pulling and pushing to you;
-`{sync: auto}` pulls (`--ff-only`) before a change and pushes the one commit it just made, never other local commits.
+`{sync: auto}` pulls (`--ff-only`, rebasing local commits when the branch has diverged) before a change and pushes the one commit it just made, never other local commits.
 With `auto`, every command that makes steps, `comment add|reply|resolve` and `claim|unclaim` do this themselves: they
 commit only their own files, so a session no longer commits after them. A push that is rejected while other work
 is staged in the checkout is not retried: the commit stays local until you push it. See
