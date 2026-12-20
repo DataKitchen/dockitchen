@@ -763,7 +763,7 @@ what it would replace and changes nothing. With `--yes` it moves the current `pg
 aside to `<state dir>/pre-restore-<stamp>/` (it never deletes that folder), makes a fresh embedded Postgres, restores
 the dump into it, puts both keys back (mode 0600) and runs the usual upgrades, so an older backup comes up to the
 current schema. Sessions and tokens made before the backup work again; anything made after it is gone. A restore that
-fails puts the previous state back. An instance on an external database (`database_url`) is restored with that
+fails puts the previous state back and says where the failed attempt went. An instance on an external database (`database_url`) is backed up and restored with that
 database's own tools.
 
 ## Security

@@ -94,16 +94,16 @@ def test_backup_file_mode_0600(solo, capsys, tmp_path):
     from dockitchen import __version__
     from dockitchen.server import dbupgrade
     assert manifest["instance"] == "solo" and manifest["dockitchen"] == __version__
-    assert manifest["schema_revision"] == max(n for n, _ in dbupgrade._scripts(dbupgrade.SCRIPTS))
+    assert manifest["schema_revision"] == dbupgrade.latest_revision()
     assert manifest["created"].endswith("Z")
     # another backup, with --json, says the same fields, and no key appears in the output
-    code, out, err = _run(capsys, "backup", "--config", str(solo["config"]), "--to", str(tmp_path), "--json")
+    code, out, err = _run(capsys, "backup", "--config", str(solo["config"]), "--to", str(tmp_path / "j"), "--json")
     assert code == 0, err
     res = json.loads(out)
     assert res["instance"] == "solo" and res["bytes"] == Path(res["location"]).stat().st_size
-    assert Path(res["location"]).parent == tmp_path and res["stamp"] in res["location"]
+    assert Path(res["location"]).parent == tmp_path / "j" and res["stamp"] in res["location"]
     _no_keys(solo["state"], out, err)
-    code, out, err = _run(capsys, "backup", "--config", str(solo["config"]), "--to", str(tmp_path))
+    code, out, err = _run(capsys, "backup", "--config", str(solo["config"]), "--to", str(tmp_path / "t"))  # same second
     assert code == 0 and out.startswith("backup solo ") and out.rstrip().endswith(".tar.gz") and " bytes " in out
     _no_keys(solo["state"], out, err)
 
@@ -204,6 +204,107 @@ def test_restore_refuses_newer_schema(solo, capsys, tmp_path):
     code, out, err = _run(capsys, "restore", str(newer), "--config", str(solo["config"]), "--yes")
     assert code == 2 and "newer" in err
     assert _snapshot(solo["state"]) == before
+
+
+def _without_aside(snap: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in snap.items() if not k.startswith("pre-restore-")}
+
+
+def test_restore_failure_rolls_back(solo, capsys, monkeypatch):
+    """pg_restore fails partway: the previous pgdata and keys are back, the attempt is in failed-restore/, exit 2."""
+    from dockitchen.server import backup
+    real = backup.pg_tool
+    monkeypatch.setattr(backup, "pg_tool", lambda name, pgdata=None: shutil.which("false") if name == "pg_restore"
+                        else real(name, pgdata))
+    before = _snapshot(solo["state"])
+    code, out, err = _run(capsys, "restore", str(solo["archive"]), "--config", str(solo["config"]), "--yes")
+    assert code == 2
+    assert "Traceback" not in err and len(err.strip().splitlines()) == 1
+    assert "restore failed" in err and "pg_restore failed" in err and "previous state is back in place" in err
+    pre = list(solo["state"].glob("pre-restore-*"))
+    assert len(pre) == 1
+    failed = pre[0] / "failed-restore"
+    assert str(failed) in err
+    assert (failed / "pgdata" / "PG_VERSION").is_file()           # the attempt's fresh database, kept for a look
+    assert _without_aside(_snapshot(solo["state"])) == before     # old db and keys in place, byte for byte
+    _no_keys(solo["state"], out, err)
+    shutil.rmtree(pre[0])
+
+
+def test_backup_while_postgres_runs_in_another_process(solo, capsys, tmp_path):
+    """The real setup: the server's process holds the embedded Postgres; a backup from another process dumps it and
+    leaves it running for the server."""
+    import subprocess
+    import sys
+
+    from sqlalchemy import create_engine, text
+
+    from dockitchen.server import pg
+    pgdata = solo["state"] / "pgdata"
+    holder = subprocess.Popen(
+        [sys.executable, "-c", "import sys; from pathlib import Path; from dockitchen.server import pg; "
+                               "print(pg.start(Path(sys.argv[1])), flush=True); sys.stdin.readline(); "
+                               "pg.stop(Path(sys.argv[1]))", str(pgdata)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        uri = holder.stdout.readline().strip()
+        assert uri.startswith("postgresql://"), uri
+        code, out, err = _run(capsys, "backup", "--config", str(solo["config"]), "--to", str(tmp_path))
+        assert code == 0, err
+        assert pgdata.resolve() not in pg._servers                  # this process let go of its handle
+        eng = create_engine(uri)                                    # ...and the holder's Postgres is still up
+        try:
+            with eng.connect() as conn:
+                assert conn.execute(text("SELECT count(*) FROM schema_revision")).scalar() == 1
+        finally:
+            eng.dispose()
+    finally:
+        holder.stdin.write("\n")
+        holder.stdin.flush()
+        holder.wait(timeout=60)
+    from pixeltable_pgserver.utils import PostmasterInfo
+    info = PostmasterInfo.read_from_pgdata(pgdata)
+    assert info is None or not info.is_running()                    # the holder's exit stopped it: nothing left running
+
+
+def test_backup_by_instance_name(solo, capsys, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".dockitchen").mkdir(parents=True)
+    (home / ".dockitchen" / "solo").symlink_to(solo["state"])
+    monkeypatch.setenv("HOME", str(home))
+    for k in ("DOCKITCHEN_SERVER_STATE_DIR", "DOCKITCHEN_SERVER_INSTANCE"):
+        monkeypatch.delenv(k, raising=False)
+    code, out, err = _run(capsys, "backup", "--instance", "solo", "--to", str(tmp_path / "out"))
+    assert code == 0, err
+    assert out.startswith("backup solo ") and list((tmp_path / "out").glob("solo-*.tar.gz"))
+    code, out, err = _run(capsys, "--config", str(solo["config"]), "backup", "--instance", "solo")
+    assert code == 2 and "--instance and --config" in err
+    with pytest.raises(SystemExit):     # both on the subcommand: argparse's own mutual exclusion
+        serve_cli.main(["backup", "--instance", "solo", "--config", str(solo["config"])])
+    capsys.readouterr()
+
+
+def test_restore_refuses_manifest_without_revision(solo, capsys, tmp_path):
+    bad = tmp_path / solo["archive"].name
+    with tarfile.open(solo["archive"]) as src, tarfile.open(bad, "w:gz") as dst:
+        for m in src.getmembers():
+            data = src.extractfile(m).read()
+            if m.name == "manifest.json":
+                man = json.loads(data)
+                del man["schema_revision"]
+                data = json.dumps(man).encode()
+            m.size = len(data)
+            dst.addfile(m, io.BytesIO(data))
+    code, out, err = _run(capsys, "restore", str(bad), "--config", str(solo["config"]))
+    assert code == 2 and "no schema revision" in err and "newer" not in err
+
+
+def test_backup_refuses_external_database(capsys, tmp_path):
+    cfg = tmp_path / "ext.yaml"
+    cfg.write_text(yaml.safe_dump({"instance": "ext", "state_dir": str(tmp_path / "state"),
+                                   "database_url": "postgresql://u:pw@db.example.com/x"}))
+    code, out, err = _run(capsys, "backup", "--config", str(cfg))
+    assert code == 2 and "external database" in err and "pw" not in err
 
 
 # ---- the roundtrip, on a real team server

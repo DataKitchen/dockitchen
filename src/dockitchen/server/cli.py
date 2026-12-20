@@ -39,6 +39,8 @@ def build_config(argv: list[str]):
     from dockitchen.server import config
     args = _parser().parse_args(argv)
     instance = getattr(args, "instance", None)          # `backup`/`restore --instance NAME`, instead of --config
+    if instance and getattr(args, "config", None):
+        raise ValueError("--instance and --config both name the instance; pass one")
     cfg = config.load(args, {**os.environ, config.ENV_PREFIX + "INSTANCE": instance} if instance else os.environ)
     over: dict = {}
     if args.single_user:

@@ -54,7 +54,7 @@ def _sha256(path: Path) -> str:
 def latest_revision() -> int:
     """The newest schema revision this dockitchen knows (its last upgrade script)."""
     from dockitchen.server import dbupgrade
-    return max((n for n, _ in dbupgrade._scripts(dbupgrade.SCRIPTS)), default=0)
+    return dbupgrade.latest_revision()
 
 
 # ---- Postgres
@@ -96,18 +96,18 @@ def _run(argv: list[str], what: str) -> None:
 
 
 @contextlib.contextmanager
-def _database(cfg: config_mod.ServerConfig) -> Iterator[tuple[str, str, Path | None]]:
-    """(libpq URI, SQLAlchemy URI, pgdata or None): the external database, or the embedded Postgres: a running one is
-    reused (a live server's), else it is started for the duration and stopped after."""
-    if cfg.database_url:
-        yield _libpq_uri(cfg.database_url), cfg.database_url, None
-        return
+def _database(cfg: config_mod.ServerConfig) -> Iterator[tuple[str, str, Path]]:
+    """(libpq URI, SQLAlchemy URI, pgdata) of the embedded Postgres: a running one is reused (a live server's, in this
+    process or another), else it is started for the duration and stopped after."""
     from dockitchen.server import pg
     pgdata = (cfg.state_dir / "pgdata").expanduser().resolve()
     if not (pgdata / "PG_VERSION").is_file():
         raise BackupError(f"no database in {pgdata}: nothing to back up")
     mine = pgdata not in pg._servers           # this process already holds it (a server in this process): keep it up
-    uri = pg.start(pgdata)
+    try:
+        uri = pg.start(pgdata)
+    except pg.EmbeddedPostgresError as e:
+        raise BackupError(f"the embedded Postgres in {pgdata} did not start: {_first(e)}") from None
     try:
         yield _libpq_uri(uri), uri, pgdata
     finally:
@@ -115,13 +115,24 @@ def _database(cfg: config_mod.ServerConfig) -> Iterator[tuple[str, str, Path | N
             pg.stop(pgdata)
 
 
+def _first(e: BaseException) -> str:
+    """`<type>: <first line>` of an error (a BackupError's own text as it is), for a one-line message."""
+    if isinstance(e, BackupError):
+        return str(e)
+    line = next((ln.strip() for ln in str(e).splitlines() if ln.strip()), "")
+    return f"{type(e).__name__}: {line}" if line else type(e).__name__
+
+
 def _revision(uri: str) -> int:
     from sqlalchemy import create_engine
+    from sqlalchemy.exc import SQLAlchemyError
 
     from dockitchen.server import dbupgrade
     eng = create_engine(uri)
     try:
         return dbupgrade.current_revision(eng)
+    except SQLAlchemyError as e:
+        raise BackupError(f"could not read the schema revision: {_first(e)}") from None
     finally:
         eng.dispose()
 
@@ -152,6 +163,9 @@ def _add(tf: tarfile.TarFile, name: str, data: bytes | None = None, path: Path |
 def backup(cfg: config_mod.ServerConfig, to: Path | None = None, s3: str | None = None) -> Result:
     """Write the instance's archive into `to` (default `<state>/backups/`); with `s3`, copy it there with the aws CLI
     and keep the local copy only when `to` was given."""
+    if cfg.database_url:
+        raise BackupError("this instance uses an external database (database_url): back it up with that database's "
+                          "own tools; this command backs up the embedded one")
     if s3 is not None and not re.match(r"^s3://[^/\s]+(/\S*)?$", s3):
         raise BackupError(f"--s3 {s3!r} is not an s3://bucket/prefix/ URL")
     state = cfg.state_dir.expanduser()
@@ -266,7 +280,9 @@ def check(cfg: config_mod.ServerConfig, archive: str, work: Path) -> Checked:
         raise BackupError(f"the archive is instance {theirs!r}'s, not {cfg.instance!r}'s: restore it into "
                           f"{theirs!r}, or pass that instance's --config")
     revision = manifest.get("schema_revision")
-    if not isinstance(revision, int) or revision > latest_revision():
+    if not isinstance(revision, int) or isinstance(revision, bool):
+        raise BackupError("the manifest has no schema revision; not a dockitchen backup")
+    if revision > latest_revision():
         raise BackupError(f"the archive's schema revision {revision} is newer than this dockitchen knows "
                           f"({latest_revision()}); restore it with dockitchen {manifest.get('dockitchen', '?')} or "
                           "newer")
@@ -332,22 +348,28 @@ def restore(cfg: config_mod.ServerConfig, archive: str, yes: bool) -> str:
                                   "holds it, then restore")
             aside = state / f"pre-restore-{_stamp()}"
             aside.mkdir(mode=0o700)
-            moved = []
-            for name in ("pgdata", *KEYS):
-                if (state / name).exists():
-                    (state / name).replace(aside / name)
-                    moved.append(name)
+            moved: list[str] = []
+            loading = False
+            failed = aside / "failed-restore"
             try:
-                _load(cfg, got.folder, pgdata)
-            except BaseException:
-                failed = aside / "failed-restore"
-                failed.mkdir(mode=0o700)
                 for name in ("pgdata", *KEYS):
                     if (state / name).exists():
-                        (state / name).replace(failed / name)
+                        (state / name).replace(aside / name)
+                        moved.append(name)
+                loading = True
+                _load(cfg, got.folder, pgdata)
+            except BaseException as e:
+                if loading:         # what the attempt made goes to failed-restore/, then the originals come back
+                    failed.mkdir(mode=0o700)
+                    for name in ("pgdata", *KEYS):
+                        if (state / name).exists():
+                            (state / name).replace(failed / name)
                 for name in moved:
                     (aside / name).replace(state / name)
-                raise
+                if not isinstance(e, Exception):        # Ctrl-C: rolled back, then let it through
+                    raise
+                where = f"; the failed attempt is in {failed}" if loading else ""
+                raise BackupError(f"restore failed ({_first(e)}); the previous state is back in place{where}") from None
             return (f"restored {cfg.instance} {got.stamp} into {state} (schema revision {man.get('schema_revision')} "
                     f"upgraded to {latest_revision()}); the previous state is in {aside}")
     finally:
@@ -415,4 +437,12 @@ def main(cfg: config_mod.ServerConfig, args) -> int:
         return 0
     except BackupError as e:
         print(f"dockitchen serve {args.command}: {e}", file=sys.stderr)
+        return 2
+    except Exception as e:     # noqa: BLE001 - Postgres or the database driver: one line and exit 2, never a traceback
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from dockitchen.server import pg
+        if not isinstance(e, (pg.EmbeddedPostgresError, SQLAlchemyError)):
+            raise
+        print(f"dockitchen serve {args.command}: {_first(e)}", file=sys.stderr)
         return 2
