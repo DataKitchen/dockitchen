@@ -919,7 +919,7 @@ DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `docki
 `type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.4.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
