@@ -23,6 +23,15 @@ Ways to become an admin:
 cannot disable or delete their own account: another admin must. A role change signs the person out of the web app;
 their tokens keep working and read the new role on their next call.
 
+## The welcome
+
+The first time someone signs in, the web app opens a short **Welcome to DocKitchen** over the page: what DocKitchen is
+for, how a document goes from template to publish, and a **Start my first document** button. It comes back at each
+sign-in or visit until they tick **Don't show this again** and close it. That setting belongs to the account, so it
+holds on every browser, and **Show the welcome again** under Instructions opens it again. The page sets it with
+`POST /api/me/welcome` (`{"dismissed": true}` or `false`), for the signed-in account only. Upgrading from 0.4.0 shows
+it once to everyone who already has an account. MCP clients never see it.
+
 ## Requests to join
 
 When someone asks to join (see [Sign-in](sign-in.md#requests-to-join)), the request shows at the top of the Admin

@@ -98,6 +98,17 @@
     return fig;
   }
 
+  // the Welcome screen again (Task 48d, static/pages/welcome.js); its "Don't show this again" box says whether it is off
+  function welcomeAgain() {
+    var a = el('a', 'welcome-again', 'Show the welcome again');
+    a.href = '/instructions#new';
+    a.setAttribute('role', 'button');
+    a.addEventListener('click', function (e) { e.preventDefault(); if (DK.welcome) DK.welcome.open(); });
+    var p = el('p');
+    p.append(a);
+    return p;
+  }
+
   // ---------- the topics, in order ----------
   var MCP_URL = location.origin + '/mcp';       // this server's own MCP address
   var TOPICS = [
@@ -115,7 +126,8 @@
         ]),
         H3('How to start'),
         UL(['[Sign in](#sign-in), open [Documents](/documents) and press **New document**.',
-            'Your admin looks after the server itself: its accounts, models, upgrades and backups.'])
+            'Your admin looks after the server itself: its accounts, models, upgrades and backups.']),
+        welcomeAgain()
       );
     } },
     { id: 'sign-in', nav: 'Sign in', title: 'Sign in', build: function (s) {
