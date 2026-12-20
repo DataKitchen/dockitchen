@@ -9,9 +9,9 @@ command and may stand anywhere on the line; see [the user config](user-config.md
 - `--respect-claims` (or `DOCKITCHEN_RESPECT_CLAIMS=1`, which child processes inherit) makes a command that makes
   steps refuse, with exit 2 and before it writes anything, when someone else has claimed the document. Without it
   the command only warns. See [`dockitchen claim`](#dockitchen-claim).
-- **The step line.** A command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`,
-  `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `publish` of a step or
-  `--to`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
+- **The step line.** A command that makes steps (`new`, `set-inputs`, `add`, `run`, `replay`, `improve`, `loop`,
+  `branch`, `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`,
+  `publish` of a step or `--to`, `template adopt` without `--plan`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
   the command and `<folder>` its folder, relative to the workspace root (`<docs>/<doc>/build/<id>`;
   `<docs>/<doc>/recipe` for `seed`), or absolute when the documents folder is outside the root. With `--json` the
   same are the keys `doc`, `step` and `path`.
@@ -424,6 +424,19 @@ result is byte for byte what the same flags give, and a flag wins over the file.
 and commits it. `--rule-file F` reads the line from `F` (trailing newlines dropped) so free text need not travel on
 the command line; give the rule or the file, not both.
 
+### `dockitchen template adopt`
+
+`dockitchen template adopt <doc> <template> [--switch] [--plan]` puts a document on a template. A document with no
+template gets the template's snapshot (`recipe/template/`) marked legacy, and nothing goes out of date. `--switch`
+replaces the template of a document that has one; the seed and the steps stay, and the steps that depend on the
+template go out of date (it prints them and the replay's model calls; `replay <doc> seed` reruns them). It reruns
+nothing either way. It makes steps in the sense above: the step line, the claims check under `--respect-claims`,
+and under `git.sync: auto` a pull, a commit and a push; on a team document it is refused locally, like every such
+command. `--plan` (with `--switch` for a document that has a template) changes nothing: it prints the steps the
+adoption would put out of date and what a replay would cost, working them out from a copy of the new snapshot in a
+temporary folder, never in the document's own; `--json` adds `plan: true`. The app's Notes view shows that plan
+before its **Switch** (or, for a document with no template, **Attach a template**) runs the command.
+
 ### `dockitchen save-template`
 
 `dockitchen save-template <doc> <template> [--input KEY=TEXT]... [--inputs-file F] [--extends T] [--yes]` makes a new template from one
@@ -484,7 +497,8 @@ case is a folder `templates/<template>/tests/<case>/` (the template's own folder
 - `approved.md`: the text of the document's `main` version, with LF line ends on every system;
 - `sources/`: the document's source files, when it had any.
 
-The folder is never copied into a document's template snapshot, shown in the template viewer or the Library, or listed
+The folder is never copied into a document's template snapshot, shown in the app's template viewer (which is
+read-only) or the Library, or listed
 as a template, so adding a case changes no document. For each case, with no model call, the check:
 
 1. reads the case files (a folder with no `case.yaml`, or an unreadable file, is one failed case with the reason, and the

@@ -9,6 +9,8 @@ The name avoids engine/templates/, which holds the prompt templates.
 """
 from __future__ import annotations
 
+import contextlib
+
 import copy
 import datetime as dt
 import json
@@ -882,8 +884,22 @@ def git_commit() -> str:
         return ""
 
 
+_SNAPSHOT_AT: dict[str, Path] = {}      # doc -> a snapshot folder read instead of its own (snapshot_at)
+
+
 def snapshot_dir(doc: str) -> Path:
-    return doc_paths(doc).recipe / "template"
+    return _SNAPSHOT_AT.get(doc) or doc_paths(doc).recipe / "template"
+
+
+@contextlib.contextmanager
+def snapshot_at(doc: str, folder: Path):
+    """In this process, read and write `doc`'s template snapshot at `folder` instead of recipe/template/: how
+    `template adopt --plan` works out a switch without touching the document's own folder."""
+    _SNAPSHOT_AT[doc] = Path(folder)
+    try:
+        yield
+    finally:
+        _SNAPSHOT_AT.pop(doc, None)
 
 
 def write_snapshot(doc: str, t: dict, *, legacy: bool, adopted_after: str, mode: str) -> Path:

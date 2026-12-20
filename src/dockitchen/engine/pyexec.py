@@ -57,7 +57,8 @@ def resolve_run_path(doc: str, run: str) -> Path:
         rel = Path(run.split(":", 1)[1])
         if ".." in rel.parts or rel.is_absolute():
             raise ValueError(f"bad template plugin path {run!r}")
-        return doc_paths(doc).recipe / "template" / "files" / rel
+        from dockitchen.engine.templates_lib import snapshot_dir
+        return snapshot_dir(doc) / "files" / rel
     rel = Path(run)
     if rel.parts and rel.parts[0] == "actions":
         return actions_root() / rel

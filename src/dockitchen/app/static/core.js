@@ -94,6 +94,7 @@
     var tok = token(), init = { method: opts.method || 'GET', headers: {}, credentials: 'same-origin' };
     init.headers[tok.name] = tok.value;
     if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+    if (opts.keepalive) init.keepalive = true;      // a save sent as the page goes away (the Notes view)
     return fetch(path, init).then(function (r) {
       return r.text().then(function (t) {
         var data = null;

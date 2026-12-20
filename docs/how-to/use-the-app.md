@@ -39,7 +39,8 @@ tabs.
    where it publishes. **Suggest from my notes** asks for two templates that fit your notes, each with a reason (one
    model call, only when you press it). Below are all the templates, with a search box and a chip per category. The
    bar at the top of the page shows the one you picked, with **Change**.
-3. **Think** (optional): **Add a source** puts a link, a file or meeting notes into your notes. Four helpers make one
+3. **Think** (optional): **Add a source** puts a link, a file or meeting notes into your notes (a link goes to the
+   template's links instead, when it has an input for them). Four helpers make one
    model call each: **Find angles** (pick one and it is added to your notes as "Angle: ..."), **Ask me questions**,
    **Read it as the reader** and **Rough outline**.
 4. **Examples** (optional): how other documents started, sorted by **Longest**, **Newest** or **Most published**. For
@@ -59,11 +60,18 @@ templates: they are changed in the workspace's content repo, in git, and checked
 
 A document has three views, in tabs under its title (`Documents / <title>`):
 
-- **Notes**: the title and notes the document was drafted from, on the same page as **New document**. A green banner
-  says when it was drafted, by how many reviewers it was reviewed and which version it is on now. You can keep
-  editing the notes; they save as you type, and nothing runs. When they differ from what the draft was made from, the
-  foot says how many steps are out of date and offers **Redraft from these notes**. **Switch** on the template bar
-  moves the document to another template, after it shows which steps go stale and what that costs.
+- **Notes**: the title and notes the document was drafted from, on the same page as **New document**, opened on the
+  **Think** tab. A green banner says when it was drafted, by how many reviewers it was reviewed (once it has been)
+  and which version it is on now. You can keep editing the notes, and nothing runs. They save when you leave the
+  title or the notes, before you leave the page, and after 10 seconds without typing; the top bar says "Saving…" and
+  "Saved". When they differ from what the draft was made from, the foot says "Notes changed since the draft · N steps
+  out of date" and offers **Redraft from these notes**; otherwise it says "Notes match the draft". **Switch** on the
+  template bar moves the document to another template (pick it on the **Template** tab), after it shows which steps
+  go out of date and what a redraft costs. If saving the notes fails, Redraft, Switch and Draft it stop and say why,
+  so nothing runs from notes you did not save. A document with no template has read-only notes and offers **Attach a
+  template** instead of Switch. A document that was never drafted has no banner, and its foot offers
+  **Draft it**, with **Include reviewers when I draft it**, as on the New document page. While someone else claims the
+  document, its Notes view says so and is read-only.
 - **Canvas**: the flow of steps and the latest text (below). The first card is the **Notes** card: the title, the
   start of the notes, the template and the picked angle, with **Edit notes**. When the notes changed after the draft,
   the card says "changed", the Notes tab has an amber dot, the draft's steps show as out of date, and a bar at the

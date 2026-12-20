@@ -2452,9 +2452,10 @@ def _main(argv: Optional[list[str]]) -> int:
         print(f"error: {e}", file=sys.stderr)
         return BAD
     try:
-        stepping = args.cmd in stepcmd.STEP_MAKING
+        name = stepcmd.command_name(args)
+        stepping = name in stepcmd.STEP_MAKING
         if stepping:
-            stepcmd.before(args.cmd, args)      # the claims check: before anything is written
+            stepcmd.before(name, args)          # the claims check: before anything is written
         code = BAD
         try:
             if args.cmd != "new" and getattr(args, "doc", None) and not getattr(args, "no_doc_check", False):
@@ -2466,9 +2467,9 @@ def _main(argv: Optional[list[str]]) -> int:
         finally:                        # auto-sync's commit, then the step line last (engine/stepcmd.py)
             if stepping:
                 try:
-                    stepcmd.after(args.cmd, args, code)
+                    stepcmd.after(name, args, code)
                 finally:
-                    stepcmd.finish(args.cmd, args, code)
+                    stepcmd.finish(name, args, code)
     except BadInput as e:
         if _raise_for_json():       # --json: jsonout.run makes the error object
             raise

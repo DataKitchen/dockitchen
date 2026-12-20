@@ -50,9 +50,11 @@ def _new_drafted(f, doc: str) -> None:
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("docnotes"))
     _article(f)
-    for doc in ("noted", "claimed", "redrafted", "spied"):
+    for doc in ("noted", "claimed", "redrafted", "spied", "switched", "planned", "held"):
         _new_drafted(f, doc)
     _js(f, "new", "fresh", "--template", "article", "--input", "title=Not drafted yet")
+    _js(f, "new", "bare")                       # no template (made before every document had one)
+    _js(f, "new", "bare-api")
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "article documents")):
         subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=env)
@@ -217,3 +219,172 @@ def test_redraft_shows_plan_before_running(ws, app, started, monkeypatch):
 def test_redraft_checks_yes(ws, app, started):
     r = post(app, "/api/docs/redrafted/redraft", {"yes": "please"})
     assert r.status == 400 and started.jobs == []
+
+
+# ---------- Switch template (Task 48c part 2) ----------
+
+def _snapshot(ws, doc) -> dict:
+    return yaml.safe_load((ws.docs / doc / "recipe" / "template" / "source.yaml").read_text())
+
+
+def _dirty(ws, doc) -> str:
+    env = {**os.environ, **ws.env}
+    return subprocess.run(["git", "status", "--porcelain", "--", str(ws.docs / doc)], cwd=ws.root, capture_output=True,
+                          text=True, env=env).stdout
+
+
+def test_template_adopt_plan_writes_nothing(ws):
+    """`template adopt --switch --plan`: what the switch would make stale and its replay cost; nothing is written."""
+    doc = "planned"
+    before = (ws.docs / doc / "recipe" / "template" / "source.yaml").read_text()
+    out = _js(ws, "template", "adopt", doc, "post", "--switch", "--plan")
+    assert out["plan"] is True and out["mode"] == "switch" and out["from"] == "article@1" and out["template"] == "post"
+    assert out["stale"] == ["s001"] and out["replay_calls"] >= 1
+    assert "step" not in out                                   # a plan changes no step: no step line
+    assert (ws.docs / doc / "recipe" / "template" / "source.yaml").read_text() == before
+    assert _dirty(ws, doc) == ""
+    code, o, e = jc.run_json(["template", "adopt", doc, "post", "--plan", "--json"], ws.env, ws.root)
+    assert code == 2 and "--switch" in o                       # a plan is of a switch
+
+
+def test_template_adopt_is_a_step_making_command(ws):
+    """The switch itself changes the document: the step line, and someone else's claim refuses it under
+    --respect-claims, as every other step-making command."""
+    doc = "held"
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    claims = ws.root / ".claims"
+    claims.mkdir(exist_ok=True)
+    (claims / f"{doc}.yaml").write_text(yaml.safe_dump({"who": "sam", "since": since, "note": "", "expires": until}))
+    try:
+        code, o, e = jc.run_json(["--respect-claims", "template", "adopt", doc, "post", "--switch", "--json"],
+                                 ws.env, ws.root)
+        assert code == 2 and "claimed by sam" in o, (o, e)
+        assert _snapshot(ws, doc)["template"] == "article"
+    finally:
+        (claims / f"{doc}.yaml").unlink()
+    out = _js(ws, "template", "adopt", doc, "post", "--switch")
+    assert out["mode"] == "switch" and out["stale"] == ["s001"] and out["step"] == "s001"
+    assert out["lines"][-1] == f"step s001: {out['path']}"
+    assert _snapshot(ws, doc)["template"] == "post"
+
+
+def test_switch_template_shows_plan_before_switching(ws, app, monkeypatch):
+    doc = "switched"
+    seen = []
+    real = bridge.run_cli
+
+    def spy(argv, files=None, raise_on_error=True):
+        seen.append(list(argv))
+        return real(argv, files, raise_on_error)
+    monkeypatch.setattr(bridge, "run_cli", spy)
+    plan = _ok(post(app, f"/api/docs/{doc}/template", {"template": "post"}))
+    assert seen == [["template", "adopt", doc, "post", "--switch", "--plan"]]
+    assert plan == {"template": "post", "template_label": "Post", "from": "article", "from_label": "Article",
+                    "stale": ["s001"], "steps": 1, "calls": plan["calls"]} and plan["calls"] >= 1
+    assert _snapshot(ws, doc)["template"] == "article"         # the plan switched nothing
+    seen.clear()
+    out = _ok(post(app, f"/api/docs/{doc}/template", {"template": "post", "yes": True}))
+    assert seen[0] == ["--respect-claims", "template", "adopt", doc, "post", "--switch"]
+    assert out["template"] == "post" and out["template_label"] == "Post"
+    assert _snapshot(ws, doc)["template"] == "post"
+    # the same template again: nothing to switch
+    r = post(app, f"/api/docs/{doc}/template", {"template": "post"})
+    assert r.status == 409 and "already" in r.json()["error"]
+
+
+@pytest.mark.parametrize("body, status", [({}, 400), ({"template": "-x"}, 400), ({"template": "nothing"}, 404),
+                                          ({"template": "post", "yes": "please"}, 400)])
+def test_switch_template_checks_its_body(ws, app, body, status):
+    r = post(app, "/api/docs/noted/template", body)
+    assert r.status == status, r.text
+    assert _snapshot(ws, "noted")["template"] == "article"
+
+
+def test_notes_say_who_claims_it(ws, app):
+    """GET notes names someone else's claim, so the Notes view opens read-only."""
+    assert _ok(get(app, "/api/docs/noted/notes"))["claimed"] is None
+    doc = "claimed"
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    claims = ws.root / ".claims"
+    claims.mkdir(exist_ok=True)
+    (claims / f"{doc}.yaml").write_text(yaml.safe_dump({"who": "sam", "since": since, "note": "", "expires": until}))
+    assert "claimed by sam" in _ok(get(app, f"/api/docs/{doc}/notes"))["claimed"]
+
+
+def test_draft_an_existing_document_without_reviewers(ws, app, started):
+    """The Notes view's Draft it, for a document made with "Save notes, draft later": the existing draft route,
+    with or without the review round."""
+    out = _ok(post(app, "/api/docs/fresh/draft", {"reviews": False}))
+    (job,) = started.jobs
+    assert job["calls"][1] == ["run", "fresh", "{step}", "--no-review"] and out["estimate_calls"] == 1
+    started.jobs.clear()
+    _ok(post(app, "/api/docs/fresh/draft", {}))
+    assert started.jobs[0]["calls"][1] == ["run", "fresh", "{step}"]
+    assert post(app, "/api/docs/fresh/draft", {"reviews": "no"}).status == 400
+
+
+def _tree(ws, doc) -> dict:
+    root = ws.docs / doc
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_adopt_plan_never_touches_the_document(ws, monkeypatch):
+    """The plan is worked out in a temporary folder: the document's files and git status are byte for byte the same
+    afterwards, also when counting the cost fails halfway."""
+    from dockitchen import workspace
+    from dockitchen.engine import template_cli
+    workspace._load.cache_clear()
+    doc = "planned"
+    before, status = _tree(ws, doc), _dirty(ws, doc)
+    res, stale, calls = template_cli._adopt_plan(doc, "post")
+    assert res["mode"] == "switch" and stale == ["s001"] and calls >= 1
+    assert _tree(ws, doc) == before and _dirty(ws, doc) == status
+    real, n = template_cli._replay_cost, []
+
+    def boom(d):
+        n.append(d)
+        if len(n) == 2:          # the count with the candidate snapshot in place
+            raise RuntimeError("the cost could not be counted")
+        return real(d)
+    monkeypatch.setattr(template_cli, "_replay_cost", boom)
+    with pytest.raises(RuntimeError):
+        template_cli._adopt_plan(doc, "post")
+    assert len(n) == 2 and _tree(ws, doc) == before and _dirty(ws, doc) == status
+    from dockitchen.engine import templates_lib as tl
+    assert tl.snapshot_dir(doc) == ws.docs / doc / "recipe" / "template"      # the override is gone
+
+
+def test_adopt_plan_for_a_document_with_no_template(ws):
+    before = _tree(ws, "bare")
+    out = _js(ws, "template", "adopt", "bare", "article", "--plan")
+    assert out["plan"] is True and out["mode"] == "baseline" and out["stale"] == [] and "from" not in out
+    assert _tree(ws, "bare") == before
+
+
+def test_attach_a_template_through_the_route(ws, app, monkeypatch):
+    """A document with no template (on a team document a local adopt is refused) gets one from the Notes view."""
+    doc = "bare-api"
+    seen = []
+    real = bridge.run_cli
+
+    def spy(argv, files=None, raise_on_error=True):
+        seen.append(list(argv))
+        return real(argv, files, raise_on_error)
+    monkeypatch.setattr(bridge, "run_cli", spy)
+    plan = _ok(post(app, f"/api/docs/{doc}/template", {"template": "article"}))
+    assert seen == [["template", "adopt", doc, "article", "--plan"]]
+    assert plan["from"] is None and plan["steps"] == 0 and plan["template_label"] == "Article"
+    assert not (ws.docs / doc / "recipe" / "template").exists()
+    out = _ok(post(app, f"/api/docs/{doc}/template", {"template": "article", "yes": True}))
+    assert seen[-1] == ["--respect-claims", "template", "adopt", doc, "article"]
+    assert out["template"] == "article" and _snapshot(ws, doc)["template"] == "article"
+
+
+def test_reuse_points_at_attach_a_template(ws):
+    from dockitchen.app.api import reuse
+    from dockitchen.app.routes import ApiError
+    with pytest.raises(ApiError) as e:
+        reuse._need_template("bare")
+    assert "Attach a template on its Notes view (/docs/bare/notes)" in e.value.message

@@ -76,7 +76,7 @@
     label: 'Make another like this', order: 20, sub: 'Same template, new inputs',
     run: function (doc) {
       info(doc).then(function (r) {
-        if (!r.template) { note("Can't make another like this", doc + ' has no template. Adopt one first, then try again.'); return; }
+        if (!r.template) { note("Can't make another like this", doc + ' has no template. Attach one with Attach a template on its Notes view, then try again.'); return; }
         DK.go('/templates/' + enc(r.template) + '?like=' + enc(doc));
       }, function (e) { note("Can't make another like this", e.error || 'The document could not be read.'); });
     }

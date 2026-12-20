@@ -169,7 +169,7 @@ def test_step_json_keys(tmp_path, name):
     code, out, err = json_cases.run_json(argv, f.env, f.root)
     assert code in (0, 1), out + err
     obj = json.loads(out)
-    schema = json.loads((SCHEMAS / f"{name.split()[0]}.json").read_text())
+    schema = json.loads((SCHEMAS / f"{name.split()[0] if name in json_cases.PUBLISH_FORMS else name.replace(' ', '-')}.json").read_text())
     jsonschema.validate(obj, schema)
     if name == "delete":
         assert obj["deleted"] is True and "step" not in obj

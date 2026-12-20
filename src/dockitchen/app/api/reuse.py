@@ -40,7 +40,8 @@ def _template_of(doc: str) -> str:
 def _need_template(doc: str) -> str:
     name = _template_of(doc)
     if not name:
-        raise ApiError(400, f"{doc} has no template. Adopt one first (dockitchen template adopt).")
+        raise ApiError(400, f"{doc} has no template. Attach one with Attach a template on its Notes view "
+                            f"(/docs/{doc}/notes), then try again.")
     return name
 
 

@@ -1,27 +1,47 @@
 """A document's views in a browser (Step 2.6, plan B17, Task 48c): the shared header's Notes · Canvas · Read, the
 canvas's Notes card (the way back to the notes), and the bar that says the notes changed after the draft, with
-Redraft showing its plan in the app's confirm before anything runs. Part 1: the Notes view itself is Task 48c part 2,
-so nothing here opens it."""
+Redraft showing its plan in the app's confirm before anything runs. Part 2: the Notes view itself, /docs/<doc>/notes
+(the New document page's parts for an existing document): its banner, saving on blur and before the page is left,
+Redraft and Switch template each asking first, and a claimed document opening read-only."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 
 import pytest
+import yaml
 
-from .browser import app_server
+from .browser import app_server, open_app
 from .http import request, write_headers
 from .test_doc_notes import NOTES, TITLE, _article, _new_drafted
 from .test_doc_page import canvas, open_doc
-from .workspace import build_app_ws
+from .workspace import _js, build_app_ws
 
 
 @pytest.fixture(scope="module")
 def vws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("docviews"))
     _article(f)
-    for doc in ("viewed", "edited"):
+    _column(f)
+    for doc in ("viewed", "edited", "saved", "redraftv", "switchv", "claimedv", "failsave"):
         _new_drafted(f, doc)
+    _js(f, "new", "bare")                   # no template
+    inputs = f.root.parent / "undrafted-inputs.yaml"
+    inputs.write_text(yaml.safe_dump({"title": "Drafted later", "brief": "Some notes, no draft yet."}))
+    _js(f, "new", "undrafted", "--template", "article", "--inputs-file", str(inputs))
     return f
+
+
+def _column(f) -> None:
+    """A second template with a title and notes, to switch to; its shape differs, so the draft goes out of date."""
+    t = f.root / "org" / "templates" / "column"
+    t.mkdir(parents=True)
+    (t / "template.yaml").write_text(yaml.safe_dump({
+        "name": "column", "label": "Column", "description": "a short opinion", "version": 1, "voice": "writers/house",
+        "inputs": [{"key": "title", "label": "Working title", "required": True},
+                   {"key": "brief", "label": "Notes", "type": "text"}],
+        "brief": "brief.md", "shape": {"required": ["section:faq"]}, "review": {"panel": ["editor"]}}, sort_keys=False))
+    (t / "brief.md").write_text("# {title}\n\nA column.\n")
 
 
 @pytest.fixture(scope="module")
@@ -55,6 +75,18 @@ def test_doc_views_header_on_all_three(page, vproc):
     page.click('nav[aria-label="Document views"] a:has-text("Canvas")')
     page.wait_for_selector("html[data-dk-ready]")
     assert page.evaluate("() => location.pathname") == "/docs/viewed"
+    # Notes: the Notes view, Notes current; its Canvas tab goes back in the app
+    page.click('nav[aria-label="Document views"] a:has-text("Notes")')
+    page.wait_for_selector("#v-doc[data-notes-drawn]")
+    assert page.evaluate("() => location.pathname") == "/docs/viewed/notes"
+    tabs = views(page)
+    assert [(t["text"], t["href"], t["current"]) for t in tabs] == [
+        ("Notes", "/docs/viewed/notes", "page"), ("Canvas", "/docs/viewed", None), ("Read", "/docs/viewed/read", None)]
+    assert page.locator("#docbar .dcrumb a", has_text="Documents").count() == 1
+    assert page.locator("#c-title").inner_text() == TITLE
+    page.click('nav[aria-label="Document views"] a:has-text("Canvas")')
+    canvas(page)
+    assert views(page)[1]["current"] == "page"
 
 
 def test_canvas_notes_card_and_changed_bar(page, vproc):
@@ -107,3 +139,192 @@ def test_changed_notes_show_on_canvas_and_redraft_asks_first(page, vproc):
     assert f.locator(".card.dk-notes .dkn-changed").count() == 0 and f.locator("#dk-notesbar").count() == 0
     assert views(page)[0]["dot"] is False
 
+
+
+# ---------- the Notes view (part 2) ----------
+
+def open_notes(page, proc, doc: str):
+    open_app(page, proc, f"/docs/{doc}/notes")
+    page.wait_for_selector("#v-doc[data-notes-drawn]")
+
+
+def notes_api(proc, doc: str) -> dict:
+    r = request(proc.port, "GET", f"/api/docs/{doc}/notes", {"Cookie": proc.cookies})
+    assert r.status == 200, r.text
+    return r.json()
+
+
+def test_notes_view_loads_and_saves(page, vproc):
+    doc = "saved"
+    puts = []
+    page.on("request", lambda r: puts.append(r.post_data) if r.method == "PUT" and r.url.endswith(f"/api/docs/{doc}/notes") else None)
+    open_notes(page, vproc, doc)
+    banner = page.locator(".nv-banner").inner_text()
+    assert banner.startswith("Drafted ") and banner.endswith(
+        " · now on version 1. These are the notes the draft was written from. Edit them and nothing reruns until "
+        "you choose Redraft."), banner
+    assert "reviewed by" not in banner                         # no review yet: the banner does not say "by 0"
+    assert page.locator("#nd-title").input_value() == TITLE and page.locator("#nd-notes").input_value() == NOTES
+    assert page.locator("#nd-tab-think").get_attribute("aria-selected") == "true"      # opens on Think
+    assert "Article" in page.locator(".nd-tbar").inner_text() and page.locator(".nd-tbar button").inner_text() == "Switch"
+    foot = page.locator(".nd-foot")
+    assert "Notes match the draft" in foot.inner_text()
+    assert foot.locator("a", has_text="Open canvas").get_attribute("href") == f"/docs/{doc}"
+    assert foot.locator("button", has_text="Redraft").count() == 0
+    from .compare import SHOTS
+    SHOTS.mkdir(exist_ok=True)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.screenshot(path=str(SHOTS / "notes-1440.png"))
+    # typing saves nothing; leaving the field does
+    page.locator("#nd-notes").fill(NOTES + "\n\nFinance found it first.")
+    page.wait_for_timeout(300)
+    assert puts == []
+    page.locator("#nd-title").focus()
+    page.wait_for_function("() => (document.querySelector('#nv-save') || {}).textContent === 'Saved'")
+    assert len(puts) == 1 and "Finance found it first." in json.loads(puts[0])["notes"]
+    got = notes_api(vproc, doc)
+    assert got["notes"].endswith("Finance found it first.") and got["changed"] is True
+    n = got["stale_steps"]
+    assert foot.locator(".nv-changed").inner_text() == f"Notes changed since the draft · {n} step{'s' if n != 1 else ''} out of date"
+    assert foot.locator("button", has_text="Redraft from these notes").count() == 1
+    assert "Shows the plan and its model calls first; old versions stay on the canvas." in foot.inner_text()
+    page.wait_for_function("() => !!document.querySelector('nav[aria-label=\"Document views\"] a[data-view=notes] .dvdot')")
+    page.screenshot(path=str(SHOTS / "notes-1440-changed.png"))
+    # leaving a field with nothing changed saves nothing
+    page.locator("#nd-notes").focus()
+    page.locator("#nd-title").focus()
+    page.wait_for_timeout(300)
+    assert len(puts) == 1
+    # an edit the page is left with is saved on the way out
+    page.locator("#nd-title").fill(TITLE + " (2)")
+    page.evaluate("() => DK.go('/documents')")
+    for _ in range(50):
+        if notes_api(vproc, doc)["title"] == TITLE + " (2)":
+            break
+        page.wait_for_timeout(100)
+    assert notes_api(vproc, doc)["title"] == TITLE + " (2)"
+    assert len(puts) == 2
+
+
+def test_notes_view_before_the_draft(page, vproc):
+    open_notes(page, vproc, "undrafted")
+    assert page.locator(".nv-banner").count() == 0
+    foot = page.locator(".nd-foot")
+    assert "Include reviewers when I draft it" in foot.inner_text()
+    assert foot.locator("a", has_text="Open canvas").get_attribute("href") == "/docs/undrafted"
+    jobs_before = request(vproc.port, "GET", "/api/jobs", {"Cookie": vproc.cookies}).json()
+    foot.locator("button", has_text="Draft it").click()
+    dlg = page.locator(".ac-dlg[role=dialog]")
+    assert dlg.locator("h2").inner_text() == "Write the first draft?"
+    dlg.locator("button", has_text="Cancel").click()
+    assert page.locator(".ac-dlg").count() == 0
+    assert request(vproc.port, "GET", "/api/jobs", {"Cookie": vproc.cookies}).json() == jobs_before
+
+
+def test_notes_view_redraft_confirms(page, vproc):
+    doc = "redraftv"
+    put = request(vproc.port, "PUT", f"/api/docs/{doc}/notes", write_headers(vproc),
+                  json.dumps({"title": TITLE, "notes": NOTES + "\n\nA new paragraph."}))
+    assert put.status == 200 and put.json()["changed"] is True
+    open_notes(page, vproc, doc)
+    jobs_before = request(vproc.port, "GET", "/api/jobs", {"Cookie": vproc.cookies}).json()
+    page.locator(".nd-foot button", has_text="Redraft from these notes").click()
+    dlg = page.locator(".ac-dlg[role=dialog]")
+    dlg.wait_for()
+    assert dlg.locator("h2").inner_text() == "Redraft from these notes?"
+    assert "model call" in dlg.locator(".nd-cfcost").inner_text()
+    assert "nothing is deleted" in dlg.inner_text()
+    assert page.evaluate("() => document.activeElement.closest('[role=dialog]') !== null")
+    assert request(vproc.port, "GET", "/api/jobs", {"Cookie": vproc.cookies}).json() == jobs_before   # nothing ran
+    page.keyboard.press("Escape")
+    assert page.locator(".ac-dlg").count() == 0
+    assert request(vproc.port, "GET", "/api/jobs", {"Cookie": vproc.cookies}).json() == jobs_before
+
+
+def test_notes_view_switch_template_shows_plan(page, vproc):
+    doc = "switchv"
+    open_notes(page, vproc, doc)
+    page.locator(".nd-tbar button", has_text="Switch").click()
+    assert page.locator("#nd-tab-template").get_attribute("aria-selected") == "true"
+    page.locator(".nd-tlist [role=option]", has_text="Column").click()
+    dlg = page.locator(".ac-dlg[role=dialog]")
+    dlg.wait_for()
+    assert dlg.locator("h2").inner_text() == "Switch to the Column template?"
+    text = dlg.inner_text()
+    assert "1 step goes out of date" in text and "model call" in dlg.locator(".nd-cfcost").inner_text()
+    assert notes_api(vproc, doc)["template"] == "article"     # the plan switched nothing
+    dlg.locator("button", has_text="Cancel").click()
+    assert page.locator(".ac-dlg").count() == 0 and notes_api(vproc, doc)["template"] == "article"
+    page.locator(".nd-tlist [role=option]", has_text="Column").click()
+    page.locator(".ac-dlg button", has_text="Switch").click()
+    page.wait_for_function("() => document.querySelector('.nd-tbar').textContent.includes('Column')")
+    got = notes_api(vproc, doc)
+    assert got["template"] == "column" and got["title"] == TITLE and got["notes"] == NOTES
+
+
+def test_notes_view_claimed_is_read_only(page, vproc, vws):
+    doc = "claimedv"
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    (vws.root / ".claims").mkdir(exist_ok=True)
+    (vws.root / ".claims" / f"{doc}.yaml").write_text(
+        yaml.safe_dump({"who": "sam", "since": since, "note": "rewriting the intro", "expires": until}))
+    puts = []
+    page.on("request", lambda r: puts.append(r.url) if r.method in ("PUT", "POST") and f"/api/docs/{doc}/" in r.url else None)
+    open_notes(page, vproc, doc)
+    claim = page.locator(".nv-claim")
+    assert "claimed by sam" in claim.inner_text() and claim.get_attribute("role") == "status"
+    assert page.locator("#nd-title").evaluate("(e) => e.readOnly") is True
+    assert page.locator("#nd-notes").evaluate("(e) => e.readOnly") is True
+    assert page.locator(".nd-tbar button").count() == 0                  # no Switch
+    assert page.locator(".nd-foot button").count() == 0                  # no Redraft, no Draft it
+    assert page.locator(".nd-foot a", has_text="Open canvas").count() == 1
+    page.locator("#nd-notes").focus()
+    page.keyboard.type("more")
+    page.locator("#nd-title").focus()
+    page.wait_for_timeout(300)
+    assert page.locator("#nd-notes").input_value() == NOTES and puts == []
+
+
+def test_notes_view_stops_when_the_save_fails(page, vproc):
+    """Redraft, Switch and Draft it save first; a failed save stops them with the reason, before any plan or job."""
+    doc = "failsave"
+    page.route(f"**/api/docs/{doc}/notes", lambda route: route.fulfill(
+        status=500, content_type="application/json", body=json.dumps({"error": "the disk is full"}))
+        if route.request.method == "PUT" else route.continue_())
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" and f"/api/docs/{doc}/" in r.url else None)
+    put = request(vproc.port, "PUT", f"/api/docs/{doc}/notes", write_headers(vproc),
+                  json.dumps({"title": TITLE, "notes": NOTES + "\n\nChanged once."}))
+    assert put.json()["changed"] is True
+    open_notes(page, vproc, doc)
+    page.locator("#nd-notes").fill(NOTES + "\n\nChanged on screen, never saved.")
+    page.locator(".nd-foot button", has_text="Redraft from these notes").click()
+    err = page.locator(".nd-foot [role=alert]")
+    err.wait_for()
+    assert "The notes were not saved (the disk is full), so nothing ran." in err.inner_text()
+    assert page.locator(".ac-dlg").count() == 0 and posts == []
+    assert "Not saved: the disk is full" in page.locator("#nv-save").inner_text()
+    # Switch stops the same way
+    page.locator(".nd-tbar button", has_text="Switch").click()
+    page.locator(".nd-tlist [role=option]", has_text="Column").click()
+    page.wait_for_function("() => (document.querySelector('.nd-foot [role=alert]') || {}).textContent"
+                           " && document.querySelector('.nd-foot [role=alert]').textContent.includes('not saved')")
+    assert page.locator(".ac-dlg").count() == 0 and posts == []
+    assert notes_api(vproc, doc)["template"] == "article"
+
+
+def test_notes_view_attach_a_template(page, vproc):
+    """A document with no template: read-only fields, Attach a template, and an attach that puts nothing out of date
+    runs without a confirm."""
+    open_notes(page, vproc, "bare")
+    assert "has no template yet" in page.locator(".nv-claim").inner_text()
+    assert page.locator("#nd-notes").evaluate("(e) => e.readOnly") is True
+    assert page.locator("#nd-tab-template").get_attribute("aria-selected") == "true"
+    assert page.locator(".nd-tbar button").inner_text() == "Attach a template"
+    page.locator(".nd-tlist [role=option]", has_text="Article").click()
+    page.wait_for_function("() => document.querySelector('.nd-tbar') && document.querySelector('.nd-tbar').textContent.includes('Article')"
+                           " && !!document.querySelector('#v-doc[data-notes-drawn]')")
+    assert page.locator(".ac-dlg").count() == 0
+    assert notes_api(vproc, "bare")["template"] == "article"
+    assert page.locator(".nd-tbar button").inner_text() == "Switch"
