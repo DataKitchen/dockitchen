@@ -50,6 +50,16 @@ class CiSetting:
 
 
 @dataclass(frozen=True)
+class PublishSetting:
+    """`publish:` in the config file. `site_repo`: the server's own clone of the website repo; it replaces the
+    workspace file's `site_repo` for the server and its workers. `push`: `off` (the default: a website publish writes
+    files into the clone and nothing more) or the branch a website publish commits and pushes to, such as `main`
+    (sitepush.py). The push credential is never here: it is the service account's git setup."""
+    site_repo: Path | None = None
+    push: str = "off"
+
+
+@dataclass(frozen=True)
 class SignIn:
     """`signin:` in the config file. `google_domain`: the Google Workspace domain whose people may sign in with Google
     (the ID token's `hd` claim must equal it); None turns Google sign-in off. `join`: whether people may ask to join.
@@ -79,6 +89,7 @@ class ServerConfig:
     models: ModelSetting = ModelSetting()
     signin: SignIn = SignIn()
     ci: CiSetting = CiSetting()
+    publish: PublishSetting = PublishSetting()
     notify: tuple[Mapping[str, Any], ...] = ()
     registration_per_hour: int = 10
     code_approval: str = "ask"
@@ -202,6 +213,21 @@ def _ci(raw: Any) -> CiSetting:
     return CiSetting(schedule=schedule)
 
 
+def _publish(raw: Any) -> PublishSetting:
+    raw = raw or {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("publish: must be a mapping")
+    unknown = set(raw) - {f.name for f in fields(PublishSetting)}
+    if unknown:
+        raise ValueError(f"publish: unknown keys {sorted(unknown)}")
+    push = raw.get("push", "off")
+    push = "off" if push is False else str(push).strip()
+    from dockitchen import sitepush
+    if push != "off" and not sitepush.BRANCH_RE.fullmatch(push):
+        raise ValueError(f"publish.push must be off or a branch name such as main, not {push!r}")
+    return PublishSetting(site_repo=_path(raw.get("site_repo")), push=push)
+
+
 def _notify(raw: Any, src: str) -> tuple[Mapping[str, Any], ...]:
     """`notify:` checked when the config loads, so a bad rule stops the start instead of an alert never being sent.
     The entries are kept as written; whoever sends reads them with `notify.rules_from`."""
@@ -271,7 +297,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         trusted_proxy=str(proxy) if proxy else None, trusted_proxies=proxies,
         caps=caps, budgets=budgets, pause_retry_s=pause, admins=_as_list(data.get("admins")),
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
-        ci=_ci(data.get("ci")),
+        ci=_ci(data.get("ci")), publish=_publish(data.get("publish")),
         notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),
     )
 
@@ -304,10 +330,37 @@ def validate(cfg: ServerConfig) -> None:
     if cfg.public_url and (not loop or proxy) and not cfg.public_url.startswith("https://"):
         raise ValueError("public_url must be https:// when the host is not loopback or a trusted proxy is set")
     validate_signin(cfg)
+    validate_publish(cfg)
     from dockitchen.server import settings_models
     settings_models.check_secret_name(cfg.models.secret)
     validate_backend(cfg)
     validate_prices(cfg)
+
+
+def validate_publish(cfg: ServerConfig) -> None:
+    """`publish.push` needs `publish.site_repo`, and the clone must be a git work tree whose `origin` exists."""
+    pub = cfg.publish
+    if pub.push == "off":
+        return
+    if pub.site_repo is None:
+        raise ValueError(f"publish.push is {pub.push}: set publish.site_repo to the server's clone of the website repo")
+    import subprocess
+    from dockitchen import portable
+    repo = pub.site_repo.expanduser()
+    p = subprocess.run([portable.exe("git"), "-C", str(repo), "rev-parse", "--is-inside-work-tree"],
+                       capture_output=True, text=True) if repo.is_dir() else None
+    if p is None or p.returncode != 0 or p.stdout.strip() != "true":
+        raise ValueError(f"publish.site_repo {repo} is not a git clone: clone the website repo there first")
+
+
+def publish_env(cfg: ServerConfig) -> dict[str, str]:
+    """The variables the server sets for itself and its workers from `publish:` (sitepush.py, workspace.settings)."""
+    from dockitchen import sitepush
+    pub = cfg.publish
+    out = {sitepush.ENV_PUSH: pub.push}
+    if pub.site_repo is not None:
+        out[sitepush.ENV_REPO] = str(pub.site_repo.expanduser())
+    return out
 
 
 def validate_signin(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> None:

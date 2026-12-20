@@ -646,7 +646,8 @@ _TOOLS = [
          job=False, read_only=False),
     Tool("request_publish", "Publish the document at once: the request is pinned to a step and to the document's text "
          "as it is now, and on a server it runs as a background job (returns a job id; poll job_status, then read "
-         "job_result). A document changed since is refused. Nothing is pushed to any website repo.",
+         "job_result). A document changed since is refused. A website repo is pushed only when the server's "
+         "publish.push is set; job_result then says pushed, site_commit and url.",
          _obj({"doc": A_DOC, "target": _s(DOC, "the destination (default: the template's)"),
                "step": _s(STEP, "the step to publish (default: main's)"),
                "settings": {"type": "object", "description": "settings such as slug, description, tags (key -> "

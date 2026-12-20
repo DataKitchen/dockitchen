@@ -88,6 +88,13 @@
     return o;
   }
 
+  // a server that pushes the website clone records the commit: say so, and for a fresh one that the site is on its way
+  function pushed(h) {
+    if (!h.commit) return '';
+    var fresh = Date.now() - Date.parse(h.at) < 15 * 60 * 1000;
+    return ' · pushed as ' + String(h.commit).slice(0, 8) + (fresh ? '; the site deploys in a few minutes' : '');
+  }
+
   function history(p) {
     var box = el('div', 'publist'), rows = p.info.history.filter(function (h) { return p.head ? h.head === p.head : true; });
     if (!rows.length) { box.append(el('p', 'swhelp', 'Not published yet.')); return box; }
@@ -95,7 +102,7 @@
       var r = el('div', 'pubrow ' + (h.pending ? 'wait' : 'done'));
       r.textContent = h.pending
         ? 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server'
-        : 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '');
+        : 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
       box.append(r);
     });
     return box;

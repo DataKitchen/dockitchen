@@ -17,11 +17,15 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   "Rebuild changes the words. To make a picture, use **Make one** in the Image dialog." with a button that opens that
   dialog on the commented paragraph, or on the hero for a whole-draft comment. `make-image --target img:hero` on a draft
   with no hero puts its placeholder under the title first.
-- Added: **Add hero image** (or **Change hero image**) under the title of the latest draft on the canvas, when the
-  document has an image maker. It opens the Image dialog on Make one, aimed at the hero, the title as the description.
 - Added: `code_approval: ask | off` in the server config (default `ask`). `off` lets the server and its jobs run
   workspace code nobody approved, as `DOCKITCHEN_TRUST=all` in the env file did; that variable still works and wins
   when set. An unknown value stops the start. See `docs/server/publishing.md` for what turning it off allows.
+- Added: **Add hero image** (or **Change hero image**) under the title of the latest draft on the canvas, when the
+  document has an image maker. It opens the Image dialog on Make one, aimed at the hero, the title as the description.
+- Added: a server can publish to the website: with `publish: {site_repo: <clone>, push: main}` in its configuration, a
+  website Publish commits only the files it wrote into the server's clone (author: the person who published) and
+  pushes them, rebasing onto newer remote commits first. A failed sync or push fails the publish, leaves the clone as
+  it was and raises `git_sync_failed`. Default `push: off`, as before. See `docs/server/publishing.md`.
 
 ## 0.5.1 (2026-12-21)
 

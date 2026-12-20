@@ -1704,7 +1704,10 @@ def _publish_args(parser):
 
 def _publish_line(r: dict) -> str:
     if r.get("status") == "done":
-        return f"done {r.get('doc')} -> {r.get('target')}: {r.get('path')}"
+        pushed = f"; pushed to {r.get('branch')} as {str(r.get('site_commit'))[:12]}" if r.get("pushed") else ""
+        url = f"; {r['url']}" if r.get("url") else ""
+        deploys = "; the site deploys in a few minutes" if r.get("pushed") else ""
+        return f"done {r.get('doc')} -> {r.get('target')}: {r.get('path')}{pushed}{url}{deploys}"
     if r.get("status") == "would-publish":
         return f"would publish {r.get('doc')} -> {r.get('target')}"
     return f"failed {r.get('doc')} -> {r.get('target')}: {r.get('error')}"
@@ -1790,7 +1793,9 @@ def _publish_step(args) -> int:
             print(f"dry run: {st.id} with {st.publisher}")
             print(dest.preview(parent, settings))
             return OK
-        result = dest.publish(parent, settings)
+        from dockitchen import sitepush        # on a server with `publish.push` set: commit and push the site clone
+        result = sitepush.publish(dest, parent, settings, publisher=st.publisher, doc_name=doc,
+                                  target=os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings))
     except Exception as e:  # noqa: BLE001 - every failed publish notifies; the error itself goes on as before
         if not getattr(args, "dry_run", False):
             from dockitchen import identity, notify
@@ -1811,7 +1816,9 @@ def _publish_step(args) -> int:
         site = settings.get("site") or settings.get("audience") or ""
         head = {"head": str(settings["head"])} if settings.get("head") else {}     # a version's publish (2026-12-09)
         key = f"{st.publisher}:{site}".rstrip(":") + (f"@{head['head']}" if head else "")
-        gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head)
+        pushed = {k: result.record[k] for k in ("url", "site_commit") if result.record.get(k)}    # a server's site push
+        gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head,
+                           **pushed)
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
     sys.stdout.write(yaml.safe_dump(result.record, sort_keys=False))

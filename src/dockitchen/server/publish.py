@@ -8,8 +8,9 @@ in one `jobs.JobRequest(tool="publish")` and one `publish` audit row (C23).
   job runs is refused ("changed since this request was made").
 - It makes no model call, so its backend is "" (the executor then counts it against no backend's cap, pause or
   budget). Only a publish job's worker gets a destination's secret (`executor._worker_env`).
-- It never pushes anything. The `website` destination writes files into the workspace's site folder and runs no git;
-  a push of the website repo can deploy a live site, so only a person does that.
+- By default it pushes nothing: a website destination writes files into the site clone and runs no git. With the
+  config's `publish.push` set (0.5.2), a website publish commits what it wrote into the server's site clone and
+  pushes it to that branch, which deploys the live site with no review (sitepush.py).
 - Who may publish: any signed-in account (a document's publish is not an admin act; the audit row says who did it).
 """
 from __future__ import annotations

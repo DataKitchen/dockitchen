@@ -2,8 +2,9 @@
 
 On a server, a publish is a job like a draft. Someone presses **Publish** in the web app, or Claude Code calls
 `request_publish`; the server runs the destination at once, records it in the document's `published.json`, commits,
-and writes a `publish` row in the audit log. Any signed-in person may publish. The server never pushes a website repo:
-the `website` destination writes files into the workspace's site folder, and a person pushes them.
+and writes a `publish` row in the audit log. Any signed-in person may publish. By default the server pushes no website
+repo: a website destination writes files into the website clone, and a person pushes them. To have a Publish go
+live from the server, turn on `publish.push` (see [Publish to the website from the server](#publish-to-the-website-from-the-server)).
 
 Destinations are files in the workspace's `destinations/` folder (see
 [the workspace file](../reference/workspace-file.md#destinations) and [Write a destination](../how-to/write-a-destination.md)).
@@ -80,6 +81,65 @@ Restart the service after a change. Only a publish job's worker gets them, and o
 a destination cannot ask for any variable that does not start with `PUBLISH_` (so never for the model's key or the
 signing keys). When a named variable is not set, the publish fails before the program runs, and the message names
 the variable, never a value.
+
+## Publish to the website from the server
+
+With `publish.push` set, a Publish to a website destination commits the post into the server's own clone of the
+website repo and pushes it. If the website deploys on every push to that branch, **a Publish deploys the live site,
+with no review by anyone**. Anyone who can publish can then change the live site. Leave `push` off to keep a person
+in between.
+
+```yaml
+publish:
+  site_repo: /opt/dockitchen/team/website     # the server's own clone of the website repo
+  push: main                                   # off (the default), or the branch to push to
+```
+
+`site_repo` replaces the workspace file's `site_repo` for the server and its jobs (the workspace file names a path on
+someone's laptop). It counts with `push: off` too: the files are then written into this clone and nothing more.
+
+A website destination is one whose publisher the workspace or its organization pack defines under `publishers:`.
+The bundled destinations (`file`, `command`, `webhook`, `website`) never push.
+
+What one publish does, holding a lock on the clone so two publishes never mix:
+
+1. Checks the clone: it must be on the `push` branch, with no uncommitted changes to tracked files and no commits the
+   remote lacks. A website repo with a `package.json` also needs `node` and its packages (`npm ci` run in the clone).
+2. Fetches, and rebases the clone onto the remote branch, so files other people pushed are kept.
+3. Runs the destination, which writes the post and its images.
+4. Stages only the files that changed in the clone during step 3. Nothing else in the clone is ever committed.
+5. Commits them as `Publish <doc> to <target> (requested by <name>)`. The author is the person who pressed Publish;
+   the committer is the clone's own git identity.
+6. Pushes to the branch. If someone pushed in the meantime, it rebases once and pushes again. It never force-pushes.
+
+When any step fails, the publish fails with a message that says why (for example the conflicting files, or what the
+remote said when it refused the push), the clone is put back as it was before, and nothing is recorded as published.
+A failed sync or push also raises the `git_sync_failed` alert to the `notify:` rules (see
+[Notifications](notifications.md)). Fix the cause, then publish again.
+
+The result says it was pushed: the web app's Publish box shows the commit, and `request_publish`'s `job_result` has
+`pushed`, `site_commit`, `branch`, `url` and the note "the site deploys in a few minutes". The page address comes
+from the destination's record, or from a `page_url` setting in the destination file, where `{slug}` is the post's
+slug:
+
+```yaml
+# destinations/blog.yaml
+settings:
+  page_url: https://www.example.com/blog/{slug}/
+```
+
+### What the host needs
+
+- The clone, made by the service account: `git clone <url> /opt/dockitchen/team/website`, on the `push` branch.
+  `serve` refuses to start with `push` set when `site_repo` is not a git clone.
+- A git identity in the clone for the committer: `git -C <clone> config user.name ...` and `user.email ...`. When
+  the host enforces push rules (GitLab's "committer email must be verified"), the email must be one the push
+  credential's account has verified, or every push is refused.
+- A push credential the service account can use with no one at the keyboard, such as an SSH key in its `~/.ssh` with
+  write access to the repo. Jobs get the service account's `HOME`, not an SSH agent.
+- What the destination's scripts need. A destination that runs a script from the website repo (an image converter, a
+  hero image script) needs that script's tools: for Node scripts, `node` on the service account's `PATH` and
+  `npm ci` run in the clone (run it again when the repo's `package-lock.json` changes).
 
 ## The publish queue
 

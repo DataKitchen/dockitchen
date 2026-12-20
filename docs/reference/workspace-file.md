@@ -53,7 +53,8 @@ When `$WRITER_DOCS` is set (a test sandbox), `$WRITER_DOCS/templates`, `$WRITER_
 ### `site_repo`
 
 The website repo the website publishers write into. No default: a website publish without it, and without
-`--set site_repo=<path>`, stops and says so.
+`--set site_repo=<path>`, stops and says so. On a server, the server configuration's `publish.site_repo` replaces it
+(see [Publishing](../server/publishing.md#publish-to-the-website-from-the-server)).
 
 ### `procedures`
 
