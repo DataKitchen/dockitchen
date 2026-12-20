@@ -988,8 +988,9 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
 
 
 def _job_tool(name: str, job: str, root: Path, requester, table) -> dict:
-    """`job_status`, `job_result` and `job_cancel` on a server: the jobs table's status (and its error, queue position
-    and reset time) over job.json's, whose progress, percent and left_s still describe the run."""
+    """`job_status`, `job_result` and `job_cancel` on a server: the jobs table's status (and its error, queue position,
+    reset time and, for a queued job while the server drains for an upgrade, a `note` saying so) over job.json's, whose
+    progress, percent and left_s still describe the run."""
     view = table.view(job)
     if name == "job_cancel":
         if view is None:                # a job the CLI started has no row: an admin's to stop
@@ -1007,7 +1008,8 @@ def _job_tool(name: str, job: str, root: Path, requester, table) -> dict:
     if view is not None:
         st = {**st, "status": view["status"], **({"error": view["error"]} if view["error"] else {}),
               **({"position": view["position"]} if view["position"] is not None else {}),
-              **({"resets_at": view["resets_at"]} if view["resets_at"] else {})}
+              **({"resets_at": view["resets_at"]} if view["resets_at"] else {}),
+              **({"note": view["note"]} if view.get("note") else {})}
     if name == "job_result":
         if st["status"] in ("done", "failed"):
             try:

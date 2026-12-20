@@ -766,6 +766,26 @@ current schema. Sessions and tokens made before the backup work again; anything 
 fails puts the previous state back and says where the failed attempt went. An instance on an external database (`database_url`) is backed up and restored with that
 database's own tools.
 
+### `dockitchen serve drain`
+
+`dockitchen serve drain [--config FILE | --instance NAME] [--wait SECONDS] [--json]` empties a running instance of
+jobs before an upgrade. It sets a drain mark in the instance's own database (so two instances on one machine drain
+separately): while it is set the server starts no new job. New jobs are still accepted and wait in the queue; the
+app's Jobs panel and the MCP `job_status` say "the server is being upgraded; your job is queued" for them, and
+`GET /api/version` answers `"draining": true` (`null` when the database does not answer; the version still comes
+back). Jobs already running are never stopped: the command waits for them,
+printing each one still running (its id, kind, document, who asked, minutes so far) every 30 seconds, and exits 0
+with `drained <instance>: 0 running, <n> queued` once none runs. After `--wait` seconds (default 1800) it exits 1,
+listing what still runs, and leaves the mark set (as it does when you stop it with Ctrl-C). If the mark
+disappears while it waits (the server restarted, or someone ran `--off`), it exits 1 saying so, since jobs are
+starting again. `--json` prints one object instead (`instance`, `drained`,
+`running`, `queued`; `stopped` for a stopped server, `mark_cleared` when the mark disappeared). `dockitchen serve drain --off` clears the mark and the server starts queued jobs again; a server
+start clears a mark left from before, and logs that it did. A stopped server is already drained: the command says so
+and exits 0. To upgrade, drain the instance, back it up (`dockitchen serve backup`), install the new dockitchen, restart
+the server (which clears the mark and upgrades the database), and check that `GET /api/version` names the new version
+with `"draining": false`; to roll back, reinstall the previous version and restore the backup with
+`dockitchen serve restore`.
+
 ## Security
 
 

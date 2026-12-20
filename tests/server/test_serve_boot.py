@@ -301,7 +301,7 @@ def test_version_endpoint(served):
     s = served("team")
     r = httpx.get(s["url"] + "/api/version")
     assert r.status_code == 200
-    assert r.json() == {"version": __version__, "instance": "team"}
+    assert r.json() == {"version": __version__, "instance": "team", "draining": False}
     assert r.headers["cache-control"] == "no-store"
 
 

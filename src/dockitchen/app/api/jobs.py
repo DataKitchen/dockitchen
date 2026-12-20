@@ -2,7 +2,8 @@
 
     GET  /api/jobs                  {jobs: [status...]}: this workspace's running jobs (newest first), then the 20
                                     newest that finished within 24 hours. Each is `jobs.status` (without its log
-                                    tail) plus `title` (the document's title) and `detail` (the panel's line).
+                                    tail) plus `title` (the document's title) and `detail` (the panel's line; for a
+                                    queued job while the server drains for an upgrade, `DRAINING_QUEUED`).
     POST /api/jobs/{job}/cancel     the executor's cancel on a server (a queued job never runs), else `dockitchen job
                                     cancel <job>` as a child process: {job, status, dropped}
 
@@ -54,10 +55,14 @@ def _error_of(job: str, root: Path) -> str:
     return " ".join(text.split())[:200]
 
 
-def detail(st: dict, root: Path) -> str:
-    """The panel's line under a job (the mockup's `detail`, `doneText` and "Stopped. Nothing was saved.")."""
+def detail(st: dict, root: Path, draining: bool = False) -> str:
+    """The panel's line under a job (the mockup's `detail`, `doneText` and "Stopped. Nothing was saved."). `draining`:
+    the server is being upgraded, and a queued job says so."""
     s = st.get("status")
     if s == "queued":
+        if draining:
+            from dockitchen.server.busy import DRAINING_QUEUED
+            return DRAINING_QUEUED
         return "Waiting to start"
     if s == "running":
         done, est = st.get("done_calls") or 0, st.get("estimate_calls")
@@ -106,8 +111,8 @@ def title(doc: str | None, cache: dict) -> str:
     return out
 
 
-def listing(root: Path, now: float | None = None) -> list[dict]:
-    """Running jobs first (newest first), then the newest finished ones of the last 24 hours."""
+def listing(root: Path, now: float | None = None, draining: bool = False) -> list[dict]:
+    """Running jobs first (newest first), then the newest finished ones of the last 24 hours. `draining`: as `detail`."""
     now = time.time() if now is None else now
     rows = jobs.list_jobs(root)
     running = sorted((r for r in rows if r["status"] in jobs.LIVE), key=_when, reverse=True)
@@ -119,7 +124,7 @@ def listing(root: Path, now: float | None = None) -> list[dict]:
         row = {k: v for k, v in st.items() if k != "progress"}
         row["live"] = st["status"] in jobs.LIVE         # the page asks this, never the status names
         row["title"] = title(st.get("doc"), titles)
-        row["detail"] = detail(st, root)
+        row["detail"] = detail(st, root, draining)
         out.append(row)
     return out
 
@@ -127,7 +132,7 @@ def listing(root: Path, now: float | None = None) -> list[dict]:
 @route("GET", "/api/jobs")
 def list_(req: Request) -> dict:
     with bridge.reads():
-        return {"jobs": listing(bridge.root())}
+        return {"jobs": listing(bridge.root(), draining=bridge.draining())}
 
 
 @route("POST", "/api/jobs/{job}/cancel")
