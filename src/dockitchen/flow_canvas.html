@@ -423,6 +423,9 @@ li.blk.picked { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--
 .imghint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px;
   border: 1px solid var(--model); background: var(--model-soft); color: var(--fg); font-size: 13px; line-height: 1.45; }
 .imghint[hidden] { display: none; }
+.herobar { display: flex; margin: -4px 0 14px; }
+.herobar button { font: 600 13px var(--body); min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--model); background: var(--surface); color: var(--model); cursor: pointer; }
+.herobar button:hover { background: var(--model-soft); }
 .imghint span { flex: 1 1 220px; min-width: 0; }
 .imghint button { font: 600 12px var(--body); height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--model); background: var(--surface); color: var(--model); cursor: pointer; white-space: nowrap; }
 .imghint button:hover { background: var(--model-soft); }
@@ -1816,7 +1819,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const tabLabel = t ? t.label : '', edit = t && !lockedNode(n) ? t.edit : null;
     paths(n, t);
     if (edit !== null && edit !== undefined && !n.stale) for (const b of wrap.querySelectorAll('.blk')) decorate(b, n, tabLabel, edit);
-    if (APP && edit === 'revise') imgBoxes(wrap, n);
+    if (APP && edit === 'revise') { imgBoxes(wrap, n); heroButton(wrap, n); }
     const canEdit = edit === 'revise' && !n.stale && n.kind === 'doc' && writable() && (n.latest || !!EDITOLD[key(n)]);
     const edc = edit === 'revise' && !n.stale && t.text ? setupEdits(wrap, n, canEdit) : 0;
     if (edit === 'revise' && !n.stale) { wrap.prepend(overallBox(n, tabLabel)); wrap.prepend(reviewBar(n)); }
@@ -2280,7 +2283,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     pcm.hidden = true; hideBubble(); form(b, cur.n, t.label, list, q);
   });
   pim.addEventListener('mousedown', (e) => e.preventDefault());
-  pim.addEventListener('click', () => { const b = pcmBlk; if (!b || !cur) return; if (b.isContentEditable) b.blur(); pcm.hidden = pcr.hidden = pim.hidden = true; askImage(b, pim); });
+  pim.addEventListener('click', () => { const b = pcmBlk; if (!b || !cur) return; if (b.isContentEditable) b.blur(); pcm.hidden = pcr.hidden = pim.hidden = true; pcmBlk = null; askImage(b, pim); });   // pcmBlk cleared: pointing at the paragraph again brings the buttons back
   pcr.addEventListener('mousedown', (e) => e.preventDefault());
   pcr.addEventListener('click', () => {
     const b = pcmBlk; if (!b) return;
@@ -2336,6 +2339,20 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const check = () => { box.hidden = !IMG_ASK.test(ta.value); };
     ta.addEventListener('input', check); check();
     return box;
+  }
+  // Add hero image / Change hero image (0.5.2): beside the title of the latest draft, only with an image maker. It opens
+  // the Image dialog in Make one aimed at the hero, the description the title (editable); image.make as ever
+  function heroButton(wrap, n) {
+    if (!imgable(n) || !hostCan('image.make') || !(HOST && HOST.imageMaker)) return;
+    const title = wrap.querySelector('.blk[data-pid="t"]'); if (!title) return;
+    const have = wrap.querySelector('.blk[data-pid="' + HERO + '"]'), real = !!have && !have.classList.contains('imgmiss');
+    const bar = el('div', 'herobar'), btn = el('button', 'herobtn', real ? 'Change hero image' : 'Add hero image'); btn.type = 'button';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = (title.innerText || title.textContent || '').replace(/\s+/g, ' ').trim();
+      askImage(heroBlock(), btn, { make: true, desc: t, title: real ? 'Change hero image' : 'Add hero image' });
+    });
+    bar.append(btn); title.after(bar);
   }
   function askImage(b, from, opts) {
     if (!cur || !b) return;

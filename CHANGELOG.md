@@ -17,6 +17,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   "Rebuild changes the words. To make a picture, use **Make one** in the Image dialog." with a button that opens that
   dialog on the commented paragraph, or on the hero for a whole-draft comment. `make-image --target img:hero` on a draft
   with no hero puts its placeholder under the title first.
+- Added: **Add hero image** (or **Change hero image**) under the title of the latest draft on the canvas, when the
+  document has an image maker. It opens the Image dialog on Make one, aimed at the hero, the title as the description.
 
 ## 0.5.1 (2026-12-21)
 

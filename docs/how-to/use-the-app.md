@@ -146,6 +146,14 @@ beside **Comment** on the paragraph or picture you point at. It opens one dialog
 If the draft changed after the page showed it (someone else's step, say), the dialog answers "the draft changed" and
 changes nothing; reload and try again.
 
+With an image maker, **Add hero image** sits under the title of the latest draft (**Change hero image** when the draft
+already has one). It opens the same dialog on **Make one**, aimed at the hero, with the title as the description; edit
+it before you press **Make image**. A draft with no hero gets one under the title, where the templates put it.
+
+Rebuild turns comments into a revise of the words; it cannot draw. A comment that asks for a picture (an image,
+picture, figure, illustration, diagram, photo or hero) shows a note saying so, with **Open the Image dialog**: Make
+one, aimed at that paragraph, or at the hero for an overall comment. The comment still saves as usual.
+
 A picture the writer could not make shows as a dashed **Missing image** box with its description and one button,
 **Add image…**, which opens the same dialog. Your own picture or a made one replaces the box by default; Remove
 takes it out.
