@@ -44,6 +44,29 @@ organization pack, is refused.
 Approvals are kept for the service account (`~/.config/dockitchen/trust.yaml` in its home). `dockitchen audit`, run in
 a clone of the workspace, lists every piece of code and every host it uses without running any of it.
 
+### Turning code approval off
+
+`code_approval` in the server config decides whether workspace code waits for an approval:
+
+```yaml
+code_approval: off      # default: ask
+```
+
+- `ask` (the default): code nobody approved is refused until someone presses **Run it** or runs
+  `dockitchen trust approve`.
+- `off`: the server and every job it starts run workspace code without asking, as `DOCKITCHEN_TRUST=all` does. The
+  server log says so once at start.
+
+With `off`, anyone who can push to the workspace repo or to its organization pack can run code on the server as the
+service account. That code can read the env file (`/etc/dockitchen/team.env`, readable by the account) with its
+secrets, such as model keys and `PUBLISH_*` tokens, and anything else the account can read. Turn it off only when everyone with push access to those repos is someone you
+would give a shell on the server.
+
+`DOCKITCHEN_TRUST` in the env file still works, and when it is set it wins over `code_approval`
+(`DOCKITCHEN_TRUST=refuse` with `code_approval: off` refuses). The server refuses to start, and
+`DOCKITCHEN_SERVE_CHECK_ONLY=1` fails, when `code_approval` is anything other than `ask` or `off`. Restart the
+service after changing it.
+
 ### Secrets in the env file
 
 The values of the `PUBLISH_*` variables go in the instance's env file:

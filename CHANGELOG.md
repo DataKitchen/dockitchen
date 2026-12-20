@@ -2,6 +2,12 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.5.2 (2026-12-21)
+
+- Added: `code_approval: ask | off` in the server config (default `ask`). `off` lets the server and its jobs run
+  workspace code nobody approved, as `DOCKITCHEN_TRUST=all` in the env file did; that variable still works and wins
+  when set. An unknown value stops the start. See `docs/server/publishing.md` for what turning it off allows.
+
 ## 0.5.1 (2026-12-21)
 
 - Fixed: a `notify:` rule written with a bare `on:` key, as the docs show it, was refused as "unknown key (not shown)"

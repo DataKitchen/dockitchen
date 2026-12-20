@@ -129,6 +129,18 @@ def test_bad_trusted_proxy_refused_before_postgres(tmp_path, check_only):
     assert not (tmp_path / "state-badproxy" / "pgdata").exists()
 
 
+@pytest.mark.parametrize("check_only", [True, False])
+def test_unknown_code_approval_refused_at_start(tmp_path, check_only):
+    f = serve_config_file(tmp_path, "approval", code_approval="sometimes")
+    env = {"DOCKITCHEN_PORTS_DIR": str(tmp_path / "ports")}
+    if check_only:
+        env["DOCKITCHEN_SERVE_CHECK_ONLY"] = "1"
+    r = run_serve(f, env=env)
+    assert r.returncode == 2, (r.stdout, r.stderr)
+    assert "code_approval 'sometimes' must be one of: ask, off" in r.stderr
+    assert not (tmp_path / "state-approval" / "pgdata").exists()
+
+
 def test_host_with_one_trailing_dot_is_the_same_host(tmp_path):
     app = make_app(proxied_cfg(tmp_path))
     fwd = {"X-Forwarded-Proto": "https"}

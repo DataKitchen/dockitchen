@@ -735,3 +735,60 @@ def test_user_config_backend_has_no_effect_on_a_server_job(mk, ws, monkeypatch, 
     monkeypatch.setenv("DOCKITCHEN_USER_CONFIG", str(uc))
     env = mk(models=ModelSetting())._worker_env("claude-cli", None)
     assert env["WRITER_BACKEND"] == "claude-cli"
+
+
+# ---- code_approval: off runs a worker's unapproved code; ask refuses it as before
+
+UNAPPROVED_STEP = ('from pathlib import Path\n'
+                   'def run(doc, target, note, ctx):\n'
+                   '    Path(ctx.run_dir, "ran.txt").write_text("ran")\n'
+                   '    return doc\n')
+
+
+def _unapproved_step(ws) -> Path:
+    code = ws.docs / json_cases.DOC / "recipe" / "code" / "step.py"
+    code.parent.mkdir(parents=True, exist_ok=True)
+    code.write_text(UNAPPROVED_STEP)
+    json_cases.add_step(ws, "s002", after="s001", action="python", run="code/step.py")
+    git(ws.root, "add", "-A")
+    git(ws.root, "commit", "-qm", "an unapproved python step")
+    return code
+
+
+def _run_step(ex) -> str:
+    j = ex.submit(req(backend="fake", calls=[["run", json_cases.DOC, "s002", "--no-review", "--no-steps"]]))["job"]
+    until(ex, lambda: status_of(ex, j) in ("done", "failed"))
+    return j
+
+
+@pytest.mark.trust_gate
+def test_code_approval_off_lets_a_worker_run_unapproved_code(mk, ws, monkeypatch):
+    monkeypatch.delenv("DOCKITCHEN_TRUST", raising=False)
+    _unapproved_step(ws)
+    ex = mk(code_approval="off")
+    assert ex._worker_env("fake", None)["DOCKITCHEN_TRUST"] == "all"
+    assert ex._publish_env({}, None)["DOCKITCHEN_TRUST"] == "all"
+    j = _run_step(ex)
+    assert status_of(ex, j) == "done", rows(ex)[j].error
+    assert list((ws.docs / json_cases.DOC).rglob("ran.txt"))
+    assert not list(ws.root.glob(".dockitchen/trust/pending/*.json"))
+
+
+@pytest.mark.trust_gate
+def test_code_approval_ask_refuses_unapproved_code(mk, ws, monkeypatch):
+    monkeypatch.delenv("DOCKITCHEN_TRUST", raising=False)
+    _unapproved_step(ws)
+    ex = mk()
+    assert ex.cfg.code_approval == "ask"
+    assert "DOCKITCHEN_TRUST" not in ex._worker_env("fake", None)
+    assert "DOCKITCHEN_TRUST" not in ex._publish_env({}, None)
+    j = _run_step(ex)
+    assert status_of(ex, j) == "failed"
+    assert "unapproved code: python-step" in (rows(ex)[j].error or "")
+    assert not list((ws.docs / json_cases.DOC).rglob("ran.txt"))
+
+
+@pytest.mark.trust_gate
+def test_trust_variable_in_the_environment_wins_over_code_approval_off(mk, ws, monkeypatch):
+    monkeypatch.setenv("DOCKITCHEN_TRUST", "refuse")
+    assert mk(code_approval="off")._worker_env("fake", None)["DOCKITCHEN_TRUST"] == "refuse"

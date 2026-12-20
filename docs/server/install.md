@@ -139,11 +139,12 @@ Every key, with its default:
 | `notify` | none | Alert rules. See [Notifications](notifications.md). |
 | `ci.schedule` | `off` | `daily` starts a CI run once a UTC day. See [Publishing](publishing.md#ci-on-the-server). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
+| `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. See [Publishing](publishing.md#turning-code-approval-off). |
 
 The top-level single values (`instance`, `state_dir`, `workspace`, `bind`, `port`, `public_url`, `database_url`,
-`tls_cert`, `tls_key`, `trusted_proxies`, `admins`, `pause_retry_s`, `registration_per_hour`) can also come from a
-`DOCKITCHEN_SERVER_<KEY>` variable, such as `DOCKITCHEN_SERVER_PORT=8081`; the variable wins over the file. A list
-there is comma-separated. `single_user: true` is for one person on their own computer, not for a team server (see
+`tls_cert`, `tls_key`, `trusted_proxies`, `admins`, `pause_retry_s`, `registration_per_hour`, `code_approval`) can
+also come from a `DOCKITCHEN_SERVER_<KEY>` variable, such as `DOCKITCHEN_SERVER_PORT=8081`; the variable wins over the
+file. A list there is comma-separated. `single_user: true` is for one person on their own computer, not for a team server (see
 [Running without a server](../how-to/run-without-a-server.md)).
 
 ## Make the first admin

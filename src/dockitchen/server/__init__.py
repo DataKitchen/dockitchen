@@ -86,6 +86,12 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     from dockitchen.server import db, dbupgrade, pg, statedir
     os.environ["DOCKITCHEN_SERVER"] = "1"
     config_mod.validate(cfg)
+    if cfg.code_approval == "off":      # the server's own trust gate, and every worker through env.tuning()
+        os.environ.update(config_mod.trust_env(cfg))
+        mode = os.environ.get("DOCKITCHEN_TRUST")
+        LOG.warning("instance %s: code_approval is off: %s", cfg.instance,
+                    "workspace code runs without approval" if mode == "all"
+                    else f"DOCKITCHEN_TRUST={mode} in the environment wins")
     from dockitchen.server import settings_models
     settings_models.check_overlay(cfg)       # warns when the admin's saved models are stale (B2)
     lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
