@@ -1,0 +1,101 @@
+# Publishing and CI
+
+On a server, a publish is a job like a draft. Someone presses **Publish** in the web app, or Claude Code calls
+`request_publish`; the server runs the destination at once, records it in the document's `published.json`, commits,
+and writes a `publish` row in the audit log. Any signed-in person may publish. The server never pushes a website repo:
+the `website` destination writes files into the workspace's site folder, and a person pushes them.
+
+Destinations are files in the workspace's `destinations/` folder (see
+[the workspace file](../reference/workspace-file.md#destinations) and [Write a destination](../how-to/write-a-destination.md)).
+They are changed in the content repo, through git, not on the server. On a server a destination's `runs:` setting does
+not matter: every destination publishes at once, as a job.
+
+## Command destinations
+
+A destination with `how: command` runs a program with the document on its standard input:
+
+```yaml
+# destinations/calendar.yaml
+label: Social calendar
+how: command
+settings:
+  argv: ["sh", "-c", "exec \"$DOCKITCHEN_PYTHON\" \"$(git rev-parse --show-toplevel)/tools/calendar/add.py\" linkedin"]
+  secret: [PUBLISH_CALENDAR_TOKEN]
+  files: [tools/calendar/add.py, tools/calendar/client.py]
+```
+
+- `argv` is the program and its arguments, run without a shell (here it starts one on purpose), in the document's
+  folder. It gets a small environment
+  (`PATH`, `HOME`, `LANG`, `TMPDIR`), plus `DOCKITCHEN_DOC`, `DOCKITCHEN_SLUG` and `DOCKITCHEN_PYTHON` (the server's
+  own Python, which has dockitchen installed), and 300 seconds. On a timeout everything it started is stopped. Exit 0
+  is success; anything else fails the publish with the end of its error output.
+- `secret` names the environment variables the program needs. Each name must start with `PUBLISH_`.
+- `files` lists the workspace files the command runs. It is required with `secret`.
+
+### Approval covers the listed files
+
+Code from the workspace runs only after someone approves it. For a command destination, the approval is a hash of its
+`argv`, its `secret` names and the content of every file under `files` together. Change any of them and the next
+publish asks again: the web app shows "This document runs code from ..." with the code's first lines, and **Run it**
+approves it. Only the listed files are covered. A module the command imports that is not listed is not checked, so
+list everything the command runs. A listed file that is missing, or whose real path is outside the workspace and its
+organization pack, is refused.
+
+Approvals are kept for the service account (`~/.config/dockitchen/trust.yaml` in its home). `dockitchen audit`, run in
+a clone of the workspace, lists every piece of code and every host it uses without running any of it.
+
+### Secrets in the env file
+
+The values of the `PUBLISH_*` variables go in the instance's env file:
+
+```sh
+# /etc/dockitchen/team.env
+PUBLISH_CALENDAR_TOKEN=<the token>
+```
+
+Restart the service after a change. Only a publish job's worker gets them, and only the ones its destination names;
+a destination cannot ask for any variable that does not start with `PUBLISH_` (so never for the model's key or the
+signing keys). When a named variable is not set, the publish fails before the program runs, and the message names
+the variable, never a value.
+
+## The publish queue
+
+Outside a server, a publish can be a request file in the repo
+(`<doc>/publish_requests/<stamp>-<target>.yaml`) that whatever publishes for the workspace picks up with
+`dockitchen publish --pending`: a GitHub Action on a schedule, or a person (see
+[Run DocKitchen in CI](../how-to/run-dockitchen-in-ci.md)). On a server you do not need it: the server publishes at
+once. If requests are still waiting in the repo when you move a workspace onto a server, process them first
+(`dockitchen publish --pending --dry-run` lists them) so nothing is published twice.
+
+A request is pinned to a step and to the document's text at that moment; the publish is refused if the document
+changed since. The same holds for a server publish.
+
+## CI on the server
+
+`dockitchen ci` regenerates the documents whose source files (template inputs of `type: file`) changed in the repo,
+on a new branch, and opens a pull request. On a server it is a job of its own, run in a separate worktree under the
+state folder, so it never moves the files the other jobs work on. Only its branch is pushed, never `main` and never a
+website repo.
+
+Two ways to start it:
+
+- `ci.schedule: daily` in the configuration starts a run once a UTC day. The first run only records where `main` is;
+  later runs cover the commits since the last run that finished.
+- An admin starts one with `POST /api/admin/ci.run` from a signed-in admin session. The web app has no button for it
+  yet.
+
+```yaml
+ci:
+  schedule: daily
+```
+
+To open the pull request, the server needs a GitHub token in the env file:
+
+```sh
+# /etc/dockitchen/team.env
+DOCKITCHEN_CI_GH_TOKEN=<a token that can push branches and open pull requests>
+```
+
+Only a CI job's worker gets it. Without it the branch is pushed and the announcement says no pull request was opened.
+Finished runs are announced to the `notify:` rules as the event `ci` (see [Notifications](notifications.md)). A run
+with nothing to regenerate says nothing.

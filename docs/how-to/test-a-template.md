@@ -5,6 +5,11 @@ with no model call, that the template still fits the case: the inputs still matc
 approved text still has the shape the template asks for, and the voice's own check still passes. Edit a template, run
 the tests, and you know what the edit broke before a writer finds out.
 
+**Where this is done.** In a clone of the content repo, with the `dockitchen` command (see
+[Running without a server](run-without-a-server.md)), or in CI. The commands below use a fake model, so they make no
+model calls. On a team server, the web app's **Templates** page shows each template and the documents made from it, but does not
+edit them.
+
 Every `console` block on this page runs in the package's tests, so the commands and the lines they print are the real
 ones (`...` stands for a path or an id that differs on your machine). None of them makes a model call.
 

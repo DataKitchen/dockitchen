@@ -1,8 +1,9 @@
 # DocKitchen workspace
 
 This folder is a DocKitchen workspace: documents are built through recorded steps, and the `dockitchen` command runs
-them. Run commands from this folder or any folder below it. The full guide for an AI agent is the skill at
-`.agents/skills/dockitchen/SKILL.md`; read it before you change a document.
+them. Run commands from this folder or any folder below it. When the workspace has a DocKitchen server, change its
+documents through the server (its web app or its MCP tools), not here. The skill at
+`.agents/skills/dockitchen/SKILL.md` drives those tools; its rules hold for the commands below too.
 
 ## Start here
 

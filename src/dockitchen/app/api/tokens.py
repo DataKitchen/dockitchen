@@ -1,3 +1,4 @@
+# Adapted from DataKitchen's TestGen Enterprise (DataKitchen, Inc.)
 """Personal access tokens in the web app (Step 2.6 M1, Task 20), for the signed-in account (`server/pat.py`):
 
     GET  /api/tokens                    {tokens: [{id, name, created, expires, last_used, status, revoked_by}],

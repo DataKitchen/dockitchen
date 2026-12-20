@@ -1,3 +1,4 @@
+# Adapted from DataKitchen's TestGen Enterprise (DataKitchen, Inc.)
 """Personal access tokens (Task 20): `dkp_<instance>_<secret>`, a bearer credential for `/mcp` that a person makes on
 the token page and pastes into a client that cannot do the OAuth sign-in.
 

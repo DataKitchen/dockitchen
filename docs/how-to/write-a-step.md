@@ -5,6 +5,10 @@ returns the new text. It can ask the engine for a model call, report review find
 Nothing about it is Python-only: the protocol is JSON lines on stdin and stdout, and `dockitchen.step_api` is the
 small helper that speaks it for a Python step. No stability promise before 1.0: `api_version` is the integer `1`.
 
+**Where this is done.** A step plugin is code in the content repo (or an org pack): write it in a clone, check it
+with `dockitchen plugin check`, and commit it. On a team server, a document's template runs it, and the server asks a
+person to approve its code (**Run it** in the web app) the first time.
+
 A step plugin has a manifest (`plugin.yaml`) and the program it runs. This example trims trailing spaces from every
 line and logs how many lines it changed. It makes no model call. The page's test writes the two files below into a
 temporary workspace and runs them through `dockitchen.testing.contract.check_step`, so they are the real ones.
@@ -81,7 +85,8 @@ Optional note for the step. The program receives it as `ctx.note`.
 `params:` reaches the program as `ctx.params`. `target:` (as for other steps) reaches it as `ctx.target`. The files
 under the document's `sources/` folder reach it as `ctx.sources`, a map from name to absolute path.
 
-Run it like any step: `dockitchen run <doc> <step>`. The run folder records the plugin's name and where it came from
+Run it like any step: from Claude Code ("run that step", the `run_step` tool), or with `dockitchen run <doc> <step>` in a
+clone (see [Running without a server](run-without-a-server.md)). The run folder records the plugin's name and where it came from
 (`plugin trim-space workspace:<path>`), a hash of the manifest and its `files:` (`code`), the log lines, and any
 findings, variants and files.
 
