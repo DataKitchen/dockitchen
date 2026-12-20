@@ -392,8 +392,12 @@ def test_two_five_commands_documented():
 def test_how_to_app_mentions_each_tab():
     text = APP_PAGE.read_text()
     for word in ("Documents", "Templates", "Settings", "Instructions", "Jobs", "Publish…", "how: command",
-                 "dockitchen audit"):
+                 "../server/publishing.md#approval-covers-the-listed-files"):
         assert word in text, f"the app page does not mention {word}"
+    # The audit is the admin's (Task 50): the user page sends no one to a local command, and the page it points at
+    # names it.
+    assert "dockitchen audit" not in text
+    assert "dockitchen audit" in (DOCS / "server" / "publishing.md").read_text()
 
 
 def test_advanced_page_names_the_app_commands():

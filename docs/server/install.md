@@ -187,7 +187,7 @@ Run the two printed commands, then check it:
 
 ```sh
 sudo journalctl -u dockitchen-team.service -n 20     # ends with: ready team 8080
-curl -s http://127.0.0.1:8080/api/version            # {"version":"0.4.0","instance":"team"}
+curl -s http://127.0.0.1:8080/api/version            # {"version":"0.4.0","instance":"team","draining":false}
 ```
 
 On macOS, run `dockitchen serve service install --config <file>` as the account itself. It writes

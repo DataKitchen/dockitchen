@@ -19,6 +19,11 @@ Open your server's address, for example `https://dockitchen.example.com`, and si
 An admin who signs in with a password is asked for a code from an authenticator app; anyone else can turn that on
 under **Settings > Authenticator app**. Every page needs you signed in, and the session lasts across server restarts.
 
+The first time you sign in, a **Welcome to DocKitchen** screen opens over the page: what DocKitchen is for, how a
+document goes from template to publish, and **Start my first document**. It opens again on each page you load until
+you tick **Don't show this again** and close it. The setting belongs to your account, so it holds on every browser.
+**Show the welcome again** on the **Instructions** page opens it again.
+
 ## Documents
 
 **Documents** lists every document: title, template, status, last step, words and when it changed. The status tells
@@ -52,8 +57,10 @@ tabs.
 
 **Templates** lists the templates in the workspace. Open one to see how it works: its steps, reviewers, rules and the
 documents made from it. A template that does not load shows why, and cannot start a document. The app does not edit
-templates: they are changed in the workspace's content repo, in git, and checked there with `dockitchen test`; see
-[Test a template](test-a-template.md). Voices, reviewers and image styles can be edited in **Settings** (below); see
+a template's files: they are changed in the workspace's content repo, in git, and checked there with `dockitchen test`;
+see [Test a template](test-a-template.md). Two buttons add to templates: **Make this a rule** on a comment adds a
+must/never line to the document's template (see [Comments and claims](#comments-and-claims)), and **Save as
+template…** makes a new one. Voices, reviewers and image styles can be edited in **Settings** (below); see
 [Write a reviewer](write-a-reviewer.md).
 
 ## A document: Notes, Canvas and Read
@@ -107,6 +114,11 @@ Picks on a review that is already applied are not changed in the app. Ask Claude
 **Comment** on a paragraph writes a comment on it; the comments panel lists the ones on the step you are reading,
 with **Reply** and **Resolve**. A comment can ask someone to act. **Rebuild (N changes)** has the writer make the
 changes the open comments ask for, then resolves them.
+
+A comment that should hold for every document made from the template can become a rule. Press **Make this a rule** on
+the comment, edit the text so it reads as an instruction (what to always or never do), then press **Add rule**. The
+rule goes into the document's template, and new documents made from it follow it. A document with no template has
+nowhere to put a rule.
 
 **Claim** tells others you are working on the document; **Unclaim** lets it go. A claim lasts 24 hours unless you
 give another time. It is a sign, not a lock: someone else can still change the document, and is warned. See
@@ -167,8 +179,8 @@ from <source>" with the first lines of the code. Read it. **Run it** approves it
 An approval follows the file's content. A copy of the same file does not ask again. A file that has changed asks again.
 A Python venv is approved as a whole install. Approving a file never approves a command or a venv.
 
-To see all the code and every host a workspace uses, without running any of it, run `dockitchen audit` in a clone of
-the workspace.
+Your admin can list all the code and every host a workspace uses, without running any of it; see
+[Publishing and CI](../server/publishing.md#approval-covers-the-listed-files).
 
 ## Settings, Tokens and Instructions
 

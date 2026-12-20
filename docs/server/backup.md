@@ -116,7 +116,7 @@ Without `--yes`, a restore checks the archive and says what it would do, and cha
 
 ```text
 $ dockitchen serve restore s3://example-bucket/team/team-2026-12-20T020000Z.tar.gz --config /opt/dockitchen/team/config.yaml
-would restore instance 'team' in /opt/dockitchen/team/state from the backup of 2026-12-20T020000Z (dockitchen 0.4.0, schema revision 9): its pgdata, session.key and token.key would be moved aside to /opt/dockitchen/team/state/pre-restore-<now>/ and replaced. Nothing changed; run again with --yes to restore.
+would restore instance 'team' in /opt/dockitchen/team/state from the backup of 2026-12-20T020000Z (dockitchen 0.5.0, schema revision 11): its pgdata, session.key and token.key would be moved aside to /opt/dockitchen/team/state/pre-restore-<now>/ and replaced. Nothing changed; run again with --yes to restore.
 ```
 
 The archive is a local path or an `s3://` URL (fetched with `aws s3 cp`). With `--yes` it restores:

@@ -53,7 +53,7 @@ waiting; any other local commit is yours to push.
 ```console
 $ cd team-docs
 $ echo "Our style rules." > docs/rules.md
-$ dockitchen commit -m "Add the style rules" --requested-by Gil --push docs/rules.md
+$ dockitchen commit -m "Add the style rules" --requested-by Sam --push docs/rules.md
 committed ...
 pushed ...
 ```
