@@ -50,7 +50,7 @@ def _new_drafted(f, doc: str) -> None:
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("docnotes"))
     _article(f)
-    for doc in ("noted", "claimed", "redrafted"):
+    for doc in ("noted", "claimed", "redrafted", "spied"):
         _new_drafted(f, doc)
     _js(f, "new", "fresh", "--template", "article", "--input", "title=Not drafted yet")
     env = {**os.environ, **f.env}
@@ -179,19 +179,33 @@ def test_put_notes_never_puts_text_on_a_command_line(ws, app, monkeypatch):
         seen.append((list(argv), dict(files or {})))
         return real(argv, files, raise_on_error)
     monkeypatch.setattr(bridge, "run_cli", spy)
-    _ok(put(app, "/api/docs/redrafted/notes", {"title": TITLE, "notes": NOTES}))
+    _ok(put(app, "/api/docs/spied/notes", {"title": TITLE, "notes": NOTES + " More."}))
     (argv, files), = [s for s in seen if "set-inputs" in s[0]]
-    assert argv == ["--respect-claims", "set-inputs", "redrafted", "--inputs-file={file:inputs.yaml}"]
-    assert yaml.safe_load(files["inputs.yaml"]) == {"title": TITLE, "brief": NOTES}
+    assert argv == ["--respect-claims", "set-inputs", "spied", "--inputs-file={file:inputs.yaml}"]
+    assert yaml.safe_load(files["inputs.yaml"]) == {"title": TITLE, "brief": NOTES + " More."}
+    # the same text again (a blur with nothing typed, trailing spaces trimmed as saved): no command, no commit
+    seen.clear()
+    out = _ok(put(app, "/api/docs/spied/notes", {"title": TITLE + " ", "notes": NOTES + " More.\n"}))
+    assert seen == [] and out["notes"] == NOTES + " More."
 
 
 # ---------- Redraft ----------
 
-def test_redraft_shows_plan_before_running(ws, app, started):
+def test_redraft_shows_plan_before_running(ws, app, started, monkeypatch):
     doc = "redrafted"
     _ok(put(app, f"/api/docs/{doc}/notes", {"title": TITLE, "notes": "New notes for the redraft."}))
+    seen = []
+    real = bridge.run_cli
+
+    def spy(argv, files=None, raise_on_error=True):
+        out = real(argv, files, raise_on_error)
+        seen.append(out)
+        return out
+    monkeypatch.setattr(bridge, "run_cli", spy)
     plan = _ok(post(app, f"/api/docs/{doc}/redraft", {}))
-    assert plan["steps"] >= 1 and plan["calls"] >= 1 and "job" not in plan
+    (cli_plan,) = seen                       # the counts are replay's JSON plan, not its printed lines
+    assert plan["steps"] == len(cli_plan["steps"]) == 1 and plan["calls"] == cli_plan["calls"] >= 1
+    assert "job" not in plan
     assert started.jobs == []
     out = _ok(post(app, f"/api/docs/{doc}/redraft", {"yes": True}))
     assert out["job"] and out["estimate_calls"] == plan["calls"]

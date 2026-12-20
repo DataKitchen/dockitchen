@@ -6,8 +6,15 @@ written from.
     PUT  /api/docs/{doc}/notes      {title, notes}: `--respect-claims set-inputs <doc> --inputs-file` (the two inputs
                                     `notes_inputs.title_and_notes_keys` names, in a file, never in argv); reruns
                                     nothing; answers as GET. Someone else's claim on the document is 409.
-    POST /api/docs/{doc}/redraft    {yes}: without it `replay <doc> seed` (the plan) -> {steps, calls, lines}; with
-                                    `yes: true` the replay as a job -> {job, status, doc, estimate_calls}
+    POST /api/docs/{doc}/redraft    {yes}: without it the plan, `replay <doc> seed`'s JSON `steps` and `calls` ->
+                                    {steps, calls, lines}; with `yes: true` the replay as a job ->
+                                    {job, status, doc, estimate_calls}
+
+Saving is a step-making command, so under `git.sync: auto` every save that changes something is a pull, a commit and
+a push. Two things keep that from becoming one commit per keystroke pause: a PUT whose title and notes equal what is
+saved (as `check_inputs` stores them, trimmed) runs no command and makes no commit; and the Notes view (part 2) saves
+when a field loses focus and before the page is left, with only a long idle debounce (10 s) as a backstop, never a
+short typing debounce.
 
 `changed` is the canvas's own test (the seed's sha against the one the first draft recorded), so putting the notes
 the draft was made from back clears it. Old versions stay on Redraft: a replay adds runs, it deletes nothing.
@@ -25,8 +32,6 @@ from dockitchen.app.routes import ApiError, Request, route
 
 TITLE_MAX = 300
 NOTES_MAX = 100_000
-_STEP_LINE = re.compile(r"^\S+  .*\((\d+) model calls?\)$")
-_CALLS_LINE = re.compile(r"^(\d+) model calls?$")
 _CLAIMED = re.compile(r" is claimed by ")
 
 
@@ -69,6 +74,8 @@ def save_notes(req: Request) -> dict:
         given[f["notes_key"]] = text
     elif text.strip():
         raise ApiError(409, f"the {f['template_label'] or f['template']} template has no input for notes")
+    if f["title"] == title.strip() and (f["notes_key"] is None or f["notes"] == text.strip()):
+        return _summary(doc)            # nothing changed: no command, no commit
     _no_live_job(doc)
     out = bridge.run_cli(["--respect-claims", "set-inputs", doc, "--inputs-file={file:inputs.yaml}"],
                          {"inputs.yaml": yaml.safe_dump(given, allow_unicode=True, sort_keys=False)},
@@ -80,18 +87,6 @@ def save_notes(req: Request) -> dict:
     return _summary(doc)
 
 
-def _plan(lines: list) -> tuple[int, int]:
-    steps, calls = 0, None
-    for line in lines:
-        line = str(line).strip()
-        if _STEP_LINE.match(line):
-            steps += 1
-        m = _CALLS_LINE.match(line)
-        if m:
-            calls = int(m.group(1))
-    return steps, calls or 0
-
-
 @route("POST", "/api/docs/{doc}/redraft")
 def redraft(req: Request) -> dict:
     doc = _doc(req)
@@ -99,8 +94,10 @@ def redraft(req: Request) -> dict:
     yes = b.get("yes", False)
     if not isinstance(yes, bool):
         raise ApiError(400, "yes must be true or false")
-    lines = bridge.run_cli(["replay", doc, "seed"]).get("lines") or []
-    steps, calls = _plan(lines)
+    plan = bridge.run_cli(["replay", doc, "seed"])        # the plan, structured (`replay --json`: steps, calls)
+    lines = plan.get("lines") or []
+    steps = len(plan["steps"]) if isinstance(plan.get("steps"), list) else 0
+    calls = plan["calls"] if isinstance(plan.get("calls"), int) else 0
     if not yes:
         return {"steps": steps, "calls": calls, "lines": lines}
     if not steps:

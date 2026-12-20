@@ -299,7 +299,7 @@ never the template today. `FILE` is a YAML map of the input keys to change; the 
 template's checks apply as in `new`. It reruns nothing: the steps that read the seed go out of date, and `dockitchen
 replay <doc> seed` redrafts. Putting back the inputs the first draft was made from gives that draft's seed again, so
 nothing is out of date. A document not made from a template's inputs (no `recipe/inputs.yaml`, or a seed with no
-template part markers) is refused (exit 2). Under `--json` the object has `doc`, `seed_changed` and `stale` (the
+template part markers) is refused (exit 2). Under `--json` the object has the usual `doc`, `step` and `path`, `seed_changed` and `stale` (the
 steps out of date now). The app's Notes view saves through it, with `--respect-claims`.
 
 ### `dockitchen docs`

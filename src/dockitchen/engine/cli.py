@@ -1298,6 +1298,7 @@ def cmd_replay(args) -> int:
             what = " ".join(x for x in (s.action, s.scope, s.target) if x)
             print(f"{sid}  {what}  ({_calls(rp.model_calls(s))})")
         print(_calls(plan.model_calls))
+        jsonout.put(steps=list(plan.steps))
         print("nothing run; rerun with --yes to run it")
         return OK
     if not plan.steps:

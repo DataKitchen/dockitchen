@@ -39,6 +39,14 @@ def views(doc: str, changed: bool = False) -> str:
             f'<a href="{base}/read" aria-current="page">Read</a></nav>')
 
 
+def _changed(doc: str) -> bool:
+    """The Notes link's dot; a document whose steps cannot be read still reads, without it."""
+    try:
+        return doc_notes.changed(doc)
+    except Exception:  # noqa: BLE001 - the dot is a hint, the page is the point
+        return False
+
+
 def step_exists(root, step: str) -> bool:
     steps = root / "recipe" / "steps"
     return step == heads.SEED or (steps.is_dir() and any(steps.glob(f"{step}-*.md")))
@@ -60,7 +68,7 @@ def _page(doc: str, step: str | None) -> Raw:
             raise ApiError(404, f"no step {step} in {doc}")
         text, _shown = page_text(root, step)
         body = render_page(text, doc, step, image_base=f"/docs/{doc}/canvas", back=f"/docs/{quote(doc)}")
-        body = body.replace("<body>", "<body>" + views(doc, doc_notes.changed(doc)), 1)
+        body = body.replace("<body>", "<body>" + views(doc, _changed(doc)), 1)
     return Raw(body.encode("utf-8"), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
 
 

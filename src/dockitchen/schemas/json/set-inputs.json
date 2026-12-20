@@ -26,6 +26,18 @@
   "doc": {
    "type": "string"
   },
+  "step": {
+   "type": "string",
+   "description": "the document's current step after the command (`seed` before its first step)"
+  },
+  "path": {
+   "type": "string",
+   "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
+  },
+  "url": {
+   "type": "string",
+   "description": "while `dockitchen serve --single-user` runs on the workspace: the step's page in the app (`http://127.0.0.1:<port>/docs/<doc>/steps/<step>`), also printed as the line `open: <url>` before the step line; left out when no such server runs"
+  },
   "seed_changed": {
    "type": "boolean",
    "description": "the seed was rewritten (false: the inputs give the same seed)"

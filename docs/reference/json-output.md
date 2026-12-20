@@ -130,11 +130,11 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `publish-queue process` | `publish-queue-process.json` | a list: `file`, `doc`, `target`, `status`, and more as they apply |
 | `publish-queue request` | `publish-queue-request.json` | `file`, `doc`, `target`, `step`, `doc_sha`, `saved_with`, `commit`, `pushed` |
 | `publish` | `publish.json` | `file`, `doc`, `target`, `status`, `step`, `path`, `calls`, `stop`, `record`, `commit`, `pushed` |
-| `replay` | `replay.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `replay` | `replay.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed`; the plan (no `--yes`) also `steps`, the steps it would run |
 | `retarget` | `retarget.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `run` | `run.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `save-template` | `save-template.json` | `template`, `version`, `commit`, `pushed` |
-| `set-inputs` | `set-inputs.json` | `doc`, `seed_changed`, `stale` |
+| `set-inputs` | `set-inputs.json` | `doc`, `step`, `path`, `seed_changed`, `stale` |
 | `site build` | `site-build.json` | `pages`, `out` |
 | `site check` | `site-check.json` | `ok`, `problems`, `unchecked` |
 | `site workflow` | `site-workflow.json` | (none) |
