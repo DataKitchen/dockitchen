@@ -123,3 +123,9 @@ def stop(data_dir: Path | None = None) -> None:
         if server is not None:
             LOG.info("Stopping embedded PostgreSQL (data: %s)", key)
             server.cleanup()
+            # pgserver forgets its in-process handle only when it stops the postmaster itself. When another process
+            # still held it (a backup beside a live server), the stale handle stays cached here and a later start in
+            # this process would get its old socket after that postmaster stopped: drop it.
+            cls = type(server)
+            with cls._lock:
+                cls._instances.pop(key, None)
