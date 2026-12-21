@@ -380,7 +380,7 @@ def test_backup_restore_roundtrip(request, tmp_path, monkeypatch, capsys):
         pre = list(state.glob("pre-restore-*"))
         assert len(pre) == 1 and (pre[0] / "pgdata").is_dir() and (pre[0] / "session.key").is_file()
         for name in ("session.key", "token.key"):
-            assert stat.S_IMODE((state / name).stat().st_mode) == 0o600
+            assert os.name == "nt" or stat.S_IMODE((state / name).stat().st_mode) == 0o600      # no 0600 on Windows
 
         prepared = server_mod.prepare(cfg)
         app = server_mod.create_app(cfg, executor=prepared.executor, keys=prepared.keys)
