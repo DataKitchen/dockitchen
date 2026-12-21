@@ -152,6 +152,8 @@ def _check(doc: str, step: str, dest: str) -> dict:
 
 
 _NEEDS = re.compile(r"^\w+ needs (\w+): (.*)$")
+_SETTING = re.compile(r"\bneeds setting: (\w+)")
+_NOISE = re.compile(r"^(warning: DOCKITCHEN_TRUST=all.*|step s\S+: .*)$")    # lines that are not the reason
 
 
 def plain(problem: str, label: str) -> str:
@@ -159,6 +161,9 @@ def plain(problem: str, label: str) -> str:
     problem = " ".join(str(problem).split())
     if problem.startswith("target must be one of"):
         return f"{label} cannot be published from here. Ask whoever set up this workspace."
+    m = _SETTING.search(problem)
+    if m:           # a publisher's own refusal at publish time ("answer_draft needs setting: topic")
+        return f'{label} needs a {m.group(1)} setting: add "{m.group(1)}: ..." in Notes and publish again.'
     m = _NEEDS.match(problem)
     if m:
         return f"{label} is missing a setting: {m.group(1)} ({m.group(2)}). Add it to the destination's file."
@@ -202,7 +207,63 @@ def _history(doc: str) -> list[dict]:
             rows.insert(0, {"target": str(req.get("target")), "label": publish_label(str(req.get("target"))),
                             "at": req.get("requested_at"), "url": None, "path": None, "head": req.get("head"),
                             "pending": True})
-    return rows
+    return _merge_failed(rows, _failed(doc, rows))
+
+
+def _reason(result: dict) -> str:
+    """A failed publish job's reason: the record's error (else the result's), without the trust warning and the
+    step line, its last `error:` line first, at most 300 characters."""
+    rec = result.get("record") if isinstance(result.get("record"), dict) else {}
+    text = str(rec.get("error") or result.get("error") or "\n".join(str(x) for x in result.get("lines") or []))
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not _NOISE.match(ln.strip())]
+    errs = [ln for ln in lines if ln.startswith("error:")]
+    out = (errs[-1][len("error:"):].strip() if errs else (lines[0] if lines else "it stopped without saying why"))
+    out = re.sub(r"^(failed \S+ -> \S+: )", "", out)
+    return out if len(out) <= 300 else out[:299] + "…"
+
+
+def _failed(doc: str, rows: list[dict]) -> list[dict]:
+    """Publish jobs on `doc` that ended without publishing, newest first, each only if no publish to the same
+    destination came after it: {target, label, at, failed: True, error}."""
+    from dockitchen import jobs
+    from dockitchen.library import publish_label
+    folder = bridge.root() / jobs.DIR
+    if not folder.is_dir():
+        return []
+    last_ok = {}
+    for r in rows:
+        if not r.get("pending") and not r.get("failed"):
+            last_ok[r["target"]] = max(str(r["at"] or ""), last_ok.get(r["target"], ""))
+    out, seen = [], set()
+    for d in sorted((p for p in folder.iterdir() if p.is_dir() and jobs.ID_RE.fullmatch(p.name)), reverse=True):
+        try:
+            job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if job.get("doc") != doc or job.get("tool") != "publish" or job.get("status") in jobs.LIVE:
+            continue
+        try:
+            result = json.loads((d / "result.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result = {}
+        if job.get("status") == "done" and job.get("code") == 0:
+            continue
+        target = str(result.get("target") or (result.get("record") or {}).get("target") or "")
+        at = job.get("finished_at") or job.get("started_at")
+        if not target or target in seen or str(at or "") <= last_ok.get(target, ""):
+            continue
+        seen.add(target)
+        label = publish_label(target)
+        out.append({"target": target, "label": label, "at": at, "url": None, "path": None, "head": None,
+                    "pending": False, "failed": True, "error": plain(_reason(result), label)})
+    return out
+
+
+def _merge_failed(rows: list[dict], failed: list[dict]) -> list[dict]:
+    """The failed rows among the others by time, newest first; pending requests stay on top."""
+    pending = [r for r in rows if r.get("pending")]
+    rest = sorted([r for r in rows if not r.get("pending")] + failed, key=lambda r: str(r["at"] or ""), reverse=True)
+    return pending + rest
 
 
 def _published_at(history: list[dict], how: str, head: str | None) -> str | None:
