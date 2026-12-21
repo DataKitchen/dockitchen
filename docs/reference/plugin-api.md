@@ -205,6 +205,6 @@ assert contract.check_backend("my-backend") == []
 
 ## Schemas
 
-Copies of the published JSON Schemas are in [`schemas/`](schemas/): `manifest.schema.json`,
+Copies of the published JSON Schemas are in [`schemas/`](https://github.com/DataKitchen/dockitchen/tree/main/docs/reference/schemas): `manifest.schema.json`,
 `step-message.schema.json`, `findings.schema.json` and `template.schema.json` (the template file). A test keeps them
 equal to the files in the package, `dockitchen/plugins/schemas/` and `dockitchen/engine/template_schema.json`.

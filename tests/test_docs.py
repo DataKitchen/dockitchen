@@ -479,3 +479,23 @@ def test_team_and_connect_pages_links_resolve_and_are_clean():
         assert max(len(line) for line in text.splitlines()) <= 120, f"{page} has a line longer than 120 characters"
         assert not re.search(r"datakitchen", text, re.I), f"{page} names a company"
         assert "TBD" not in text
+
+
+def test_every_docs_page_is_in_the_site_nav():
+    """The docs site (mkdocs.yml) lists every page in docs/, and nothing that is not there."""
+    import yaml
+
+    def pages(node):
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, list):
+            for n in node:
+                yield from pages(n)
+        elif isinstance(node, dict):
+            for v in node.values():
+                yield from pages(v)
+
+    cfg = yaml.load((ROOT / "mkdocs.yml").read_text(), Loader=yaml.BaseLoader)    # BaseLoader: skips the !!python tag
+    listed = sorted(pages(cfg["nav"]))
+    on_disk = sorted(p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md"))
+    assert listed == on_disk

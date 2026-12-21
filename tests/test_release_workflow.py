@@ -104,7 +104,7 @@ def test_pyproject_metadata():
     meta = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert meta["readme"] == "README.md"
     assert meta["urls"] == {"Homepage": REPO, "Source": REPO, "Changelog": f"{REPO}/blob/main/CHANGELOG.md",
-                            "Issues": f"{REPO}/issues"}
+                            "Issues": f"{REPO}/issues", "Documentation": "https://datakitchen.github.io/dockitchen/"}
     assert "Programming Language :: Python :: 3.11" in meta["classifiers"]
     assert meta["authors"] == [{"name": "DocKitchen contributors"}]
 
@@ -112,7 +112,7 @@ def test_pyproject_metadata():
 def test_readme_starts_with_the_laptop_install():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     first = re.search(r"^## (.+)$", text, re.M)[1]
-    assert first == "Try it on your laptop"
+    assert first == "Try it in five minutes"
     assert ("curl -LsSf https://github.com/DataKitchen/dockitchen/releases/latest/download/install.sh | sh") in text
     assert ('powershell -ExecutionPolicy ByPass -c "irm '
             'https://github.com/DataKitchen/dockitchen/releases/latest/download/install.ps1 | iex"') in text
@@ -132,5 +132,5 @@ def test_wheel_metadata_and_data(tmp_path):
         names = z.namelist()
         meta = z.read(next(n for n in names if n.endswith(".dist-info/METADATA"))).decode()
     assert f"Project-URL: Source, {REPO}" in meta
-    assert "Try it on your laptop" in meta              # the README is the long description
+    assert "Try it in five minutes" in meta              # the README is the long description
     assert any(n.startswith("dockitchen/data/starter/") for n in names)

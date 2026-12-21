@@ -44,6 +44,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/DataKitchen/dockitchen"
+Documentation = "https://datakitchen.github.io/dockitchen/"
 Source = "https://github.com/DataKitchen/dockitchen"
 Changelog = "https://github.com/DataKitchen/dockitchen/blob/main/CHANGELOG.md"
 Issues = "https://github.com/DataKitchen/dockitchen/issues"

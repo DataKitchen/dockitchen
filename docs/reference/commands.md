@@ -261,7 +261,7 @@ record the documents again (the command says so when a prompt, document or input
 2. writes `recipe/lock.yaml` when it is missing;
 3. moves `current` (as `main`) and `heads` from the state file to `heads.yaml`, moves `current_md_sha` to your own
    `.state/<user>.yaml` (never committed), and drops `last_step_id` (see
-   [main and your current version](document-files.md#headsyaml-and-stateuseryaml-main-and-your-current-version));
+   [main and your current version](document-files.md#main-and-your-current-version-headsyaml-and-state));
 4. takes `current.md`, `current.html`, `current.files.json` and `graph.md` out of git (`git rm --cached`: they stay on
    disk). Add `<docs>/*/current.*`, `<docs>/*/graph.md` and `<docs>/*/.state/` to the workspace's `.gitignore` first
    (`dockitchen init` writes them for a new workspace), or the next `git add -A` tracks them again.

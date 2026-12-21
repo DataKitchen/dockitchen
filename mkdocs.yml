@@ -1,0 +1,82 @@
+# The user docs site: https://datakitchen.github.io/dockitchen/ (built by .github/workflows/docs.yml).
+# Only docs/ is published; internal plans live elsewhere.
+site_name: DocKitchen
+site_description: "DocKitchen: Repeatable content, made by your team with AI."
+site_url: https://datakitchen.github.io/dockitchen/
+repo_url: https://github.com/DataKitchen/dockitchen
+repo_name: DataKitchen/dockitchen
+edit_uri: edit/main/docs/
+docs_dir: docs
+strict: true
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+      # GitHub's anchors, so a link that works on github.com works on the site (tests/test_docs.py checks them).
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}}
+  - pymdownx.highlight
+  - pymdownx.superfences
+validation:
+  links:
+    anchors: warn
+    absolute_links: relative_to_docs
+    unrecognized_links: warn
+# The same sections as docs/README.md. tests/test_docs.py checks that every page is in it.
+nav:
+  - Home: README.md
+  - Try it:
+      - Install on your laptop: how-to/install-on-your-laptop.md
+  - Use it:
+      - The web app: how-to/use-the-app.md
+      - Claude Code: how-to/use-it-from-ai-tools.md
+      - Comment and claim: how-to/comment-and-claim.md
+      - Start from the example: how-to/start-from-the-example.md
+      - Set it up for a team: how-to/set-it-up-for-a-team.md
+      - Connect a repo: how-to/connect-a-repo.md
+  - Run a server:
+      - Running a server: server/README.md
+      - Install: server/install.md
+      - Sign-in: server/sign-in.md
+      - People and roles: server/people.md
+      - Upgrade: server/upgrade.md
+      - Back up and restore: server/backup.md
+      - Models and budgets: server/models.md
+      - Publishing and CI: server/publishing.md
+      - Notifications: server/notifications.md
+  - Author templates:
+      - Test a template: how-to/test-a-template.md
+      - Write a reviewer: how-to/write-a-reviewer.md
+      - Write a step: how-to/write-a-step.md
+      - Write a destination: how-to/write-a-destination.md
+      - Share settings across your organization: how-to/share-settings-across-your-organization.md
+      - How organization packs work: explanation/organization-packs.md
+      - Make many documents: how-to/make-many-documents.md
+      - Workspaces: how-to/workspaces.md
+      - Connect a model: how-to/connect-a-model.md
+      - Run DocKitchen in CI: how-to/run-dockitchen-in-ci.md
+      - Running without a server: how-to/run-without-a-server.md
+  - Reference:
+      - MCP tools: reference/mcp-tools.md
+      - Commands: reference/commands.md
+      - JSON output: reference/json-output.md
+      - Workspace file: reference/workspace-file.md
+      - Org pack file: reference/org-pack-file.md
+      - User config: reference/user-config.md
+      - Document files: reference/document-files.md
+      - Plugin API: reference/plugin-api.md
