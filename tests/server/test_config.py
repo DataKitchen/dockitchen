@@ -85,11 +85,11 @@ def test_models_block_parsed(tmp_path):
     assert cfg.models.backend == "anthropic" and cfg.models.secret == "DK_TEAM_KEY"
 
 
-EC2 = "instance: dk\nport: 8080\nbind: 127.0.0.1\npublic_url: https://dockitchen.datakitchen.io\n"
+NGINX = "instance: dk\nport: 8080\nbind: 127.0.0.1\npublic_url: https://docs.example.com\n"
 
 
 def test_nginx_deployment_trusted_proxies(tmp_path):
-    p = write(tmp_path, EC2 + f"state_dir: {tmp_path}/s\ntrusted_proxies: [127.0.0.1]\n")
+    p = write(tmp_path, NGINX + f"state_dir: {tmp_path}/s\ntrusted_proxies: [127.0.0.1]\n")
     cfg = config.load(ns(p), {})
     config.validate(cfg)
     assert cfg.host == "127.0.0.1" and cfg.port == 8080 and cfg.trusted_proxies == ("127.0.0.1",)

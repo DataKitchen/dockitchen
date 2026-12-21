@@ -207,11 +207,6 @@ def _is_text(f: Path) -> bool:
     return b"\0" not in f.read_bytes()
 
 
-# docs/superpowers/ is internal build notes (plans, specs), not product. It is removed or moved before DocKitchen goes
-# public in Step 2.7; until then the scan skips it. This is the only folder excluded.
-INTERNAL_NOTES = "docs/superpowers/"
-
-
 # Files the text scan skips, each with its reason. plugin_host.py's docstring names an old workspace folder; the file
 # can't change by a byte.
 PINNED = {"src/dockitchen/engine/plugin_host.py": "byte-pinned; its hash feeds every recorded image step"}
@@ -245,7 +240,7 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
             if not f.is_file() or "__pycache__" in f.parts or not _is_text(f):
                 continue
             rel = f.relative_to(root).as_posix()
-            if rel in PINNED or rel == THIRD_PARTY or rel.startswith(INTERNAL_NOTES):
+            if rel in PINNED or rel == THIRD_PARTY:
                 continue
             if f.suffix == ".json":
                 out += _json_hits(rel, f.read_text())
@@ -382,3 +377,62 @@ def test_google_secret_scan_catches_planted_names(tmp_path):
     (tmp_path / "g.py").write_text('LOG.info("x %s", code)\naudit.record(s, "signin", a, t=id_token[:4])\n'
                                    'audit.record(s, "signin_failed", a, reason=e.code)\nprint(client)\n')
     assert secret_sink_hits(tmp_path, ("g.py",)) == ["g.py:1: code", "g.py:2: id_token", "g.py:4: client"]
+
+
+# ---- Every tracked file (0.6 Part A): the repo is public, so no internal operating detail anywhere in it, tests and
+# CI included. Internal hosts, tailnet names, home folders, Slack ids, live-looking tokens. Customer names come from
+# the DOCKITCHEN_LEAK_WORDS secret (one per line), kept out of this public file; without it that part is skipped.
+INTERNAL = {
+    "internal host": re.compile(r"\b[a-z0-9-]+\.datakitchen\.io\b", re.I),
+    "tailnet name": re.compile(r"\.ts\.net\b|\btail[0-9a-f]{6,}\b"),
+    "home folder": re.compile(r"/Users/(?!(?:me|you|someone|jo\.acmecorp)\b)[A-Za-z][^/\s\"'`)]*"),
+    "Slack id": re.compile(r"\b[CGU]0[A-Z0-9]{8,10}\b"),
+    "token": re.compile(r"\bxox[abpr]-[0-9]{6,}|\bghp_[A-Za-z0-9]{30,}|\bAKIA[0-9A-Z]{16}\b|"
+                        r"\bsk-ant-(?:api|oat)\d\d-[A-Za-z0-9_-]{40,}"),
+}
+TRACKED_SKIP = {THIRD_PARTY, "uv.lock"}
+
+
+def _tracked(root: Path) -> list[str]:
+    import subprocess
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
+    return [p for p in out.decode().split("\0") if p]
+
+
+def internal_hits(root: Path, files: list[str], words: list[str]) -> list[str]:
+    pats = dict(INTERNAL)
+    if words:
+        pats["listed name"] = re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + r")\b", re.I)
+    out = []
+    for rel in files:
+        f = root / rel
+        if rel in TRACKED_SKIP or not f.is_file() or not _is_text(f):
+            continue
+        for no, line in enumerate(f.read_text(errors="replace").splitlines(), 1):
+            for label, pat in pats.items():
+                if pat.search(line):
+                    out.append(f"{rel}:{no}: {label}")
+    return out
+
+
+def _leak_words() -> list[str]:
+    import os
+    return [w.strip() for w in os.environ.get("DOCKITCHEN_LEAK_WORDS", "").splitlines() if w.strip()]
+
+
+def test_no_internal_detail_in_tracked_files():
+    if not (ROOT / ".git").exists():
+        pytest.skip("not a git checkout")
+    found = internal_hits(ROOT, _tracked(ROOT), _leak_words())
+    assert not found, "internal detail in a tracked file (the repo is public):\n" + "\n".join(found)
+
+
+def test_internal_scan_catches_planted_detail(tmp_path):
+    # Planted values are built from pieces, so this file passes its own scan.
+    host, tail, home, slack, tok = "dk." + "datakitchen.io", "tail" + "1a2b3c.ts" + ".net", "/Us" + "ers/jane.doe", \
+        "C0" + "ABCDEF123", "xo" + "xb-123456789-x"
+    (tmp_path / "a.md").write_text(f"see https://{host}/x\nmac.{tail}\n{home}/x\nchannel {slack}\n{tok}\n"
+                                   "/Users/me/acme-pack\nAcme Pharma Corp\nhttps://datakitchen.io/ and DataKitchen/dockitchen\n")
+    found = internal_hits(tmp_path, ["a.md"], ["Acme Pharma"])
+    assert found == ["a.md:1: internal host", "a.md:2: tailnet name", "a.md:3: home folder", "a.md:4: Slack id",
+                     "a.md:5: token", "a.md:7: listed name"]

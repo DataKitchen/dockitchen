@@ -425,8 +425,8 @@ def _anchors(md: str) -> set[str]:
 
 def test_every_relative_link_in_the_docs_resolves():
     """Every relative link in docs/ (and the top-level docs) names a file that exists, and an anchor the target's
-    headings make. docs/superpowers holds working notes, not user docs, and is left out."""
-    pages = [p for p in (ROOT / "docs").rglob("*.md") if "superpowers" not in p.parts]
+    headings make."""
+    pages = list((ROOT / "docs").rglob("*.md"))
     pages += [ROOT / "SECURITY.md", ROOT / "CHANGELOG.md", ROOT / "skills" / "dockitchen" / "SKILL.md"]
     broken = []
     for page in pages:
