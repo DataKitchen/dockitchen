@@ -106,10 +106,13 @@ What one publish does, holding a lock on the clone so two publishes never mix:
 1. Checks the clone: it must be on the `push` branch, with no uncommitted changes to tracked files and no commits the
    remote lacks. A website repo with a `package.json` also needs `node` and its packages (`npm ci` run in the clone).
 2. Fetches, and rebases the clone onto the remote branch, so files other people pushed are kept.
-3. Runs the destination, which writes the post and its images.
-4. Stages only the files that changed in the clone during step 3. Nothing else in the clone is ever committed.
-5. Commits them as `Publish <doc> to <target> (requested by <name>)`. The author is the person who pressed Publish;
-   the committer is the clone's own git identity.
+3. Runs the destination, which writes the post and its images and says which files it wrote.
+4. Stages only the files the destination says it wrote: the post, its images, and the WebP and `-400`/`-800` copies
+   the site's image script makes beside each image. Nothing else in the clone is ever committed. A new file anything
+   else puts in the clone meanwhile (another program's temp file) is left alone, uncommitted. If a tracked file
+   outside that set changed, the publish fails, names it, and puts the clone back; nothing is pushed.
+5. Commits them as `Publish <doc> to <target> (requested by <name>)`, with a `DocKitchen-Publish:` trailer. The
+   author is the person who pressed Publish; the committer is the clone's own git identity.
 6. Pushes to the branch. If someone pushed in the meantime, it rebases once and pushes again. It never force-pushes.
 
 When any step fails, the publish fails with a message that says why (for example the conflicting files, or what the
@@ -117,6 +120,26 @@ remote said when it refused the push), the clone is put back as it was before, a
 A failed sync or push also raises the `git_sync_failed` alert to the `notify:` rules (see
 [Notifications](notifications.md)), once per distinct failure: the same refusal on the next publish is not told
 again, and a later publish that pushes clears it. Fix the cause, then publish again.
+
+### A cancelled publish
+
+Cancelling a publish job sends it SIGTERM: the publish puts the clone back before it ends, as for a failure. A publish
+that is killed outright (SIGKILL, a crash, a reboot) cannot; it leaves `dockitchen-publish.marker` in the clone's git
+dir. The next website publish sees the marker and cleans up first: it aborts a rebase left in progress, removes a
+stale `.git/index.lock`, puts tracked files back, drops the killed publish's own unpushed commit (one with the
+`DocKitchen-Publish:` trailer) and deletes the files it added. It never discards a commit DocKitchen did not make:
+if the clone holds one that is not on the remote, the publish fails, says so, and raises `git_sync_failed`.
+
+To clean up by hand, as the service account in the clone:
+
+```sh
+git rebase --abort                       # only if a rebase is in progress
+git status                               # what is changed or new
+git log origin/main..HEAD                # commits the remote lacks: keep or push any that are not DocKitchen's
+git reset --hard origin/main             # back to the remote branch (after fetching)
+git clean -n                             # list untracked files; delete the ones a publish left
+rm .git/dockitchen-publish.marker
+```
 
 The result says it was pushed: the web app's Publish box shows the commit, and `request_publish`'s `job_result` has
 `pushed`, `site_commit`, `branch`, `url` and the note "the site deploys in a few minutes". The page address comes

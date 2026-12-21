@@ -228,6 +228,19 @@ def test_site_push_failure_raises_git_sync_failed(tmp_path, monkeypatch):
     assert "tok3n" not in text and "user:" not in text
 
 
+def test_the_site_alert_quotes_the_whole_reason_when_the_error_tail_lost_it(tmp_path, monkeypatch):
+    """The record's `error` is a stderr tail that can cut the MARK line off; `site_error` keeps the reason whole."""
+    import json
+    monkeypatch.setenv("DOCKITCHEN_SITE_REPO", "/srv/site")
+    (tmp_path / "result.json").write_text(json.dumps({"target": "blog", "record": {
+        "status": "failed", "site_sync_failed": True, "error": "...ses/x/y/z and so on, an arbitrary fragment",
+        "site_error": "website push failed: the push to origin was refused: protected branch. Nothing was published"}}))
+    got = []
+    _bare_executor(tmp_path, got)._site_sync_alert("j1", "alpha", "Ana")
+    (event, text), = got
+    assert "protected branch" in text and "arbitrary fragment" not in text
+
+
 def test_other_publish_failures_raise_no_git_sync_alert(tmp_path):
     import json
     (tmp_path / "result.json").write_text(json.dumps({"target": "blog", "record": {

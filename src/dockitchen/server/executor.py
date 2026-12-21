@@ -336,7 +336,7 @@ class Executor:
             if not isinstance(rec, dict):
                 return
             if rec.get("site_sync_failed"):
-                self._alert_git_sync_failed(doc, name, str(rec.get("error") or ""))
+                self._alert_git_sync_failed(doc, name, str(rec.get("site_error") or rec.get("error") or ""))
             elif rec.get("pushed") is True:
                 self._untell(SITE_KEY)
         except Exception as e:      # noqa: BLE001 - the queue goes on
@@ -370,7 +370,10 @@ class Executor:
 
     def _save_told(self, told: dict[str, str]) -> None:
         import json
-        (Path(self.cfg.state_dir) / SYNC_TOLD).write_text(json.dumps(told, sort_keys=True))
+        mark = Path(self.cfg.state_dir) / SYNC_TOLD
+        tmp = mark.with_name(f"{mark.name}.{os.getpid()}.tmp")      # written whole, then renamed: a crash keeps the old
+        tmp.write_text(json.dumps(told, sort_keys=True))
+        os.replace(tmp, mark)
 
     def _tell_once(self, key: str, reason: str) -> bool:
         """Whether `reason` under `key` is new (and now remembered as told). False without notify rules."""
