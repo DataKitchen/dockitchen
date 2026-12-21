@@ -35,6 +35,7 @@ dev = [
     "jsonschema>=4.26.0",
     "playwright>=1.66.0",
     "pytest",
+    "pytest-timeout>=2.4.0",
     "pytest-xdist",
     "ruff",
 ]

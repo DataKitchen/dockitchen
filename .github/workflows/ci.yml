@@ -20,29 +20,53 @@ jobs:
           - os: windows-latest
             python: "3.12"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     # No PYTHONUTF8 here: on Windows, `dockitchen` must run itself again in UTF-8 mode as it does on a user's console.
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # The browser tests that drive the canvas on a clone of the example workspace (tests/app/test_done_when.py).
+      - uses: actions/checkout@v4
+        with:
+          repository: DataKitchen/example-site
+          ref: main
+          ssh-key: ${{ secrets.EXAMPLE_SITE_DEPLOY_KEY }}
+          path: example-site
+          persist-credentials: false
+      - name: Move the example workspace out of the checkout (ruff and pytest scan the checkout)
+        run: mv example-site "$RUNNER_TEMP/example-site"
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
+      # The tests commit with git's implicit identity, as on a developer's machine; it takes the name from the account's
+      # full name, which the hosted Linux runner's account lacks ("empty ident name").
+      - name: Give the runner account a full name
+        if: runner.os == 'Linux'
+        run: sudo usermod -c "CI Runner" "$(id -un)"
       - run: uv sync --locked
       - run: uv run ruff check
-      - run: uv run pytest -q -n auto
+      - name: Install the Playwright browser
+        run: uv run playwright install chromium
+      # --timeout: a test that hangs fails on its own, with its stack, instead of holding the job.
+      - run: uv run pytest -q -n auto -p no:cacheprovider --timeout=300 -rfE
+        env:
+          DOCKITCHEN_EXAMPLE_SITE: ${{ runner.temp }}/example-site
 
   # Starts `dockitchen serve --single-user` (a generated config, an owner seeded with `admin add --password-stdin`)
   # and drives its MCP over streamable HTTP with the official MCP SDK and a personal access token. Also checks that
   # docs/reference/mcp-tools.md is the server's own tools/list.
   serve-mcp:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
+      - name: Give the runner account a full name (git's implicit identity; see the test job)
+        run: sudo usermod -c "CI Runner" "$(id -un)"
       - run: uv sync --locked
       - name: MCP docs match the server's tools/list
         run: uv run python scripts/build_mcp_docs.py --check
@@ -53,6 +77,7 @@ jobs:
   # example; don't loosen the check.
   example-site:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

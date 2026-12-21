@@ -50,8 +50,9 @@ ME = Requester("aarthy", "Aarthy", "aarthy@example.com", "mcp")
 T0 = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)
 
 
-def git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+def git(root: Path, *args: str, env: dict | None = None) -> str:
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True,
+                          env={**os.environ, **env} if env else None).stdout
 
 
 def build_ws(base: Path, monkeypatch=None):
@@ -59,8 +60,8 @@ def build_ws(base: Path, monkeypatch=None):
     for doc in ("beta", "gamma"):
         json_cases._must(["new", doc, "--template", "post", "--input", f"title={doc}", "--input", "audience=x"],
                          f.env, f.root)
-    git(f.root, "add", "-A")
-    git(f.root, "commit", "-qm", "more docs")
+    git(f.root, "add", "-A", env=f.env)
+    git(f.root, "commit", "-qm", "more docs", env=f.env)        # as the fixture's git user (its $HOME's .gitconfig)
     return f
 
 
