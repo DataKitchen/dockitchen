@@ -105,6 +105,13 @@ A new command, the laptop front door:
   provider's own domain. Links open in a new tab.
 - Save makes one cheap check call to that provider; a bad key shows the provider's reason in plain words and saves
   nothing.
+- **Claude Code as a fourth choice** (product owner, 2026-12-21). When a `claude` program is on the PATH and at
+  least the version the existing `claude-cli` backend requires, the screen also offers "Use Claude Code (your Claude
+  subscription)", with no key to paste. Choosing it runs one cheap `claude -p` call as the check; if Claude Code is
+  not signed in, the screen says to run `claude` once and sign in, then try again. It uses the existing `claude-cli`
+  backend unchanged (no tools, empty working folder) and spends the writer's Claude plan, not API credit; the screen
+  says so in one line. The dollar cost line shows calls only for this backend. When `claude` is not installed the
+  choice is not shown.
 - The key is stored in the instance's secrets file (outside the workspace, mode 0600; on Windows the user profile's
   ACL), read into the server's environment on start, and never written to the workspace, a log, a job record or the
   browser. *(builder's call: OS keychain instead, if it can be done on all three platforms without a prompt.)*
