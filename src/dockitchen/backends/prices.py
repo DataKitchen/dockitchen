@@ -1,4 +1,5 @@
-"""Anthropic model prices, USD per million tokens: (input, output, cache read). Cache write is 1.25x input.
+"""Model prices, USD per million tokens: (input, output, cache read). Cache write is 1.25x input (Anthropic's rule;
+the litellm backend reports no cache writes).
 
 The dollar-billed backends (`anthropic`, `litellm`) price their calls here, and under a server job (DOCKITCHEN_SERVER_JOB,
 set by server/executor.py) both refuse a model this file cannot price before any request (`refuse_unpriced`), so no
@@ -12,6 +13,14 @@ PRICES = {
     "claude-opus-5-5": (4.0, 20.0, 0.20),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
     "claude-fable-5-2": (8.0, 40.0, 0.20),
+    # The first-run screen's OpenAI and Gemini defaults (providers.py), keyed as litellm names them. Standard tier,
+    # short-context rates, checked 2026-12-20.
+    # https://developers.openai.com/api/docs/pricing (2026-12-20)
+    "openai/gpt-6.2-sol": (2.0, 10.0, 0.10),
+    "openai/gpt-6-luna": (0.10, 0.50, 0.01),
+    # https://aistudio.google.com/docs/pricing (2026-12-20); paid tier, text input
+    "gemini/gemini-4-neon": (3.0, 15.0, 0.15),
+    "gemini/gemini-3.5-flash-lite": (0.30, 2.50, 0.03),
 }
 CACHE_WRITE_FACTOR = 1.25
 SERVER_JOB = "DOCKITCHEN_SERVER_JOB"      # set in the env of every job worker the server starts (server/executor.py)
