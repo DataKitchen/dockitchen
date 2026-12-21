@@ -1,6 +1,7 @@
 """The Settings API (Step 2.5, Task 6).
 
-    GET  /api/settings              {reviewers, voices, image_styles, git, models, access}
+    GET  /api/settings              {reviewers, voices, image_styles, git, models, access}; on a laptop-mode server
+                                    `models.ai_model` is {id, label} of the chosen provider (null before one)
     POST /api/settings/models       {writer?, judge?}: runs `dockitchen connect model --set-role` for each. On a server
                                     (`dockitchen serve`) the models are the server's setting: only an admin may change
                                     them (403 and a `denied` audit row for anyone else), the change is checked as the
@@ -178,7 +179,11 @@ def _server_models(req: Request) -> dict:
     for v in (*cur.values(), *(() if laptop else (builtin_model("writer"),))):
         if v not in choices:
             choices.append(v)
-    return {**cur, "choices": choices, "server": True, "editable": req.account.role == "admin"}
+    out = {**cur, "choices": choices, "server": True, "editable": req.account.role == "admin"}
+    if laptop:                  # 0.5.3: the "AI model" card (absent on every other server, as in 0.5.2)
+        from dockitchen.app.api.setup import current_provider
+        out["ai_model"] = current_provider(cfg)
+    return out
 
 
 @route("GET", "/api/settings")

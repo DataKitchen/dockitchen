@@ -255,7 +255,7 @@ def add_route(app: FastAPI, r: routes.Route) -> None:
 
 def shell(web: Web, csrf: str, instance: str, role: str = "user") -> str:
     """The page shell: `index.html` with the assets of `static/pages/` after `<!--DK:PAGES-->`, the session's CSRF
-    token, the instance's name and the account's role as `<meta>` tags."""
+    token, the instance's name and the account's role as `<meta>` tags, and `dk-laptop` on a laptop-mode server."""
     f = web.static / "index.html"
     text = f.read_text(encoding="utf-8") if f.is_file() else FALLBACK_SHELL
     tags = routes.asset_tags("pages", web.static)
@@ -263,6 +263,8 @@ def shell(web: Web, csrf: str, instance: str, role: str = "user") -> str:
     metas = (f'<meta name="dk-csrf" content="{html.escape(csrf, quote=True)}">\n'
              f'<meta name="dk-instance" content="{html.escape(instance, quote=True)}">\n'
              f'<meta name="dk-role" content="{html.escape(role, quote=True)}">')
+    if getattr(web.cfg, "laptop", False):       # 0.5.3: the app checks for the key screen before its first page
+        metas += '\n<meta name="dk-laptop" content="1">'
     if _TOKEN_META.search(text):
         return _TOKEN_META.sub(lambda _m: metas, text, count=1)
     return text.replace("</head>", metas + "\n</head>", 1)
@@ -431,6 +433,8 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
             continue
         add_route(app, r)
     for pattern in routes.PAGES:
+        if pattern in routes.LAPTOP_PAGES and not cfg.laptop:
+            continue
         add_page(app, pattern)
     add_preview(app)
     app.mount("/static", _Static(static), name="static")
