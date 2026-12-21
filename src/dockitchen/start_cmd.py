@@ -304,15 +304,12 @@ class Child:
         self.port = port
         self.ready = threading.Event()
         self.tail: collections.deque[str] = collections.deque(maxlen=20)
-        kw: dict = {}
-        if portable.WINDOWS:
-            kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            kw["start_new_session"] = True
-        self.proc = subprocess.Popen(
+        # its own process group (Windows: CREATE_NEW_PROCESS_GROUP and a job object), so the terminal's Ctrl-C
+        # reaches only this process, which then stops the server cleanly
+        self.proc = portable.popen_group(
             portable.dockitchen_cmd("serve", "--config", str(config)), cwd=str(home),
             env=portable.dockitchen_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, **kw)
+            stderr=subprocess.STDOUT)
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
 
