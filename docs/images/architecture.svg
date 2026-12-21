@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>How DocKitchen fits together</title>
+  <desc>People use the web app or Claude Code. Both reach the DocKitchen server, which runs jobs that call your AI models, and keeps every document as steps in a Git workspace. Publishing sends a finished version to destinations such as a website repo.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5b6472"/>
+    </marker>
+    <style>
+      .t{font-size:20px;font-weight:700;fill:#0f172a}
+      .h{font-size:17px;font-weight:700;fill:#0f172a}
+      .s{font-size:14px;fill:#334155}
+      .c{font-size:13px;fill:#64748b}
+      .l{stroke:#5b6472;stroke-width:2;fill:none;marker-end:url(#a)}
+      .lab{font-size:13px;fill:#475569}
+    </style>
+  </defs>
+  <rect width="1200" height="660" fill="#f8fafc"/>
+  <text x="40" y="48" class="t">How DocKitchen fits together</text>
+  <text x="40" y="74" class="c">One server for the team. Every document is a list of steps in Git.</text>
+
+  <!-- People -->
+  <rect x="40" y="110" width="230" height="420" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="60" y="142" class="h">Your team</text>
+  <rect x="60" y="164" width="190" height="104" rx="10" fill="#eef6ff" stroke="#93c5fd"/>
+  <text x="76" y="192" class="h">Web app</text>
+  <text x="76" y="216" class="s">Brief, canvas, review</text>
+  <text x="76" y="236" class="s">points, comments,</text>
+  <text x="76" y="256" class="s">Publish</text>
+  <rect x="60" y="290" width="190" height="104" rx="10" fill="#eef6ff" stroke="#93c5fd"/>
+  <text x="76" y="318" class="h">Claude Code</text>
+  <text x="76" y="342" class="s">and other MCP clients:</text>
+  <text x="76" y="362" class="s">"draft it", "have the</text>
+  <text x="76" y="382" class="s">reviewers look"</text>
+  <text x="60" y="428" class="s">Writers, reviewers and</text>
+  <text x="60" y="448" class="s">approvers each sign in.</text>
+  <text x="60" y="468" class="s">Every step carries the</text>
+  <text x="60" y="488" class="s">name of who asked.</text>
+
+  <!-- Server -->
+  <rect x="330" y="110" width="400" height="420" rx="14" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+  <text x="350" y="142" class="h">DocKitchen server</text>
+  <text x="350" y="164" class="c">dockitchen serve: one instance per team</text>
+  <rect x="350" y="182" width="170" height="74" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="364" y="208" class="h">Sign-in</text>
+  <text x="364" y="230" class="s">Google or password,</text>
+  <text x="364" y="248" class="s">roles, tokens</text>
+  <rect x="540" y="182" width="170" height="74" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="554" y="208" class="h">Web app + MCP</text>
+  <text x="554" y="230" class="s">the same actions,</text>
+  <text x="554" y="248" class="s">two ways in</text>
+  <rect x="350" y="272" width="360" height="110" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="364" y="298" class="h">Jobs</text>
+  <text x="364" y="322" class="s">Draft, review, apply points, make images, publish.</text>
+  <text x="364" y="342" class="s">Each runs in the background with a cost estimate,</text>
+  <text x="364" y="362" class="s">a budget and a code-trust check.</text>
+  <rect x="350" y="398" width="170" height="112" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="364" y="424" class="h">Database</text>
+  <text x="364" y="446" class="s">accounts, jobs,</text>
+  <text x="364" y="466" class="s">audit log</text>
+  <text x="364" y="490" class="c">nightly backup to S3</text>
+  <rect x="540" y="398" width="170" height="112" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="554" y="424" class="h">Notifications</text>
+  <text x="554" y="446" class="s">failed jobs, waiting</text>
+  <text x="554" y="466" class="s">reviews, expiring</text>
+  <text x="554" y="486" class="s">model keys</text>
+
+  <!-- Models -->
+  <rect x="790" y="110" width="370" height="130" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="810" y="142" class="h">Your AI models</text>
+  <text x="810" y="168" class="s">Claude (API key or subscription), OpenAI,</text>
+  <text x="810" y="188" class="s">Google Gemini, and others through LiteLLM</text>
+  <text x="810" y="218" class="c">persona, reviewers, meta-reviewer, image maker</text>
+
+  <!-- Workspace -->
+  <rect x="790" y="262" width="370" height="174" rx="14" fill="#fffbeb" stroke="#f59e0b"/>
+  <text x="810" y="294" class="h">Workspace: a Git repo</text>
+  <text x="810" y="320" class="s">Templates: the shape of each kind of page</text>
+  <text x="810" y="342" class="s">House style, personas, reviewers, image styles</text>
+  <text x="810" y="364" class="s">Documents: brief → draft → reviews → version</text>
+  <text x="810" y="386" class="s">Every prompt, draft and review kept, so any</text>
+  <text x="810" y="406" class="s">page can be replayed or branched</text>
+
+  <!-- Destinations -->
+  <rect x="790" y="458" width="370" height="72" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="810" y="488" class="h">Destinations</text>
+  <text x="810" y="512" class="s">a website repo, a docs site, your own command</text>
+
+  <!-- arrows -->
+  <path d="M250,216 L340,216" class="l"/>
+  <path d="M250,342 C300,342 300,236 340,226" class="l"/>
+  <path d="M720,300 L780,190" class="l"/>
+  <text x="758" y="276" class="lab">calls</text>
+  <path d="M720,340 L780,340" class="l"/>
+  <text x="732" y="330" class="lab">commits</text>
+  <path d="M720,372 C760,400 760,480 780,490" class="l"/>
+  <text x="742" y="452" class="lab">publish</text>
+
+  <text x="40" y="590" class="s">On a laptop, `dockitchen start` runs the same server for one person. A team moves the workspace to a shared server and</text>
+  <text x="40" y="612" class="s">everyone works on the same documents, in the same voice, through the same checks.</text>
+</svg>

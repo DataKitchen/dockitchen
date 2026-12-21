@@ -14,6 +14,9 @@ document from a template. An AI drafts it in your voice. A panel of AI reviewers
 proposes which points matter, and a person decides which ones get applied. Every prompt, draft and review is kept in
 Git, so you can see how any page was made, try another version, or replay the whole document.
 
+[Why we built it](https://datakitchen.github.io/dockitchen/explanation/why-we-built-it/): one voice, one style and one
+set of checks for a whole team writing with AI.
+
 ![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
 
 ## Try it in five minutes

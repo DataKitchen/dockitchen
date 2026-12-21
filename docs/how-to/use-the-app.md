@@ -67,6 +67,8 @@ template…** makes a new one. Voices, reviewers and image styles can be edited 
 
 A document has three views, in tabs under its title (`Documents / <title>`):
 
+![A document's Canvas with a draft open beside it: the Review this draft button, the hero image and the text](../images/draft-panel.jpg)
+
 - **Notes**: the title and notes the document was drafted from, on the same page as **New document**, opened on the
   **Think** tab. A green banner says when it was drafted, by how many reviewers it was reviewed (once it has been)
   and which version it is on now. You can keep editing the notes, and nothing runs. They save when you leave the
@@ -89,6 +91,8 @@ A document has three views, in tabs under its title (`Documents / <title>`):
 the canvas: nothing is deleted.
 
 ## Read, comment, rebuild
+
+![A review round on the canvas: three reviewers, their points, and the meta-reviewer's picks](../images/canvas-review.jpg)
 
 Open a document to see its flow. Click a step to read its text. The bar at the top shows the status and one button
 for what comes next:

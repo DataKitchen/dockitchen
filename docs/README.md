@@ -1,5 +1,9 @@
 # DocKitchen docs
 
+Repeatable content, made by your team with AI. [Why we built it](explanation/why-we-built-it.md).
+
+![How DocKitchen fits together: your team uses the web app or Claude Code; the DocKitchen server runs jobs that call your AI models, keeps every document as steps in a Git workspace, and publishes to your destinations](images/architecture.svg)
+
 ## Try it
 
 - [Install DocKitchen on your laptop](how-to/install-on-your-laptop.md): one line in a terminal, then

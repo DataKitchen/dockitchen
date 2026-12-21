@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" width="1200" height="460" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Repeatable content, made by your team with AI</title>
+  <desc>Four people's drafts, each in a different voice, go through one DocKitchen template with the house style, the reviewers and the image style, and come out as pages that look and read the same.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1f33"/>
+      <stop offset="1" stop-color="#0f3d3a"/>
+    </linearGradient>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7dd3c0"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="460" fill="url(#bg)"/>
+  <text x="60" y="78" font-size="38" font-weight="800" fill="#ffffff">Repeatable content,</text>
+  <text x="60" y="122" font-size="38" font-weight="800" fill="#7dd3c0">made by your team with AI.</text>
+
+  <!-- four scattered drafts -->
+  <g font-size="13" fill="#0f172a">
+    <g transform="translate(70,186) rotate(-6)">
+      <rect width="150" height="96" rx="8" fill="#fde68a"/>
+      <rect x="14" y="16" width="110" height="9" rx="4" fill="#b45309"/>
+      <rect x="14" y="36" width="122" height="6" rx="3" fill="#92400e" opacity=".5"/>
+      <rect x="14" y="50" width="96" height="6" rx="3" fill="#92400e" opacity=".5"/>
+      <text x="14" y="82" font-style="italic">"In today's world..."</text>
+    </g>
+    <g transform="translate(250,206) rotate(5)">
+      <rect width="150" height="96" rx="8" fill="#fbcfe8"/>
+      <rect x="14" y="16" width="80" height="9" rx="4" fill="#be185d"/>
+      <rect x="14" y="36" width="122" height="6" rx="3" fill="#9d174d" opacity=".5"/>
+      <rect x="14" y="50" width="110" height="6" rx="3" fill="#9d174d" opacity=".5"/>
+      <text x="14" y="82" font-style="italic">wrong license</text>
+    </g>
+    <g transform="translate(90,320) rotate(4)">
+      <rect width="150" height="96" rx="8" fill="#c7d2fe"/>
+      <rect x="14" y="16" width="120" height="9" rx="4" fill="#4338ca"/>
+      <rect x="14" y="36" width="100" height="6" rx="3" fill="#3730a3" opacity=".5"/>
+      <rect x="14" y="50" width="122" height="6" rx="3" fill="#3730a3" opacity=".5"/>
+      <text x="14" y="82" font-style="italic">five art styles</text>
+    </g>
+    <g transform="translate(270,330) rotate(-4)">
+      <rect width="150" height="96" rx="8" fill="#bbf7d0"/>
+      <rect x="14" y="16" width="96" height="9" rx="4" fill="#15803d"/>
+      <rect x="14" y="36" width="122" height="6" rx="3" fill="#166534" opacity=".5"/>
+      <rect x="14" y="50" width="84" height="6" rx="3" fill="#166534" opacity=".5"/>
+      <text x="14" y="82" font-style="italic">good, but why?</text>
+    </g>
+  </g>
+
+  <path d="M445,300 L520,300" stroke="#7dd3c0" stroke-width="3" fill="none" marker-end="url(#a)"/>
+
+  <!-- the kitchen -->
+  <rect x="530" y="180" width="250" height="236" rx="16" fill="#0b2a2a" stroke="#7dd3c0" stroke-width="2"/>
+  <text x="552" y="216" font-size="22" font-weight="800" fill="#ffffff">DocKitchen</text>
+  <g font-size="15" fill="#d1fae5">
+    <text x="552" y="252">● one house style</text>
+    <text x="552" y="282">● one template per page</text>
+    <text x="552" y="312">● the same reviewers</text>
+    <text x="552" y="342">● one image style</text>
+    <text x="552" y="372">● a person decides</text>
+    <text x="552" y="402">● every step in Git</text>
+  </g>
+
+  <path d="M790,300 L865,300" stroke="#7dd3c0" stroke-width="3" fill="none" marker-end="url(#a)"/>
+
+  <!-- three matching pages -->
+  <g>
+    <g transform="translate(880,176)">
+      <rect width="250" height="72" rx="8" fill="#ffffff"/>
+      <rect width="72" height="72" rx="8" fill="#0f766e"/>
+      <rect x="0" y="0" width="72" height="72" rx="8" fill="#0f766e"/>
+      <text x="14" y="44" font-size="22" font-weight="800" fill="#ffffff">DK</text>
+      <rect x="88" y="16" width="140" height="9" rx="4" fill="#0f172a"/>
+      <rect x="88" y="34" width="146" height="6" rx="3" fill="#94a3b8"/>
+      <rect x="88" y="48" width="120" height="6" rx="3" fill="#94a3b8"/>
+    </g>
+    <g transform="translate(880,262)">
+      <rect width="250" height="72" rx="8" fill="#ffffff"/>
+      <rect width="72" height="72" rx="8" fill="#0f766e"/>
+      <text x="14" y="44" font-size="22" font-weight="800" fill="#ffffff">DK</text>
+      <rect x="88" y="16" width="120" height="9" rx="4" fill="#0f172a"/>
+      <rect x="88" y="34" width="146" height="6" rx="3" fill="#94a3b8"/>
+      <rect x="88" y="48" width="130" height="6" rx="3" fill="#94a3b8"/>
+    </g>
+    <g transform="translate(880,348)">
+      <rect width="250" height="72" rx="8" fill="#ffffff"/>
+      <rect width="72" height="72" rx="8" fill="#0f766e"/>
+      <text x="14" y="44" font-size="22" font-weight="800" fill="#ffffff">DK</text>
+      <rect x="88" y="16" width="146" height="9" rx="4" fill="#0f172a"/>
+      <rect x="88" y="34" width="140" height="6" rx="3" fill="#94a3b8"/>
+      <rect x="88" y="48" width="110" height="6" rx="3" fill="#94a3b8"/>
+    </g>
+  </g>
+  <text x="880" y="166" font-size="15" fill="#d1fae5">one voice, one look</text>
+  <text x="70" y="166" font-size="15" fill="#d1fae5">four people, four AI chats</text>
+</svg>
