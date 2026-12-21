@@ -36,8 +36,9 @@ PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DO
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}
 
 PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/instructions",
-         "/admin", "/new", "/docs/{doc}", "/docs/{doc}/notes",
+         "/admin", "/new", "/setup", "/docs/{doc}", "/docs/{doc}/notes",
          "/docs/{doc}/steps/{step}")
+LAPTOP_PAGES = ("/setup",)      # served only by a laptop-mode server (the key screen, 0.5.3); absent on every other one
 
 
 @dataclass

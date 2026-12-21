@@ -78,6 +78,7 @@
   }
 
   function draw(grid, s) {
+    if (s.models && 'ai_model' in s.models) aiModel(grid, s.models.ai_model);     // a laptop-mode server only
     // Reviewers
     if (s.reviewers.length) {
       var t = el('table'), hr = el('tr');
@@ -116,6 +117,36 @@
       srow('Models', 'Used by every template unless it names its own', models.nodes),
       srow('Model access', null, [access])
     ], models.foot);
+  }
+
+  // ---- AI model (0.5.3 Task 9, a laptop-mode server only): the provider the server writes with, and Change, which
+  // opens the key screen's cards (DK.keyForm, pages/setup.js) posting to /api/settings/key. The key never comes back. ----
+  var savedLine = '';                 // said once, by the draw after a change
+  function aiModel(grid, cur) {
+    var p = el('section', 'panel sk-model'), top = el('header');
+    var b = el('button', 'btn sm sk-changebtn', 'Change');
+    b.type = 'button'; b.setAttribute('aria-expanded', 'false');
+    var msg = el('span', 'sk-msg', savedLine);
+    msg.setAttribute('role', 'status');
+    savedLine = '';
+    top.append(el('h2', 'sk-now', 'AI model: ' + (cur ? cur.label : 'none yet')), msg, b);
+    var box = el('div', 'sk-change'); box.hidden = true;
+    b.setAttribute('aria-controls', box.id = 'sk-change');
+    b.onclick = function () {
+      if (!box.hidden) { box.hidden = true; box.replaceChildren(); b.setAttribute('aria-expanded', 'false'); return; }
+      box.hidden = false; b.setAttribute('aria-expanded', 'true'); msg.textContent = '';
+      box.replaceChildren(el('p', 'sub', 'Loading…'));
+      DK.api('/api/setup').then(function (s) {
+        box.replaceChildren(el('p', 'sub', 'Pick a provider and paste its key. DocKitchen checks it before it saves anything.'));
+        DK.keyForm(box, s.providers, { endpoint: '/api/settings/key', saved: function (pr) {
+          savedLine = 'Saved at ' + clock() + '. DocKitchen now writes with ' + pr.label + '.';
+          DK.rerender();
+        } });
+        var first = box.querySelector('input, .sk-save'); if (first) first.focus();
+      }, function (e) { box.replaceChildren(el('p', 'err', e.error || 'The providers could not be read.')); });
+    };
+    p.append(top, box);
+    grid.append(p);
   }
 
   // ---- Authenticator app (Task 29): codes that confirm a password sign-in. Admins on a team server must have one;

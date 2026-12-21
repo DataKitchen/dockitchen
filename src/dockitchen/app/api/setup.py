@@ -21,6 +21,22 @@ ALREADY_SET = "A model is already set. Change it in Settings."
 NOT_LOCAL = "This can only be done from DocKitchen on this computer."
 
 
+def current_provider(cfg) -> dict | None:
+    """{id, label} of the provider this laptop's model setting belongs to (Settings' "AI model" card); None when no
+    model is chosen yet. A backend no provider has (a hand-written config) is shown by its own name."""
+    from dockitchen import providers
+    models = getattr(cfg, "models", None)
+    backend = getattr(models, "backend", None)
+    if not backend:
+        return None
+    writer = str((getattr(models, "roles", None) or {}).get("writer") or "")
+    family = writer.split("/", 1)[0] if "/" in writer else ""
+    hits = [p for p in providers.PROVIDERS.values() if p.backend == backend]
+    if len(hits) > 1:           # litellm carries several providers: the writer model's `<provider>/` names it
+        hits = [p for p in hits if p.models["writer"].split("/", 1)[0] == family]
+    return {"id": hits[0].id, "label": hits[0].label} if hits else {"id": None, "label": backend}
+
+
 def _cfg(req: Request):
     return getattr(req.server, "cfg", None)
 
