@@ -128,3 +128,19 @@ def test_unpublished_is_sent_only_to_a_rule_that_lists_it(served, monkeypatch, l
     else:
         time.sleep(1.0)
         assert got == []
+
+
+def test_api_409_when_head_ambiguous(served):
+    """Two live publishes to one destination, different files, and no `head` in the request: the caller must pick."""
+    import json
+    s = served()
+    app = signed_in(s)
+    published_to_web(s, app)
+    p = s["cfg"].workspace / "docs" / DOC / "published.json"
+    data = json.loads(p.read_text())
+    first = next(k for k in data if k.startswith("website"))
+    data[first + "@v2"] = {**data[first], "head": "v2", "path": "pages/other.md", "at": "2026-12-21T09:00:00+00:00"}
+    p.write_text(json.dumps(data))
+    r = post(app, f"/api/docs/{DOC}/unpublish", {"target": "web"})
+    assert r.status == 409, r.text
+    assert "was published to web more than once. Pick which one to unpublish." in r.text
