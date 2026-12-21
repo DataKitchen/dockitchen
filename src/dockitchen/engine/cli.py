@@ -1808,6 +1808,8 @@ def _publish_step(args) -> int:
             print(f"dry run: {st.id} with {st.publisher}")
             print(dest.preview(parent, settings))
             return OK
+        if st.publisher == "command":
+            _refuse_command_key_clash(doc, st, settings)
         from dockitchen import sitepush        # on a server with `publish.push` set: commit and push the site clone
         result = sitepush.publish(dest, parent, settings, publisher=st.publisher, doc_name=doc,
                                   target=os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings))
@@ -1860,6 +1862,22 @@ def cmd_unpublish(args) -> int:
     jsonout.put(target=args.source, record=_jsonable(r))
     _refresh(args.doc)
     return OK if r["status"] == "done" else STOPPED
+
+
+def _refuse_command_key_clash(doc: str, st, settings: dict) -> None:
+    """Before a `command` publish runs: BadInput when published.json already holds a non-command entry under the key
+    its record would take (a destination named like a website publish would overwrite that entry)."""
+    from dockitchen import sitepush
+    target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
+    key = target + (f"@{settings['head']}" if settings.get("head") else "")
+    try:
+        held = json.loads((doc_paths(doc).root / "published.json").read_text())
+    except (OSError, ValueError):
+        return
+    rec = held.get(key) if isinstance(held, dict) else None
+    if isinstance(rec, dict) and rec.get("kind") != "command":
+        raise BadInput(f"destination {target} has the same name as a website publish of this document; "
+                       f"rename the destination")
 
 
 def _record_command_publish(doc: str, st, settings: dict, record: dict) -> None:

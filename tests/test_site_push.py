@@ -270,6 +270,22 @@ def test_a_node_site_needs_its_packages(tmp_path, monkeypatch):
     sitepush.check_tools(tmp_path)
 
 
+def test_check_tools_refuses_stale_node_modules(tmp_path, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/node")
+    (tmp_path / "package.json").write_text("{}\n")
+    (tmp_path / "node_modules").mkdir()
+    lock, hidden = tmp_path / "package-lock.json", tmp_path / "node_modules" / ".package-lock.json"
+    lock.write_text("{}\n")
+    with pytest.raises(sitepush.PushError, match="older than its package-lock.json"):       # no hidden lock
+        sitepush.check_tools(tmp_path)
+    hidden.write_text("{}\n")
+    os.utime(hidden, (time.time() - 100, time.time() - 100))
+    with pytest.raises(sitepush.PushError, match="older than its package-lock.json"):       # lock is newer
+        sitepush.check_tools(tmp_path)
+    os.utime(hidden, (time.time() + 100, time.time() + 100))
+    sitepush.check_tools(tmp_path)
+
+
 def test_a_file_another_program_writes_meanwhile_is_not_committed(tmp_path):
     """The org pack's hero step writes a temp script into the website repo while it runs: a publish at that moment
     commits only the files its destination reported (post, image, WebP siblings), and leaves the stray file alone."""
@@ -494,3 +510,39 @@ def test_restore_aborts_a_rebase_in_progress(tmp_path):
     assert not (clone / ".git" / "rebase-merge").exists() and not (clone / ".git" / "rebase-apply").exists()
     assert git(clone, "symbolic-ref", "--short", "HEAD").strip() == "main"
     assert git(clone, "rev-parse", "HEAD").strip() == head
+
+
+def _unpushed(clone: Path, name: str, message: str) -> str:
+    (clone / name).write_text(name + "\n")
+    git(clone, "add", name)
+    git(clone, "commit", "-qm", message)
+    return git(clone, "rev-parse", "HEAD").strip()
+
+
+def test_recover_ignores_trailer_inside_body(tmp_path):
+    """A `DocKitchen-Publish:` line that is not in the last paragraph is not this tool's trailer: the commit is kept."""
+    f, remote, clone, _, env = setup(tmp_path)
+    git(clone, "config", "user.name", "Site Bot")
+    _unpushed(clone, "x.md", "hand fix\n\nDocKitchen-Publish: x\n\nmore words after it")
+    (clone / ".git" / sitepush.MARKER).write_text(json.dumps({"head": git(clone, "rev-parse", "HEAD~1").strip(),
+                                                              "before": [], "phase": "write"}))
+    code, rec, text = publish(f, env)
+    assert code == 1, text
+    assert "not DocKitchen publishes" in rec["site_error"]
+    assert git(clone, "log", "-1", "--format=%s").strip() == "hand fix"
+    assert remote_log(remote) == ["start"]
+
+
+def test_recover_requires_the_marked_commit(tmp_path):
+    """Two unpushed commits with the trailer, the marker names one of them: nothing is discarded."""
+    f, remote, clone, _, env = setup(tmp_path)
+    head = git(clone, "rev-parse", "HEAD").strip()
+    _unpushed(clone, "a.md", "Publish a to blog (requested by Ana)\n\nDocKitchen-Publish: blog")
+    second = _unpushed(clone, "b.md", "Publish b to blog (requested by Bob)\n\nDocKitchen-Publish: blog")
+    (clone / ".git" / sitepush.MARKER).write_text(json.dumps({"head": head, "before": [], "phase": "commit",
+                                                              "commit": second}))
+    code, rec, text = publish(f, env)
+    assert code == 1, text
+    assert "not DocKitchen publishes" in rec["site_error"]
+    assert git(clone, "rev-parse", "HEAD").strip() == second
+    assert remote_log(remote) == ["start"]

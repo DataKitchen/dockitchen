@@ -12,6 +12,7 @@ import subprocess
 
 import pytest
 import yaml
+from playwright.sync_api import expect
 
 from dockitchen import workspace
 
@@ -182,7 +183,7 @@ def test_add_image_from_a_file(page, iproc, iws):
     f.click(".imgcf button.pri")
     got = wait_image(f, "A chart of sales")
     assert got["before"] == "p1" and got["w"] > 0 and got["src"].startswith("images/out/add-file-"), got
-    assert f.locator(".imgcf").count() == 0
+    expect(f.locator(".imgcf")).to_have_count(0)        # the dialog closes asynchronously
     assert (iws.docs / "add-file" / got["src"]).read_bytes() == PNG
 
 
@@ -346,7 +347,8 @@ def test_remove_a_picture_from_the_image_dialog(page, iproc, iws):
     sent = resp.value.request.post_data_json
     assert sent["target"] == pid and sent["step"] not in (None, "s001") and resp.value.json()["removed"] == pid
     f.wait_for_function("() => !document.querySelector('#insp figure.fig')", timeout=30000)
-    assert f.locator(".imgcf").count() == 0 and dialogs == []
+    expect(f.locator(".imgcf")).to_have_count(0)
+    assert dialogs == []
 
 
 def test_remove_a_missing_image_box(page, iproc, iws):
