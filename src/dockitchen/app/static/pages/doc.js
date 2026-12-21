@@ -222,7 +222,7 @@
       st.onDoc = function (d) {
         if (S !== st || !d || d.doc !== st.doc) return;
         refresh(st);
-        if (DK.nextCard && st.frame.parentNode === view) DK.nextCard.place(view, st.frame);
+        if (DK.nextCard && st.frame.parentNode === view) DK.nextCard.refresh(view, st.frame);
       };
       st.onJob = function (d) { if (S === st && d && d.doc === st.doc) refresh(st); };
       st.onFinished = function (d) {

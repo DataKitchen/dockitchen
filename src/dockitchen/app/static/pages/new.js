@@ -942,9 +942,11 @@
     }
     return s;
   }
-  function firstCost(t, subscription) {
+  // claude-cli bills the Claude plan; codex-cli bills its own subscription, which the line names without a brand
+  function firstCost(t, plan) {
     var n = Number(t.calls || 0), head = 'About ' + (n === 1 ? '1 model call' : n + ' model calls');
-    if (subscription) return head + ', on your Claude plan';
+    if (plan === 'claude-cli') return head + ', on your Claude plan';
+    if (plan) return head + ', on your subscription';
     if (typeof t.estimate_usd === 'number') return head + ', roughly $' + t.estimate_usd.toFixed(2);
     return head;
   }
@@ -963,11 +965,20 @@
     var go = button('btn pri nd-first-go', 'Write it');
     var err = el('p', 'nd-err nd-first-err');
     err.setAttribute('role', 'alert');
+    var said = el('p', 'sr');       // "Starting…" for a screen reader: the pressed button goes disabled and silent
+    said.id = 'nd-first-status';
+    said.setAttribute('role', 'status');
+    said.setAttribute('aria-live', 'polite');
     var row = el('div', 'nd-first-row');
     row.append(cost, go);
-    wrap.append(h, box, row, err);
+    wrap.append(h, box, row, said, err);
     main.replaceChildren(wrap);
-    function sync() { go.disabled = f.starting || !f.tpl || !box.value.trim(); go.textContent = f.starting ? 'Starting…' : 'Write it'; }
+    function sync() {
+      go.disabled = f.starting || !f.tpl || !box.value.trim();
+      go.textContent = f.starting ? 'Starting…' : 'Write it';
+      if (f.starting) go.setAttribute('aria-busy', 'true'); else go.removeAttribute('aria-busy');
+      said.textContent = f.starting ? 'Starting your first draft…' : '';
+    }
     function fail(text, doc) {
       f.starting = false;
       err.replaceChildren(text);
@@ -1004,7 +1015,7 @@
       var t = (r.templates || []).filter(function (x) { return x.name === FIRST_TEMPLATE && !x.error; })[0];
       if (!t) { DK.go('/new', { replace: true }); return; }     // no starter template here: the full New page
       f.tpl = t;
-      cost.textContent = firstCost(t, !!r.subscription);
+      cost.textContent = firstCost(t, r.subscription ? r.subscription_backend || 'subscription' : null);
       sync();
       main.dataset.newDrawn = '1';
     }, function (e) {
@@ -1014,6 +1025,7 @@
     return f;
   }
   DK.newdoc.firstTitle = firstTitle;
+  DK.newdoc.firstCost = firstCost;
 
   var onTemplates = null, first = null;
   DK.page('new', {

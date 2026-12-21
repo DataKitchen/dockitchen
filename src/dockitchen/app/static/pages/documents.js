@@ -313,7 +313,6 @@
       if (mine !== seq) return;
       data = r; loadError = null;
       redraw();
-      if (ui.body && ui.body.isConnected) DK.nextCard.place(DK.main, DK.main.querySelector(':scope > .toolbar'));
     }, function (e) {
       if (mine !== seq) return;
       if (!data) { loadError = (e && e.error) || 'The documents could not be read.'; redraw(); }
@@ -353,19 +352,30 @@
     return card;
   }
   var nextSeq = 0;
+  // place() draws from the workspace answer on hand (no request); refresh() asks again (laptop only, at most once per
+  // half second) and then places: called on `doc`/`docs` events, which a publish sends, never on `jobs`.
+  var nextTimer = null;
+  function nextDraw(parent, before, w) {
+    if (!parent.isConnected) return;
+    var old = parent.querySelector(':scope > .dk-next');
+    var show = w && w.laptop && w.published_any && !DK.store.get(NEXT_KEY);
+    if (!show) { if (old) old.remove(); return; }
+    if (old) return;
+    parent.insertBefore(nextCard(w), before && before.parentNode === parent ? before : parent.firstChild);
+  }
   DK.nextCard = {
     place: function (parent, before) {
-      if (DK.store.get(NEXT_KEY)) { var gone = parent.querySelector(':scope > .dk-next'); if (gone) gone.remove(); return; }
-      DK.workspace().then(function (w) {        // off laptop: the answer already on hand, and nothing more is asked
-        return w && w.laptop ? DK.workspace(true) : null;
-      }).then(function (w) {
-        if (!parent.isConnected) return;
-        var old = parent.querySelector(':scope > .dk-next');
-        var show = w && w.laptop && w.published_any && !DK.store.get(NEXT_KEY);
-        if (!show) { if (old) old.remove(); return; }
-        if (old) return;
-        parent.insertBefore(nextCard(w), before && before.parentNode === parent ? before : parent.firstChild);
-      }, function () { /* no answer: no card */ });
+      DK.workspace().then(function (w) { nextDraw(parent, before, w); }, function () { /* no answer: no card */ });
+    },
+    refresh: function (parent, before) {
+      if (DK.store.get(NEXT_KEY)) { nextDraw(parent, before, null); return; }
+      DK.workspace().then(function (w) {
+        if (!w || !w.laptop) return;          // off laptop nothing more is asked
+        clearTimeout(nextTimer);
+        nextTimer = setTimeout(function () {
+          DK.workspace(true).then(function (f) { nextDraw(parent, before, f); }, function () {});
+        }, 500);
+      }, function () {});
     }
   };
 
@@ -417,7 +427,7 @@
     sel.onchange = function () { ftpl = sel.value; draw(); };
 
     ['docs', 'doc', 'jobs'].forEach(function (type) {
-      var fn = function () { load(); };
+      var fn = function () { load(); if (type !== 'jobs') DK.nextCard.refresh(main, tb); };
       DK.on(type, fn);
       handlers.push([type, fn]);
     });

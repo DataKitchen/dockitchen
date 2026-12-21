@@ -1,6 +1,6 @@
 """The Templates API (Step 2.5, Task 5).
 
-    GET  /api/templates                          {templates: [summary], subscription: bool}
+    GET  /api/templates                          {templates: [summary], subscription: bool, subscription_backend}
     GET  /api/templates/{template}               summary + {rules, shape, steps, plugins, inputs, versions, documents, comments}
     GET  /api/templates/{template}/like/{target} {doc, template, inputs}: the inputs document `target` was made with
     POST /api/templates/{template}/start         {inputs: {key: text}, title?, notes?, draft: bool, reviews: bool}
@@ -11,10 +11,11 @@ calls (the first draft's model calls), calls_text, calls_draft (the same without
 used: {count, last_by}, title_key, notes_key, links_key, estimate_usd}`; a template that does not load has `error` (and the same
 keys, empty). `title_key` and `notes_key` are the inputs the New document page's title and notes go to
 (`notes_inputs.title_and_notes_keys`; `notes_key` null when the template has no input for notes), `links_key` the
-input a link added there goes to (an input keyed `links`, else null). `estimate_usd` (0.5.3): `calls_draft` writer-sized
-calls priced at the server's models (providers.estimate_usd), null when they bill a subscription (`subscription`: the
-server runs on claude-cli or codex-cli, so the first page says "on your Claude plan"), a model has no price, or the app
-has no server configuration.
+input a link added there goes to (an input keyed `links`, else null). `estimate_usd` (0.5.3): the first draft's
+calls (`calls`, the review round included) priced at the server's models, each call at its own role's model
+(providers.estimate_calls_usd), so the count and the dollars describe the same calls. Null when the backend bills a
+subscription (`subscription: true`; `subscription_backend` names it, claude-cli or codex-cli, so the first page can say
+"on your Claude plan" only for claude-cli), a model has no price, or the app has no server configuration.
 
 Starting: `title` and `notes` (the New document page, Step 2.6 plan B17) fill the title and notes inputs over
 `inputs`, unless `inputs` names the title input itself: then `title` only names the document (the first page sends
@@ -151,14 +152,15 @@ def _summary(name: str, made: dict[str, list[dict]], models: dict[str, str] | No
         t = tl.load(name)
         dests = [d.get("label") or d["name"] for d in tl.resolve_destinations(t)]
         panel = list((t.get("review") or {}).get("panel") or [])
-        calls = tl.call_count(t)["total"]
+        counted = tl.call_count(t)
+        calls = counted["total"]
         calls_draft = tl.call_count(tl.draft_only(t))["total"]
         title_key, notes_key = title_and_notes_keys(t)
         return {"name": name, "label": t["label"], "version": t["version"], "description": t.get("description", ""),
                 "category": tl.category(t),
                 "destinations": dests, "reviewers": [_humanize(r.rsplit("/", 1)[-1]) for r in panel],
                 "meta_line": _meta_line(t), "calls": calls, "calls_text": _calls_text(calls),
-                "calls_draft": calls_draft, "estimate_usd": _estimate(models, calls_draft),
+                "calls_draft": calls_draft, "estimate_usd": _estimate(models, counted),
                 "extends": t.get("extends") or "", "sample": _sample(t, docs), "used": used,
                 "title_key": title_key, "notes_key": notes_key, "links_key": _links_key(t)}, t
     except tl.TemplateError as e:
@@ -168,12 +170,12 @@ def _summary(name: str, made: dict[str, list[dict]], models: dict[str, str] | No
                 "estimate_usd": None, "error": str(e)}, None
 
 
-def _billing(req: Request | None) -> tuple[dict[str, str] | None, bool]:
-    """(role -> model the server's jobs use, whether that backend bills a subscription); (None, False) with no server
-    configuration."""
+def _billing(req: Request | None) -> tuple[dict[str, str] | None, str | None]:
+    """(role -> model the server's jobs use, the subscription backend it bills (claude-cli, codex-cli) or None);
+    (None, None) with no server configuration."""
     cfg = getattr(getattr(req, "server", None), "cfg", None) if req is not None else None
     if cfg is None or not hasattr(cfg, "models"):
-        return None, False
+        return None, None
     import dataclasses
 
     from dockitchen import backends, providers
@@ -183,18 +185,18 @@ def _billing(req: Request | None) -> tuple[dict[str, str] | None, bool]:
         setting = settings_models.effective(cfg)
         backend = config_mod.resolved_backend(dataclasses.replace(cfg, models=setting))
     except (ValueError, OSError):
-        return None, False
+        return None, None
     if backends._canon(backend) in providers.SUBSCRIPTION_BACKENDS:
-        return None, True
-    return {r: settings_models.model_for(setting, r) for r in backends.ROLES}, False
+        return None, backends._canon(backend)
+    return {r: settings_models.model_for(setting, r) for r in backends.ROLES}, None
 
 
-def _estimate(models: dict[str, str] | None, calls: int) -> float | None:
+def _estimate(models: dict[str, str] | None, calls: dict) -> float | None:
     if not models:
         return None
     from dockitchen import providers
     try:
-        return providers.estimate_usd(models, calls)
+        return providers.estimate_calls_usd(models, calls)
     except Exception:  # noqa: BLE001 - a model string that does not parse gives no estimate, never an error
         return None
 
@@ -291,8 +293,9 @@ def list_all(req: Request) -> dict:
     tl = _tl()
     with bridge.reads():
         made = _made_from()
-        models, subscription = _billing(req)
-        return {"templates": [_summary(n, made, models)[0] for n in tl.list_templates()], "subscription": subscription}
+        models, sub = _billing(req)
+        return {"templates": [_summary(n, made, models)[0] for n in tl.list_templates()], "subscription": sub is not None,
+                "subscription_backend": sub}
 
 
 @route("GET", "/api/templates/{template}")

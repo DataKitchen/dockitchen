@@ -443,11 +443,28 @@
     workspaceLabel();
     on('docs', workspaceLabel); on('site', workspaceLabel);
     started = true;
-    // 0.5.3: a laptop server with no documents yet opens the first page at `/` (one prompt box, pages/new.js)
-    if (location.pathname !== '/') { route(); return; }
+    firstRoute();
+  }
+
+  // ---------- where the first route goes (0.5.3) ----------
+  // An ordered list, read top to bottom against the /api/workspace answer; the first rule that returns a path wins and
+  // replaces the URL before the first page draws. Keep the order: the key screen (Task 9: `w.setup` -> '/setup', on
+  // every path) goes ABOVE the first-page rule, so a laptop with no key and no documents gets the key screen first.
+  // A rule only asks for the answer when `needs(path)` says so; no rule needing it means no wait.
+  var START_RULES = [
+    // Task 9 adds its /setup rule here, first.
+    { name: 'first-page', needs: function (path) { return path === '/'; },     // a laptop with no documents yet
+      to: function (w, path) { return path === '/' && w.laptop && w.documents === 0 ? '/new?first=1' : null; } }
+  ];
+  function firstRoute() {
+    var path = location.pathname, rules = START_RULES.filter(function (r) { return r.needs(path); });
+    if (!rules.length) { route(); return; }
     workspace().then(function (w) {
-      if (w && w.laptop && w.documents === 0 && location.pathname === '/') history.replaceState({}, '', '/new?first=1');
-    }, function () { /* no answer: the Documents page, as before */ }).then(route);
+      for (var i = 0; w && i < rules.length; i++) {
+        var to = rules[i].to(w, location.pathname);
+        if (to) { history.replaceState({}, '', to); break; }
+      }
+    }, function () { /* no answer: the page asked for, as before */ }).then(route);
   }
   // always on DOMContentLoaded (after the deferred page scripts); only a script loaded after it starts at once
   if (document.readyState === 'complete') start(); else document.addEventListener('DOMContentLoaded', start);

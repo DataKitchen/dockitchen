@@ -240,7 +240,7 @@ def test_no_templates_empty_state(tmp_path):
     mp = _env(f)
     try:
         with running(f.root) as a:
-            assert get(a, "/api/templates").json() == {"templates": [], "subscription": False}
+            assert get(a, "/api/templates").json() == {"templates": [], "subscription": False, "subscription_backend": None}
             assert get(a, "/api/templates/post").status == 404
     finally:
         mp.undo()
@@ -272,8 +272,11 @@ def test_templates_api_estimate_usd(app, with_models):
     with_models(ModelSetting(backend="anthropic", roles=dict(anthropic.models)))
     r = get(app, "/api/templates").json()
     t = next(x for x in r["templates"] if x["name"] == "post")
-    assert r["subscription"] is False
-    assert t["estimate_usd"] > 0 and t["estimate_usd"] == providers.estimate_usd(anthropic.models, t["calls_draft"])
+    assert r["subscription"] is False and r["subscription_backend"] is None
+    from dockitchen.engine import templates_lib as tl
+    counted = tl.call_count(tl.load("post"))
+    assert counted["total"] == t["calls"]       # the count on the line and the dollars describe the same calls
+    assert t["estimate_usd"] > 0 and t["estimate_usd"] == providers.estimate_calls_usd(anthropic.models, counted)
     assert get(app, "/api/templates/post").json()["estimate_usd"] == t["estimate_usd"]
 
 
@@ -282,10 +285,19 @@ def test_estimate_null_on_claude_code(app, with_models):
     from dockitchen.server.config import ModelSetting
     with_models(ModelSetting(backend="claude-cli", roles=dict(providers.PROVIDERS["claude-code"].models)))
     r = get(app, "/api/templates").json()
-    assert r["subscription"] is True and all(t["estimate_usd"] is None for t in r["templates"])
+    assert r["subscription"] is True and r["subscription_backend"] == "claude-cli"
+    assert all(t["estimate_usd"] is None for t in r["templates"])
     with_models(ModelSetting(backend="claude-cli"))       # bare model names on the subscription backend: still no dollars
     r = get(app, "/api/templates").json()
     assert r["subscription"] is True and get_template(app, "post")["estimate_usd"] is None
+
+
+def test_codex_cli_is_a_subscription_but_not_the_claude_plan(app, with_models):
+    from dockitchen.server.config import ModelSetting
+    with_models(ModelSetting(backend="codex-cli"))
+    r = get(app, "/api/templates").json()
+    assert (r["subscription"], r["subscription_backend"]) == (True, "codex-cli")
+    assert get_template(app, "post")["estimate_usd"] is None
 
 
 def test_estimate_null_for_an_unpriced_model(app, with_models):

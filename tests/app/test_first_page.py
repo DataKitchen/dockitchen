@@ -139,6 +139,26 @@ def test_title_names_the_document_and_the_topic_keeps_the_whole_prompt():
         srv.stop()
 
 
+def test_short_post_estimate_prices_each_call_at_its_role(tmp_path, monkeypatch):
+    """Anthropic defaults: draft + apply at the writer model, two reviewers + the meta-review at the small one."""
+    import math
+
+    from dockitchen import providers
+    from dockitchen.backends import prices
+    from dockitchen.engine import templates_lib as tl
+    starter.copy_into(tmp_path / "w")
+    monkeypatch.setenv("DOCKITCHEN_WORKSPACE", str(tmp_path / "w"))
+    calls = tl.call_count(tl.load("short-post"))
+    assert {k: calls[k] for k in ("draft", "steps", "reviewers", "meta", "apply", "total")} == {
+        "draft": 1, "steps": 0, "reviewers": 2, "meta": 1, "apply": 1, "total": 5}
+    models = providers.PROVIDERS["anthropic"].models
+    writer = prices.cost("claude-sonnet-5-5", *providers.TOKENS_PER_CALL)
+    small = prices.cost("claude-haiku-5-5", *providers.TOKENS_PER_CALL)
+    want = math.ceil(round((2 * writer + 3 * small) * 100, 6)) / 100
+    assert want == 0.05 and providers.estimate_calls_usd(models, calls) == want
+    assert providers.estimate_calls_usd(providers.PROVIDERS["claude-code"].models, calls) is None
+
+
 # ---------- the first page ----------
 
 def test_first_page_cost_line_and_write_it(page, laptop_url):
@@ -204,6 +224,65 @@ def test_write_it_starts_short_post_with_title_from_first_sentence(page):
         srv.stop()
 
 
+def test_ctrl_enter_writes_it(page):
+    srv = laptop_server()
+    try:
+        open_laptop(page, srv, "/new?first=1")
+        first_page(page)
+        page.locator("#nd-first-box").fill("Short notes on naming things.")
+        with page.expect_request(lambda r: r.url.endswith("/api/templates/short-post/start") and r.method == "POST") as req:
+            page.locator("#nd-first-box").press("Control+Enter")
+        assert json.loads(req.value.post_data)["title"] == "Short notes on naming things"
+        page.wait_for_url(srv.url + "/docs/short-notes-on-naming-things")
+    finally:
+        srv.stop()
+
+
+def test_start_errors_show_in_place(page, laptop_url):
+    open_laptop(page, laptop_url, "/new?first=1")
+    first_page(page)
+    start = "**/api/templates/short-post/start"
+    page.route(start, lambda r: r.fulfill(status=400, content_type="application/json",
+                                          body=json.dumps({"error": "The monthly spend cap is reached."})))
+    page.locator("#nd-first-box").fill("Something to write.")
+    page.get_by_role("button", name="Write it").click()
+    alert = page.get_by_role("alert")
+    alert.filter(has_text="The monthly spend cap is reached.").wait_for()
+    assert page.url.endswith("/new?first=1") and page.get_by_role("button", name="Write it").is_enabled()
+    assert page.locator("#nd-first-status").inner_text() == ""
+    page.unroute(start)
+    page.route(start, lambda r: r.fulfill(status=409, content_type="application/json", body=json.dumps(
+        {"error": "something-to-write was made, but its first draft did not start: busy.", "doc": "something-to-write"})))
+    page.get_by_role("button", name="Write it").click()
+    link = alert.get_by_role("link", name="Open something-to-write")
+    link.wait_for()
+    assert link.get_attribute("href") == "/docs/something-to-write"
+
+
+def test_starting_is_announced(page, laptop_url):
+    open_laptop(page, laptop_url, "/new?first=1")
+    first_page(page)
+    held = []
+    page.route("**/api/templates/short-post/start", lambda r: held.append(r))      # never answered in this test
+    page.locator("#nd-first-box").fill("Something to write.")
+    page.get_by_role("button", name="Write it").click()
+    status = page.get_by_role("status").filter(has_text="Starting your first draft")
+    status.wait_for(state="attached")
+    assert page.locator("#nd-first-status").get_attribute("aria-live") == "polite"
+    go = page.locator(".nd-first-go")
+    assert go.inner_text() == "Starting…" and go.get_attribute("aria-busy") == "true" and go.is_disabled()
+
+
+def test_cost_wording_per_billing(page, laptop_url):
+    open_laptop(page, laptop_url, "/new?first=1")
+    first_page(page)
+    t = {"calls": 5, "estimate_usd": 0.05}
+    cost = lambda plan: page.evaluate("([t, p]) => DK.newdoc.firstCost(t, p)", [t, plan])     # noqa: E731
+    assert cost(None) == "About 5 model calls, roughly $0.05"
+    assert cost("claude-cli") == "About 5 model calls, on your Claude plan"
+    assert cost("codex-cli") == "About 5 model calls, on your subscription"
+
+
 def test_first_title_rules(page, laptop_url):
     open_laptop(page, laptop_url, "/new?first=1")
     first_page(page)
@@ -240,6 +319,13 @@ def test_next_card_after_first_publish_and_dismiss(page):
         page.goto(srv.url + "/docs/two")                # the canvas shows it too
         page.wait_for_selector("html[data-dk-ready=doc]")
         _next(page).wait_for()
+        page.set_viewport_size({"width": 390, "height": 800})       # and fits a phone (once the layout settles)
+        page.wait_for_function("() => document.documentElement.scrollWidth <= window.innerWidth")
+        box = _next(page).bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+        shots = os.environ.get("DK_SHOTS")
+        if shots:
+            page.screenshot(path=str(Path(shots) / "next-card-canvas-390.png"))
         page.get_by_role("button", name="Dismiss next steps").click()
         assert _next(page).count() == 0
         assert page.evaluate("localStorage.getItem('dk-next-dismissed')") == "1"
