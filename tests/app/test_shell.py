@@ -11,7 +11,8 @@ import pytest
 
 from . import compare
 from .browser import open_app
-from .compare import MOCKUP, WIDTHS, assert_chrome_like_mockup, box, mockup_page, set_viewport, shot_pair, styles, tokens
+from .compare import (MOCKUP, WIDTHS, assert_chrome_like_mockup, box, mockup_page, resized, set_viewport, shot_pair, styles,
+                      tokens)
 
 STATIC = Path(__file__).resolve().parents[2] / "src" / "dockitchen" / "app" / "static"
 MOCKUP_SHA256 = "d1be3ea7c3daaa4ed51b789bc341ee81c1ccd22ff0a7db530d417f7fea59aa0a"   # re-pinned in Task 48e: the document bar is a second row
@@ -27,17 +28,6 @@ def paths(ws) -> list[str]:
 @pytest.fixture
 def app(page, proc):
     return open_app(page, proc)
-
-
-def resized(page, width: int) -> None:
-    # Wait for the window's resize event itself, not a fixed pause: innerWidth changes before the event fires, and on a
-    # slow machine 30 ms was not always enough for the page's own resize listener (registered first, so run first).
-    changes = page.evaluate("(w) => { window.__resized = false; if (window.innerWidth === w) return false;"
-                            " window.addEventListener('resize', () => { window.__resized = true; }, {once: true});"
-                            " return true; }", width)
-    set_viewport(page, width)
-    page.wait_for_function("([w, c]) => window.innerWidth === w && (!c || window.__resized)", arg=[width, changes])
-    page.wait_for_timeout(30)
 
 
 def is_folded(page) -> bool:

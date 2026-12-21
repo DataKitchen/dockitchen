@@ -33,6 +33,18 @@ def set_viewport(page, width: int) -> None:
     page.set_viewport_size({"width": width, "height": HEIGHT})
 
 
+def resized(page, width: int) -> None:
+    """set_viewport, then wait for the window's resize event itself, not a fixed pause: innerWidth changes before the
+    event fires, and on a slow machine a short pause was not always enough for the page's own resize listener
+    (registered first, so run first) to fold the top bar."""
+    changes = page.evaluate("(w) => { window.__resized = false; if (window.innerWidth === w) return false;"
+                            " window.addEventListener('resize', () => { window.__resized = true; }, {once: true});"
+                            " return true; }", width)
+    set_viewport(page, width)
+    page.wait_for_function("([w, c]) => window.innerWidth === w && (!c || window.__resized)", arg=[width, changes])
+    page.wait_for_timeout(30)
+
+
 def mockup_page(page, hash: str = "documents", width: int = 1440):
     """The mockup in a second page of `page`'s context, at `width`, on view `hash` (`documents`, `templates`...)."""
     mock = page.context.new_page()
