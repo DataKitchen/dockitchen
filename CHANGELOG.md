@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## 0.6.0 (unreleased)
+## 0.5.4 (2026-12-21)
 
 - Fixed: a draft or rebuild that stops (a model error, a refused key) no longer leaves an unrun step behind. The
   document stays on its last finished draft, so the next draft runs instead of failing with "parent ... has not run".
