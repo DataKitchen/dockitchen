@@ -187,7 +187,7 @@ the first-run path end to end with a stubbed model (key screen -> prompt -> draf
 
 - **PyPI** ("the simplest"). DocKitchen is published to PyPI as `dockitchen` (the name is free), and the installer
   runs `uv tool install "dockitchen[anthropic,litellm]==<version>"`. Each release publishes there from CI (trusted
-  publishing, no token in the repo). Registering the PyPI project is the product owner's step.
+  publishing, no token in the repo). The pending trusted publisher is registered (product owner, 2026-12-21): project `dockitchen`, owner `DataKitchen`, repository `dockitchen`, workflow `release.yml`, environment `pypi`. The build adds that workflow and environment; no token is stored anywhere.
 - **Demo site** (explained and not objected to): the bundled `website` publisher writes the post as Markdown into
   the workspace's site folder, the existing Markdown-to-HTML code renders it with a restyled `_layout.html` and
   rebuilds the home page's post list, and the server serves the result read-only at `/site/`. No Node, no site
