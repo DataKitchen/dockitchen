@@ -44,6 +44,12 @@
     },
     {
       "kind": "destination",
+      "name": "local-site",
+      "source": "bundled",
+      "api_version": 1
+    },
+    {
+      "kind": "destination",
       "name": "webhook",
       "source": "bundled",
       "api_version": 1

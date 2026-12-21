@@ -22,7 +22,12 @@
      beforeDraft()  a promise settled before Draft it posts (the Notes view saves first)
    The template bar then says Switch, and the Template tab switches. For /new the title and notes are kept in this
    browser (DK.store) until the document is made, so a reload or a detour to another page loses nothing. Workspace text
-   reaches the page only through DK.el (textContent). */
+   reaches the page only through DK.el (textContent).
+
+   The first page (0.5.3, /new?first=1; a laptop server with no documents opens it at /): a heading, one prompt box,
+   the cost line from the short-post template ("About N model calls, roughly $X", or "on your Claude plan") and Write
+   it, which starts short-post with the box as its topic and the box's first sentence as the title, then opens the
+   canvas. No confirm: the cost is on the page before the press. */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -313,6 +318,7 @@
       box.append(el('p', 'nd-muted', 'Write a few lines, then ask for two suggestions. One model call.'));
     }
     if (busy) box.append(el('p', 'nd-muted', 'Suggesting… one model call. Progress is in Jobs.'));
+    if (busy && w.waits && w.waits['suggest-template']) box.append(el('p', 'nd-muted nd-wait', w.waits['suggest-template']));
     if (err) box.append(errLine(err));
     var b = button('btn nd-sm', got && got.length ? 'Suggest again' : 'Suggest from my notes', function () {
       runHelper(w, 'suggest-template');
@@ -444,6 +450,7 @@
     box.setAttribute('aria-live', 'polite');
     var items = w.results[kind];
     if (w.busy[kind]) box.append(el('p', 'nd-muted', 'Working… one model call. Progress is in Jobs.'));
+    if (w.busy[kind] && w.waits && w.waits[kind]) box.append(el('p', 'nd-muted nd-wait', w.waits[kind]));
     if (w.errs[kind]) box.append(errLine(w.errs[kind]));
     if (items && items.length) {
       if (kind === 'angles') {
@@ -498,8 +505,11 @@
     w.redraw();
     var body = { kind: kind, title: w.title, notes: w.notes };
     if (w.template) body.template = w.template;
+    w.waits = w.waits || {};
+    w.waits[kind] = '';
     function done(err, items) {
       w.busy[kind] = false;
+      w.waits[kind] = '';
       if (err) w.errs[kind] = err;
       else if (kind === 'suggest-template') w.suggested = items;
       else { w.results[kind] = items; if (kind === 'angles') w.angle = null; }
@@ -511,7 +521,11 @@
         if (!w.alive) return;
         DK.api('/api/new/think/' + encodeURIComponent(r.job)).then(function (s) {
           if (!w.alive) return;
-          if (s.status === 'queued' || s.status === 'running') { setTimeout(poll, POLL_MS); return; }
+          if (s.status === 'queued' || s.status === 'running') {
+            var wait = (s.status === 'queued' && s.note) || '';     // a queued job while the server drains for an upgrade
+            if ((w.waits[kind] || '') !== wait) { w.waits[kind] = wait; w.redraw(); }
+            setTimeout(poll, POLL_MS); return;
+          }
           if (s.status === 'done' && Array.isArray(s.items)) done(null, s.items);
           else done(s.error || 'The helper did not finish. Try again.');
         }, function (e) { if (w.alive) done((e && e.error) || 'The helper could not be read.'); });
@@ -914,15 +928,115 @@
   DK.newdoc = { mount: mount, templateBar: templateBar, toolsPanel: toolsPanel, tabs: tabsRow, foot: foot,
                 confirm: confirmBox, shapeOf: shapeOf };
 
-  var onTemplates = null;
+  // ---------- the first page (0.5.3): /new?first=1, one prompt box for the starter kit's short post ----------
+  var FIRST_TEMPLATE = 'short-post';
+  // the box's first sentence, cut at a word to at most 60 characters (a closing full stop dropped): the title
+  function firstTitle(text) {
+    var s = String(text || '').replace(/\s+/g, ' ').trim();
+    var m = /^(.+?[.!?])(?=\s|$)/.exec(s);
+    if (m) s = m[1];
+    s = s.replace(/\.+$/, '');
+    if (s.length > 60) {
+      var cut = s.slice(0, 61), i = cut.lastIndexOf(' ');
+      s = (i > 0 ? cut.slice(0, i) : s.slice(0, 60)).replace(/[\s,;:]+$/, '');
+    }
+    return s;
+  }
+  // claude-cli bills the Claude plan; codex-cli bills its own subscription, which the line names without a brand
+  function firstCost(t, plan) {
+    var n = Number(t.calls || 0), head = 'About ' + (n === 1 ? '1 model call' : n + ' model calls');
+    if (plan === 'claude-cli') return head + ', on your Claude plan';
+    if (plan) return head + ', on your subscription';
+    if (typeof t.estimate_usd === 'number') return head + ', roughly $' + t.estimate_usd.toFixed(2);
+    return head;
+  }
+  function renderFirst(main) {
+    var f = { alive: true, tpl: null, starting: false };
+    var wrap = el('div', 'nd-first'), h = el('h1', 'nd-first-h', 'What do you want to write about?');
+    h.id = 'nd-first-h';
+    var box = el('textarea', 'nd-first-box');
+    box.id = 'nd-first-box';
+    box.rows = 6;
+    box.setAttribute('aria-labelledby', 'nd-first-h');
+    box.setAttribute('aria-describedby', 'nd-first-cost');
+    box.placeholder = 'A sentence or two is enough. For example: why small teams should write things down.';
+    var cost = el('p', 'nd-first-cost');
+    cost.id = 'nd-first-cost';
+    var go = button('btn pri nd-first-go', 'Write it');
+    var err = el('p', 'nd-err nd-first-err');
+    err.setAttribute('role', 'alert');
+    var said = el('p', 'sr');       // "Starting…" for a screen reader: the pressed button goes disabled and silent
+    said.id = 'nd-first-status';
+    said.setAttribute('role', 'status');
+    said.setAttribute('aria-live', 'polite');
+    var row = el('div', 'nd-first-row');
+    row.append(cost, go);
+    wrap.append(h, box, row, said, err);
+    main.replaceChildren(wrap);
+    function sync() {
+      go.disabled = f.starting || !f.tpl || !box.value.trim();
+      go.textContent = f.starting ? 'Starting…' : 'Write it';
+      if (f.starting) go.setAttribute('aria-busy', 'true'); else go.removeAttribute('aria-busy');
+      said.textContent = f.starting ? 'Starting your first draft…' : '';
+    }
+    function fail(text, doc) {
+      f.starting = false;
+      err.replaceChildren(text);
+      if (doc) {
+        var a = el('a', null, 'Open ' + doc);
+        a.href = '/docs/' + encodeURIComponent(doc);
+        err.append(' ', a);
+      }
+      sync();
+    }
+    function write() {
+      var topic = box.value.trim();
+      if (!topic || !f.tpl || f.starting) return;
+      f.starting = true;
+      err.replaceChildren();
+      sync();
+      DK.api('/api/templates/' + FIRST_TEMPLATE + '/start', { method: 'POST',
+        body: { title: firstTitle(topic), notes: '', inputs: { topic: topic, notes: '' }, draft: true, reviews: true } })
+        .then(function (r) {
+          if (DK.jobs && DK.jobs.refresh) DK.jobs.refresh().catch(function () {});
+          if (f.alive) DK.go('/docs/' + encodeURIComponent(r.doc));
+        }, function (e) {
+          if (!f.alive) return;
+          if (e && e.doc) fail(e.error || (e.doc + ' was made, but its first draft did not start.'), e.doc);
+          else fail((e && e.error) || 'The document could not be started.');
+        });
+    }
+    box.oninput = sync;
+    box.onkeydown = function (e) { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); write(); } };
+    go.onclick = write;
+    sync();
+    DK.api('/api/templates').then(function (r) {
+      if (!f.alive) return;
+      var t = (r.templates || []).filter(function (x) { return x.name === FIRST_TEMPLATE && !x.error; })[0];
+      if (!t) { DK.go('/new', { replace: true }); return; }     // no starter template here: the full New page
+      f.tpl = t;
+      cost.textContent = firstCost(t, r.subscription ? r.subscription_backend || 'subscription' : null);
+      sync();
+      main.dataset.newDrawn = '1';
+    }, function (e) {
+      if (f.alive) fail((e && e.error) || 'The templates could not be read.');
+    });
+    box.focus();
+    return f;
+  }
+  DK.newdoc.firstTitle = firstTitle;
+  DK.newdoc.firstCost = firstCost;
+
+  var onTemplates = null, first = null;
   DK.page('new', {
     match: /^\/new\/?$/,
     tab: 'documents',
     live: false,
     title: function () { return 'New document'; },
     render: function (main) {
-      document.body.classList.add('ndmode');
       delete main.dataset.newDrawn;
+      if (new URLSearchParams(location.search).get('first') === '1') { first = renderFirst(main); return; }
+      document.body.classList.add('ndmode');
       current = mount(main, {});
       var w = current;
       w.reload().then(function () { if (w.alive) main.dataset.newDrawn = '1'; });
@@ -930,6 +1044,7 @@
       DK.on('templates', onTemplates);
     },
     leave: function () {
+      if (first) { first.alive = false; first = null; }
       document.body.classList.remove('ndmode');
       if (onTemplates) { DK.off('templates', onTemplates); onTemplates = null; }
       if (current) { current.destroy(); current = null; }

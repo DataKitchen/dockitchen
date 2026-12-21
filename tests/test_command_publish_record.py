@@ -121,3 +121,20 @@ def test_locks_delete():
     assert locks_delete("gdoc", {}) is False
     assert locks_delete("cal", {"kind": "command"}) is False
     assert locks_delete("cal@short", {"kind": "command", "website": True}) is True
+
+
+def test_command_destination_cannot_overwrite_website_entry(tmp_path):
+    """A command destination named like an existing website publish is refused before the command runs."""
+    f = jc.build(tmp_path / "w")
+    marker = tmp_path / "ran"
+    argv = [sys.executable, "-c", f"import sys, pathlib; sys.stdin.read(); pathlib.Path({str(marker)!r}).write_text('x')"]
+    (f.root / "org" / "destinations" / "website.yaml").write_text(yaml.safe_dump(
+        {"name": "website", "label": "Site", "runs": "local", "how": "command", "settings": {"argv": argv}}))
+    entry = {"path": "posts/a.md", "slug": "a", "step": "s1"}
+    (f.docs / jc.DOC / "published.json").write_text(json.dumps({"website": entry}))
+    code, out, err = jc.run_json(["publish", jc.DOC, "--to", "website", "--json"],
+                                 {**f.env, "DOCKITCHEN_TRUST": "all"}, f.root)
+    assert code != 0, out + err         # the step exits 2 (BadInput); `publish --to` reports the failed step as 1
+    assert "has the same name as a website publish of this document; rename the destination" in out + err
+    assert not marker.exists()
+    assert json.loads((f.docs / jc.DOC / "published.json").read_text()) == {"website": entry}

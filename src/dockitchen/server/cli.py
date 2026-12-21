@@ -126,6 +126,10 @@ def main(argv: list[str]) -> int:
             from dockitchen.server import drain
             return drain.main(cfg, args)
     except (ValueError, OSError) as e:
+        if args.command == "drain" and getattr(args, "json", False):       # --json: one JSON object, stdout only
+            import json
+            print(json.dumps({"error": str(e)}))
+            return 2
         print(f"dockitchen serve: {e}", file=sys.stderr)
         return 2
     return server.run(cfg)

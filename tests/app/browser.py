@@ -65,7 +65,10 @@ class AppProc:
 
     def stop(self) -> None:
         if self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGINT)
+            if os.name == "nt":             # no SIGINT for a child on Windows (send_signal refuses it): end it
+                self.proc.terminate()
+            else:
+                self.proc.send_signal(signal.SIGINT)
             try:
                 self.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
@@ -103,15 +106,18 @@ def _stop_orphan_postgres(pgdata: Path) -> None:
         time.sleep(0.1)
 
 
-def app_server(ws: Path, env: dict, new_session: bool = False) -> AppProc:
+def app_server(ws: Path, env: dict, new_session: bool = False, welcome: bool = False,
+               laptop: bool = False) -> AppProc:
     """Start `dockitchen serve` on workspace `ws` with `env` added to the environment; returns once it printed `ready`
     and the owner is signed in. `new_session`: the server leads its own process group, as a command typed in a terminal
-    does (Ctrl-C there signals the whole group: `os.killpg(proc.proc.pid, SIGINT)`)."""
+    does (Ctrl-C there signals the whole group: `os.killpg(proc.proc.pid, SIGINT)`). `laptop`: a `laptop: true`
+    server (0.5.3); open it with `open_laptop`."""
     base = Path(tempfile.mkdtemp(prefix="dkapp-"))
     port = free_port()
     cfg = base / "serve.yaml"
     cfg.write_text(yaml.safe_dump({"instance": "default", "port": port, "single_user": True, "state_dir": str(base / "state"),
-                                   "workspace": str(ws), "models": {"backend": "fake"}}))
+                                   "workspace": str(ws), "models": {"backend": "fake"},
+                                   "welcome": welcome, **({"laptop": True} if laptop else {})}))
     if not (env.get("WRITER_FAKE_RESPONSES") or os.environ.get("WRITER_FAKE_RESPONSES")):
         (base / "responses.json").write_text("[]")      # a server runs the fake backend only where this is set
         env = {**env, "WRITER_FAKE_RESPONSES": str(base / "responses.json")}
@@ -193,6 +199,17 @@ def page(_chromium):
     ctx.close()
     assert not blocked, f"requests to other origins: {blocked}"
     assert not errors, f"uncaught page errors: {errors}"
+
+
+def open_laptop(page, proc: AppProc, path: str = "/"):
+    """`open_app` for a laptop server (`app_server(..., laptop=True)`): signs in with a one-time launch link, as the
+    owner of a laptop does."""
+    from dockitchen.server import laptop
+    page.dk_allowed.add(proc.origin)
+    page.goto(proc.url + "/signin/launch?t=" + laptop.mint_launch_token(proc.base / "state"))
+    page.goto(proc.url + path)
+    page.wait_for_selector("html[data-dk-ready]")
+    return page
 
 
 def open_app(page, proc: AppProc, path: str = "/"):

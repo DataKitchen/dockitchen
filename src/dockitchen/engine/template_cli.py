@@ -52,6 +52,11 @@ def _docs() -> list[str]:
                   and (d / "recipe" / "seed.md").is_file() and is_doc(d))
 
 
+def doc_names() -> list[str]:
+    """Every document folder's name in the workspace, sorted (the same list `list` and the app's Documents read)."""
+    return _docs()
+
+
 def _last_step(doc: str) -> str:
     from dockitchen.engine import ids
     return ids.latest((s.id for s in list_steps(doc)), SEED)
@@ -361,6 +366,19 @@ def _changes(doc: str, name: str) -> str:
 
 def backfill_csv() -> Path:
     return tl.templates_root() / "backfill.csv"
+
+
+def backfill_docs(args) -> list[str]:
+    """The documents `template backfill --apply` may change: each CSV row marked `adopt` with a template (the same
+    list before and after the run, so the commit after it finds them). [] when there is no CSV (the command itself
+    says so)."""
+    out = Path(args.csv) if args.csv else backfill_csv()
+    try:
+        with out.open() as f:
+            rows = list(csv.DictReader(f))
+    except OSError:
+        return []
+    return [r["doc"] for r in rows if r.get("action") == "adopt" and r.get("template") and r.get("doc")]
 
 
 def cmd_backfill(args) -> int:

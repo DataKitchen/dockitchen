@@ -1,5 +1,10 @@
 # DocKitchen docs
 
+## Try it
+
+- [Install DocKitchen on your laptop](how-to/install-on-your-laptop.md): one line in a terminal, then
+  `dockitchen start`
+
 ## Use it
 
 Start here if your team has a DocKitchen server.
@@ -8,6 +13,8 @@ Start here if your team has a DocKitchen server.
 - [Use it from Claude Code](how-to/use-it-from-ai-tools.md)
 - [Comment on a document and claim it](how-to/comment-and-claim.md)
 - [Start from the example workspace](how-to/start-from-the-example.md)
+- [Set it up for a team](how-to/set-it-up-for-a-team.md)
+- [Connect a GitHub or GitLab repo](how-to/connect-a-repo.md)
 
 ## Run a server
 

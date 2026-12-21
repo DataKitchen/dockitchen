@@ -283,7 +283,6 @@ class _Table:
 def build_server(cfg: ServerConfig, executor) -> Server:
     """The low-level MCP `Server` for one instance: `list_tools` and `call_tool` over `mcp_tools`."""
     server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg))
-    backend = resolved_backend(cfg)
     admin_tools = not cfg.single_user       # a single-user server has one account: no accounts to administer
 
     def submit(req):
@@ -305,7 +304,8 @@ def build_server(cfg: ServerConfig, executor) -> Server:
             requester = requester_for(who)
             try:
                 out = mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
-                                     instance=cfg.instance, backend=backend, versioned=True,
+                                     instance=cfg.instance, backend=resolved_backend(getattr(executor, "cfg", cfg)),
+                                     versioned=True,
                                      table=_Table(executor, who.role == "admin"), public_url=cfg.public_url)
                 try:
                     lost = executor.report_lost(requester.key)

@@ -2,6 +2,24 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.5.3 (2026-12-21)
+
+- Added: install on your laptop with one line, then `dockitchen start`. It makes `~/DocKitchen`, starts DocKitchen on
+  your computer and opens your browser. No server, no account, no files to edit.
+- Windows is a preview in 0.5.3: the installer and `dockitchen start` are new there and not yet fully tested.
+- Added: a key screen the first time it opens. Pick Anthropic, OpenAI or Gemini and paste a key, or use Claude Code if it
+  is signed in on this computer. The key is checked with one small call before it is kept. Settings has an AI model card.
+- Added: a starter kit and a demo site. The first page has a prompt box and a cost line, and a demo site you can publish
+  to on your own computer, served at `/site/`.
+- Added: the installer brings Git (Apple's developer tools on a Mac, MinGit on Windows).
+- Added: DocKitchen is published on PyPI, so `uv tool install dockitchen` works.
+- Changed: the server's access log redacts what is sensitive in a request.
+- Added: an About page in the app.
+- Fixed: the leftovers from the 0.5.2 review (Unpublish and the other minor items).
+- Added: three docs pages: install on your laptop, connect a repo, and set it up for a team.
+- Fixed on Windows: static files in subfolders of the app were not found, and `serve.lock` was unreadable while held.
+- Changed: CI now runs on Linux, macOS and Windows, with time limits on every job.
+
 ## 0.5.2 (2026-12-21)
 
 - Fixed: under `git.sync: auto`, a pull that cannot fast-forward because the branch has diverged now rebases the local

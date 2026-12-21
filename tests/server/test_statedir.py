@@ -28,7 +28,7 @@ def test_keys_written_0600_and_stable(tmp_path):
     assert len(k.token) == 32 and len(k.session) == 32 and k.token != k.session
     files = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert len(files) == 2
-    assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in files)
+    assert os.name == "nt" or all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in files)   # no 0600 on Windows
     assert statedir.ensure_keys(tmp_path, environ={}) == k
 
 
@@ -75,6 +75,7 @@ def test_ports_dir_env(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))        # Path.home() on Windows
     reg = tmp_path / "ports"
     env = {"DOCKITCHEN_PORTS_DIR": str(reg)}
     assert statedir.ports_dir(env) == reg
@@ -102,7 +103,7 @@ def test_existing_key_file_tightened_and_bad_length_refused(tmp_path):
     f = next(p for p in tmp_path.rglob("*.key") if p.read_bytes() == k.token)
     f.chmod(0o644)
     assert statedir.ensure_keys(tmp_path, environ={}) == k
-    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(f.stat().st_mode) == 0o600      # no 0600 on Windows
     f.write_bytes(b"short")
     with pytest.raises(ValueError, match=f.name):
         statedir.ensure_keys(tmp_path, environ={})

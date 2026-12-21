@@ -23,6 +23,13 @@ only, all under `middleware.PREVIEW_CSP`, a sandbox without `allow-same-origin`,
 as this origin. The capability is what lets the sandboxed page's own images, styles and scripts load: they arrive
 cross-site without the session cookie (`add_preview`).
 
+Laptop mode (`laptop: true`, 0.5.3) also serves the demo site at `/site/` (`add_site`): the build a `local-site`
+publish makes in `<state dir>/site` (publishers/local_site.py), read only, for the signed-in owner, with the same
+containment as the preview (`preview_file`: no listing, nothing outside the folder) and under `middleware.SITE_CSP`
+(no script at all, so a page there can never use the session). A script file (`.js`, `.mjs`, `.wasm`, any script
+type) is a 404 there, so the app's own `script-src 'self'` can never load one. `start` builds it once when the workspace has
+`site/`. Off laptop `/site/` is a 404.
+
 The files of `static/` need a session too (they are served by `StaticFiles` behind `_Static`; a dot-file or a name
 outside `routes.PARAMS["path"]` is a 404, as in 2.5). The app's state is process-wide (`bridge` root, the event
 queue, the watcher): one instance per process, which is what `dockitchen serve` is.
@@ -57,6 +64,7 @@ LOG = logging.getLogger("dockitchen.server.web")
 SAFE = ("GET", "HEAD")
 PREVIEW = "/preview"
 PREVIEW_CAP = PREVIEW + "/c"        # + "/<cap>/<path>": what the preview's pages and subresources are served from
+SITE = "/site"                      # laptop mode's demo site (`add_site`)
 # Root-relative URLs in a preview page (`href="/answers/x/"`, never `//host/...`): the site is built to be served at
 # `/`, so the preview prefixes them with `/preview/c/<cap>` to keep the reader, and the page's own images, styles and
 # scripts, inside it. Attributes, srcset candidates, and CSS url() in a style attribute, an inline <style> or a .css file.
@@ -115,6 +123,8 @@ class Web:
     sessionmaker: object | None = None
     keys: object = None                 # the instance's `statedir.Keys` (the TOTP routes seal and sign with them)
     backoff: object = None              # the app's `ratelimit.Backoff` (wrong TOTP codes count against it)
+    demo_site: Path | None = None       # laptop mode: the folder served at `/site/` (`<state dir>/site`)
+    app: object = None                  # the FastAPI app (laptop.apply_choice gives its state a new model setting)
 
     @property
     def port(self) -> int:
@@ -238,7 +248,8 @@ def add_route(app: FastAPI, r: routes.Route) -> None:
             body = await _body(request)
             requester = requester_for(ws.account)
             req = Request(request.method, request.url.path, params, _query(request), body, web,
-                          request.state.csp_nonce, request.headers.get("range", ""), ws.account, ws)
+                          request.state.csp_nonce, request.headers.get("range", ""), ws.account, ws,
+                          request.headers)
             return _response(await run_in_threadpool(_call, r.handler, req, requester), request)
         except ApiError as e:
             return JSONResponse(e.json(), e.status)
@@ -253,7 +264,7 @@ def add_route(app: FastAPI, r: routes.Route) -> None:
 
 def shell(web: Web, csrf: str, instance: str, role: str = "user") -> str:
     """The page shell: `index.html` with the assets of `static/pages/` after `<!--DK:PAGES-->`, the session's CSRF
-    token, the instance's name and the account's role as `<meta>` tags."""
+    token, the instance's name and the account's role as `<meta>` tags, and `dk-laptop` on a laptop-mode server."""
     f = web.static / "index.html"
     text = f.read_text(encoding="utf-8") if f.is_file() else FALLBACK_SHELL
     tags = routes.asset_tags("pages", web.static)
@@ -261,6 +272,8 @@ def shell(web: Web, csrf: str, instance: str, role: str = "user") -> str:
     metas = (f'<meta name="dk-csrf" content="{html.escape(csrf, quote=True)}">\n'
              f'<meta name="dk-instance" content="{html.escape(instance, quote=True)}">\n'
              f'<meta name="dk-role" content="{html.escape(role, quote=True)}">')
+    if getattr(web.cfg, "laptop", False):       # 0.5.3: the app checks for the key screen before its first page
+        metas += '\n<meta name="dk-laptop" content="1">'
     if _TOKEN_META.search(text):
         return _TOKEN_META.sub(lambda _m: metas, text, count=1)
     return text.replace("</head>", metas + "\n</head>", 1)
@@ -289,7 +302,10 @@ class _Files(StaticFiles):
     without revalidation."""
 
     async def get_response(self, path: str, scope):
-        if not re.fullmatch(routes.PARAMS["path"], path) or any(part.startswith(".") for part in path.split("/")):
+        # Starlette hands over the path in the OS's form (os.path.normpath): `pages\admin.css` on Windows. The rules
+        # are about the URL's path, so check it with forward slashes, or every file in a subfolder is a 404 there.
+        url_path = path.replace(os.sep, "/")
+        if not re.fullmatch(routes.PARAMS["path"], url_path) or any(p.startswith(".") for p in url_path.split("/")):
             raise HTTPException(404, "no such file")
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
@@ -413,6 +429,102 @@ def add_preview(app: FastAPI) -> None:
     app.add_api_route(PREVIEW, bare, name="preview:bare", **opts)
 
 
+def _site_file(out: Path, rel: str):
+    """`preview_file` for the demo site. A rebuild swaps the new site in with two renames, so the folder can be
+    missing, or replaced, during a look: "no such page" counts only when the same folder was there before and after
+    it; otherwise look again (a few times)."""
+    import time
+
+    def ident():
+        try:
+            st = os.stat(out)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino, st.st_mtime_ns)
+
+    from dockitchen.publishers.local_site import swapping
+    for _ in range(50):
+        before = ident()
+        found = preview_file(out, rel)
+        if found is not None or (before is not None and ident() == before):
+            return found
+        if before is None and not swapping(out):    # no site at all, and no build swapping one in: no wait
+            return None
+        time.sleep(0.005)
+    return None
+
+
+_SCRIPT_SUFFIXES = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".wasm", ".vbs", ".es"}
+
+
+def _scriptable(target: Path) -> bool:
+    """Would a browser take this file as a script (or WebAssembly)? Its suffix, or the type it would be served as."""
+    import mimetypes
+    if target.suffix.lower() in _SCRIPT_SUFFIXES:
+        return True
+    kind = (mimetypes.guess_type(target.name)[0] or "").lower()
+    return "javascript" in kind or "ecmascript" in kind or kind in ("application/wasm", "text/jscript",
+                                                                   "text/vbscript")
+
+
+def add_site(app: FastAPI) -> None:
+    """Laptop mode's demo site (0.5.3): `GET|HEAD /site/{path}` serves the file `path` names inside `web.demo_site`
+    (`preview_file`'s rules: a folder serves its `index.html`, a 307 adds a missing slash, never a listing, nothing
+    outside the folder) to a signed-in session (a page without one is a 303 to `/signin`). HTML and CSS get their
+    root-relative URLs prefixed with `/site`, since the site is built to be served at `/`. Other methods are 405;
+    `/site` is a 307 to `/site/`."""
+    def missing() -> Response:
+        return JSONResponse({"error": "no such page on your site"}, 404)
+
+    async def page(request: HttpRequest, path: str = "", ws=Depends(gate.require_session)) -> Response:
+        out = request.app.state.web.demo_site
+        found = await run_in_threadpool(_site_file, out, path) if out is not None else None
+        if found is None:
+            return missing()
+        target, folder = found
+        if _scriptable(target):      # never anything the app's `script-src 'self'` could load as a script
+            return missing()
+        if folder and path and not path.endswith("/"):
+            query = request.url.query
+            return RedirectResponse(f"{SITE}/{quote(path)}/" + (f"?{query}" if query else ""), 307,
+                                    headers={"Cache-Control": "no-store"})
+        headers = {"Cache-Control": "private, no-cache"}
+        suffix = target.suffix.lower()
+        if suffix in (".html", ".htm", ".css"):
+            try:
+                text = await run_in_threadpool(target.read_text, encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = None
+            if text is not None and suffix == ".css":
+                return Response(rewrite_css(text, SITE), media_type="text/css; charset=utf-8", headers=headers)
+            if text is not None:
+                return Response(rewrite_html(text, SITE), media_type="text/html; charset=utf-8", headers=headers)
+        return FileResponse(target, headers=headers)
+
+    async def bare(request: HttpRequest, ws=Depends(gate.require_session)) -> Response:
+        return RedirectResponse(SITE + "/", 307, headers={"Cache-Control": "no-store"})
+
+    opts = {"methods": ["GET", "HEAD"], "include_in_schema": False}
+    app.add_api_route(SITE + "/{path:path}", page, name="site", **opts)
+    app.add_api_route(SITE, bare, name="site:bare", **opts)
+
+
+def build_demo_site(web: Web) -> bool:
+    """Laptop mode: build the workspace's `site/` into `web.demo_site` once (a `local-site` publish builds it again).
+    False, with one log line, when there is no `site/` or it did not build."""
+    from dockitchen import site_cli
+    from dockitchen.publishers.local_site import rebuild_site
+    src = web.root / site.SITE
+    if web.demo_site is None or not src.is_dir():
+        return False
+    try:
+        rebuild_site(src, web.demo_site)        # locked and swapped in, as a publish's rebuild is
+    except (site_cli.SiteError, OSError, ValueError) as e:
+        LOG.warning("your site did not build: %s", e)
+        return False
+    return True
+
+
 def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     """Add the web app's API routes, pages and `/static` to `app` (`app.state.web`). Call it before the MCP fallback
     is set; `start` and `stop` run in the app's lifespan."""
@@ -421,13 +533,21 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     web = Web(cfg=cfg, root=Path(cfg.workspace).resolve(), static=static, with_site=True)
     web.keys = getattr(app.state, "keys", None)
     web.backoff = getattr(app.state, "backoff", None)
+    web.app = app
     app.state.web = web
     bridge.set_root(web.root)
     for r in list(routes.ROUTES):
+        if r.laptop and not cfg.laptop:     # as in 0.5.2: a server that is not a laptop's has no such path
+            continue
         add_route(app, r)
     for pattern in routes.PAGES:
+        if pattern in routes.LAPTOP_PAGES and not cfg.laptop:
+            continue
         add_page(app, pattern)
     add_preview(app)
+    if cfg.laptop:
+        web.demo_site = Path(cfg.state_dir) / "site"
+        add_site(app)
     app.mount("/static", _Static(static), name="static")
 
 
@@ -446,6 +566,8 @@ def start(app: FastAPI) -> None:
         if site.build(web.root, out):
             web.site_out = out
             site.preview(out)
+    if web.demo_site is not None:   # laptop mode: `/site/` shows the site from the start
+        build_demo_site(web)
     if web.cfg.single_user:         # `dockitchen add` and friends print a link to the running app (app.json)
         web.previous = applink.live_record(web.root)
         applink.write(web.root, web)

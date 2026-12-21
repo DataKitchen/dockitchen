@@ -223,6 +223,26 @@ def test_think_job_runs_and_its_result_reads(ws, app):
 
 # ---------- examples ----------
 
+def test_examples_cache_runs_one_git_log(app, monkeypatch):
+    """The examples are read with one `git log` for all documents' first commit times, not one per document."""
+    from dockitchen.app.api import new
+    real = subprocess.run
+    logs = []
+
+    def counting(argv, *a, **kw):
+        if list(argv[:2]) == ["git", "log"]:
+            logs.append(list(argv))
+        return real(argv, *a, **kw)
+    monkeypatch.setattr(new.subprocess, "run", counting)
+    new._cache.clear()
+    r = get(app, "/api/new/examples?sort=newest")
+    assert r.status == 200, r.text
+    rows = r.json()["examples"]
+    assert len([x for x in rows if x["doc"] in ("long-one", "middle-one", "short-one")]) == 3
+    assert len(logs) == 1, logs
+    assert {x["doc"]: x["created"][:10] for x in rows}["long-one"] == "2026-12-01"
+
+
 def test_examples_sorted_longest_first(app):
     mine = ("long-one", "middle-one", "short-one")
 
@@ -404,3 +424,21 @@ def test_start_like_buttons_look_disabled(page, new_proc):
     inline = page.locator(".nd-ex-cur button", has_text="Start my notes like this")
     inline.evaluate("(b) => { b.removeAttribute('aria-disabled'); b.disabled = true; }")
     assert inline.evaluate(look) == [True, True, "not-allowed", True]
+
+
+def test_new_page_think_shows_drain_note(page, new_proc, ws, monkeypatch):
+    """A think job queued while the server drains says so, in the Think tab, until it starts."""
+    def queued(route):
+        route.fulfill(status=200, content_type="application/json",
+                      body=json.dumps({"status": "queued", "note": "The server is finishing its work before an "
+                                                                   "upgrade. This starts when it is back."}))
+    page.route("**/api/new/think/*", lambda r: queued(r) if r.request.method == "GET" else r.continue_())
+    open_app(page, new_proc, "/new")
+    page.wait_for_selector("#main[data-new-drawn]")
+    page.fill("#nd-title", "Green and wrong")
+    page.fill("#nd-notes", "Tests passed. The dashboard was wrong.")
+    page.locator("[role=tab]", has_text="Think").click()
+    page.locator(".nd-helpers button", has_text="Find angles").click()
+    note = page.locator(".nd-wait")
+    note.wait_for(timeout=30000)
+    assert note.inner_text() == "The server is finishing its work before an upgrade. This starts when it is back."

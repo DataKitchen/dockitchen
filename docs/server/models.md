@@ -15,7 +15,7 @@ own keys: the server holds the credential, counts the calls, and stops at the bu
 A plugin backend, or any other name, is refused at start: the server can count only these four.
 
 Install the extra with the package, for example
-`uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.2"`.
+`uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.3"`.
 
 ## Put the credential in the env file
 
@@ -68,6 +68,21 @@ models:
     section-summaries: claude-haiku-5-5   # a template step by name
 ```
 
+### Defaults per provider
+
+When you pick a provider on the first-run screen, DocKitchen sets these models. The writer and design roles get the
+general model; reviewer, meta-review and template get the small one. You can change any of them later.
+
+| Provider | Backend | Key | Writer, design | Reviewer, meta-review, template |
+| --- | --- | --- | --- | --- |
+| Anthropic | `anthropic` | `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` | `claude-haiku-5-5` |
+| OpenAI | `litellm` | `OPENAI_API_KEY` | `openai/gpt-6.2-sol` | `openai/gpt-6-luna` |
+| Gemini | `litellm` | `GEMINI_API_KEY` | `gemini/gemini-4-neon` | `gemini/gemini-3.5-flash-lite` |
+| Claude Code | `claude-cli` | none (your Claude sign-in) | `claude-sonnet-5-5` | `claude-haiku-5-5` |
+
+The table lives in `src/dockitchen/providers.py`. Model names and prices were checked on the providers' own pages on
+2026-12-20.
+
 A model may carry its backend as a prefix (`anthropic:claude-opus-5-5`). All the names must agree on one backend, or
 the server refuses to start.
 
@@ -105,6 +120,7 @@ PRICES = {
 }
 ```
 
+The table also prices the OpenAI and Gemini defaults above, under the names litellm uses (`openai/gpt-6.2-sol`).
 litellm's `anthropic/<model>` is priced as `<model>`. On an API backend, the server refuses to start when the
 configuration names a model with no price line, and a job refuses a model with none before it calls, so no call
 escapes the monthly budget. A model that is not in the table needs a line added there and a new release. The

@@ -658,7 +658,7 @@ def _agent_files_cmd() -> int:
     for rel in AGENT_FILES:
         print(f"{root / rel}" if root / rel in written else f"{root / rel} {skipped.get(root / rel, 'exists; left as it is')}")
     if written:
-        names = " ".join(str(p.relative_to(root)) for p in written)
+        names = " ".join(p.relative_to(root).as_posix() for p in written)     # git takes forward slashes everywhere
         print(f"not committed; commit them when you are ready: git add {names} && git commit -m 'Add agent files'")
     jsonout.put(written=[str(p) for p in written])
     return 0

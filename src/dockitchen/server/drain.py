@@ -153,9 +153,10 @@ def drain(cfg: config_mod.ServerConfig, wait_s: float, as_json: bool, out=None, 
                 if as_json:
                     print(json.dumps({"instance": cfg.instance, "drained": False, "running": running,
                                       "queued": _queued(eng), "mark_cleared": True}), file=out)
-                print(f"dockitchen serve drain: the drain mark was cleared while waiting (the server restarted, or "
-                      f"`dockitchen serve drain --off` ran), so {cfg.instance} is starting jobs again; nothing was "
-                      "drained. Run `dockitchen serve drain` again.", file=err)
+                if not as_json:
+                    print(f"dockitchen serve drain: the drain mark was cleared while waiting (the server restarted, or "
+                          f"`dockitchen serve drain --off` ran), so {cfg.instance} is starting jobs again; nothing was "
+                          "drained. Run `dockitchen serve drain` again.", file=err)
                 return 1
             if not running:
                 queued = _queued(eng)
@@ -171,10 +172,11 @@ def drain(cfg: config_mod.ServerConfig, wait_s: float, as_json: bool, out=None, 
                 if as_json:
                     print(json.dumps({"instance": cfg.instance, "drained": False, "running": running,
                                       "queued": queued}), file=out)
-                print(f"dockitchen serve drain: {len(running)} still running after {wait_s:g} s; the drain mark "
-                      f"stays set (`dockitchen serve drain --off` clears it):", file=err)
-                for j in running:
-                    print(_line(j), file=err)
+                if not as_json:
+                    print(f"dockitchen serve drain: {len(running)} still running after {wait_s:g} s; the drain mark "
+                          f"stays set (`dockitchen serve drain --off` clears it):", file=err)
+                    for j in running:
+                        print(_line(j), file=err)
                 return 1
             if not as_json and now >= next_report:
                 print(f"draining {cfg.instance}: {len(running)} running", file=out)
@@ -185,14 +187,20 @@ def drain(cfg: config_mod.ServerConfig, wait_s: float, as_json: bool, out=None, 
             time.sleep(min(POLL_S, max(0.0, deadline - now)))
 
 
-def off(cfg: config_mod.ServerConfig, out=None) -> int:
+def off(cfg: config_mod.ServerConfig, out=None, as_json: bool = False) -> int:
     out = out or sys.stdout
     if not _server_running(cfg):
-        print(f"{cfg.instance} is not running: its next start clears any drain mark", file=out)
+        if as_json:
+            print(json.dumps({"instance": cfg.instance, "off": True, "stopped": True}), file=out)
+        else:
+            print(f"{cfg.instance} is not running: its next start clears any drain mark", file=out)
         return 0
     with _engine(cfg) as eng:
         clear_mark(eng)
-    print(f"drain off {cfg.instance}: the server claims jobs again", file=out)
+    if as_json:
+        print(json.dumps({"instance": cfg.instance, "off": True}), file=out)
+    else:
+        print(f"drain off {cfg.instance}: the server claims jobs again", file=out)
     return 0
 
 
@@ -208,21 +216,24 @@ def add_parser(sub) -> None:
 
 
 def main(cfg: config_mod.ServerConfig, args) -> int:
-    if not re.match(config_mod.INSTANCE_RE, cfg.instance):
-        print(f"dockitchen serve: instance {cfg.instance!r} must match {config_mod.INSTANCE_RE}", file=sys.stderr)
+    def fail(msg: str) -> int:      # --json: the one JSON object on stdout, nothing on stderr
+        if args.json:
+            print(json.dumps({"instance": cfg.instance, "error": msg}))
+        else:
+            print(f"dockitchen serve drain: {msg}", file=sys.stderr)
         return 2
+    if not re.match(config_mod.INSTANCE_RE, cfg.instance):
+        return fail(f"instance {cfg.instance!r} must match {config_mod.INSTANCE_RE}")
     try:
         if args.off:
-            return off(cfg)
+            return off(cfg, as_json=args.json)
         return drain(cfg, args.wait, args.json)
     except DrainError as e:
-        print(f"dockitchen serve drain: {e}", file=sys.stderr)
-        return 2
+        return fail(str(e))
     except Exception as e:     # noqa: BLE001 - the database driver: one line and exit 2, never a traceback
         from sqlalchemy.exc import SQLAlchemyError
         if not isinstance(e, SQLAlchemyError):
             raise
         line = next((ln.strip() for ln in str(e).splitlines() if ln.strip()), "")
-        print(f"dockitchen serve drain: {type(e).__name__}: {line}", file=sys.stderr)
-        return 2
+        return fail(f"{type(e).__name__}: {line}")
 

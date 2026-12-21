@@ -2,7 +2,7 @@
 tick "Don't show this again" and close it (stored for their account, so every browser and device agrees); Close, the
 x and Escape close it for now; "Start my first document" goes to /new; Instructions can open it again.
 
-These tests run their own server with DOCKITCHEN_TEST_NO_WELCOME=0 (tests/conftest.py hides the welcome everywhere
+These tests run their own server with `welcome: true` (the test servers are configured `welcome: false` everywhere
 else) on a workspace of their own; each starts with the owner's welcome on."""
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ WAYS = "Two ways in. Here in the web app, or from Claude Code once you add the D
 @pytest.fixture(scope="module")
 def wproc(_chromium, tmp_path_factory):
     fx = make_ws(tmp_path_factory.mktemp("welcome"), remote=False)
-    p = app_server(fx.root, {**fx.env, "DOCKITCHEN_TEST_NO_WELCOME": "0"})
+    p = app_server(fx.root, fx.env, welcome=True)
     yield p
     p.stop()
 

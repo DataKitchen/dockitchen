@@ -13,7 +13,7 @@ import yaml
 import json_cases as jc
 
 from .browser import app_server, open_app
-from .compare import SHOTS, box, mockup_page, set_viewport, shot_pair, styles
+from .compare import SHOTS, box, mockup_page, resized, set_viewport, shot_pair, styles
 
 LONG = "A very long title " * 17          # about 300 characters
 
@@ -291,9 +291,7 @@ def test_read_only_banner(page, odd):
 def test_title_ellipsis_and_fold_at_960(page, odd):
     open_doc(page, odd, "/docs/long")
     for width in (1280, 961, 960):                 # the document bar is its own row (Task 48e): the app row folds at 960
-        set_viewport(page, width)
-        page.wait_for_function("(w) => window.innerWidth === w", arg=width)
-        page.wait_for_timeout(100)
+        resized(page, width)
         folded = page.evaluate("() => document.querySelector('.top').classList.contains('folded')")
         assert folded == (width <= 960)
         t = page.evaluate("""() => { const e = document.querySelector('#c-title'), cs = getComputedStyle(e);

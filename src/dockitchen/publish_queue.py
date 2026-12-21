@@ -791,7 +791,7 @@ def main(argv: list[str] | None = None) -> int:
         sync = _request_sync(a.doc)
         f = request(a.doc, a.target, settings, a.by, a.step, head=a.head)
         rel = request_path(f)
-        print(rel)
+        print(rel.as_posix())               # as --json's `file`, the same on Windows
         from dockitchen import jsonout
         req = yaml.safe_load(f.read_text()) or {}
         jsonout.put(file=rel.as_posix(), doc=req.get("doc"), target=req.get("target"), step=req.get("step"),

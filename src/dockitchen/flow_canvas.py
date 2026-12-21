@@ -360,7 +360,7 @@ def _build(docname: str, light: bool = False):
         if not p: return None
         p = Path(p).resolve()
         for base in (docs_root, lambda: workspace_settings().root):    # the workspace is read only when needed
-            if base() in p.parents: return str(p.relative_to(base()))
+            if base() in p.parents: return p.relative_to(base()).as_posix()     # the same on Windows
         return str(p)
 
     def node(**k):
@@ -893,14 +893,14 @@ def _published_to(doc: str) -> list[dict]:
         data = json.loads(f.read_text()) if f.is_file() else {}
     except Exception:  # noqa: BLE001
         return []
-    from dockitchen.unpublish import live, live_links
-    urls = {r["url"] for r in live_links(data)}       # URL display (0.5.2): only a live https page address
+    from dockitchen.unpublish import live, live_links, page_address
+    urls = {r["url"] for r in live_links(data)}       # URL display (0.5.2): only a live page address (is_page_url)
     out = []
     for key, rec in live(data).items():
         if isinstance(rec, dict):
             out.append({"target": key.split("@")[0], "slug": rec.get("slug"), "at": rec.get("at"),
                         "step": rec.get("step"), "head": rec.get("head"),
-                        "url": rec.get("url") if rec.get("url") in urls else None})
+                        "url": page_address(rec) if page_address(rec) in urls else None})
     return sorted(out, key=lambda r: str(r.get("at") or ""), reverse=True)
 
 

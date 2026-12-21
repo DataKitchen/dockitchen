@@ -29,6 +29,8 @@ def unpublish(req: Request) -> dict:
     if not offered:
         raise ApiError(409, f"{doc} cannot be unpublished from {target}: it is not published there, or that "
                             f"destination cannot unpublish")
+    if not head and len({(c["path"] or c["head"] or c["url"]) for c in offered}) > 1:
+        raise ApiError(409, f"This document was published to {target} more than once. Pick which one to unpublish.")
     head = head or offered[0]["head"]
     executor = getattr(req.server, "executor", None)
     if executor is not None:

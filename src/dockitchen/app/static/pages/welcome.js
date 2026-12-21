@@ -79,7 +79,9 @@
     close.onclick = function () { finish(); };
     start.onclick = function () { finish(); DK.go('/new'); };
     dlg.addEventListener('cancel', function (e) { e.preventDefault(); finish(); });     // Escape
-    dlg.addEventListener('close', function () { if (box) finish(); });                // closed some other way
+    // closed some other way. The close event is queued, not fired at once: after a close and a quick reopen (Show the
+    // welcome again) the first close's event arrives with the dialog open again, and must not shut it
+    dlg.addEventListener('close', function () { if (box && !dlg.open) finish(); });
     dlg.addEventListener('keydown', trap);
     document.body.append(dlg);
   }

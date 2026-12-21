@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -525,6 +526,8 @@ def neutral(text: str, f: Fixture) -> str:
     for path, mark in ((f.root, "<ROOT>"), (f.home, "<HOME>")):
         for p in sorted({str(path), str(path.resolve())}, key=len, reverse=True):
             text = text.replace(json.dumps(p)[1:-1], mark).replace(p, mark)
+    if os.name == "nt":     # a path under them in Windows' form (JSON-escaped or not) reads as the golden's "/"
+        text = re.sub(r'(<ROOT>|<HOME>)([^"\n]*)', lambda m: m[1] + m[2].replace("\\\\", "/").replace("\\", "/"), text)
     return text.replace(__version__, "<VERSION>")
 
 

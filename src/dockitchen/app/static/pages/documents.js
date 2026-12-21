@@ -2,7 +2,8 @@
    Text from the workspace reaches the DOM only through DK.el (textContent). The page re-draws on the `docs`, `doc`
    and `jobs` events (it subscribes itself, so the shell leaves it alone). The document menu items `Open`,
    `Unpublish…` (0.5.2: only for a document published to a destination that can unpublish, the row's `unpublish`) and
-   `Delete…` are registered here for every page that opens DK.docMenu. */
+   `Delete…` are registered here for every page that opens DK.docMenu. On a laptop server, once anything is published,
+   the Next card (DK.nextCard, 0.5.3) sits above the toolbar here and above the canvas. */
 (function () {
   'use strict';
   var el = DK.el;
@@ -47,15 +48,21 @@
     l.title = href + ' (opens in a new tab)';
     return l;
   }
-  // URL display (0.5.2): each live destination's https page, shortened to host + path, the full address in its title
+  // URL display (0.5.2): each live destination's page, shortened to host + path, the full address in its title. A page
+  // address is https, or (0.5.3, the server sends one only in laptop mode) http://127.0.0.1:<port>/ or
+  // http://localhost:<port>/; never a Google Doc (unpublish.is_page_url and live_links, the same rule)
+  function isPageUrl(u) {
+    return typeof u === 'string' && (/^https:\/\/\S+$/.test(u) || /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}\/\S*$/.test(u))
+      && !/^https?:\/\/([^\/?#@]*@)?docs\.google\.com([:\/?#]|$)/i.test(u);
+  }
   function shortUrl(u) {
-    var m = /^https:\/\/([^\/?#]+)([^?#]*)/.exec(u);
+    var m = /^https?:\/\/([^\/?#]+)([^?#]*)/.exec(u);
     return m ? m[1] + (m[2] === '/' ? '' : m[2].replace(/\/$/, '')) : u;
   }
   function liveLinks(d) {
     var out = [];
     ((d.published && d.published.links) || []).forEach(function (r) {
-      if (typeof r.url !== 'string' || !/^https:\/\/\S+$/.test(r.url)) return;
+      if (!isPageUrl(r.url)) return;
       var a = el('a', 'url purl live', shortUrl(r.url));
       a.href = r.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
       a.title = r.url + ' (' + (r.label || r.target) + ', opens in a new tab)';
@@ -322,6 +329,62 @@
     draw();
   }
 
+  // ---------- the Next card (0.5.3): on a laptop server, once any document has a live publish ----------
+  // Three docs links at the release the server runs (a `.dev` build: main). Its x hides it for good in this browser.
+  // DK.nextCard.place(parent, before) puts it in `parent` (the Documents page; the canvas's view, doc.js) or takes it out.
+  var NEXT_KEY = 'dk-next-dismissed', REPO = 'https://github.com/DataKitchen/dockitchen';
+  var NEXT = [['Invite a reviewer', 'docs/how-to/set-it-up-for-a-team.md'],
+              ['Connect a GitHub or GitLab repo', 'docs/how-to/connect-a-repo.md'],
+              ['Publish to your real site', 'docs/how-to/write-a-destination.md']];
+  function nextCard(w) {
+    var card = el('section', 'dk-next'), head = el('div', 'dk-next-head'), h = el('h2', null, 'Next steps');
+    h.id = 'dk-next-h' + (++nextSeq);
+    card.setAttribute('aria-labelledby', h.id);
+    var x = el('button', 'dk-next-x', '\u00d7');
+    x.type = 'button';
+    x.setAttribute('aria-label', 'Dismiss next steps');
+    x.onclick = function () { DK.store.set(NEXT_KEY, '1'); card.remove(); };
+    head.append(h, x);
+    var ref = w.version && !/\.dev/.test(w.version) ? 'v' + w.version : 'main', ul = el('ul');
+    NEXT.forEach(function (n) {
+      var a = el('a', null, n[0]), li = el('li');
+      a.href = REPO + '/blob/' + ref + '/' + n[1];
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      li.append(a);
+      ul.append(li);
+    });
+    card.append(head, ul);
+    return card;
+  }
+  var nextSeq = 0;
+  // place() draws from the workspace answer on hand (no request); refresh() asks again (laptop only, at most once per
+  // half second) and then places: called on `doc`/`docs` events, which a publish sends, never on `jobs`.
+  var nextTimer = null;
+  function nextDraw(parent, before, w) {
+    if (!parent.isConnected) return;
+    var old = parent.querySelector(':scope > .dk-next');
+    var show = w && w.laptop && w.published_any && !DK.store.get(NEXT_KEY);
+    if (!show) { if (old) old.remove(); return; }
+    if (old) return;
+    parent.insertBefore(nextCard(w), before && before.parentNode === parent ? before : parent.firstChild);
+  }
+  DK.nextCard = {
+    place: function (parent, before) {
+      DK.workspace().then(function (w) { nextDraw(parent, before, w); }, function () { /* no answer: no card */ });
+    },
+    refresh: function (parent, before) {
+      if (DK.store.get(NEXT_KEY)) { nextDraw(parent, before, null); return; }
+      DK.workspace().then(function (w) {
+        if (!w || !w.laptop) return;          // off laptop nothing more is asked
+        clearTimeout(nextTimer);
+        nextTimer = setTimeout(function () {
+          DK.workspace(true).then(function (f) { nextDraw(parent, before, f); }, function () {});
+        }, 500);
+      }, function () {});
+    }
+  };
+
   // ---------- page ----------
   function render(main) {
     var ph = el('div', 'ph'), head = el('div'), acts = el('div', 'acts'), nu = el('a', 'btn pri', 'New document');
@@ -363,13 +426,14 @@
     thead.append(hr); table.append(thead, body); wrap.append(table);
     var note = el('p', 'sub note'); note.setAttribute('role', 'status'); note.hidden = true;
     main.append(ph, tb, note, wrap);
+    DK.nextCard.place(main, tb);
 
     ui = { note: note, body: body, count: count, tpl: sel, search: search };
     search.oninput = function () { q = search.value; draw(); };
     sel.onchange = function () { ftpl = sel.value; draw(); };
 
     ['docs', 'doc', 'jobs'].forEach(function (type) {
-      var fn = function () { load(); };
+      var fn = function () { load(); if (type !== 'jobs') DK.nextCard.refresh(main, tb); };
       DK.on(type, fn);
       handlers.push([type, fn]);
     });

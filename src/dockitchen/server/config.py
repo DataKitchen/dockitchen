@@ -93,6 +93,9 @@ class ServerConfig:
     notify: tuple[Mapping[str, Any], ...] = ()
     registration_per_hour: int = 10
     code_approval: str = "ask"
+    laptop: bool = False                # `dockitchen start`'s server: one person on this computer (server/laptop.py)
+    config_path: Path | None = None     # the config file this was loaded from (None: no file)
+    welcome: bool = True        # `welcome: false` hides the Welcome screen for everyone
 
     @property
     def session_cookie(self) -> str:
@@ -269,7 +272,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         data["host"] = bind
     for key in ("instance", "state_dir", "workspace", "host", "port", "single_user", "public_url",
                 "database_url", "tls_cert", "tls_key", "trusted_proxy", "trusted_proxies", "pause_retry_s",
-                "admins", "registration_per_hour", "code_approval"):
+                "admins", "registration_per_hour", "code_approval", "laptop"):
         if key == "host" and {ENV_PREFIX + "BIND", ENV_PREFIX + "HOST"} <= set(environ) \
                 and environ[ENV_PREFIX + "BIND"] != environ[ENV_PREFIX + "HOST"]:
             raise ValueError("DOCKITCHEN_SERVER_HOST and DOCKITCHEN_SERVER_BIND are both set and differ")
@@ -306,6 +309,9 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
         ci=_ci(data.get("ci")), publish=_publish(data.get("publish")),
         notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),
+        laptop=_bool(data.get("laptop", False)),
+        config_path=Path(path).expanduser().resolve() if path else None,
+        welcome=_bool(data.get("welcome", True)),
     )
 
 
@@ -316,6 +322,8 @@ def validate(cfg: ServerConfig) -> None:
         raise ValueError(f"code_approval {cfg.code_approval!r} must be one of: {', '.join(CODE_APPROVAL)}")
     if not 1 <= cfg.port <= 65535:
         raise ValueError(f"port {cfg.port} must be in 1..65535")
+    if cfg.laptop:
+        validate_laptop(cfg)
     state, ws = cfg.state_dir.expanduser().resolve(), cfg.workspace.expanduser().resolve()
     if state == ws or ws in state.parents:
         raise ValueError(f"state dir {state} must not be inside the workspace {ws}")
@@ -342,6 +350,27 @@ def validate(cfg: ServerConfig) -> None:
     settings_models.check_secret_name(cfg.models.secret)
     validate_backend(cfg)
     validate_prices(cfg)
+
+
+LAPTOP = "laptop mode runs on this computer only: "
+
+
+def validate_laptop(cfg: ServerConfig) -> None:
+    """`laptop: true` is one person on this computer: single user, a loopback host, no proxy, no TLS, no Google."""
+    if not cfg.single_user:
+        raise ValueError(LAPTOP + "set single_user: true")
+    if not _single_user_host(cfg.host):
+        raise ValueError(LAPTOP + f"host must be 127.0.0.1, ::1 or localhost, not {cfg.host}")
+    if _behind_proxy(cfg):
+        raise ValueError(LAPTOP + "remove trusted_proxies (and trusted_proxy)")
+    if cfg.tls_cert or cfg.tls_key:
+        raise ValueError(LAPTOP + "remove tls_cert and tls_key")
+    if cfg.signin.google_domain:
+        raise ValueError(LAPTOP + "remove signin.google_domain")
+    from dockitchen import start_cmd
+    problem = start_cmd.git_problem()       # the same plain message `dockitchen start` gives, never a traceback later
+    if problem:
+        raise ValueError(problem)
 
 
 def _branch_ok(name: str) -> bool:

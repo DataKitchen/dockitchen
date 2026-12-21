@@ -15,6 +15,9 @@ are for the admin who installs and runs one on a Linux or macOS host.
 7. [Back up and restore](backup.md): nightly backups to S3, and putting one back.
 8. [Upgrade a server](upgrade.md): drain, back up, install, restart, check, and roll back.
 
+Coming from a laptop install? [Set it up for a team](../how-to/set-it-up-for-a-team.md) is the short path to this
+server.
+
 ## Limits to know
 
 - A request body is at most 1 MB, except an image upload in the web app (up to 10 MB of image, about 14 MB as sent). Through the MCP, `add_image`

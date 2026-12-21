@@ -132,7 +132,8 @@ def test_no_open_line_for_a_deleted_document(capsys, ws, listener):
 
 def test_every_step_making_schema_allows_url():
     from dockitchen.engine.stepcmd import STEP_MAKING
-    for name in STEP_MAKING:
+    # `template backfill` adopts any number of documents (each listed in `adopted`), so it has no one step to link
+    for name in STEP_MAKING.keys() - {"template backfill"}:
         s = json.loads((SCHEMAS / f"{name.replace(' ', '-')}.json").read_text())
         branches = [s] + s.get("oneOf", [])
         props = [b["properties"] for b in branches if "path" in b.get("properties", {})]

@@ -36,7 +36,7 @@ def _postmaster_pid(data_dir):
 
 def _kill_postmaster(data_dir):
     try:
-        os.kill(_postmaster_pid(data_dir), signal.SIGKILL)
+        os.kill(_postmaster_pid(data_dir), getattr(signal, "SIGKILL", signal.SIGTERM))   # Windows: TerminateProcess
     except (OSError, ValueError):
         pass
 

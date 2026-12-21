@@ -292,9 +292,18 @@ def _server_push_ahead(root) -> None:
         jsonout.warn(str(e))
 
 
+_GIT_DIRS: dict[str, Path] = {}      # resolved root -> its absolute git dir: asked of git once per process
+
+
 def _failed_path(root) -> Path | None:
-    gd = _run(root, "rev-parse", "--absolute-git-dir")
-    return Path(gd.stdout.strip()) / FAILED_FILE if gd.returncode == 0 and gd.stdout.strip() else None
+    key = str(Path(root).resolve())
+    gd_path = _GIT_DIRS.get(key)
+    if gd_path is None:
+        gd = _run(root, "rev-parse", "--absolute-git-dir")
+        if gd.returncode != 0 or not gd.stdout.strip():
+            return None
+        gd_path = _GIT_DIRS[key] = Path(gd.stdout.strip())
+    return gd_path / FAILED_FILE
 
 
 def failures(root: Path | str) -> dict[str, str]:

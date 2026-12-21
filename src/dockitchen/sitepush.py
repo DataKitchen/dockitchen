@@ -91,7 +91,7 @@ def site_repo() -> Path | None:
 
 def writes_site(publisher: str) -> bool:
     """Does `publisher` write into `site_repo`? The publishers the workspace or its org pack defines (`publishers:`)
-    do; the bundled ones (file, command, webhook, website) never do."""
+    do; the bundled ones (file, command, webhook, website, local-site) never do."""
     from dockitchen.workspace import current
     s = current()
     return s is not None and publisher in s.publishers
@@ -404,9 +404,36 @@ RECOVERY = ("To recover by hand on the server, in {repo}: `git rebase --abort` i
             "not a DocKitchen publish, then `git reset --hard {remote}/{name}` and remove {marker}")
 
 
-def _own(repo: Path, sha: str) -> bool:
+def _trailers(repo: Path, sha: str) -> list[str]:
+    """The commit's trailer block (the last paragraph, `git interpret-trailers --parse`): one `Key: value` per line."""
     body = _git(repo, "log", "-1", "--format=%B", sha).stdout
-    return any(ln.startswith(f"{TRAILER}:") for ln in body.splitlines())
+    try:
+        r = subprocess.run([portable.exe("git"), "-C", str(repo), "interpret-trailers", "--parse"], input=body,
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [ln for ln in r.stdout.splitlines() if ln.strip()] if r.returncode == 0 else []
+
+
+def _trailer_target(repo: Path, sha: str) -> str:
+    t = [ln for ln in _trailers(repo, sha) if ln.startswith(f"{TRAILER}: ")]
+    return t[0][len(TRAILER) + 2:] if len(t) == 1 else "\0"
+
+
+def _ours(repo: Path, sha: str, target: str, marker: dict) -> bool:
+    """True only when the commit's trailers are exactly `DocKitchen-Publish: <target>`, and, when the marker records
+    the `commit` it made, the unpushed commits are that one commit or one commit with the same message (its rebased
+    copy)."""
+    if _trailers(repo, sha) != [f"{TRAILER}: {target}"]:
+        return False
+    want = marker.get("commit") if isinstance(marker, dict) else None
+    if not want:
+        return True
+    unpushed = _lines(_git(repo, "rev-list", "HEAD", "--not", "--remotes"))
+    if len(unpushed) != 1:
+        return False
+    msg = lambda c: _git(repo, "log", "-1", "--format=%B", c).stdout       # noqa: E731
+    return sha == want or (sha == unpushed[0] and msg(sha) == msg(want) != "")
 
 
 def recover(repo: Path, git_dir: Path, name: str) -> bool:
@@ -444,7 +471,8 @@ def recover(repo: Path, git_dir: Path, name: str) -> bool:
     if _git(repo, "rev-parse", "-q", "--verify", upstream).returncode != 0:
         upstream = "FETCH_HEAD"
     ahead = _lines(_git(repo, "rev-list", f"{upstream}..HEAD"))
-    foreign = [c for c in ahead if not _own(repo, c)]
+    named = left.get("target") if isinstance(left, dict) and isinstance(left.get("target"), str) else None
+    foreign = [c for c in ahead if not _ours(repo, c, named or _trailer_target(repo, c), left)]
     if foreign:
         fail(f"has {len(foreign)} commits that are not DocKitchen publishes and are not on {remote}/{name}")
     # Killed before the destination ran (no `before`), nothing was written. Otherwise the files it may have added
@@ -518,7 +546,7 @@ def publish(dest, doc, settings: dict, *, publisher: str, doc_name: str, target:
                         f"Nothing was published")
     check_tools(repo)
     message = f"Publish {doc_name} to {target} (requested by {requester_name()})\n\n{TRAILER}: {target}"
-    result, stage, sha = _change(repo, name, doc_name, lambda: dest.publish(doc, settings), message)
+    result, stage, sha = _change(repo, name, doc_name, lambda: dest.publish(doc, settings), message, target)
     if sha is None:
         return type(result)(result.target, {**result.record, "pushed": False,
                                             "note": "nothing changed in the website; nothing to push"})
@@ -532,7 +560,7 @@ def publish(dest, doc, settings: dict, *, publisher: str, doc_name: str, target:
     return type(result)(result.target, record)
 
 
-def _change(repo: Path, name: str, doc_name: str, run, message: str):
+def _change(repo: Path, name: str, doc_name: str, run, message: str, target: str | None = None):
     """Under the clone's lock: recover, sync, `run()` the destination, stage only the files it reports (module
     docstring), commit with `message` and push. (result, the staged paths, the new sha or None when nothing changed).
     Any failure puts the clone back and raises."""
@@ -541,7 +569,8 @@ def _change(repo: Path, name: str, doc_name: str, run, message: str):
         recover(repo, git_dir, name)
         marker = Marker(git_dir)
         started = time.time()
-        marker.update(pid=os.getpid(), doc=doc_name, branch=name, head=_head(repo), phase="sync", started=started)
+        marker.update(pid=os.getpid(), doc=doc_name, branch=name, head=_head(repo), phase="sync", started=started,
+                      **({"target": target} if target else {}))
         try:
             head = sync(repo, name)
         except PushError as e:
@@ -605,6 +634,10 @@ def check_tools(repo: Path) -> None:
     if not (repo / "node_modules").is_dir():
         raise PushError(f"the website repo at {repo} runs Node scripts and its packages are not installed. "
                         f"Nothing was published; run npm ci in {repo}")
+    lock, hidden = repo / "package-lock.json", repo / "node_modules" / ".package-lock.json"
+    if lock.is_file() and (not hidden.is_file() or lock.stat().st_mtime > hidden.stat().st_mtime):
+        raise PushError(f"the website repo at {repo} has packages older than its package-lock.json. "
+                        f"Nothing was published; run npm ci in {repo}")
 
 
 def page_url(record: dict, settings: dict, target: str | None = None) -> str | None:
@@ -643,7 +676,8 @@ def unpublish(dest, doc, settings: dict, record: dict, *, publisher: str, doc_na
         raise PushError(f"{MARK}the website clone {repo} is not there (clone the website repo there first). "
                         f"Nothing was unpublished")
     message = f"Unpublish {doc_name} from {target} (requested by {requester_name()})\n\n{TRAILER}: {target}"
-    result, stage, sha = _change(repo, name, doc_name, lambda: dest.unpublish(doc, settings, record), message)
+    result, stage, sha = _change(repo, name, doc_name, lambda: dest.unpublish(doc, settings, record), message,
+                                 target)
     if sha is None:
         return type(result)(result.target, {**result.record, "pushed": False,
                                             "note": "nothing changed in the website; nothing to push"})

@@ -66,3 +66,33 @@ def test_a_record_that_cannot_be_written_is_reported_and_a_second_unpublish_repa
     assert code == 0 and obj["record"]["status"] == "done", text
     assert published(f)["site_draft"]["unpublished"]
     assert len(remote_log(remote)) == count                                         # nothing more to commit
+
+
+def test_non_dict_entry_is_ignored(tmp_path):
+    f, remote, clone, env = setup(tmp_path)
+    assert run(f, env, "publish", jc.DOC, "--to", "blog")[0] == 0
+    recs = published(f)
+    recs["site_draft@odd"] = "not a record"
+    recs["site_draft@none"] = None
+    got = unpublish.entries(jc.DOC, "blog", "site_draft", {}, recs)
+    assert [k for k, _ in got] == ["site_draft"]
+
+
+def test_no_push_line_says_commit_and_push():
+    assert unpublish.line({"status": "done", "doc": "d", "target": "blog", "path": "posts/a.md"}) == \
+        "Marked as draft in posts/a.md. Commit and push it to take the page down."
+    pushed = unpublish.line({"status": "done", "doc": "d", "target": "blog", "path": "posts/a.md", "pushed": True,
+                             "branch": "main", "site_commit": "abcdef1234567890"})
+    assert pushed.startswith("unpublished d from blog")
+
+
+def test_capable_sees_reexported_unpublish(tmp_path):
+    for body in ("from helpers import unpublish\n", "from helpers import take_down as unpublish\n",
+                 "def _down(doc, settings, record):\n    pass\n\nunpublish = _down\n"):
+        src = tmp_path / "pub.py"
+        src.write_text(body)
+        unpublish._DEFINES.clear()
+        assert unpublish._defines(src, False) is True, body
+    src.write_text("from helpers import other\n")
+    unpublish._DEFINES.clear()
+    assert unpublish._defines(src, False) is False

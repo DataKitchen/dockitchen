@@ -1,0 +1,4 @@
+.dockitchen/
+docs/*/.state/
+docs/*/current.*
+docs/*/graph.md

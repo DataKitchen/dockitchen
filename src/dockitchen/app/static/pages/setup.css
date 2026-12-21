@@ -1,0 +1,39 @@
+/* The key screen (/setup) and the provider cards Settings' "AI model" card reuses (DK.keyForm). */
+.ac .sk-page { max-width: 920px; margin: 0 auto; }
+.ac .sk-page .ph h1 { font-size: 24px; }
+.ac .sk-page .sk-intro { font-size: 15px; color: var(--muted); }
+.ac .sk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
+.ac .sk-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--surface); }
+.ac .sk-card h2 { margin: 0; font-size: 16px; line-height: 1.35; font-weight: 600; }
+.ac .sk-card .sk-how { margin: 0; color: var(--muted); }
+.ac .sk-links { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ac .sk-link { display: inline-flex; align-items: center; min-height: 24px; color: var(--accent); text-decoration: underline;
+  text-underline-offset: 2px; }
+.ac .sk-link:hover { color: var(--accent-hover); }
+.ac .sk-form { display: grid; gap: 6px; margin-top: 4px; }
+.ac .sk-label { font-size: 13px; font-weight: 600; }
+.ac .sk-row { display: flex; gap: 8px; align-items: stretch; margin-top: auto; }
+.ac .sk-form .sk-row { margin-top: 0; }
+.ac .sk-field { position: relative; flex: 1; min-width: 0; display: flex; }
+.ac .sk-input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 64px 0 10px; font: inherit; font-family: var(--mono);
+  font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; }
+.ac .sk-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ac .sk-show { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); height: 28px; padding: 0 10px; font-size: 12.5px; }
+.ac .sk-show[aria-pressed="true"] { background: var(--sunken); }
+.ac .sk-save { height: 36px; flex: none; }
+.ac .sk-card .sk-status { margin: 0; min-height: 0; color: var(--muted); font-size: 13px; }
+.ac .sk-card .sk-status:empty { display: none; }
+.ac .sk-card .sk-err { overflow-wrap: anywhere; }
+.ac .sk-done { margin: 0; }
+/* Settings: "AI model: <label>" and Change; the cards open below it */
+.ac .sk-model > header { flex-wrap: wrap; }
+.ac .sk-model .sk-now { margin: 0; font-size: inherit; font-weight: inherit; }
+.ac .sk-model .sk-msg { color: var(--muted); font-weight: 400; font-size: 13px; }
+.ac .sk-model .sk-msg:empty { display: none; }
+.ac .sk-model .sk-changebtn { margin-left: auto; }
+.ac .sk-model .sk-change { padding: 12px 16px 16px; }
+.ac .sk-model .sk-change > .sub { margin: 0 0 12px; }
+@media (max-width: 480px) {
+  .ac .sk-card { padding: 14px; }
+}

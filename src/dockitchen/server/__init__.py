@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import signal
 import sys
 import threading
@@ -78,6 +79,38 @@ def _pause_hook() -> None:
         time.sleep(120)
 
 
+def _load_secrets(cfg: config_mod.ServerConfig) -> None:
+    """Laptop mode: the model keys in `<state dir>/secrets.env` (backend key names only) go into this process's
+    environment, which its workers inherit. The file wins over the shell: it is what the key screen saved. ValueError
+    when other people can read the file."""
+    if not cfg.laptop:
+        return
+    from dockitchen.server import laptop
+    os.environ.update(laptop.read_secrets(cfg.state_dir / laptop.SECRETS))
+
+
+LAPTOP_ENV = ("DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP")
+
+
+def laptop_env(cfg: config_mod.ServerConfig) -> dict[str, str]:
+    """Laptop mode's demo site (publishers/local_site.py, `/site/`): where a `local-site` publish builds the site
+    (`<state dir>/site`, the folder this server serves at `/site/`), this server's own address for the page's URL,
+    and the mark that lets a loopback page address count as a page (unpublish.is_page_url). {} off laptop."""
+    if not cfg.laptop:
+        return {}
+    public = (cfg.public_url or f"http://127.0.0.1:{cfg.port}").rstrip("/")
+    return {"DOCKITCHEN_SITE_OUT": str(Path(cfg.state_dir) / "site"), "DOCKITCHEN_PUBLIC_URL": public,
+            "DOCKITCHEN_LAPTOP": "1"}
+
+
+def _set_laptop_env(cfg: config_mod.ServerConfig) -> None:
+    """Put `laptop_env` into this process's environment (its workers inherit it through env.TUNING). Off laptop the
+    three names are taken out, so a value left in the shell cannot change a team server."""
+    for name in LAPTOP_ENV:
+        os.environ.pop(name, None)
+    os.environ.update(laptop_env(cfg))
+
+
 def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     """Validate, lock the state dir, claim the port, load the keys, start Postgres, upgrade, build the executor.
     Raises ValueError, AlreadyRunning or PortTaken before anything is left running. The result is appended to `held`
@@ -93,6 +126,8 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
                     "workspace code runs without approval" if mode == "all"
                     else f"DOCKITCHEN_TRUST={mode} in the environment wins")
     os.environ.update(config_mod.publish_env(cfg))     # the site clone and push branch: this process and its workers
+    _load_secrets(cfg)
+    _set_laptop_env(cfg)
     from dockitchen.server import settings_models
     settings_models.check_overlay(cfg)       # warns when the admin's saved models are stale (B2)
     lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
@@ -212,28 +247,30 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     app.add_middleware(gate.RequestGate, origins=gate.allowed_origins(cfg))
     app.add_middleware(gate.HttpsOnly, trusted=trusted, local_plain=gate.local_plain(cfg))
     app.add_middleware(gate.HostGate, allowed=gate.allowed_hosts(cfg))
-    app.add_middleware(middleware.SecurityHeaders)
+    app.add_middleware(middleware.SecurityHeaders, site=cfg.laptop)
     app.add_middleware(middleware.BodyLimit)
     return app
 
 
-class _NoQueryInAccessLog(logging.Filter):
-    """Drops the query string from every `uvicorn.access` record: OAuth, the Google callback and the sign-in page carry
-    codes, states and challenges there, and none of them may reach a log. The path stays."""
+class _RedactAccessLog(logging.Filter):
+    """Rewrites the path of every `uvicorn.access` record: the query string is dropped (OAuth, the Google callback and
+    the sign-in page carry codes, states and challenges there) and the preview capability in `/preview/c/<cap>/` is
+    replaced by `***`. MCP tokens travel in the `Authorization` header, which uvicorn does not log."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
-            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            path = re.sub(r"^/preview/c/[^/?]+", "/preview/c/***", args[2].split("?", 1)[0])
+            record.args = (*args[:2], path, *args[3:])
         return True
 
 
 def install_access_log_filter() -> None:
-    """Put `_NoQueryInAccessLog` on the `uvicorn.access` logger (once). uvicorn logs access lines to that logger
+    """Put `_RedactAccessLog` on the `uvicorn.access` logger (once). uvicorn logs access lines to that logger
     itself, so a logger filter runs before every handler, whatever handlers uvicorn's or anyone's logging set up."""
     access = logging.getLogger("uvicorn.access")
-    if not any(isinstance(f, _NoQueryInAccessLog) for f in access.filters):
-        access.addFilter(_NoQueryInAccessLog())
+    if not any(isinstance(f, _RedactAccessLog) for f in access.filters):
+        access.addFilter(_RedactAccessLog())
 
 
 def uvicorn_config(cfg: config_mod.ServerConfig, app, **over):
@@ -291,11 +328,16 @@ def _ask_password(prompt: str) -> str:
 
 
 def _owner_and_admins(cfg: config_mod.ServerConfig) -> None:
-    """C25 step 2: the owner (asked on the terminal, only when no account exists: email, name and password), then the
-    configured admins."""
+    """C25 step 2: the owner (asked on the terminal, only when no account exists: email, name and password; in laptop
+    mode made from the computer's login without asking, and signed in by the launch link), then the configured
+    admins."""
     from dockitchen.server import accounts, db
     with db.session() as sess:
-        accounts.ensure_owner(sess, _ask_terminal, _ask_password)
+        if cfg.laptop:
+            from dockitchen.server import laptop
+            laptop.ensure_owner(sess)
+        else:
+            accounts.ensure_owner(sess, _ask_terminal, _ask_password)
         accounts.ensure_admins(sess, cfg.admins)
 
 

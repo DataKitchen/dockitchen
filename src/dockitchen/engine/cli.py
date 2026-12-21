@@ -442,6 +442,13 @@ def templates_required() -> bool:
 
 def require_template(doc: str) -> None:
     if templates_required() and _snapshot(doc) is None:
+        from dockitchen import onlywriter, workspace
+        try:
+            team = onlywriter.is_team(workspace.settings(workspace.workspace_root()), doc)
+        except workspace.WorkspaceError:
+            team = False
+        if team:        # a team document is the server's: no local adopt, the Notes view does it
+            raise BadInput(f"{doc} has no template yet. Open its Notes view and choose Attach a template.")
         raise BadInput(f"{doc} has no template: attach one first with `dockitchen template adopt {doc} <template>` "
                        f"(dockitchen template backfill --plan suggests one)")
 
@@ -746,6 +753,7 @@ def cmd_make_image(args) -> int:
     _require_maker_trusted(maker)       # last check, before the step is added: a refusal leaves no un-run step
     if not found:       # a draft with no hero yet (0.5.2): its placeholder goes under the title first, then is replaced
         cur = _hero_placeholder(doc, cur)
+        jsonout.put(hero_placeholder=cur)       # a job that fails or is cancelled takes it back (jobs._take_back)
     # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
     scope = "image" if args.target.startswith("img:") else "paragraph"
     where = args.where or ("replace" if scope == "image" else "after")
@@ -1531,11 +1539,11 @@ def cmd_delete(args) -> int:
 
 
 def _site_publishers() -> set:
-    """The publishers that put a page on a site: the bundled `website` and the ones the workspace or its org pack
-    defines (`publishers:`). A Google Doc export is not a publish step, so it never counts."""
+    """The publishers that put a page on a site: the bundled `website` and `local-site` and the ones the workspace or
+    its org pack defines (`publishers:`). A Google Doc export is not a publish step, so it never counts."""
     from dockitchen.workspace import current
     s = current()
-    return {"website"} | (set(s.publishers) if s is not None else set())
+    return {"website", "local-site"} | (set(s.publishers) if s is not None else set())
 
 
 def prune_plan(doc: str, step: str) -> dict:
@@ -1808,6 +1816,8 @@ def _publish_step(args) -> int:
             print(f"dry run: {st.id} with {st.publisher}")
             print(dest.preview(parent, settings))
             return OK
+        if st.publisher == "command":
+            _refuse_command_key_clash(doc, st, settings)
         from dockitchen import sitepush        # on a server with `publish.push` set: commit and push the site clone
         result = sitepush.publish(dest, parent, settings, publisher=st.publisher, doc_name=doc,
                                   target=os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings))
@@ -1831,7 +1841,8 @@ def _publish_step(args) -> int:
         site = settings.get("site") or settings.get("audience") or ""
         head = {"head": str(settings["head"])} if settings.get("head") else {}     # a version's publish (2026-12-09)
         key = f"{st.publisher}:{site}".rstrip(":") + (f"@{head['head']}" if head else "")
-        pushed = {k: result.record[k] for k in ("url", "site_commit") if result.record.get(k)}    # a server's site push
+        pushed = {k: result.record[k] for k in ("url", "site_commit", "local", "site_path")     # a server's site push; local-site
+                  if result.record.get(k)}
         gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head,
                            **pushed)
     elif st.publisher == "command":
@@ -1862,6 +1873,22 @@ def cmd_unpublish(args) -> int:
     return OK if r["status"] == "done" else STOPPED
 
 
+def _refuse_command_key_clash(doc: str, st, settings: dict) -> None:
+    """Before a `command` publish runs: BadInput when published.json already holds a non-command entry under the key
+    its record would take (a destination named like a website publish would overwrite that entry)."""
+    from dockitchen import sitepush
+    target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
+    key = target + (f"@{settings['head']}" if settings.get("head") else "")
+    try:
+        held = json.loads((doc_paths(doc).root / "published.json").read_text())
+    except (OSError, ValueError):
+        return
+    rec = held.get(key) if isinstance(held, dict) else None
+    if isinstance(rec, dict) and rec.get("kind") != "command":
+        raise BadInput(f"destination {target} has the same name as a website publish of this document; "
+                       f"rename the destination")
+
+
 def _record_command_publish(doc: str, st, settings: dict, record: dict) -> None:
     """A `command` publish is recorded in published.json too (0.5.2), keyed by its destination's name (`@<head>` for a
     version's), with the step, the slug, the url and path when known: what the command reported
@@ -1871,7 +1898,8 @@ def _record_command_publish(doc: str, st, settings: dict, record: dict) -> None:
     from dockitchen import gdoc_export, sitepush
     target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)    # the destination's name
     url = sitepush.page_url(record, settings, target if target != "command" else None)
-    if url and url.startswith("https://") and not record.get("url"):
+    from dockitchen.unpublish import is_page_url
+    if url and (url.startswith("https://") or is_page_url(url)) and not record.get("url"):    # loopback: laptop only
         record["url"] = url
     website = False
     if target != "command":

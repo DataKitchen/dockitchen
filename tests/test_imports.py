@@ -116,8 +116,10 @@ SRC = PKG.parent
 # job left, other 'ok' banners hide after 12 s, and each has a dismiss (x) button (page behaviour only).
 # 0.5.2 URL display: "Live: <host/path>" links beside the latest draft's title, from D.published_to's url (page
 # behaviour only).
+# 0.5.3 local-site (Task 11): the Live link also shows a laptop server's loopback http page address, and never a Google
+# Doc (page behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "76fb98ad7b85fda9b4a509217ab33cdfa4197cec176ea4aa134d30b7d27297c8",
+    "flow_canvas.html": "8e336afc79277d4a6dec122ba4bd82cab9e15b7c56fbf0c66053c6f08038e2d1",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

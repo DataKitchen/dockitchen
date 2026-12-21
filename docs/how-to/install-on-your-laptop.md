@@ -1,0 +1,95 @@
+# Install DocKitchen on your laptop
+
+This page gets DocKitchen running on your own computer, for you alone. You type one line in a terminal and one
+command, paste an AI key, and you are writing your first page. No server to set up, no account, no files to edit.
+
+## What you need
+
+- A Mac, a Windows PC, or a Linux computer.
+- An AI key from Anthropic, OpenAI or Google Gemini, or Claude Code already signed in on this computer.
+  DocKitchen asks for the key the first time it opens. It checks the key with one small call before it keeps it.
+
+You do not need Python: the install line brings it. On a Mac and on Windows it brings Git too. On Linux it uses
+your system's Git (see below).
+
+Windows is a preview in 0.5.3: the installer and `dockitchen start` are new there and not yet fully tested.
+
+## 1. Run the install line
+
+Open a terminal and paste the line for your computer.
+
+On a Mac or Linux, in Terminal:
+
+```sh
+curl -LsSf https://github.com/DataKitchen/dockitchen/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/DataKitchen/dockitchen/releases/latest/download/install.ps1 | iex"
+```
+
+The line installs [uv](https://docs.astral.sh/uv/), a small tool that installs DocKitchen and the Python it runs on.
+Then it installs DocKitchen. It ends with the next thing to type.
+
+If it says `Open a new terminal, then run: dockitchen start`, close the terminal, open a new one, and go on.
+
+### On a Mac without Apple's developer tools
+
+DocKitchen keeps your history with Git, which comes with Apple's developer tools. If your Mac does not have them
+yet, the install line says so and starts installing them. One window asks you to confirm. Click **Install**. This
+adds about 5 to 15 minutes. The install line waits, then goes on by itself.
+
+This is the only window your computer shows you during the install.
+
+### On Windows
+
+The install line puts its own copy of Git in DocKitchen's folder (`%LOCALAPPDATA%\DocKitchen\MinGit`), unless a
+recent Git is installed already. It does not change your PATH or any other program.
+
+### On Linux
+
+The install line uses your system's Git. If Git is missing, it stops before installing anything and tells you how
+to install it, for example `sudo apt install git`. Then run the line again.
+
+## 2. Start DocKitchen
+
+```sh
+dockitchen start
+```
+
+Your browser opens on DocKitchen. The first time, it asks for your AI key, then shows a box where you type what you
+want on your first page.
+
+The terminal prints the address and a sign-in link. If no browser opens, copy the link into one. The link works
+once. Run `dockitchen start` again for a new one.
+
+## Where your files are
+
+Everything is in a folder called `DocKitchen` in your home folder: `~/DocKitchen` on a Mac or Linux,
+`C:\Users\<you>\DocKitchen` on Windows. Your documents are in `DocKitchen/workspace`.
+
+Your AI key is kept outside the documents, in a file only you can read. It is never written into a document.
+
+## Stop it
+
+Press Ctrl-C in the terminal where DocKitchen is running. Run `dockitchen start` to start it again. Your documents
+are where you left them.
+
+## Update it
+
+Run the install line again. It installs the newest version in place and keeps your documents.
+
+## Remove it
+
+```sh
+uv tool uninstall dockitchen
+```
+
+This removes the program. Your documents stay in `~/DocKitchen`; delete that folder too if you want them gone.
+
+## Next
+
+- [Start, review and publish in the web app](use-the-app.md)
+- [Set it up for a team](set-it-up-for-a-team.md), when you want others to use it with you

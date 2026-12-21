@@ -5,7 +5,11 @@
    destination that asks for one, the history), again on a `doc` event for this document and when jobs change. The
    person picks a destination, may type notes ("key: value" lines), and presses Publish; the confirm line asks once;
    POST /api/docs/<doc>/publish sends either a request to the publish server (a destination the server queue runs) or
-   a job (any other). Every text that comes from the workspace goes in through DK.el (textContent), never as HTML. */
+   a job (any other). Every text that comes from the workspace goes in through DK.el (textContent), never as HTML.
+
+   A destination whose `how` is `local-site` (0.5.3, the demo site on this computer) opens a blank tab in the click
+   that sends the publish (a tab opened later would be blocked as a popup); when the publish is done the tab goes to
+   the page's address, when it fails the tab closes. The box then says so, with an "Open your page" link. */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -95,6 +99,9 @@
     return ' · pushed as ' + String(h.commit).slice(0, 8) + (fresh ? '; the site deploys in a few minutes' : '');
   }
 
+  // the address to link: the server's `link` (https, or a loopback page on a laptop server), else an https url
+  function link(h) { return h.link || (typeof h.url === 'string' && /^https:\/\/\S+$/.test(h.url) ? h.url : null); }
+
   function history(p) {
     var box = el('div', 'publist'), rows = p.info.history.filter(function (h) { return p.head ? h.head === p.head : true; });
     if (!rows.length) { box.append(el('p', 'swhelp', 'Not published yet.')); return box; }
@@ -104,9 +111,9 @@
         r.textContent = 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server';
       } else if (h.unpublished) {     // 0.5.2: the page left the site, the file is kept
         r.textContent = 'Unpublished ' + when(h.at) + ' from ' + h.label + (h.by ? ' by ' + h.by : '') + ' · the page left the site; the file is kept';
-      } else if (h.url && /^https:\/\/\S+$/.test(h.url)) {    // the page it went to, as a link
-        var a = el('a', 'publink', h.url);
-        a.href = h.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      } else if (link(h)) {    // the page it went to, as a link
+        var a = el('a', 'publink', link(h));
+        a.href = link(h); a.target = '_blank'; a.rel = 'noopener noreferrer';
         r.append('Published ' + when(h.at) + ' to ' + h.label + ' · ', a, pushed(h));
       } else {
         r.textContent = 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
@@ -146,8 +153,16 @@
 
     var cf = el('div', 'pubconfirm'); cf.hidden = !(p.confirming || p.sent || p.error || p.note);
     cf.setAttribute('role', 'status');
-    if (p.note && !p.confirming) cf.append(el('p', null, p.note));
+    if (p.note && !p.confirming) {
+      cf.append(el('p', null, p.note));
+      if (p.openUrl) {
+        var op = el('a', 'btn pri pubopen', 'Open your page');
+        op.href = p.openUrl; op.target = '_blank'; op.rel = 'noopener noreferrer';
+        cf.append(op);
+      }
+    }
     else if (p.sent) cf.append(el('p', null, p.sent));
+    else if (p.error && !p.confirming) { var fe = el('p', 'err', p.error); fe.setAttribute('role', 'alert'); cf.append(fe); }
     else if (p.confirming && cur) {
       cf.append(el('p', null, 'Publish ' + (info.head ? 'the ' + (info.label || info.head) + ' version' : 'the latest draft') + ' as ' + cur.label + '?'
         + (cur.published_at ? ' This overwrites what was published before.' : '')));
@@ -156,7 +171,15 @@
       no.type = yes.type = 'button'; no.dataset.f = 'cancel'; yes.dataset.f = 'yes';
       yes.disabled = p.busy;
       no.onclick = function () { p.confirming = false; p.error = null; draw(p); go.focus(); };
-      yes.onclick = function () { if (cur.copy) copy(p); else send(p, cur); };
+      yes.onclick = function () {
+        if (cur.copy) { copy(p); return; }
+        if (cur.how === 'local-site') {      // opened in the click itself, or the browser blocks it as a popup
+          closeTab(p);
+          try { p.tab = window.open('about:blank', '_blank'); } catch (e) { p.tab = null; }
+          if (p.tab) { try { p.tab.opener = null; } catch (e) { /* already cut */ } }
+        }
+        send(p, cur);
+      };
       row.append(no, yes); cf.append(row);
       quiet = true;
     }
@@ -173,18 +196,57 @@
     try { navigator.clipboard.writeText(p.info.markdown).then(done, fail); } catch (e) { fail(); }
   }
 
+  function closeTab(p) {
+    if (p.tab) { try { p.tab.close(); } catch (e) { /* gone already */ } }
+    p.tab = null;
+  }
+
+  // a local-site publish ended: send its tab to the page (done) or close it (failed), and say so
+  function landed(p, info, done) {
+    var tab = p.tab, local = p.sentLocal;   // its published.json key is the publisher's: local-site
+    p.tab = null; p.sentLocal = false;
+    if (!local) return;
+    var row = done ? info.history.find(function (h) { return !h.pending && !h.unpublished && String(h.target).split(':')[0] === 'local-site' && link(h); }) : null;
+    if (row) {
+      p.openUrl = link(row);
+      p.note = 'Published to your site.';
+      if (tab) { try { tab.location.href = p.openUrl; } catch (e) { /* the tab was closed */ } }
+    } else {                // it failed: close the blank tab and say so in the box
+      p.openUrl = null;
+      p.error = 'It did not publish to your site. Jobs shows why.';
+      if (tab) { try { tab.close(); } catch (e) { /* gone already */ } }
+    }
+  }
+
+  // whether the local-site job worked: its exit code (published.json's minute-precision time cannot tell a republish
+  // within the same minute from no publish), else whether a new publish landed
+  function finishLocal(p, info, job) {
+    var landedNew = newest(info) !== p.top;
+    var end = function (ok) { if (P !== p) { closeTab(p); return; } landed(p, info, ok); draw(p); };
+    if (!job) { end(landedNew); return; }
+    var ask = function (again) {        // a job still live just after the document stopped running: ask once more
+      DK.api('/api/jobs').then(function (j) {
+        var st = ((j && j.jobs) || []).find(function (x) { return x.job === job; });
+        if (st && st.live && again) { setTimeout(function () { ask(false); }, 1000); return; }
+        end(st ? !st.live && st.status === 'done' && (st.code === 0 || st.code == null) : landedNew);
+      }, function () { if (again) setTimeout(function () { ask(false); }, 1000); else end(landedNew); });
+    };
+    ask(true);
+  }
+
   function send(p, d) {
-    p.busy = true; draw(p);
+    p.busy = true; p.note = null; p.openUrl = null; p.sentLocal = d.how === 'local-site'; draw(p);
     DK.api(url({ doc: p.doc }), { method: 'POST', body: { target: d.name, head: p.head || undefined, notes: p.notes || undefined, version: p.info.version } }).then(function (r) {
       p.busy = false; p.error = null; p.confirming = false;
       p.sent = r.queued ? 'Requested. The publish server publishes it; the result shows below when it is done.'
         : 'Publishing. Progress is in Jobs; the result shows below when it is done.';
-      p.sentJob = !r.queued; p.saw = false; p.top = newest(p.info);
+      p.sentJob = !r.queued; p.saw = false; p.top = newest(p.info); p.job = r.job || null;
       draw(p);
       if (DK.jobs) DK.jobs.refresh();
       reload(p);
     }, function (e) {
       p.busy = false; p.error = (e && e.error) || 'It did not publish. Try again.';
+      p.sentLocal = false; closeTab(p);
       draw(p);
     });
   }
@@ -196,7 +258,10 @@
       if (p.sent) {                      // done when the job has run and finished (or the request is no longer pending)
         var live = p.sentJob ? !!info.running : info.history.some(function (h) { return h.pending; });
         if (live) p.saw = true;
-        else if (p.saw || newest(info) !== p.top) { p.sent = null; DK.emit('doc', { doc: p.doc }); }   // the bar and the canvas follow
+        else if (p.saw || newest(info) !== p.top) {
+          if (p.sentLocal) finishLocal(p, info, p.job);
+          p.sent = null; DK.emit('doc', { doc: p.doc });       // the bar and the canvas follow
+        }
       }
       draw(p);
     }, function (e) {
@@ -209,6 +274,7 @@
     var p = P;
     if (!p) return;
     P = null;
+    closeTab(p);            // a blank tab waiting for a publish the box no longer follows
     DK.off('doc', p.onDoc); DK.off('jobs:changed', p.onJobs); DK.off('route', p.onRoute);
     document.removeEventListener('keydown', p.onKey, true);
     window.removeEventListener('resize', p.onSize);

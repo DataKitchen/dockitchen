@@ -101,7 +101,7 @@ def test_tty_prompt_yes_runs_and_remembers(doc, capsys, monkeypatch):
     store = yaml.safe_load(trust.store_path().read_text())["approved"]
     sha = hashlib.sha256(code_file.read_bytes()).hexdigest()
     assert store[sha]["path"] == str(code_file.resolve()) and store[sha]["kind"] == "python-step"
-    assert oct(trust.store_path().stat().st_mode & 0o777) == "0o600"
+    assert os.name == "nt" or oct(trust.store_path().stat().st_mode & 0o777) == "0o600"     # no 0600 on Windows
     _answer(monkeypatch, None)              # remembered: no question the second time
     assert _cli(capsys, "run", doc, "s002")[0] == 0
     assert not _pending()

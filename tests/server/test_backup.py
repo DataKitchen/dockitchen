@@ -83,7 +83,7 @@ def solo(tmp_path_factory):
 
 def test_backup_file_mode_0600(solo, capsys, tmp_path):
     archive = solo["archive"]
-    assert stat.S_IMODE(archive.stat().st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(archive.stat().st_mode) == 0o600     # no 0600 on Windows
     import re
     assert re.fullmatch(r"solo-\d{4}-\d{2}-\d{2}T\d{6}Z\.tar\.gz", archive.name)
     with tarfile.open(archive) as tf:
@@ -116,6 +116,8 @@ def test_backup_s3_uses_aws_cli(solo, capsys, monkeypatch):
     seen: list[list[str]] = []
 
     def fake_run(argv, *a, **kw):
+        if argv[:3] == ["aws", "s3", "ls"]:
+            return subprocess.CompletedProcess(argv, 1, "", "")         # nothing under that key yet
         if argv[0] == "aws":
             seen.append(list(argv))
             assert Path(argv[-2]).is_file()
@@ -378,7 +380,7 @@ def test_backup_restore_roundtrip(request, tmp_path, monkeypatch, capsys):
         pre = list(state.glob("pre-restore-*"))
         assert len(pre) == 1 and (pre[0] / "pgdata").is_dir() and (pre[0] / "session.key").is_file()
         for name in ("session.key", "token.key"):
-            assert stat.S_IMODE((state / name).stat().st_mode) == 0o600
+            assert os.name == "nt" or stat.S_IMODE((state / name).stat().st_mode) == 0o600      # no 0600 on Windows
 
         prepared = server_mod.prepare(cfg)
         app = server_mod.create_app(cfg, executor=prepared.executor, keys=prepared.keys)
@@ -400,3 +402,51 @@ def test_backup_restore_roundtrip(request, tmp_path, monkeypatch, capsys):
                 stop_uvicorn(srv)
             finally:
                 p.close()
+
+
+def test_fetch_refuses_dotdot_key(tmp_path):
+    from dockitchen.server import backup
+    for url in ("s3://example-bucket/..", "s3://example-bucket/solo/.", "s3://example-bucket/a/../"):
+        with pytest.raises(backup.BackupError, match="no file name in the URL"):
+            backup._fetch(url, tmp_path)
+
+
+def test_s3_same_second_backup_gets_suffix(solo, capsys, monkeypatch):
+    """A key that already exists is never overwritten: the new archive is uploaded as `...Z-1.tar.gz`, then `-2`."""
+    import subprocess
+
+    from dockitchen.server import backup
+    real = subprocess.run
+    held: set[str] = set()
+    uploaded: list[str] = []
+
+    def fake_run(argv, *a, **kw):
+        if argv[:3] == ["aws", "s3", "ls"]:
+            hit = argv[3] in held
+            return subprocess.CompletedProcess(argv, 0 if hit else 1, f"2026-12-21 10:00:00 9 {argv[3].rsplit('/', 1)[-1]}\n" if hit else "", "")
+        if argv[:3] == ["aws", "s3", "cp"]:
+            uploaded.append(argv[-1])
+            held.add(argv[-1])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return real(argv, *a, **kw)
+    monkeypatch.setattr(backup.subprocess, "run", fake_run)
+    monkeypatch.setattr(backup, "_stamp", lambda now=None: "2026-12-21T100000Z")
+    for _ in range(3):
+        code, out, err = _run(capsys, "backup", "--config", str(solo["config"]), "--s3", "s3://example-bucket/solo/")
+        assert code == 0, err
+    assert [u.rsplit("/", 1)[-1] for u in uploaded] == ["solo-2026-12-21T100000Z.tar.gz",
+                                                         "solo-2026-12-21T100000Z-1.tar.gz",
+                                                         "solo-2026-12-21T100000Z-2.tar.gz"]
+
+
+def test_dry_run_leaves_serve_lock(solo, capsys):
+    lock = solo["state"] / "serve.lock"
+    lock.write_bytes(b'{"pid": 1, "instance": "old"}')
+    before = lock.read_bytes()
+    code, out, err = _run(capsys, "restore", str(solo["archive"]), "--config", str(solo["config"]))
+    assert code == 0, err
+    assert lock.read_bytes() == before
+    lock.unlink()
+    code, out, err = _run(capsys, "restore", str(solo["archive"]), "--config", str(solo["config"]))
+    assert code == 0, err
+    assert not lock.exists()

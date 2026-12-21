@@ -52,13 +52,13 @@ admin hears about it. The server pushes the waiting commits again before its nex
 Install one release, pinned, as the service account:
 
 ```sh
-sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.2
+sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.3
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
 The repository is private for now. If the host cannot fetch it, build or download the wheel elsewhere, copy it over
-and install the file instead: `uv tool install ./dockitchen-0.5.2-py3-none-any.whl`. Add extras the same way when
-the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.2"`.
+and install the file instead: `uv tool install ./dockitchen-0.5.3-py3-none-any.whl`. Add extras the same way when
+the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.3"`.
 
 `uv tool install` puts the package in one virtualenv per account. To run two instances on different releases, give
 each its own virtualenv instead:
@@ -66,7 +66,7 @@ each its own virtualenv instead:
 ```sh
 sudo -u dockitchen -H uv venv /opt/dockitchen/venvs/team
 sudo -u dockitchen -H uv pip install --python /opt/dockitchen/venvs/team \
-  git+https://github.com/DataKitchen/dockitchen@v0.5.2
+  git+https://github.com/DataKitchen/dockitchen@v0.5.3
 ```
 
 ## Lay out the instance
@@ -154,12 +154,19 @@ Every key, with its default:
 | `publish.push` | `off` | The branch a website publish commits to and pushes, such as `main`. A Publish then deploys the live site with no review. See [Publishing](publishing.md#publish-to-the-website-from-the-server). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
 | `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. Write `ask` or `off`; YAML reads a bare `off`, `no` or `false` as false, which counts as `off`, and a bare `on`, `yes` or `true` is refused. See [Publishing](publishing.md#turning-code-approval-off). |
+| `welcome` | `true` | `false` hides the Welcome screen for everyone. Without it each person sees it until they tick "Don't show this again". |
 
 The top-level single values (`instance`, `state_dir`, `workspace`, `bind`, `port`, `public_url`, `database_url`,
-`tls_cert`, `tls_key`, `trusted_proxies`, `admins`, `pause_retry_s`, `registration_per_hour`, `code_approval`) can
+`tls_cert`, `tls_key`, `trusted_proxies`, `admins`, `pause_retry_s`, `registration_per_hour`, `code_approval`, `laptop`) can
 also come from a `DOCKITCHEN_SERVER_<KEY>` variable, such as `DOCKITCHEN_SERVER_PORT=8081`; the variable wins over the
 file. A list there is comma-separated. `single_user: true` is for one person on their own computer, not for a team server (see
 [Running without a server](../how-to/run-without-a-server.md)).
+
+`laptop: true` is what `dockitchen start` writes for one person on their own computer: it needs `single_user: true`
+and a loopback host, makes the owner from the computer's login without asking, signs in with a one-time link instead
+of a password, and reads the model key from `secrets.env` in the state folder (mode 0600). A key saved there wins over
+one exported in your shell. It is not for a server:
+leave it out of a team configuration.
 
 ## Make the first admin
 
@@ -202,7 +209,7 @@ Run the two printed commands, then check it:
 
 ```sh
 sudo journalctl -u dockitchen-team.service -n 20     # ends with: ready team 8080
-curl -s http://127.0.0.1:8080/api/version            # {"version":"0.5.2","instance":"team","draining":false}
+curl -s http://127.0.0.1:8080/api/version            # {"version":"0.5.3","instance":"team","draining":false}
 ```
 
 On macOS, run `dockitchen serve service install --config <file>` as the account itself. It writes
@@ -216,8 +223,13 @@ nginx ends TLS and passes everything to the server. The server needs the origina
 client address, and it streams (the MCP and the live updates), so nginx must not buffer:
 
 ```nginx
+# in the http block: a log format with no query string and no preview capability
+map $uri $dk_uri { ~^/preview/c/[^/]+(?<rest>/.*)?$ /preview/c/***$rest; default $uri; }
+log_format dockitchen '$remote_addr [$time_local] "$request_method $dk_uri $server_protocol" $status $body_bytes_sent';
+
 server {
     listen 443 ssl;
+    access_log /var/log/nginx/dockitchen.access.log dockitchen;
     server_name dockitchen.example.com;
     ssl_certificate     /etc/letsencrypt/live/dockitchen.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/dockitchen.example.com/privkey.pem;
@@ -239,9 +251,16 @@ server {
 server {
     listen 80;
     server_name dockitchen.example.com;
+    access_log /var/log/nginx/dockitchen.access.log dockitchen;
     return 301 https://$host$request_uri;
 }
 ```
+
+The default nginx log format writes the whole request line, `$request`, which includes the query string (OAuth codes
+and states) and the preview address, which is a secret in its path. The `log_format` above writes `$dk_uri` instead: the
+path without its query, with the preview capability shown as `***`. Use it for every `access_log` of this host,
+the port 80 block too. nginx's `error_log` can still name a request's address when it reports a problem, so keep it at
+`error` or above and treat it as private.
 
 `public_url` must match the host name people use exactly, or every request is refused. `trusted_proxies` must list
 the address nginx connects from (`127.0.0.1` on the same host), or the server treats every request as plain http.

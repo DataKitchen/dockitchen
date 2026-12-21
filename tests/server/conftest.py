@@ -61,7 +61,8 @@ def served(request, tmp_path, monkeypatch):
     monkeypatch.setenv("WRITER_BACKEND", "fake")
     running = []
 
-    def start(instance: str = "default", routes=None, workspace=None, mcp_keepalive_s=None) -> dict:
+    def start(instance: str = "default", routes=None, workspace=None, mcp_keepalive_s=None,
+              welcome: bool = False) -> dict:
         if workspace is None:
             ws = request.getfixturevalue("_served_ws")
             root = tmp_path / f"ws-{instance}"
@@ -71,7 +72,7 @@ def served(request, tmp_path, monkeypatch):
             monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
         else:
             root = workspace
-        info, prepared = boot(tmp_path / f"state-{instance}", root, instance, routes, mcp_keepalive_s)
+        info, prepared = boot(tmp_path / f"state-{instance}", root, instance, routes, mcp_keepalive_s, welcome=welcome)
         running.append((info["server"], prepared))
         info["pat"] = lambda account=None, name="test", days=30: _make_pat(info, account, name, days)
         return info
