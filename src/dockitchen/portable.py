@@ -13,6 +13,10 @@ import time
 from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
+# Where a Windows lock sits in its file (msvcrt locks a byte range, and a locked byte cannot be read by another
+# process): far past what a lock file holds, so `serve.lock`'s pid and instance stay readable while it is held, as
+# with flock on POSIX.
+_WIN_LOCK_AT = 1 << 30
 
 
 # `python -m` and `python -c` put the current folder first on sys.path. A launch with the workspace (or a copy of it)
@@ -206,7 +210,7 @@ def file_lock(path: Path):
         if WINDOWS:
             import msvcrt
             while True:     # LK_LOCK gives up after about 10 s; poll so this blocks like flock does
-                fh.seek(0)
+                fh.seek(_WIN_LOCK_AT)
                 try:
                     msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
                     break
@@ -215,7 +219,7 @@ def file_lock(path: Path):
             try:
                 yield
             finally:
-                fh.seek(0)
+                fh.seek(_WIN_LOCK_AT)
                 msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
@@ -231,7 +235,7 @@ def _lock_nb(fh) -> bool:
     try:
         if WINDOWS:
             import msvcrt
-            fh.seek(0)
+            fh.seek(_WIN_LOCK_AT)
             msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
@@ -261,7 +265,7 @@ def lock_held(path: Path) -> bool:
             return True
         if WINDOWS:
             import msvcrt
-            fh.seek(0)
+            fh.seek(_WIN_LOCK_AT)
             msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
