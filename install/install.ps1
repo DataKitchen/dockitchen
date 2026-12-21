@@ -4,7 +4,10 @@
 # it puts a pinned portable MinGit (from Git for Windows' own releases, checked against a pinned SHA-256) in
 # %LOCALAPPDATA%\DocKitchen\MinGit. DocKitchen puts that folder on its own PATH; the saved user and system PATH are
 # never changed. Then it installs uv if it is missing, then DocKitchen with uv.
-# Works in Windows PowerShell 5.1 and PowerShell 7.
+# Works in Windows PowerShell 5.1 and PowerShell 7. The body is one script block, so run with `irm ... | iex` in an
+# open window it leaves no variables or functions behind.
+
+& {
 
 $DockitchenVersion = "0.5.2"
 
@@ -82,6 +85,10 @@ function Install-DkMinGit {
     try {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, $staging)
+    } catch {
+        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Could not unpack Git into $InstallDir ($($_.Exception.Message)). Free some space, then run this line again."
+        return 1
     } finally {
         Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     }
@@ -90,18 +97,30 @@ function Install-DkMinGit {
         Write-Host "The Git download did not match what DocKitchen expected. Nothing was installed."
         return 1
     }
-    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    # Swap the folders by renaming, so a Git in use (an upgrade while DocKitchen runs) never leaves half a copy.
+    $old = "$dir.old"
+    try {
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+        if (Test-Path -LiteralPath $dir) { Move-Item -LiteralPath $dir -Destination $old }
+    } catch {
+        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Could not replace the Git in $dir. Stop DocKitchen if it is running, then run this line again."
+        return 1
+    }
     Move-Item -LiteralPath $staging -Destination $dir
+    Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
     Set-Content -LiteralPath $versionFile -Value $tag -Encoding Ascii
     return 0
 }
 
 function Install-DkUv {
     Write-Host "Installing uv, which installs DocKitchen and the Python it runs on."
-    & powershell.exe -NoProfile -ExecutionPolicy ByPass -Command "irm https://astral.sh/uv/install.ps1 | iex" | Out-Host
+    & powershell -NoProfile -ExecutionPolicy ByPass -Command "irm https://astral.sh/uv/install.ps1 | iex" | Out-Host
     # uv's installer puts uv in one of these; it is on PATH in a new terminal, so put it on this run's PATH now.
-    foreach ($d in @("$env:USERPROFILE\.cargo\bin", "$env:USERPROFILE\.local\bin", $env:XDG_BIN_HOME, $env:UV_INSTALL_DIR)) {
-        if ($d) { $env:Path = "$d;$env:Path" }
+    $dirs = @((Join-Path (Join-Path $env:USERPROFILE ".cargo") "bin"), (Join-Path (Join-Path $env:USERPROFILE ".local") "bin"),
+        $env:XDG_BIN_HOME, $env:UV_INSTALL_DIR)
+    foreach ($d in $dirs) {
+        if ($d) { $env:Path = $d + [IO.Path]::PathSeparator + $env:Path }
     }
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
         Write-Host "uv was installed, but this terminal cannot find it. Open a new terminal, then run this line again."
@@ -110,7 +129,20 @@ function Install-DkUv {
     return 0
 }
 
+function Test-DkOnStartPath([string]$Name, [string]$StartPath) {
+    # Is $Name on the PATH this script started with? That is the PATH your terminal has; folders added for this run
+    # (uv's, when it was just installed) are not on it until you open a new terminal.
+    $now = $env:Path
+    try {
+        $env:Path = $StartPath
+        return [bool](Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)
+    } finally {
+        $env:Path = $now
+    }
+}
+
 function Install-DocKitchen {
+    $startPath = $env:Path
     $ErrorActionPreference = "Stop"
     $ProgressPreference = "SilentlyContinue"
     try {
@@ -132,7 +164,7 @@ function Install-DocKitchen {
         Write-Host "uv could not install DocKitchen. The lines above say why."
         return $LASTEXITCODE
     }
-    if (Get-Command dockitchen -ErrorAction SilentlyContinue) {
+    if (Test-DkOnStartPath "dockitchen" $startPath) {
         Write-Host "Now run: dockitchen start"
     } else {
         & uv tool update-shell | Out-Host
@@ -145,3 +177,5 @@ $code = Install-DocKitchen
 if ($PSCommandPath) { exit $code }
 # Run with `irm ... | iex` in an open window: leave the window open, and say how it went in $LASTEXITCODE.
 if ($code -ne 0) { $global:LASTEXITCODE = $code }
+
+}

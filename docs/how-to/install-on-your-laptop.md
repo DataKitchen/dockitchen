@@ -1,7 +1,7 @@
 # Install DocKitchen on your laptop
 
 This page gets DocKitchen running on your own computer, for you alone. You type one line in a terminal and one
-command, paste an AI key, and you are writing your first page. No server, no sign-in, no files to edit.
+command, paste an AI key, and you are writing your first page. No server to set up, no account, no files to edit.
 
 ## What you need
 
@@ -9,7 +9,8 @@ command, paste an AI key, and you are writing your first page. No server, no sig
 - An AI key from Anthropic, OpenAI or Google Gemini, or Claude Code already signed in on this computer.
   DocKitchen asks for the key the first time it opens. It checks the key with one small call before it keeps it.
 
-You do not need Python or Git. The install line brings what DocKitchen needs.
+You do not need Python: the install line brings it. On a Mac and on Windows it brings Git too. On Linux it uses
+your system's Git (see below).
 
 ## 1. Run the install line
 

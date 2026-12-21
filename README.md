@@ -27,9 +27,9 @@ dockitchen start
 ```
 
 Your browser opens on DocKitchen. Paste an AI key (Anthropic, OpenAI or Google Gemini), or use Claude Code if it is
-signed in on this computer, then type what you want on your first page. You need no Python and no Git: the install
-line brings what DocKitchen needs. On a Mac without Apple's developer tools, it installs them first, which takes
-about 5 to 15 minutes.
+signed in on this computer, then type what you want on your first page. You need no Python: the install line brings
+it. It brings Git too on a Mac (Apple's developer tools, about 5 to 15 minutes if they are missing) and on Windows.
+On Linux, install Git first if you do not have it.
 
 More in [Install DocKitchen on your laptop](https://github.com/DataKitchen/dockitchen/blob/main/docs/how-to/install-on-your-laptop.md).
 

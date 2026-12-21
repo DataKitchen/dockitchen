@@ -158,18 +158,27 @@ def test_install_sh_new_terminal_hint_when_not_on_path(tmp_path):
 
 @posix
 def test_install_sh_installs_uv_when_missing(tmp_path):
-    """No uv: uv's own installer runs (here a fake curl serves a script that puts the fake uv in ~/.local/bin), and
-    that folder is on this run's PATH for the install."""
-    bindir = tmp_path / "bin"
-    fake = _fake(tmp_path / "uvsrc", "uv", py_body=FAKE_UV)
-    _fake(bindir, "curl", f"""\
+    """No uv: uv's own installer runs (here a fake curl serves a script that puts the fake uv and its tools in
+    ~/.local/bin), that folder is on this run's PATH for the install, and since it is not on your terminal's PATH
+    yet, the script runs `uv tool update-shell` and says to open a new terminal."""
+    src = tmp_path / "uvsrc"
+    _fake(src, "uv", py_body=FAKE_UV)
+    _fake(src, "dockitchen", "exit 0\n")         # uv tool's bin folder is the same ~/.local/bin
+    _fake(tmp_path / "bin", "curl", f"""\
 case "$*" in *https://astral.sh/uv/install.sh*) ;; *) exit 9 ;; esac
-echo '/bin/mkdir -p "$HOME/.local/bin" && /bin/cp "{fake}" "$HOME/.local/bin/uv"'
+case "$*" in *"--proto =https"*) ;; *) exit 8 ;; esac
+echo '/bin/mkdir -p "$HOME/.local/bin" && /bin/cp "{src}"/* "$HOME/.local/bin/"'
 """)
-    out = run_sh(tmp_path, uname="Linux", uv=False).stdout
+    out = run_sh(tmp_path, uname="Linux", uv=False, dockitchen_on_path=False).stdout
     assert (tmp_path / "home" / ".local" / "bin" / "uv").exists()
-    assert fake_uv_calls(tmp_path) == [INSTALL_ARGV]
-    assert out.splitlines()[-1] == "Now run: dockitchen start"
+    assert fake_uv_calls(tmp_path) == [INSTALL_ARGV, ["tool", "update-shell"]]
+    assert out.splitlines()[-1] == "Open a new terminal, then run: dockitchen start"
+
+
+@posix
+def test_install_sh_points_git_bash_to_powershell(tmp_path):
+    r = run_sh(tmp_path, uname="MINGW64_NT-10.0", check=False)
+    assert r.returncode == 1 and "install.ps1" in r.stdout and not fake_uv_calls(tmp_path)
 
 
 @posix
@@ -244,16 +253,17 @@ def _user_path() -> str | None:
 
 
 def run_ps1(tmp_path: Path, *, mingit_zip: Path, sha: str, git=False, git_version="2.45.1.windows.1",
-            dockitchen_on_path=True) -> subprocess.CompletedProcess:
+            dockitchen_on_path=True, uv=True, extra_env=None) -> subprocess.CompletedProcess:
     bindir = tmp_path / "bin"
-    _fake(bindir, "uv", py_body=FAKE_UV)
+    if uv:
+        _fake(bindir, "uv", py_body=FAKE_UV)
     if git:
         _fake(bindir, "git", py_body=f"print('git version {git_version}')\n")
     if dockitchen_on_path:
         _fake(bindir, "dockitchen", py_body="")
     env = {**os.environ, "PATH": str(bindir), "FAKE_LOG": str(tmp_path / "uv.log"),
            "DOCKITCHEN_INSTALL_DIR": str(tmp_path / "inst"),
-           "DOCKITCHEN_MINGIT_URL": mingit_zip.as_uri(), "DOCKITCHEN_MINGIT_SHA256": sha}
+           "DOCKITCHEN_MINGIT_URL": mingit_zip.as_uri(), "DOCKITCHEN_MINGIT_SHA256": sha, **(extra_env or {})}
     before = _user_path()
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(PS1_PATH)],
                        env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -323,6 +333,31 @@ def test_install_ps1_brings_mingit_when_git_is_too_old(tmp_path):
 def test_install_ps1_new_terminal_hint_when_not_on_path(tmp_path):
     z = make_zip(tmp_path, "cmd/git.exe")
     r = run_ps1(tmp_path, git=True, mingit_zip=z, sha="0" * 64, dockitchen_on_path=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert fake_uv_calls(tmp_path) == [INSTALL_ARGV, ["tool", "update-shell"]]
+    assert r.stdout.strip().splitlines()[-1] == "Open a new terminal, then run: dockitchen start"
+
+
+@needs_pwsh
+def test_install_ps1_installs_uv_when_missing(tmp_path):
+    """No uv: uv's installer runs (a fake `powershell` copies the fake uv and dockitchen into ~/.local/bin). That
+    folder is only on this run's PATH, so the script runs `uv tool update-shell` and says to open a new terminal."""
+    src = tmp_path / "uvsrc"
+    _fake(src, "uv", py_body=FAKE_UV)
+    _fake(src, "dockitchen", py_body="")
+    _fake(tmp_path / "bin", "powershell", py_body=f"""\
+import os, shutil, sys
+assert "https://astral.sh/uv/install.ps1" in " ".join(sys.argv), sys.argv
+dst = os.path.join(os.environ["USERPROFILE"], ".local", "bin")
+os.makedirs(dst, exist_ok=True)
+for f in os.listdir({str(src)!r}):
+    shutil.copy2(os.path.join({str(src)!r}, f), dst)
+""")
+    home = tmp_path / "home"
+    home.mkdir()
+    z = make_zip(tmp_path, "cmd/git.exe")
+    r = run_ps1(tmp_path, git=True, mingit_zip=z, sha="0" * 64, dockitchen_on_path=False, uv=False,
+                extra_env={"USERPROFILE": str(home)})
     assert r.returncode == 0, r.stdout + r.stderr
     assert fake_uv_calls(tmp_path) == [INSTALL_ARGV, ["tool", "update-shell"]]
     assert r.stdout.strip().splitlines()[-1] == "Open a new terminal, then run: dockitchen start"
