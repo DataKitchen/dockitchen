@@ -442,6 +442,13 @@ def templates_required() -> bool:
 
 def require_template(doc: str) -> None:
     if templates_required() and _snapshot(doc) is None:
+        from dockitchen import onlywriter, workspace
+        try:
+            team = onlywriter.is_team(workspace.settings(workspace.workspace_root()), doc)
+        except workspace.WorkspaceError:
+            team = False
+        if team:        # a team document is the server's: no local adopt, the Notes view does it
+            raise BadInput(f"{doc} has no template yet. Open its Notes view and choose Attach a template.")
         raise BadInput(f"{doc} has no template: attach one first with `dockitchen template adopt {doc} <template>` "
                        f"(dockitchen template backfill --plan suggests one)")
 

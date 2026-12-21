@@ -466,7 +466,7 @@ def run(job_id: str, root: Path | None = None) -> int:
     if code not in (0, 1) and limit is None:        # 75 with its usage_limit object is the one other code kept
         code = 2
     obj = {**obj, "code": code} if "error" in obj else obj
-    cost = _spend(root, job.get("doc"), began)
+    cost = _spend(root, job.get("doc"), began, job_dir=d)
     taken_back = _take_back(root, d) if code in (1, 2) and limit is None else []
     with _lock(root):
         if _load(d).get("status") == "running":     # a cancel that won the race keeps its word
@@ -481,6 +481,7 @@ def run(job_id: str, root: Path | None = None) -> int:
     return code
 
 
+JOB_DIR_ENV = "DOCKITCHEN_JOB_DIR"      # a job's call knows its job folder (a think call writes its cost there)
 _COST = re.compile(r"^\s*cost: \$([0-9]+(?:\.[0-9]+)?)\s*$", re.M)
 
 
@@ -516,15 +517,19 @@ def _drop_added(root: Path, doc: str, job: dict, keep_finished: set[str] = froze
     return dropped
 
 
-def _spend(root: Path, doc: str | None, since: float) -> float | None:
+def _spend(root: Path, doc: str | None, since: float, job_dir: Path | None = None) -> float | None:
     """USD the model calls of `doc` made since `since` (a unix time) cost: the `cost:` lines of every call.md written
-    then (backends that price a call, `backends/prices.py`, record one). None when none did: a subscription backend
-    (claude -p) reports no dollars, so it adds nothing to the API cap."""
-    if not doc:
+    then (backends that price a call, `backends/prices.py`, record one), and of `job_dir`'s own call.md (a job with no
+    document, a think call, records its cost there). None when none did: a subscription backend (claude -p) reports
+    no dollars, so it adds nothing to the API cap."""
+    if not doc and job_dir is None:
         return None
     total, found = 0.0, False
     try:
-        for f in (_docs_dir(root) / doc / "build").glob("*/runs/*/call.md"):
+        files = list((_docs_dir(root) / doc / "build").glob("*/runs/*/call.md")) if doc else []
+        if job_dir is not None and (Path(job_dir) / "call.md").is_file():
+            files.append(Path(job_dir) / "call.md")
+        for f in files:
             try:
                 if f.stat().st_mtime < since - 1:
                     continue
@@ -542,7 +547,11 @@ def spend_so_far(job: dict, root: Path) -> float | None:
     began = job.get("began")
     if not isinstance(began, (int, float)):
         return None
-    return _spend(root, job.get("doc"), float(began))
+    try:
+        folder = _folder(str(job.get("id")), root)
+    except JobError:
+        folder = None
+    return _spend(root, job.get("doc"), float(began), job_dir=folder)
 
 
 def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None,
@@ -570,7 +579,8 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         log.write(f"--- call {n}/{len(calls)}: dockitchen {' '.join(argv)}\n")
         log.flush()
         lend = {} if portable.WINDOWS else {"pass_fds": (alive.fileno(),)}     # the call keeps the job alive
-        p = subprocess.run(portable.dockitchen_cmd("--json", *argv), cwd=root, env=portable.dockitchen_env(),
+        p = subprocess.run(portable.dockitchen_cmd("--json", *argv), cwd=root,
+                           env={**portable.dockitchen_env(), JOB_DIR_ENV: str(d)},
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
                            text=True, encoding="utf-8", errors="replace", **lend)
         code = p.returncode

@@ -125,11 +125,28 @@ def think(kind: str, notes: str, template: str | None = None) -> list:
     out = backend.complete(system, "".join(parts), call_model)
     from dockitchen.engine import progress
     progress.model_call_done(time.monotonic() - began)
+    _record_cost(out)
     raw = _parse(out.text)
     items = _items(kind, raw or [], names)
     if not items:
         raise SystemExit(f"the model's answer for {kind} could not be read; try again")
     return items
+
+
+def _record_cost(out) -> None:
+    """In a job (`$DOCKITCHEN_JOB_DIR`, set by the job worker), write the call's dollar cost where the worker's spend
+    reads it (`<job folder>/call.md`: the same `cost:` line the runner writes), so a think job counts toward the
+    monthly cap. Nothing when the backend prices no call or this is not a job; never raised."""
+    import os
+    folder, cost = os.environ.get("DOCKITCHEN_JOB_DIR"), getattr(out, "cost_usd", None)
+    if not folder or cost is None:
+        return
+    try:
+        from dockitchen.engine.runner import cost_line
+        with (Path(folder) / "call.md").open("a", encoding="utf-8") as f:
+            f.write(cost_line(out) + "\n")
+    except OSError:
+        pass
 
 
 def _line(kind: str, it) -> str:

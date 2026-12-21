@@ -23,7 +23,7 @@ def vws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("docviews"))
     _article(f)
     _column(f)
-    for doc in ("viewed", "edited", "saved", "redraftv", "switchv", "claimedv", "failsave"):
+    for doc in ("viewed", "edited", "saved", "redraftv", "switchv", "claimedv", "failsave", "claimbar"):
         _new_drafted(f, doc)
     _js(f, "new", "bare")                   # no template
     inputs = f.root.parent / "undrafted-inputs.yaml"
@@ -260,6 +260,26 @@ def test_notes_view_switch_template_shows_plan(page, vproc):
     page.wait_for_function("() => document.querySelector('.nd-tbar').textContent.includes('Column')")
     got = notes_api(vproc, doc)
     assert got["template"] == "column" and got["title"] == TITLE and got["notes"] == NOTES
+
+
+def test_redraft_bar_is_off_while_someone_else_claims_the_document(page, vproc, vws):
+    doc = "claimbar"
+    put = request(vproc.port, "PUT", f"/api/docs/{doc}/notes", write_headers(vproc),
+                  json.dumps({"title": TITLE, "notes": NOTES + "\n\nA late change."}))
+    assert put.status == 200 and put.json()["changed"] is True, put.text
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    (vws.root / ".claims").mkdir(exist_ok=True)
+    claim = vws.root / ".claims" / f"{doc}.yaml"
+    claim.write_text(yaml.safe_dump({"who": "sam", "since": since, "note": "", "expires": until}))
+    try:
+        f = open_doc(page, vproc, f"/docs/{doc}")
+        go = f.locator("#dk-notesbar button.dknb-redraft")
+        go.wait_for()
+        f.locator("#dk-notesbar .dknb-said", has_text="sam is working on this document.").wait_for()
+        assert go.is_disabled()
+    finally:
+        claim.unlink()
 
 
 def test_notes_view_claimed_is_read_only(page, vproc, vws):
