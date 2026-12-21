@@ -397,3 +397,34 @@ def test_box_copy_as_markdown_and_bottom_bar(page, box_proc):
     assert text.startswith("# Long\n\nParagraph 0") and "<!--" not in text
     box.get_by_role("button", name="Full screen").click()
     assert abs(box.bounding_box()["width"] - 1440) <= 1
+
+
+def test_command_destination_secret_in_the_server_env_is_ready(tmp_path, monkeypatch):
+    """0.5.2 (B4): the check runs in a child with the scrubbed worker environment; it gets the destination's own
+    `PUBLISH_` secrets by the rule a publish job does, so a set secret is not reported missing (and its value is
+    never shown). Unset, the message still appears."""
+    f = jc.build(tmp_path)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("DOCKITCHEN_TRUST", raising=False)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+    (f.root / "tools").mkdir()
+    (f.root / "tools" / "post.sh").write_text("cat >/dev/null\n")
+    settings = {"argv": ["sh", "tools/post.sh"], "secret": ["PUBLISH_X"], "files": ["tools/post.sh"]}
+    _destination(f, "runner", label="Runner", runs="local", how="command", settings=settings)
+    _cli(f, "new", DOC, "--template", "post", "--input", "title=T")
+    jc.add_step(f, "s001", doc=DOC, after="seed", action="draft", persona="writers/house", body="Draft.\n")
+    f.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
+    _cli(f, "run", DOC, "s001", "--no-review", "--no-steps")
+    from dockitchen import trust
+    trust.approve([trust.command_destination_item(settings["argv"], settings)], "pat")
+    with running(f.root) as app:
+        monkeypatch.delenv("PUBLISH_X", raising=False)
+        row = dest(rows(app), "runner")
+        assert row["checks"][0]["ok"] is False and "PUBLISH_X" in row["checks"][0]["text"]
+        assert "not set" in row["checks"][0]["text"]
+        monkeypatch.setenv("PUBLISH_X", "s3cret-value")
+        info = rows(app)
+        assert dest(info, "runner")["checks"] == [{"ok": True, "text": "Ready"}]
+        assert "s3cret-value" not in json.dumps(info)

@@ -59,9 +59,9 @@ code_approval: off      # default: ask
   server log says so once at start.
 
 With `off`, anyone who can push to the workspace repo or to its organization pack can run code on the server as the
-service account. That code can read the env file (`/etc/dockitchen/team.env`, readable by the account) with its
-secrets, such as model keys and `PUBLISH_*` tokens, and anything else the account can read. Turn it off only when everyone with push access to those repos is someone you
-would give a shell on the server.
+service account. That code can read the env file (`/etc/dockitchen/team.env`, readable by the account) with its secrets,
+such as model keys and `PUBLISH_*` tokens, and anything else the account can read. Turn it off only when everyone with
+push access to those repos is someone you would give a shell on the server.
 
 `DOCKITCHEN_TRUST` in the env file still works, and when it is set it wins over `code_approval`
 (`DOCKITCHEN_TRUST=refuse` with `code_approval: off` refuses). The server refuses to start, and

@@ -36,6 +36,21 @@ def secret_names(settings: dict) -> list[str]:
     return [] if s is None else [s] if isinstance(s, str) else list(s) if isinstance(s, list) else [s]
 
 
+def server_secrets(target: str | None) -> dict[str, str]:
+    """The values, from this process's environment, of the variables destination `target`'s `secret` setting names:
+    only names it lists, only those starting with SECRET_PREFIX (a destination file is workspace content and must not
+    reach the session key or a model's API key), only those that are set. The server hands these to a publish job's
+    worker and to the Publish box's dry-run check; nothing prints the values."""
+    if not target:
+        return {}
+    try:
+        from dockitchen.engine import templates_lib as tl
+        names = secret_names(tl.load_destination(target).get("settings") or {})
+    except Exception:       # noqa: BLE001 - the publish itself says what is wrong with the destination
+        return {}
+    return {n: os.environ[n] for n in names if isinstance(n, str) and n.startswith(SECRET_PREFIX) and os.environ.get(n)}
+
+
 def secret_problems(settings: dict) -> list[str]:
     """Why a `secret` or `files` setting is refused, whether the destination loads or publishes. A destination that names
     a secret must list `files:`, the code it runs: the approval hashes exactly those files."""
