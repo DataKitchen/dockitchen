@@ -159,10 +159,14 @@ def _path(v: Any) -> Path | None:
 
 
 def _code_approval(v: Any) -> str:
-    """`code_approval:` as written. YAML reads a bare `off` (or `no`) as false, which means `off` here."""
-    if v is False:
-        return "off"
-    return str(v).strip().lower() if v is not None else "ask"
+    """`code_approval:` as written: `ask` or `off`, any case, quoted or not (the env variable's quotes too). YAML reads
+    a bare `off` as the boolean false (as it does `no` and `false`), so false means `off`, for this key only; a bare
+    `on`/`yes`/`true` reads as true and is refused by validate(), not taken as `ask`."""
+    if v is None:
+        return "ask"
+    if isinstance(v, bool):
+        return "off" if v is False else "true"
+    return str(v).strip().strip("'\"").strip().lower()
 
 
 def trust_env(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> dict[str, str]:
