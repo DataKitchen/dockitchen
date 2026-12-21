@@ -41,9 +41,13 @@ Open this link to sign in (it works once): http://127.0.0.1:<port>/signin/launch
 Press Ctrl-C to stop it.
 ```
 
-It also opens the link in your browser, unless you pass `--no-browser`. The link works once, for 10 minutes. It is
-shown only in your terminal and your browser: never in a file or a log. Press Ctrl-C to stop the server; it waits up
-to 15 seconds for a clean stop.
+It also opens the link in your browser, unless you pass `--no-browser`. The link works once, for 10 minutes.
+DocKitchen writes it to no file and no log; only your terminal and your browser (and its history) see it, and the
+server keeps only its hash. Press Ctrl-C to stop the server; it waits up to 15 seconds for a clean stop. Closing the
+terminal window stops it too: the server never outlives `dockitchen start`.
+
+- `server.yaml` alone decides the server's settings: `DOCKITCHEN_SERVER_*` variables in your shell (left from a team
+  server) are not passed to it.
 
 - The port is 8765. When another program holds it, start uses the next free port up to 8799 and saves it in
   `server.yaml`.

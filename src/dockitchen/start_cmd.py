@@ -98,8 +98,8 @@ def default_home() -> Path:
 def state_dir_for(home: Path) -> Path:
     """`<home>/.state`; on Windows `%LOCALAPPDATA%\\DocKitchen\\state-<12 hex of the home's path>`, inside the user
     profile whatever folder `--home` names (no 0600 there: the profile's ACL protects secrets.env)."""
-    local = os.environ.get("LOCALAPPDATA") if sys.platform == "win32" else None
-    if local:
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         tag = hashlib.sha256(str(home).lower().encode("utf-8")).hexdigest()[:12]
         return Path(local) / "DocKitchen" / f"state-{tag}"
     return home / ".state"
@@ -296,6 +296,14 @@ def running(state: Path) -> bool:
     return portable.lock_held(state / "serve.lock")
 
 
+def child_env() -> dict:
+    """The server child's environment: no `DOCKITCHEN_SERVER_*` keys, so server.yaml alone decides its port, state
+    folder and mode (a team server's settings left in the shell must not move them)."""
+    from dockitchen import portable
+    from dockitchen.server import config
+    return {k: v for k, v in portable.dockitchen_env().items() if not k.startswith(config.ENV_PREFIX)}
+
+
 class Child:
     """`dockitchen serve --config <config>` in its own process group; its output kept (the last 20 lines), not shown."""
 
@@ -308,8 +316,8 @@ class Child:
         # reaches only this process, which then stops the server cleanly
         self.proc = portable.popen_group(
             portable.dockitchen_cmd("serve", "--config", str(config)), cwd=str(home),
-            env=portable.dockitchen_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT)
+            env=child_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, kill_on_close=True)
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
 
@@ -331,14 +339,14 @@ class Child:
         if self.proc.poll() is not None:
             return
         try:
-            os.kill(self.proc.pid, signal.CTRL_BREAK_EVENT if portable.WINDOWS else signal.SIGINT)
-        except OSError:
-            pass
-        try:
+            try:
+                os.kill(self.proc.pid, signal.CTRL_BREAK_EVENT if portable.WINDOWS else signal.SIGINT)
+            except OSError:
+                pass
             self.proc.wait(timeout=STOP_WAIT_S)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):     # too slow, or asked again: kill it now
             portable.kill_group(self.proc)
-            with contextlib.suppress(subprocess.TimeoutExpired):
+            with contextlib.suppress(subprocess.TimeoutExpired, KeyboardInterrupt):
                 self.proc.wait(timeout=5)
 
 
@@ -372,8 +380,8 @@ def _link(state: Path, port: int) -> str:
 
 
 def _show(port: int, link: str) -> None:
-    print(f"DocKitchen is running at {_url(port)}")
-    print(f"Open this link to sign in (it works once): {link}", flush=True)
+    _say(f"DocKitchen is running at {_url(port)}")
+    _say(f"Open this link to sign in (it works once): {link}")
 
 
 def _already_running(state: Path, config: Path, browser: bool) -> int:
@@ -400,14 +408,31 @@ def _on_signal(signum, _frame):
     raise KeyboardInterrupt
 
 
+def _say(text: str, err: bool = False) -> None:
+    """Print, best effort: after the terminal hung up a write raises EIO, and that must never skip stopping the
+    server."""
+    try:
+        print(text, file=sys.stderr if err else sys.stdout, flush=True)
+    except (OSError, ValueError):       # the terminal is gone: send the rest nowhere, also Python's flush at exit
+        with contextlib.suppress(OSError):
+            sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")   # noqa: SIM115 - lives to exit
+
+
+STOP_SIGNALS = ("SIGTERM", "SIGHUP", "SIGBREAK")    # a kill; the terminal closing; Windows Ctrl-Break / window closing
+
+
 def serve(home: Path, state: Path, config: Path, browser: bool) -> int:
-    """Start the server on a free port, wait for it, print and open the link, then run until Ctrl-C."""
+    """Start the server on a free port, wait for it, print and open the link, then run until Ctrl-C. The server never
+    outlives this function: whatever ends it (Ctrl-C, SIGTERM, SIGHUP, SIGBREAK, an exception), the child is stopped
+    in `finally`."""
     skip: set[int] = set()
     child = None
+    stopping = False
     old = {}
-    for s in ("SIGTERM", "SIGHUP"):         # a kill, or closing the terminal, stops the server too (not under nohup)
-        if hasattr(signal, s) and signal.getsignal(getattr(signal, s)) is not signal.SIG_IGN:
-            old[s] = signal.signal(getattr(signal, s), _on_signal)
+    for s in STOP_SIGNALS:
+        sig = getattr(signal, s, None)
+        if sig is not None and not (s == "SIGHUP" and signal.getsignal(sig) is signal.SIG_IGN):    # nohup: keep it
+            old[sig] = signal.signal(sig, _on_signal)
     try:
         for _ in range(SPAWN_TRIES):
             port = pick_port(saved_port(config), skip)
@@ -423,8 +448,10 @@ def serve(home: Path, state: Path, config: Path, browser: bool) -> int:
             if up:
                 break
             if running(state):                  # another `dockitchen start` of this home won the race
-                return max(_already_running(state, config, browser), 1)
-            if not port_free(port):             # another program took the port in the meantime: try the next one
+                return 0 if _already_running(state, config, browser) == 0 else 1
+            said = "\n".join(child.lines())
+            if not port_free(port) or "error while attempting to bind" in said or "is held by instance" in said:
+                # another program took the port between our check and the server's bind: try the next one
                 skip.add(port)
                 continue
             _tail("DocKitchen did not start.", child.lines())
@@ -434,7 +461,7 @@ def serve(home: Path, state: Path, config: Path, browser: bool) -> int:
             return 1
         link = _link(state, port)
         _show(port, link)
-        print("Press Ctrl-C to stop it.", flush=True)
+        _say("Press Ctrl-C to stop it.")
         _open(link, browser)
         while child.proc.poll() is None:
             time.sleep(0.25)
@@ -443,20 +470,24 @@ def serve(home: Path, state: Path, config: Path, browser: bool) -> int:
             return 1
         return 0
     except KeyboardInterrupt:
-        if child is not None:
-            print("\nStopping DocKitchen...", flush=True)
-            child.stop()
-            print("DocKitchen stopped.", flush=True)
+        stopping = True
         return 0
     finally:
-        for s, h in old.items():
-            signal.signal(getattr(signal, s), h)
+        if child is not None and child.proc.poll() is None:
+            if stopping:
+                _say("\nStopping DocKitchen...")
+            child.stop()                        # first and always; the prints around it are best effort
+            if stopping:
+                _say("DocKitchen stopped.")
+        for sig, h in old.items():
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, h)
 
 
 def _tail(headline: str, lines: list[str]) -> None:
-    print(headline + (" The last lines it printed:" if lines else ""), file=sys.stderr)
+    _say(headline + (" The last lines it printed:" if lines else ""), err=True)
     for line in lines[-20:]:
-        print(f"  {line}", file=sys.stderr)
+        _say(f"  {line}", err=True)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -491,6 +522,9 @@ def main(argv: list[str]) -> int:
             if code >= 0:
                 return code
         return serve(home, state, config, not args.no_browser)
+    except KeyboardInterrupt:           # during the first-time setup: the next start finishes it
+        _say("\nStopped. Run dockitchen start again to finish.", err=True)
+        return 130
     except StartError as e:
         print(e, file=sys.stderr)
         return e.code

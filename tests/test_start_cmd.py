@@ -237,6 +237,100 @@ def test_ctrl_c_stops_server_and_postgres(tmp_home):
     assert serve_procs(tmp_home / "server.yaml") == []
 
 
+@POSIX
+def test_terminal_hangup_stops_server_and_postgres(tmp_home):
+    """Closing the terminal window: its pty goes away (every write now fails with EIO) and start gets SIGHUP. The
+    server lives in its own session, so it hears nothing itself: start must stop it, and nothing may be left."""
+    import pty
+    import select
+    master, slave = pty.openpty()
+    p = subprocess.Popen(_cmd(tmp_home), stdin=slave, stdout=slave, stderr=slave, env=_env())
+    STARTS.append(p)
+    os.close(slave)
+    seen, deadline = b"", time.monotonic() + 240
+    while b"Press Ctrl-C to stop it." not in seen and time.monotonic() < deadline:
+        if select.select([master], [], [], 1)[0]:
+            try:
+                seen += os.read(master, 4096)
+            except OSError:
+                break
+    assert b"Press Ctrl-C to stop it." in seen, seen
+    served = serve_procs(tmp_home / "server.yaml")
+    assert len(served) == 1 and postgres_of(tmp_home / ".state")
+    os.close(master)
+    p.send_signal(signal.SIGHUP)
+    assert p.wait(timeout=60) == 0
+    assert not served[0].is_running()
+    deadline = time.monotonic() + 10
+    while postgres_of(tmp_home / ".state") and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert postgres_of(tmp_home / ".state") == []
+
+
+def test_an_error_after_the_server_started_stops_it(tmp_home, monkeypatch):
+    def boom(state, port):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(start_cmd, "_link", boom)
+    assert start_cmd.main(["--home", str(tmp_home), "--no-browser"]) == 1
+    assert serve_procs(tmp_home / "server.yaml") == []
+    deadline = time.monotonic() + 10
+    while postgres_of(tmp_home / ".state") and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert postgres_of(tmp_home / ".state") == []
+
+
+def test_stray_server_variables_do_not_reach_the_server(tmp_home, tmp_path, monkeypatch):
+    """A team server's settings left in the shell must not move the laptop server: server.yaml decides."""
+    elsewhere = tmp_path / "elsewhere"
+    monkeypatch.setenv("DOCKITCHEN_SERVER_PORT", "1")
+    monkeypatch.setenv("DOCKITCHEN_SERVER_STATE_DIR", str(elsewhere))
+    monkeypatch.setenv("DOCKITCHEN_SERVER_LAPTOP", "0")
+    p, lines = start(tmp_home)
+    assert port_of(lines) in start_cmd.PORTS
+    assert signed_in_workspace(link_of(lines))["setup"] is True       # the token and the server share one state dir
+    assert not elsewhere.exists()
+    assert stop(p) == 0
+
+
+def test_child_env_drops_server_variables(monkeypatch):
+    monkeypatch.setenv("DOCKITCHEN_SERVER_PORT", "1")
+    monkeypatch.setenv("DOCKITCHEN_SERVER_TOKEN_KEY", "x" * 43)
+    monkeypatch.setenv("DOCKITCHEN_LAPTOP_UNRELATED", "kept")
+    env = start_cmd.child_env()
+    assert not [k for k in env if k.startswith(config.ENV_PREFIX)]
+    assert env["DOCKITCHEN_LAPTOP_UNRELATED"] == "kept" and env["PATH"] == os.environ["PATH"]
+
+
+def test_the_server_child_dies_with_start(monkeypatch, tmp_path):
+    """Windows: the job object kills the tree when start ends in any way (KILL_ON_JOB_CLOSE)."""
+    seen = {}
+
+    class Fake:
+        stdout = __import__("io").BytesIO(b"")
+
+    def spy(argv, **kw):
+        seen.update(kw)
+        return Fake()
+    monkeypatch.setattr(portable, "popen_group", spy)
+    start_cmd.Child(tmp_path / "server.yaml", tmp_path, 8765)
+    assert seen["kill_on_close"] is True
+    assert not [k for k in seen["env"] if k.startswith(config.ENV_PREFIX)]
+
+
+@pytest.mark.skipif(not portable.WINDOWS, reason="Windows job objects")
+def test_windows_job_object_kills_on_close():
+    proc = portable.popen_group([sys.executable, "-c", "import time; time.sleep(30)"], kill_on_close=True)
+    try:
+        assert portable.job_kills_on_close(proc)
+    finally:
+        portable.kill_group(proc)
+    plain = portable.popen_group([sys.executable, "-c", "pass"])
+    try:
+        assert not portable.job_kills_on_close(plain)       # other callers keep 0.5.2's behaviour
+    finally:
+        portable.kill_group(plain)
+
+
 # --- without a server -------------------------------------------------------------------------------------------
 
 def test_start_refuses_a_foreign_workspace_folder(tmp_home):

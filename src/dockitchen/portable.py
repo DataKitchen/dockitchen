@@ -75,15 +75,17 @@ def exe(name: str) -> str:
     return shutil.which(name) or name
 
 
-def popen_group(argv: list[str], **kw) -> subprocess.Popen:
+def popen_group(argv: list[str], kill_on_close: bool = False, **kw) -> subprocess.Popen:
     """`subprocess.Popen` with the program in its own process group (POSIX: its own session), so `kill_group` can stop
-    it and everything it started."""
+    it and everything it started. `kill_on_close` (Windows): the job object kills the whole tree when its last handle
+    closes, which is when this process ends in any way (a closed console window, a crash), so the child can never
+    outlive it. POSIX has no such switch: the caller stops the child itself."""
     argv = [exe(argv[0]), *argv[1:]]
     if not WINDOWS:
         return subprocess.Popen(argv, start_new_session=True, **kw)
     kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP
     proc = subprocess.Popen(argv, **kw)
-    proc._dockitchen_job = _job_for(proc)     # holds every child, also after the program itself has exited
+    proc._dockitchen_job = _job_for(proc, kill_on_close)   # holds every child, also after the program has exited
     return proc
 
 
@@ -96,16 +98,66 @@ def _kernel32():
     k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
     k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
     k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    k32.QueryInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                              ctypes.c_void_p)
     return k32
 
 
-def _job_for(proc: subprocess.Popen):
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9      # JOBOBJECTINFOCLASS
+
+
+def _job_limit_struct():
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION as a ctypes structure."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class IoCounters(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                                                   "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", IoCounters),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+    return Extended
+
+
+def job_kills_on_close(proc: subprocess.Popen) -> bool:
+    """Windows: is `proc`'s job object set to kill its tree when its last handle closes? False elsewhere."""
+    job = getattr(proc, "_dockitchen_job", None)
+    if not WINDOWS or not job:
+        return False
+    import ctypes
+    info = _job_limit_struct()()
+    ok = _kernel32().QueryInformationJobObject(job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info),
+                                               ctypes.sizeof(info), None)
+    return bool(ok) and bool(info.BasicLimitInformation.LimitFlags & _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+
+
+def _job_for(proc: subprocess.Popen, kill_on_close: bool = False):
     """A Windows job object holding `proc` (its children join it), or None when the OS refuses one."""
     try:
         k32 = _kernel32()
         job = k32.CreateJobObjectW(None, None)
         if not job:
             return None
+        if kill_on_close:
+            import ctypes
+            info = _job_limit_struct()()
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info),
+                                               ctypes.sizeof(info)):
+                k32.CloseHandle(job)
+                return None
         if not k32.AssignProcessToJobObject(job, int(proc._handle)):
             k32.CloseHandle(job)
             return None
