@@ -4,6 +4,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Added: a "Why we built it" page, an architecture diagram on the docs home, and screenshots of the canvas, a
+  draft and the Read view.
 - Added: the docs are a website, https://datakitchen.github.io/dockitchen/, built from `docs/` on every change to
   `main`.
 - Changed: a new README, written for someone who has never heard of DocKitchen, with a picture of a document's flow.

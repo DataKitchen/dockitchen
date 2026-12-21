@@ -1,6 +1,6 @@
 # Why we built DocKitchen
 
-**Repeatable content, made by your team with AI.**
+![Four people's AI drafts, each in a different voice, go through DocKitchen's house style, template, reviewers and image style, and come out as pages that read and look the same](../images/why-hero.svg)
 
 DataKitchen publishes a lot of writing. Blog posts, product documentation, the answer pages on our website, posts for
 LinkedIn and X. Several people on our team write it, and every one of them writes with an AI now.
@@ -67,6 +67,13 @@ On December 21, 2026 we wrote a short brief for an answer page:
 it in our house style and made its title card. It checked the images, checked how the page reads to AI search, and
 ran a panel review. A person picked the points to apply. The page went live on datakitchen.io 35 minutes after the
 first draft finished.
+
+![The finished answer page in DocKitchen's Read view: the title card made from the template's image style, then the answer](../images/read-view.jpg)
+
+The canvas shows how it got there. Here is the second review round: three reviewers, each with its own persona,
+then the meta-reviewer, which picked 12 of their 21 points for a person to approve.
+
+![The document's canvas: the draft after step 4 goes to a data leader buyer, a skeptical data engineer and a writing editor, and the meta-reviewer picks the points](../images/canvas-review.jpg)
 
 Nobody on the team had to remember the style guide. That was the point.
 
