@@ -174,6 +174,9 @@ def test_step_json_keys(tmp_path, name):
     if name == "delete":
         assert obj["deleted"] is True and "step" not in obj
         return
+    if name == "template backfill":                 # any number of documents (--plan: none), so no one step line
+        assert obj["csv"] and "step" not in obj and "path" not in obj
+        return
     if name == "batch":
         assert obj["created"] == ["beta"]
     assert obj["lines"][-1] == f"step {obj['step']}: {obj['path']}"
