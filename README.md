@@ -31,6 +31,8 @@ signed in on this computer, then type what you want on your first page. You need
 it. It brings Git too on a Mac (Apple's developer tools, about 5 to 15 minutes if they are missing) and on Windows.
 On Linux, install Git first if you do not have it.
 
+Windows is a preview in 0.5.3: the installer and `dockitchen start` are new there and not yet fully tested.
+
 More in [Install DocKitchen on your laptop](https://github.com/DataKitchen/dockitchen/blob/main/docs/how-to/install-on-your-laptop.md).
 
 ## For a team

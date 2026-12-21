@@ -12,6 +12,8 @@ command, paste an AI key, and you are writing your first page. No server to set 
 You do not need Python: the install line brings it. On a Mac and on Windows it brings Git too. On Linux it uses
 your system's Git (see below).
 
+Windows is a preview in 0.5.3: the installer and `dockitchen start` are new there and not yet fully tested.
+
 ## 1. Run the install line
 
 Open a terminal and paste the line for your computer.
