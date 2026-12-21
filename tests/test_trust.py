@@ -613,3 +613,36 @@ def test_approval_kind_does_not_cross(tmp_path):
     trust.forget(file_item.sha256)
     trust.approve([cmd], "pat")
     assert trust.approved(cmd) and not trust.approved(file_item) and not trust.approved(venv)
+
+
+def _command_dest(template_ws, name="runner"):
+    dest = template_ws["docs"] / "destinations" / f"{name}.yaml"
+    settings = {"argv": ["cat"]}
+    dest.write_text(yaml.safe_dump({"name": name, "label": "Runner", "runs": "local", "how": "command",
+                                    "settings": settings}))
+    return dest, settings
+
+
+def test_approving_a_command_destination_file_approves_what_its_publish_asks(template_ws, capsys):
+    """0.5.2 (B5): `trust approve destinations/x.yaml` records the destination's command item (not a python step),
+    so the Publish box's "Needs approval" clears; until then `trust list --pending` lists it."""
+    from dockitchen import publish_queue
+    dest, settings = _command_dest(template_ws)
+    assert [i.kind for i in publish_queue._unapproved("command", settings)] == ["command-destination"]
+    code, out, _ = _cli(capsys, "trust", "list", "--pending")
+    assert code == 0 and "command-destination" in out and str(dest.resolve()) in out
+    code, out, err = _cli(capsys, "trust", "approve", dest, "--yes")
+    assert code == 0, err
+    assert publish_queue._unapproved("command", settings) == []
+    code, out, _ = _cli(capsys, "trust", "list", "--pending")
+    assert "command-destination" not in out and "nothing pending" in out
+
+
+def test_approve_a_command_destination_by_name(template_ws, capsys):
+    from dockitchen import publish_queue
+    _, settings = _command_dest(template_ws)
+    code, out, err = _cli(capsys, "trust", "approve", "--destination", "runner", "--yes")
+    assert code == 0, err
+    assert publish_queue._unapproved("command", settings) == []
+    code, out, err = _cli(capsys, "trust", "approve", "--destination", "nope", "--yes")
+    assert code == 2 and "nope" in err
