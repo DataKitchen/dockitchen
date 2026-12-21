@@ -1,10 +1,22 @@
 # DocKitchen
 
-Repeatable content, made by your team with AI. You start a document from a template, an AI drafts it in your
-voice, reviewers check it, and you publish it. Every step is kept, so you can go back, try another version, or
-replay the whole document.
+**Repeatable content, made by your team with AI.**
 
-## Try it on your laptop
+[![CI](https://github.com/DataKitchen/dockitchen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DataKitchen/dockitchen/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/dockitchen)](https://pypi.org/project/dockitchen/)
+[![Python](https://img.shields.io/pypi/pyversions/dockitchen)](https://pypi.org/project/dockitchen/)
+[![License](https://img.shields.io/github/license/DataKitchen/dockitchen)](https://github.com/DataKitchen/dockitchen/blob/main/LICENSE)
+
+Yes, this is an AI writing machine. Here's what keeps it from producing slop.
+
+DocKitchen is for teams that have to publish a lot, in one voice, and stand behind every piece. You start a
+document from a template. An AI drafts it in your voice. A panel of AI reviewers marks it up, a meta-reviewer
+proposes which points matter, and a person decides which ones get applied. Every prompt, draft and review is kept in
+Git, so you can see how any page was made, try another version, or replay the whole document.
+
+![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
+
+## Try it in five minutes
 
 Open a terminal and paste one line.
 
@@ -14,7 +26,7 @@ On a Mac or Linux:
 curl -LsSf https://github.com/DataKitchen/dockitchen/releases/latest/download/install.sh | sh
 ```
 
-On Windows, in PowerShell:
+On Windows, in PowerShell (Windows is a preview for now):
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://github.com/DataKitchen/dockitchen/releases/latest/download/install.ps1 | iex"
@@ -28,23 +40,46 @@ dockitchen start
 
 Your browser opens on DocKitchen. Paste an AI key (Anthropic, OpenAI or Google Gemini), or use Claude Code if it is
 signed in on this computer, then type what you want on your first page. You need no Python: the install line brings
-it. It brings Git too on a Mac (Apple's developer tools, about 5 to 15 minutes if they are missing) and on Windows.
-On Linux, install Git first if you do not have it.
+it. Already use Python? `pip install dockitchen` or `uv tool install dockitchen` works too.
 
-Windows is a preview in 0.5.3: the installer and `dockitchen start` are new there and not yet fully tested.
+More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockitchen/how-to/install-on-your-laptop/).
 
-More in [Install DocKitchen on your laptop](https://github.com/DataKitchen/dockitchen/blob/main/docs/how-to/install-on-your-laptop.md).
+## What makes it different
 
-## For a team
+- **Templates carry the rules.** A template holds the structure, the house voice, the checks a page must pass and
+  where it gets published, so the hundredth page follows the same rules as the first.
+- **Reviewer panels and a meta-review.** Several reviewers, each with its own point of view, read every draft. A
+  meta-reviewer weighs their points and proposes the few worth applying.
+- **A person picks what gets applied.** The AI proposes; you choose which review points go into the next version.
+- **Every prompt and draft in Git, replayable.** Each step is a plain file and a commit. Go back to any step, branch a
+  new version, or replay a document to see what changes.
+- **Publishing goes through gates.** A page goes out only through its destination, only in the version someone asked
+  to publish, and the destination refuses a page that breaks its rules, such as a missing required section.
 
-The same program runs as a server that your team signs in to, with a shared Git repo for the documents. See
-[Set it up for a team](https://github.com/DataKitchen/dockitchen/blob/main/docs/how-to/set-it-up-for-a-team.md).
+## One program, three ways to use it
 
-## Docs
+- **On your laptop:** `dockitchen start` runs it for you alone, with the web app in your browser.
+- **For a team:** the same program runs as a server your team signs in to, with a shared Git repo for the documents.
+  See [Running a server](https://datakitchen.github.io/dockitchen/server/).
+- **From Claude Code:** connect it to the server's MCP with
+  `claude mcp add --transport http dockitchen https://<your-server>/mcp`, sign in through the link it gives, and ask
+  in chat: "new answer page about our pricing", "have the reviewers look at it". See
+  [Use it from Claude Code](https://datakitchen.github.io/dockitchen/how-to/use-it-from-ai-tools/).
 
-All the docs: [docs/README.md](https://github.com/DataKitchen/dockitchen/blob/main/docs/README.md).
-Changes in each release: [CHANGELOG.md](https://github.com/DataKitchen/dockitchen/blob/main/CHANGELOG.md).
+## What it fits
+
+Content a team publishes over and over, that AI engines read first and people still read: answer pages,
+comparison pages, integration pages, glossaries, docs and how-tos, release notes and case studies.
+
+## Links
+
+- [Documentation](https://datakitchen.github.io/dockitchen/)
+- [Start from the example workspace](https://datakitchen.github.io/dockitchen/how-to/start-from-the-example/)
+- [Contributing](https://github.com/DataKitchen/dockitchen/blob/main/CONTRIBUTING.md)
+- [Security](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md): what DocKitchen touches, and how to
+  report a problem. It sends no telemetry.
+- [Changelog](https://github.com/DataKitchen/dockitchen/blob/main/CHANGELOG.md)
 
 ## License
 
-Apache License 2.0. See [LICENSE](https://github.com/DataKitchen/dockitchen/blob/main/LICENSE).
+Apache License 2.0, by DataKitchen. See [LICENSE](https://github.com/DataKitchen/dockitchen/blob/main/LICENSE).

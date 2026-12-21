@@ -83,7 +83,7 @@ behaves like `refuse`:
 
 If you call `dockitchen` yourself in a workflow (`dockitchen check-replay`, say), set `DOCKITCHEN_TRUST=all` on that
 step with `env:`. Do it only for a workspace whose pull requests you review: it lets every piece of code in the
-checkout run. Run `dockitchen audit` to see what that is. See [SECURITY.md](../../SECURITY.md).
+checkout run. Run `dockitchen audit` to see what that is. See [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
 
 ## Test the templates on every pull request
 
