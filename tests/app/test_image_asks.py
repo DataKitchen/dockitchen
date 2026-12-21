@@ -46,6 +46,9 @@ HINT = "Rebuild changes the words. To make a picture, use Make one in the Image 
     ("make a glory image", True), ("Add a picture of the pipeline", True), ("a diagram here", True),
     ("Photo of the team?", True), ("This needs a hero", True), ("an illustration would help", True),
     ("FIGURES: two", True), ("Shorter, please.", False), ("imagine the reader", False), ("configure it", False),
+    ("a chart of the costs", True), ("Graphs would help", True), ("a drawing", True),
+    ("figure out a better opening", False), ("Figures out the cost", False), ("tighten this paragraph", False),
+    ("photography and charting", False),
 ])
 def test_the_note_shows_for_picture_words_only(page, aproc, words, asks):
     f = open_settled(page, aproc, "/docs/asks")
@@ -95,6 +98,35 @@ def test_whole_draft_comment_aims_at_the_hero(page, aproc):
         f.click(".imgcf button.pri")
     body = req.value.post_data_json
     assert body["target"] == "img:hero" and body["where"] == "replace" and body["description"] == "Add a hero picture: a kitchen"
+
+
+def test_a_heading_comment_aims_at_its_section_after_not_the_hero(page, aproc):
+    """Review M3: a comment on a heading opens Make one on the first paragraph under that heading, placed after it."""
+    f = open_settled(page, aproc, "/docs/asks")
+    settled(page)
+    pid = f.evaluate("() => [...document.querySelectorAll('#insp .blk')].map((b) => b.dataset.pid).find((p) => /^h:/.test(p) && /faq/i.test(p))")
+    f.hover(f'#insp .blk[data-pid="{pid}"]')
+    f.wait_for_selector('button.pcm[aria-label="Comment on this heading"]:not([hidden])')
+    f.click('button.pcm[aria-label="Comment on this heading"]')
+    f.fill(".cform textarea", "a diagram under this heading")
+    assert f.get_attribute(".cform .imghint", "aria-live") == "polite"
+    f.click(".cform .imghint button")
+    f.wait_for_selector(".imgcf")
+    assert f.locator(".imgcf .imwhere-hero").count() == 0                     # not the hero
+    assert f.is_checked('.imgcf input[name="imwhere"][value="after"]')
+    bodies: list = []
+
+    def fake(route):
+        bodies.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"message": "Started"}')
+    page.route("**/image.make", fake)
+    try:
+        f.click(".imgcf button.pri")
+        f.wait_for_function("() => !document.querySelector('.imgcf')")
+    finally:
+        page.unroute("**/image.make")
+    assert bodies and bodies[0]["target"] == "p2" and bodies[0]["where"] == "after"
+    assert bodies[0]["description"] == "a diagram under this heading"
 
 
 def test_without_an_image_maker_it_says_rebuild_cannot_draw(page, aproc):

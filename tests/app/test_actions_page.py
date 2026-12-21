@@ -39,7 +39,8 @@ def _picks(f, doc: str) -> str:
 @pytest.fixture(scope="module")
 def bws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionspage"))
-    for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot", "comment-act", "handpicked"):
+    for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot", "comment-act", "handpicked",
+                "banner-me"):
         _drafted(f, doc)
     st = f.docs / "handpicked" / "state.yaml"          # its meta-reviewer picks; the person applies
     st.write_text(yaml.safe_dump({**(yaml.safe_load(st.read_text()) or {}), "auto_meta": False}))
@@ -242,10 +243,45 @@ def test_review_from_text_panel(page, bproc, bws):
     f.click(".revbar button.btn.pri")
     s = wait_done(page, doc, start_job(page, f, "text=Yes, run reviews"))
     assert s["key"] == "draft" and s["last_step"]["id"] != "s001"
+    # B1: "The review is running. Progress is in Jobs." does not outlive the job: a short done note, then nothing
+    f = canvas(page)
+    f.wait_for_function("() => { const b = document.getElementById('banner'); return b.hidden || "
+                        "document.getElementById('btext').textContent.startsWith('Done.'); }", timeout=15000)
+    f.wait_for_function("() => document.getElementById('banner').hidden", timeout=15000)
     agree(page, doc)
     f = canvas(page)
     f.evaluate("() => { const b = document.getElementById('histbtn'); if (!b.hidden && b.getAttribute('aria-pressed') === 'true') b.click(); }")
     assert f.locator(".card:has-text('Meta-reviewer picks the points')").count() == 1
+
+
+BANNER = "() => { const b = document.getElementById('banner'); return b.hidden ? null : document.getElementById('btext').textContent; }"
+
+
+def test_a_job_banner_clears_when_the_host_says_the_job_is_gone_and_can_be_dismissed(page, bproc):
+    """B1 (0.5.1 bug): the 'ok' banner from a started job stayed up after the job finished. With a stubbed host: the
+    banner waits while the host's wait says a job runs, becomes a done note when it no longer does, and hides; the x
+    button hides a banner at once."""
+    f = open_settled(page, bproc, "/docs/banner-me")
+    f.evaluate("""() => { const h = window.__DK_HOST__, real = h.act.bind(h); window.__realAct = real;
+      h.act = (n, p) => (n === 'review' && !(p && p.yes === false) ? Promise.resolve({ job: 'stub-job' }) : real(n, p)); }""")
+    push = "(w) => { const h = window.__DK_HOST__; h.wait = w; return h.data().then((d) => h._data.forEach((cb) => cb(d))); }"
+    f.click(".revbar button.btn.pri")
+    f.click("text=Yes, run reviews")
+    f.wait_for_function("() => !document.getElementById('banner').hidden && "
+                        "document.getElementById('btext').textContent === 'The review is running. Progress is in Jobs.'")
+    assert f.locator("#banner button.bxx[aria-label='Dismiss']").count() == 1
+    f.evaluate(push, "Wait: Review running")                      # the job is on the document: the banner stays
+    assert f.evaluate(BANNER) == "The review is running. Progress is in Jobs."
+    f.evaluate(push, "")                                          # the job is gone: a short done note, then nothing
+    assert f.evaluate(BANNER) == "Done. The canvas is up to date."
+    f.wait_for_function("() => document.getElementById('banner').hidden", timeout=10000)
+    # the x hides a running banner at once
+    f.click(".revbar button.btn.pri")
+    f.click("text=Yes, run reviews")
+    f.wait_for_function("() => !document.getElementById('banner').hidden")
+    f.click("#banner button.bxx")
+    assert f.evaluate(BANNER) is None
+    f.evaluate("() => { window.__DK_HOST__.act = window.__realAct; }")
 
 
 # ---------- branch, then pick a version ----------
