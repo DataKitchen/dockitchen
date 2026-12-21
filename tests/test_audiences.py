@@ -3,7 +3,7 @@ import pytest
 
 # The DataKitchen workspace's block, as its dockitchen.workspace.yaml has it: the old doc_kind rules, moved.
 AUDIENCES = {"pharma": {
-    "seed": r"audience:\s*`?pharma|\bfor pharma\.datakitchen\.io|pharma\.datakitchen\.io only",
+    "seed": r"audience:\s*`?pharma|\bfor pharma\.acme\.example|pharma\.acme\.example only",
     "match": {"site": "pharma", "audience": "pharma"},
     "name_prefix": "pharma-",
     "reviewers": ["commercial-pharma-reviewer"]}}
@@ -16,7 +16,7 @@ LEGACY = {"flags": {"answer": r"/answers/|\banswer page\b"},
 SEEDS = [("# A post about tests\n", "Blog", "dk-blog", []),
          ("# Post\naudience: `pharma`\n", "Pharma blog", "pharma-blog", ["pharma"]),
          ("# Q\nFor the /answers/ section.\n", "Answer", "dk-answer", []),
-         ("# Q\nAn answer page for pharma.datakitchen.io only.\n", "Pharma answer", "pharma-answer", ["pharma"]),
+         ("# Q\nAn answer page for pharma.acme.example only.\n", "Pharma answer", "pharma-answer", ["pharma"]),
          ("# Post\nAUDIENCE: Pharma\n", "Pharma blog", "pharma-blog", ["pharma"])]     # the regexes are re.I
 
 

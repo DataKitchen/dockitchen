@@ -1,0 +1,38 @@
+name: Bug
+description: Something in DocKitchen does not work as the docs say.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead. Paste the command and its output.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: The smallest set of steps. A workspace on the `fake` backend is the easiest to share.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `dockitchen --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Windows (preview), Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: Where you ran it
+      options: [Web app on my computer (dockitchen start), Team server (dockitchen serve), Claude Code over MCP, Command line, Other]
+  - type: markdown
+    attributes:
+      value: Leave out model keys, tokens and private document text. A security problem goes through private reporting (see SECURITY.md), not an issue.
