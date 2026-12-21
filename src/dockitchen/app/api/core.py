@@ -64,9 +64,9 @@ def _laptop(req: Request) -> bool:
 def _laptop_counts() -> tuple[int, bool]:
     """(documents in the workspace, whether any of them has a live publish), read in memory."""
     from dockitchen import unpublish
-    from dockitchen.engine.template_cli import _docs
-    docs = list(_docs())
-    return len(docs), any(unpublish.live(unpublish._read(d)) for d in docs)
+    from dockitchen.engine.template_cli import doc_names
+    docs = doc_names()
+    return len(docs), any(unpublish.is_published(d) for d in docs)
 
 
 @route("GET", "/api/workspace")
@@ -81,7 +81,7 @@ def workspace(req: Request) -> dict:
         with bridge.reads():
             count, published_any = _laptop_counts()
     return {"name": _name(root), "root": str(root), "version": __version__, "user": who.user_id if who else identity.user(),
-            "welcome": show_welcome(req.account, laptop), "git": git_state(root), "laptop": laptop,
+            "welcome": show_welcome(req.account, req.server.cfg), "git": git_state(root), "laptop": laptop,
             "published_any": published_any, "documents": count}
 
 

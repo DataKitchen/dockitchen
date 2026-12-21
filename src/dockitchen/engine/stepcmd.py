@@ -39,13 +39,21 @@ STEP_MAKING: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     # `template adopt` writes the document's template snapshot (Task 48c: the Notes view's Switch runs it on a server,
     # where only a step-making command is committed and pushed); its --plan writes nothing
     "template adopt": lambda a: [] if a.plan else [a.doc],
+    # `template backfill --apply` adopts each row of its CSV the same way (0.5.3): the same refusal of a team document
+    # and the same commit; its --plan writes only the CSV, outside any document
+    "template backfill": lambda a: [] if a.plan else _backfill_docs(a),
 }
+
+
+def _backfill_docs(args: argparse.Namespace) -> list[str]:
+    from dockitchen.engine import template_cli
+    return template_cli.backfill_docs(args)
 
 
 def command_name(args: argparse.Namespace) -> str:
     """The STEP_MAKING key of a parsed command: `template adopt` for that subcommand, else the command's name."""
-    if args.cmd == "template" and getattr(args, "tcmd", None) == "adopt":
-        return "template adopt"
+    if args.cmd == "template" and getattr(args, "tcmd", None) in ("adopt", "backfill"):
+        return f"template {args.tcmd}"
     return args.cmd
 
 _depth = 0      # step-making commands running in this process (an in-process chain: batch -> new/add/run)
@@ -115,7 +123,7 @@ def _git_top(folder: Path) -> Path | None:
 def _syncs(cmd: str, args: argparse.Namespace) -> bool:
     """`publish --pending` commits and pushes each request itself (publish_queue.process_pending); a `publish --dry-run`
     writes nothing, so it neither pulls nor commits (the app checks a destination with one before every Publish)."""
-    if cmd == "template adopt" and args.plan:
+    if cmd in ("template adopt", "template backfill") and args.plan:
         return False
     return not (cmd == "publish" and (getattr(args, "pending", False) or getattr(args, "dry_run", False)))
 

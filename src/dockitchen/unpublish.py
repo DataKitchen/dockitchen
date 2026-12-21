@@ -63,6 +63,11 @@ def _read(doc: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def is_published(doc: str) -> bool:
+    """Does `doc` have any live publish (a published.json entry not marked unpublished)? Reads only."""
+    return bool(live(_read(doc)))
+
+
 def site_key(publisher: str, settings: dict) -> str:
     """The published.json key (without `@<version>`) a publish with these settings records (engine/cli._publish_step)."""
     site = settings.get("site") or settings.get("audience") or ""
@@ -106,8 +111,17 @@ def _read_defines(path: Path, anywhere: bool) -> bool:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
         return False
-    nodes = ast.walk(tree) if anywhere else tree.body
-    return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "unpublish" for n in nodes)
+    nodes = list(ast.walk(tree) if anywhere else tree.body)
+    for n in nodes:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "unpublish":
+            return True
+        if isinstance(n, ast.ImportFrom) and any((a.asname or a.name) == "unpublish" for a in n.names):
+            return True         # `from helpers import unpublish`: brought in, still the module's own
+    for n in tree.body:         # `unpublish = _take_down`
+        targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
+        if any(isinstance(t, ast.Name) and t.id == "unpublish" for t in targets):
+            return True
+    return False
 
 
 def capable(publisher: str, settings: dict) -> bool:
@@ -135,9 +149,11 @@ def entries(doc: str, target: str, publisher: str, settings: dict, recs: dict | 
     want = site_key(publisher, settings)
     out = []
     for key, rec in live(_read(doc) if recs is None else recs).items():
+        if not isinstance(rec, dict):
+            continue
         base = str(key).split("@", 1)[0]
         mine = base == target if rec.get("kind") == "command" else base == want     # a command's is keyed by its name
-        if not isinstance(rec, dict) or not mine:
+        if not mine:
             continue
         named = rec.get("target") or rec.get("destination")
         if named and named != target:
@@ -284,6 +300,8 @@ def line(r: dict) -> str:
     """The command's one line about a result."""
     if r.get("status") != "done":
         return f"failed {r.get('doc')} <- {r.get('target')}: {r.get('error')}"
+    if r.get("path") and "pushed" not in r:      # a site publisher that committed nothing: its file is marked, not pushed
+        return f"Marked as draft in {r['path']}. Commit and push it to take the page down."
     kept = f"; {r['path']} is kept" if r.get("path") else ""
     pushed = f"; pushed to {r.get('branch')} as {str(r.get('site_commit'))[:12]}" if r.get("pushed") else ""
     url = f"; {r['url']} leaves the site" if r.get("url") else ""

@@ -5,12 +5,11 @@
 
 `GET /api/workspace` carries `welcome` (true: show it), read by `static/pages/welcome.js` when a page loads. Nobody is
 welcomed without a signed-in account, nor while an account must change its password (no app page loads then anyway).
-DOCKITCHEN_TEST_NO_WELCOME=1 is test only, never set in production: the test suite sets it so the modal does not cover
-every other browser test's page.
+The server config's `welcome: false` hides it for everyone (the test servers use it so the modal does not cover every
+other browser test's page).
 """
 from __future__ import annotations
 
-import os
 
 from sqlalchemy import update
 
@@ -19,10 +18,10 @@ from dockitchen.server import db
 from dockitchen.server.models import Account
 
 
-def show_welcome(account: Account | None, laptop: bool = False) -> bool:
-    """Whether a page load should open the Welcome screen for `account`. Never in laptop mode (`laptop: true`): the
-    first-run screens there are the key screen and the first page."""
-    if account is None or laptop or os.environ.get("DOCKITCHEN_TEST_NO_WELCOME") == "1":
+def show_welcome(account: Account | None, cfg=None) -> bool:
+    """Whether a page load should open the Welcome screen for `account`. Never when the config says `welcome: false`,
+    and never in laptop mode (`laptop: true`): the first-run screens there are the key screen and the first page."""
+    if account is None or (cfg is not None and (not cfg.welcome or getattr(cfg, "laptop", False))):
         return False
     return not account.welcome_dismissed and not account.must_change_password
 

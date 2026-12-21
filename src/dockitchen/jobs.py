@@ -466,9 +466,12 @@ def run(job_id: str, root: Path | None = None) -> int:
     if code not in (0, 1) and limit is None:        # 75 with its usage_limit object is the one other code kept
         code = 2
     obj = {**obj, "code": code} if "error" in obj else obj
-    cost = _spend(root, job.get("doc"), began)
+    cost = _spend(root, job.get("doc"), began, job_dir=d)
+    taken_back = _take_back(root, d) if code in (1, 2) and limit is None else []
     with _lock(root):
         if _load(d).get("status") == "running":     # a cancel that won the race keeps its word
+            if taken_back:
+                obj = {**obj, "dropped": taken_back}
             _write(d / "result.json", obj)
             extra = {"usage_limit": limit} if limit else {}
             _write(d / "job.json", {**_load(d), "status": "paused" if limit else "failed" if code == 2 else "done",
@@ -478,18 +481,63 @@ def run(job_id: str, root: Path | None = None) -> int:
     return code
 
 
+JOB_DIR_ENV = "DOCKITCHEN_JOB_DIR"      # a job's call knows its job folder (a think call writes its cost there)
 _COST = re.compile(r"^\s*cost: \$([0-9]+(?:\.[0-9]+)?)\s*$", re.M)
 
 
-def _spend(root: Path, doc: str | None, since: float) -> float | None:
+def _take_back(root: Path, d: Path) -> list[str]:
+    """A failed `image.make` job that made the hero's place (job.json `hero_placeholders`) puts the draft back as it
+    was: the steps it added that did not finish, and that place, are dropped, newest first. [] for any other job."""
+    job = _load(d)
+    doc, places = job.get("doc"), [s for s in job.get("hero_placeholders") or [] if isinstance(s, str)]
+    if not doc or not places or job.get("status") != "running":
+        return []
+    folder = _docs_dir(root) / doc
+    with _sync_lock(folder if folder.is_dir() else root):
+        return _drop_added(root, doc, job, keep_finished=set(places))
+
+
+def _drop_added(root: Path, doc: str, job: dict, keep_finished: set[str] = frozenset()) -> list[str]:
+    """Drop (newest first) the steps `job` added whose run did not finish, and the finished ones named in
+    `keep_finished` (the hero's place: a no-model step that did run). The ids dropped; warns for one that would not."""
+    added = [s for s in job.get("added_steps") or [] if isinstance(s, str)]
+    before = job.get("steps_before_call")
+    if isinstance(before, list):        # a call was cut off: the steps it had added by then
+        added += [s for s in step_ids(root, doc) if s not in before and s not in added]
+    present = set(step_ids(root, doc))
+    dropped: list[str] = []
+    kept_later = False      # a step the job added after this one is still there (it finished, or would not drop)
+    for step in reversed(added):
+        if step not in present:
+            continue
+        if step in keep_finished:
+            if kept_later:      # a finished step stands on the hero's place: dropping it would orphan that step
+                continue
+        elif _run_finished(root, doc, step):
+            kept_later = True
+            continue
+        err = _drop(root, doc, step)
+        if err:
+            jsonout.warn(f"could not drop {step}: {err}")
+            kept_later = True
+        else:
+            dropped.append(step)
+    return dropped
+
+
+def _spend(root: Path, doc: str | None, since: float, job_dir: Path | None = None) -> float | None:
     """USD the model calls of `doc` made since `since` (a unix time) cost: the `cost:` lines of every call.md written
-    then (backends that price a call, `backends/prices.py`, record one). None when none did: a subscription backend
-    (claude -p) reports no dollars, so it adds nothing to the API cap."""
-    if not doc:
+    then (backends that price a call, `backends/prices.py`, record one), and of `job_dir`'s own call.md (a job with no
+    document, a think call, records its cost there). None when none did: a subscription backend (claude -p) reports
+    no dollars, so it adds nothing to the API cap."""
+    if not doc and job_dir is None:
         return None
     total, found = 0.0, False
     try:
-        for f in (_docs_dir(root) / doc / "build").glob("*/runs/*/call.md"):
+        files = list((_docs_dir(root) / doc / "build").glob("*/runs/*/call.md")) if doc else []
+        if job_dir is not None and (Path(job_dir) / "call.md").is_file():
+            files.append(Path(job_dir) / "call.md")
+        for f in files:
             try:
                 if f.stat().st_mtime < since - 1:
                     continue
@@ -507,7 +555,11 @@ def spend_so_far(job: dict, root: Path) -> float | None:
     began = job.get("began")
     if not isinstance(began, (int, float)):
         return None
-    return _spend(root, job.get("doc"), float(began))
+    try:
+        folder = _folder(str(job.get("id")), root)
+    except JobError:
+        folder = None
+    return _spend(root, job.get("doc"), float(began), job_dir=folder)
 
 
 def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | None,
@@ -519,6 +571,7 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
     step, path, code, obj = None, None, 0, {"error": "the job ran no call", "code": 2}
     added: list[str] = []
     ran: list[str] = []
+    placeholders: list[str] = []
     for n, call in enumerate(calls, 1):
         try:
             argv = [_substitute(a, step, d / "files") for a in call]
@@ -534,7 +587,8 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         log.write(f"--- call {n}/{len(calls)}: dockitchen {' '.join(argv)}\n")
         log.flush()
         lend = {} if portable.WINDOWS else {"pass_fds": (alive.fileno(),)}     # the call keeps the job alive
-        p = subprocess.run(portable.dockitchen_cmd("--json", *argv), cwd=root, env=portable.dockitchen_env(),
+        p = subprocess.run(portable.dockitchen_cmd("--json", *argv), cwd=root,
+                           env={**portable.dockitchen_env(), JOB_DIR_ENV: str(d)},
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
                            text=True, encoding="utf-8", errors="replace", **lend)
         code = p.returncode
@@ -542,11 +596,14 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         if obj.get("step"):
             step, path = obj["step"], obj.get("path")
         added += [s for s in step_ids(root, doc) if s not in before and s not in added]
+        if isinstance(obj.get("hero_placeholder"), str) and obj["hero_placeholder"] not in placeholders:
+            placeholders.append(obj["hero_placeholder"])      # a hero's place the job made (an image.make's first call)
         ran += [s for s, run in _latest_runs(root, doc).items() if runs_before.get(s) != run and s not in ran]
         log.write(f"--- call {n} exit {code}\n")
         log.flush()
         committed = start_head is not None and _head(root, doc) not in (None, start_head)
         _update(d, step=step, path=path, added_steps=added, ran_steps=ran, steps_before_call=None,
+                **({"hero_placeholders": placeholders} if placeholders else {}),
                 call_started_at=None, **({"made_commit": True} if committed else {}))
         if code in (2, USAGE_LIMIT_EXIT) or (stop_at_1 and code == 1):
             break
@@ -1051,20 +1108,9 @@ def cancel(job_id: str, root: Path | None = None) -> dict:
         job = _load(d)
         spent = spend_so_far(job, root)         # before the half-written runs go: the calls already made were paid for
         if doc:
-            added = [s for s in job.get("added_steps") or [] if isinstance(s, str)]
-            before = job.get("steps_before_call")
-            if isinstance(before, list):        # a call was cut off: the steps it had added by then
-                added += [s for s in step_ids(root, doc) if s not in before and s not in added]
             _remove_half_runs(root, doc, job.get("call_started_at"))
-            present = set(step_ids(root, doc))
-            for step in reversed(added):
-                if step not in present or _run_finished(root, doc, step):
-                    continue
-                err = _drop(root, doc, step)
-                if err:
-                    jsonout.warn(f"could not drop {step}: {err}")
-                else:
-                    dropped.append(step)
+            places = {s for s in job.get("hero_placeholders") or [] if isinstance(s, str)}
+            dropped = _drop_added(root, doc, job, keep_finished=places)
             _push_ahead(folder, job.get("start_head"))
         with _lock(root):
             _write(d / "job.json", {**_load(d), "dropped": dropped, "steps_before_call": None,

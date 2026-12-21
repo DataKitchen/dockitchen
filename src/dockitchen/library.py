@@ -143,6 +143,8 @@ def hero(d: Path, md: str):
     if not m or m.group(1) == "pending" or m.group(1).startswith(("http", "/")):
         return None
     p = (d / m.group(1)).resolve()
+    if not p.is_relative_to(d.resolve()):       # ../../outside.png: a document's hero stays in its own folder
+        return None
     return p if p.exists() else None
 
 
@@ -191,8 +193,12 @@ def _make_thumb(src: Path, dst: Path) -> None:
             if im.width * im.height > THUMB_MAX_PIXELS:
                 raise ValueError(f"image is {im.width}x{im.height}, over the {THUMB_MAX_PIXELS:,} pixel limit")
             im = ImageOps.exif_transpose(im)
+            if im.mode in ("I;16", "I;16L", "I;16B"):       # 16-bit grey: scaled to 8 bits, never clipped to white
+                im = im.point(lambda v: v / 256).convert("L")
+            elif im.mode in ("PA", "La", "RGBa"):           # exotic alpha modes: resampling wants plain RGBA/LA
+                im = im.convert("LA" if im.mode == "La" else "RGBA")
             im.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.Resampling.LANCZOS)
-            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+            if im.mode in ("RGBA", "LA") or (im.mode in ("P", "L", "1") and "transparency" in im.info):
                 rgba = im.convert("RGBA")
                 flat = Image.new("RGB", rgba.size, (255, 255, 255))
                 flat.paste(rgba, mask=rgba.getchannel("A"))

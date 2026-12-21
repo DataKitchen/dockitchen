@@ -103,6 +103,8 @@ def think_result(req: Request) -> dict:
         raise ApiError(404, f"There is no helper job {job_id}.")
     st = jobs.status(job_id, root)
     out: dict = {"status": st["status"]}
+    if st["status"] == "queued" and bridge.draining():
+        out["note"] = ("The server is finishing its work before an upgrade. This starts when it is back.")
     if st["status"] in ("done", "failed"):
         res = jobs.result(job_id, root)
         if st["status"] == "done" and isinstance(res.get("items"), list):
@@ -233,19 +235,46 @@ def _history(steps, published: dict) -> list[str]:
     return lines
 
 
-def _created(d: Path) -> str:
-    """When the document was made, in UTC (so the dates sort as text): the first commit of its `recipe/`, else the
-    folder's time."""
-    try:
-        out = subprocess.run(["git", "log", "--format=%at", "--", "recipe"], cwd=d, capture_output=True, text=True,
-                             timeout=20).stdout.split()
-        when = float(out[-1]) if out else d.stat().st_mtime
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
+def _iso(when: float) -> str:
     return datetime.fromtimestamp(when, timezone.utc).isoformat(timespec="seconds")
 
 
-def _example(d: Path) -> dict | None:
+def _all_created(root: Path, docs: list[str]) -> dict[str, str]:
+    """Each document's first commit time of its `recipe/`, in UTC, from ONE `git log` over the documents folder (not
+    one per document): {doc: iso time} for those with a commit. {} when git cannot say."""
+    try:
+        out = subprocess.run(["git", "log", "--relative", "--format=@%at", "--name-only", "--", "."], cwd=root,
+                             capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    want = set(docs)
+    first: dict[str, float] = {}
+    at = 0.0
+    for line in out.splitlines():
+        if line.startswith("@"):
+            try:
+                at = float(line[1:])
+            except ValueError:
+                at = 0.0
+        elif line.strip():
+            parts = line.split("/")
+            if len(parts) > 2 and parts[1] == "recipe" and parts[0] in want:
+                first[parts[0]] = at            # newest first, so the last one written is the oldest
+    return {d: _iso(t) for d, t in first.items()}
+
+
+def _created(d: Path, created: dict[str, str] | None = None) -> str:
+    """When the document was made, in UTC (so the dates sort as text): the first commit of its `recipe/` (from
+    `created`, `_all_created`'s answer), else the folder's time."""
+    if created and d.name in created:
+        return created[d.name]
+    try:
+        return _iso(d.stat().st_mtime)
+    except OSError:
+        return ""
+
+
+def _example(d: Path, created: dict[str, str] | None = None) -> dict | None:
     from dockitchen.app import docstate
     from dockitchen.engine.steps import list_steps
     from dockitchen.flow_canvas import words
@@ -273,7 +302,7 @@ def _example(d: Path) -> dict | None:
     label = snap.label if snap is not None else ""
     return {"doc": d.name, "title": title, "template": label or "Document",
             "question": _text(inputs.get("question")).strip(), "brief": brief, "headings": _headings(text),
-            "history": _history(steps, pub), "words": words(text), "steps": len(steps), "created": _created(d),
+            "history": _history(steps, pub), "words": words(text), "steps": len(steps), "created": _created(d, created),
             "published": len(pub)}
 
 
@@ -291,12 +320,15 @@ def _all_examples() -> list[dict]:
         return []
     reserved = getattr(_tl(), "RESERVED", ())
     out = []
+    folders = [d for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith(".")
+               and d.name not in reserved and (d / "recipe").is_dir()]
+    created = _all_created(root, [d.name for d in folders])
     with memo.scope():
         for d in sorted(root.iterdir()):
             if not d.is_dir() or d.name.startswith(".") or d.name in reserved or not (d / "recipe").is_dir():
                 continue
             try:
-                ex = _example(d)
+                ex = _example(d, created)
             except Exception:  # noqa: BLE001 - one document that does not read never hides the others
                 ex = None
             if ex:
