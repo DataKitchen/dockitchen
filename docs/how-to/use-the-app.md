@@ -29,6 +29,10 @@ you tick **Don't show this again** and close it. The setting belongs to your acc
 **Documents** lists every document: title, template, status, last step, words and when it changed. The status tells
 you the next thing to do. Use the search box for a title or a template, and **Open** to see a document.
 
+The newest changes come first, 10 to a page. **Previous** and **Next** under the table move a page at a time, and
+**Rows** shows 10, 25 or 50 at once; your browser remembers the choice. The search and the filters look through every
+document, not only the page you are on.
+
 A row shows "Can't read this document: <reason>" when its files are broken. The other documents still show.
 
 The **⋯** menu at the end of each row has **Open**, **Make another like this**, **Save as template…** and

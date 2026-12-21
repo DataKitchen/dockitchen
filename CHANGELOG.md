@@ -4,6 +4,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Changed: the Documents page shows 10 documents at a time, newest first, with Previous and Next, and Rows to show
+  10, 25 or 50. The server builds only the rows on the page, so the page opens fast in a big workspace. The search
+  and filters still look through every document. `GET /api/documents` without `per` answers as before.
 - Added: the docs are a website, https://datakitchen.github.io/dockitchen/, built from `docs/` on every change to
   `main`.
 - Changed: a new README, written for someone who has never heard of DocKitchen, with a picture of a document's flow.

@@ -24,3 +24,8 @@
   font-size: 22px; line-height: 1; cursor: pointer; }
 .dk-next-x:hover { background: var(--sunken); color: var(--fg); }
 .dk-next-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The pager (0.5.4): Rows on the left, Previous · Page n of m · Next on the right */
+.ac .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 12px 0 0; }
+.ac .pager .pgnav { display: flex; align-items: center; gap: 10px; }
+.ac .pager .pgat { min-width: 90px; text-align: center; }
+.ac .pager .ctl { display: flex; align-items: center; gap: 8px; }
