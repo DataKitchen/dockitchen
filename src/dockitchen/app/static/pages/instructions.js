@@ -141,7 +141,8 @@
         ]),
         H3('How to start'),
         UL(['[Sign in](#sign-in), open [Documents](/documents) and press **New document**.',
-            'Your admin looks after the server itself: its accounts, models, upgrades and backups.']),
+            'Your admin looks after the server itself: its accounts, models, upgrades and backups.',
+            'Starting from DocKitchen on a laptop? [Set it up for a team](' + REPO + '/blob/main/docs/how-to/set-it-up-for-a-team.md).']),
         welcomeAgain()
       );
     } },
@@ -343,7 +344,7 @@
           node('This server', 'signs you in and runs each step as a job', 'hub', wide),
           arrow('both', 'steps in, results recorded', wide),
           node('The engine', 'runs each step with the AI model, in the workspace kept in git', null, wide),
-          arrow('down', 'publish', wide),
+          arrow('down', 'publish', wide, 'aside'),
           node('Destinations', 'a site, a file or another tool', null, wide)
         ], 'In words: there are three ways in: the web app, Claude Code and other AI tools through the MCP. Each one sends requests to this server, which signs you in and runs each request as a job. The engine runs each step with the AI model and records the result in the workspace, kept in git, and live updates come back the same way. When a document is ready, it is published to its destinations.'),
         H3('Who does what'),
@@ -381,7 +382,14 @@
     { id: 'about', nav: 'About DocKitchen', title: 'About DocKitchen', build: function (s) {
       var wide = '1 / -1', ver = el('code', 'about-ver', '…'), run = el('p');
       run.append(document.createTextNode('This server runs version '), ver, document.createTextNode('.'));
-      DK.api('/api/version').then(function (r) { if (r && r.version) ver.textContent = r.version; }, function () { ver.textContent = 'unknown'; });
+      // The doc links name the release the server runs (`/blob/v0.5.3/...`); a development build (`.dev`) or no answer keeps `main`.
+      function tagLinks(version) {
+        if (!version || /\.dev/.test(version)) return;
+        s.querySelectorAll('a[href^="' + REPO + '/blob/main/"], a[href^="' + REPO + '/tree/main/"]').forEach(function (a) {
+          a.setAttribute('href', a.getAttribute('href').replace('/main/', '/v' + version + '/'));
+        });
+      }
+      DK.api('/api/version').then(function (r) { if (r && r.version) { ver.textContent = r.version; tagLinks(r.version); } }, function () { ver.textContent = 'unknown'; });
       s.append(
         P(TAGLINE),
         run,
@@ -397,7 +405,7 @@
           node('Embedded PostgreSQL', 'accounts, sessions, jobs, audit log', null, '1'),
           node('The content git repo', 'documents, templates, personas', null, '3'),
           node('A model backend', 'Claude or another provider', null, '5'),
-          arrow('down', 'publish', wide),
+          arrow('down', 'publish', wide, 'aside'),
           node('Destinations', 'a website repo, a file, a webhook or a command', 'opt', wide)
         ], 'In words: the web app in your browser, Claude Code and other AI tools all talk to one DocKitchen server. The web app uses its pages and API; the AI tools use its MCP endpoint at /mcp, signed in with OAuth. The server is a FastAPI app that signs people in and queues each request as a job. Its job executor starts each step as a separate worker process. The server keeps accounts, sessions, jobs and the audit log in an embedded PostgreSQL that listens only on a local socket. The workers read and write the documents, templates and personas, kept as Markdown and YAML in the content git repo, and the server commits each step and can push it. The workers call the one model backend the server is set up for. A finished document is published to its destinations.'),
         table('about', 'The parts and where they live', ['Part', 'What it is'], [
@@ -421,6 +429,7 @@
         P('The steps are in [docs/server/install.md](' + REPO + '/blob/main/docs/server/install.md).'),
         H3('Source and docs'),
         UL(['The code: [github.com/DataKitchen/dockitchen](' + REPO + ').',
+            'Report a problem: [open an issue](' + REPO + '/issues).',
             'The docs: [the docs folder](' + REPO + '/tree/main/docs), for people, AI tools and admins.',
             'What changed in each release: [CHANGELOG.md](' + REPO + '/blob/main/CHANGELOG.md).',
             'The license: Apache-2.0, in [LICENSE](' + REPO + '/blob/main/LICENSE) and [NOTICE](' + REPO + '/blob/main/NOTICE).',

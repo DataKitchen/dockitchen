@@ -216,8 +216,13 @@ nginx ends TLS and passes everything to the server. The server needs the origina
 client address, and it streams (the MCP and the live updates), so nginx must not buffer:
 
 ```nginx
+# in the http block: a log format with no query string and no preview capability
+map $uri $dk_uri { ~^/preview/c/[^/]+(?<rest>/.*)?$ /preview/c/***$rest; default $uri; }
+log_format dockitchen '$remote_addr [$time_local] "$request_method $dk_uri $server_protocol" $status $body_bytes_sent';
+
 server {
     listen 443 ssl;
+    access_log /var/log/nginx/dockitchen.access.log dockitchen;
     server_name dockitchen.example.com;
     ssl_certificate     /etc/letsencrypt/live/dockitchen.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/dockitchen.example.com/privkey.pem;
@@ -239,9 +244,16 @@ server {
 server {
     listen 80;
     server_name dockitchen.example.com;
+    access_log /var/log/nginx/dockitchen.access.log dockitchen;
     return 301 https://$host$request_uri;
 }
 ```
+
+The default nginx log format writes the whole request line, `$request`, which includes the query string (OAuth codes
+and states) and the preview address, which is a secret in its path. The `log_format` above writes `$dk_uri` instead: the
+path without its query, with the preview capability shown as `***`. Use it for every `access_log` of this host,
+the port 80 block too. nginx's `error_log` can still name a request's address when it reports a problem, so keep it at
+`error` or above and treat it as private.
 
 `public_url` must match the host name people use exactly, or every request is refused. `trusted_proxies` must list
 the address nginx connects from (`127.0.0.1` on the same host), or the server treats every request as plain http.

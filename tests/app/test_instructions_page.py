@@ -398,9 +398,10 @@ def test_instructions_about_topic(page, proc):
     assert sec.locator("h2").inner_text() == "About DocKitchen"
     assert sec.locator("p").first.inner_text() == "Repeatable content, made by your team with AI."
     page.wait_for_function("(v) => document.querySelector('#about .about-ver').textContent === v", arg=dockitchen.__version__)
+    ref = "main" if ".dev" in dockitchen.__version__ else f"v{dockitchen.__version__}"     # Task 20: this release's tag
     hrefs = sec.locator("a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
-    for want in (REPO, f"{REPO}/blob/main/docs/server/install.md", f"{REPO}/tree/main/docs", f"{REPO}/blob/main/CHANGELOG.md",
-                 f"{REPO}/blob/main/LICENSE", f"{REPO}/blob/main/THIRD_PARTY_NOTICES.md"):
+    for want in (REPO, f"{REPO}/blob/{ref}/docs/server/install.md", f"{REPO}/tree/{ref}/docs", f"{REPO}/blob/{ref}/CHANGELOG.md",
+                 f"{REPO}/blob/{ref}/LICENSE", f"{REPO}/blob/{ref}/THIRD_PARTY_NOTICES.md"):
         assert want in hrefs, want
     assert sec.locator("a[target=_blank][rel='noopener noreferrer']").count() == len(hrefs)
     g = page.locator("#dgm-arch")
@@ -458,3 +459,44 @@ def test_about_tagline_is_pyprojects():
     assert f"'{tag}'" in (ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "welcome.js").read_text()
     assert "requires-python" in (ROOT / "pyproject.toml").read_text() and _pyproject()["requires-python"] == ">=3.11"
     assert "Python 3.11 or newer" in _text()
+
+
+# ---------- About: the publish arrow and the GitHub links (0.5.3 Task 20) ----------
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_publish_arrow_centred_under_its_box(page, proc, width):
+    set_viewport(page, width)
+    guide(page, proc, "/instructions#about")
+    got = page.evaluate("""() => {
+        const r = (e) => e.getBoundingClientRect();
+        const g = document.querySelector('#dgm-arch');
+        const src = [...g.querySelectorAll('.node')].find((n) => n.querySelector('b').textContent === 'The content git repo');
+        const dst = [...g.querySelectorAll('.node')].find((n) => n.querySelector('b').textContent === 'Destinations');
+        const a = g.querySelector('.arr.down svg');
+        const l = g.querySelector('.arr.down small');
+        return {ax: r(a).left + r(a).width / 2, sx: r(src).left + r(src).width / 2, atop: r(a).top, abot: r(a).bottom,
+                sbot: r(src).bottom, dtop: r(dst).top, lleft: r(l).left, aright: r(a).right, lright: r(l).right, gright: r(g).right}; }""")
+    assert abs(got["ax"] - got["sx"]) <= 8, got
+    assert got["atop"] >= got["sbot"] - 1 and got["abot"] <= got["dtop"] + 1, got
+    assert got["lleft"] >= got["aright"] and got["lright"] <= got["gright"], got
+
+
+def test_about_links_use_release_tag(page, proc):
+    import dockitchen
+    guide(page, proc, "/instructions#about")
+    version = dockitchen.__version__
+    tag = "main" if ".dev" in version else f"v{version}"
+    page.wait_for_function("(v) => document.querySelector('#about .about-ver').textContent === v", arg=version)
+    hrefs = page.locator("section#about a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
+    docs = [h for h in hrefs if re.search(r"/(blob|tree)/", h)]
+    assert docs
+    for h in docs:
+        assert re.match(rf"{re.escape(REPO)}/(blob|tree)/{re.escape(tag)}/", h), h
+    assert f"{REPO}/issues" in hrefs
+    assert any(a == "Report a problem: open an issue." for a in page.locator("section#about li").all_inner_texts())
+
+
+def test_about_has_no_private_repo_text(page, proc):
+    guide(page, proc, "/instructions#about")
+    text = page.locator("section#about").inner_text().lower()
+    assert "private" not in text and "need access" not in text and "needs access" not in text
