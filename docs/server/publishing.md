@@ -134,8 +134,10 @@ What one publish does, holding a lock on the clone so two publishes never mix:
 3. Runs the destination, which writes the post and its images and says which files it wrote.
 4. Stages only the files the destination says it wrote: the post, its images, and the WebP and `-400`/`-800` copies
    the site's image script makes beside each image. Nothing else in the clone is ever committed. A new file anything
-   else puts in the clone meanwhile (another program's temp file) is left alone, uncommitted. If a tracked file
-   outside that set changed, the publish fails, names it, and puts the clone back; nothing is pushed.
+   else puts in the clone meanwhile (another program's temp file) is not committed; on a publish that succeeds, or
+   fails after its destination said what it wrote, it is left alone. If a tracked file outside that set changed, the
+   publish fails and names it; that edit is kept in a stash (`dockitchen recovery <time>`, see `git stash list`), the
+   publish's own files are removed, and nothing is pushed.
 5. Commits them as `Publish <doc> to <target> (requested by <name>)`, with a `DocKitchen-Publish:` trailer. The
    author is the person who pressed Publish; the committer is the clone's own git identity.
 6. Pushes to the branch. If someone pushed in the meantime, it rebases once and pushes again. It never force-pushes.
@@ -148,12 +150,29 @@ again, and a later publish that pushes clears it. Fix the cause, then publish ag
 
 ### A cancelled publish
 
-Cancelling a publish job sends it SIGTERM: the publish puts the clone back before it ends, as for a failure. A publish
-that is killed outright (SIGKILL, a crash, a reboot) cannot; it leaves `dockitchen-publish.marker` in the clone's git
-dir. The next website publish sees the marker and cleans up first: it aborts a rebase left in progress, removes a
-stale `.git/index.lock`, puts tracked files back, drops the killed publish's own unpushed commit (one with the
-`DocKitchen-Publish:` trailer) and deletes the files it added. It never discards a commit DocKitchen did not make:
+Cancelling a publish job sends it SIGTERM: the publish puts the clone back before it ends, as for a failure. If the
+cancel lands while `git push` runs, the publish first asks the remote whether the commit got there: if it did, the
+publish is reported and recorded as published; if the remote cannot be asked in time, the message says the push may
+have reached the branch and to check the site; otherwise nothing was published.
+
+A publish that is killed outright (SIGKILL, a crash, a reboot) cannot clean up; it leaves `dockitchen-publish.marker`
+in the clone's git dir, with the time it started. The next website publish sees the marker and cleans up first, and
+destroys nothing:
+
+- it aborts a rebase left in progress and removes a stale `.git/index.lock`;
+- uncommitted edits to tracked files are stashed (`git stash push -m "dockitchen recovery <UTC time>"`; see
+  `git stash list`), never discarded, before the clone is reset;
+- the killed publish's own unpushed commit (one with the `DocKitchen-Publish:` trailer) is dropped;
+- untracked files it may have written are moved, keeping their paths, to
+  `.git/dockitchen-recovered/<UTC time>/`, never deleted. These are the files it reported when it got that far;
+  otherwise the new untracked files modified since it started (dotfiles excluded). An untracked file older than that
+  publish is left where it is.
+
+The publish's result says what was moved or stashed (`recovered`). It never discards a commit DocKitchen did not make:
 if the clone holds one that is not on the remote, the publish fails, says so, and raises `git_sync_failed`.
+
+A publish that fails in-process before its destination said what it wrote moves the new untracked files since its
+start to the same folder in the same way.
 
 To clean up by hand, as the service account in the clone:
 
