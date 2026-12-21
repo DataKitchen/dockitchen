@@ -124,7 +124,7 @@ publish:
 someone's laptop). It counts with `push: off` too: the files are then written into this clone and nothing more.
 
 A website destination is one whose publisher the workspace or its organization pack defines under `publishers:`.
-The bundled destinations (`file`, `command`, `webhook`, `website`) never push.
+The bundled destinations (`file`, `command`, `webhook`, `website`, `local-site`) never push.
 
 What one publish does, holding a lock on the clone so two publishes never mix:
 
