@@ -75,6 +75,7 @@ def test_ports_dir_env(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))        # Path.home() on Windows
     reg = tmp_path / "ports"
     env = {"DOCKITCHEN_PORTS_DIR": str(reg)}
     assert statedir.ports_dir(env) == reg

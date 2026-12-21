@@ -97,6 +97,11 @@ class TrustRefused(WorkspaceError):
 
 
 def _quote(path: str) -> str:
+    """The path as one argument of a command line for this system's shell: POSIX quoting, or on Windows double
+    quotes only when it holds a space (single quotes and backslashes are not special there)."""
+    if sys.platform == "win32":
+        import subprocess
+        return subprocess.list2cmdline([path])
     import shlex
     return shlex.quote(path)
 
