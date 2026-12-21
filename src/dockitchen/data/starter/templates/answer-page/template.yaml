@@ -1,0 +1,25 @@
+name: answer-page
+label: Larder answer page
+description: One question a Larder user asks, answered on the Larder Labs website.
+category: More templates
+version: 1
+voice: writers/plain-voice
+inputs:
+  - {key: question, label: The question the page answers, type: line, required: true, ends_with: "?"}
+  - {key: reader, label: Who asks it and what they already know, type: text, required: true}
+  - {key: brief, label: What the answer must cover, type: text, required: true}
+  - {key: facts, label: "Facts the answer must use (versions, commands, numbers)", type: list}
+  - {key: links, label: Pages on the example site the answer may link to, type: list}
+brief: brief.md
+include: [_shared/labs.md]
+rules:
+  - The first sentence of the Answer names Larder.
+  - Use only facts from the brief and _shared/labs.md.
+shape:
+  required: [title-question, section:answer, section:faq]
+  checks: [answer-words, faq-last]
+  guidance: shape.md
+review:
+  panel: [reader, editor]
+  meta: {auto: true, max_picks: 3}
+destinations: [local-site]

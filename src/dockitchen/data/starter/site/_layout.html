@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{title}}</title>
+<style>
+:root{--bg:#fbfbfa;--fg:#1d1d1b;--muted:#63635f;--line:#dcdcd7;--accent:#1f6f5c;--code:#f0f0ec}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ececea;--muted:#a3a39d;--line:#34342f;--accent:#6fcfb6;--code:#22221f}}
+body{margin:0;background:var(--bg);color:var(--fg);font:18px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:40rem;margin:3rem auto;padding:0 1.25rem}
+a{color:var(--accent)}
+h1,h2,h3{line-height:1.25}
+hr,td,th{border-color:var(--line)}
+code,pre{background:var(--code);border-radius:4px}
+code{padding:.1rem .3rem}pre{padding:.75rem;overflow:auto}
+img{max-width:100%;height:auto}
+table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:.25rem .5rem}
+</style>
+</head>
+<body>
+<main>
+{{content}}
+</main>
+</body>
+</html>

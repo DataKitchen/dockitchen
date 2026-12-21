@@ -1,0 +1,6 @@
+# Your DocKitchen workspace. docs/reference/workspace-file.md lists every key.
+git: {sync: auto}
+defaults:
+  voice: writers/plain-voice
+  meta_review:
+    persona: judges/meta-reviewer

@@ -1,0 +1,7 @@
+name: local-site
+label: My site
+runs: local
+how: local-site
+description: Publish to the demo site on this computer.
+settings:
+  section: posts

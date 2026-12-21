@@ -1,0 +1,16 @@
+name: short-post
+label: A short post
+description: A short, friendly post of a few paragraphs on a topic you choose.
+category: Start here
+version: 1
+voice: writers/plain-voice
+inputs:
+  - {key: topic, label: "What do you want to write about?", type: text, required: true}
+  - {key: notes, label: Notes (one or two sentences), type: text}
+brief: brief.md
+shape:
+  guidance: shape.md
+review:
+  panel: [reader, editor]
+  meta: {auto: true, max_picks: 3}
+destinations: [local-site]
