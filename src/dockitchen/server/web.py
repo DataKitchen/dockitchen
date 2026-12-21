@@ -26,7 +26,8 @@ cross-site without the session cookie (`add_preview`).
 Laptop mode (`laptop: true`, 0.5.3) also serves the demo site at `/site/` (`add_site`): the build a `local-site`
 publish makes in `<state dir>/site` (publishers/local_site.py), read only, for the signed-in owner, with the same
 containment as the preview (`preview_file`: no listing, nothing outside the folder) and under `middleware.SITE_CSP`
-(no script at all, so a page there can never use the session). `start` builds it once when the workspace has
+(no script at all, so a page there can never use the session). A script file (`.js`, `.mjs`, `.wasm`, any script
+type) is a 404 there, so the app's own `script-src 'self'` can never load one. `start` builds it once when the workspace has
 `site/`. Off laptop `/site/` is a 404.
 
 The files of `static/` need a session too (they are served by `StaticFiles` behind `_Static`; a dot-file or a name
@@ -445,6 +446,19 @@ def _site_file(out: Path, rel: str):
     return None
 
 
+_SCRIPT_SUFFIXES = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".wasm", ".vbs", ".es"}
+
+
+def _scriptable(target: Path) -> bool:
+    """Would a browser take this file as a script (or WebAssembly)? Its suffix, or the type it would be served as."""
+    import mimetypes
+    if target.suffix.lower() in _SCRIPT_SUFFIXES:
+        return True
+    kind = (mimetypes.guess_type(target.name)[0] or "").lower()
+    return "javascript" in kind or "ecmascript" in kind or kind in ("application/wasm", "text/jscript",
+                                                                   "text/vbscript")
+
+
 def add_site(app: FastAPI) -> None:
     """Laptop mode's demo site (0.5.3): `GET|HEAD /site/{path}` serves the file `path` names inside `web.demo_site`
     (`preview_file`'s rules: a folder serves its `index.html`, a 307 adds a missing slash, never a listing, nothing
@@ -460,6 +474,8 @@ def add_site(app: FastAPI) -> None:
         if found is None:
             return missing()
         target, folder = found
+        if _scriptable(target):      # never anything the app's `script-src 'self'` could load as a script
+            return missing()
         if folder and path and not path.endswith("/"):
             query = request.url.query
             return RedirectResponse(f"{SITE}/{quote(path)}/" + (f"?{query}" if query else ""), 307,

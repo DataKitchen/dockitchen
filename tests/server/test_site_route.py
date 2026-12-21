@@ -25,6 +25,8 @@ def _site(root):
     (site / "posts" / "hello-world.md").write_text(PAGE)
     (site / "posts" / "hello-world" / "dot.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
     (site / "style.css").write_text("body{background:url(/bg.png)}")
+    for name in ("evil.js", "evil.mjs", "evil.wasm", "evil.cjs", "Evil.JS"):
+        (site / name).write_text("fetch('/api/workspace')")
 
 
 @pytest.fixture
@@ -93,3 +95,13 @@ def test_site_route_absent_off_laptop(served):
         r = team_client.get("/site/x")
         assert r.status_code == 404 and "script-src 'none'" not in r.headers["content-security-policy"]
     assert "DOCKITCHEN_LAPTOP" not in os.environ
+
+
+@POSIX
+def test_site_never_serves_a_script(laptop_client):
+    c, s = laptop_client
+    for name in ("evil.js", "evil.mjs", "evil.wasm", "evil.cjs", "Evil.JS"):
+        r = c.get(f"/site/{name}")
+        assert r.status_code == 404 and "fetch(" not in r.text, name
+        assert c.head(f"/site/{name}").status_code == 404
+    assert c.get("/site/style.css").status_code == 200
