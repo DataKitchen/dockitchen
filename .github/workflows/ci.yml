@@ -29,6 +29,8 @@ jobs:
     name: test (${{ matrix.os }}, ${{ matrix.python }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
+    # Windows is a preview in 0.5.3: failures here are tracked, not blocking.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     # No PYTHONUTF8 here: on Windows, `dockitchen` must run itself again in UTF-8 mode as it does on a user's console.
     defaults:
       run:
