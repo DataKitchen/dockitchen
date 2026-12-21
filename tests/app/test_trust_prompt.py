@@ -258,3 +258,27 @@ def test_pending_never_names_an_old_job_whose_pid_was_reused(f):
         assert item["job"] is None
         r = post(app, "/api/trust/approve", {"sha256": [sha], "job": d.name})
         assert r.status == 400 and r.json()["error"] == "that job did not ask for this code"
+
+
+def test_a_refused_draft_keeps_its_step_for_run_it(f):
+    """A draft job refused on unapproved code keeps the step it added: Run it takes it back and starts the job again.
+    (A draft that stops for any other reason takes its step back as it ends; doing that here would keep the job
+    running past the moment the app asks to start it again.)"""
+    calls = [["add", jc.DOC, "python", "--run=code/step.py", "--after=s001"], ["run", jc.DOC, "{step}"]]
+    first = jobs.start(f.root, "draft", jc.DOC, calls, estimate_calls=0, stop_on=1)
+    deadline = time.monotonic() + 60
+    while jobs.status(first["job"], f.root)["status"] in ("running", "queued") and time.monotonic() < deadline:
+        time.sleep(0.1)
+    st = jobs.status(first["job"], f.root)
+    assert st["status"] == "failed" and len(st["added_steps"]) == 1, st
+    assert st["added_steps"][0] in jobs.step_ids(f.root, jc.DOC)                # kept for Run it
+    assert "dropped" not in jobs.result(first["job"], f.root)
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+        r = post(app, "/api/trust/approve", {"sha256": [item["sha256"]], "job": first["job"]})
+        assert r.status == 200, r.text()
+        again = r.json()["job"]
+        while jobs.status(again, f.root)["status"] in ("running", "queued") and time.monotonic() < deadline:
+            time.sleep(0.1)
+    assert jobs.status(again, f.root)["status"] == "done"
+    assert st["added_steps"][0] not in jobs.step_ids(f.root, jc.DOC)

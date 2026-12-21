@@ -467,7 +467,10 @@ def run(job_id: str, root: Path | None = None) -> int:
         code = 2
     obj = {**obj, "code": code} if "error" in obj else obj
     cost = _spend(root, job.get("doc"), began, job_dir=d)
-    taken_back = _take_back(root, d) if code in (1, 2) and limit is None else []
+    # A job stopped on unapproved code keeps its steps: Run it in the app (trust approve) takes them back and starts the
+    # job again, and it finds the job by this run ending (still running here, so the take-back would hold it up).
+    held = UNAPPROVED in str(obj.get("error") or "")
+    taken_back = _take_back(root, d) if code in (1, 2) and limit is None and not held else []
     with _lock(root):
         if _load(d).get("status") == "running":     # a cancel that won the race keeps its word
             if taken_back:
@@ -489,6 +492,7 @@ _COST = re.compile(r"^\s*cost: \$([0-9]+(?:\.[0-9]+)?)\s*$", re.M)
 # document stays on its last finished draft and the next draft does not hang off a step that never ran ("parent ...
 # has not run"). A loop, a branch or a replay keeps its stopped step: the command it prints finishes it later.
 TAKE_BACK_TOOLS = ("draft", "rebuild")
+UNAPPROVED = "unapproved code"       # the error of a job that stopped on code nobody approved (trust.py)
 
 
 def _take_back(root: Path, d: Path) -> list[str]:
