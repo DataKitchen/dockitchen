@@ -39,6 +39,7 @@ CLAIMS: dict[str, str] = {
     "trust-all-override": "tests/test_trust.py::test_global_trust_all_flag",
     "trust-refuse": "tests/test_trust.py::test_refuse_mode_never_asks",
     "trust-file": "tests/test_trust.py::test_trust_file_allows",
+    "server-code-approval-off": "tests/server/test_executor.py::test_code_approval_off_lets_a_worker_run_unapproved_code",
     "action-trust-default": "tests/test_github_action.py::test_action_trust_defaults_to_all",
     "trust-change-asks-again": "tests/test_trust.py::test_changed_file_asks_again",
     "installed-trusted": "tests/test_trust.py::test_bundled_steps_never_ask",

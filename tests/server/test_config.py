@@ -231,7 +231,9 @@ def test_bad_notify_rule_fails_load_naming_the_config(tmp_path, rules, msg):
 # ---- code_approval: ask (the default) or off (DOCKITCHEN_TRUST=all for the server and its workers)
 
 @pytest.mark.parametrize("text, want", [("", "ask"), ("code_approval: ask\n", "ask"), ("code_approval: off\n", "off"),
-                                        ("code_approval: 'off'\n", "off"), ("code_approval: OFF\n", "off")])
+                                        ("code_approval: 'off'\n", "off"), ("code_approval: OFF\n", "off"),
+                                        ("code_approval: \"Ask\"\n", "ask"), ("code_approval: no\n", "off"),
+                                        ("code_approval: false\n", "off")])
 def test_code_approval_loads(tmp_path, text, want):
     cfg = config.load(ns(write(tmp_path, f"single_user: true\nstate_dir: {tmp_path}/s\n{text}")), {})
     config.validate(cfg)
@@ -241,9 +243,18 @@ def test_code_approval_loads(tmp_path, text, want):
 def test_code_approval_from_the_environment(tmp_path):
     p = write(tmp_path, "code_approval: ask\n")
     assert config.load(ns(p), {"DOCKITCHEN_SERVER_CODE_APPROVAL": "off"}).code_approval == "off"
+    assert config.load(ns(p), {"DOCKITCHEN_SERVER_CODE_APPROVAL": "'OFF'"}).code_approval == "off"
+    assert config.load(ns(p), {"DOCKITCHEN_SERVER_CODE_APPROVAL": "false"}).code_approval == "false"   # refused
 
 
-@pytest.mark.parametrize("value", ["never", "on", "all", "''"])
+@pytest.mark.parametrize("value", ["on", "yes", "true", "True"])
+def test_a_yaml_true_is_refused_not_taken_as_ask(tmp_path, value):
+    cfg = config.load(ns(write(tmp_path, f"single_user: true\nstate_dir: {tmp_path}/s\ncode_approval: {value}\n")), {})
+    with pytest.raises(ValueError, match="code_approval 'true' must be one of: ask, off"):
+        config.validate(cfg)
+
+
+@pytest.mark.parametrize("value", ["never", "all", "''"])
 def test_unknown_code_approval_refused(tmp_path, value):
     cfg = config.load(ns(write(tmp_path, f"single_user: true\nstate_dir: {tmp_path}/s\ncode_approval: {value}\n")), {})
     with pytest.raises(ValueError, match="code_approval .* must be one of: ask, off"):

@@ -28,7 +28,7 @@ DocKitchen is licensed under Apache-2.0 (see LICENSE and NOTICE). It runs with t
 | jsonschema | 4.26.0 | MIT | https://github.com/python-jsonschema/jsonschema |
 | jsonschema-specifications | 2025.9.1 | MIT | https://github.com/python-jsonschema/jsonschema-specifications |
 | mcp | 1.30.0 | MIT | https://modelcontextprotocol.io |
-| pillow | 12.0.0 | MIT-CMU | https://python-pillow.github.io |
+| pillow | 13.0.0 | MIT-CMU | https://python-pillow.org |
 | pixeltable-pgserver | 0.6.0 | Apache-2.0 | https://pixeltable.com/ |
 | platformdirs | 4.16.0 | MIT | https://github.com/tox-dev/platformdirs |
 | psutil | 7.2.2 | BSD-3-Clause | https://github.com/giampaolo/psutil |

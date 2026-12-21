@@ -153,7 +153,7 @@ Every key, with its default:
 | `publish.site_repo` | none | The server's own clone of the website repo. It replaces the workspace file's `site_repo` for the server and its jobs. |
 | `publish.push` | `off` | The branch a website publish commits to and pushes, such as `main`. A Publish then deploys the live site with no review. See [Publishing](publishing.md#publish-to-the-website-from-the-server). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
-| `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. See [Publishing](publishing.md#turning-code-approval-off). |
+| `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. Write `ask` or `off`; YAML reads a bare `off`, `no` or `false` as false, which counts as `off`, and a bare `on`, `yes` or `true` is refused. See [Publishing](publishing.md#turning-code-approval-off). |
 
 The top-level single values (`instance`, `state_dir`, `workspace`, `bind`, `port`, `public_url`, `database_url`,
 `tls_cert`, `tls_key`, `trusted_proxies`, `admins`, `pause_retry_s`, `registration_per_hour`, `code_approval`) can

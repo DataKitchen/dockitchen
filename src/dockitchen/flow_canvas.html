@@ -119,6 +119,8 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--
 .banner.amber { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); }
 .world.busy .scis { display: none; }
 .banner .bx { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; padding: 0 0 0 6px; }
+.banner .bxx { text-decoration: none; font-size: 18px; line-height: 1; min-width: 24px; min-height: 24px; padding: 0 4px; margin-left: 4px; color: var(--muted); }
+.banner .bxx:hover { color: var(--fg); }
 /* One set of header buttons (2026-12-04): Theme, Instructions and the status button share size and shape (the Template
    button left the canvas 2026-12-12: templates open from the Library and the Brief box) */
 .bar .themebtn, .bar .howto > summary, .bar .rebuild { box-sizing: border-box; height: 34px; padding: 0 14px; display: inline-flex; align-items: center;
@@ -2322,10 +2324,22 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (have) return have;
     const f = el('figure', 'imgmiss'); f.dataset.pid = HERO; f.dataset.newHero = '1'; return f;
   }
+  // a comment on a heading aims at that heading's section: its first paragraph or image, the picture going after it
+  // (never replacing); a section with neither falls back to the hero, still after
+  function sectionAim(h) {
+    const all = [...document.querySelectorAll('#ibody .blk')];
+    for (const x of all.slice(all.indexOf(h) + 1)) {
+      const pid = x.dataset.pid || '';
+      if (/^h:/.test(pid) || pid === 't') break;
+      if (imgTarget(pid)) return { b: x, where: 'after' };
+    }
+    return { b: heroBlock(), where: 'after' };
+  }
   // a comment that asks for a picture (0.5.2): Rebuild revises words and cannot draw, so say where pictures are made
-  const IMG_ASK = /\b(images?|pictures?|figures?|illustrations?|diagrams?|photos?|photographs?|hero(?:es)?)\b/i;
-  function imgHint(ta, n, aim) {   // aim(): the block the Image dialog opens on
-    const box = el('p', 'imghint'); box.hidden = true; box.setAttribute('role', 'note');
+  // whole words only; "figure out" is not a picture (and "figures" for numbers still shows it: the note never blocks)
+  const IMG_ASK = /\b(images?|pictures?|figures?(?!\s+out\b)|illustrations?|diagrams?|photos?|photographs?|charts?|graphs?|drawings?|hero(?:es)?)\b/i;
+  function imgHint(ta, n, aim) {   // aim(): { b: the block the Image dialog opens on, where: its default place, if not the usual }
+    const box = el('p', 'imghint'); box.hidden = true; box.setAttribute('role', 'note'); box.setAttribute('aria-live', 'polite');
     const canMake = APP && imgable(n) && hostCan('image.make');
     const words = el('span');
     if (canMake) words.append('Rebuild changes the words. To make a picture, use ', el('b', null, 'Make one'), ' in the Image dialog.');
@@ -2333,7 +2347,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     box.append(words);
     if (canMake) {
       const open = el('button', null, 'Open the Image dialog'); open.type = 'button';
-      open.addEventListener('click', () => { const b = aim(); askImage(b, open, { make: true, desc: ta.value.trim() }); });
+      open.addEventListener('click', () => { const a = aim(); askImage(a.b, open, { make: true, desc: ta.value.trim(), where: a.where }); });
       box.append(open);
     }
     const check = () => { box.hidden = !IMG_ASK.test(ta.value); };
@@ -2374,7 +2388,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       try {
         const r = await HOST.act(name, payload);
         if (r && r.cancelled) { go.disabled = false; go.textContent = label; return; }
-        close(); if (r && r.message) banner('ok', r.message);
+        close(); if (r && r.message) banner('ok', r.message, false, { running: !!(r && r.job) || name === 'image.make' });
       } catch (e) { bad((e && (e.error || e.message)) || 'It did not run. Try again.'); go.disabled = false; go.textContent = label; }
     };
     // the choice: a radio list in the canvas's own fieldset style, then the chosen part below it
@@ -2384,7 +2398,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     choices.forEach((k) => kf.append(radio('imkind', k, k === first, kinds[k])));
     const wf = el('fieldset', 'fset'); wf.append(el('legend', null, 'Where'));
     if (newHero) wf.append(el('p', 'imwhere-hero', 'Under the title, as the hero'));
-    else if (isImg) wf.append(radio('imwhere', 'after', false, 'After this image'), radio('imwhere', 'replace', true, 'Replace this image'));
+    else if (isImg) { const aft = opts.where === 'after'; wf.append(radio('imwhere', 'after', aft, 'After this image'), radio('imwhere', 'replace', !aft, 'Replace this image')); }
     else wf.append(radio('imwhere', 'after', true, 'After this paragraph'));
     const where = () => newHero ? 'replace' : (cf.querySelector('input[name=imwhere]:checked') || {}).value || 'after';
     // your own picture (image.add)
@@ -2567,7 +2581,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     ta.setAttribute('aria-label', 'Overall comment on this draft');
     const row = el('div', 'row'), msg = el('span', 'ohelp', 'Goes into the next revise with your paragraph comments when you press Rebuild.');
     const save = el('button', 'btn pri', 'Save comment'); save.type = 'submit';
-    row.append(msg, save); f.append(ta, imgHint(ta, n, heroBlock), row); box.append(f);
+    row.append(msg, save); f.append(ta, imgHint(ta, n, () => ({ b: heroBlock(), where: 'after' })), row); box.append(f);
     f.addEventListener('submit', (e) => {
       e.preventDefault(); const text = ta.value.trim(); if (!text) return;
       save.disabled = true; save.textContent = 'Saving…';
@@ -2603,7 +2617,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const cancel = el('button', 'btn', 'Cancel'); cancel.type = 'button'; cancel.onclick = () => { f.remove(); if (pendingShow) safeShow(); };
     const save = el('button', 'btn pri', 'Save comment'); save.type = 'submit';
     row.append(cancel, save);
-    const aimAt = () => (imgTarget(b.dataset.pid) ? b : heroBlock());   // the paragraph, else the hero
+    const aimAt = () => (imgTarget(b.dataset.pid) ? { b } : /^h:/.test(b.dataset.pid) ? sectionAim(b) : { b: heroBlock(), where: 'after' });
     f.append(ta, imgHint(ta, n, aimAt), row);
     (list || b).after(f); ta.focus();
     f.addEventListener('submit', (e) => {
@@ -2814,9 +2828,26 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       refreshButton();
     }
   });
-  function banner(kind, text, spin) {
+  // B1 (0.5.2): an 'ok' banner never stayed up forever. One that says a job started ({running: true}) gives way to a short
+  // done note when the host's data shows no job left on the document (appData); any other 'ok' banner hides after
+  // 12 seconds; every 'ok' banner has a dismiss (x) button. A new banner drops the last one's buttons.
+  let BN = null, BNT = 0;
+  function banner(kind, text, spin, o) {
+    o = o || {};
     const b = document.getElementById('banner'); b.hidden = !text; b.className = 'banner' + (kind ? ' ' + kind : '');
     document.getElementById('btext').textContent = text || ''; document.getElementById('bspin').hidden = !spin;
+    b.querySelectorAll('.bx').forEach((x) => x.remove());
+    clearTimeout(BNT);
+    const mine = BN = text ? { running: !!o.running, at: Date.now(), busy: false } : null;
+    if (!text || kind !== 'ok') return;
+    const x = el('button', 'bx bxx', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss'); x.onclick = () => banner('', '');
+    b.append(x);
+    if (!mine.running) BNT = setTimeout(() => { if (BN === mine) banner('', ''); }, o.hideAfter || 12000);
+  }
+  function jobBannerCheck() {   // new data from the host: a "running" banner whose job is gone becomes a done note
+    if (!BN || !BN.running) return;
+    if (HOST && HOST.wait) { BN.busy = true; return; }
+    if (BN.busy || Date.now() - BN.at > 3000) banner('ok', 'Done. The canvas is up to date.', false, { hideAfter: 5000 });
   }
   let lastDone = null;
   function onStatus(st) {
@@ -3021,12 +3052,13 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   const APP_OK = { loop: 'The loop is running. Progress is in Jobs.', branch: 'The versions are being written. Progress is in Jobs.',
     review: 'The review is running. Progress is in Jobs.', prune: 'Deleted. The canvas shows the flow without those steps.', pick: '' };
+  const APP_RUNS = /^(loop|branch|review|image\.make|run|draft)$/;   // actions that start a job (its banner waits for the job)
   async function appAct(name, payload, quiet) {   // true when the host ran it; a failure shows in the banner
     if (!hostCan(name)) return false;
     try {
       const r = await HOST.act(name, payload || {});
       if (r && r.cancelled) return false;
-      if (!quiet && (r && r.message || APP_OK[name])) banner('ok', (r && r.message) || APP_OK[name]);
+      if (!quiet && (r && r.message || APP_OK[name])) banner('ok', (r && r.message) || APP_OK[name], false, { running: !!(r && r.job) || APP_RUNS.test(name) });
       return true;
     } catch (e) { failBanner((e && (e.error || e.message)) || 'It did not run. Try again.'); return false; }
   }
@@ -3120,7 +3152,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const n = keep && D.nodes.find((x) => x.id === keep);
     if (editing()) pendingShow = !!n;           // typing in the panel: the text stays; it redraws when you leave it
     else if (moved) appStartView(); else if (n) open(n, true); else if (keep) appStartView();
-    cvEmit('data', D); loadComments();
+    cvEmit('data', D); loadComments(); jobBannerCheck();
   }
   function appLoaded() { cvEmit('data', D); refreshButton(); loadComments(); }
   function appMode() {   // the page's own chrome gives way to the app's: header, theme, help, welcome
