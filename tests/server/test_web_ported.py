@@ -86,7 +86,7 @@ def test_workspace_api(served, tmp_path, monkeypatch):
     w = get(app, "/api/workspace").json()
     assert w["root"] == str(ws.resolve()) and w["name"] == ws.name
     assert w["git"] == {"branch": None, "state": "not a git repo"}
-    assert set(w) == {"name", "root", "version", "user", "welcome", "git"}
+    assert set(w) == {"name", "root", "version", "user", "welcome", "setup", "git"} and w["setup"] is False
 
 
 def test_workspace_api_git_state(served):

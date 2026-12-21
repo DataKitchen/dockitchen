@@ -127,6 +127,12 @@ for the MCP. `--single-user` is one person on their own computer; without it the
   response), plus `nosniff`, `no-referrer` and frame limits. <!-- claim: server-csp -->
 - The site a single-user server builds goes in a new private folder in the system temp folder, with a name nobody can
   guess. <!-- claim: server-site-private -->
+- On your laptop (`dockitchen start`), the model key you paste is saved only in `secrets.env` in the state folder,
+  which only you can read. It is never written to the workspace, a config file, a log, a job, an audit row, an API
+  answer or the browser. <!-- claim: laptop-key-file-private -->
+- The key can only be saved from DocKitchen's own page on this computer: the request must name this computer
+  (`127.0.0.1`, `localhost` or `[::1]` with the server's port) and come from the server's own page.
+  <!-- claim: laptop-key-endpoint-local-only -->
 
 A server keeps its approvals of workspace code (`trust.yaml`) in `$XDG_CONFIG_HOME/dockitchen`, else
 `~/.config/dockitchen`, of the account it runs as, whatever `DOCKITCHEN_USER_CONFIG` says, so the app's Run it and the

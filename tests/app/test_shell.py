@@ -240,7 +240,7 @@ def test_dk_el_never_parses_html(app):
 
 def test_api_adds_token_and_rejects_with_status(app):
     ok = app.evaluate("() => DK.api('/api/workspace').then((w) => Object.keys(w).sort())")
-    assert ok == ["git", "name", "root", "user", "version", "welcome"]
+    assert ok == ["git", "name", "root", "setup", "user", "version", "welcome"]
     bad = app.evaluate("() => DK.api('/api/nothing-here').then(() => null, (e) => e)")
     assert bad["status"] == 404 and bad["error"]
     # a change carries the CSRF token: a POST to a missing route answers 404, not 403
