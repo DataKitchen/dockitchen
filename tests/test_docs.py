@@ -437,8 +437,6 @@ def test_every_relative_link_in_the_docs_resolves():
                 continue
             path, _, anchor = target.partition("#")
             dest = (page.parent / path).resolve() if path else page
-            if not dest.exists() and target == "install-on-your-laptop.md":
-                continue          # Task 5 adds this page; the controller removes this exemption at merge
             if not dest.exists():
                 broken.append(f"{page.relative_to(ROOT)}: {target} (no such file)")
             elif anchor and dest.suffix == ".md" and anchor not in _anchors(dest.read_text(encoding="utf-8")):
@@ -477,8 +475,6 @@ def test_team_and_connect_pages_links_resolve_and_are_clean():
         path = DOCS / page
         text = path.read_text()
         for target in re.findall(r"\]\(([^)#:]+\.md)(?:#[^)]*)?\)", text):
-            if target == "install-on-your-laptop.md":     # Task 5 adds this page; the controller removes this exemption at merge
-                continue
             assert (path.parent / target).resolve().is_file(), f"{page} links {target}, which does not exist"
         assert max(len(line) for line in text.splitlines()) <= 120, f"{page} has a line longer than 120 characters"
         assert not re.search(r"datakitchen", text, re.I), f"{page} names a company"

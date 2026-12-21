@@ -42,6 +42,34 @@ def dockitchen_env(env: dict | None = None) -> dict:
     return out
 
 
+def bundled_git_dir() -> Path | None:
+    """The folder holding the MinGit that install.ps1 put in DocKitchen's own folder (`%LOCALAPPDATA%\\DocKitchen\\
+    MinGit\\cmd`, the base overridden by DOCKITCHEN_INSTALL_DIR), when its `git.exe` is there. None elsewhere, and
+    always None off Windows."""
+    if not WINDOWS:
+        return None
+    base = os.environ.get("DOCKITCHEN_INSTALL_DIR")
+    if not base:
+        local = os.environ.get("LOCALAPPDATA")
+        if not local:
+            return None
+        base = os.path.join(local, "DocKitchen")
+    cmd = Path(base) / "MinGit" / "cmd"
+    return cmd if (cmd / "git.exe").is_file() else None
+
+
+def ensure_git_on_path() -> None:
+    """When no `git` is on PATH and the installer's MinGit is there, put its folder first on this process's PATH, so
+    `serve`, its workers and every `git` call inherit it. The saved user and system PATH are never changed."""
+    if shutil.which("git") is not None:
+        return
+    cmd = bundled_git_dir()
+    if cmd is None:
+        return
+    parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p and p != str(cmd)]
+    os.environ["PATH"] = os.pathsep.join([str(cmd), *parts])
+
+
 def exe(name: str) -> str:
     """The full path of a program on PATH (Windows needs it for `claude.cmd`), else the name unchanged."""
     return shutil.which(name) or name
