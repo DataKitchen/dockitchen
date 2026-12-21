@@ -157,7 +157,9 @@ members (`dockitchen.publishers.Destination`):
 
 `settings` are the publish step's settings plus `doc_root`. The helpers `markdown_of`, `html_of`, `title_of`,
 `slug_of` and `doc_name` in `dockitchen.publishers.base` are for destinations to use. The bundled destinations are
-`file`, `command`, `webhook` and `website`. See [write a destination](../how-to/write-a-destination.md).
+`file`, `command`, `webhook`, `website` and `local-site` (the demo site on your computer: the website destination
+with `section: posts`, which also rebuilds the site that `dockitchen start` serves at `/site/`). See
+[write a destination](../how-to/write-a-destination.md).
 
 ## Backend
 

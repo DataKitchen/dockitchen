@@ -2370,16 +2370,20 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     });
     bar.append(btn); title.after(bar);
   }
-  // URL display (0.5.2): "Live: host/path" beside the latest draft's title, one per live destination with an https page
-  // address (D.published_to's url; unpublished entries are not there). Text only, never markup.
+  // URL display (0.5.2): "Live: host/path" beside the latest draft's title, one per live destination with a page
+  // address (D.published_to's url; unpublished entries are not there). Text only, never markup. A page address is https,
+  // or (0.5.3, sent only by a laptop server) http://127.0.0.1:<port>/ or http://localhost:<port>/; never a Google Doc.
+  const isPageUrl = (u) => typeof u === 'string'
+    && (/^https:\/\/\S+$/.test(u) || /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}\/\S*$/.test(u))
+    && !/^https?:\/\/([^\/?#@]*@)?docs\.google\.com([:\/?#]|$)/i.test(u);
   function liveLinks(wrap) {
     const urls = [...new Set((Array.isArray(D.published_to) ? D.published_to : []).map((r) => r && r.url)
-      .filter((u) => typeof u === 'string' && /^https:\/\/\S+$/.test(u)))];
+      .filter(isPageUrl))];
     const title = wrap.querySelector('.blk[data-pid="t"]'); if (!title || !urls.length) return;
     const bar = el('div', 'livebar');
     bar.append(el('span', null, 'Live: '));
     urls.forEach((u, i) => {
-      const m = /^https:\/\/([^\/?#]+)([^?#]*)/.exec(u), a = el('a', 'livelink', m ? m[1] + (m[2] === '/' ? '' : m[2].replace(/\/$/, '')) : u);
+      const m = /^https?:\/\/([^\/?#]+)([^?#]*)/.exec(u), a = el('a', 'livelink', m ? m[1] + (m[2] === '/' ? '' : m[2].replace(/\/$/, '')) : u);
       a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u + ' (opens in a new tab)';
       if (i) bar.append(document.createTextNode(' · '));
       bar.append(a);

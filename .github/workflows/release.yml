@@ -1,0 +1,88 @@
+name: release
+
+# Pushing a tag v<version> publishes that version: the wheel and sdist to PyPI (trusted publishing, no token
+# anywhere), then a GitHub release on the same tag with the two installers attached. The tag exists before
+# anything is published, so the About page's /blob/v<version>/ links resolve as soon as the release is out.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false        # a release builds from nothing cached
+      - name: The tag equals v + project.version, and the installers pin the same version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match project.version $version (expected v$version)"
+            exit 1
+          fi
+          grep -qx "DOCKITCHEN_VERSION=\"$version\"" install/install.sh \
+            || { echo "::error::install/install.sh does not pin $version"; exit 1; }
+          grep -qx "\$DockitchenVersion = \"$version\"" install/install.ps1 \
+            || { echo "::error::install/install.ps1 does not pin $version"; exit 1; }
+      - run: uv build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create the GitHub release with the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes="${RUNNER_TEMP}/notes.md"
+          awk -v v="$version" '
+            index($0, "## " v " ") == 1 || $0 == "## " v { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::CHANGELOG.md has no '## $version' section"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* install/install.sh install/install.ps1 --verify-tag \
+            --title "DocKitchen $version" --notes-file "$notes"

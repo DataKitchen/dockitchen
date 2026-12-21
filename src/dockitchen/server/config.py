@@ -367,6 +367,10 @@ def validate_laptop(cfg: ServerConfig) -> None:
         raise ValueError(LAPTOP + "remove tls_cert and tls_key")
     if cfg.signin.google_domain:
         raise ValueError(LAPTOP + "remove signin.google_domain")
+    from dockitchen import start_cmd
+    problem = start_cmd.git_problem()       # the same plain message `dockitchen start` gives, never a traceback later
+    if problem:
+        raise ValueError(problem)
 
 
 def _branch_ok(name: str) -> bool:

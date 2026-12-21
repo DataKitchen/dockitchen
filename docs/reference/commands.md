@@ -16,6 +16,52 @@ command and may stand anywhere on the line; see [the user config](user-config.md
   `<docs>/<doc>/recipe` for `seed`), or absolute when the documents folder is outside the root. With `--json` the
   same are the keys `doc`, `step` and `path`.
 
+## On your own computer
+
+### `dockitchen start`
+
+`dockitchen start [--home DIR] [--no-browser]` runs DocKitchen on this computer. It is the one command you need
+after the [install line](../how-to/install-on-your-laptop.md).
+
+The first time, it makes a home folder: `--home`, else `$DOCKITCHEN_HOME`, else `~/DocKitchen`. In it:
+
+- `workspace/`: the starter kit (templates, a voice, reviewers, a demo site), as a git repo on `main` with one
+  commit. The repo has its own `user.name` and `user.email` (your computer's login) and `core.autocrlf=false`, so
+  your global Git settings change nothing. It is named in your user config (`DocKitchen`).
+- `.state/`: the server's database, keys and `secrets.env` (your model key). On Windows this folder is
+  `%LOCALAPPDATA%\DocKitchen\state-<id>` instead, inside your user profile, whose permissions keep the key private.
+- `server.yaml` (mode 0600): a `laptop: true` server for one person on `127.0.0.1`, `code_approval: ask`, and a
+  $10 monthly API budget.
+
+Every time, it starts `dockitchen serve --config server.yaml`, waits until it answers, and prints:
+
+```
+DocKitchen is running at http://127.0.0.1:<port>/
+Open this link to sign in (it works once): http://127.0.0.1:<port>/signin/launch?t=<token>
+Press Ctrl-C to stop it.
+```
+
+It also opens the link in your browser, unless you pass `--no-browser`. The link works once, for 10 minutes.
+DocKitchen writes it to no file and no log; only your terminal and your browser (and its history) see it, and the
+server keeps only its hash. Press Ctrl-C to stop the server; it waits up to 15 seconds for a clean stop. Closing the
+terminal window stops it too: the server never outlives `dockitchen start`.
+
+- `server.yaml` alone decides the server's settings: `DOCKITCHEN_SERVER_*` variables in your shell (left from a team
+  server) are not passed to it.
+
+- The port is 8765. When another program holds it, start uses the next free port up to 8799 and saves it in
+  `server.yaml`.
+- When the server is already running, a second `dockitchen start` prints and opens a fresh link to it, and exits.
+  There is never more than one server for one home folder.
+- A home folder left half made (a run stopped part way) is finished: missing starter files are added and the first
+  commit is made. Your own files are never changed or removed.
+- A `workspace/` folder that is not a DocKitchen workspace is refused (exit 2):
+  `<path> is not a DocKitchen workspace. Move it aside, then run dockitchen start again.`
+- DocKitchen needs Git 2.30 or newer. Without it, start changes nothing and exits 2 with what to do on your system,
+  for example `DocKitchen needs Git. Install it (for example: sudo apt install git), then run dockitchen start
+  again.` On a Mac it checks for Apple's developer tools with `xcode-select -p` first, so no window pops up.
+  `dockitchen serve` with `laptop: true` refuses with the same message.
+
 ## Workspaces
 
 ### `dockitchen workspace`
@@ -68,9 +114,8 @@ is unchanged. A repo with no `dockitchen.workspace.yaml` stays cloned but is not
 overrides the URL) into `~/example-site` and names it `example-site`. While that repo is private, a clone without
 access exits 2 and says to ask for access or start with `dockitchen init <folder>`.
 
-Run `dockitchen` with no arguments and no workspace: on a terminal it offers the example (`[y/N]`); with no terminal
-or with `$CI` set it prints the help and the hint `No workspace yet: dockitchen clone example-site, or dockitchen
-init <folder>`. It never prompts in a pipe.
+Run `dockitchen` with no arguments and no workspace: it prints the help and the hint `No workspace yet: run dockitchen
+start`. It never prompts.
 
 ### `dockitchen connect git`
 

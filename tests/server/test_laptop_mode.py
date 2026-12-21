@@ -163,7 +163,8 @@ def test_owner_identity_with_a_space_in_the_login(monkeypatch):
 @pytest.fixture
 def laptop_server(request, tmp_path, monkeypatch):
     """A laptop-mode server in this process: `prepare`, the owner `run()` makes in laptop mode, `create_app`, uvicorn.
-    Returns a function `start(log_level="warning") -> info` with {cfg, url, app, state_dir, client}."""
+    Returns a function `start(log_level="warning", prep=None) -> info` with {cfg, url, app, state_dir, client};
+    `prep(root)` changes the workspace copy before the server starts."""
     from dockitchen import server as server_mod
     monkeypatch.setenv("DOCKITCHEN_PORTS_DIR", str(tmp_path / "ports"))
     monkeypatch.setenv("DOCKITCHEN_SERVER", os.environ.get("DOCKITCHEN_SERVER", "1"))
@@ -172,12 +173,16 @@ def laptop_server(request, tmp_path, monkeypatch):
     responses = tmp_path / "responses.json"
     responses.write_text("[]")
     monkeypatch.setenv("WRITER_FAKE_RESPONSES", str(responses))
+    for name in ("DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP"):     # prepare() sets them: restore
+        monkeypatch.setenv(name, "")
     running = []
 
-    def start(log_level: str = "warning") -> dict:
+    def start(log_level: str = "warning", prep=None) -> dict:
         ws = request.getfixturevalue("_served_ws")
         root = tmp_path / "ws"
         shutil.copytree(ws.root, root, symlinks=True)
+        if prep is not None:
+            prep(root)
         cfg = _cfg(tmp_path, port=free_port(), workspace=root, models=ModelSetting(backend="fake"))
         prepared = server_mod.prepare(cfg)
         try:
