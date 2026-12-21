@@ -66,6 +66,9 @@ def _time(value) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
+NO_MODEL = "Choose an AI model first: open DocKitchen and follow the first screen."
+
+
 class Executor:
     def __init__(self, engine: Engine, root: Path, cfg: ServerConfig, backend_kind: Callable[[str], Kind] | None = None,
                  clock: Callable[[], datetime] = utcnow):
@@ -119,7 +122,12 @@ class Executor:
     # --- submit ---
 
     def submit(self, req: jobs.JobRequest) -> dict:
-        """Queue a job: `{job, status: "queued", doc, position}`. `Busy` when the document has a queued or running one."""
+        """Queue a job: `{job, status: "queued", doc, position}`. `Busy` when the document has a queued or running one,
+        or (laptop mode) when no model has been chosen yet (`NO_MODEL`, 409)."""
+        if self.cfg.laptop:
+            from dockitchen.server import laptop
+            if not laptop.credential_set(self.cfg):
+                raise Busy({"line": NO_MODEL, "setup": True})
         with self._lock, self._session() as s:
             if req.doc is not None:
                 s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"dockitchen-doc:{req.doc}"})

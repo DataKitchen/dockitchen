@@ -1,10 +1,12 @@
 """The app's core API (Step 2.5, Task 1): the workspace, the event stream and one document's state.
 
-    GET /api/workspace              {name, root, version, user, welcome, git: {branch, state}, laptop, published_any,
-                                    documents}; `welcome`: open the Welcome screen for the signed-in person
-                                    (api/me.py); `laptop`: a laptop-mode server (0.5.3); on one, `published_any` (any
-                                    document has a live publish: the Next card) and `documents` (how many; with none,
-                                    `/` opens the first page). Off laptop they are false and null, and nothing is read.
+    GET /api/workspace              {name, root, version, user, welcome, setup, git: {branch, state}, laptop,
+                                    published_any, documents}; `welcome`: open the Welcome screen for the signed-in
+                                    person (api/me.py); `setup`: a laptop server with no model chosen yet (the first
+                                    screen, api/setup.py); `laptop`: a laptop-mode server (0.5.3); on one,
+                                    `published_any` (any document has a live publish: the Next card) and `documents`
+                                    (how many; with none, `/` opens the first page). Off laptop they are false and
+                                    null, and nothing is read.
     GET /api/events                 server-sent events (events.py)
     GET /api/docs/{doc}/state       docstate.state(doc) as JSON (`?step=<id>`: the step a step link names), and
                                     `busy`: the busy answer while a server job holds the document (else null)
@@ -61,6 +63,14 @@ def _laptop(req: Request) -> bool:
     return bool(getattr(getattr(req.server, "cfg", None), "laptop", False))
 
 
+def _setup_needed(req: Request) -> bool:
+    """A laptop-mode server that has no model yet: the app opens the first screen."""
+    if not _laptop(req):
+        return False
+    from dockitchen.server import laptop
+    return not laptop.credential_set(req.server.cfg)
+
+
 def _laptop_counts() -> tuple[int, bool]:
     """(documents in the workspace, whether any of them has a live publish), read in memory."""
     from dockitchen import unpublish
@@ -81,8 +91,8 @@ def workspace(req: Request) -> dict:
         with bridge.reads():
             count, published_any = _laptop_counts()
     return {"name": _name(root), "root": str(root), "version": __version__, "user": who.user_id if who else identity.user(),
-            "welcome": show_welcome(req.account, req.server.cfg), "git": git_state(root), "laptop": laptop,
-            "published_any": published_any, "documents": count}
+            "welcome": show_welcome(req.account, req.server.cfg), "setup": _setup_needed(req), "git": git_state(root),
+            "laptop": laptop, "published_any": published_any, "documents": count}
 
 
 @route("GET", "/api/events")

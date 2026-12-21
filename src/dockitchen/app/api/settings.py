@@ -129,15 +129,29 @@ def _git_block(root: Path) -> dict:
     return out
 
 
+def _choices(backend: str, laptop: bool = False) -> list[str]:
+    """The priced models (backends/prices.py) `backend` can run: litellm runs every one (on a laptop, those of the
+    providers it has a key for); any other backend only the bare model ids, never a litellm `<provider>/` one."""
+    import os
+
+    from dockitchen.backends.prices import PRICES
+    if backend != "litellm":
+        return [m for m in PRICES if "/" not in m]
+    if not laptop:
+        return list(PRICES)
+    from dockitchen import providers
+    have = {p.id for p in providers.PROVIDERS.values() if p.key_name and os.environ.get(p.key_name)}
+    return [m for m in PRICES if (m.split("/", 1)[0] if "/" in m else "anthropic") in have]
+
+
 def _models(root: Path) -> dict:
     from dockitchen import workspace
-    from dockitchen.backends import builtin_model
-    from dockitchen.backends.prices import PRICES
+    from dockitchen.backends import builtin_model, default_backend_name
     s = workspace.settings(root)
     mine = s.defaults.get("models")
     mine = mine if isinstance(mine, dict) else {}
     cur = {k: str(mine.get(role) or builtin_model(role)) for k, role in ROLE_KEYS.items()}
-    choices = list(PRICES)
+    choices = _choices(default_backend_name())
     for v in cur.values():
         if v not in choices:
             choices.append(v)
@@ -151,13 +165,17 @@ def _access() -> list[str]:
 
 def _server_models(req: Request) -> dict:
     """The server's models for the page: what each role gets now, who may change them (`editable`)."""
+    import dataclasses
+
     from dockitchen.backends import builtin_model
-    from dockitchen.backends.prices import PRICES
     from dockitchen.server import settings_models
-    setting = settings_models.effective(req.server.cfg)
+    from dockitchen.server.config import resolved_backend
+    cfg = req.server.cfg
+    setting = settings_models.effective(cfg)
     cur = {k: settings_models.model_for(setting, role) for k, role in ROLE_KEYS.items()}
-    choices = list(PRICES)
-    for v in (*cur.values(), builtin_model("writer")):
+    laptop = bool(getattr(cfg, "laptop", False))
+    choices = _choices(resolved_backend(dataclasses.replace(cfg, models=setting)), laptop)
+    for v in (*cur.values(), *(() if laptop else (builtin_model("writer"),))):
         if v not in choices:
             choices.append(v)
     return {**cur, "choices": choices, "server": True, "editable": req.account.role == "admin"}

@@ -60,6 +60,8 @@ CLAIMS: dict[str, str] = {
     "server-no-cors": "tests/server/test_web_security.py::test_options_403_and_no_cors_headers_anywhere",
     "server-csp": "tests/server/test_web_security.py::test_security_headers_on_every_response",
     "server-site-private": "tests/server/test_web_ported.py::test_site_folder_is_private_and_unpredictable",
+    "laptop-key-file-private": "tests/server/test_laptop_setup.py::test_key_saved_only_in_secrets_file",
+    "laptop-key-endpoint-local-only": "tests/server/test_laptop_setup.py::test_setup_key_refuses_foreign_host_and_origin",
 }
 
 

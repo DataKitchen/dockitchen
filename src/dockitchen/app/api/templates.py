@@ -371,6 +371,8 @@ def start(req: Request) -> dict:
     title, notes = body.get("title"), body.get("notes")
     if any(v is not None and not isinstance(v, str) for v in (title, notes)):
         raise ApiError(400, "title and notes must be text")
+    if draft:
+        bridge.require_model()
     with bridge.reads():
         if name not in tl.list_templates():
             raise ApiError(404, f"There is no template {name}.")
