@@ -58,7 +58,7 @@ def test_a_record_that_cannot_be_written_is_reported_and_a_second_unpublish_repa
     assert code == 1, text
     rec = obj["record"]
     assert rec["status"] == "failed" and rec["page_down"] and rec["record_not_updated"] and rec["pushed"] is True
-    assert "run `dockitchen unpublish" in rec["error"] and "published.json was not updated" in rec["error"]
+    assert "Run `dockitchen unpublish" in rec["error"] and "published.json was not updated" in rec["error"]
     assert "draft: true" in git(remote, "show", "main:posts/alpha.md")               # the page is down
     assert "unpublished" not in published(f)["site_draft"]                           # but the record says live
     count = len(remote_log(remote))
