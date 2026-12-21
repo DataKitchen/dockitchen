@@ -415,7 +415,8 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
             out = {**result, "status": "done", "step": step, "path": rec.get("path"),
                    "copied": (rec.get("images_copied") or []) + (rec.get("images") or []),
                    "webp_note": rec.get("webp_note"), "overwrote": rec.get("overwrote"),
-                   **{k: rec[k] for k in ("pushed", "site_commit", "branch", "url", "note") if k in rec}}
+                   **{k: rec[k] for k in ("pushed", "site_commit", "branch", "url", "note", "recovered")
+                      if k in rec}}
     return out
 
 

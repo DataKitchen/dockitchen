@@ -297,6 +297,9 @@ def test_a_tracked_file_changed_outside_the_publish_fails_it(tmp_path):
     assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == ""
     assert not (clone / ".git" / sitepush.MARKER).exists()
     assert published(f) == {}
+    assert "dockitchen recovery" in git(clone, "stash", "list")         # the stray edit is kept, not reverted
+    git(clone, "stash", "pop", "-q")
+    assert (clone / "README.md").read_text() == "not this publish's\n"
 
 
 def test_reported_adds_the_webp_siblings(tmp_path):
@@ -349,7 +352,7 @@ def test_sigterm_mid_publish_puts_the_clone_back(tmp_path):
     assert remote_log(remote) == ["start"]
 
 
-def leave_a_killed_publish(clone: Path, *, own_commit: bool = True) -> None:
+def leave_a_killed_publish(clone: Path, *, own_commit: bool = True, started: float | None = None) -> None:
     """What a publish SIGKILLed part way leaves: its marker, its unpushed commit, a tracked file half rewritten, the
     post it wrote, a stale index.lock; plus a dotfile another program is using."""
     head = git(clone, "rev-parse", "HEAD").strip()
@@ -362,12 +365,18 @@ def leave_a_killed_publish(clone: Path, *, own_commit: bool = True) -> None:
     (clone / "posts" / "alpha.md").write_text("a post nobody pushed\n")
     (clone / ".writer-hero-77.mjs").write_text("in use\n")
     (clone / ".git" / "index.lock").write_text("")
-    (clone / ".git" / sitepush.MARKER).write_text(json.dumps({"head": head, "before": [], "phase": "write"}))
+    marker = {"head": head, "before": [], "phase": "write", **({"started": started} if started else {})}
+    (clone / ".git" / sitepush.MARKER).write_text(json.dumps(marker))
 
 
 def test_a_leftover_marker_is_cleaned_up_by_the_next_publish(tmp_path):
+    """Nothing is destroyed: the killed publish's files inside its window are moved to the recovered folder, an
+    older unrelated file is untouched, and the uncommitted tracked edit ends up in a stash."""
     f, remote, clone, _, env = setup(tmp_path)
-    leave_a_killed_publish(clone)
+    (clone / "notes").mkdir()
+    (clone / "notes" / "old-draft.md").write_text("a person's file from before\n")
+    os.utime(clone / "notes" / "old-draft.md", (time.time() - 7200, time.time() - 7200))
+    leave_a_killed_publish(clone, started=time.time() - 60)
     code, rec, text = publish(f, env)
     assert code == 0, text
     assert rec["pushed"] is True
@@ -375,7 +384,13 @@ def test_a_leftover_marker_is_cleaned_up_by_the_next_publish(tmp_path):
     assert git(remote, "show", "--name-only", "--format=", "main").split() == ["images/alpha/hero.png",
                                                                                "posts/alpha.md"]
     assert (clone / "README.md").read_text() == "site\n"
-    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == "?? .writer-hero-77.mjs"
+    assert sorted(git(clone, "status", "--porcelain", "--untracked-files=all").strip().splitlines()) == \
+        ["?? .writer-hero-77.mjs", "?? notes/old-draft.md"]
+    assert (clone / "notes" / "old-draft.md").read_text() == "a person's file from before\n"
+    moved = list((clone / ".git" / sitepush.RECOVERED).glob("*/posts/alpha.md"))
+    assert len(moved) == 1 and moved[0].read_text() == "a post nobody pushed\n"           # moved, not deleted
+    assert "dockitchen recovery" in git(clone, "stash", "list")
+    assert git(clone, "stash", "show", "-p", "stash@{0}").count("half rewritten") == 1    # the edit, kept
     assert not (clone / ".git" / sitepush.MARKER).exists() and not (clone / ".git" / "index.lock").exists()
 
 
@@ -406,3 +421,76 @@ def test_a_rebase_left_in_progress_is_aborted(tmp_path):
     code, rec, text = publish(f, env)
     assert code == 0, text
     assert remote_log(remote) == ["Publish alpha to blog (requested by Ana Writer)", "theirs", "start"]
+
+
+PUSH_CANCEL = """import json, os, sys
+from pathlib import Path
+from dockitchen import sitepush
+from dockitchen.publishers import PublishResult
+
+class Dest:
+    def publish(self, doc, settings):
+        repo = Path(settings["site_repo"])
+        (repo / "posts").mkdir(exist_ok=True)
+        (repo / "posts" / "alpha.md").write_text("post")
+        return PublishResult("x", {"path": str(repo / "posts" / "alpha.md")})
+
+os.environ["SITE_TEST_KILL"] = str(os.getpid())
+sitepush.writes_site = lambda publisher: True
+try:
+    r = sitepush.publish(Dest(), None, {"slug": "alpha"}, publisher="x", doc_name="alpha", target="blog")
+    print("RESULT " + json.dumps(r.record))
+except sitepush.Cancelled as e:
+    print("cancelled:", e)
+    sys.exit(3)
+"""
+
+
+def _cancel_in_push(tmp_path, hook: str, body: str):
+    import sys
+    remote, clone, _ = make_site(tmp_path)
+    h = remote / "hooks" / hook
+    h.write_text("#!/bin/sh\n" + body)
+    h.chmod(0o755)
+    env = {**os.environ, "DOCKITCHEN_SERVER": "1", sitepush.ENV_PUSH: "main", sitepush.ENV_REPO: str(clone)}
+    p = subprocess.run([sys.executable, "-c", PUSH_CANCEL], env=env, capture_output=True, text=True, timeout=60)
+    return remote, clone, p
+
+
+def test_a_cancel_after_the_push_landed_reports_it_published(tmp_path):
+    """M1: SIGTERM while `git push` runs, after the remote took the ref: the publish is reported (and so recorded),
+    not "nothing was published"."""
+    remote, clone, p = _cancel_in_push(tmp_path, "post-receive", 'kill -TERM "$SITE_TEST_KILL"; sleep 1\n')
+    assert p.returncode == 0, p.stdout + p.stderr
+    rec = json.loads(next(ln for ln in p.stdout.splitlines() if ln.startswith("RESULT "))[7:])
+    assert rec["pushed"] is True and rec["site_commit"] == git(remote, "rev-parse", "main").strip()
+    assert remote_log(remote)[0].startswith("Publish alpha to blog")
+    assert not (clone / ".git" / sitepush.MARKER).exists()
+
+
+def test_a_cancel_whose_push_did_not_land_says_nothing_was_published(tmp_path):
+    remote, clone, p = _cancel_in_push(tmp_path, "pre-receive", 'kill -TERM "$SITE_TEST_KILL"; sleep 1; exit 1\n')
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert "nothing was published" in p.stdout
+    assert remote_log(remote) == ["start"]
+    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == ""
+    assert git(clone, "log", "--format=%s").splitlines() == ["start"]
+
+
+def test_restore_aborts_a_rebase_in_progress(tmp_path):
+    """M2: a cancel during the retry rebase leaves one in progress; restore aborts it before resetting, so the clone
+    is really back on its branch and the marker can go."""
+    remote, clone, other = make_site(tmp_path)
+    head = git(clone, "rev-parse", "HEAD").strip()
+    (other / "README.md").write_text("theirs\n")
+    git(other, "commit", "-qam", "theirs")
+    git(other, "push", "-q", "origin", "main")
+    (clone / "README.md").write_text("mine\n")
+    git(clone, "commit", "-qam", "Publish x to blog (requested by Ana)\n\nDocKitchen-Publish: blog")
+    git(clone, "fetch", "-q")
+    subprocess.run(["git", "rebase", "origin/main"], cwd=clone, capture_output=True)
+    assert (clone / ".git" / "rebase-merge").exists() or (clone / ".git" / "rebase-apply").exists()
+    assert sitepush.restore(clone, head, [], files=[]) is True
+    assert not (clone / ".git" / "rebase-merge").exists() and not (clone / ".git" / "rebase-apply").exists()
+    assert git(clone, "symbolic-ref", "--short", "HEAD").strip() == "main"
+    assert git(clone, "rev-parse", "HEAD").strip() == head
