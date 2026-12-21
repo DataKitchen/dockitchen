@@ -6,6 +6,7 @@ import io
 import json
 import socket
 import subprocess
+import time
 import urllib.error
 from urllib.parse import urlsplit
 
@@ -19,6 +20,7 @@ from dockitchen.providers import (
 )
 
 FAKE = "sk-ant-test-0000000000000000"
+FAKES = {"anthropic": FAKE, "openai": "sk-proj-test-0000000000000000", "gemini": "AIzaTest00000000000000000"}
 
 
 def test_screen_order_and_backends():
@@ -144,11 +146,67 @@ def test_check_key_403_without_json_uses_the_reason():
         check_key("gemini", "AIzafake", opener=Opener(exc=err))
 
 
+@pytest.mark.parametrize("code", [429, 500, 503, 529])
+def test_check_key_busy_provider_is_retryable_not_refused(code):
+    err = http_error("u", code, {"error": {"message": "overloaded"}})
+    with pytest.raises(KeyUnreachable) as e:
+        check_key("openai", "sk-fake", opener=Opener(exc=err))
+    assert str(e.value) == "OpenAI is busy right now. Try again in a minute."
+    assert not isinstance(e.value, KeyRefused)
+
+
 def test_check_key_other_http_error_names_the_status():
-    err = http_error("u", 500, {"error": {"message": "overloaded"}})
+    err = http_error("u", 404, {"error": {"message": "not found"}})
     with pytest.raises(KeyRefused) as e:
         check_key("openai", "sk-fake", opener=Opener(exc=err))
-    assert "500" in str(e.value) and "OpenAI" in str(e.value)
+    assert str(e.value) == "OpenAI answered HTTP 404: not found"
+
+
+def test_check_key_has_one_deadline_for_the_whole_check():      # Review Focus 3
+    def slow(req, timeout=None):
+        time.sleep(3)
+        return Resp(200)
+    start = time.monotonic()
+    with pytest.raises(KeyUnreachable, match="^Could not reach Gemini. Check your connection and try again.$"):
+        check_key("gemini", FAKES["gemini"], timeout=0.2, opener=slow)
+    assert time.monotonic() - start < 1.5
+
+
+@pytest.mark.parametrize("pid,key,other", [("openai", FAKE, "Anthropic"), ("anthropic", FAKES["openai"], "OpenAI"),
+                                           ("anthropic", FAKES["gemini"], "Gemini"), ("gemini", "sk-abc", "OpenAI")])
+def test_wrong_provider_key_is_named_before_any_call(pid, key, other):     # Review Focus 2
+    op = Opener()
+    with pytest.raises(KeyRefused) as e:
+        check_key(pid, key, opener=op)
+    assert str(e.value).startswith(f"This looks like a{'n' if other[0] in 'AEIOU' else ''} {other} key.")
+    assert key not in str(e.value) and op.seen == []
+    assert providers.key_owner(key) == {"Anthropic": "anthropic", "OpenAI": "openai", "Gemini": "gemini"}[other]
+    assert providers.key_owner("plain-key-123") is None
+
+
+def test_curly_quotes_and_odd_characters():
+    assert clean_key("\u201csk-ant-abc\u201d") == "sk-ant-abc"
+    assert clean_key("\u2018sk-ant-abc\u2019\u00a0") == "sk-ant-abc"
+    for bad in ("sk-ant-\u00e9abc", "sk-ant-abc\u200b", "sk\u2011ant-abc"):
+        with pytest.raises(ValueError) as e:
+            clean_key(bad)
+        assert bad not in str(e.value) and "character" in str(e.value)
+
+
+@pytest.mark.parametrize("key", ["sk-ant-abc\n", "sk-ant-\u201cabc", "sk-ant-abc\r\nX-Evil: 1"])
+def test_check_key_unclean_key_is_refused_plainly_without_quoting_it(key):
+    op = Opener()
+    with pytest.raises(KeyRefused) as e:
+        check_key("anthropic", key, opener=op)
+    assert key.strip() not in str(e.value) and e.value.__cause__ is None and e.value.__context__ is None
+    assert op.seen == []
+
+
+def test_check_key_opener_value_error_becomes_plain_refusal():
+    op = Opener(exc=UnicodeEncodeError("latin-1", "sk-ant-secret", 0, 1, "ordinal not in range"))
+    with pytest.raises(KeyRefused) as e:
+        check_key("anthropic", FAKE, opener=op)
+    assert "secret" not in str(e.value) and e.value.__cause__ is None and e.value.__suppress_context__
 
 
 @pytest.mark.parametrize("exc", [socket.timeout("timed out"), TimeoutError(),
@@ -166,10 +224,11 @@ def test_check_key_unreachable_times_out_plainly(exc):     # Review Focus 3
                                         ("gemini", "X-goog-api-key")])
 def test_check_key_sends_key_in_header_not_url(pid, header):
     op = Opener()
-    check_key(pid, FAKE, opener=op)
+    key = FAKES[pid]
+    check_key(pid, key, opener=op)
     req = op.seen[0][0]
-    assert FAKE not in req.full_url and req.full_url == PROVIDERS[pid].check_url
-    assert req.get_header(header) == (f"Bearer {FAKE}" if pid == "openai" else FAKE)
+    assert key not in req.full_url and req.full_url == PROVIDERS[pid].check_url
+    assert req.get_header(header) == (f"Bearer {key}" if pid == "openai" else key)
 
 
 def test_check_key_refuses_claude_code_and_unknown():
@@ -205,6 +264,13 @@ def test_claude_code_signed_out_message():
             check_claude_code(run=fake_run(out, returncode=rc))
         assert str(e.value) == ("Claude Code is not signed in. Run claude once in a terminal and sign in, then try "
                                 "again.")
+
+
+def test_claude_code_unrelated_login_mention_is_not_signed_out():
+    out = json.dumps({"is_error": True, "result": "Could not sign in to the proxy: connection refused"})
+    with pytest.raises(ValueError) as e:
+        check_claude_code(run=fake_run(out))
+    assert not isinstance(e.value, ClaudeCodeSignedOut)
 
 
 def test_claude_code_other_failures_are_plain_value_errors():
