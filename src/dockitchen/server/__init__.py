@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import signal
 import sys
 import threading
@@ -217,23 +218,25 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     return app
 
 
-class _NoQueryInAccessLog(logging.Filter):
-    """Drops the query string from every `uvicorn.access` record: OAuth, the Google callback and the sign-in page carry
-    codes, states and challenges there, and none of them may reach a log. The path stays."""
+class _RedactAccessLog(logging.Filter):
+    """Rewrites the path of every `uvicorn.access` record: the query string is dropped (OAuth, the Google callback and
+    the sign-in page carry codes, states and challenges there) and the preview capability in `/preview/c/<cap>/` is
+    replaced by `***`. MCP tokens travel in the `Authorization` header, which uvicorn does not log."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
-            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            path = re.sub(r"^/preview/c/[^/?]+", "/preview/c/***", args[2].split("?", 1)[0])
+            record.args = (*args[:2], path, *args[3:])
         return True
 
 
 def install_access_log_filter() -> None:
-    """Put `_NoQueryInAccessLog` on the `uvicorn.access` logger (once). uvicorn logs access lines to that logger
+    """Put `_RedactAccessLog` on the `uvicorn.access` logger (once). uvicorn logs access lines to that logger
     itself, so a logger filter runs before every handler, whatever handlers uvicorn's or anyone's logging set up."""
     access = logging.getLogger("uvicorn.access")
-    if not any(isinstance(f, _NoQueryInAccessLog) for f in access.filters):
-        access.addFilter(_NoQueryInAccessLog())
+    if not any(isinstance(f, _RedactAccessLog) for f in access.filters):
+        access.addFilter(_RedactAccessLog())
 
 
 def uvicorn_config(cfg: config_mod.ServerConfig, app, **over):
