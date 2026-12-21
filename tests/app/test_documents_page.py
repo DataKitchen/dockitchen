@@ -294,6 +294,51 @@ def test_delete_disabled_for_a_claim_and_warnings_shown(page, mut):
     assert "the Library was not updated" in page.inner_text("#main .note")
 
 
+def test_unpublish_is_offered_only_where_it_can_and_asks_first(page, mut):
+    """0.5.2: Unpublish… shows only on a row whose `unpublish` lists a destination; its dialog names the page; Keep it
+    live (the focus) sends nothing; Unpublish sends the destination."""
+    import json
+    f, proc = mut
+    doc = f.docs_by_state["published"]
+    choice = {"target": "web", "label": "Web", "url": "https://example.com/pages/x/", "path": "site/pages/x.md"}
+
+    def listing(route):
+        r = route.fetch()
+        body = r.json()
+        for d in body["documents"]:
+            d["unpublish"] = [choice] if d["doc"] == doc else []
+        route.fulfill(response=r, body=json.dumps(body), content_type="application/json")
+    sent = []
+
+    def unpublish(route):
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"job": "j9", "doc": "%s"}' % doc)
+    page.route("**/api/documents", listing)
+    page.route("**/api/docs/*/unpublish", unpublish)
+    open_app(page, proc, "/documents")
+    page.wait_for_selector("#main tbody tr.row")
+    row(page, f.docs_by_state["draft-ready"]).locator("button[aria-haspopup]").click()
+    assert page.locator("#main .menu button", has_text="Unpublish").count() == 0
+    page.keyboard.press("Escape")
+    row(page, doc).locator("button[aria-haspopup]").click()
+    page.locator("#main .menu button", has_text="Unpublish…").click()
+    dlg = page.locator(".dkunpub [role=dialog], .dkunpub").first
+    page.wait_for_selector(".dkunpub h2")
+    title = page.inner_text(".dkunpub h2")
+    assert title.startswith("Unpublish ") and title.endswith("?")
+    text = dlg.inner_text()
+    assert "https://example.com/pages/x/" in text and "file is kept" in text.lower().replace("its file", "file")
+    assert page.evaluate("() => document.activeElement.textContent") == "Keep it live"
+    page.locator(".dkunpub button", has_text="Keep it live").click()
+    assert page.locator(".dkunpub").count() == 0 and sent == []
+    row(page, doc).locator("button[aria-haspopup]").click()
+    page.locator("#main .menu button", has_text="Unpublish…").click()
+    page.locator(".dkunpub button.danger", has_text="Unpublish").click()
+    page.wait_for_function("() => !document.querySelector('.dkunpub')")
+    assert sent == [{"target": "web"}]
+    page.unroute_all(behavior="ignoreErrors")
+
+
 # ---------- an empty workspace ----------
 
 @pytest.fixture(scope="module")

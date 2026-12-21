@@ -197,6 +197,15 @@ def _publish_to_case(f: Fixture) -> list[str]:
     return ["publish", DOC, "--to", "page", "--json"]
 
 
+def _unpublish_case(f: Fixture) -> list[str]:
+    """0.5.2: a document published to the bundled website destination, then unpublished from it."""
+    (f.root / "site").mkdir(exist_ok=True)
+    (f.root / "org" / "destinations" / "web.yaml").write_text(yaml.safe_dump(
+        {"name": "web", "label": "Web", "runs": "local", "how": "website", "settings": {"date": "2026-12-20"}}))
+    _json(["publish", DOC, "--to", "web"], f)
+    return ["unpublish", DOC, "--from", "web", "--json"]
+
+
 EDIT = {"scope": "paragraph", "target": "p1", "base": "0" * 64, "body": ""}
 
 # the step-making commands (engine/stepcmd.py STEP_MAKING); `publish` keeps its --pending case above, its other two
@@ -258,6 +267,7 @@ CASES.update({
     "drop": _with_step("revise", ["drop", DOC, "s002"], persona="writers/house", body="Shorter.\n"),
     "keep-edit": _with_step("edit", ["keep-edit", DOC, "s002"], **EDIT),
     "retarget": _with_step("edit", ["retarget", DOC, "s002", "p2"], **EDIT),
+    "unpublish": _unpublish_case,
     "edit-to-revise": _with_step("edit", ["edit-to-revise", DOC, "s002", "--body", "Say it shorter."], **EDIT),
     "prune": lambda f: ["prune", DOC, "s001", "--json"],
     "delete": lambda f: ["delete", DOC, "--yes", "--json"],

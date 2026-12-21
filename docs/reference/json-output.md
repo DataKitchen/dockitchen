@@ -155,6 +155,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `trust forget` | `trust-forget.json` | `forgot` |
 | `trust list` | `trust-list.json` | `items`: `sha256`, `kind`, `name`, `source`, `path`, `status` (`approved` or `pending`) |
 | `unclaim` | `unclaim.json` | `doc`, `commit`, `pushed` |
+| `unpublish` | `unpublish.json` | `doc`, `step`, `path`, `target`, `record` (`status`, `path`, `url`, and `pushed`, `site_commit`, `branch` when pushed), `commit`, `pushed` |
 | `view` | `view.json` | (none) |
 | `workspace add` | `workspace-add.json` | `name`, `path` |
 | `workspace list` | `workspace-list.json` | `config`, `current`, `workspaces` |

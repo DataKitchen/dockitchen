@@ -1,0 +1,106 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "unpublish",
+ "description": "`dockitchen unpublish <doc> --from <destination> --json` (0.5.2): the envelope with the unpublish result. A refusal (exit 2) prints the error object.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done, 1 the destination or the site push failed (nothing was marked)"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line; the last is the step line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string",
+   "description": "the document the command changed"
+  },
+  "step": {
+   "type": "string",
+   "description": "the document's current step after the command (`seed` before its first step)"
+  },
+  "path": {
+   "type": "string",
+   "description": "the step's folder: relative to the workspace root (`<docs>/<doc>/build/<step>`, `<docs>/<doc>/recipe` for seed), absolute when the documents folder is outside the root"
+  },
+  "url": {
+   "type": "string",
+   "description": "while `dockitchen serve --single-user` runs on the workspace: the step's page in the app (`http://127.0.0.1:<port>/docs/<doc>/steps/<step>`), also printed as the line `open: <url>` before the step line; left out when no such server runs"
+  },
+  "calls": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "the model-call count the command printed last"
+  },
+  "stop": {
+   "type": "object",
+   "properties": {
+    "step": {
+     "type": "string"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "detail": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "step",
+    "reason",
+    "detail"
+   ],
+   "description": "the last stop (or notice) the command printed"
+  },
+  "target": {
+   "type": "string",
+   "description": "the destination it was unpublished from (`--from`)"
+  },
+  "record": {
+   "type": "object",
+   "description": "the unpublish result (unpublish.run): doc, target, label, path, url, status (done or failed), and when the website clone was pushed `pushed`, `site_commit`, `branch` and `note`; `error` when it failed",
+   "properties": {
+    "status": {
+     "enum": [
+      "done",
+      "failed"
+     ]
+    }
+   },
+   "required": [
+    "status"
+   ]
+  },
+  "commit": {
+   "type": "string",
+   "description": "git.sync auto: the commit of the command's own paths (full sha); left out when nothing was committed"
+  },
+  "pushed": {
+   "type": "boolean",
+   "description": "whether that commit was pushed (false: the reason is in lines and warnings)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "step",
+  "path",
+  "target",
+  "record"
+ ]
+}

@@ -261,7 +261,7 @@ def test_two_four_commands_documented():
 
 
 def test_mcp_reference_lists_every_tool():
-    """Every tool has a row naming each of its arguments: the 33 and, in their own section, the four admin tools
+    """Every tool has a row naming each of its arguments: the 34 and, in their own section, the four admin tools
     (Task 31)."""
     from dockitchen import mcp_tools
     from dockitchen.server import mcp_admin
@@ -294,9 +294,9 @@ def test_mcp_docs_match_listing():
     build = _build_mcp_docs()
     page = (DOCS / "reference" / "mcp-tools.md").read_text(encoding="utf-8")
     assert build.generated_block(page) == build.render(mcp_tools.listing(versioned=True))
-    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 33
+    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 34
     assert build.admin_block(page) == build.admin_rendered()
-    assert "an admin sees 37 tools" in page
+    assert "an admin sees 38 tools" in page
     assert build.updated(page) == page
     assert "dockitchen mcp`" not in page and "stdin and stdout" not in page
 
@@ -341,7 +341,7 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     `--respect-claims` entry went with it: the HTTP server has no per-client flags.)"""
     from dockitchen import mcp_tools
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
-    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 33
+    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 34
     assert "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in text
     second = text.split("## Two instances", 1)[1].split("\n## ", 1)[0]
     assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second

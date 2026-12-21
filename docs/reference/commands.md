@@ -651,6 +651,15 @@ a request whose document changed: upgrade the server, then request the publish a
 queue or with `--to`) is refused with `<destination> requires a review round before <step>` unless a document review
 step that has run is the pinned step or one of the steps before it.
 
+### `dockitchen unpublish`
+
+`dockitchen unpublish <doc> --from <destination> [--head <version>]` takes a published document off a destination
+that can unpublish: a website page gets `draft: true` in its front matter (the file is kept), a command destination
+runs its `unpublish` argv. The `published.json` entry stays, marked unpublished. `--head` picks the version when more
+than one was published there. Exit 0 done, 1 the destination or the site push failed (nothing is marked), 2 refused:
+the destination cannot unpublish, or the document is not published there. See
+[Publishing](../server/publishing.md#unpublish).
+
 ### `dockitchen site build`
 
 `dockitchen site build [--site DIR] [--out DIR] [--library DIR]` renders every `<site>/**/*.md` (default folder `site`

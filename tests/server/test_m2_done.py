@@ -116,13 +116,13 @@ def test_team_users_four_actions_over_mcp(served_team):
     gus = account(srv, "gus@example.com")
     assert (gus.method, gus.role, gus.state) == ("google", "user", "active")
     oauth = token_for(srv, gus.id)
-    assert len(asyncio.run(_tool_names(srv, oauth))) == 33
+    assert len(asyncio.run(_tool_names(srv, oauth))) == 34
     _flow_over_mcp(srv, oauth, "google-doc", "via-google")
 
     pia = add(srv, "pia@example.org", password=GOOD)
     pat = srv["pat"](pia)
     assert pat.startswith("dkp_team_")
-    assert len(asyncio.run(_tool_names(srv, pat))) == 33
+    assert len(asyncio.run(_tool_names(srv, pat))) == 34
     _flow_over_mcp(srv, pat, "password-doc", "via-password")
 
 

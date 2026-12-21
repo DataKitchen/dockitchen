@@ -190,6 +190,37 @@ settings:
   hero image script) needs that script's tools: for Node scripts, `node` on the service account's `PATH` and
   `npm ci` run in the clone (run it again when the repo's `package-lock.json` changes).
 
+## Unpublish
+
+**Unpublish…** on a published document's row in the **Documents** table takes the page off the site again. It is
+there only for a document published to a destination that can unpublish. It asks first ("Unpublish <title>?", with
+the page's address); **Keep it live** is the default. From Claude Code it is the `unpublish` tool, and in a clone
+`dockitchen unpublish <doc> --from <destination>`. Anyone who can publish can unpublish. It runs as a job, like a
+publish, with an `unpublish` row in the audit log.
+
+What it does depends on the destination:
+
+- A website destination (the bundled `website`, or a pack's publisher that defines `unpublish`) hides the page and
+  keeps the file: it sets `draft: true` in the post's front matter and changes nothing else. With `publish.push` set,
+  that file alone is committed as `Unpublish <doc> from <target> (requested by <name>)`, with the same trailer, and
+  pushed the same way as a publish (the lock, the sync, the clean-up on failure, `git_sync_failed`).
+- A command destination unpublishes only when its settings have an `unpublish` argv. It runs like `argv`, with the
+  document's `published.json` entry as JSON on its standard input:
+
+  ```yaml
+  settings:
+    argv: ["sh", "tools/post.sh"]
+    unpublish: ["sh", "tools/unpost.sh"]
+  ```
+
+- Any other destination (a file, a webhook, a Google Doc) has no Unpublish. The button is not shown and the command
+  refuses: take the page down where it was published.
+
+Afterwards `published.json` keeps the entry, marked `unpublished` (when and by whom), so the document shows as not
+published, the website lock no longer applies (its steps can be pruned and the document deleted), and the Publish
+box's history shows both the publish and the unpublish. Publish again to bring the page back: it clears `draft` and
+the mark. The `unpublished` notification event tells a `notify:` rule that lists it.
+
 ## The publish queue
 
 Outside a server, a publish can be a request file in the repo

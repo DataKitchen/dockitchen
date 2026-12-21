@@ -304,7 +304,8 @@
         ['`pick_version`', 'Make a step or a named version the current one.', '`doc`, `version`, `document_version`']
       ]);
       group('Publish', [
-        ['`request_publish`', 'Publish a step to a destination. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`']
+        ['`request_publish`', 'Publish a step to a destination. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`'],
+        ['`unpublish`', 'Take a published document off a destination that can unpublish: a website page gets `draft: true` and its file is kept. A job.', '`doc`, `target`, then optional `head`'],
       ]);
       group('Comments and claims', [
         ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],

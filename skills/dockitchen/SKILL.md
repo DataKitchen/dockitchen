@@ -90,6 +90,7 @@ text show them.
 | "the brief changed, redo it" / "move this to the blog template" | send the user to the document's **Notes** view (below) |
 | "add this picture" / "make a hero image" / "take that image out" | `add_image` / `make_image` / `remove_image` (below) |
 | "publish it" | `request_publish` (below) |
+| "unpublish it", "take it down" | `unpublish` (below) |
 | "cancel that" | `job_cancel` |
 
 Some things are done in the web app, not through the tools: starting from notes with the **New document** page
@@ -163,6 +164,10 @@ Pass `step`, the draft you looked at, to any of them: if the document moved on, 
 `slug`, `description` and `tags`. Before you call it, confirm with the user where it goes and the settings. On the
 server it runs at once as a job; the result says where it went. A document that changed after the request is refused.
 A website destination writes the page into the workspace's site folder; a person pushes the website.
+
+`unpublish` takes a published document off a destination (`target`, the destination it went to): a website page gets
+`draft: true` and leaves the site, and its file is kept. Only a destination that can unpublish takes it; others are
+refused. Confirm with the user first; it runs as a job. Publishing again brings the page back.
 
 A destination that runs code the server has not approved yet fails with "unapproved code". Approval is a person's
 decision in the web app (**Run it**): tell the user, and never try to get around it.

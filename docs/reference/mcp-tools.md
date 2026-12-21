@@ -13,7 +13,7 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 33 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 34 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -40,6 +40,7 @@ It has 33 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `make_image` | Have the document's image maker draw an image from a description and put it in the document at the target, as the app's Make image does: adds the maker's step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `target`, `description`, `where` (optional), `step` (optional), `version` | no | starts a job |
 | `remove_image` | Take an image (or a Missing image placeholder) out of the document, as the app's Remove image does: an edit step with no model call, at once (answers its step, path and removed). | `doc`, `target`, `step` (optional), `version` | no | at once |
 | `request_publish` | Publish the document at once: the request is pinned to a step and to the document's text as it is now, and on a server it runs as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `target` (optional), `step` (optional), `settings` (optional), `version` | no | starts a job |
+| `unpublish` | Take a published document off a destination; its file is kept (a website page gets draft: true and leaves the site). | `doc`, `target`, `head` (optional) | no | starts a job |
 | `comment_add` | Comment on a document (or a request: someone is asked to act). | `doc`, `body`, `step` (optional), `target` (optional), `quote` (optional), `request` (optional), `assign` (optional), `due` (optional) | no | at once |
 | `comment_list` | List comments: open ones by default. | `doc` (optional), `all` (optional), `resolved` (optional), `assigned_to` (optional), `requests` (optional) | yes | at once |
 | `comment_reply` | Reply to a comment. | `doc`, `id`, `body`, `version` (optional) | no | at once |
@@ -94,7 +95,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 37 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 38 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |

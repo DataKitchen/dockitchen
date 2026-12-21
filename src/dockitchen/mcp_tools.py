@@ -706,7 +706,7 @@ _TOOLS = [
 ]
 
 VERSION_OPTIONAL = ("claim", "unclaim", "comment_reply", "comment_resolve")     # change no text: a version is checked when given
-VERSION_FREE = ("new_document", "comment_add", "job_cancel")      # a write with no existing document to version (C11), and a note
+VERSION_FREE = ("new_document", "comment_add", "job_cancel", "unpublish")      # a write with no existing document to version (C11), a note, and taking a page down (it changes no text)
 
 
 def _add_versions() -> None:

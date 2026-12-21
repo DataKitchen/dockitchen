@@ -54,6 +54,11 @@ DESTINATION = Wiki
   never writes anything. `publish(..., dry_run=True)` must write nothing too: the contract check calls it.
 - The `record` you return is stored in `published.json`; a republish may use it to replace only what this document
   wrote. Never put a secret in it.
+- Unpublish (optional): a method `unpublish(self, doc, settings, record)` (or, for a publisher file, a module-level
+  function `unpublish(doc, settings, record)`) takes the page down again. `record` is the document's `published.json`
+  entry. A website page should get `draft: true` and keep its file (`dockitchen.publishers.base.set_draft` changes
+  only that line). Return a `PublishResult` whose record has `path`, the file it changed. Without it, the destination
+  has no Unpublish.
 - Secrets: take the name of a key in a setting (the `webhook` destination's `secret`) and read it with
   `dockitchen.keys.get(name)`, never the key itself.
 

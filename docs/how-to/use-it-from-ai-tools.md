@@ -57,7 +57,7 @@ or revokes your tokens, the tools stop at once.
 
 ## What Claude can do
 
-The server has 33 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
+The server has 34 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
 
 | You ask | Claude calls |
 | --- | --- |
@@ -68,7 +68,7 @@ The server has 33 tools, listed with every argument in the [MCP tools reference]
 | what changed | `diff` |
 | try versions, loop until a target, rerun from a step, pick a version | `branch`, `loop`, `replay`, `pick_version` |
 | pictures | `add_image`, `make_image`, `remove_image` |
-| publish | `request_publish` |
+| publish, take a page off the site again | `request_publish`, `unpublish` |
 | comments and claims | `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `claim`, `unclaim`, `claims` |
 | follow a job | `job_status`, `job_result`, `job_cancel` |
 | see the document | `open_document` |
@@ -83,7 +83,7 @@ comment adds a must/never line to the document's template, and **Save as templat
 ## Long steps run as jobs
 
 A draft or a review takes a while. The tools `draft`, `run_step`, `review`, `apply_points`, `edit`, `rebuild`,
-`make_image` and `request_publish` start a background job on the server and answer at once with its id. Claude then:
+`make_image`, `request_publish` and `unpublish` start a background job on the server and answer at once with its id. Claude then:
 
 1. calls `job_status` with the id until `status` is `done`, `failed`, `cancelled` or `lost` (not `queued` or
    `running`);

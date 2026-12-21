@@ -27,6 +27,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   pushes them, rebasing onto newer remote commits first. A failed sync or push fails the publish, leaves the clone as
   it was and raises `git_sync_failed`. Default `push: off`, as before. See `docs/server/publishing.md`. Only the files
   the destination reports writing are committed, and a publish cancelled or killed part way is cleaned up by the next.
+- Added: **Unpublish…** on a published document's row in the Documents table (also MCP `unpublish` and `dockitchen
+  unpublish <doc> --from <destination>`): a website page gets `draft: true` and leaves the site, the file is kept;
+  published.json marks the entry unpublished, so the document shows not published and can be pruned or deleted; Publish
+  again brings it back. New server notification event `unpublished`.
 
 ## 0.5.1 (2026-12-21)
 
