@@ -93,6 +93,7 @@ class ServerConfig:
     notify: tuple[Mapping[str, Any], ...] = ()
     registration_per_hour: int = 10
     code_approval: str = "ask"
+    welcome: bool = True        # `welcome: false` hides the Welcome screen for everyone
 
     @property
     def session_cookie(self) -> str:
@@ -306,6 +307,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
         ci=_ci(data.get("ci")), publish=_publish(data.get("publish")),
         notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),
+        welcome=_bool(data.get("welcome", True)),
     )
 
 

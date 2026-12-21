@@ -31,7 +31,7 @@ DUMP = "db.dump"
 MANIFEST = "manifest.json"
 MEMBERS = (DUMP, *KEYS)
 STAMP_FORMAT = "%Y-%m-%dT%H%M%SZ"
-_ARCHIVE_RE = re.compile(r"^(?P<instance>[a-z][a-z0-9-]{0,31})-(?P<stamp>\d{4}-\d{2}-\d{2}T\d{6}Z)\.tar\.gz$")
+_ARCHIVE_RE = re.compile(r"^(?P<instance>[a-z][a-z0-9-]{0,31})-(?P<stamp>\d{4}-\d{2}-\d{2}T\d{6}Z)(?:-\d+)?\.tar\.gz$")
 _MAX_MEMBER = 64 * 1024 ** 3
 
 
@@ -208,7 +208,7 @@ def backup(cfg: config_mod.ServerConfig, to: Path | None = None, s3: str | None 
         size = part.stat().st_size
         location = str(final)
         if s3 is not None:
-            url = s3.rstrip("/") + "/" + name
+            url = _free_s3_url(s3.rstrip("/") + "/", name)
             _run(["aws", "s3", "cp", "--only-show-errors", "--sse", "AES256", str(part), url], "aws s3 cp")
             location = url
             if to is not None:
@@ -216,6 +216,25 @@ def backup(cfg: config_mod.ServerConfig, to: Path | None = None, s3: str | None 
         else:
             part.replace(final)
     return Result(cfg.instance, stamp, size, location)
+
+
+def _free_s3_url(prefix: str, name: str) -> str:
+    """`prefix` + `name`, or with `-1`, `-2`, ... before `.tar.gz` when that key already exists (two backups in one
+    second must not overwrite each other)."""
+    stem = name[:-len(".tar.gz")]
+    for n in range(0, 1000):
+        candidate = f"{stem}.tar.gz" if n == 0 else f"{stem}-{n}.tar.gz"
+        url = prefix + candidate
+        try:
+            res = subprocess.run(["aws", "s3", "ls", url], capture_output=True, text=True, check=False)
+        except FileNotFoundError:
+            raise BackupError("aws s3 ls: aws not found") from None
+        if res.returncode not in (0, 1):
+            detail = (res.stderr or "").strip().splitlines()
+            raise BackupError(f"aws s3 ls failed (exit {res.returncode})" + (f": {detail[-1]}" if detail else ""))
+        if not any(ln.split()[-1:] == [candidate] for ln in res.stdout.splitlines()):
+            return url
+    raise BackupError(f"{prefix}{name}: too many backups with that name")
 
 
 # ---- restore
@@ -230,7 +249,7 @@ class Checked:
 def _fetch(archive: str, into: Path) -> Path:
     if archive.startswith("s3://"):
         name = archive.rstrip("/").rsplit("/", 1)[-1]
-        if not name:
+        if name in ("", ".", ".."):
             raise BackupError(f"{archive}: no file name in the URL")
         local = into / name
         _run(["aws", "s3", "cp", "--only-show-errors", archive, str(local)], "aws s3 cp")
@@ -318,6 +337,8 @@ def restore(cfg: config_mod.ServerConfig, archive: str, yes: bool) -> str:
                           "own tools; this command restores the embedded one")
     state = cfg.state_dir.expanduser()
     lock = None
+    lock_file = state / "serve.lock"
+    lock_before = lock_file.read_bytes() if lock_file.is_file() else None
 
     def take_lock():
         try:
@@ -334,6 +355,11 @@ def restore(cfg: config_mod.ServerConfig, archive: str, yes: bool) -> str:
             got = check(cfg, archive, work)
             man = got.manifest
             if not yes:
+                if lock is not None:        # a dry run changes nothing: serve.lock keeps its bytes (and is never made)
+                    lock.seek(0)
+                    lock.truncate()
+                    lock.write(lock_before or b"")
+                    lock.flush()
                 return (f"would restore instance {cfg.instance!r} in {state} from the backup of {got.stamp} "
                         f"(dockitchen {man.get('dockitchen', '?')}, schema revision {man.get('schema_revision')}): "
                         "its pgdata, session.key and token.key would be moved aside to "
@@ -375,6 +401,8 @@ def restore(cfg: config_mod.ServerConfig, archive: str, yes: bool) -> str:
     finally:
         if lock is not None:
             lock.close()
+            if not yes and lock_before is None:
+                lock_file.unlink(missing_ok=True)
 
 
 def _load(cfg: config_mod.ServerConfig, folder: Path, pgdata: Path) -> None:

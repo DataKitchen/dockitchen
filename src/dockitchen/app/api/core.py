@@ -60,7 +60,7 @@ def workspace(req: Request) -> dict:
     root = bridge.root()
     who = bridge.current_requester.get()        # on a server: the signed-in account, else the machine's user
     return {"name": _name(root), "root": str(root), "version": __version__, "user": who.user_id if who else identity.user(),
-            "welcome": show_welcome(req.account), "git": git_state(root)}
+            "welcome": show_welcome(req.account, req.server.cfg), "git": git_state(root)}
 
 
 @route("GET", "/api/events")
