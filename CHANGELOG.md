@@ -31,6 +31,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   unpublish <doc> --from <destination>`): a website page gets `draft: true` and leaves the site, the file is kept;
   published.json marks the entry unpublished, so the document shows not published and can be pruned or deleted; Publish
   again brings it back. New server notification event `unpublished`.
+- Added: a published document's live page address (published.json's `url`, https only, not unpublished) is a link on its
+  Documents row and, as "Live: <host/path>", beside the latest draft's title on the canvas, one per destination.
 
 ## 0.5.1 (2026-12-21)
 

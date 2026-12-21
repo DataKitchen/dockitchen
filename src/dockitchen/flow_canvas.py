@@ -886,19 +886,21 @@ def _heading_warnings(doc: str, node: dict | None) -> list[str]:
 
 def _published_to(doc: str) -> list[dict]:
     """What published.json records (2026-12-18), for the Publish box to say where the document went and when:
-    [{target, slug, at, step, head}], newest first; [] when nothing was published or the file cannot be read."""
+    [{target, slug, at, step, head, url}] (url: a live https page address, else None), newest first; [] when nothing was published or the file cannot be read."""
     try:
         from dockitchen.engine.config import doc_paths
         f = doc_paths(doc).root / "published.json"
         data = json.loads(f.read_text()) if f.is_file() else {}
     except Exception:  # noqa: BLE001
         return []
-    from dockitchen.unpublish import live
+    from dockitchen.unpublish import live, live_links
+    urls = {r["url"] for r in live_links(data)}       # URL display (0.5.2): only a live https page address
     out = []
     for key, rec in live(data).items():
         if isinstance(rec, dict):
             out.append({"target": key.split("@")[0], "slug": rec.get("slug"), "at": rec.get("at"),
-                        "step": rec.get("step"), "head": rec.get("head")})
+                        "step": rec.get("step"), "head": rec.get("head"),
+                        "url": rec.get("url") if rec.get("url") in urls else None})
     return sorted(out, key=lambda r: str(r.get("at") or ""), reverse=True)
 
 

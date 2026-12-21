@@ -84,7 +84,7 @@ class DocState:
     action: Action | None
     last_step: dict | None          # {id, label}
     words: int | None
-    published: dict | None          # {target, label, url, at, path}
+    published: dict | None          # {target, label, url, at, path, links: [{target, label, url}]}
     changed_by: str | None
     changed_at: str | None
     saved_with: str | None
@@ -180,6 +180,13 @@ def _published(recs) -> tuple[str, dict] | None:
     from dockitchen.unpublish import live
     rows = [(str(k), v) for k, v in live(recs).items() if isinstance(v, dict)]
     return max(rows, key=lambda kv: str(kv[1].get("at", ""))) if rows else None
+
+
+def _links(recs) -> list[dict]:
+    """URL display (0.5.2): each live destination's https page address, [{target, label, url}]."""
+    from dockitchen.library import publish_label
+    from dockitchen.unpublish import live_links
+    return [{**r, "label": publish_label(r["target"])} for r in live_links(recs)]
 
 
 def _text_hash(doc: str, step: str) -> str | None:
@@ -409,7 +416,7 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
         target = key.split("@", 1)[0]
         from dockitchen.library import publish_label
         published = {"target": target, "label": publish_label(target), "url": rec.get("url"), "at": rec.get("at"),
-                     "path": rec.get("path")}
+                     "path": rec.get("path"), "links": _links(recs)}
         pub = str(rec["step"]) if rec.get("step") else None
         if pub is not None:
             head = rec.get("head")

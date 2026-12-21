@@ -242,3 +242,22 @@ def line(r: dict) -> str:
     url = f"; {r['url']} leaves the site" if r.get("url") else ""
     gone = "; the site deploys in a few minutes" if r.get("pushed") else ""
     return f"unpublished {r.get('doc')} from {r.get('target')}{kept}{pushed}{url}{gone}"
+
+
+def live_links(recs) -> list[dict]:
+    """URL display (0.5.2): [{target, url}] for each live entry (not unpublished, not a Google Doc) that recorded an
+    `https://` page address, newest first; one per destination."""
+    if not isinstance(recs, dict):
+        return []
+    rows = sorted(((str(k), v) for k, v in live(recs).items() if isinstance(v, dict)),
+                  key=lambda kv: str(kv[1].get("at") or ""), reverse=True)
+    out, seen = [], set()
+    for key, rec in rows:
+        url, target = rec.get("url"), key.split("@", 1)[0]
+        if target.startswith("gdoc") or not isinstance(url, str) or not url.startswith("https://") or url in seen:
+            continue
+        if any(c.isspace() for c in url):
+            continue
+        seen.add(url)
+        out.append({"target": target, "url": url})
+    return out

@@ -47,6 +47,22 @@
     l.title = href + ' (opens in a new tab)';
     return l;
   }
+  // URL display (0.5.2): each live destination's https page, shortened to host + path, the full address in its title
+  function shortUrl(u) {
+    var m = /^https:\/\/([^\/?#]+)([^?#]*)/.exec(u);
+    return m ? m[1] + (m[2] === '/' ? '' : m[2].replace(/\/$/, '')) : u;
+  }
+  function liveLinks(d) {
+    var out = [];
+    ((d.published && d.published.links) || []).forEach(function (r) {
+      if (typeof r.url !== 'string' || !/^https:\/\/\S+$/.test(r.url)) return;
+      var a = el('a', 'url purl live', shortUrl(r.url));
+      a.href = r.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.title = r.url + ' (' + (r.label || r.target) + ', opens in a new tab)';
+      out.push(a);
+    });
+    return out;
+  }
   // The table's wrapper scrolls sideways, which would clip a menu opened on the last row: float it over the page,
   // under the button (or above it when there is no room), and keep it with the button while the page scrolls
   // (opening a menu moves focus, which can scroll a phone's page; that must not close it).
@@ -118,7 +134,9 @@
     var pub = el('td', 'hide-sm');
     if (d.published) {
       pub.append(el('div', null, d.published.label));
-      var pl = liveLink(d, site); if (pl) pub.append(pl);
+      var lv = liveLinks(d);
+      if (lv.length) lv.forEach(function (a) { var w = el('div'); w.append(a); pub.append(w); });
+      else { var pl = liveLink(d, site); if (pl) pub.append(pl); }
     } else pub.append(el('span', 'sub', 'Not published'));
     var ch = el('td', 'hide-sm sub nw');
     ch.append(el('div', null, d.changed_by || ''), el('div', null, when(d.changed_at)));
