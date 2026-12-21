@@ -25,7 +25,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Added: a server can publish to the website: with `publish: {site_repo: <clone>, push: main}` in its configuration, a
   website Publish commits only the files it wrote into the server's clone (author: the person who published) and
   pushes them, rebasing onto newer remote commits first. A failed sync or push fails the publish, leaves the clone as
-  it was and raises `git_sync_failed`. Default `push: off`, as before. See `docs/server/publishing.md`.
+  it was and raises `git_sync_failed`. Default `push: off`, as before. See `docs/server/publishing.md`. Only the files
+  the destination reports writing are committed, and a publish cancelled or killed part way is cleaned up by the next.
 
 ## 0.5.1 (2026-12-21)
 

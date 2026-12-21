@@ -6,8 +6,8 @@
    only reaches the page through DK.el (textContent). The mockup's renderJobs, row for row.
 
    For other pages (Wave 2): DK.jobs.list() -> the last rows, DK.jobs.running(doc) -> that document's running job or
-   null, DK.jobs.refresh() -> Promise (after starting a job), DK.jobs.cancel(id) -> Promise. A local `jobs:changed`
-   event (DK.on) fires after each fetch with the rows. */
+   null, DK.jobs.refresh() -> Promise (after starting a job), DK.jobs.cancel(id) -> Promise (no confirm: the Cancel
+   buttons ask first). A local `jobs:changed` event (DK.on) fires after each fetch with the rows. */
 (function () {
   'use strict';
   var DK = window.DK;
@@ -70,7 +70,7 @@
         c.type = 'button';
         c.setAttribute('aria-label', 'Cancel ' + String(j.label).toLowerCase() + ': ' + docTitle(j));
         if (cancelling[j.job]) c.setAttribute('aria-disabled', 'true');
-        c.onclick = function (e) { e.stopPropagation(); cancel(j.job); };
+        c.onclick = function (e) { e.stopPropagation(); if (!cancelling[j.job]) askCancel(j); };
         l3.append(c);
       } else if (j.doc) {
         var a = DK.el('a', 'btn sm', 'Open');
@@ -103,7 +103,7 @@
       text: pct(j) + '% · ' + leftText(j),
       title: (j.detail || '') + ' · ' + leftText(j),
       label: 'Cancel ' + String(j.label).toLowerCase(),
-      cancel: function () { if (!cancelling[j.job]) cancel(j.job); }
+      cancel: function () { if (!cancelling[j.job]) askCancel(j); }
     } });
     barSet = true;
   }
@@ -123,6 +123,44 @@
     return pending;
   }
   function running1(id) { return rows.some(function (j) { return j.job === id && j.live; }); }
+
+  // B3 (0.5.2): Cancel asks first, in the app's dialog (reuse.css's .ac-dlg). "Keep running" has the focus; Escape and a
+  // click outside keep the job running too. Neither reaches the Jobs panel, which stays open.
+  function askCancel(j) {
+    var old = document.getElementById('jb-cf'); if (old) old.remove();
+    var opener = document.activeElement;
+    var scrim = DK.el('div', 'ac ac-dlg'), box = DK.el('div', 'cfbox'), h = DK.el('h2', null, 'Cancel this job?');
+    scrim.id = 'jb-cf'; h.id = 'jb-cf-t';
+    scrim.setAttribute('role', 'alertdialog');
+    scrim.setAttribute('aria-modal', 'true');
+    scrim.setAttribute('aria-labelledby', 'jb-cf-t');
+    scrim.setAttribute('aria-describedby', 'jb-cf-d');
+    var what = DK.el('p', null, j.label + (docTitle(j) ? ': ' + docTitle(j) : ''));
+    var d = DK.el('p', null, 'Cancel stops it and removes the steps it added that did not finish, so nothing half-made is saved.');
+    d.id = 'jb-cf-d'; what.className = 'jb-cf-what';
+    var row = DK.el('div', 'row'), keep = DK.el('button', 'btn', 'Keep running'), go = DK.el('button', 'btn danger', 'Cancel job');
+    keep.type = go.type = 'button'; keep.id = 'jb-cf-keep'; go.id = 'jb-cf-go';
+    row.append(keep, go);
+    box.append(h, what, d, row);
+    scrim.append(box);
+    document.body.append(scrim);
+    function key(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+      if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === go ? keep : go).focus(); }
+    }
+    function done(yes) {
+      document.removeEventListener('keydown', key, true);
+      scrim.remove();
+      if (opener && opener.isConnected && opener.focus) opener.focus();
+      if (yes) cancel(j.job);
+    }
+    keep.onclick = function (e) { e.stopPropagation(); done(false); };
+    go.onclick = function (e) { e.stopPropagation(); done(true); };
+    scrim.addEventListener('click', function (e) { e.stopPropagation(); });     // the Jobs panel stays open
+    scrim.addEventListener('mousedown', function (e) { if (e.target === scrim) done(false); });
+    document.addEventListener('keydown', key, true);
+    keep.focus();
+  }
 
   function cancel(id) {
     cancelling[id] = true;

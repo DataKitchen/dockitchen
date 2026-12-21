@@ -98,7 +98,8 @@ def test_unpublish_marks_only_the_post_a_draft_and_pushes_one_commit_as_the_requ
     assert who == "Ana Writer <ana@example.com>|Site Bot <bot@example.com>"
     after = git(remote, "show", "main:posts/alpha.md")
     assert after == before.replace("draft: false", "draft: true") and after != before      # the rest byte for byte
-    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == ""   # the stray file was put back
+    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == "?? stray.txt"   # never staged
+    assert "DocKitchen-Publish: blog" in git(remote, "log", "-1", "--format=%B", "main")
     assert "unpublished alpha from blog" in text and "leaves the site" in text
 
     entry = published(f)["site_draft"]
@@ -200,3 +201,19 @@ def test_a_command_destination_unpublishes_with_its_unpublish_argv(tmp_path, mon
     r = d.unpublish(None, settings, {"slug": "alpha", "step": "s002"})
     assert json.loads(out.read_text()) == {"slug": "alpha", "step": "s002"}
     assert r.record["stdout"] == "alpha"
+
+
+def test_a_command_destination_with_an_unpublish_argv_unpublishes_its_recorded_publish(tmp_path):
+    f = jc.build(tmp_path / "w")
+    got = tmp_path / "got.json"
+    (f.root / "org" / "destinations" / "cal.yaml").write_text(yaml.safe_dump(
+        {"name": "cal", "label": "Calendar", "runs": "server-queue", "how": "command",
+         "settings": {"argv": ["true"], "unpublish": ["sh", "-c", f'cat > "{got}"']}}))
+    env = {**f.env, "DOCKITCHEN_TRUST": "all"}
+    code, obj, text = run(f, env, "publish", jc.DOC, "--to", "cal")
+    assert code == 0, text
+    assert published(f)["cal"]["kind"] == "command"
+    code, obj, text = run(f, env, "unpublish", jc.DOC, "--from", "cal")
+    assert code == 0, text
+    assert json.loads(got.read_text())["kind"] == "command"            # the entry went to the program on stdin
+    assert published(f)["cal"]["unpublished"]["by"]

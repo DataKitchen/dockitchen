@@ -831,9 +831,11 @@ def _substitute(argv: list[str], folder: Path | None) -> list[str]:
     return [jobs._SUB.sub(one, a) for a in argv]
 
 
-def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], requester=None) -> dict:
+def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], requester=None,
+             extra_env: dict[str, str] | None = None) -> dict:
     """Run `dockitchen --json <argv>` in a child process (argv on its stdin); its JSON object. `files` are text, or
-    bytes (the app's image upload), in a folder only this user can read, removed when the command ends."""
+    bytes (the app's image upload), in a folder only this user can read, removed when the command ends. `extra_env`
+    is added to the child's scrubbed environment (a destination's `PUBLISH_` secrets for the Publish box's check)."""
     folder = None
     try:
         if files:
@@ -845,7 +847,7 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], request
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
         argv = _substitute(argv, folder)
-        proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env=_env(root, requester),
+        proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env={**_env(root, requester), **(extra_env or {})},
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None)
         try:
             out, _ = proc.communicate(json.dumps(["--json", *argv]).encode("utf-8"), timeout=TIMEOUT)

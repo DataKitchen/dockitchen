@@ -317,6 +317,48 @@ def test_pull_failure_that_is_not_a_divergence_says_where(tmp_path, remote):
         gitsync.before_change(work)
 
 
+def test_a_failed_fetch_is_not_a_pull_that_worked(tmp_path, remote, monkeypatch):
+    """A diverged clone whose fetch fails is not rebased onto its stale upstream, and a recorded pull failure stays."""
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    work = checkout(tmp_path, remote, "w")
+    other = checkout(tmp_path, remote, "o")
+    _commit(other, "theirs.md", "theirs\n", "theirs"); sh(other, "git", "push", "-q")
+    sh(work, "git", "fetch", "-q")                                              # the upstream already looks diverged
+    _commit(work, "mine.md", "mine\n", "mine")
+    gitsync._note(work, "pull", "an earlier pull failure")
+    head = sh(work, "git", "rev-parse", "HEAD").stdout
+    sh(work, "git", "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    with pytest.raises(gitsync.SyncError, match="pull failed"):
+        gitsync.before_change(work)
+    assert sh(work, "git", "rev-parse", "HEAD").stdout == head                 # not rebased
+    assert gitsync.failures(work)["pull"] == "an earlier pull failure"
+
+
+def test_a_rebase_left_in_progress_refuses_the_next_change(tmp_path, remote, monkeypatch):
+    """A command killed mid-rebase leaves the branch detached; the next change refuses instead of committing there."""
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    work = checkout(tmp_path, remote, "w")
+    other = checkout(tmp_path, remote, "o")
+    _commit(other, "a.md", "theirs\n", "t"); sh(other, "git", "push", "-q")
+    _commit(work, "a.md", "mine\n", "m")
+    sh(work, "git", "fetch", "-q")
+    subprocess.run(["git", "rebase", "@{u}"], cwd=work, capture_output=True)   # conflicts and stays in progress
+    with pytest.raises(gitsync.SyncError, match="a rebase is in progress"):
+        gitsync.before_change(work)
+    assert "rebase is in progress" in gitsync.failures(work)["pull"]
+
+
+def test_a_push_alert_never_quotes_the_remote_address():
+    import subprocess as sp
+    from dockitchen import notify
+    p = sp.CompletedProcess([], 1, "", "To git@gitlab.com:org/site.git\n ! [rejected]        main -> main (fetch first)\n"
+                                       "error: failed to push some refs to 'git@gitlab.com:org/site.git'\nhint: pull\n")
+    assert gitsync._first(p) == "! [rejected]        main -> main (fetch first)"
+    p = sp.CompletedProcess([], 1, "", "To git@gitlab.com:org/site.git\nremote: GitLab: You cannot push commits.\n")
+    assert gitsync._first(p) == "GitLab: You cannot push commits."
+    assert notify.scrub_error("To git@gitlab.com:org/site.git") == "To gitlab.com:***"
+
+
 def test_push_rejected_rebases_once_never_forces(tmp_path, remote, monkeypatch):
     work = checkout(tmp_path, remote, "w")
     other = checkout(tmp_path, remote, "o")

@@ -56,6 +56,10 @@ These override the question, for one run or one machine:
 - `DOCKITCHEN_TRUST=refuse`: never ask, even on a terminal; refuse as anywhere else. <!-- claim: trust-refuse -->
 - `DOCKITCHEN_TRUST_FILE=<path>`: a file of extra approvals, in the format of `trust.yaml`, read and never written
   (a team's list, for example). <!-- claim: trust-file -->
+- `code_approval: off` in the server config: the server and every job it starts run with `DOCKITCHEN_TRUST=all`,
+  so anyone who can push to the workspace repo or its org pack can run code as the service account. The default is
+  `ask`, and a `DOCKITCHEN_TRUST` already in the server's environment wins either way.
+  <!-- claim: server-code-approval-off -->
 
 The GitHub Action (`action.yml`) runs with `DOCKITCHEN_TRUST=all` by default, because nobody is there to answer: it
 runs the code in the repository it checks out. Set its input `trust: refuse` to make it refuse unapproved code

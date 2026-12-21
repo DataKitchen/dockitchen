@@ -58,3 +58,48 @@ def test_a_bad_image_is_a_title_tile_and_warns_once(out, tmp_path, capsys):
 
 def test_no_sips():
     assert "sips" not in inspect.getsource(library)
+
+
+def _refused(out, tmp_path, capsys, name, data):
+    src = tmp_path / name
+    src.write_bytes(data)
+    assert library.thumb(src, "x") is None
+    assert "warning: no thumbnail" in capsys.readouterr().err
+    assert not list((out / "thumbs").glob("*.jpg"))
+
+
+def test_a_psd_or_eps_named_png_is_refused_not_decoded(out, tmp_path, capsys, monkeypatch):
+    """Pillow picks the decoder from the bytes, so only PNG, JPEG, WebP and GIF may be opened."""
+    psd = b"8BPS\x00\x01" + b"\x00" * 6 + b"\x00\x03" + (64).to_bytes(4, "big") * 2 + b"\x00\x08\x00\x03" + b"\x00" * 64
+    eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n%%EndComments\nshowpage\n"
+    _refused(out, tmp_path, capsys, "hero.png", psd)
+    monkeypatch.setattr(library, "_thumb_warned", [False])
+    _refused(out, tmp_path, capsys, "hero2.png", eps)
+
+
+def test_an_image_over_the_pixel_cap_is_refused_before_decoding(out, tmp_path, capsys, monkeypatch):
+    src = tmp_path / "big.png"
+    Image.new("1", (2000, 2000)).save(src)
+    monkeypatch.setattr(library, "THUMB_MAX_PIXELS", 1_000_000)
+    loads = []
+    real = Image.Image.load
+    monkeypatch.setattr(Image.Image, "load", lambda self: loads.append(1) or real(self))
+    assert library.thumb(src, "big") is None
+    assert "pixel limit" in capsys.readouterr().err and loads == []
+
+
+def test_pillows_decompression_bomb_warning_is_an_error(out, tmp_path, capsys, monkeypatch):
+    src = tmp_path / "bomb.png"
+    Image.new("1", (1000, 1000)).save(src)
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 600_000)     # between 1x and 2x: Pillow only warns
+    assert library.thumb(src, "bomb") is None
+    assert "warning: no thumbnail" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fmt,ext", [("PNG", "png"), ("JPEG", "jpg"), ("WEBP", "webp"), ("GIF", "gif")])
+def test_every_allowed_format_still_thumbnails(out, tmp_path, fmt, ext):
+    src = tmp_path / f"hero.{ext}"
+    Image.new("RGB", (960, 480), (200, 30, 30)).save(src, fmt)
+    assert library.thumb(src, ext) == f"thumbs/{ext}.jpg"
+    with Image.open(out / "thumbs" / f"{ext}.jpg") as im:
+        assert im.size == (480, 240)

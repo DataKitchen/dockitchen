@@ -100,11 +100,17 @@
     if (!rows.length) { box.append(el('p', 'swhelp', 'Not published yet.')); return box; }
     rows.forEach(function (h) {
       var r = el('div', 'pubrow ' + (h.pending ? 'wait' : 'done'));
-      r.textContent = h.pending
-        ? 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server'
-        : h.unpublished
-          ? 'Unpublished ' + when(h.at) + ' from ' + h.label + (h.by ? ' by ' + h.by : '') + ' · the page left the site; the file is kept'
-          : 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
+      if (h.pending) {
+        r.textContent = 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server';
+      } else if (h.unpublished) {     // 0.5.2: the page left the site, the file is kept
+        r.textContent = 'Unpublished ' + when(h.at) + ' from ' + h.label + (h.by ? ' by ' + h.by : '') + ' · the page left the site; the file is kept';
+      } else if (h.url && /^https:\/\/\S+$/.test(h.url)) {    // the page it went to, as a link
+        var a = el('a', 'publink', h.url);
+        a.href = h.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        r.append('Published ' + when(h.at) + ' to ' + h.label + ' · ', a, pushed(h));
+      } else {
+        r.textContent = 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
+      }
       box.append(r);
     });
     return box;

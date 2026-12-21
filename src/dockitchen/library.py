@@ -171,26 +171,40 @@ def thumb(src: Path, doc: str):
         return None
 
 
+THUMB_FORMATS = ("PNG", "JPEG", "WEBP", "GIF")   # the set images_store.sniff_type accepts; nothing else is decoded
+THUMB_MAX_PIXELS = 40_000_000                   # refuse a bigger image before decoding it (a decompression bomb)
+
+
 def _make_thumb(src: Path, dst: Path) -> None:
     """Write `src` as a JPEG of at most THUMB_SIZE on its longest side (never enlarged), through a temp file so a
-    failure leaves no half-written thumbnail."""
+    failure leaves no half-written thumbnail.
+    The hero comes from workspace content, so it is untrusted: Pillow picks a decoder from the bytes, not the file
+    name, so only THUMB_FORMATS are allowed (a PSD or EPS named hero.png is refused), and an image over
+    THUMB_MAX_PIXELS is refused from its header, before any pixel is decoded. Pillow's own DecompressionBombWarning
+    is an error here too. Every refusal raises, which thumb() turns into a title tile."""
+    import warnings
+
     from PIL import Image, ImageOps
-    with Image.open(src) as im:
-        im = ImageOps.exif_transpose(im)
-        im.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.Resampling.LANCZOS)
-        if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
-            rgba = im.convert("RGBA")
-            flat = Image.new("RGB", rgba.size, (255, 255, 255))
-            flat.paste(rgba, mask=rgba.getchannel("A"))
-            im = flat
-        elif im.mode != "RGB":
-            im = im.convert("RGB")
-        tmp = dst.with_suffix(".tmp")
-        try:
-            im.save(tmp, "JPEG", quality=THUMB_QUALITY, optimize=True)
-            tmp.replace(dst)
-        finally:
-            tmp.unlink(missing_ok=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        with Image.open(src, formats=THUMB_FORMATS) as im:
+            if im.width * im.height > THUMB_MAX_PIXELS:
+                raise ValueError(f"image is {im.width}x{im.height}, over the {THUMB_MAX_PIXELS:,} pixel limit")
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.Resampling.LANCZOS)
+            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                rgba = im.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                flat.paste(rgba, mask=rgba.getchannel("A"))
+                im = flat
+            elif im.mode != "RGB":
+                im = im.convert("RGB")
+            tmp = dst.with_suffix(".tmp")
+            try:
+                im.save(tmp, "JPEG", quality=THUMB_QUALITY, optimize=True)
+                tmp.replace(dst)
+            finally:
+                tmp.unlink(missing_ok=True)
 
 
 def canvas_status(d: Path) -> str:
@@ -273,10 +287,11 @@ def last_publish(d: Path):
 
 
 def web_published(d: Path) -> bool:
-    """Published to a website (any target but a Google Doc): such a document cannot be deleted from the Library."""
-    from dockitchen.unpublish import live
-    recs = live(_read_json(d / "published.json", {}))
-    return any(not str(k).startswith("gdoc") for k in recs)
+    """Published to a website (engine.cli.locks_delete: not a Google Doc, not a command unless `website: true`, not
+    unpublished): such a document cannot be deleted from the Library."""
+    from dockitchen.engine.cli import locks_delete
+    recs = _read_json(d / "published.json", {})
+    return any(locks_delete(k, v) for k, v in (recs.items() if isinstance(recs, dict) else []))
 
 
 def versions_of(d: Path) -> dict:

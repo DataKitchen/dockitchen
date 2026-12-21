@@ -21,7 +21,8 @@ flag, so it is live again. The Publish box's history shows the publish and the u
 
 Which destination an entry belongs to: an entry is keyed `<publisher>[:<site or audience>][@<version>]` (engine/cli
 ._publish_step), so a destination matches an entry when its publisher and its `site` (or `audience`) setting give the
-same key; an entry that records its destination (`target`) must name this one.
+same key; a command destination's entry (`kind: command`) is keyed by the destination's own name; an entry that
+records its destination (`target`) must name this one.
 """
 from __future__ import annotations
 
@@ -115,7 +116,9 @@ def entries(doc: str, target: str, publisher: str, settings: dict, recs: dict | 
     want = site_key(publisher, settings)
     out = []
     for key, rec in live(_read(doc) if recs is None else recs).items():
-        if not isinstance(rec, dict) or str(key).split("@", 1)[0] != want:
+        base = str(key).split("@", 1)[0]
+        mine = base == target if rec.get("kind") == "command" else base == want     # a command's is keyed by its name
+        if not isinstance(rec, dict) or not mine:
             continue
         named = rec.get("target") or rec.get("destination")
         if named and named != target:

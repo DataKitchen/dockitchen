@@ -53,6 +53,7 @@ _WORD = re.compile(r"^[a-z_]{1,32}$")             # a key or an event name that 
 SECRET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
 TOKEN_PREFIXES = ("xox", "ghp_", "gho_", "github_pat_", "sk-")      # a token where its name belongs
 _HOST_PATH = re.compile(r"((?:[a-z0-9-]+\.)+[a-z]{2,})/\S+", re.IGNORECASE)
+_SCP_URL = re.compile(r"[\w.+-]+@((?:[a-z0-9-]+\.)+[a-z]{2,}):\S+", re.IGNORECASE)    # git@host:org/repo.git
 
 
 @dataclass(frozen=True)
@@ -90,9 +91,9 @@ def _echo(word) -> str:
 
 def scrub_error(text: str) -> str:
     """An error text as a notification shows it: URLs scrubbed (jsonout.scrub), then any `host/path` left (a URL
-    without its scheme) cut to `host/***`."""
+    without its scheme) cut to `host/***`, and an scp-style remote (`git@host:org/repo.git`) to `host:***`."""
     from dockitchen.jsonout import scrub
-    return _HOST_PATH.sub(r"\1/***", scrub(text))
+    return _HOST_PATH.sub(r"\1/***", _SCP_URL.sub(r"\1:***", scrub(text)))
 
 
 def _rule(n: int, item, src: str = FILE) -> Rule:

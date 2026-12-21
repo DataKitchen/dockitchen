@@ -135,7 +135,9 @@ def _destination_rows(doc: str, head: str | None) -> list[dict]:
 
 def _check(doc: str, step: str, dest: str) -> dict:
     """`publish <doc> <step> --to <dest> --dry-run --json`: {problems: [str], would: str|None}."""
-    obj = bridge.run_cli(["publish", doc, step, f"--to={dest}", "--dry-run"], raise_on_error=False)
+    from dockitchen.publishers.command import server_secrets       # what the real publish job gets (executor)
+    obj = bridge.run_cli(["publish", doc, step, f"--to={dest}", "--dry-run"], raise_on_error=False,
+                         extra_env=server_secrets(dest))
     if obj.get("error"):
         return {"problems": [str(obj["error"]).strip()], "would": None}
     rec = obj.get("record") if isinstance(obj.get("record"), dict) else {}

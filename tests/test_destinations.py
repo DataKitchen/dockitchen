@@ -193,7 +193,8 @@ def test_command_gets_document_on_stdin_and_env(drafted, tmp_path):
     got = json.loads(out_file.read_text())
     assert got["doc"] == DOC and got["slug"] == "cmd-slug" and "# Title" in got["stdin"]
     assert record_of(out) == {"exit": 0, "stdout": "one\ntwo"}
-    assert not published().exists()      # no path in the record
+    rec = json.loads(published().read_text())["command"]      # 0.5.2 (B6): a command publish is recorded too
+    assert rec["kind"] == "command" and rec["step"] == "s002" and rec["slug"] == "cmd-slug" and "url" not in rec
 
 
 def test_command_env_is_minimal(drafted, tmp_path, monkeypatch):

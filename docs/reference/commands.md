@@ -857,12 +857,15 @@ again.
 
 `dockitchen trust list [--pending] [--json]` prints one line per approved file and per pending item:
 `<sha12>  <kind>  <source>  <path>  approved|pending`. `--pending` lists only what this workspace refused and nobody
-approved since. `--json` puts `items`, each `{sha256, kind, name, source, path, status}`.
+approved since, plus every `command` destination nobody approved (what the Publish box shows as "Needs approval").
+`--json` puts `items`, each `{sha256, kind, name, source, path, status}`.
 
 ### `dockitchen trust approve`
 
-`dockitchen trust approve <path>... | --pending | --from-audit <file> [--yes] [--json]` shows each item (kind, source,
-path, sha and its first 40 lines) and approves it as it is now. `--pending` takes everything this workspace refused
+`dockitchen trust approve <path>... | --destination <name>... | --pending | --from-audit <file> [--yes] [--json]` shows
+each item (kind, source, path, sha and its first 40 lines) and approves it as it is now. A path to a destination file
+with `how: command` (`destinations/<name>.yaml`), or `--destination <name>`, approves that destination's command
+exactly as its publish asks for it (kind `command-destination`). `--pending` takes everything this workspace refused
 whose file is unchanged since; `--from-audit` takes the `runs_code` list of `dockitchen audit --json`, refusing an
 entry whose file changed since the audit. Without `--yes` it asks on a terminal and exits 2 anywhere else. `--json`
 puts `approved` (the items) and `refused` (`{path, reason}`).

@@ -388,7 +388,29 @@ def test_cancel_from_panel_and_docbar(page, jproc, jws, blocking, monkeypatch):
     reload(page, jproc)
     open_panel(page)
     r = row(page, job)
+    posts: list = []
+    page.on("request", lambda q: posts.append(q.url) if q.method == "POST" and q.url.endswith("/cancel") else None)
+    # B3: Cancel asks first. Keep running (the focus), Escape and a click outside send nothing; Cancel job sends it
     r.locator(".l3 button").click()
+    page.wait_for_selector("#jb-cf[role=alertdialog]")
+    assert page.inner_text("#jb-cf h2") == "Cancel this job?"
+    title = page.evaluate("(j) => { const x = DK.jobs.list().find((r) => r.job === j); return x.label + ': ' + (x.title || x.doc); }", job)
+    assert page.inner_text("#jb-cf .jb-cf-what") == title
+    assert page.evaluate("() => document.activeElement.id") == "jb-cf-keep"
+    page.click("#jb-cf-keep")
+    assert page.locator("#jb-cf").count() == 0 and page.is_visible("#jobs")
+    r.locator(".l3 button").click()
+    page.keyboard.press("Escape")
+    assert page.locator("#jb-cf").count() == 0 and page.is_visible("#jobs")
+    r.locator(".l3 button").click()
+    page.mouse.click(5, 5)                                         # outside the box, on the scrim
+    assert page.locator("#jb-cf").count() == 0
+    page.wait_for_timeout(300)
+    assert posts == [] and jobs.status(job, jws.root)["status"] in ("running", "queued")
+    if page.is_hidden("#jobs"):
+        open_panel(page)
+    r.locator(".l3 button").click()
+    page.click("#jb-cf-go")
     page.wait_for_function("(j) => { const r = document.querySelector(`#joblist .job[data-job=\"${j}\"]`);"
                            " return r && r.querySelector('.l3 span').textContent === 'Stopped. Nothing was saved.'; }",
                            arg=job, timeout=30000)
@@ -405,6 +427,7 @@ def test_cancel_from_panel_and_docbar(page, jproc, jws, blocking, monkeypatch):
     assert page.get_attribute("#c-jcancel", "aria-label") == "Cancel review"
     assert page.is_visible("#c-jcancel")
     page.click("#c-jcancel")
+    page.click("#jb-cf-go")                                        # the doc bar's Cancel asks the same way
     page.wait_for_selector("#c-jprog", state="hidden", timeout=30000)
     assert page.is_hidden("#c-jcancel")
     end = time.monotonic() + 30

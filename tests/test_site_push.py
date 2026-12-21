@@ -34,6 +34,11 @@ def site_draft(doc, settings):
     img = repo / "images" / slug / "hero.png"
     img.parent.mkdir(parents=True, exist_ok=True)
     img.write_bytes(b"png bytes")
+    stray = os.environ.get("SITE_TEST_STRAY")       # another program writes into the clone meanwhile
+    if stray:
+        target = repo / stray
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("not this publish's\\n")
     other = os.environ.get("SITE_TEST_FOREIGN")      # someone else pushes while this publish runs
     if other:
         subprocess.run(["sh", "-c", os.environ["SITE_TEST_FOREIGN_CMD"]], cwd=other, check=True, capture_output=True)
@@ -263,3 +268,141 @@ def test_a_node_site_needs_its_packages(tmp_path, monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/node")
     (tmp_path / "node_modules").mkdir()
     sitepush.check_tools(tmp_path)
+
+
+def test_a_file_another_program_writes_meanwhile_is_not_committed(tmp_path):
+    """The org pack's hero step writes a temp script into the website repo while it runs: a publish at that moment
+    commits only the files its destination reported (post, image, WebP siblings), and leaves the stray file alone."""
+    f, remote, clone, _, env = setup(tmp_path)
+    stray = "sites/main/scripts/.writer-hero-4242.mjs"
+    code, rec, text = publish(f, {**env, "SITE_TEST_STRAY": stray})
+    assert code == 0, text
+    assert rec["pushed"] is True
+    assert git(remote, "show", "--name-only", "--format=", "main").split() == ["images/alpha/hero.png",
+                                                                               "posts/alpha.md"]
+    assert git(remote, "ls-tree", "-r", "--name-only", "main").split() == ["README.md", "images/alpha/hero.png",
+                                                                          "posts/alpha.md"]
+    assert (clone / stray).read_text() == "not this publish's\n"        # untouched, still there for its owner
+    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == f"?? {stray}"
+
+
+def test_a_tracked_file_changed_outside_the_publish_fails_it(tmp_path):
+    f, remote, clone, _, env = setup(tmp_path)
+    head = git(clone, "rev-parse", "HEAD").strip()
+    code, rec, text = publish(f, {**env, "SITE_TEST_STRAY": "README.md"})
+    assert code == 1, text
+    assert rec["site_sync_failed"] is True and "README.md" in rec["error"] and "did not write" in rec["error"]
+    assert remote_log(remote) == ["start"]
+    assert git(clone, "rev-parse", "HEAD").strip() == head
+    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == ""
+    assert not (clone / ".git" / sitepush.MARKER).exists()
+    assert published(f) == {}
+
+
+def test_reported_adds_the_webp_siblings(tmp_path):
+    repo = tmp_path / "site"
+    repo.mkdir()
+    got = sitepush.reported(repo, {"path": str(repo / "posts" / "a.md"),
+                                   "images_copied": [str(repo / "img" / "a" / "hero.png"), "/elsewhere/x.png"],
+                                   "images": ["img/a/fig.webp"]})
+    assert got == {"posts/a.md", "img/a/hero.png", "img/a/hero.webp", "img/a/hero-400.webp", "img/a/hero-800.webp",
+                   "img/a/fig.webp", "img/a/fig-400.webp", "img/a/fig-800.webp"}
+    assert sitepush.reported(repo, {"slug": "a"}) is None
+
+
+KILLED = """import os, signal, sys, time
+from pathlib import Path
+from dockitchen import sitepush
+from dockitchen.publishers import PublishResult
+
+class Dest:
+    def publish(self, doc, settings):
+        repo = Path(settings["site_repo"])
+        (repo / "posts").mkdir(exist_ok=True)
+        (repo / "posts" / "alpha.md").write_text("post")
+        (repo / "README.md").write_text("half rewritten")
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(30)
+        return PublishResult("x", {"path": str(repo / "posts" / "alpha.md")})
+
+sitepush.writes_site = lambda publisher: True
+try:
+    sitepush.publish(Dest(), None, {"slug": "alpha"}, publisher="x", doc_name="alpha", target="blog")
+except sitepush.Cancelled as e:
+    print("cancelled:", e)
+    sys.exit(3)
+"""
+
+
+def test_sigterm_mid_publish_puts_the_clone_back(tmp_path):
+    """A cancelled job gets SIGTERM: the publish turns it into Cancelled and puts the clone back before it ends."""
+    import sys
+    remote, clone, _ = make_site(tmp_path)
+    head = git(clone, "rev-parse", "HEAD").strip()
+    env = {**os.environ, "DOCKITCHEN_SERVER": "1", sitepush.ENV_PUSH: "main", sitepush.ENV_REPO: str(clone)}
+    p = subprocess.run([sys.executable, "-c", KILLED], env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert "cancelled" in p.stdout
+    assert git(clone, "rev-parse", "HEAD").strip() == head
+    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == ""
+    assert not (clone / ".git" / sitepush.MARKER).exists()
+    assert remote_log(remote) == ["start"]
+
+
+def leave_a_killed_publish(clone: Path, *, own_commit: bool = True) -> None:
+    """What a publish SIGKILLed part way leaves: its marker, its unpushed commit, a tracked file half rewritten, the
+    post it wrote, a stale index.lock; plus a dotfile another program is using."""
+    head = git(clone, "rev-parse", "HEAD").strip()
+    (clone / "old.md").write_text("old\n")
+    git(clone, "add", "old.md")
+    msg = "Publish old to blog (requested by Ana)\n\nDocKitchen-Publish: blog" if own_commit else "hand fix"
+    git(clone, "commit", "-qm", msg)
+    (clone / "README.md").write_text("half rewritten\n")
+    (clone / "posts").mkdir()
+    (clone / "posts" / "alpha.md").write_text("a post nobody pushed\n")
+    (clone / ".writer-hero-77.mjs").write_text("in use\n")
+    (clone / ".git" / "index.lock").write_text("")
+    (clone / ".git" / sitepush.MARKER).write_text(json.dumps({"head": head, "before": [], "phase": "write"}))
+
+
+def test_a_leftover_marker_is_cleaned_up_by_the_next_publish(tmp_path):
+    f, remote, clone, _, env = setup(tmp_path)
+    leave_a_killed_publish(clone)
+    code, rec, text = publish(f, env)
+    assert code == 0, text
+    assert rec["pushed"] is True
+    assert remote_log(remote) == ["Publish alpha to blog (requested by Ana Writer)", "start"]   # old.md: dropped
+    assert git(remote, "show", "--name-only", "--format=", "main").split() == ["images/alpha/hero.png",
+                                                                               "posts/alpha.md"]
+    assert (clone / "README.md").read_text() == "site\n"
+    assert git(clone, "status", "--porcelain", "--untracked-files=all").strip() == "?? .writer-hero-77.mjs"
+    assert not (clone / ".git" / sitepush.MARKER).exists() and not (clone / ".git" / "index.lock").exists()
+
+
+def test_a_leftover_marker_never_discards_someone_elses_commit(tmp_path):
+    f, remote, clone, _, env = setup(tmp_path)
+    leave_a_killed_publish(clone, own_commit=False)
+    code, rec, text = publish(f, env)
+    assert code == 1, text
+    assert rec["site_sync_failed"] is True and "not DocKitchen publishes" in rec["site_error"]
+    assert rec["site_error"].startswith("website push failed: ")            # the whole reason, for the alert
+    assert "git reset --hard origin/main" in rec["site_error"]            # the recovery steps
+    assert git(clone, "log", "-1", "--format=%s").strip() == "hand fix"   # kept
+    assert remote_log(remote) == ["start"]
+    assert (clone / ".git" / sitepush.MARKER).exists()
+
+
+def test_a_rebase_left_in_progress_is_aborted(tmp_path):
+    f, remote, clone, other, env = setup(tmp_path)
+    (other / "README.md").write_text("theirs\n")
+    git(other, "commit", "-qam", "theirs")
+    git(other, "push", "-q", "origin", "main")
+    (clone / "README.md").write_text("mine\n")
+    git(clone, "commit", "-qam", "Publish x to blog (requested by Ana)\n\nDocKitchen-Publish: blog")
+    git(clone, "fetch", "-q")
+    subprocess.run(["git", "rebase", "origin/main"], cwd=clone, capture_output=True)      # conflicts, stays
+    assert (clone / ".git" / "rebase-merge").exists() or (clone / ".git" / "rebase-apply").exists()
+    (clone / ".git" / sitepush.MARKER).write_text(json.dumps({"phase": "commit"}))
+    code, rec, text = publish(f, env)
+    assert code == 0, text
+    assert remote_log(remote) == ["Publish alpha to blog (requested by Ana Writer)", "theirs", "start"]

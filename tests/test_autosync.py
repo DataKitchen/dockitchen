@@ -197,7 +197,7 @@ def test_auto_pulls_first(capsys, ws, tmp_path, monkeypatch):
     monkeypatch.setattr(engine_cli, "cmd_run", at_run)
     code, out, err = call(capsys, ws, "run", "demo", "s002", "--no-review", responses=[f"<text>{DRAFT}</text>"])
     assert code == 0, out + err
-    pull = seen.index(("pull", "--ff-only"))
+    pull = seen.index(("merge", "--ff-only", "@{u}"))
     assert ("remote missing",) not in seen and pull < seen.index(("remote here",))
     assert not [a for a in seen if a[:2] == ("pull", "--rebase")]       # no rejected push: it was up to date
     assert git(ws["root"], "rev-parse", "HEAD~1").strip() == theirs
