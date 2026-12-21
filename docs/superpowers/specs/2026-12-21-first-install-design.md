@@ -97,8 +97,12 @@ A new command, the laptop front door:
 ### 3. First-run screen: the AI key
 
 - Shown by the web app until a model credential exists, before anything else.
-- A provider choice (Anthropic, OpenAI, Gemini), a key box, a "Where do I get a key?" link per provider in plain
-  words, and a Save button.
+- A provider choice (Anthropic, OpenAI, Gemini), a key box and a Save button.
+- **Beside each provider, links to that provider's own website** (product owner, 2026-12-21): the page where a key is
+  created, and the provider's own help page on creating one, plus one plain sentence ("Sign in, create a key, copy
+  it, paste it here"). Today these are Anthropic's Console API keys page, OpenAI's platform API keys page and Google
+  AI Studio's API key page; the builder confirms each URL at build time, and a test checks they are https on the
+  provider's own domain. Links open in a new tab.
 - Save makes one cheap check call to that provider; a bad key shows the provider's reason in plain words and saves
   nothing.
 - The key is stored in the instance's secrets file (outside the workspace, mode 0600; on Windows the user profile's
