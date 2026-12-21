@@ -75,6 +75,11 @@ GOOGLE_PATH = "/signin/google"
 JOIN_PATH = "/signin/join"
 TOTP_PATH = "/signin/totp"
 PASSWORD_PATH = "/signin/password"
+LAUNCH_PATH = "/signin/launch"
+LAUNCH_SPENT = ("This link was already used or has expired. Run <code>dockitchen start</code> again to get a new "
+                "one.")
+LAPTOP_NOTE = ("DocKitchen on this computer signs you in with a link, not a password. Run <code>dockitchen start</code>"
+               " in a terminal to get a new link.")
 CODE_WRONG = "the code is wrong or has been used: try the next one"
 TICKET_GONE = "this sign-in has expired: sign in again"
 GOOGLE_CALLBACK = GOOGLE_PATH + "/callback"
@@ -187,8 +192,18 @@ def _page(cfg: ServerConfig, *, csrf: str, nonce: str, next_path: str, google: b
     href = GOOGLE_PATH + ("?" + urlencode({"next": next_path}) if next_path != "/" else "")
     button = (f'<p class="dk-alt"><a class="dk-google" href="{html.escape(href, quote=True)}">Sign in with Google</a>'
               '</p>' if google else "")
-    return (out.replace("{{instance_heading}}", heading).replace("{{google}}", button)
-            .replace("{{join}}", JOIN_FORM if join else ""))
+    out = (out.replace("{{instance_heading}}", heading).replace("{{google}}", button)
+           .replace("{{join}}", JOIN_FORM if join else ""))
+    if cfg.laptop:      # nobody signs in with a password here: the owner has none (server/laptop.py)
+        out = out.replace('<form id="dk-signin"', f'<p class="dk-laptop">{LAPTOP_NOTE}</p>\n  <form id="dk-signin" hidden',
+                          1)
+    return out
+
+
+def _launch_spent_page() -> str:
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · DocKitchen</title>'
+            f'</head><body><main><h1>DocKitchen</h1><p>{LAUNCH_SPENT}</p></main></body></html>')
 
 
 JOIN_FORM = f"""<details class="dk-alt" id="dk-join-box">
@@ -554,6 +569,28 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
         response = answer(safe_next(fields.get("next")))
         _set_cookies(response, request, cfg, session=cookie, csrf=csrf)
         return response
+
+    if cfg.laptop:
+        @app.get(LAUNCH_PATH, response_model=None)
+        def signin_launch(request: Request, t: str = "") -> HTMLResponse | RedirectResponse:
+            """The one-time link `dockitchen start` prints (laptop mode only; elsewhere this path is a 404). The token
+            stays out of the access log (`install_access_log_filter` drops every query string)."""
+            from dockitchen.server import laptop
+            ip = gate.client_ip(request, cfg)
+            with app.state.sessionmaker() as s:
+                acct = laptop.owner(s)
+                if acct is None or not laptop.redeem_launch_token(cfg.state_dir, t, time.time()):
+                    audit.record(s, "signin_failed", None, ip=ip, method="launch")
+                    return HTMLResponse(_launch_spent_page(), 403, headers={"cache-control": "no-store"})
+                key = app.state.keys.session
+                old = request.cookies.get(cfg.session_cookie)
+                if old:
+                    sessions.revoke(s, old, key)
+                cookie, csrf = sessions.issue(s, acct, key)
+                audit.record(s, "signin", acct, ip=ip, method="launch")
+            response = RedirectResponse("/", 303, headers={"cache-control": "no-store", "referrer-policy": "no-referrer"})
+            _set_cookies(response, request, cfg, session=cookie, csrf=csrf)
+            return response
 
     @app.post("/signout")
     def signout(request: Request, ws=Depends(gate.require_session)) -> JSONResponse:
