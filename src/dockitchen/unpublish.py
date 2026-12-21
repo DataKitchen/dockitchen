@@ -63,6 +63,11 @@ def _read(doc: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def is_published(doc: str) -> bool:
+    """Does `doc` have any live publish (a published.json entry not marked unpublished)? Reads only."""
+    return bool(live(_read(doc)))
+
+
 def site_key(publisher: str, settings: dict) -> str:
     """The published.json key (without `@<version>`) a publish with these settings records (engine/cli._publish_step)."""
     site = settings.get("site") or settings.get("audience") or ""

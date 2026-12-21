@@ -453,12 +453,13 @@
   // An ordered list, read top to bottom against the /api/workspace answer; the first rule that returns a path wins and
   // replaces the URL before the first page draws. Keep the order: the key screen (Task 9) is FIRST, above the
   // first-page rule (Task 12), so a laptop with no model and no documents gets the key screen first.
-  // A rule only asks for the answer when `needs(path)` says so; no rule needing it means no wait (every server that
-  // is not a laptop's draws at once, as in 0.5.2).
+  // A rule only asks for the answer when `needs(path)` says so; no rule needing it means no wait. Both need a laptop
+  // (the shell's dk-laptop meta), so every other server draws at once, as in 0.5.2.
   var START_RULES = [
     { name: 'setup', needs: function () { return LAPTOP; },        // a laptop with no model yet: /setup, on every path
-      to: function (w, path) { return w.setup && path !== '/setup' ? '/setup' : null; } }
-    // Task 12's first-page rule goes here, after the setup rule.
+      to: function (w, path) { return w.setup && path !== '/setup' ? '/setup' : null; } },
+    { name: 'first-page', needs: function (path) { return LAPTOP && path === '/'; },     // a laptop with no documents yet
+      to: function (w, path) { return path === '/' && w.laptop && w.documents === 0 ? '/new?first=1' : null; } }
   ];
   function firstRoute() {
     var path = location.pathname, rules = START_RULES.filter(function (r) { return r.needs(path); });

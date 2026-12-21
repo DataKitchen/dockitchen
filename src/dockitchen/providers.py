@@ -272,3 +272,28 @@ def estimate_usd(models: Mapping[str, str], calls: int) -> float | None:
     if one is None:
         return None
     return math.ceil(round(calls * one * 100, 6)) / 100
+
+
+# The roles each kind of first-draft call runs on (templates_lib.call_count's keys): the draft, the template's own
+# steps and the apply step write; each reviewer reviews; the meta-review picks.
+CALL_ROLES = {"draft": "writer", "steps": "writer", "apply": "writer", "reviewers": "reviewer", "meta": "meta-review"}
+
+
+def estimate_calls_usd(models: Mapping[str, str], calls: Mapping[str, int]) -> float | None:
+    """Dollars for a first draft's calls (`templates_lib.call_count(t)`: {draft, steps, reviewers, meta, apply, ...}),
+    each priced at its own role's model (CALL_ROLES; TOKENS_PER_CALL each), summed, then rounded up to the cent.
+    A role missing from `models` uses the writer's. None when the models bill a subscription or any has no price."""
+    for m in models.values():
+        backend, mid = backends.parse_model(m)
+        if backend in SUBSCRIPTION_BACKENDS or prices.price(mid) is None:
+            return None
+    total = 0.0
+    for kind, role in CALL_ROLES.items():
+        n = int(calls.get(kind) or 0)
+        if not n:
+            continue
+        one = prices.cost(backends.parse_model(models.get(role) or models["writer"])[1], *TOKENS_PER_CALL)
+        if one is None:
+            return None
+        total += n * one
+    return math.ceil(round(total * 100, 6)) / 100

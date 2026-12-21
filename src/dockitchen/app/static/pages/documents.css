@@ -11,3 +11,16 @@
 .ac-dlg .btn.danger:hover { background: var(--danger-soft); }
 .ac-dlg .unpub-body { overflow-wrap: anywhere; }
 .ac-dlg select { height: 34px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; }
+/* The Next card (0.5.3): laptop only, after the first publish; above the toolbar here and above the canvas (doc.js) */
+.dk-next { margin: 0 0 16px; padding: 14px 16px 14px 18px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px;
+  background: var(--surface); color: var(--fg); }
+#v-doc > .dk-next { flex: none; margin: 12px 16px 4px; }
+.dk-next-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dk-next h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.dk-next ul { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.dk-next li { min-height: 24px; display: flex; align-items: center; }
+.dk-next a { color: var(--accent); font-weight: 500; }
+.dk-next-x { width: 32px; height: 32px; flex: none; border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+  font-size: 22px; line-height: 1; cursor: pointer; }
+.dk-next-x:hover { background: var(--sunken); color: var(--fg); }
+.dk-next-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
