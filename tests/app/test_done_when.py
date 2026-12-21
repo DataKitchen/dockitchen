@@ -85,11 +85,12 @@ def example(tmp_path_factory):
     _git(ws, *labs, "commit", "-qam", "test: picks wait for a person; the site publishes from this machine")
     # the fake model's answers: the recorded outputs of the example's own answer page
     build = ws / "docs" / "answer-what-larder-checks" / "build"
-    draft = next(build.glob("*/runs/*/output.md")).read_text(encoding="utf-8")
+    # the first step (step ids sort by time): the draft. glob order is the disk's, and on Linux a review came first
+    draft = sorted(build.glob("*/runs/*/output.md"))[0].read_text(encoding="utf-8")
     assert draft.startswith("<text>") and "## Answer" in draft, draft[:200]
     head, faq = draft.split("## FAQ", 1)
     short = head.split("## Answer", 1)[0] + "## Answer" + head.split("## Answer", 1)[1].split("\n## ", 1)[0] + "\n## FAQ" + faq
-    reviews = next(build.glob("*/runs/*/reviews"))
+    reviews = sorted(build.glob("*/runs/*/reviews"))[0]
     rules = [["system", f"# Reviewer: {who.replace('-', ' ')}", f"<text>{(reviews / f'{who}.md').read_text(encoding='utf-8')}</text>"]
              for who in ("business-reader", "technical-reader", "editor")]
     rules += [["system", "# Meta-reviewer", "## Apply\n1. [editor 1] Fix the nested fence.\n2. [technical 1] Name the version.\n## Rejected\n"],

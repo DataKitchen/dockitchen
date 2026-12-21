@@ -55,8 +55,10 @@ def each_kind_ws(tmp_path: Path) -> dict:
     Returns the paths the tests compare with and the environment to run in."""
     home = tmp_path / "home"
     home.mkdir()
+    # No automatic maintenance: a commit can leave it running in the background (.git/objects/maintenance.lock), and
+    # test_audit_writes_nothing would see its files change under the audit.
     (home / ".gitconfig").write_text("[user]\n\tname = Test Person\n\temail = test@example.com\n"
-                                     "[init]\n\tdefaultBranch = main\n")
+                                     "[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n")
     root = (tmp_path / "ws").resolve()
     pack = root / "org"
     _write(pack / "dockitchen.org.yaml", "name: acme\nplugins:\n  packstep: plugins/packstep/plugin.yaml\n")
