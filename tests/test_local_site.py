@@ -3,7 +3,9 @@ addresses, which count as pages only on a laptop server."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
+from pathlib import Path
 from importlib import resources
 
 import pytest
@@ -227,3 +229,74 @@ def test_local_site_address_follows_the_servers_port(ws_with_starter, monkeypatc
     monkeypatch.setenv("DOCKITCHEN_LAPTOP", "1")
     assert unpublish.page_address({**rec, "site_path": "/site/../x"}) == rec["url"]     # a bad path: as recorded
     assert unpublish.page_address({"url": "https://example.com/a/", "site_path": "/site/a/"}) == "https://example.com/a/"
+
+
+# ---- fix round 2: the swap never leaves the site missing, and cleans up after any build
+
+def _built(ws, out):
+    from dockitchen.publishers.local_site import rebuild_site
+    rebuild_site(ws / "site", out)
+    return (out / "index.html").read_text()
+
+
+def test_stale_folders_from_another_build_are_removed(ws_with_starter, tmp_path):
+    out = tmp_path / "out"
+    _built(ws_with_starter, out)
+    for name in (".out.new-999-1", ".out.old-999-1", ".out.new-12-34"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "x.html").write_text("stale")
+    _built(ws_with_starter, out)
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".out.")) == [".out.lock"]
+
+
+def test_second_rename_fails_old_site_restored(ws_with_starter, tmp_path, monkeypatch):
+    from dockitchen.publishers import local_site
+    out = tmp_path / "out"
+    first = _built(ws_with_starter, out)
+    real = os.replace
+    monkeypatch.setattr(local_site, "RENAME_WAIT_S", 0)
+
+    def flaky(src, dst):
+        if Path(src).name.startswith(".out.new-"):
+            raise PermissionError(13, "in use")
+        return real(src, dst)
+
+    monkeypatch.setattr(local_site.os, "replace", flaky)
+    (ws_with_starter / "site" / "extra.md").write_text("---\ntitle: Extra\n---\n\nx\n")
+    with pytest.raises(OSError, match="could not be put in place .* the old one is still there"):
+        local_site.rebuild_site(ws_with_starter / "site", out)
+    assert (out / "index.html").read_text() == first
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".out.")) == [".out.lock"]
+
+
+def test_first_rename_fails_publish_reports_it_and_leaves_no_new(ws_with_starter, tmp_path, monkeypatch):
+    from dockitchen.publishers import local_site
+    out = tmp_path / "out"
+    monkeypatch.setenv("DOCKITCHEN_SITE_OUT", str(out))
+    first = _built(ws_with_starter, out)
+    real, calls = os.replace, []
+    monkeypatch.setattr(local_site, "RENAME_WAIT_S", 0)
+
+    def refuse_out(src, dst):
+        if Path(src) == out:
+            calls.append(src)
+            raise PermissionError(13, "in use")
+        return real(src, dst)
+
+    monkeypatch.setattr(local_site.os, "replace", refuse_out)
+    with pytest.raises(ValueError, match="nothing was published.*could not replace the old one"):
+        publish(ws_with_starter, "hello", "local-site")
+    assert len(calls) == local_site.RENAME_TRIES                  # tried again before giving up
+    assert (out / "index.html").read_text() == first
+    assert not (ws_with_starter / "site" / "posts" / "hello-world.md").exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".out.")) == [".out.lock"]
+
+
+def test_site_file_does_not_wait_when_there_is_no_site(tmp_path):
+    import time
+
+    from dockitchen.server.web import _site_file
+    t = time.monotonic()
+    for _ in range(20):
+        assert _site_file(tmp_path / "none", "") is None
+    assert time.monotonic() - t < 0.2

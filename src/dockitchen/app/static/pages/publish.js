@@ -224,10 +224,14 @@
     var landedNew = newest(info) !== p.top;
     var end = function (ok) { if (P !== p) { closeTab(p); return; } landed(p, info, ok); draw(p); };
     if (!job) { end(landedNew); return; }
-    DK.api('/api/jobs').then(function (j) {
-      var st = ((j && j.jobs) || []).find(function (x) { return x.job === job; });
-      end(st ? !st.live && st.status === 'done' && (st.code === 0 || st.code == null) : landedNew);
-    }, function () { end(landedNew); });
+    var ask = function (again) {        // a job still live just after the document stopped running: ask once more
+      DK.api('/api/jobs').then(function (j) {
+        var st = ((j && j.jobs) || []).find(function (x) { return x.job === job; });
+        if (st && st.live && again) { setTimeout(function () { ask(false); }, 1000); return; }
+        end(st ? !st.live && st.status === 'done' && (st.code === 0 || st.code == null) : landedNew);
+      }, function () { if (again) setTimeout(function () { ask(false); }, 1000); else end(landedNew); });
+    };
+    ask(true);
   }
 
   function send(p, d) {

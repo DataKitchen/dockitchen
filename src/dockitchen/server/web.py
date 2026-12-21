@@ -437,11 +437,14 @@ def _site_file(out: Path, rel: str):
             return None
         return (st.st_dev, st.st_ino, st.st_mtime_ns)
 
+    from dockitchen.publishers.local_site import swapping
     for _ in range(50):
         before = ident()
         found = preview_file(out, rel)
         if found is not None or (before is not None and ident() == before):
             return found
+        if before is None and not swapping(out):    # no site at all, and no build swapping one in: no wait
+            return None
         time.sleep(0.005)
     return None
 

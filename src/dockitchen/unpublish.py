@@ -182,7 +182,7 @@ def choices(doc: str) -> list[dict]:
             continue
         for key, rec in found:
             seen.add(key)
-            out.append({"target": name, "label": str(d.get("label") or name), "url": rec.get("url"),
+            out.append({"target": name, "label": str(d.get("label") or name), "url": page_address(rec),
                         "path": rec.get("path"), "head": rec.get("head"), "at": rec.get("at")})
     return out
 

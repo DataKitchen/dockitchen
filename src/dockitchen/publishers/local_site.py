@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 
 from dockitchen.publishers.base import PublishResult
@@ -34,28 +35,67 @@ def site_out(root: Path) -> Path:
     return Path(env) if env else Path(root) / ".dockitchen" / "site-build"
 
 
+RENAME_TRIES = 5            # a rename refused with PermissionError (Windows: a file in the folder is open) is tried
+RENAME_WAIT_S = 0.25       # again this many times, this far apart (about a second in all)
+
+
+def _rename(src: Path, dst: Path) -> None:
+    for attempt in range(RENAME_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == RENAME_TRIES - 1:
+                raise
+            time.sleep(RENAME_WAIT_S)
+
+
+def swapping(out: Path) -> bool:
+    """Is a rebuild of `out` half way through its swap (an `.<name>.old-*` folder beside it)?"""
+    out = Path(out)
+    return any(out.parent.glob(f".{out.name}.old-*")) if out.parent.is_dir() else False
+
+
 def rebuild_site(site: Path, out: Path) -> int:
-    """Build `site` into `out` so a reader never sees a half-built or missing site and two builds never collide: under
-    an exclusive lock (`<out>.lock`, beside it; portable.file_lock works on Windows too), build into a new folder beside
-    `out`, then swap it in (rename the old one aside, rename the new one to `out`, remove the old). The number of pages;
-    SiteError or OSError when it did not build (`out` is then left as it was)."""
+    """Build `site` into `out` so a reader never sees a half-built site, two builds never collide and `out` is never
+    left missing. Under an exclusive lock (`.<name>.lock` beside it; portable.file_lock works on Windows too): remove
+    any `.<name>.new-*` / `.<name>.old-*` a build before left (under the lock every one is stale), build into a new
+    folder beside `out`, then swap it in: rename `out` aside to `old`, rename `new` to `out` (each rename tried again
+    for about a second on PermissionError), and remove `old` (one that cannot be removed now goes at the next build).
+    When the second rename fails, `old` goes back to `out` and `new` is removed. The number of pages; SiteError or
+    OSError (said plainly) when it did not build or could not be swapped in, and `out` is then as it was."""
     from dockitchen import portable
     from dockitchen.site_cli import build
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with portable.file_lock(out.parent / f".{out.name}.lock"):
+        for stale in [*out.parent.glob(f".{out.name}.new-*"), *out.parent.glob(f".{out.name}.old-*")]:
+            shutil.rmtree(stale, ignore_errors=True)
         tag = f"{os.getpid()}-{threading.get_ident()}"
         new, old = out.parent / f".{out.name}.new-{tag}", out.parent / f".{out.name}.old-{tag}"
-        for leftover in (new, old):
-            shutil.rmtree(leftover, ignore_errors=True)
+        moved = False
         try:
             pages = build(Path(site), new)
+            if out.exists():
+                try:
+                    _rename(out, old)
+                except OSError as e:
+                    raise OSError(f"the new site could not replace the old one in {out} ({e.strerror or e}); "
+                                  f"the old one is still there") from None
+                moved = True
+            try:
+                _rename(new, out)
+            except OSError as e:
+                if moved:
+                    _rename(old, out)
+                    moved = False
+                raise OSError(f"the new site could not be put in place in {out} ({e.strerror or e}); "
+                              f"the old one is still there") from None
         except BaseException:
+            if moved and not out.exists():      # never leave the site missing
+                _rename(old, out)
             shutil.rmtree(new, ignore_errors=True)
             raise
-        if out.exists():
-            os.replace(out, old)
-        os.replace(new, out)
         shutil.rmtree(old, ignore_errors=True)
         return pages
 
