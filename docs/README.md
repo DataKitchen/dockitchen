@@ -1,5 +1,10 @@
 # DocKitchen docs
 
+## Try it
+
+- [Install DocKitchen on your laptop](how-to/install-on-your-laptop.md): one line in a terminal, then
+  `dockitchen start`
+
 ## Use it
 
 Start here if your team has a DocKitchen server.

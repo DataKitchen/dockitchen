@@ -170,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     from dockitchen import workspace
     argv = sys.argv[1:] if argv is None else list(argv)
     from dockitchen import portable
+    portable.ensure_git_on_path()       # Windows: the installer's MinGit, when no other Git is installed
     code = portable.utf8_rerun(argv)
     if code is not None:
         return code
