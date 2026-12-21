@@ -156,14 +156,15 @@ Every key, with its default:
 | `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. Write `ask` or `off`; YAML reads a bare `off`, `no` or `false` as false, which counts as `off`, and a bare `on`, `yes` or `true` is refused. See [Publishing](publishing.md#turning-code-approval-off). |
 
 The top-level single values (`instance`, `state_dir`, `workspace`, `bind`, `port`, `public_url`, `database_url`,
-`tls_cert`, `tls_key`, `trusted_proxies`, `admins`, `pause_retry_s`, `registration_per_hour`, `code_approval`) can
+`tls_cert`, `tls_key`, `trusted_proxies`, `admins`, `pause_retry_s`, `registration_per_hour`, `code_approval`, `laptop`) can
 also come from a `DOCKITCHEN_SERVER_<KEY>` variable, such as `DOCKITCHEN_SERVER_PORT=8081`; the variable wins over the
 file. A list there is comma-separated. `single_user: true` is for one person on their own computer, not for a team server (see
 [Running without a server](../how-to/run-without-a-server.md)).
 
 `laptop: true` is what `dockitchen start` writes for one person on their own computer: it needs `single_user: true`
 and a loopback host, makes the owner from the computer's login without asking, signs in with a one-time link instead
-of a password, and reads the model key from `secrets.env` in the state folder (mode 0600). It is not for a server:
+of a password, and reads the model key from `secrets.env` in the state folder (mode 0600). A key saved there wins over
+one exported in your shell. It is not for a server:
 leave it out of a team configuration.
 
 ## Make the first admin

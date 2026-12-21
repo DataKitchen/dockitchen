@@ -349,3 +349,28 @@ def test_launch_token_never_in_access_log(laptop_server):
     out = buf.getvalue()
     assert "/signin/launch" in out, out
     assert "t=" not in out and t not in out, out
+
+
+@POSIX
+def test_read_secrets_takes_the_shell_shape(tmp_path):
+    p = tmp_path / "secrets.env"
+    p.write_text("export ANTHROPIC_API_KEY=\"sk-ant-q\"\nOPENAI_API_KEY='sk-o'\nGEMINI_API_KEY=\"half\n")
+    p.chmod(0o600)
+    assert laptop.read_secrets(p) == {"ANTHROPIC_API_KEY": "sk-ant-q", "OPENAI_API_KEY": "sk-o",
+                                      "GEMINI_API_KEY": "\"half"}
+
+
+@POSIX
+def test_failed_launches_audit_at_most_once_a_minute(laptop_server):
+    """A web page can fire GETs at loopback: failures do not grow the audit table, and never lock the owner out."""
+    from dockitchen.server import audit
+    from dockitchen.server.models import AuditRecord
+    audit._denied_seen.clear()
+    s = laptop_server()
+    with s["client"]() as c:
+        for _ in range(12):
+            assert c.get("/signin/launch?t=wrong").status_code == 403
+        assert _sign_in(c, s["state_dir"]).status_code == 303          # the real link still works
+    with s["app"].state.sessionmaker() as d:
+        rows = d.scalars(select(AuditRecord).where(AuditRecord.action == "signin_failed")).all()
+    assert len(rows) == 1 and rows[0].fields.get("method") == "launch"

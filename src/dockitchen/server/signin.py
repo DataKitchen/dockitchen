@@ -580,8 +580,14 @@ def mount(app: FastAPI, cfg: ServerConfig) -> None:
             with app.state.sessionmaker() as s:
                 acct = laptop.owner(s)
                 if acct is None or not laptop.redeem_launch_token(cfg.state_dir, t, time.time()):
-                    audit.record(s, "signin_failed", None, ip=ip, method="launch")
+                    # Any web page can send this GET to loopback: at most one row a minute per address, so it cannot
+                    # grow the audit table. No backoff: a 256-bit token is not guessed, and a lockout would let that
+                    # page keep the owner out.
+                    if not audit._throttled((ip or "?", "launch_failed", None), time.monotonic()):
+                        audit.record(s, "signin_failed", None, ip=ip, method="launch")
                     return HTMLResponse(_launch_spent_page(), 403, headers={"cache-control": "no-store"})
+                # No TOTP step (`totp.asks`): the link is proof of the terminal on this computer, which is the
+                # factor a loopback owner has; the owner has no password to pair a code with.
                 key = app.state.keys.session
                 old = request.cookies.get(cfg.session_cookie)
                 if old:

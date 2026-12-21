@@ -35,7 +35,8 @@ def _posix() -> bool:
 
 def read_secrets(path: Path) -> dict[str, str]:
     """The `NAME=value` lines of `path` whose name is a backend key (`keys.BACKEND_KEYS`); {} when there is no file.
-    Comments, blank lines and any other name are skipped. On POSIX a file other people can read is refused, with the
+    Comments, blank lines and any other name are skipped; a leading `export ` and one pair of matching quotes around
+    the value are dropped. On POSIX a file other people can read is refused, with the
     fix named (the key itself is never part of the message)."""
     path = Path(path)
     try:
@@ -46,9 +47,15 @@ def read_secrets(path: Path) -> dict[str, str]:
         raise ValueError(f"{path} can be read by other people: run chmod 600 {path}")
     out: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
-        m = _LINE.fullmatch(line.strip())
+        line = line.strip()
+        if line.startswith("export "):          # a hand-edited file in the shell's own shape
+            line = line[len("export "):].lstrip()
+        m = _LINE.fullmatch(line)
         if m and m.group(1) in keys.BACKEND_KEYS:
-            out[m.group(1)] = m.group(2)
+            value = m.group(2).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            out[m.group(1)] = value
     return out
 
 
