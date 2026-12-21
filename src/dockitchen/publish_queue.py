@@ -399,8 +399,13 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
     else:
         code, pub, err = _json_run(["publish", doc, step], env)
         if code != 0:
-            out = {**result, "status": "failed", "step": step, "error": err[-600:],
-                   **({"site_sync_failed": True} if sitepush.MARK in err else {})}
+            # A website push failure's own line is the reason (and the server's alert text): keep it whole, ahead
+            # of the stderr tail that might cut it off.
+            site = next((ln[ln.index(sitepush.MARK):] for ln in err.splitlines() if sitepush.MARK in ln), None)
+            tail = err[-600:]
+            out = {**result, "status": "failed", "step": step,
+                   "error": tail if site is None or site in tail else f"{site[:1000]}\n{tail}",
+                   **({"site_sync_failed": True, "site_error": site[:1000]} if site is not None else {})}
             # Drop the step that failed (2026-12-02): left in place it stays `current`, so the next request's step
             # hangs off a step that never ran and fails with "parent sNNN has not run".
             subprocess.run(WRITER + ["drop", doc, step], cwd=_root(), capture_output=True, text=True,

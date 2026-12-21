@@ -9,29 +9,39 @@ write into `site_repo`), and only when the push branch is set: everywhere else a
 
 One publish, under the clone's publish lock (two publishes never interleave in the clone):
 
+0. A publish that was cancelled or killed part way leaves a marker in the git dir; the next publish cleans up after
+   it first (`recover`): it aborts a rebase left in progress, removes a stale `index.lock`, drops that publish's own
+   unpushed commit and the files it added, and puts tracked files back. It never discards a commit this tool did not
+   make: a clone with someone else's unpushed commits fails plainly instead.
 1. A website repo with a `package.json` needs `node` and its packages (`npm ci` run in the clone). The clone must be
    on the push branch with no uncommitted changes to tracked files and no commits that are not on the remote. Then
    it is synced: `fetch`, then `rebase --autostash` onto the remote branch.
-2. The destination writes its files.
-3. Only the files that changed in the clone during step 2 are staged (the post, its images, what a site script it
-   ran made); nothing else in the clone is ever staged. They are committed as "Publish <doc> to <target> (requested
-   by <name>)", authored by the requester ($GIT_AUTHOR_NAME/EMAIL, which a server job sets) and committed by the
-   clone's own identity.
+2. The destination writes its files and says which (`reported`: its record's `path`, `images_copied` / `images`,
+   and any `written` list), and the WebP and -400/-800 copies the site's image script makes beside each image.
+3. Only those files are staged; nothing else in the clone is ever committed. Any other file that appears in the clone
+   meanwhile (another program's temp file, say) is left alone, unstaged. A tracked file outside that set that changed
+   fails the publish, naming it. The files are committed as "Publish <doc> to <target> (requested by <name>)",
+   authored by the requester ($GIT_AUTHOR_NAME/EMAIL, which a server job sets) and committed by the clone's own
+   identity, with a `DocKitchen-Publish:` trailer that marks it as this tool's commit.
 4. The commit is pushed to the branch. A push the remote refuses because it moved gets one fetch, rebase and push
    more. Never `--force`.
 
-Any failure after step 1 puts the clone back exactly as it was before the publish (`reset --hard` to where step 1
-left it, and the files step 2 added removed) and raises PushError, so the publish fails and records nothing. A sync
-or push failure's message starts with MARK, which the publish job's result carries as `site_sync_failed` so the
-server raises its `git_sync_failed` alert.
+Any failure after step 1, and a SIGTERM (a cancelled job), puts the clone back as it was before the publish
+(`reset --hard` to where step 1 left it, and the files the publish added removed) and raises PushError, so the
+publish fails and records nothing. A sync or push failure's message starts with MARK, which the publish job's result
+carries as `site_sync_failed` so the server raises its `git_sync_failed` alert.
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import re
+import signal
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +50,9 @@ from dockitchen.workspace import ENV_SITE_REPO as ENV_REPO
 ENV_PUSH = "DOCKITCHEN_SITE_PUSH"
 ENV_TARGET = "DOCKITCHEN_PUBLISH_TARGET"     # the destination's name, for the commit message (publish_queue sets it)
 LOCK_FILE = "dockitchen-publish.lock"
+MARKER = "dockitchen-publish.marker"     # in the git dir while a publish runs (recover)
+TRAILER = "DocKitchen-Publish"              # marks a publish commit as this tool's own
+STALE_INDEX_LOCK_S = 60
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 MARK = "website push failed: "
 DEPLOYS = "the site deploys in a few minutes"
@@ -47,6 +60,10 @@ DEPLOYS = "the site deploys in a few minutes"
 
 class PushError(ValueError):
     """A website publish that could not be committed or pushed; the clone is as it was before the publish."""
+
+
+class Cancelled(PushError):
+    """The publish job was cancelled (SIGTERM) while it held the clone; the clone was put back first."""
 
 
 @dataclass(frozen=True)
@@ -105,8 +122,9 @@ def lock(repo: Path):
     gd = _git(repo, "rev-parse", "--absolute-git-dir")
     if gd.returncode != 0 or not gd.stdout.strip():
         raise PushError(f"{MARK}{repo} is not a git clone. Nothing was published")
-    with portable.file_lock(Path(gd.stdout.strip()) / LOCK_FILE):
-        yield
+    git_dir = Path(gd.stdout.strip())
+    with portable.file_lock(git_dir / LOCK_FILE):
+        yield git_dir
 
 
 def _remote(repo: Path, name: str) -> str:
@@ -183,15 +201,69 @@ def written(repo: Path, before: dict[str, str]) -> list[str]:
     return sorted(p for p, h in now.items() if before.get(p) != h)
 
 
-def restore(repo: Path, head: str, before: dict[str, str], paths: list[str]) -> None:
-    """Put the clone back: HEAD and tracked files at `head`, and the files in `paths` that `before` did not list
-    removed (they are what the publish added)."""
-    _git(repo, "reset", "-q", "--hard", head)
-    for rel in paths:
-        if rel in before:
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _rel(repo: Path, value) -> str | None:
+    """`value` (a path a destination reported, absolute or relative to the clone) as a path inside the clone, or None
+    when it is not in it."""
+    root = repo.resolve()
+    p = Path(str(value)).expanduser()
+    full = p if p.is_absolute() else root / p
+    try:
+        return (full.parent.resolve() / full.name).relative_to(root).as_posix()
+    except (ValueError, OSError):
+        return None
+
+
+def reported(repo: Path, record: dict) -> set[str] | None:
+    """The clone paths a destination says it wrote: its record's `path`, `images_copied`, `images` and `written`, plus
+    the WebP and -400/-800 copies the site's image script makes beside each image (`<stem>.webp`,
+    `<stem>-400.webp`, `<stem>-800.webp`). None when the record names no file at all."""
+    if not any(k in record for k in ("path", "images_copied", "images", "written")):
+        return None
+    raw = [record.get("path")] if record.get("path") else []
+    for key in ("images_copied", "images", "written"):
+        raw += [v for v in (record.get(key) or []) if v]
+    out: set[str] = set()
+    for value in raw:
+        rel = _rel(repo, value)
+        if rel is None:
             continue
+        out.add(rel)
+        r = Path(rel)
+        if r.suffix.lower() in IMAGE_EXT:
+            for name in (f"{r.stem}.webp", f"{r.stem}-400.webp", f"{r.stem}-800.webp"):
+                out.add((r.parent / name).as_posix())
+    return out
+
+
+def _tracked(repo: Path, paths: list[str]) -> list[str]:
+    if not paths:
+        return []
+    p = _git(repo, "ls-files", "-z", "--", *paths)
+    return sorted(x for x in p.stdout.split("\0") if x) if p.returncode == 0 else []
+
+
+def _added(repo: Path, before, files) -> list[str]:
+    """The untracked files the publish added: of `files` (what it reported) when known, else every untracked file
+    that `before` did not list, except dotfiles (no destination writes one; another program's temp file might be)."""
+    now = snapshot(repo)
+    seen = set(before or ())
+    pool = [p for p in (files if files is not None else now) if p in now and p not in seen]
+    if files is None:
+        pool = [p for p in pool if not Path(p).name.startswith(".")]
+    return sorted(set(pool) - set(_tracked(repo, pool)))
+
+
+def restore(repo: Path, head: str, before, files=None) -> None:
+    """Put the clone back: HEAD and tracked files at `head`, and the untracked files the publish added removed
+    (`_added`: of `files` when known)."""
+    added = _added(repo, before, files)
+    _git(repo, "reset", "-q", "--hard", head)
+    for rel in added:
         f = repo / rel
-        if f.is_file() and _git(repo, "ls-files", "--error-unmatch", "--", rel).returncode != 0:
+        if f.is_file():
             f.unlink()
 
 
@@ -204,7 +276,7 @@ def requester_name() -> str:
     return identity.user()
 
 
-def commit_and_push(repo: Path, name: str, paths: list[str], message: str, head: str) -> str:
+def commit_and_push(repo: Path, name: str, paths: list[str], message: str, head: str, marker=None) -> str:
     """Commit exactly `paths` and push to `name`; the new commit's sha. One rebase and push more when the remote
     moved. PushError after putting HEAD back at `head` when the commit, the rebase or the push fails."""
     a = _git(repo, "add", "-A", "--", *paths)
@@ -212,6 +284,8 @@ def commit_and_push(repo: Path, name: str, paths: list[str], message: str, head:
     if c.returncode != 0:
         _git(repo, "reset", "-q", head)
         raise PushError(f"{MARK}git commit failed in {repo}: {_err(c)}. Nothing was published")
+    if marker is not None:
+        marker.update(commit=_head(repo))
     remote = _remote(repo, name)
     p = _git(repo, "push", remote, f"HEAD:refs/heads/{name}")
     if p.returncode != 0:
@@ -226,6 +300,113 @@ def commit_and_push(repo: Path, name: str, paths: list[str], message: str, head:
             raise PushError(f"{MARK}the push to {remote} was refused twice: {_err(p)}. Nothing was published; "
                             f"publish again")
     return _head(repo)
+
+
+class Marker:
+    """`<git dir>/dockitchen-publish.marker`: present while a publish holds the clone, gone when it ends cleanly
+    (pushed, or failed and put back). One left behind means a publish was killed part way; `recover` reads it."""
+
+    def __init__(self, git_dir: Path):
+        self.path = git_dir / MARKER
+        self.data: dict = {}
+
+    def read(self) -> dict | None:
+        if not self.path.exists():
+            return None
+        try:
+            got = json.loads(self.path.read_text())
+            return got if isinstance(got, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def update(self, **values) -> None:
+        self.data.update(values)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(self.data, sort_keys=True))
+        os.replace(tmp, self.path)
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
+        self.data = {}
+
+
+RECOVERY = ("To recover by hand on the server, in {repo}: `git rebase --abort` if a rebase is in progress, "
+            "`git status` and `git log {remote}/{name}..HEAD` to see what is there, keep or push anything that is "
+            "not a DocKitchen publish, then `git reset --hard {remote}/{name}` and remove {marker}")
+
+
+def _own(repo: Path, sha: str) -> bool:
+    body = _git(repo, "log", "-1", "--format=%B", sha).stdout
+    return any(ln.startswith(f"{TRAILER}:") for ln in body.splitlines())
+
+
+def recover(repo: Path, git_dir: Path, name: str) -> bool:
+    """Clean up after a publish that was cancelled or killed part way (its marker is still in the git dir), or after
+    a rebase or `index.lock` it left behind. True when there was something to clean. PushError, with the recovery
+    steps, when the clone holds a commit this tool did not make (never discarded) or cannot be put right."""
+    marker = Marker(git_dir)
+    left = marker.read()
+    rebasing = (git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists()
+    index_lock = git_dir / "index.lock"
+    stale_lock = index_lock.exists() and (left is not None or time.time() - index_lock.stat().st_mtime
+                                          > STALE_INDEX_LOCK_S)
+    if left is None and not rebasing and not stale_lock:
+        return False
+    remote = _remote(repo, name)
+    steps = RECOVERY.format(repo=repo, remote=remote, name=name, marker=marker.path)
+
+    def fail(why: str):
+        raise PushError(f"{MARK}the website clone at {repo} was left part way by an earlier publish and {why}. "
+                        f"Nothing was published. {steps}")
+    if stale_lock:
+        index_lock.unlink(missing_ok=True)
+    if rebasing:
+        if _git(repo, "rebase", "--abort").returncode != 0:
+            _git(repo, "rebase", "--quit")
+    if left is None:            # no publish of ours was cut short: sync's own checks refuse anything else
+        return True
+    cur = _git(repo, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
+    if cur != name:
+        fail(f"is on {cur or 'a detached HEAD'}, not {name}")
+    f = _git(repo, "fetch", remote, name)
+    if f.returncode != 0:
+        fail(f"the fetch from {remote} failed ({_err(f)})")
+    upstream = f"refs/remotes/{remote}/{name}"
+    if _git(repo, "rev-parse", "-q", "--verify", upstream).returncode != 0:
+        upstream = "FETCH_HEAD"
+    ahead = _lines(_git(repo, "rev-list", f"{upstream}..HEAD"))
+    foreign = [c for c in ahead if not _own(repo, c)]
+    if foreign:
+        fail(f"has {len(foreign)} commits that are not DocKitchen publishes and are not on {remote}/{name}")
+    # Killed before the destination ran (no `before`), nothing was written; else the files it added go too.
+    added = _added(repo, left["before"], left.get("files")) if "before" in left else []
+    target = upstream if ahead else "HEAD"
+    if _git(repo, "reset", "-q", "--hard", target).returncode != 0:
+        fail("git reset failed")
+    for rel in added:
+        p = repo / rel
+        if p.is_file():
+            p.unlink()
+    marker.clear()
+    return True
+
+
+@contextlib.contextmanager
+def _term_raises():
+    """Turn SIGTERM (how a job is cancelled) into Cancelled for the block, so the clone is put back before the
+    process ends; a second SIGTERM is ignored while that happens. Only in the main thread (where signals land)."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def handler(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise Cancelled("the publish was cancelled; the website clone was put back and nothing was published")
+    old = signal.signal(signal.SIGTERM, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, old)
 
 
 def publish(dest, doc, settings: dict, *, publisher: str, doc_name: str, target: str):
@@ -243,22 +424,50 @@ def publish(dest, doc, settings: dict, *, publisher: str, doc_name: str, target:
         raise PushError(f"{MARK}the website clone {repo} is not there (clone the website repo there first). "
                         f"Nothing was published")
     check_tools(repo)
-    with lock(repo):
-        head = sync(repo, name)
+    with lock(repo) as git_dir, _term_raises():
+        recover(repo, git_dir, name)
+        marker = Marker(git_dir)
+        marker.update(pid=os.getpid(), doc=doc_name, branch=name, head=_head(repo), phase="sync")
+        try:
+            head = sync(repo, name)
+        except PushError as e:
+            if not isinstance(e, Cancelled):
+                marker.clear()      # sync put the clone back itself
+            raise                   # cancelled part way: the marker stays and the next publish cleans up
         before = snapshot(repo)
-        changed: list[str] = []
+        marker.update(head=head, before=sorted(before), phase="write")
+        files: set[str] | None = None
         try:
             result = dest.publish(doc, settings)
+            files = reported(repo, result.record)
             changed = written(repo, before)
-            if not changed:
+            if files is None:
+                if changed:
+                    raise PushError(f"{MARK}the destination did not say which files it wrote, so none were "
+                                    f"committed. Nothing was published")
+                files = set()
+            marker.update(files=sorted(files), phase="commit")
+            strays = [p for p in changed if p not in files]
+            touched = _tracked(repo, strays)
+            if touched:
+                raise PushError(f"{MARK}files this publish did not write changed in the website clone at {repo} "
+                                f"while it ran ({', '.join(touched[:5])}). Nothing was published; find out what "
+                                f"writes there and publish again")
+            now = snapshot(repo)
+            stage = sorted(p for p in files if p in now)    # differs from HEAD: new, changed or deleted
+            if not stage:
                 record = {**result.record, "pushed": False, "note": "nothing changed in the website; nothing to push"}
+                marker.clear()
                 return type(result)(result.target, record)
-            message = f"Publish {doc_name} to {target} (requested by {requester_name()})"
-            sha = commit_and_push(repo, name, changed, message, head)
+            message = (f"Publish {doc_name} to {target} (requested by {requester_name()})\n\n"
+                       f"{TRAILER}: {target}")
+            sha = commit_and_push(repo, name, stage, message, head, marker)
         except BaseException:
-            restore(repo, head, before, changed or written(repo, before))
+            restore(repo, head, before, sorted(files) if files is not None else None)
+            marker.clear()
             raise
-    record = {**result.record, "pushed": True, "site_commit": sha, "branch": name, "files": changed,
+        marker.clear()
+    record = {**result.record, "pushed": True, "site_commit": sha, "branch": name, "files": stage,
               "note": f"pushed to {name}; {DEPLOYS}"}
     url = page_url(result.record, settings, target)
     if url:

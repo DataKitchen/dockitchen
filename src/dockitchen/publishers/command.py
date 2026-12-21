@@ -15,6 +15,7 @@ exactly the argv, the secret names and these files (links followed; a file that 
 the workspace and org pack is refused). Anything the command imports that is not listed is not covered: list everything."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -34,6 +35,21 @@ def secret_names(settings: dict) -> list[str]:
     """The `secret` setting as a list of names (empty when there is none)."""
     s = settings.get("secret")
     return [] if s is None else [s] if isinstance(s, str) else list(s) if isinstance(s, list) else [s]
+
+
+def server_secrets(target: str | None) -> dict[str, str]:
+    """The values, from this process's environment, of the variables destination `target`'s `secret` setting names:
+    only names it lists, only those starting with SECRET_PREFIX (a destination file is workspace content and must not
+    reach the session key or a model's API key), only those that are set. The server hands these to a publish job's
+    worker and to the Publish box's dry-run check; nothing prints the values."""
+    if not target:
+        return {}
+    try:
+        from dockitchen.engine import templates_lib as tl
+        names = secret_names(tl.load_destination(target).get("settings") or {})
+    except Exception:       # noqa: BLE001 - the publish itself says what is wrong with the destination
+        return {}
+    return {n: os.environ[n] for n in names if isinstance(n, str) and n.startswith(SECRET_PREFIX) and os.environ.get(n)}
 
 
 def secret_problems(settings: dict) -> list[str]:
@@ -76,6 +92,36 @@ def _kill(proc: subprocess.Popen) -> None:
             proc.wait(timeout=REAP_TIMEOUT)
         except subprocess.TimeoutExpired:
             pass
+
+
+RESULT_PREFIX = "DOCKITCHEN_RESULT "
+
+
+def _https(value) -> bool:
+    return isinstance(value, str) and value.startswith("https://") and len(value) > 8 and not any(c.isspace()
+                                                                                                 for c in value)
+
+
+def command_result(stdout: str) -> dict:
+    """What a command says it published, from its standard output: a line `DOCKITCHEN_RESULT {"url": ..., "path":
+    ...}` (JSON with only those keys; the last such line counts; `url` must be https), else a last line that is
+    exactly an https URL. {} when it says neither, or says it wrongly (anything else is ignored)."""
+    lines = [ln.strip() for ln in (stdout or "").splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        if not ln.startswith(RESULT_PREFIX):
+            continue
+        try:
+            data = json.loads(ln[len(RESULT_PREFIX):])
+        except ValueError:
+            return {}
+        if not isinstance(data, dict) or not data or set(data) - {"url", "path"}:
+            return {}
+        if "url" in data and not _https(data["url"]):
+            return {}
+        if "path" in data and not (isinstance(data["path"], str) and data["path"].strip()):
+            return {}
+        return {k: str(v) for k, v in data.items()}
+    return {"url": lines[-1]} if lines and _https(lines[-1]) else {}
 
 
 class CommandDestination:
@@ -138,7 +184,8 @@ class CommandDestination:
         proc = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
         if proc.returncode != 0:
             raise ValueError(f"{argv[0]} exited {proc.returncode}: {_tail(proc.stderr, 20) or '(no stderr)'}")
-        return PublishResult(target="command", record={"exit": 0, "stdout": _tail(proc.stdout, 20)})
+        return PublishResult(target="command", record={"exit": 0, "stdout": _tail(proc.stdout, 20),
+                                                       **command_result(proc.stdout)})
 
 
 DESTINATION = CommandDestination

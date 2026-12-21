@@ -118,13 +118,14 @@ def _check_files(argv: list[str], files: dict[str, str | bytes]) -> None:
                 raise ApiError(500, f"internal: {m.group(0)} cannot be resolved")
 
 
-def run_cli(argv: list[str], files: dict[str, str | bytes] | None = None, raise_on_error: bool = True) -> dict:
+def run_cli(argv: list[str], files: dict[str, str | bytes] | None = None, raise_on_error: bool = True,
+            extra_env: dict[str, str] | None = None) -> dict:
     """Run `dockitchen --json <argv>` in a child process: the command's JSON object. An object with `error` raises
-    ApiError (400 when the command exited 2, else 409) unless `raise_on_error=False`."""
+    ApiError (400 when the command exited 2, else 409) unless `raise_on_error=False`. `extra_env`: see run_sync."""
     files = dict(files or {})
     _check_files(argv, files)
     try:
-        obj = mcp_tools.run_sync(list(argv), root(), files, current_requester.get())
+        obj = mcp_tools.run_sync(list(argv), root(), files, current_requester.get(), extra_env=extra_env)
     except (mcp_tools.ArgError, OSError) as e:
         raise ApiError(500, f"the command could not run: {e}") from None
     if "error" in obj and raise_on_error:

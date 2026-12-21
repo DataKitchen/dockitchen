@@ -296,10 +296,27 @@ def test_publish_push_needs_a_git_clone(tmp_path):
     ("publish: {push: 'main; rm -rf'}\n", "publish.push must be off or a branch name"),
     ("publish: {site_repo: /x, branch: main}\n", "publish: unknown keys"),
     ("publish: main\n", "publish: must be a mapping"),
+    ("publish: {push: true}\n", "publish.push must be off or a branch name"),
+    ("publish: {push: 3}\n", "publish.push must be off or a branch name"),
+    ("publish: {push: HEAD}\n", "publish.push must be off or a branch name"),
+    ("publish: {push: 'a..b'}\n", "publish.push must be off or a branch name"),
+    ("publish: {push: x.lock}\n", "publish.push must be off or a branch name"),
 ])
 def test_bad_publish_setting_refused(tmp_path, raw, msg):
     with pytest.raises(ValueError, match=msg):
         config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
+
+
+def test_publish_site_repo_must_be_a_clone_of_its_own(tmp_path):
+    """A folder inside another repo (the workspace, say) is refused: the server would push that repo."""
+    import subprocess
+    repo = tmp_path / "ws"
+    (repo / "sub").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    base = f"state_dir: {tmp_path}/s\nsingle_user: true\n"
+    with pytest.raises(ValueError, match="folder inside the git repo"):
+        config.validate(config.load(ns(write(tmp_path, base + f"publish: {{push: main, site_repo: {repo}/sub}}\n")),
+                                    {}))
 
 
 def test_site_repo_setting_reaches_workers_and_the_workspace(tmp_path, monkeypatch):

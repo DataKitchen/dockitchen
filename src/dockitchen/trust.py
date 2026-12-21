@@ -765,6 +765,8 @@ def _list(args) -> int:
                 rows.append((CodeItem(str(entry.get("kind") or "?"), Path(p).name, p,
                                       str(entry.get("source") or "?"), sha, ""), "approved"))
     rows += [(i, "pending") for i in pend]
+    seen = {i.sha256 for i in pend}
+    rows += [(i, "pending") for i in unapproved_destinations() if i.sha256 not in seen]
     for i, status in rows:
         print(f"{i.sha256[:12]}  {i.kind}  {i.source}  {i.path}  {status}")
     if not rows:
@@ -831,9 +833,54 @@ def _audit_items(file: Path) -> tuple[list[CodeItem], list[dict]]:
     return _unique(items), refused
 
 
+def _destination_command(dest: dict) -> CodeItem | None:
+    """A `how: command` destination's trust item, the very one a publish asks for (publish_queue._unapproved); None
+    for any other destination."""
+    settings = dest.get("settings") or {} if isinstance(dest, dict) else {}
+    argv = settings.get("argv") if isinstance(settings, dict) else None
+    if dest.get("how") != "command" or not isinstance(argv, list) or not argv \
+            or not all(isinstance(a, str) for a in argv):
+        return None
+    return command_destination_item(argv, settings)
+
+
+def destination_item(name: str) -> CodeItem:
+    """`trust approve --destination <name>`: the command destination's item. ValueError when there is no such
+    destination or it does not run a command."""
+    from dockitchen.engine import templates_lib as tl
+    try:
+        dest = tl.load_destination(name)
+    except Exception as e:      # noqa: BLE001 - named in the message
+        raise ValueError(f"no destination {name!r}: {e}") from None
+    item = _destination_command(dest)
+    if item is None:
+        raise ValueError(f"destination {name!r} does not run a command (how: {dest.get('how')}); nothing to approve")
+    return item
+
+
+def unapproved_destinations() -> list[CodeItem]:
+    """The workspace's and pack's command destinations nobody approved: what the Publish box shows as Needs
+    approval, so `trust list --pending` lists them too."""
+    from dockitchen.engine import templates_lib as tl
+    out: list[CodeItem] = []
+    try:
+        names = tl.list_destinations()
+    except Exception:       # noqa: BLE001 - no workspace or a broken one: nothing to list
+        return []
+    for name in names:
+        try:
+            item = _destination_command(tl.load_destination(name))
+        except Exception:   # noqa: BLE001 - a broken or retired destination file asks nothing
+            continue
+        if item is not None and not approved(item):
+            out.append(item)
+    return out
+
+
 def _guess(path: Path) -> CodeItem:
-    """A file named on the command line: the pending item at that path when there is one, else a python step (a .py
-    file), a step plugin (a plugin.yaml) or a file, from where it lives."""
+    """A file named on the command line: the pending item at that path when there is one; a command destination's
+    file (a destinations/*.yaml with `how: command`) is that destination's command item, as a publish asks for it;
+    else a python step (a .py file), a step plugin (a plugin.yaml) or a file, from where it lives."""
     root = _root()
     real = str(path.resolve())
     if root is not None:
@@ -842,25 +889,38 @@ def _guess(path: Path) -> CodeItem:
                 now = current(rec)
                 if now is not None:
                     return now
+    if path.suffix in (".yaml", ".yml") and path.name != "plugin.yaml":
+        try:
+            dest = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (yaml.YAMLError, UnicodeDecodeError):
+            dest = None
+        item = _destination_command(dest) if isinstance(dest, dict) else None
+        if item is not None:
+            return item
     kind = "python-step" if path.suffix == ".py" else "step-plugin" if path.name == "plugin.yaml" else "python-step"
     return item_for_file(kind, path, source_of(path))
 
 
 def _approve(args) -> int:
-    modes = sum(bool(x) for x in (args.paths, args.pending, args.from_audit, args.sha))
+    modes = sum(bool(x) for x in (args.paths or args.destination, args.pending, args.from_audit, args.sha))
     if modes != 1:
-        print("dockitchen trust approve: name the files, or --pending, or --from-audit <file> (one of them)",
-              file=sys.stderr)
+        print("dockitchen trust approve: name the files or --destination, or --pending, or --from-audit <file> "
+              "(one of them)", file=sys.stderr)
         return 2
     items: list[CodeItem] = []
     refused: list[dict] = []
     root = _root()
-    if args.paths:
+    if args.paths or args.destination:
         for p in args.paths:
             try:
                 items.append(_guess(Path(p).expanduser()))
             except OSError as e:
                 refused.append({"path": p, "reason": f"cannot read it: {e.strerror or e}"})
+        for name in args.destination or []:
+            try:
+                items.append(destination_item(name))
+            except ValueError as e:
+                refused.append({"path": name, "reason": str(e)})
     elif args.from_audit:
         try:
             items, refused = _audit_items(Path(args.from_audit).expanduser())
@@ -928,6 +988,8 @@ def main(argv: list[str] | None = None) -> int:
     ap_.add_argument("paths", nargs="*", metavar="PATH", help="files to approve as they are now")
     ap_.add_argument("--pending", action="store_true", help="everything this workspace refused, unchanged since")
     ap_.add_argument("--from-audit", metavar="FILE", help="the runs_code list of dockitchen audit --json")
+    ap_.add_argument("--destination", action="append", metavar="NAME",
+                     help="a command destination by name (repeatable), as its publish asks for it")
     ap_.add_argument("--sha", action="append", metavar="SHA256",
                      help="a pending item by its sha256 (repeatable); refused when its file changed since")
     ap_.add_argument("--yes", action="store_true", help="approve without asking (needed when not on a terminal)")

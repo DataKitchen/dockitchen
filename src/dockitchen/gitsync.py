@@ -3,11 +3,12 @@
 The workspace file's `git: {sync: manual|auto}` decides (default manual). The file that counts is the nearest
 `dockitchen.workspace.yaml` at or above the repo's folder; with none, sync is manual.
 
-- `before_change(root)`: with `auto` and an upstream, `git pull --ff-only` before a change is written. When that
-  stops because the branch has diverged (the remote has commits this clone lacks, and this clone has commits the
-  remote lacks), the local commits are rebased onto the upstream (`--autostash`) and the command goes on. A rebase that
-  conflicts is undone (the clone exactly as it was) and fails naming the conflicting paths. On a server
-  ($DOCKITCHEN_SERVER) the commits the upstream lacks are then pushed, so a clone that fell behind catches up.
+- `before_change(root)`: with `auto` and an upstream, `git fetch` then `merge --ff-only` before a change is
+  written (a fetch that fails stops there). When that stops because the branch has diverged (the remote has commits
+  this clone lacks, and this clone has commits the remote lacks), the local commits are rebased onto the upstream
+  (`--autostash`) and the command goes on. A rebase that conflicts is undone (the clone exactly as it was) and fails
+  naming the conflicting paths. On a server ($DOCKITCHEN_SERVER) the commits the upstream lacks are then pushed, so a
+  clone that fell behind catches up.
 - `commit(root, paths, message)`: commits exactly these paths with the user's own git identity. When
   `$DOCKITCHEN_REQUESTED_BY` is set (or `requested_by` is given), the message ends with `Requested-by: <value>`.
 - `after_commit(root, sha)`: with `auto`, pushes, but only when the one commit ahead of the upstream is `sha`. Other
@@ -69,10 +70,15 @@ def _err(p: subprocess.CompletedProcess) -> str:
 
 
 def _first(p: subprocess.CompletedProcess) -> str:
-    """git's first line of error (hints dropped, secrets scrubbed): for a refused push, the remote's own reason."""
+    """git's first line of error for an alert (secrets scrubbed): for a refused push, the remote's own reason (its
+    `remote:` lines). git's own `To <remote url>`, `error: failed to push` and `hint:` lines are never it: they
+    carry the remote's address and no reason (sitepush._err keeps the same rule)."""
     from dockitchen import jsonout
-    lines = [ln.strip() for ln in (p.stderr or p.stdout).splitlines() if ln.strip() and not ln.startswith("hint:")]
-    return jsonout.scrub(lines[0])[:300] if lines else ""
+    lines = [ln.strip() for ln in (p.stderr or p.stdout).splitlines() if ln.strip()]
+    lines = [ln for ln in lines if not ln.startswith(("hint:", "To ", "error: failed to push"))]
+    said = [x for x in (ln.removeprefix("remote:").strip() for ln in lines if ln.startswith("remote:")) if x]
+    pick = " ".join(said) if said else (lines[0] if lines else "")
+    return jsonout.scrub(pick)[:300]
 
 
 @contextlib.contextmanager
@@ -188,7 +194,10 @@ def before_change(root: Path | str, mode: str | None = None, push: bool = True) 
     SyncError when it fails. The engine's generated Library files are put back to HEAD first (drop_generated): the
     command rebuilds them, and a stale local copy must not block the pull. On a server the commits the upstream lacks
     are pushed after (_server_push_ahead), unless `push` is False (`dockitchen sync`, which pushes on its own)."""
-    if (mode or sync_mode(root)) != "auto" or _upstream(root) is None:     # no upstream: nothing to pull from
+    if (mode or sync_mode(root)) != "auto":
+        return
+    _no_rebase_left(root)
+    if _upstream(root) is None:     # no upstream: nothing to pull from
         return
     drop_generated(root)
     _pull(root, lambda p: f"pull failed: {_err(p)}; resolve it in {root} (git status), then retry")
@@ -196,10 +205,27 @@ def before_change(root: Path | str, mode: str | None = None, push: bool = True) 
         _server_push_ahead(root)
 
 
+def _no_rebase_left(root) -> None:
+    """SyncError (recorded for the alert) when a rebase is in progress: one a killed command left behind leaves the
+    branch detached, and committing there would never be pushed or noticed."""
+    gd = _run(root, "rev-parse", "--absolute-git-dir").stdout.strip()
+    if gd and ((Path(gd) / "rebase-merge").exists() or (Path(gd) / "rebase-apply").exists()):
+        msg = (f"a rebase is in progress in {root} (perhaps left by a command that was stopped); nothing was written. "
+               f"Finish it or run git rebase --abort there, then retry")
+        _note(root, "pull", msg)
+        raise SyncError(msg)
+
+
 def _pull(root, failed) -> None:
-    """`pull --ff-only`; when it stops because the branch has diverged, _rebase_onto_upstream. Any other failure raises
-    SyncError(failed(the pull's process)). A pull that ends up to date takes back a recorded pull failure."""
-    p = _run(root, "pull", "--ff-only")
+    """`fetch`, then `merge --ff-only @{u}`; when that stops because the branch has diverged, _rebase_onto_upstream.
+    A fetch that fails raises SyncError(failed(its process)) before anything else, so a stale upstream is never
+    rebased onto or counted as a pull that worked; so does any other failure. A pull that ends up to date takes back
+    a recorded pull failure."""
+    up = _upstream(root)
+    f = _run(root, "fetch", up[0]) if up else _run(root, "fetch")
+    if f.returncode != 0:
+        raise SyncError(failed(f))
+    p = _run(root, "merge", "--ff-only", "@{u}")
     if p.returncode != 0:
         if not _diverged(root):
             raise SyncError(failed(p))

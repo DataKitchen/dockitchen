@@ -225,9 +225,12 @@ def _publish(raw: Any) -> PublishSetting:
     if unknown:
         raise ValueError(f"publish: unknown keys {sorted(unknown)}")
     push = raw.get("push", "off")
-    push = "off" if push is False else str(push).strip()
-    from dockitchen import sitepush
-    if push != "off" and not sitepush.BRANCH_RE.fullmatch(push):
+    if push is False or push is None:
+        push = "off"
+    if not isinstance(push, str):       # `push: true` (YAML) would otherwise become the branch "True"
+        raise ValueError(f"publish.push must be off or a branch name such as main, not {push!r}")
+    push = push.strip()
+    if push != "off" and not _branch_ok(push):
         raise ValueError(f"publish.push must be off or a branch name such as main, not {push!r}")
     return PublishSetting(site_repo=_path(raw.get("site_repo")), push=push)
 
@@ -341,8 +344,19 @@ def validate(cfg: ServerConfig) -> None:
     validate_prices(cfg)
 
 
+def _branch_ok(name: str) -> bool:
+    """A plain branch name git accepts (`git check-ref-format --branch`): not HEAD, `a..b`, `x.lock` and the like."""
+    import subprocess
+    from dockitchen import portable, sitepush
+    if not sitepush.BRANCH_RE.fullmatch(name) or name == "HEAD" or name.startswith("-"):
+        return False
+    p = subprocess.run([portable.exe("git"), "check-ref-format", "--branch", name], capture_output=True, text=True)
+    return p.returncode == 0 and p.stdout.strip() == name
+
+
 def validate_publish(cfg: ServerConfig) -> None:
-    """`publish.push` needs `publish.site_repo`, and the clone must be a git work tree whose `origin` exists."""
+    """`publish.push` needs `publish.site_repo`, and that folder must be the top of a git clone (not a folder inside
+    another repo, such as the workspace)."""
     pub = cfg.publish
     if pub.push == "off":
         return
@@ -351,10 +365,13 @@ def validate_publish(cfg: ServerConfig) -> None:
     import subprocess
     from dockitchen import portable
     repo = pub.site_repo.expanduser()
-    p = subprocess.run([portable.exe("git"), "-C", str(repo), "rev-parse", "--is-inside-work-tree"],
+    p = subprocess.run([portable.exe("git"), "-C", str(repo), "rev-parse", "--show-toplevel"],
                        capture_output=True, text=True) if repo.is_dir() else None
-    if p is None or p.returncode != 0 or p.stdout.strip() != "true":
+    if p is None or p.returncode != 0 or not p.stdout.strip():
         raise ValueError(f"publish.site_repo {repo} is not a git clone: clone the website repo there first")
+    if Path(p.stdout.strip()).resolve() != repo.resolve():
+        raise ValueError(f"publish.site_repo {repo} is a folder inside the git repo at {p.stdout.strip()}, not a clone "
+                         f"of its own: clone the website repo there")
 
 
 def publish_env(cfg: ServerConfig) -> dict[str, str]:

@@ -42,6 +42,8 @@ A destination file (`<destinations>/<name>.yaml`) also reads these keys, besides
   and a destination naming it does not load.
 - `preview`: `linkedin` shows the Publish box a LinkedIn preview of the text, cut with "…see more" at 210
   characters. Default: no preview.
+- `website`: `true` makes a `how: command` destination's publish lock the document against deletes as a website
+  publish does. Default `false`. See [Command destinations](../server/publishing.md#command-destinations).
 
 When `$WRITER_DOCS` is set (a test sandbox), `$WRITER_DOCS/templates`, `$WRITER_DOCS/personas` and
 `$WRITER_DOCS/destinations` win over these three keys. Production never sets it.
@@ -317,7 +319,8 @@ stops and names `dockitchen org fetch`; nothing runs on the product's defaults. 
 ### `git`
 
 How DocKitchen shares its commits: `{sync: manual}` (the default) commits and leaves pulling and pushing to you;
-`{sync: auto}` pulls (`--ff-only`, rebasing local commits when the branch has diverged) before a change and pushes the one commit it just made, never other local commits.
+`{sync: auto}` pulls (`--ff-only`, rebasing local commits when the branch has diverged) before a change and pushes the one commit it just made, never other local commits. On a server, after
+such a rebase it pushes every local commit the remote lacks, so the clone catches up.
 With `auto`, every command that makes steps, `comment add|reply|resolve` and `claim|unclaim` do this themselves: they
 commit only their own files, so a session no longer commits after them. A push that is rejected while other work
 is staged in the checkout is not retried: the commit stays local until you push it. See

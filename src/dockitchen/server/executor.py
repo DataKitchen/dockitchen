@@ -336,7 +336,7 @@ class Executor:
             if not isinstance(rec, dict):
                 return
             if rec.get("site_sync_failed"):
-                self._alert_git_sync_failed(doc, name, str(rec.get("error") or ""))
+                self._alert_git_sync_failed(doc, name, str(rec.get("site_error") or rec.get("error") or ""))
             elif rec.get("pushed") is True:
                 self._untell(SITE_KEY)
         except Exception as e:      # noqa: BLE001 - the queue goes on
@@ -370,7 +370,10 @@ class Executor:
 
     def _save_told(self, told: dict[str, str]) -> None:
         import json
-        (Path(self.cfg.state_dir) / SYNC_TOLD).write_text(json.dumps(told, sort_keys=True))
+        mark = Path(self.cfg.state_dir) / SYNC_TOLD
+        tmp = mark.with_name(f"{mark.name}.{os.getpid()}.tmp")      # written whole, then renamed: a crash keeps the old
+        tmp.write_text(json.dumps(told, sort_keys=True))
+        os.replace(tmp, mark)
 
     def _tell_once(self, key: str, reason: str) -> bool:
         """Whether `reason` under `key` is new (and now remembered as told). False without notify rules."""
@@ -640,20 +643,11 @@ class Executor:
         return out
 
     def _destination_secrets(self, job: dict) -> dict[str, str]:
-        """The server's value of the variable a job's destination names as its `secret` setting, when the name starts
-        with `PUBLISH_` (anything else is never handed to a worker: a destination file is workspace content, and it
-        must not be able to ask for the session key or a model's API key) and the server has it."""
+        """The server's values of the `PUBLISH_` variables a job's destination names as its `secret` setting
+        (command.server_secrets, the same rule the Publish box's check uses)."""
+        from dockitchen.publishers.command import server_secrets
         target = next((a[5:] for call in job.get("calls") or [] for a in call if str(a).startswith("--to=")), None)
-        if not target:
-            return {}
-        try:
-            from dockitchen.engine import templates_lib as tl
-            name = (tl.load_destination(target).get("settings") or {}).get("secret")
-        except Exception:       # noqa: BLE001 - the publish itself says what is wrong with the destination
-            return {}
-        names = [name] if isinstance(name, str) else name if isinstance(name, list) else []      # a command takes a list
-        return {n: os.environ[n] for n in names
-                if isinstance(n, str) and n.startswith(PUBLISH_SECRET_PREFIX) and os.environ.get(n)}
+        return server_secrets(target)
 
     def _worker_env(self, backend: str, requester) -> dict[str, str]:
         """The worker's whole environment: `env.worker_env`'s allowlist for the job's backend, plus the credentials of
