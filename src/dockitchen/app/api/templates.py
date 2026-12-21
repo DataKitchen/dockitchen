@@ -1,6 +1,6 @@
 """The Templates API (Step 2.5, Task 5).
 
-    GET  /api/templates                          {templates: [summary]}
+    GET  /api/templates                          {templates: [summary], subscription: bool}
     GET  /api/templates/{template}               summary + {rules, shape, steps, plugins, inputs, versions, documents, comments}
     GET  /api/templates/{template}/like/{target} {doc, template, inputs}: the inputs document `target` was made with
     POST /api/templates/{template}/start         {inputs: {key: text}, title?, notes?, draft: bool, reviews: bool}
@@ -8,13 +8,17 @@
 
 A summary is `{name, label, version, description, category, destinations: [label], reviewers: [label], meta_line,
 calls (the first draft's model calls), calls_text, calls_draft (the same without the review round), extends, sample,
-used: {count, last_by}, title_key, notes_key, links_key}`; a template that does not load has `error` (and the same
+used: {count, last_by}, title_key, notes_key, links_key, estimate_usd}`; a template that does not load has `error` (and the same
 keys, empty). `title_key` and `notes_key` are the inputs the New document page's title and notes go to
 (`notes_inputs.title_and_notes_keys`; `notes_key` null when the template has no input for notes), `links_key` the
-input a link added there goes to (an input keyed `links`, else null).
+input a link added there goes to (an input keyed `links`, else null). `estimate_usd` (0.5.3): `calls_draft` writer-sized
+calls priced at the server's models (providers.estimate_usd), null when they bill a subscription (`subscription`: the
+server runs on claude-cli or codex-cli, so the first page says "on your Claude plan"), a model has no price, or the app
+has no server configuration.
 
 Starting: `title` and `notes` (the New document page, Step 2.6 plan B17) fill the title and notes inputs over
-`inputs`; a template with no notes input is a 400. `reviews: false` runs the first draft with `--no-review` and
+`inputs`, unless `inputs` names the title input itself: then `title` only names the document (the first page sends
+the whole prompt as the topic and its first sentence as the title); a template with no notes input is a 400. `reviews: false` runs the first draft with `--no-review` and
 estimates the draft-only calls. Reading writes nothing. Starting a document runs `dockitchen new` as a child
 process with the inputs in a file (`--inputs-file={file:inputs.yaml}`), never in argv, then, with `draft`, a background
 job: `add <doc> draft --scope=document --body-file={file:body.md}` and `run <doc> {step}`. A command error is a 400
@@ -139,7 +143,7 @@ def _sample(t: dict, docs: list[dict]) -> str:
     return ""
 
 
-def _summary(name: str, made: dict[str, list[dict]]) -> dict:
+def _summary(name: str, made: dict[str, list[dict]], models: dict[str, str] | None = None) -> tuple[dict, dict | None]:
     tl = _tl()
     docs = made.get(name, [])
     used = {"count": len(docs), "last_by": _last_by(docs) if docs else None}
@@ -148,19 +152,51 @@ def _summary(name: str, made: dict[str, list[dict]]) -> dict:
         dests = [d.get("label") or d["name"] for d in tl.resolve_destinations(t)]
         panel = list((t.get("review") or {}).get("panel") or [])
         calls = tl.call_count(t)["total"]
+        calls_draft = tl.call_count(tl.draft_only(t))["total"]
         title_key, notes_key = title_and_notes_keys(t)
         return {"name": name, "label": t["label"], "version": t["version"], "description": t.get("description", ""),
                 "category": tl.category(t),
                 "destinations": dests, "reviewers": [_humanize(r.rsplit("/", 1)[-1]) for r in panel],
                 "meta_line": _meta_line(t), "calls": calls, "calls_text": _calls_text(calls),
-                "calls_draft": tl.call_count(tl.draft_only(t))["total"],
+                "calls_draft": calls_draft, "estimate_usd": _estimate(models, calls_draft),
                 "extends": t.get("extends") or "", "sample": _sample(t, docs), "used": used,
                 "title_key": title_key, "notes_key": notes_key, "links_key": _links_key(t)}, t
     except tl.TemplateError as e:
         return {"name": name, "label": name, "version": None, "description": "", "category": "", "destinations": [],
                 "reviewers": [], "meta_line": "", "calls": 0, "calls_text": "", "calls_draft": 0, "extends": "",
                 "sample": "", "used": used, "title_key": None, "notes_key": None, "links_key": None,
-                "error": str(e)}, None
+                "estimate_usd": None, "error": str(e)}, None
+
+
+def _billing(req: Request | None) -> tuple[dict[str, str] | None, bool]:
+    """(role -> model the server's jobs use, whether that backend bills a subscription); (None, False) with no server
+    configuration."""
+    cfg = getattr(getattr(req, "server", None), "cfg", None) if req is not None else None
+    if cfg is None or not hasattr(cfg, "models"):
+        return None, False
+    import dataclasses
+
+    from dockitchen import backends, providers
+    from dockitchen.server import config as config_mod
+    from dockitchen.server import settings_models
+    try:
+        setting = settings_models.effective(cfg)
+        backend = config_mod.resolved_backend(dataclasses.replace(cfg, models=setting))
+    except (ValueError, OSError):
+        return None, False
+    if backends._canon(backend) in providers.SUBSCRIPTION_BACKENDS:
+        return None, True
+    return {r: settings_models.model_for(setting, r) for r in backends.ROLES}, False
+
+
+def _estimate(models: dict[str, str] | None, calls: int) -> float | None:
+    if not models:
+        return None
+    from dockitchen import providers
+    try:
+        return providers.estimate_usd(models, calls)
+    except Exception:  # noqa: BLE001 - a model string that does not parse gives no estimate, never an error
+        return None
 
 
 def _links_key(t: dict) -> str | None:
@@ -255,7 +291,8 @@ def list_all(req: Request) -> dict:
     tl = _tl()
     with bridge.reads():
         made = _made_from()
-        return {"templates": [_summary(n, made)[0] for n in tl.list_templates()]}
+        models, subscription = _billing(req)
+        return {"templates": [_summary(n, made, models)[0] for n in tl.list_templates()], "subscription": subscription}
 
 
 @route("GET", "/api/templates/{template}")
@@ -266,7 +303,7 @@ def one(req: Request) -> dict:
         if name not in tl.list_templates():
             raise ApiError(404, f"There is no template {name}.")
         made = _made_from()
-        out, t = _summary(name, made)
+        out, t = _summary(name, made, _billing(req)[0])
         docs = made.get(name, [])
         documents, notes = _documents(docs)
         out.update({"rules": [], "shape": "", "steps": [], "plugins": [], "inputs": [], "versions": _versions(docs),
@@ -343,12 +380,12 @@ def start(req: Request) -> dict:
             if notes_key is None:
                 raise ApiError(400, f"The template {t['label']} has no input for notes, so it cannot start from "
                                     "notes. Pick another template.")
-            if title is not None:
+            if title is not None and title_key not in given:
                 given[title_key] = title
             if notes is not None:
                 given[notes_key] = notes
         first = (t.get("inputs") or [{}])[0].get("key")
-        doc = free_name(slug(given.get(first, "") if first else ""))
+        doc = free_name(slug(title if title is not None else (given.get(first, "") if first else "")))
         calls = tl.call_count(t if reviews else tl.draft_only(t))["total"]
     bridge.check("doc", doc)
     inputs_text = yaml.safe_dump(dict(given), sort_keys=False, allow_unicode=True)

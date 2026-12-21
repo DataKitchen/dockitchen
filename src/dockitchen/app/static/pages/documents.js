@@ -2,7 +2,8 @@
    Text from the workspace reaches the DOM only through DK.el (textContent). The page re-draws on the `docs`, `doc`
    and `jobs` events (it subscribes itself, so the shell leaves it alone). The document menu items `Open`,
    `Unpublish…` (0.5.2: only for a document published to a destination that can unpublish, the row's `unpublish`) and
-   `Delete…` are registered here for every page that opens DK.docMenu. */
+   `Delete…` are registered here for every page that opens DK.docMenu. On a laptop server, once anything is published,
+   the Next card (DK.nextCard, 0.5.3) sits above the toolbar here and above the canvas. */
 (function () {
   'use strict';
   var el = DK.el;
@@ -312,6 +313,7 @@
       if (mine !== seq) return;
       data = r; loadError = null;
       redraw();
+      if (ui.body && ui.body.isConnected) DK.nextCard.place(DK.main, DK.main.querySelector(':scope > .toolbar'));
     }, function (e) {
       if (mine !== seq) return;
       if (!data) { loadError = (e && e.error) || 'The documents could not be read.'; redraw(); }
@@ -321,6 +323,51 @@
     if (menuOpen()) { setTimeout(function () { if (ui.body) redraw(); }, 800); return; }
     draw();
   }
+
+  // ---------- the Next card (0.5.3): on a laptop server, once any document has a live publish ----------
+  // Three docs links at the release the server runs (a `.dev` build: main). Its x hides it for good in this browser.
+  // DK.nextCard.place(parent, before) puts it in `parent` (the Documents page; the canvas's view, doc.js) or takes it out.
+  var NEXT_KEY = 'dk-next-dismissed', REPO = 'https://github.com/DataKitchen/dockitchen';
+  var NEXT = [['Invite a reviewer', 'docs/how-to/set-it-up-for-a-team.md'],
+              ['Connect a GitHub or GitLab repo', 'docs/how-to/connect-a-repo.md'],
+              ['Publish to your real site', 'docs/how-to/write-a-destination.md']];
+  function nextCard(w) {
+    var card = el('section', 'dk-next'), head = el('div', 'dk-next-head'), h = el('h2', null, 'Next steps');
+    h.id = 'dk-next-h' + (++nextSeq);
+    card.setAttribute('aria-labelledby', h.id);
+    var x = el('button', 'dk-next-x', '\u00d7');
+    x.type = 'button';
+    x.setAttribute('aria-label', 'Dismiss next steps');
+    x.onclick = function () { DK.store.set(NEXT_KEY, '1'); card.remove(); };
+    head.append(h, x);
+    var ref = w.version && !/\.dev/.test(w.version) ? 'v' + w.version : 'main', ul = el('ul');
+    NEXT.forEach(function (n) {
+      var a = el('a', null, n[0]), li = el('li');
+      a.href = REPO + '/blob/' + ref + '/' + n[1];
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      li.append(a);
+      ul.append(li);
+    });
+    card.append(head, ul);
+    return card;
+  }
+  var nextSeq = 0;
+  DK.nextCard = {
+    place: function (parent, before) {
+      if (DK.store.get(NEXT_KEY)) { var gone = parent.querySelector(':scope > .dk-next'); if (gone) gone.remove(); return; }
+      DK.workspace().then(function (w) {        // off laptop: the answer already on hand, and nothing more is asked
+        return w && w.laptop ? DK.workspace(true) : null;
+      }).then(function (w) {
+        if (!parent.isConnected) return;
+        var old = parent.querySelector(':scope > .dk-next');
+        var show = w && w.laptop && w.published_any && !DK.store.get(NEXT_KEY);
+        if (!show) { if (old) old.remove(); return; }
+        if (old) return;
+        parent.insertBefore(nextCard(w), before && before.parentNode === parent ? before : parent.firstChild);
+      }, function () { /* no answer: no card */ });
+    }
+  };
 
   // ---------- page ----------
   function render(main) {
@@ -363,6 +410,7 @@
     thead.append(hr); table.append(thead, body); wrap.append(table);
     var note = el('p', 'sub note'); note.setAttribute('role', 'status'); note.hidden = true;
     main.append(ph, tb, note, wrap);
+    DK.nextCard.place(main, tb);
 
     ui = { note: note, body: body, count: count, tpl: sel, search: search };
     search.oninput = function () { q = search.value; draw(); };

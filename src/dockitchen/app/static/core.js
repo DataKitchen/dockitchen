@@ -406,9 +406,19 @@
     window.addEventListener('popstate', function () { route(); });
   }
 
+  // ---------- the workspace answer (GET /api/workspace), kept for pages that need `laptop` ----------
+  var lastWs = null;
+  function workspace(fresh) {       // a promise of the answer; `fresh` asks again, else the last (or pending) one
+    if (lastWs && !fresh) return lastWs;
+    var p = api('/api/workspace');
+    lastWs = p;
+    p.catch(function () { if (lastWs === p) lastWs = null; });
+    return p;
+  }
+
   // ---------- workspace label (Design call 16c): name over "branch · state" ----------
   function workspaceLabel() {
-    api('/api/workspace').then(function (w) {
+    workspace(true).then(function (w) {
       $('#ws-name').textContent = w.name || '';
       var v = $('#app-ver'); if (v && w.version) { v.textContent = 'v' + w.version; v.parentNode.title = 'DocKitchen ' + w.version; }
       var g = w.git || {};
@@ -422,7 +432,7 @@
   window.DK = {
     el: el, api: api, page: page, go: go, on: on, off: off, emit: emit, docMenu: docMenu, closeMenus: closeMenus,
     hostAction: hostAction, hostActions: hostActions, docbar: docbar, jobsSlot: jobsSlot, theme: theme,
-    plural: plural, leftText: leftText, store: store, emptyState: emptyState, rerender: route,
+    plural: plural, leftText: leftText, store: store, emptyState: emptyState, rerender: route, workspace: workspace,
     current: function () { return current; },
     get main() { return $('#main'); }, get docView() { return $('#v-doc'); }
   };
@@ -433,7 +443,11 @@
     workspaceLabel();
     on('docs', workspaceLabel); on('site', workspaceLabel);
     started = true;
-    route();
+    // 0.5.3: a laptop server with no documents yet opens the first page at `/` (one prompt box, pages/new.js)
+    if (location.pathname !== '/') { route(); return; }
+    workspace().then(function (w) {
+      if (w && w.laptop && w.documents === 0 && location.pathname === '/') history.replaceState({}, '', '/new?first=1');
+    }, function () { /* no answer: the Documents page, as before */ }).then(route);
   }
   // always on DOMContentLoaded (after the deferred page scripts); only a script loaded after it starts at once
   if (document.readyState === 'complete') start(); else document.addEventListener('DOMContentLoaded', start);
