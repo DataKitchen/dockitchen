@@ -231,6 +231,16 @@ def _allowed_alias(rel: str, line: str) -> bool:
     return any(rel == f and line.strip().startswith(text) for f, text in LEGACY_ALIAS)
 
 
+# The one page about who built the product and why (docs/explanation/why-we-built-it.md) names the company and its
+# public website, and nothing else on the org list: no person, no internal tool, no customer.
+ORIGIN_PAGE = "docs/explanation/why-we-built-it.md"
+COMPANY = re.compile(r"datakitchen\.io(/[\w/-]*)?|datakitchen", re.I)
+
+
+def _company_only(rel: str, line: str) -> bool:
+    return rel == ORIGIN_PAGE and not ORG_WORDS.search(COMPANY.sub("", OWN_HOME.sub("", line)))
+
+
 def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
     out = []
     for folder in folders:
@@ -248,7 +258,7 @@ def shipped_hits(root: Path, folders=SHIPPED) -> list[str]:
             for no, line in enumerate(f.read_text().splitlines(), 1):
                 if no == 1 and f.suffix == ".py" and ATTRIBUTION.match(line):
                     continue
-                if ORG_WORDS.search(OWN_HOME.sub("", line)) and not _allowed_alias(rel, line):
+                if ORG_WORDS.search(OWN_HOME.sub("", line)) and not _allowed_alias(rel, line) and not _company_only(rel, line):
                     out.append(f"{rel}:{no}: {line.strip()[:100]}")
     return out
 
@@ -436,3 +446,13 @@ def test_internal_scan_catches_planted_detail(tmp_path):
     found = internal_hits(tmp_path, ["a.md"], ["Acme Pharma"])
     assert found == ["a.md:1: internal host", "a.md:2: tailnet name", "a.md:3: home folder", "a.md:4: Slack id",
                      "a.md:5: token", "a.md:7: listed name"]
+
+
+def test_the_origin_page_may_name_the_company_and_nothing_else(tmp_path):
+    """The why-we-built-it page names the company and its website; an internal word on it is still caught."""
+    page = tmp_path / ORIGIN_PAGE
+    page.parent.mkdir(parents=True)
+    page.write_text("The company publishes a lot.\nDataKitchen writes on datakitchen.io/answers/x/.\n")
+    assert shipped_hits(tmp_path, ["docs"]) == []
+    page.write_text("DataKitchen runs " + "Test" + "Gen here.\n")
+    assert len(shipped_hits(tmp_path, ["docs"])) == 1

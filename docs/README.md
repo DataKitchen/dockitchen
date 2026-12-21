@@ -1,5 +1,7 @@
 # DocKitchen docs
 
+Repeatable content, made by your team with AI. [Why we built it](explanation/why-we-built-it.md).
+
 ## Try it
 
 - [Install DocKitchen on your laptop](how-to/install-on-your-laptop.md): one line in a terminal, then
