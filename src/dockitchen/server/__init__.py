@@ -79,6 +79,16 @@ def _pause_hook() -> None:
         time.sleep(120)
 
 
+def _load_secrets(cfg: config_mod.ServerConfig) -> None:
+    """Laptop mode: the model keys in `<state dir>/secrets.env` (backend key names only) go into this process's
+    environment, which its workers inherit. The file wins over the shell: it is what the key screen saved. ValueError
+    when other people can read the file."""
+    if not cfg.laptop:
+        return
+    from dockitchen.server import laptop
+    os.environ.update(laptop.read_secrets(cfg.state_dir / laptop.SECRETS))
+
+
 def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     """Validate, lock the state dir, claim the port, load the keys, start Postgres, upgrade, build the executor.
     Raises ValueError, AlreadyRunning or PortTaken before anything is left running. The result is appended to `held`
@@ -94,6 +104,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
                     "workspace code runs without approval" if mode == "all"
                     else f"DOCKITCHEN_TRUST={mode} in the environment wins")
     os.environ.update(config_mod.publish_env(cfg))     # the site clone and push branch: this process and its workers
+    _load_secrets(cfg)
     from dockitchen.server import settings_models
     settings_models.check_overlay(cfg)       # warns when the admin's saved models are stale (B2)
     lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
@@ -294,11 +305,16 @@ def _ask_password(prompt: str) -> str:
 
 
 def _owner_and_admins(cfg: config_mod.ServerConfig) -> None:
-    """C25 step 2: the owner (asked on the terminal, only when no account exists: email, name and password), then the
-    configured admins."""
+    """C25 step 2: the owner (asked on the terminal, only when no account exists: email, name and password; in laptop
+    mode made from the computer's login without asking, and signed in by the launch link), then the configured
+    admins."""
     from dockitchen.server import accounts, db
     with db.session() as sess:
-        accounts.ensure_owner(sess, _ask_terminal, _ask_password)
+        if cfg.laptop:
+            from dockitchen.server import laptop
+            laptop.ensure_owner(sess)
+        else:
+            accounts.ensure_owner(sess, _ask_terminal, _ask_password)
         accounts.ensure_admins(sess, cfg.admins)
 
 

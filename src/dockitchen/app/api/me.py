@@ -19,9 +19,10 @@ from dockitchen.server import db
 from dockitchen.server.models import Account
 
 
-def show_welcome(account: Account | None) -> bool:
-    """Whether a page load should open the Welcome screen for `account`."""
-    if account is None or os.environ.get("DOCKITCHEN_TEST_NO_WELCOME") == "1":
+def show_welcome(account: Account | None, laptop: bool = False) -> bool:
+    """Whether a page load should open the Welcome screen for `account`. Never in laptop mode (`laptop: true`): the
+    first-run screens there are the key screen and the first page."""
+    if account is None or laptop or os.environ.get("DOCKITCHEN_TEST_NO_WELCOME") == "1":
         return False
     return not account.welcome_dismissed and not account.must_change_password
 
