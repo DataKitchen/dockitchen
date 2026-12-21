@@ -183,7 +183,7 @@ def _published(recs) -> tuple[str, dict] | None:
 
 
 def _links(recs) -> list[dict]:
-    """URL display (0.5.2): each live destination's https page address, [{target, label, url}]."""
+    """URL display (0.5.2): each live destination's page address (unpublish.is_page_url), [{target, label, url}]."""
     from dockitchen.library import publish_label
     from dockitchen.unpublish import live_links
     return [{**r, "label": publish_label(r["target"])} for r in live_links(recs)]

@@ -91,7 +91,7 @@ def site_repo() -> Path | None:
 
 def writes_site(publisher: str) -> bool:
     """Does `publisher` write into `site_repo`? The publishers the workspace or its org pack defines (`publishers:`)
-    do; the bundled ones (file, command, webhook, website) never do."""
+    do; the bundled ones (file, command, webhook, website, local-site) never do."""
     from dockitchen.workspace import current
     s = current()
     return s is not None and publisher in s.publishers

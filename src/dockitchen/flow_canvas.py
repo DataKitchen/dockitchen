@@ -894,7 +894,7 @@ def _published_to(doc: str) -> list[dict]:
     except Exception:  # noqa: BLE001
         return []
     from dockitchen.unpublish import live, live_links
-    urls = {r["url"] for r in live_links(data)}       # URL display (0.5.2): only a live https page address
+    urls = {r["url"] for r in live_links(data)}       # URL display (0.5.2): only a live page address (is_page_url)
     out = []
     for key, rec in live(data).items():
         if isinstance(rec, dict):

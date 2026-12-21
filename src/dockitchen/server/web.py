@@ -23,6 +23,12 @@ only, all under `middleware.PREVIEW_CSP`, a sandbox without `allow-same-origin`,
 as this origin. The capability is what lets the sandboxed page's own images, styles and scripts load: they arrive
 cross-site without the session cookie (`add_preview`).
 
+Laptop mode (`laptop: true`, 0.5.3) also serves the demo site at `/site/` (`add_site`): the build a `local-site`
+publish makes in `<state dir>/site` (publishers/local_site.py), read only, for the signed-in owner, with the same
+containment as the preview (`preview_file`: no listing, nothing outside the folder) and under `middleware.SITE_CSP`
+(no script at all, so a page there can never use the session). `start` builds it once when the workspace has
+`site/`. Off laptop `/site/` is a 404.
+
 The files of `static/` need a session too (they are served by `StaticFiles` behind `_Static`; a dot-file or a name
 outside `routes.PARAMS["path"]` is a 404, as in 2.5). The app's state is process-wide (`bridge` root, the event
 queue, the watcher): one instance per process, which is what `dockitchen serve` is.
@@ -57,6 +63,7 @@ LOG = logging.getLogger("dockitchen.server.web")
 SAFE = ("GET", "HEAD")
 PREVIEW = "/preview"
 PREVIEW_CAP = PREVIEW + "/c"        # + "/<cap>/<path>": what the preview's pages and subresources are served from
+SITE = "/site"                      # laptop mode's demo site (`add_site`)
 # Root-relative URLs in a preview page (`href="/answers/x/"`, never `//host/...`): the site is built to be served at
 # `/`, so the preview prefixes them with `/preview/c/<cap>` to keep the reader, and the page's own images, styles and
 # scripts, inside it. Attributes, srcset candidates, and CSS url() in a style attribute, an inline <style> or a .css file.
@@ -115,6 +122,7 @@ class Web:
     sessionmaker: object | None = None
     keys: object = None                 # the instance's `statedir.Keys` (the TOTP routes seal and sign with them)
     backoff: object = None              # the app's `ratelimit.Backoff` (wrong TOTP codes count against it)
+    demo_site: Path | None = None       # laptop mode: the folder served at `/site/` (`<state dir>/site`)
 
     @property
     def port(self) -> int:
@@ -413,6 +421,61 @@ def add_preview(app: FastAPI) -> None:
     app.add_api_route(PREVIEW, bare, name="preview:bare", **opts)
 
 
+def add_site(app: FastAPI) -> None:
+    """Laptop mode's demo site (0.5.3): `GET|HEAD /site/{path}` serves the file `path` names inside `web.demo_site`
+    (`preview_file`'s rules: a folder serves its `index.html`, a 307 adds a missing slash, never a listing, nothing
+    outside the folder) to a signed-in session (a page without one is a 303 to `/signin`). HTML and CSS get their
+    root-relative URLs prefixed with `/site`, since the site is built to be served at `/`. Other methods are 405;
+    `/site` is a 307 to `/site/`."""
+    def missing() -> Response:
+        return JSONResponse({"error": "no such page on your site"}, 404)
+
+    async def page(request: HttpRequest, path: str = "", ws=Depends(gate.require_session)) -> Response:
+        out = request.app.state.web.demo_site
+        found = await run_in_threadpool(preview_file, out, path) if out is not None else None
+        if found is None:
+            return missing()
+        target, folder = found
+        if folder and path and not path.endswith("/"):
+            query = request.url.query
+            return RedirectResponse(f"{SITE}/{quote(path)}/" + (f"?{query}" if query else ""), 307,
+                                    headers={"Cache-Control": "no-store"})
+        headers = {"Cache-Control": "private, no-cache"}
+        suffix = target.suffix.lower()
+        if suffix in (".html", ".htm", ".css"):
+            try:
+                text = await run_in_threadpool(target.read_text, encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = None
+            if text is not None and suffix == ".css":
+                return Response(rewrite_css(text, SITE), media_type="text/css; charset=utf-8", headers=headers)
+            if text is not None:
+                return Response(rewrite_html(text, SITE), media_type="text/html; charset=utf-8", headers=headers)
+        return FileResponse(target, headers=headers)
+
+    async def bare(request: HttpRequest, ws=Depends(gate.require_session)) -> Response:
+        return RedirectResponse(SITE + "/", 307, headers={"Cache-Control": "no-store"})
+
+    opts = {"methods": ["GET", "HEAD"], "include_in_schema": False}
+    app.add_api_route(SITE + "/{path:path}", page, name="site", **opts)
+    app.add_api_route(SITE, bare, name="site:bare", **opts)
+
+
+def build_demo_site(web: Web) -> bool:
+    """Laptop mode: build the workspace's `site/` into `web.demo_site` once (a `local-site` publish builds it again).
+    False, with one log line, when there is no `site/` or it did not build."""
+    from dockitchen import site_cli
+    src = web.root / site.SITE
+    if web.demo_site is None or not src.is_dir():
+        return False
+    try:
+        site_cli.build(src, web.demo_site)
+    except (site_cli.SiteError, OSError, ValueError) as e:
+        LOG.warning("your site did not build: %s", e)
+        return False
+    return True
+
+
 def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     """Add the web app's API routes, pages and `/static` to `app` (`app.state.web`). Call it before the MCP fallback
     is set; `start` and `stop` run in the app's lifespan."""
@@ -428,6 +491,9 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     for pattern in routes.PAGES:
         add_page(app, pattern)
     add_preview(app)
+    if cfg.laptop:
+        web.demo_site = Path(cfg.state_dir) / "site"
+        add_site(app)
     app.mount("/static", _Static(static), name="static")
 
 
@@ -446,6 +512,8 @@ def start(app: FastAPI) -> None:
         if site.build(web.root, out):
             web.site_out = out
             site.preview(out)
+    if web.demo_site is not None:   # laptop mode: `/site/` shows the site from the start
+        build_demo_site(web)
     if web.cfg.single_user:         # `dockitchen add` and friends print a link to the running app (app.json)
         web.previous = applink.live_record(web.root)
         applink.write(web.root, web)

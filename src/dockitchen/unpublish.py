@@ -31,6 +31,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
@@ -266,7 +267,7 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
     # Another live entry for the same destination that names the same post file (two versions published to one post)
     # is down too, so it is marked in the same write: leaving it live would show a page that is gone as Published.
     twins = [k for k, o in found_all if k != key and _same_file(o, rec)]
-    landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note") if k in r}
+    landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note", "local", "title") if k in r}
     try:
         mark(doc, key, sitepush.requester_name(), also=twins, site_commit=r.get("site_commit"))
     except (Refused, OSError, ValueError) as e:
@@ -281,9 +282,12 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
 
 
 def line(r: dict) -> str:
-    """The command's one line about a result."""
+    """The command's one line about a result. A `local-site` one (0.5.3) is plain: "<title> is no longer on your
+    site."."""
     if r.get("status") != "done":
         return f"failed {r.get('doc')} <- {r.get('target')}: {r.get('error')}"
+    if r.get("local"):
+        return f"{r.get('title') or r.get('doc')} is no longer on your site."
     kept = f"; {r['path']} is kept" if r.get("path") else ""
     pushed = f"; pushed to {r.get('branch')} as {str(r.get('site_commit'))[:12]}" if r.get("pushed") else ""
     url = f"; {r['url']} leaves the site" if r.get("url") else ""
@@ -291,9 +295,35 @@ def line(r: dict) -> str:
     return f"unpublished {r.get('doc')} from {r.get('target')}{kept}{pushed}{url}{gone}"
 
 
-def live_links(recs) -> list[dict]:
-    """URL display (0.5.2): [{target, url}] for each live entry (not unpublished, not a Google Doc) that recorded an
-    `https://` page address, newest first; one per destination."""
+LAPTOP_ENV = "DOCKITCHEN_LAPTOP"        # "1" in a laptop server and its workers (server.prepare): loopback pages count
+_LOOPBACK = re.compile(r"http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/\S*")
+
+
+def laptop_mode() -> bool:
+    """Is this a laptop server (`laptop: true`) or one of its workers? Only there is a loopback page address a page."""
+    return os.environ.get(LAPTOP_ENV) == "1"
+
+
+def is_page_url(url, loopback: bool | None = None) -> bool:
+    """Is `url` a page address to show as a link: `https://` with no whitespace, or (only when `loopback`, which
+    defaults to `laptop_mode()`) `http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`."""
+    if not isinstance(url, str) or any(c.isspace() for c in url):
+        return False
+    if url.startswith("https://"):
+        return True
+    return bool(_LOOPBACK.fullmatch(url)) and (laptop_mode() if loopback is None else loopback)
+
+
+def _host(url: str) -> str:
+    rest = url.split("://", 1)[-1]
+    return re.split(r"[/?#]", rest, maxsplit=1)[0].rsplit("@", 1)[-1].split(":", 1)[0].lower()
+
+
+def live_links(recs, loopback: bool | None = None) -> list[dict]:
+    """URL display (0.5.2): [{target, url}] for each live entry (not unpublished) that recorded a page address
+    (`is_page_url`: https, or a loopback one on a laptop server), newest first; one per destination. A Google Doc is
+    not a page: an entry keyed `gdoc...` or whose host is docs.google.com is left out, and so is a command's entry
+    (`kind: command`) unless its destination said `website: true`."""
     if not isinstance(recs, dict):
         return []
     rows = sorted(((str(k), v) for k, v in live(recs).items() if isinstance(v, dict)),
@@ -301,9 +331,11 @@ def live_links(recs) -> list[dict]:
     out, seen = [], set()
     for key, rec in rows:
         url, target = rec.get("url"), key.split("@", 1)[0]
-        if target.startswith("gdoc") or not isinstance(url, str) or not url.startswith("https://") or url in seen:
+        if target.startswith("gdoc") or not is_page_url(url, loopback) or url in seen:
             continue
-        if any(c.isspace() for c in url):
+        if _host(url) == "docs.google.com":
+            continue
+        if rec.get("kind") == "command" and rec.get("website") is not True:
             continue
         seen.add(url)
         out.append({"target": target, "url": url})

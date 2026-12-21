@@ -47,15 +47,21 @@
     l.title = href + ' (opens in a new tab)';
     return l;
   }
-  // URL display (0.5.2): each live destination's https page, shortened to host + path, the full address in its title
+  // URL display (0.5.2): each live destination's page, shortened to host + path, the full address in its title. A page
+  // address is https, or (0.5.3, the server sends one only in laptop mode) http://127.0.0.1:<port>/ or
+  // http://localhost:<port>/; never a Google Doc (unpublish.is_page_url and live_links, the same rule)
+  function isPageUrl(u) {
+    return typeof u === 'string' && (/^https:\/\/\S+$/.test(u) || /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}\/\S*$/.test(u))
+      && !/^https?:\/\/([^\/?#@]*@)?docs\.google\.com([:\/?#]|$)/i.test(u);
+  }
   function shortUrl(u) {
-    var m = /^https:\/\/([^\/?#]+)([^?#]*)/.exec(u);
+    var m = /^https?:\/\/([^\/?#]+)([^?#]*)/.exec(u);
     return m ? m[1] + (m[2] === '/' ? '' : m[2].replace(/\/$/, '')) : u;
   }
   function liveLinks(d) {
     var out = [];
     ((d.published && d.published.links) || []).forEach(function (r) {
-      if (typeof r.url !== 'string' || !/^https:\/\/\S+$/.test(r.url)) return;
+      if (!isPageUrl(r.url)) return;
       var a = el('a', 'url purl live', shortUrl(r.url));
       a.href = r.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
       a.title = r.url + ' (' + (r.label || r.target) + ', opens in a new tab)';

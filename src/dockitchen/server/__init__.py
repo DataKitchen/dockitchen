@@ -89,6 +89,28 @@ def _load_secrets(cfg: config_mod.ServerConfig) -> None:
     os.environ.update(laptop.read_secrets(cfg.state_dir / laptop.SECRETS))
 
 
+LAPTOP_ENV = ("DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP")
+
+
+def laptop_env(cfg: config_mod.ServerConfig) -> dict[str, str]:
+    """Laptop mode's demo site (publishers/local_site.py, `/site/`): where a `local-site` publish builds the site
+    (`<state dir>/site`, the folder this server serves at `/site/`), this server's own address for the page's URL,
+    and the mark that lets a loopback page address count as a page (unpublish.is_page_url). {} off laptop."""
+    if not cfg.laptop:
+        return {}
+    public = (cfg.public_url or f"http://127.0.0.1:{cfg.port}").rstrip("/")
+    return {"DOCKITCHEN_SITE_OUT": str(Path(cfg.state_dir) / "site"), "DOCKITCHEN_PUBLIC_URL": public,
+            "DOCKITCHEN_LAPTOP": "1"}
+
+
+def _set_laptop_env(cfg: config_mod.ServerConfig) -> None:
+    """Put `laptop_env` into this process's environment (its workers inherit it through env.TUNING). Off laptop the
+    three names are taken out, so a value left in the shell cannot change a team server."""
+    for name in LAPTOP_ENV:
+        os.environ.pop(name, None)
+    os.environ.update(laptop_env(cfg))
+
+
 def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     """Validate, lock the state dir, claim the port, load the keys, start Postgres, upgrade, build the executor.
     Raises ValueError, AlreadyRunning or PortTaken before anything is left running. The result is appended to `held`
@@ -105,6 +127,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
                     else f"DOCKITCHEN_TRUST={mode} in the environment wins")
     os.environ.update(config_mod.publish_env(cfg))     # the site clone and push branch: this process and its workers
     _load_secrets(cfg)
+    _set_laptop_env(cfg)
     from dockitchen.server import settings_models
     settings_models.check_overlay(cfg)       # warns when the admin's saved models are stale (B2)
     lock = statedir.acquire(cfg.state_dir, instance=cfg.instance)
@@ -224,7 +247,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     app.add_middleware(gate.RequestGate, origins=gate.allowed_origins(cfg))
     app.add_middleware(gate.HttpsOnly, trusted=trusted, local_plain=gate.local_plain(cfg))
     app.add_middleware(gate.HostGate, allowed=gate.allowed_hosts(cfg))
-    app.add_middleware(middleware.SecurityHeaders)
+    app.add_middleware(middleware.SecurityHeaders, site=cfg.laptop)
     app.add_middleware(middleware.BodyLimit)
     return app
 

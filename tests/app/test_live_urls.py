@@ -9,11 +9,13 @@ import subprocess
 
 import pytest
 
-from .browser import app_server, open_app
-from .test_actions_page import open_settled
+from .browser import app_server, open_app, open_laptop
+from .test_actions_page import open_settled, settled
+from .test_doc_page import canvas
 from .workspace import _drafted, build_app_ws
 
 URL = "https://example.com/posts/live-one/"
+LOOP = "http://127.0.0.1:8765/site/posts/loop/"
 
 
 @pytest.fixture(scope="module")
@@ -29,6 +31,9 @@ def lws(tmp_path_factory):
     (f.docs / "gone" / "published.json").write_text(json.dumps({"site_draft": {
         "step": "s001", "url": "https://example.com/posts/gone/", "at": "2026-12-20T00:00:00Z",
         "unpublished": {"at": "2026-12-20T01:00:00Z", "by": "Ana"}}}))
+    _drafted(f, "loop")         # 0.5.3: a loopback page address is a page only on a laptop server
+    (f.docs / "loop" / "published.json").write_text(json.dumps({"local-site": {
+        "step": "s001", "url": LOOP, "at": "2026-12-21T00:00:00Z", "local": True}}))
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "live urls")):
         subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=env)
@@ -53,7 +58,7 @@ def test_the_documents_row_links_each_live_page(page, lproc, lws):
     got = links(page, f'#main tr.row[data-doc="{doc}"] a.live')
     assert [g[:4] for g in got] == [["example.com/posts/live-one", URL, "_blank", "noopener noreferrer"]]
     assert got[0][4].startswith(URL)
-    for other in ("gone", lws.docs_by_state["draft-ready"]):
+    for other in ("gone", "loop", lws.docs_by_state["draft-ready"]):       # loop: not a laptop server
         assert links(page, f'#main tr.row[data-doc="{other}"] a.live') == []
     assert page.evaluate("() => window.__pwn") is None
 
@@ -71,3 +76,24 @@ def test_an_unpublished_document_shows_no_live_link_on_the_canvas(page, lproc):
     f = open_settled(page, lproc, "/docs/gone")
     page.wait_for_timeout(300)
     assert f.locator(".livebar").count() == 0
+
+
+@pytest.fixture(scope="module")
+def laptop_url(_chromium, lws):
+    p = app_server(lws.root, lws.env, laptop=True)
+    yield p
+    p.stop()
+
+
+def test_documents_row_links_loopback_url(page, laptop_url, lproc):
+    lproc.stop()            # one server on the workspace at a time
+    open_laptop(page, laptop_url, "/documents")
+    page.wait_for_selector("#main tbody tr.row")
+    got = links(page, '#main tr.row[data-doc="loop"] a.live')
+    assert [g[:4] for g in got] == [["127.0.0.1:8765/site/posts/loop", LOOP, "_blank", "noopener noreferrer"]]
+    page.goto(laptop_url.url + "/docs/loop")
+    page.wait_for_selector("html[data-dk-ready]")
+    f = canvas(page)
+    settled(page)
+    f.wait_for_selector(".livebar")
+    assert [g[:2] for g in links(f, ".livebar a")] == [["127.0.0.1:8765/site/posts/loop", LOOP]]

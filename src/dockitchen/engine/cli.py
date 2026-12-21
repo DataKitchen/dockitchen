@@ -1531,11 +1531,11 @@ def cmd_delete(args) -> int:
 
 
 def _site_publishers() -> set:
-    """The publishers that put a page on a site: the bundled `website` and the ones the workspace or its org pack
-    defines (`publishers:`). A Google Doc export is not a publish step, so it never counts."""
+    """The publishers that put a page on a site: the bundled `website` and `local-site` and the ones the workspace or
+    its org pack defines (`publishers:`). A Google Doc export is not a publish step, so it never counts."""
     from dockitchen.workspace import current
     s = current()
-    return {"website"} | (set(s.publishers) if s is not None else set())
+    return {"website", "local-site"} | (set(s.publishers) if s is not None else set())
 
 
 def prune_plan(doc: str, step: str) -> dict:
@@ -1831,7 +1831,8 @@ def _publish_step(args) -> int:
         site = settings.get("site") or settings.get("audience") or ""
         head = {"head": str(settings["head"])} if settings.get("head") else {}     # a version's publish (2026-12-09)
         key = f"{st.publisher}:{site}".rstrip(":") + (f"@{head['head']}" if head else "")
-        pushed = {k: result.record[k] for k in ("url", "site_commit") if result.record.get(k)}    # a server's site push
+        pushed = {k: result.record[k] for k in ("url", "site_commit", "local")     # a server's site push; local-site
+                  if result.record.get(k)}
         gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head,
                            **pushed)
     elif st.publisher == "command":
@@ -1871,7 +1872,8 @@ def _record_command_publish(doc: str, st, settings: dict, record: dict) -> None:
     from dockitchen import gdoc_export, sitepush
     target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)    # the destination's name
     url = sitepush.page_url(record, settings, target if target != "command" else None)
-    if url and url.startswith("https://") and not record.get("url"):
+    from dockitchen.unpublish import is_page_url
+    if url and (url.startswith("https://") or is_page_url(url)) and not record.get("url"):    # loopback: laptop only
         record["url"] = url
     website = False
     if target != "command":
