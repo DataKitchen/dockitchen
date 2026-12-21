@@ -653,6 +653,13 @@ _TOOLS = [
                "settings": {"type": "object", "description": "settings such as slug, description, tags (key -> "
                             "text)", "additionalProperties": {"type": "string", "maxLength": SETTING_MAX}}}, ("doc",)),
          _request, job=False, read_only=False),
+    Tool("unpublish", "Take a published document off a destination; its file is kept (a website page gets draft: "
+         "true and leaves the site). Runs as a background job (returns a job id; poll job_status, then read "
+         "job_result). Only a destination that can unpublish takes it; ask before you run it.",
+         _obj({"doc": A_DOC, "target": _s(DOC, "the destination it was published to"),
+               "head": _s(VERSION, "the version, when it was published there more than once")}, ("doc", "target")),
+         lambda a: [["unpublish", a["doc"], f"--from={a['target']}", *_opt("head", a.get("head"))]],
+         job=True, read_only=False),
     Tool("comment_add", "Comment on a document (or a request: someone is asked to act).",
          _obj({"doc": A_DOC, "body": _text("the comment"), "step": _s(STEP, "the step it is about"),
                "target": _s(ELEMENT, "the element it is about, such as p3"),

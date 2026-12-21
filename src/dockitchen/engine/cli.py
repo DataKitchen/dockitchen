@@ -1498,7 +1498,8 @@ def cmd_delete(args) -> int:
         recs = json.loads((p.root / "published.json").read_text()) if (p.root / "published.json").exists() else {}
     except ValueError:
         recs = {"unreadable": True}
-    web = sorted(k for k in recs if not str(k).startswith("gdoc"))     # a Google Doc copy does not count (2026-12-04)
+    from dockitchen.unpublish import live       # an unpublished entry (0.5.2) no longer locks the document
+    web = sorted(k for k in live(recs) if not str(k).startswith("gdoc"))     # a Google Doc copy does not count (2026-12-04)
     if web and not getattr(args, "published", False):
         raise BadInput(f"{args.doc} has been published to a website ({', '.join(web)}); delete it only on purpose, "
                        f"from chat or git, with --published (a Library delete request never may)")
@@ -1574,8 +1575,10 @@ def _becomes(doc: str, g, step: str, ids: list, cur: Optional[str] = None) -> st
 
 
 def _published_json(doc: str) -> dict:
+    """The document's published.json entries that are live: an entry marked unpublished (unpublish.py) is left out."""
+    from dockitchen.unpublish import live
     try:
-        return json.loads((doc_paths(doc).root / "published.json").read_text())
+        return live(json.loads((doc_paths(doc).root / "published.json").read_text()))
     except (OSError, ValueError):
         return {}
 
@@ -1583,6 +1586,16 @@ def _published_json(doc: str) -> dict:
 def _published_steps(doc: str) -> set:
     """The steps published.json names (any entry, a Google Doc one too)."""
     return {str(v["step"]) for v in _published_json(doc).values() if isinstance(v, dict) and v.get("step")}
+
+
+def _unpublished_steps(doc: str) -> set:
+    """The publish steps whose published.json entry is marked unpublished (unpublish.py)."""
+    try:
+        raw = json.loads((doc_paths(doc).root / "published.json").read_text())
+    except (OSError, ValueError):
+        return set()
+    return {str(v["step"]) for v in (raw.values() if isinstance(raw, dict) else [])
+            if isinstance(v, dict) and v.get("unpublished") and v.get("step")}
 
 
 def _web_publish_block(doc: str, g, step: str) -> str:
@@ -1596,7 +1609,9 @@ def _web_publish_block(doc: str, g, step: str) -> str:
     recs = _published_json(doc)
     web = {str(k): v for k, v in recs.items() if not str(k).startswith("gdoc")}
     site = _site_publishers()
-    pub_steps = _ids.sort_ids(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in site)
+    off = _unpublished_steps(doc) - {str(v.get("step")) for v in recs.values() if isinstance(v, dict)}
+    pub_steps = _ids.sort_ids(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in site
+                              and i not in off)      # a publish taken off again (unpublish, 0.5.2) locks nothing
     old = [k for k, v in web.items() if not (isinstance(v, dict) and v.get("head"))]
     loose = [i for i in pub_steps if _version_of(doc, g, i) is None]
     if old or loose:
@@ -1829,6 +1844,20 @@ def _publish_step(args) -> int:
     from dockitchen import identity, notify     # off in publish --pending's subprocesses: the caller notifies once
     notify.publish_event(doc, st.id, identity.user(), _publish_target(doc, st, settings), path=rec.get("path"))
     return OK
+
+
+def cmd_unpublish(args) -> int:
+    """`unpublish <doc> --from <destination> [--head <version>]`: exit 0 done, 1 the destination or the site push
+    failed (nothing is marked), 2 refused (it cannot unpublish there, or the document is not published there)."""
+    from dockitchen import unpublish
+    try:
+        r = unpublish.run(args.doc, args.source, head=args.head)
+    except unpublish.Refused as e:
+        raise BadInput(str(e)) from None
+    print(unpublish.line(r))
+    jsonout.put(target=args.source, record=_jsonable(r))
+    _refresh(args.doc)
+    return OK if r["status"] == "done" else STOPPED
 
 
 def _publish_target(doc: str, st, settings: dict) -> str:
@@ -2399,6 +2428,13 @@ def _parser() -> argparse.ArgumentParser:
                    help="with --to: like --set, the value read from FILE (free text)")
     p.add_argument("--doc-sha", metavar="SHA", help="with --to: refuse when the step's document no longer has this hash")
     p.set_defaults(fn=cmd_publish, check_args=_publish_args(p))
+
+    p = sub.add_parser("unpublish", help="take a published document off a destination; the file is kept")
+    p.add_argument("doc")
+    p.add_argument("--from", dest="source", required=True, metavar="DESTINATION",
+                   help="the destination it was published to")
+    p.add_argument("--head", metavar="VERSION", help="the version, when it was published there more than once")
+    p.set_defaults(fn=cmd_unpublish)
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")
     p.add_argument("target")

@@ -1,7 +1,10 @@
 """The Documents table's API (Step 2.5, Task 3).
 
-    GET  /api/documents             {documents: [DocState + {template_label, deletable, delete_block}], templates: [{name, label}],
-                                    site_url}, newest change first (`site_url`: the site preview's path, `/preview/`, or null)
+    GET  /api/documents             {documents: [DocState + {template_label, deletable, delete_block, unpublish}],
+                                    templates: [{name, label}], site_url}, newest change first (`site_url`: the site
+                                    preview's path, `/preview/`, or null). `unpublish` (0.5.2): [{target, label, url,
+                                    path, head, at}], the live publishes whose destination can unpublish (unpublish.py
+                                    choices); empty when there is none, and then the row offers no Unpublish
     POST /api/docs/{doc}/delete     `dockitchen delete <doc> --yes`; a published document: 409
 
 Listing reads in memory and writes nothing. A document that does not read is one row with `key` "broken" and its
@@ -52,6 +55,7 @@ def _listing() -> dict:
         s["template_label"] = labels.get(tpl, tpl) if tpl else None
         s["delete_block"] = block(doc, s)
         s["deletable"] = s["delete_block"] is None
+        s["unpublish"] = _unpublish_choices(doc) if s.get("published") else []
         rows.append(s)
     rows.sort(key=lambda s: (-_when(s), s["doc"]) if _when(s) != float("-inf") else (float("inf"), s["doc"]))
     used = {r["template"] for r in rows if r["template"] and r["template"] not in labels}
@@ -67,6 +71,14 @@ def documents(req: Request) -> dict:
     return out
 
 
+def _unpublish_choices(doc: str) -> list[dict]:
+    from dockitchen import unpublish
+    try:
+        return unpublish.choices(doc)
+    except Exception:  # noqa: BLE001 - a row that cannot say offers no Unpublish; the listing still lists
+        return []
+
+
 def _has_publish_record(doc: str) -> bool:
     from dockitchen.engine.config import doc_paths
     f = doc_paths(doc).root / "published.json"
@@ -76,7 +88,8 @@ def _has_publish_record(doc: str) -> bool:
         recs = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False        # the CLI refuses a file it cannot read, and its message reaches the page
-    return bool(recs)
+    from dockitchen.unpublish import live
+    return bool(live(recs))         # an unpublished entry (0.5.2) no longer blocks a delete
 
 
 def block(doc: str, s: dict | None = None) -> str | None:

@@ -2,7 +2,9 @@
 
     GET  /api/docs/{doc}/publish[?head=<version>]
          {step, head, label, picked, summary, destinations: [{name, label, help, template_choice, queue, checks:
-          [{ok, text}], would?, preview?, published_at?}], history: [{target, label, at, url, path, pending}]}
+          [{ok, text}], would?, preview?, published_at?}], history: [{target, label, at, url, path, pending,
+          unpublished?, by?}]}  An unpublished entry (0.5.2) is two rows: its publish, and the unpublish
+          (`unpublished: true`, `by`, `at` the time it was taken off).
          What a publish would send: `main`'s shown step, or the named version's step. Each destination's checks are the
          problems of `dockitchen publish <doc> <step> --to <destination> --dry-run --json` (nothing is written), or one
          "Ready" check. `preview` (a destination with `preview: linkedin`) is publishers/preview.linkedin of the text.
@@ -176,7 +178,12 @@ def _history(doc: str) -> list[dict]:
         rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": rec.get("url"),
                      "path": rec.get("path"), "head": rec.get("head"), "pending": False,
                      "commit": rec.get("site_commit")})        # a server's push of the website clone (sitepush.py)
-    rows.sort(key=lambda r: str(r["at"] or ""), reverse=True)
+        off = rec.get("unpublished")
+        if isinstance(off, dict):       # unpublished (0.5.2): the page left the site, the file is kept
+            rows.append({"target": base, "label": publish_label(base), "at": off.get("at"), "url": rec.get("url"),
+                         "path": rec.get("path"), "head": rec.get("head"), "pending": False, "unpublished": True,
+                         "by": off.get("by"), "commit": off.get("site_commit")})
+    rows.sort(key=lambda r: (str(r["at"] or ""), bool(r.get("unpublished"))), reverse=True)    # an unpublish after its publish
     for p in sorted((root / "publish_requests").glob("*.yaml"), reverse=True) if (root / "publish_requests").is_dir() else []:
         try:
             req = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
@@ -190,9 +197,9 @@ def _history(doc: str) -> list[dict]:
 
 
 def _published_at(history: list[dict], how: str, head: str | None) -> str | None:
-    for r in history:
+    for r in history:       # newest first: an entry unpublished since has its unpublish row first
         if not r["pending"] and r["target"].split(":", 1)[0] == how and (r.get("head") or None) == head:
-            return r["at"]
+            return None if r.get("unpublished") else r["at"]
     return None
 
 

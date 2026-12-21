@@ -1,6 +1,7 @@
 /* Documents page (Design call 3, Task 3): the table of every document in the workspace, the mockup's #v-documents.
    Text from the workspace reaches the DOM only through DK.el (textContent). The page re-draws on the `docs`, `doc`
-   and `jobs` events (it subscribes itself, so the shell leaves it alone). The document menu items `Open` and
+   and `jobs` events (it subscribes itself, so the shell leaves it alone). The document menu items `Open`,
+   `Unpublish…` (0.5.2: only for a document published to a destination that can unpublish, the row's `unpublish`) and
    `Delete…` are registered here for every page that opens DK.docMenu. */
 (function () {
   'use strict';
@@ -70,6 +71,11 @@
 
   // ---------- the document menu (shared with the document page) ----------
   DK.docMenu.add({ label: 'Open', order: 10, run: function (doc) { DK.go('/docs/' + encodeURIComponent(doc)); } });
+  DK.docMenu.add({
+    label: 'Unpublish…', order: 80, danger: true, sub: 'Takes the page off the site; the file is kept',
+    shown: function (doc) { var d = byName[doc]; return !!(d && d.unpublish && d.unpublish.length); },
+    run: function (doc) { if (byName[doc]) confirmUnpublish(byName[doc]); }
+  });
   DK.docMenu.add({
     label: 'Delete…', order: 90, danger: true, sub: 'Removes the document and its drafts',
     enabled: function (doc) {
@@ -213,6 +219,73 @@
     ui.note.hidden = !text;
   }
   function confirmDelete(d) { showConfirm(d, true); }
+
+  // ---------- unpublish (0.5.2): the app's confirm box; "Keep it live" has the focus, nothing is sent until Unpublish ----------
+  function confirmUnpublish(d) {
+    var choices = d.unpublish || [];
+    if (!choices.length) return;
+    var opener = document.activeElement;
+    var scrim = el('div', 'ac-dlg dkunpub'), box = el('div', 'cfbox'), h = el('h2', null, 'Unpublish ' + d.title + '?');
+    h.id = 'unpub-t';
+    scrim.setAttribute('role', 'dialog'); scrim.setAttribute('aria-modal', 'true'); scrim.setAttribute('aria-labelledby', 'unpub-t');
+    var body = el('p', 'unpub-body'), sel = null;
+    function current() { return sel ? choices[Number(sel.value)] : choices[0]; }
+    function say() {
+      var c = current();
+      body.textContent = (c.url ? 'The page at ' + c.url : 'The page') + ' leaves the site (' + c.label + '). ' +
+        'Its file is kept, so publishing again brings it back.';
+    }
+    box.append(h);
+    if (choices.length > 1) {
+      var lab = el('label', 'field'); sel = el('select');
+      choices.forEach(function (c, i) { sel.append(new Option(c.label + (c.head ? ' (' + c.head + ')' : ''), String(i))); });
+      sel.onchange = say;
+      lab.append(el('span', null, 'From'), sel);
+      box.append(lab);
+    }
+    say();
+    var err = el('p', 'err'); err.hidden = true; err.setAttribute('role', 'alert');
+    var row = el('div', 'row'), no = el('button', 'btn', 'Keep it live'), yes = el('button', 'btn danger', 'Unpublish');
+    no.type = yes.type = 'button';
+    row.append(no, yes);
+    box.append(body, err, row);
+    scrim.append(box);
+    function close() {
+      document.removeEventListener('keydown', key, true);
+      scrim.remove();
+      if (opener && opener.focus && document.contains(opener)) opener.focus();
+    }
+    function key(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+      if (e.key === 'Tab') {
+        var f = [].slice.call(box.querySelectorAll('select,button:not(:disabled)'));
+        var i = f.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      }
+    }
+    no.onclick = close;
+    scrim.addEventListener('mousedown', function (e) { if (e.target === scrim) close(); });
+    yes.onclick = function () {
+      var c = current();
+      yes.disabled = no.disabled = true;
+      err.hidden = true;
+      var ask = { target: c.target };
+      if (c.head) ask.head = c.head;
+      DK.api('/api/docs/' + encodeURIComponent(d.doc) + '/unpublish', { method: 'POST', body: ask }).then(function () {
+        close();
+        showNote('Unpublishing "' + d.title + '" from ' + c.label + '. Progress is in Jobs.');
+        load();
+      }, function (e) {
+        yes.disabled = no.disabled = false;
+        err.textContent = (e && e.error) || 'It could not be unpublished. Try again.';
+        err.hidden = false;
+      });
+    };
+    document.addEventListener('keydown', key, true);
+    document.body.append(scrim);
+    no.focus();
+  }
 
   // ---------- loading ----------
   function load() {

@@ -174,10 +174,11 @@ def _last_change(root: Path) -> tuple[str | None, str | None]:
 
 
 def _published(recs) -> tuple[str, dict] | None:
-    """The newest published.json entry: (key, record)."""
+    """The newest published.json entry that is not marked unpublished (unpublish.py): (key, record)."""
     if not isinstance(recs, dict):
         return None
-    rows = [(str(k), v) for k, v in recs.items() if isinstance(v, dict)]
+    from dockitchen.unpublish import live
+    rows = [(str(k), v) for k, v in live(recs).items() if isinstance(v, dict)]
     return max(rows, key=lambda kv: str(kv[1].get("at", ""))) if rows else None
 
 

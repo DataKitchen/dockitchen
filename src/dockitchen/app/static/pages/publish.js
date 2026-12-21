@@ -102,7 +102,9 @@
       var r = el('div', 'pubrow ' + (h.pending ? 'wait' : 'done'));
       r.textContent = h.pending
         ? 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server'
-        : 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
+        : h.unpublished
+          ? 'Unpublished ' + when(h.at) + ' from ' + h.label + (h.by ? ' by ' + h.by : '') + ' · the page left the site; the file is kept'
+          : 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
       box.append(r);
     });
     return box;

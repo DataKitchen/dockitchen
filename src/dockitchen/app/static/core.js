@@ -121,9 +121,9 @@
   var menuItems = [];
   var docMenu = {
     add: function (item) { menuItems.push(item); },
-    // the items for one document, in order: {label, sub, danger, disabled, run}
+    // the items for one document, in order: {label, sub, danger, disabled, run}; an item whose `shown(doc)` is false is left out
     items: function (doc) {
-      return menuItems.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).map(function (it) {
+      return menuItems.filter(function (it) { return !it.shown || it.shown(doc); }).sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).map(function (it) {
         var en = it.enabled ? it.enabled(doc) : true;
         return { label: it.label, sub: typeof en === 'string' ? en : (it.sub || ''), danger: !!it.danger, disabled: en === false || typeof en === 'string', run: it.run };
       });

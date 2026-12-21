@@ -12,6 +12,9 @@ in one `jobs.JobRequest(tool="publish")` and one `publish` audit row (C23).
   config's `publish.push` set (0.5.2), a website publish commits what it wrote into the server's site clone and
   pushes it to that branch, which deploys the live site with no review (sitepush.py).
 - Who may publish: any signed-in account (a document's publish is not an admin act; the audit row says who did it).
+- Unpublish (0.5.2) is a job the same way: `unpublish_now` (the web app) and `submit` for MCP's `unpublish` both end
+  in one `jobs.JobRequest(tool="unpublish")` running `dockitchen unpublish <doc> --from=<target>` and one `unpublish`
+  audit row. Anyone who may publish may unpublish.
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ from dockitchen.server.models import Account
 LOG = logging.getLogger("dockitchen.server.publish")
 
 MCP_TOOL = "request_publish"        # the MCP tool whose job runs as `publish`
+UNPUBLISH = "unpublish"             # the MCP tool and the job's tool (unpublish.py)
 
 
 def calls_for(doc: str, step: str, target: str, settings: dict, doc_sha: str) -> tuple[list[list[str]], dict[str, str]]:
@@ -64,12 +68,32 @@ def _account(session, requester: Requester):
         return None
 
 
-def _submit(session, executor, req: jobs.JobRequest, record: dict) -> dict:
+def _submit(session, executor, req: jobs.JobRequest, record: dict, action: str = "publish") -> dict:
     """Hand `req` to the executor and write the audit row. Busy and BudgetExceeded go to the caller as they are."""
     out = executor.submit(req)
-    audit.record(session, "publish", _account(session, req.requester), job=out["job"], via=req.requester.via,
+    audit.record(session, action, _account(session, req.requester), job=out["job"], via=req.requester.via,
                  requester=req.requester.key, **record)
     return out
+
+
+def unpublish_call(doc: str, target: str, head: str | None = None) -> list[str]:
+    return ["unpublish", doc, f"--from={target}", *([f"--head={head}"] if head else [])]
+
+
+def unpublish_now(session, executor, doc: str, target: str, requester: Requester, *, head: str | None = None) -> dict:
+    """Unpublish `doc` from `target` at once, as a job asked by `requester`, with its `unpublish` audit row:
+    `{job, status, doc, position, target, head}`. A busy document is 409, a budget 429."""
+    req = jobs.JobRequest(tool=UNPUBLISH, doc=doc, calls=[unpublish_call(doc, target, head)], files={},
+                          requester=requester, backend="", estimate_calls=0)
+    try:
+        out = _submit(session, executor, req, {"doc": doc, "target": target, **({"head": head} if head else {})},
+                      action="unpublish")
+    except Busy as e:
+        raise ApiError(409, e.result["line"], **{k: v for k, v in e.result.items() if k != "line"}) from None
+    except BudgetExceeded as e:
+        raise ApiError(429, e.result.get("line", "over budget"),
+                       **{k: v for k, v in e.result.items() if k != "line"}) from None
+    return {**out, "target": target, "head": head}
 
 
 def _record(req: jobs.JobRequest, target: str, step: str) -> dict:
@@ -108,6 +132,14 @@ def submit(executor, req: jobs.JobRequest) -> dict:
     """The executor's door for MCP: every job goes to `executor.submit`; `request_publish`'s becomes a `publish` job,
     pinned to its step and the document's hash now, for the destination named (default: the template's), and is
     audited like the app's."""
+    if req.tool == UNPUBLISH:           # no model call; audited like the app's
+        call = list(req.calls[0])
+        target = next((a[7:] for a in call if a.startswith("--from=")), "")
+        new = dataclasses.replace(req, backend="", estimate_calls=0)
+        from sqlalchemy.orm import Session
+        with Session(executor.engine) as session:
+            out = _submit(session, executor, new, {"doc": req.doc, "target": target}, action="unpublish")
+        return {**out, "target": target}
     if req.tool != MCP_TOOL:
         return executor.submit(req)
     call = list(req.calls[0])

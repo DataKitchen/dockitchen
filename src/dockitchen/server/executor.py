@@ -37,6 +37,7 @@ WAITING_AFTER_H = 1                # a queued job older than this is told once (
 SYNC_TOLD = "git-sync-notified.json"     # in the state dir: the git sync failures already told (git_sync_failed)
 WORKSPACE_KEYS = ("push", "pull")          # its keys for the workspace clone (gitsync.failures)
 SITE_KEY = "site"                          # and for the website clone (a server's site push, sitepush.py)
+SITE_TOOLS = ("publish", "unpublish")      # jobs that change a destination: no model, a publish worker's env (0.5.2)
 _TOLD_LOCK = threading.Lock()              # settling (a publish job) and the tick's _sync_alerts both write it
 WAITING_MARK = "waiting-notified"  # in the job folder: the job_waiting was sent (it survives a restart)
 PUBLISH_SECRET_PREFIX = "PUBLISH_"      # the only server variables a destination's `secret` can name
@@ -255,17 +256,19 @@ class Executor:
                 self._ci_settled(job_id, ended[0])
             elif ended[0] == "failed":
                 self._failed_alert(job_id, *ended[1:])
-                if ended[3] == "publish":
+                if ended[3] in SITE_TOOLS:
                     self._site_sync_alert(job_id, ended[1], ended[4])
-            elif ended[0] == "done" and ended[3] == "publish":
+            elif ended[0] == "done" and ended[3] in SITE_TOOLS:
                 self._site_sync_alert(job_id, ended[1], ended[4])     # a site push that worked clears the alert
+                if ended[3] == "unpublish":
+                    self._unpublished_alert(job_id, ended[1], ended[4])
         return gone
 
     def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
         """Settle `row` from its job.json `state`; (status, doc, job, tool, requester's name) for the event."""
         d = self._folder(job_id)
         now = self.clock()
-        if state == "done" and row.tool == "publish" and job.get("code") == 1:
+        if state == "done" and row.tool in SITE_TOOLS and job.get("code") == 1:
             state = "failed"        # a publish the destination or the pin refused (exit 1) did not publish
         if state in ("done", "failed"):
             row.status, row.finished = state, now
@@ -341,6 +344,21 @@ class Executor:
                 self._untell(SITE_KEY)
         except Exception as e:      # noqa: BLE001 - the queue goes on
             LOG.warning("git_sync_failed notification for %s not sent: %s", job_id, type(e).__name__)
+
+    def _unpublished_alert(self, job_id: str, doc: str | None, name: str) -> None:
+        """`unpublished` (0.5.2) for an unpublish job that worked: who took which document off which destination, and
+        its page's address when published.json had one. Sent only when a `notify:` rule lists it. Never raised."""
+        try:
+            from dockitchen import notify
+            res = jobs._read(self._folder(job_id) / "result.json")
+            rec = res.get("record") if isinstance(res, dict) else None
+            rec = rec if isinstance(rec, dict) else {}
+            where = str(rec.get("label") or rec.get("target") or (res or {}).get("target") or "its destination")
+            url = f" ({notify._one_line(str(rec['url']), 300)})" if rec.get("url") else ""
+            self._alert("unpublished", f"DocKitchen ({self.cfg.instance}): {name} unpublished {doc or 'a document'} "
+                                       f"from {where}{url}; the file is kept")
+        except Exception as e:      # noqa: BLE001 - the queue goes on
+            LOG.warning("unpublished notification for %s not sent: %s", job_id, type(e).__name__)
 
     def _alert_git_sync_failed(self, doc: str | None, name: str, error: str) -> None:
         """`git_sync_failed` for the website clone: a website publish could not sync it or push to it. The message
@@ -608,7 +626,7 @@ class Executor:
             job = jobs._load(self._folder(job_id))
             rec = job.get("requester")
             requester = Requester(**rec) if isinstance(rec, dict) else None
-            if job.get("tool") == "publish":
+            if job.get("tool") in SITE_TOOLS:
                 env = self._publish_env(job, requester)
             else:
                 env = self._worker_env(backend, requester)
@@ -643,7 +661,8 @@ class Executor:
         """The server's value of the variable a job's destination names as its `secret` setting, when the name starts
         with `PUBLISH_` (anything else is never handed to a worker: a destination file is workspace content, and it
         must not be able to ask for the session key or a model's API key) and the server has it."""
-        target = next((a[5:] for call in job.get("calls") or [] for a in call if str(a).startswith("--to=")), None)
+        target = next((str(a).split("=", 1)[1] for call in job.get("calls") or [] for a in call
+                       if str(a).startswith(("--to=", "--from="))), None)      # a publish's, an unpublish's
         if not target:
             return {}
         try:

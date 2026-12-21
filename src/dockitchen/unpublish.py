@@ -1,0 +1,241 @@
+"""Unpublish (0.5.2): take a published document off a destination, keep its file, and remember that it was taken off.
+
+    dockitchen unpublish <doc> --from <destination> [--head <version>]
+
+The destination does the work through its optional `unpublish(doc, settings, record)` (publishers/base.py): the
+bundled `website` and a website publisher in the org pack set `draft: true` in the page's front matter, so the page
+leaves the site and the file stays; a `command` destination runs its `unpublish` argv. A destination without one
+(a file, a webhook, a command with no `unpublish` argv, a Google Doc) cannot unpublish: the command refuses plainly
+and the app shows no Unpublish for it.
+
+On a server with `publish.push` set, an unpublish from a website publisher goes through the same site push as a
+publish (sitepush.unpublish): the clone's lock, a sync, then one commit holding only the post, "Unpublish <doc> from
+<target> (requested by <name>)", pushed to the branch. A sync or push failure fails the unpublish, puts the clone
+back and raises the server's `git_sync_failed` alert, as for a publish.
+
+After it worked, the document's published.json keeps the entry and marks it `unpublished: {at, by}` (plus the site
+commit when one was pushed). Every reader that asks "is this document published?" reads only the entries that are
+not marked (`live`): the document shows as not published, and the website lock on deleting and pruning no longer
+applies. A publish again replaces the entry, and with it the mark; the publish writes the page without the draft
+flag, so it is live again. The Publish box's history shows the publish and the unpublish.
+
+Which destination an entry belongs to: an entry is keyed `<publisher>[:<site or audience>][@<version>]` (engine/cli
+._publish_step), so a destination matches an entry when its publisher and its `site` (or `audience`) setting give the
+same key; an entry that records its destination (`target`) must name this one.
+"""
+from __future__ import annotations
+
+import ast
+import datetime as dt
+import json
+from pathlib import Path
+
+
+class Refused(ValueError):
+    """An unpublish that cannot be asked for: the destination cannot unpublish, or the document is not published there."""
+
+
+def is_live(rec) -> bool:
+    """A published.json entry that is not marked unpublished."""
+    return not (isinstance(rec, dict) and rec.get("unpublished"))
+
+
+def live(recs) -> dict:
+    """The entries of a published.json mapping that are not marked unpublished ({} for anything else)."""
+    return {k: v for k, v in recs.items() if is_live(v)} if isinstance(recs, dict) else {}
+
+
+def _file(doc: str) -> Path:
+    from dockitchen.engine.config import doc_paths
+    return doc_paths(doc).root / "published.json"
+
+
+def _read(doc: str) -> dict:
+    try:
+        data = json.loads(_file(doc).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def site_key(publisher: str, settings: dict) -> str:
+    """The published.json key (without `@<version>`) a publish with these settings records (engine/cli._publish_step)."""
+    site = settings.get("site") or settings.get("audience") or ""
+    return f"{publisher}:{site}".rstrip(":")
+
+
+def destination(doc: str, target: str) -> tuple[dict, str, dict]:
+    """(the destination file, its publisher, its settings for `doc`: the file's, then the document's template's)."""
+    from dockitchen.engine import templates_lib as tl
+    d = tl.load_destination(target)
+    settings = dict(d.get("settings") or {})
+    try:
+        snap = tl.read_snapshot(doc)
+    except Exception:  # noqa: BLE001 - no snapshot: the file's settings
+        snap = None
+    for s in (snap.destinations if snap is not None else []):
+        if s.get("name") == target:
+            settings = dict(s.get("settings") or settings)
+    return d, str(d.get("how") or ""), settings
+
+
+def _defines(path: Path, anywhere: bool) -> bool:
+    """Does the Python file define a function `unpublish` (at its top level, or `anywhere`, a class's method too)? Read
+    as text, never run: the Documents table asks this for every document."""
+    try:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return False
+    nodes = ast.walk(tree) if anywhere else tree.body
+    return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "unpublish" for n in nodes)
+
+
+def capable(publisher: str, settings: dict) -> bool:
+    """Can destination `publisher` unpublish with these settings? Decided without loading a workspace's or pack's code
+    (a publisher file is read as text)."""
+    from dockitchen.publishers.base import can_unpublish
+    from dockitchen.workspace import current
+    try:
+        s = current()
+        known = dict(s.publishers) if s is not None else {}
+        if publisher in known:
+            return _defines(Path(known[publisher]), anywhere=False)
+        from dockitchen.plugins import registry
+        obj = registry.find("destination", publisher).obj
+        if isinstance(obj, dict):           # a `plugins:` manifest: its module, as text
+            return bool(obj.get("module")) and _defines(Path(obj.get("_path", "")).parent / str(obj["module"]),
+                                                        anywhere=True)
+        return can_unpublish(obj() if isinstance(obj, type) else obj, settings)
+    except Exception:  # noqa: BLE001 - a destination that cannot be judged cannot unpublish
+        return False
+
+
+def entries(doc: str, target: str, publisher: str, settings: dict, recs: dict | None = None) -> list[tuple[str, dict]]:
+    """The live published.json entries of `doc` that destination `target` published, newest first."""
+    want = site_key(publisher, settings)
+    out = []
+    for key, rec in live(_read(doc) if recs is None else recs).items():
+        if not isinstance(rec, dict) or str(key).split("@", 1)[0] != want:
+            continue
+        named = rec.get("target") or rec.get("destination")
+        if named and named != target:
+            continue
+        out.append((str(key), rec))
+    return sorted(out, key=lambda kv: str(kv[1].get("at") or ""), reverse=True)
+
+
+def choices(doc: str) -> list[dict]:
+    """What the app's Unpublish offers for `doc`: [{target, label, url, path, head, at}], one per live publish whose
+    destination can unpublish (the template's destinations first). Reads only."""
+    from dockitchen.engine import templates_lib as tl
+    recs = _read(doc)
+    if not live(recs):
+        return []
+    try:
+        snap = tl.read_snapshot(doc)
+        mine = [d["name"] for d in (snap.destinations if snap is not None else [])]
+    except Exception:  # noqa: BLE001
+        mine = []
+    names = tl.list_destinations()
+    out, seen = [], set()
+    for name in dict.fromkeys([n for n in mine if n in names] + list(names)):
+        try:
+            d, publisher, settings = destination(doc, name)
+        except Exception:  # noqa: BLE001 - a destination file that does not read offers nothing
+            continue
+        found = [(k, r) for k, r in entries(doc, name, publisher, settings, recs) if k not in seen]
+        if not found or not capable(publisher, settings):
+            continue
+        for key, rec in found:
+            seen.add(key)
+            out.append({"target": name, "label": str(d.get("label") or name), "url": rec.get("url"),
+                        "path": rec.get("path"), "head": rec.get("head"), "at": rec.get("at")})
+    return out
+
+
+def mark(doc: str, key: str, by: str, **extra) -> dict:
+    """Mark published.json's entry `key` unpublished: `unpublished: {at, by, ...}`; the entry itself stays."""
+    data = _read(doc)
+    rec = data.get(key)
+    if not isinstance(rec, dict):
+        raise Refused(f"{doc} has no publish record {key}")
+    rec["unpublished"] = {"at": dt.datetime.now().astimezone().isoformat(timespec="minutes"), "by": by,
+                          **{k: v for k, v in extra.items() if v}}
+    _file(doc).write_text(json.dumps(data, indent=1) + "\n")
+    return data
+
+
+def _label(d: dict, target: str) -> str:
+    return str(d.get("label") or target)
+
+
+def run(doc: str, target: str, head: str | None = None) -> dict:
+    """Unpublish `doc` from destination `target` (the version `head`, when it was published more than once there).
+    {status: done, doc, target, label, path, url?, pushed?, site_commit?, branch?, note?} or {status: failed, error,
+    site_sync_failed?} when the destination or the site push failed (nothing is marked). Refused (nothing runs) when
+    the destination cannot unpublish or the document is not published there."""
+    from dockitchen import sitepush
+    from dockitchen.engine import templates_lib as tl
+    from dockitchen.engine.config import doc_paths
+    from dockitchen.publishers import get_publisher
+    from dockitchen.publishers.base import can_unpublish
+    if not (doc_paths(doc).root / "recipe" / "seed.md").is_file():
+        raise Refused(f"no document {doc!r}")
+    try:
+        d, publisher, settings = destination(doc, target)
+    except tl.TemplateError as e:
+        raise Refused(str(e)) from None
+    label = _label(d, target)
+    if not capable(publisher, settings):
+        raise Refused(f"{label} cannot unpublish: its destination ({publisher}) has no unpublish. Take the page down "
+                      f"where it was published")
+    found = entries(doc, target, publisher, settings)
+    if head:
+        found = [(k, r) for k, r in found if (r.get("head") or None) == head]
+    if not found:
+        raise Refused(f"{doc} is not published to {label}" + (f" (version {head})" if head else ""))
+    if len(found) > 1:
+        heads = ", ".join(str(r.get("head") or "(none)") for _, r in found)
+        raise Refused(f"{doc} is published to {label} more than once (versions {heads}); name one with --head")
+    key, rec = found[0]
+    out = {"doc": doc, "target": target, "label": label, "path": rec.get("path"),
+           "url": rec.get("url") or sitepush.page_url(rec, settings, target)}     # the destination's page_url too
+    settings = {**settings, "doc_root": str(doc_paths(doc).root)}
+    if rec.get("slug"):
+        settings["slug"] = rec["slug"]
+    if rec.get("head"):
+        settings["head"] = rec["head"]
+    try:
+        dest = get_publisher(publisher)
+        if not can_unpublish(dest, settings):
+            raise Refused(f"{label} cannot unpublish: its destination ({publisher}) has no unpublish")
+        document = None
+        if rec.get("step"):
+            from dockitchen.engine import store
+            try:
+                document = store.latest_document(doc, str(rec["step"]))
+            except Exception:  # noqa: BLE001 - the step is gone: the destination works from the record
+                document = None
+        result = sitepush.unpublish(dest, document, settings, dict(rec), publisher=publisher, doc_name=doc,
+                                    target=target)
+    except Refused:
+        raise
+    except (ValueError, OSError) as e:
+        error = str(e) or type(e).__name__
+        return {**out, "status": "failed", "error": error,
+                **({"site_sync_failed": True} if sitepush.MARK in error else {})}
+    r = result.record
+    mark(doc, key, sitepush.requester_name(), site_commit=r.get("site_commit"))
+    return {**out, "status": "done", "path": r.get("path") or rec.get("path"),
+            **{k: r[k] for k in ("pushed", "site_commit", "branch", "note") if k in r}}
+
+
+def line(r: dict) -> str:
+    """The command's one line about a result."""
+    if r.get("status") != "done":
+        return f"failed {r.get('doc')} <- {r.get('target')}: {r.get('error')}"
+    kept = f"; {r['path']} is kept" if r.get("path") else ""
+    pushed = f"; pushed to {r.get('branch')} as {str(r.get('site_commit'))[:12]}" if r.get("pushed") else ""
+    url = f"; {r['url']} leaves the site" if r.get("url") else ""
+    gone = "; the site deploys in a few minutes" if r.get("pushed") else ""
+    return f"unpublished {r.get('doc')} from {r.get('target')}{kept}{pushed}{url}{gone}"

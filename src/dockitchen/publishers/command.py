@@ -12,9 +12,14 @@ the message names the variable, never a value.
 
 `files` (required with `secret`): the workspace-relative paths of the code the command runs. The trust approval hashes
 exactly the argv, the secret names and these files (links followed; a file that is missing or whose real path is outside
-the workspace and org pack is refused). Anything the command imports that is not listed is not covered: list everything."""
+the workspace and org pack is refused). Anything the command imports that is not listed is not covered: list everything.
+
+`unpublish` (0.5.2, optional): an argv like `argv`, run the same way (the same environment, secrets, timeout and
+approval rules) with the document's published.json entry as JSON on its standard input, to take the document off
+again. Without it the destination cannot unpublish (`can_unpublish` is false)."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -86,7 +91,12 @@ class CommandDestination:
         argv = settings.get("argv")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
             return ["command needs argv: a non-empty list of strings (the program and its arguments)"]
+        if "unpublish" in settings and not _argv_ok(settings["unpublish"]):
+            return ["command unpublish must be a non-empty list of strings (the program and its arguments)"]
         return secret_problems(settings)
+
+    def can_unpublish(self, settings: dict) -> bool:
+        return _argv_ok(settings.get("unpublish"))
 
     def preview(self, doc, settings: dict) -> str:
         problems = self.validate(settings)
@@ -104,41 +114,63 @@ class CommandDestination:
             raise ValueError("; ".join(problems))
         if dry_run:
             return PublishResult(target="(dry run)", record={})
-        secrets = {n: os.environ.get(n) for n in secret_names(settings)}
-        unset = [n for n, v in secrets.items() if not v]
-        if unset:       # before the approval and before anything runs; the names, never a value
-            raise ValueError(f"the destination needs {', '.join(unset)}, which is not set: add it to the environment "
-                             f"(on a server, the env file) and publish again")
-        from dockitchen import trust    # Step 2.5 Task 8: an argv runs once approved (a dry run runs nothing)
-        for f in trust.unlisted_argv_files(settings["argv"], settings):
-            print(f"warning: the command runs {f}, which files: does not list, so its approval does not cover it",
-                  file=sys.stderr)
-        trust.require(trust.command_destination_item(settings["argv"], settings))
-        env = {k: os.environ[k] for k in ENV_KEEP if os.environ.get(k)}
-        env.update(secrets)
-        env["DOCKITCHEN_PYTHON"] = sys.executable       # the interpreter that has dockitchen: never the PATH's python3
-        env["DOCKITCHEN_DOC"] = doc_name(settings)
-        env["DOCKITCHEN_SLUG"] = slug_of(doc, settings)
-        root = settings.get("doc_root")
-        cwd = str(root) if root and Path(str(root)).is_dir() else None
-        argv = settings["argv"]
-        try:
-            proc = portable.popen_group(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                        text=True, env=env, cwd=cwd)
-        except OSError as e:
-            raise ValueError(f"cannot run {argv[0]}: {e}") from None
-        try:
-            stdout, stderr = proc.communicate(markdown_of(doc), timeout=TIMEOUT)
-        except subprocess.TimeoutExpired:
-            _kill(proc)
-            raise ValueError(f"{argv[0]} did not finish in {TIMEOUT} s and was stopped") from None
-        except BaseException:     # an interrupt or any other error: nothing the program started outlives the publish
-            _kill(proc)
-            raise
-        proc = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
-        if proc.returncode != 0:
-            raise ValueError(f"{argv[0]} exited {proc.returncode}: {_tail(proc.stderr, 20) or '(no stderr)'}")
-        return PublishResult(target="command", record={"exit": 0, "stdout": _tail(proc.stdout, 20)})
+        stdout = _run(settings["argv"], markdown_of(doc), settings, slug_of(doc, settings))
+        return PublishResult(target="command", record={"exit": 0, "stdout": _tail(stdout, 20)})
+
+    def unpublish(self, doc, settings: dict, record: dict) -> PublishResult:
+        """Run the `unpublish` argv with the published.json entry `record` as JSON on stdin."""
+        problems = self.validate(settings)
+        if problems:
+            raise ValueError("; ".join(problems))
+        if not self.can_unpublish(settings):
+            raise ValueError("this command destination has no unpublish argv, so it cannot unpublish")
+        slug = str(record.get("slug") or (slug_of(doc, settings) if doc is not None else settings.get("slug") or ""))
+        stdout = _run(settings["unpublish"], json.dumps(record, default=str), settings, slug)
+        return PublishResult(target="command", record={"exit": 0, "stdout": _tail(stdout, 20),
+                                                       **({"path": record["path"]} if record.get("path") else {})})
+
+
+def _argv_ok(argv) -> bool:
+    return isinstance(argv, list) and bool(argv) and all(isinstance(a, str) and a for a in argv)
+
+
+def _run(argv: list[str], stdin: str, settings: dict, slug: str) -> str:
+    """Run `argv` as a publish runs it (module docstring): the secrets, the approval, the minimal environment, its own
+    process group and the timeout. Its stdout; ValueError when it fails."""
+    secrets = {n: os.environ.get(n) for n in secret_names(settings)}
+    unset = [n for n, v in secrets.items() if not v]
+    if unset:       # before the approval and before anything runs; the names, never a value
+        raise ValueError(f"the destination needs {', '.join(unset)}, which is not set: add it to the environment "
+                         f"(on a server, the env file) and publish again")
+    from dockitchen import trust    # Step 2.5 Task 8: an argv runs once approved (a dry run runs nothing)
+    for f in trust.unlisted_argv_files(argv, settings):
+        print(f"warning: the command runs {f}, which files: does not list, so its approval does not cover it",
+              file=sys.stderr)
+    trust.require(trust.command_destination_item(argv, settings))
+    env = {k: os.environ[k] for k in ENV_KEEP if os.environ.get(k)}
+    env.update(secrets)
+    env["DOCKITCHEN_PYTHON"] = sys.executable       # the interpreter that has dockitchen: never the PATH's python3
+    env["DOCKITCHEN_DOC"] = doc_name(settings)
+    env["DOCKITCHEN_SLUG"] = slug
+    root = settings.get("doc_root")
+    cwd = str(root) if root and Path(str(root)).is_dir() else None
+    try:
+        proc = portable.popen_group(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, env=env, cwd=cwd)
+    except OSError as e:
+        raise ValueError(f"cannot run {argv[0]}: {e}") from None
+    try:
+        stdout, stderr = proc.communicate(stdin, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        _kill(proc)
+        raise ValueError(f"{argv[0]} did not finish in {TIMEOUT} s and was stopped") from None
+    except BaseException:     # an interrupt or any other error: nothing the program started outlives the publish
+        _kill(proc)
+        raise
+    proc = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+    if proc.returncode != 0:
+        raise ValueError(f"{argv[0]} exited {proc.returncode}: {_tail(proc.stderr, 20) or '(no stderr)'}")
+    return proc.stdout or ""
 
 
 DESTINATION = CommandDestination

@@ -35,6 +35,7 @@ STEP_MAKING: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "again": lambda a: [a.new_doc],
     "batch": lambda a: list(getattr(a, "created", None) or []),      # batch.cmd_batch sets args.created
     "publish": lambda a: [] if a.pending else [a.doc],
+    "unpublish": _DOC,      # writes the document's published.json (0.5.2)
     # `template adopt` writes the document's template snapshot (Task 48c: the Notes view's Switch runs it on a server,
     # where only a step-making command is committed and pushed); its --plan writes nothing
     "template adopt": lambda a: [] if a.plan else [a.doc],

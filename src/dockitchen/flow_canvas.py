@@ -269,7 +269,8 @@ def _lane_published(doc: Path, name: str):
         recs = json.loads((doc / "published.json").read_text())
     except (OSError, ValueError):
         return None
-    mine = [(str(k).split("@", 1)[0], v) for k, v in recs.items() if isinstance(v, dict) and v.get("head") == name]
+    from dockitchen.unpublish import live
+    mine = [(str(k).split("@", 1)[0], v) for k, v in live(recs).items() if isinstance(v, dict) and v.get("head") == name]
     if not mine:
         return None
     k, v = max(mine, key=lambda kv: str(kv[1].get("at", "")))
@@ -892,8 +893,9 @@ def _published_to(doc: str) -> list[dict]:
         data = json.loads(f.read_text()) if f.is_file() else {}
     except Exception:  # noqa: BLE001
         return []
+    from dockitchen.unpublish import live
     out = []
-    for key, rec in (data.items() if isinstance(data, dict) else []):
+    for key, rec in live(data).items():
         if isinstance(rec, dict):
             out.append({"target": key.split("@")[0], "slug": rec.get("slug"), "at": rec.get("at"),
                         "step": rec.get("step"), "head": rec.get("head")})

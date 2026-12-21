@@ -4,7 +4,8 @@
     dockitchen site check [--site site]
     dockitchen site workflow [--force]
 
-`build` renders every `<site>/**/*.md` to `<out>/**/index.html` (front matter: `title`, `date`, `description`) and
+`build` renders every `<site>/**/*.md` to `<out>/**/index.html` (front matter: `title`, `date`, `description`; a page
+with `draft: true`, which `unpublish` sets, is left out) and
 writes `<out>/index.html`: the page `<site>/index.md` (if there is one) and a list of the other pages, newest first.
 The page frame is `<site>/_layout.html` with `{{title}}` and `{{content}}`, or a plain built-in one. Other files in
 the site folder are copied as they are. The output depends only on the files, so two builds are byte-identical.
@@ -104,6 +105,7 @@ class Page:
         self.date = str(front["date"]) if front.get("date") is not None else ""
         self.dest = (self.rel.parent if self.rel.name == "index.md" else self.rel.with_suffix("")) / "index.html"
         self.front_title = bool(front.get("title"))
+        self.draft = front.get("draft") is True        # unpublished (0.5.2): the file stays, the page does not
 
     @property
     def url(self) -> str:
@@ -127,7 +129,7 @@ def build(site: Path, out: Path, library: Path | None = None) -> int:
     lay = site / "_layout.html"
     layout = lay.read_text() if lay.is_file() and not lay.is_symlink() else DEFAULT_LAYOUT
     files = _files(site)
-    pages = [Page(site, p) for p in files if p.suffix == ".md"]
+    pages = [pg for pg in (Page(site, p) for p in files if p.suffix == ".md") if not pg.draft]
     static = [p for p in files if p.suffix != ".md" and p.name != "_layout.html"]
     made: dict[str, str] = {}      # output path, lower case (a case-insensitive disk sees one file) -> its source
     for rel, src in [(p.dest.as_posix(), p.rel.as_posix()) for p in pages] + \
@@ -268,7 +270,7 @@ def check(site: Path, root: Path) -> CheckResult:
         except SiteError as e:
             result.problems.append(f"{name}: {e}")
             continue
-        if not front.get("doc"):
+        if not front.get("doc") or front.get("draft") is True:      # a draft is unpublished: nothing to match
             result.unchecked.append(name)
             continue
         problems = _check_page(site, root, src, name, front)

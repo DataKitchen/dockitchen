@@ -3,7 +3,8 @@
 A destination implements `base.Destination` (`validate`, `preview`, `publish`). Four ship with the product: `file`,
 `command`, `webhook` and `website` (bundled, registered with the plugin registry). The workspace or its org pack can add more:
 `publishers: {name: path}` names a Python file that defines a function `name(doc, settings) -> PublishResult` (kept as
-it was; it is wrapped in `LegacyFunction`), and a `plugins:` manifest with `kind: destination` and `module:` names a
+it was; it is wrapped in `LegacyFunction`; a function `unpublish(doc, settings, record)` in the same file makes it
+one that can unpublish, 0.5.2), and a `plugins:` manifest with `kind: destination` and `module:` names a
 file that defines `DESTINATION`, a class or an object with the interface. An installed package can expose
 `DESTINATION` through the `dockitchen.plugins` entry-point group.
 
@@ -97,10 +98,11 @@ def get_publisher(name: str) -> Destination:
     s = current()
     known = dict(s.publishers) if s is not None else {}
     if name in known:
-        fn = getattr(_load(known[name]), name, None)
+        mod = _load(known[name])
+        fn = getattr(mod, name, None)
         if not callable(fn):
             raise ValueError(f"publisher {name}: {known[name]} defines no function {name}")
-        return LegacyFunction(fn, name)
+        return LegacyFunction(fn, name, unpublish=getattr(mod, "unpublish", None))
     try:
         return _from_plugin(registry.find("destination", name))
     except registry.PluginError as e:

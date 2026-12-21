@@ -39,7 +39,9 @@ EVENTS = ("request", "mention", "publish", "publish_failed",
           # a server's job executor (Task 38): a job failed, or has waited over an hour in the queue
           "job_failed", "job_waiting",
           # a server's clone could not push, or could not rebase onto its remote (0.5.2)
-          "git_sync_failed")
+          "git_sync_failed",
+          # a server's job took a published document off its destination (0.5.2)
+          "unpublished")
 KINDS = ("slack", "webhook")
 TIMEOUT = 10
 ENV_OFF = "DOCKITCHEN_NOTIFY"

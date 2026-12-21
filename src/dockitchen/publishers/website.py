@@ -12,7 +12,8 @@ inside a paragraph, is copied to `<site_dir>/<section>/<slug>/<name>` and its li
 out) or missing refuses the publish. A URL is left as it is. The record is `{path, slug}` (plus `images`, the
 copied files, when there are any), with paths relative to the workspace root. `dockitchen site build` turns the
 folder into a web site; `dockitchen site check` says whether the pages still match what their documents published.
-Never runs git."""
+`unpublish` (0.5.2) hides the page and keeps the file: it sets `draft: true` in the page's front matter, which
+`site build` leaves out; a publish again writes the page without it. Never runs git."""
 from __future__ import annotations
 
 import dataclasses
@@ -25,7 +26,7 @@ import yaml
 
 from dockitchen.engine.document import Document
 
-from .base import PublishResult, doc_name, slug_of, title_of
+from .base import PublishResult, doc_name, set_draft, slug_of, title_of
 
 SECTION_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 DESCRIPTION_MAX = 160
@@ -241,6 +242,24 @@ class WebsiteDestination:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(page.text.encode("utf-8"))      # LF on every OS: the same bytes everywhere
         return PublishResult(target="website", record={"path": rel, "slug": slug, **({"images": copied} if copied else {})})
+
+    def unpublish(self, doc, settings: dict, record: dict) -> PublishResult:
+        """Hide the page `record` names and keep the file: `draft: true` in its front matter (base.set_draft)."""
+        from dockitchen import workspace
+        rel = str(record.get("path") or "")
+        if not rel:
+            raise ValueError("website: the publish record names no page")
+        root = workspace.settings().root.resolve()
+        target = root / rel
+        if target.is_symlink() or not target.resolve().is_relative_to(root):
+            raise ValueError(f"website: {rel} is outside the workspace or a symlink; the website destination never "
+                             f"writes through one")
+        if not target.is_file():
+            raise ValueError(f"website: the page {rel} is not there any more")
+        text = target.read_bytes().decode("utf-8")
+        target.write_bytes(set_draft(text, rel).encode("utf-8"))
+        return PublishResult(target="website", record={"path": rel, "slug": record.get("slug") or target.stem,
+                                                       "draft": True})
 
 
 DESTINATION = WebsiteDestination

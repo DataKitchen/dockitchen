@@ -298,3 +298,59 @@ def page_url(record: dict, settings: dict, target: str | None = None) -> str | N
         return None
     slug = str(record.get("slug") or settings.get("slug") or "")
     return str(pattern).replace("{slug}", slug)
+
+
+def _reported(repo: Path, record: dict) -> list[str]:
+    """The clone-relative path of the file a destination's record names as `path` (absolute, or relative to the
+    clone), or [] when it names none inside the clone."""
+    value = str(record.get("path") or "")
+    if not value:
+        return []
+    f = Path(value)
+    f = f if f.is_absolute() else repo / f
+    try:
+        return [f.resolve().relative_to(repo.resolve()).as_posix()]
+    except ValueError:
+        return []
+
+
+def unpublish(dest, doc, settings: dict, record: dict, *, publisher: str, doc_name: str, target: str):
+    """`dest.unpublish(doc, settings, record)` around the same lock, sync, commit and push as `publish` (0.5.2). Only
+    the file the unpublish reports (its record's `path`, the post it marked as a draft) is staged and committed, as
+    "Unpublish <doc> from <target> (requested by <name>)"; anything else it changed in the clone is put back. With no
+    push configured, or a destination that does not write into the clone, it only runs the destination."""
+    name = branch()
+    repo = site_repo()
+    site = writes_site(publisher)
+    if repo is not None and site:
+        settings = {**settings, "site_repo": str(repo)}
+    if name is None or repo is None or not site:
+        return dest.unpublish(doc, settings, record)
+    if not repo.is_dir():
+        raise PushError(f"{MARK}the website clone {repo} is not there (clone the website repo there first). "
+                        f"Nothing was unpublished")
+    with lock(repo):
+        head = sync(repo, name)
+        before = snapshot(repo)
+        changed: list[str] = []
+        try:
+            result = dest.unpublish(doc, settings, record)
+            now = written(repo, before)
+            changed = [p for p in _reported(repo, result.record) if p in now]
+            others = [p for p in now if p not in changed]
+            for rel in others:          # put back what it changed beyond the post: only the post is unpublished
+                if _git(repo, "ls-files", "--error-unmatch", "--", rel).returncode == 0:
+                    _git(repo, "checkout", "-q", "HEAD", "--", rel)
+                elif rel not in before and (repo / rel).is_file():
+                    (repo / rel).unlink()
+            if not changed:
+                record_out = {**result.record, "pushed": False, "note": "nothing changed in the website; nothing to push"}
+                return type(result)(result.target, record_out)
+            message = f"Unpublish {doc_name} from {target} (requested by {requester_name()})"
+            sha = commit_and_push(repo, name, changed, message, head)
+        except BaseException:
+            restore(repo, head, before, changed or written(repo, before))
+            raise
+    out = {**result.record, "pushed": True, "site_commit": sha, "branch": name, "files": changed,
+           "note": f"pushed to {name}; {DEPLOYS}"}
+    return type(result)(result.target, out)

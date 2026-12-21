@@ -31,7 +31,7 @@ from dockitchen.server.models import AuditRecord
 LOG = logging.getLogger("dockitchen.server.audit")
 
 ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_created", "token_revoked", "publish",
-           "settings_changed", "job_spend", "join_requested", "totp_enrolled",
+           "unpublish", "settings_changed", "job_spend", "join_requested", "totp_enrolled",
            # Admin account operations (Task 30): the row's account is the admin who acted, `target` the account.
            "account_created", "account_approved", "account_declined", "account_disabled", "account_enabled",
            "account_deleted", "password_reset", "password_changed", "admin_granted", "admin_revoked", "tokens_revoked",

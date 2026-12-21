@@ -263,6 +263,8 @@ def last_publish(d: Path):
         recs = json.loads(f.read_text()) if f.exists() else {}
     except ValueError:
         return None
+    from dockitchen.unpublish import live
+    recs = live(recs)       # an unpublished entry (0.5.2) is not a publish any more
     if not recs:
         return None
     k, v = max(recs.items(), key=lambda kv: kv[1].get("at", ""))
@@ -272,7 +274,8 @@ def last_publish(d: Path):
 
 def web_published(d: Path) -> bool:
     """Published to a website (any target but a Google Doc): such a document cannot be deleted from the Library."""
-    recs = _read_json(d / "published.json", {})
+    from dockitchen.unpublish import live
+    recs = live(_read_json(d / "published.json", {}))
     return any(not str(k).startswith("gdoc") for k in recs)
 
 

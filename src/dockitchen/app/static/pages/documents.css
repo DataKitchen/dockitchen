@@ -6,3 +6,8 @@
 .ac .cfrow .err { color: var(--danger); flex: 1 1 100%; margin: 0; }
 .ac .tablewrap { min-height: 0; }
 .ac .note { margin: 0 0 12px; overflow-wrap: anywhere; }
+/* Unpublish's confirm (0.5.2): the re-use dialogs' box (reuse.css .ac-dlg); its Unpublish button is the danger one */
+.ac-dlg .btn.danger { color: var(--danger); border-color: var(--danger); }
+.ac-dlg .btn.danger:hover { background: var(--danger-soft); }
+.ac-dlg .unpub-body { overflow-wrap: anywhere; }
+.ac-dlg select { height: 34px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; }
