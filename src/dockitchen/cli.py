@@ -27,6 +27,7 @@ FORWARDING = {
     "serve": ("server.cli", "run the DocKitchen server for one instance: --config FILE [--single-user] [--state-dir] [--bind]"),
     "check-writer": ("onlywriter", "warn about commits that changed a team document outside the server (--base, --head, --signers; warn-only)"),
     "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
+    "start": ("start_cmd", "open DocKitchen on this computer: makes ~/DocKitchen the first time, then starts it and opens your browser"),
 }
 
 # Retired commands (Step 2.6, Task 25): each prints what replaced it and exits 2, whatever its arguments.
@@ -76,7 +77,8 @@ HOOKS = {
 
 # Commands that run whatever the workspace's `requires` says: they show it, set a workspace up, or must stay silent.
 NO_REQUIRES_CHECK = {"workspace", "init", "clone", "connect", "hook", "doctor", "leaks", *RETIRED,
-                     "serve", "audit"}     # audit: reads what is there, never fetches a pinned pack
+                     "serve", "audit",     # audit: reads what is there, never fetches a pinned pack
+                     "start"}              # start: makes its own workspace from the starter kit
 
 
 def _check_requires(argv: list[str]) -> None:
@@ -222,10 +224,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def first_run_offer() -> int | None:
-    """`dockitchen` with no arguments and no workspace anywhere: offer the example workspace on a terminal, print a
-    one-line hint otherwise. A yes clones it, writes a single-user server config for it (`setup_cli.serve_config`) and
-    starts `dockitchen serve --config <it> --single-user`, which asks for the owner account on its first start. None
-    means "not a first run" or "declined": the caller prints the help."""
+    """`dockitchen` with no arguments and no workspace anywhere: print the help and point at `dockitchen start`, which
+    makes a workspace on this computer. None means "not a first run": the caller prints the help."""
     import os
     from dockitchen import userconfig, workspace
     if os.environ.get(workspace.ENV) or userconfig.load()["workspaces"]:
@@ -235,32 +235,9 @@ def first_run_offer() -> int | None:
         return None
     except workspace.WorkspaceError:
         pass
-    from dockitchen import setup_cli
-    ex = setup_cli.EXAMPLE
-    if not (sys.stdin.isatty() and sys.stdout.isatty()) or os.environ.get("CI"):
-        _parser().print_help()
-        print(f"\nNo workspace yet: dockitchen clone {ex}, or dockitchen init <folder>")
-        return 0
-    url = setup_cli.example_url()
-    repo = (url.split("github.com/", 1)[1].removesuffix(".git").rstrip("/") if "github.com/" in url else "") or url
-    try:
-        answer = input(f"No workspace yet. Start with the example workspace (clones {repo} "
-                       f"into ~/{ex})? [y/N] ")
-    except EOFError:
-        answer = ""
-    if answer.strip().lower() not in ("y", "yes"):
-        return None
-    root = setup_cli.clone(ex)
-    docs_dir = workspace.settings(root).docs
-    docs = sorted(d.name for d in docs_dir.iterdir()
-                  if d.is_dir() and not d.name.startswith(".") and d.name not in setup_cli.CONTENT_DIRS
-                  ) if docs_dir.is_dir() else []
-    print(f"next: cd ~/{ex} && dockitchen status <doc>" + (f"   (docs: {', '.join(docs)})" if docs else ""))
-    config = setup_cli.serve_config(root)       # the app: a single-user server on this computer (Task 25)
-    port = setup_cli.config_port(config)
-    print(f"starting the app: dockitchen serve --config {config} --single-user")
-    print(f"open http://127.0.0.1:{port} once it says ready; Ctrl-C stops it", flush=True)
-    return setup_cli.start_serve(config)
+    _parser().print_help()
+    print("\nNo workspace yet: run dockitchen start")
+    return 0
 
 
 def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:

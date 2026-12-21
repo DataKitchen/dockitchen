@@ -1,4 +1,4 @@
-"""Task 7: `dockitchen clone example-site` and the first-run offer. Never touches the network: the example URL is a
+"""Task 7: `dockitchen clone example-site`, and (0.5.3) the first run pointing at `dockitchen start`. Never touches the network: the example URL is a
 local bare repo."""
 import subprocess
 import sys
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from dockitchen import cli, portable, setup_cli, userconfig
+from dockitchen import cli, setup_cli, userconfig
 from dockitchen.workspace import FILE
 
 
@@ -97,35 +97,18 @@ def test_example_url_default():
     assert setup_cli.EXAMPLE_URL == "https://github.com/DataKitchen/example-site.git"
 
 
-def test_first_run_offers_example_on_tty(example_url, home_env, monkeypatch, capsys):
+def test_first_run_points_at_start_on_a_tty(home_env, monkeypatch, capsys, started):
+    """0.5.3: no example offer any more. `dockitchen start` makes the workspace on this computer."""
     prompts = tty(monkeypatch, "y")
     code, out, _ = run(capsys)
-    assert code == 0
-    assert prompts == [f"No workspace yet. Start with the example workspace (clones {example_url} "
-                       "into ~/example-site)? [y/N] "]
-    assert (home_env / "example-site" / FILE).is_file()
-    assert "next: cd ~/example-site && dockitchen status <doc>" in out
-    assert "alpha" in out and "beta" in out and "gamma" in out
-
-
-def test_first_run_other_answer_prints_help(example_url, home_env, monkeypatch, capsys):
-    tty(monkeypatch, "n")
-    code, out, _ = run(capsys)
-    assert code == 0 and "usage:" in out and not (home_env / "example-site").exists()
-
-
-def test_first_run_no_tty_prints_hint(example_url, home_env, capsys):
-    code, out, _ = run(capsys)
-    assert code == 0 and "usage:" in out
-    assert "No workspace yet: dockitchen clone example-site, or dockitchen init <folder>" in out
+    assert code == 0 and prompts == [] and started == []
+    assert "usage:" in out and out.rstrip().endswith("No workspace yet: run dockitchen start")
     assert not (home_env / "example-site").exists()
 
 
-def test_first_run_ci_never_prompts(example_url, monkeypatch, capsys):
-    prompts = tty(monkeypatch, "y")
-    monkeypatch.setenv("CI", "true")
+def test_first_run_points_at_start_without_a_terminal(home_env, capsys):
     code, out, _ = run(capsys)
-    assert prompts == [] and "No workspace yet: dockitchen clone" in out
+    assert code == 0 and "No workspace yet: run dockitchen start" in out and "dockitchen clone" not in out
 
 
 def test_first_run_skipped_when_a_workspace_is_named(example_url, tmp_path, monkeypatch, capsys):
@@ -136,29 +119,6 @@ def test_first_run_skipped_when_a_workspace_is_named(example_url, tmp_path, monk
     prompts = tty(monkeypatch, "y")
     code, out, _ = run(capsys)
     assert prompts == [] and "usage:" in out and "No workspace yet" not in out
-
-
-def test_first_run_names_the_github_repo_by_default(home_env, monkeypatch, capsys):
-    prompts = tty(monkeypatch, "n")
-    run(capsys)
-    assert prompts == ["No workspace yet. Start with the example workspace (clones DataKitchen/example-site "
-                       "into ~/example-site)? [y/N] "]
-
-
-def test_first_run_with_a_file_url_override_and_no_docs_folder(tmp_path, home_env, monkeypatch, capsys):
-    """A file:// override is shown as is (no IndexError), and a clone with no docs/ folder still prints next:."""
-    src, bare = tmp_path / "src2", tmp_path / "bare2.git"
-    src.mkdir()
-    (src / FILE).write_text("")
-    sh(tmp_path, "git", "init", "-q", "--bare", "-b", "main", str(bare))
-    sh(src, "git", "init", "-q", "-b", "main"); sh(src, "git", "add", "-A"); sh(src, "git", "commit", "-qm", "x")
-    sh(src, "git", "push", "-q", str(bare), "main")
-    monkeypatch.setenv("DOCKITCHEN_EXAMPLE_URL", f"file://{bare}")
-    prompts = tty(monkeypatch, "y")
-    code, out, err = run(capsys)
-    assert code == 0, err
-    assert f"clones file://{bare} into" in prompts[0]
-    assert "next: cd ~/example-site && dockitchen status <doc>" in out and "(docs:" not in out
 
 
 def test_clone_example_never_prompts_for_a_password(example_url, monkeypatch, capsys):
@@ -203,39 +163,3 @@ def test_advanced_page_has_first_run_section():
     assert "dockitchen serve" in section and "--single-user" in section and "dockitchen app" not in section
 
 
-def test_first_run_uses_serve(example_url, home_env, monkeypatch, capsys, started):
-    """After the clone the first run writes a single-user server config for the example and starts
-    `dockitchen serve --config <it> --single-user` (Task 25): not the retired `dockitchen app`."""
-    import yaml
-
-    tty(monkeypatch, "y")
-    code, out, _ = run(capsys)
-    assert code == 0
-    assert len(started) == 1
-    config = started[0]
-    assert config == userconfig.path().parent / "serve" / "default.yaml"
-    if not portable.WINDOWS:
-        assert config.stat().st_mode & 0o777 == 0o600                # only its owner reads it (fix round 1)
-    data = yaml.safe_load(config.read_text())
-    assert data == {"instance": "default", "workspace": str((home_env / "example-site").resolve()),
-                    "single_user": True, "port": 8765}
-    assert f"dockitchen serve --config {config} --single-user" in out
-    assert "http://127.0.0.1:8765" in out and "dockitchen app" not in out
-    # start_serve itself runs `dockitchen serve` with exactly that config, single-user
-    monkeypatch.undo()
-    calls = []
-    import dockitchen.server.cli as serve_cli
-    monkeypatch.setattr(serve_cli, "main", lambda argv: calls.append(argv) or 0)
-    assert setup_cli.start_serve(config) == 0
-    assert calls == [["--config", str(config), "--single-user"]]
-
-
-def test_first_run_keeps_an_existing_config(example_url, home_env, monkeypatch, capsys, started):
-    """A config the user already has for the instance is used as it is, never overwritten."""
-    mine = userconfig.path().parent / "serve" / "default.yaml"
-    mine.parent.mkdir(parents=True, exist_ok=True)
-    mine.write_text("instance: default\nport: 9000\n")
-    tty(monkeypatch, "y")
-    code, out, _ = run(capsys)
-    assert code == 0 and started == [mine]
-    assert mine.read_text() == "instance: default\nport: 9000\n"
