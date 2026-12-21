@@ -83,7 +83,7 @@ def solo(tmp_path_factory):
 
 def test_backup_file_mode_0600(solo, capsys, tmp_path):
     archive = solo["archive"]
-    assert stat.S_IMODE(archive.stat().st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(archive.stat().st_mode) == 0o600     # no 0600 on Windows
     import re
     assert re.fullmatch(r"solo-\d{4}-\d{2}-\d{2}T\d{6}Z\.tar\.gz", archive.name)
     with tarfile.open(archive) as tf:

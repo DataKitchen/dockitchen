@@ -44,6 +44,12 @@ def check(s, who, n, now, at="submit", kind="subscription", **kw):
     budgets.check(s, who, kind, n, now, B, at=at, **kw)
 
 
+# Windows has no time.tzset, so a test cannot move this process's local zone there; the UTC day is still checked on
+# Windows by every other test here.
+NEEDS_TZSET = pytest.mark.skipif(not hasattr(time, "tzset"), reason="Windows has no time.tzset to change the local zone")
+
+
+@NEEDS_TZSET
 def test_day_start_is_midnight_utc_whatever_the_local_zone(monkeypatch):
     monkeypatch.setenv("TZ", "America/Los_Angeles")
     time.tzset()
@@ -70,6 +76,7 @@ def test_daily_budget_refuses_201st_call(sess):
     assert "200" in r["error"]
 
 
+@NEEDS_TZSET
 def test_budget_rechecked_at_claim_on_new_utc_day(sess, monkeypatch):
     monkeypatch.setenv("TZ", "America/Los_Angeles")
     time.tzset()

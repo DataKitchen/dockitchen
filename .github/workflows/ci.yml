@@ -20,7 +20,7 @@ jobs:
           - os: windows-latest
             python: "3.12"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 100 || 60 }}
     # No PYTHONUTF8 here: on Windows, `dockitchen` must run itself again in UTF-8 mode as it does on a user's console.
     defaults:
       run:
@@ -51,8 +51,18 @@ jobs:
         run: uv run playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       # --timeout: a test that hangs fails on its own, with its stack, instead of holding the job.
       # The step's own time limit leaves the job time to upload the report, which pytest writes test by test.
-      - run: uv run pytest -q -n auto -p no:cacheprovider --timeout=300 -rfE --report-log="$RUNNER_TEMP/pytest-report.jsonl"
-        timeout-minutes: 50
+      # On Windows the test processes run in UTF-8 mode (-X utf8, the xdist workers too), as `dockitchen` always does
+      # once it has run itself again; that flag is not PYTHONUTF8, so every `dockitchen` a test starts as a child
+      # still makes the real rerun.
+      - name: pytest
+        run: |
+          args=(-q -p no:cacheprovider --timeout=300 -rfE --report-log="$RUNNER_TEMP/pytest-report.jsonl")
+          if [ "$RUNNER_OS" = Windows ]; then
+            uv run python -X utf8 -m pytest --dist load --tx "4*popen//python=python -X utf8" "${args[@]}"
+          else
+            uv run pytest -n auto "${args[@]}"
+          fi
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 85 || 50 }}
         env:
           DOCKITCHEN_EXAMPLE_SITE: ${{ runner.temp }}/example-site
       - name: Keep the test report
