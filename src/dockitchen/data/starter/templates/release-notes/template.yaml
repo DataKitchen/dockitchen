@@ -1,17 +1,20 @@
 name: release-notes
-label: Release notes
-description: Release notes for a version of a product, written for the people who use it.
+label: Larder release notes
+description: What changed in one Larder version and how to upgrade, for the people who run it.
 category: More templates
 version: 1
 voice: writers/plain-voice
 inputs:
-  - {key: version, label: Version, type: line, required: true}
-  - {key: changes, label: What changed (one change per line), type: list, required: true}
+  - {key: version, label: The Larder version, type: line, required: true}
+  - {key: changes, label: "The changes, from the fact sheet", type: text, required: true}
 brief: brief.md
-include: [facts.md]
+include: [_shared/labs.md]
+rules:
+  - The first sentence names Larder and the version.
+  - Use only facts from the brief and _shared/labs.md.
 shape:
+  required: [section:highlights, section:upgrade]
   guidance: shape.md
 review:
   panel: [reader, editor]
-  meta: {auto: true, max_picks: 3}
-destinations: [local-site]
+  meta: {auto: false}

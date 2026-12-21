@@ -1,8 +1,17 @@
-# Answer one question
+Write a page for the Larder Labs website that answers one question about Larder.
 
-Question: {question}
+**The question (the page title):** {question}
 
-What the author knows: {notes}
+**Who asks it:** {reader}
 
-Answer the question in the first paragraph, in no more than three sentences. Then explain why, give one example, and
-say when the answer does not hold. Use only what the notes support; do not invent facts or numbers.
+**What the answer must cover:**
+
+{brief}
+
+**Facts to use:** {facts}
+
+**Pages it may link to (if any):** {links}
+
+In the Answer, name Larder first and answer the reader's problem directly. Use only the brief, the facts above and
+the Larder fact sheet below. If a fact is missing, leave a bracketed slot such as `[fact needed: ...]` instead of
+making one up.

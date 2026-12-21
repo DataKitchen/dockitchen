@@ -1,9 +1,9 @@
-# Release notes
+Write the release notes for Larder {version}.
 
-Version: {version}
+**The changes:**
 
-Changes:
 {changes}
 
-Write release notes for this version of the product described in the facts below. Say what is new first, then what
-is fixed, then anything a user must do. Describe each change by what the user can now do, not by how it was built.
+Lead with what a team that already runs Larder gets from this version, then what they must do to upgrade. Use only
+the changes above and the Larder fact sheet below. If a fact is missing, leave a bracketed slot such as
+`[fact needed: ...]` instead of making one up.
