@@ -58,7 +58,8 @@ is the same software and is covered by a docs page built on this, not by this de
 - Python 3.11 floor; installs with `uv`, which brings its own Python, so the writer needs no Python.
 - The server's single-user mode binds loopback only (`server/config.py`, SECURITY.md `server-local-only`); keep that.
 - Embedded PostgreSQL (`server/pg.py`, pixeltable-pgserver) stays; it already runs on macOS, Windows and Linux.
-- Git is still the history store (the standard format). The writer must not be asked to install it (see Git).
+- Git is still the history store (the standard format). In 0.5.3 a real `git` program is required, and the
+  installer provides it rather than asking the writer to find it (see Git).
 - Model backends already exist on the server (Anthropic API, Claude token, codex/OpenAI, litellm/Gemini); this design
   reuses them and adds no new backend kind.
 - Public repo rules: no company names in code, tests, demo content or docs.
@@ -79,7 +80,8 @@ is the same software and is covered by a docs page built on this, not by this de
 - `install.sh` (macOS, Linux) and `install.ps1` (Windows), served from the repo's releases (or a docs page) and
   pinned to a release tag. Each: install `uv` if missing (its official installer), `uv tool install
   dockitchen==<version>`, then print one line: `Now run: dockitchen
-  start`. *(my call: print rather than auto-start, so the install line stays safe to re-run.)*
+  start`. Before that, each makes sure a real Git is there (see Git): Apple's developer tools on a Mac, a pinned
+  portable MinGit on Windows, the system's git on Linux. *(my call: print rather than auto-start, so the install line stays safe to re-run.)*
 - Re-running the installer upgrades in place.
 
 ### 2. `dockitchen start`
@@ -156,6 +158,9 @@ docs page. Not part of first run.
 A writer with a laptop and an AI key, following only the install page, has a published page open in their browser
 in under 5 minutes, having typed one terminal line, one command, a key and a prompt, and pressed Publish.
 
+Caveat for 0.5.3: on a Mac with no Apple developer tools, the installer first installs them (the one OS prompt),
+which adds about 5 to 15 minutes. Every other case keeps the five-minute goal.
+
 ## Left to the builder
 
 The exact home folder names, the port choice, the demo template's wording, the demo site's look, the per-provider
@@ -193,10 +198,44 @@ the first-run path end to end with a stubbed model (key screen -> prompt -> draf
   rebuilds the home page's post list, and the server serves the result read-only at `/site/`. No Node, no site
   generator.
 
-## Git (decided with the product owner, 2026-12-21)
+## Git (decided with the product owner, 2026-12-21; revised the same day after the spike)
 
-No Git program is needed for the first install, and no operating-system prompt on any platform. (Apple's developer
-tools prompt was rejected: a 700 MB to 1 GB download of 5 to 15 minutes breaks the five-minute goal.)
+**0.5.3 requires a real Git.** The Git layer with Dulwich (below, under "Later (0.5.4)") is bigger than planned (the
+spike's estimate is 4 to 6 engineer days), so the product owner chose to ship 0.5.3 on real Git and move the layer to
+0.5.4. The installer makes sure Git is there, so the writer still never goes looking for it:
+
+- **macOS.** The installer checks for Apple's developer tools (`xcode-select -p`) before anything else. When they are
+  missing it says, in plain words, that it is installing Apple's developer tools (which include Git) and that this
+  takes about 5 to 15 minutes, starts `xcode-select --install`, and waits until they are in place. This is the one
+  operating-system prompt a Mac writer sees.
+- **Windows.** The installer downloads a pinned portable MinGit (from Git for Windows' own releases, checked against
+  a pinned sha256) into DocKitchen's own folder (`%LOCALAPPDATA%\DocKitchen\MinGit`), with no prompt, and DocKitchen
+  puts that folder on its own PATH when no other Git is installed. Nothing is added to the system PATH.
+- **Linux.** The system's git. When it is missing the installer stops before installing anything and prints how to
+  install it (`sudo apt install git`, `sudo dnf install git`, ...); running the line again then finishes.
+- **A missing Git at `dockitchen start`** (removed after install, say) gets a plain message with the same per-system
+  advice, never a Python traceback. (The spike found that today's code crashes with `FileNotFoundError: 'git'`.)
+- The laptop repository is created with `core.autocrlf=false` and repo-local `user.name` / `user.email`, so commits
+  carry DocKitchen's identity for the writer and a later Git for Windows install's global `autocrlf=true` changes
+  nothing.
+
+## Later (0.5.4): Git layer with Dulwich, for laptops with no Git
+
+Spike findings: `/Users/chris.bergh/PycharmProjects/dockitchen/.superpowers/sdd/2026-12-18-step-2.6-server/spike-dulwich-findings.md`
+(branch `spike-dulwich`, commit f358c01). Verdict: go with caveats. In short:
+
+- About 80 git call sites across about 15 modules are on the laptop path; moving them onto one layer is most of the
+  work. The Dulwich code itself is the smaller part. Estimate 4 to 6 engineer days.
+- Dulwich has no path-limited commit and `porcelain.add` does not stage deletions: both are hand-written (about 30
+  and 10 lines in the spike), and real git agrees with the results.
+- Always pass the author and committer explicitly and write `user.*` at init: Dulwich otherwise makes up
+  `$USER@hostname`, which leaks the machine's hostname into history.
+- History must use the walker's `WalkEntry.changes()` (223 ms for 500 commits, faster than git), not tree flattening
+  (33 s).
+- Windows notes: compiled wheels exist; set `core.autocrlf=false` at repo level; `no_verify=True` (no shell for
+  hooks); watch long paths and symlinked thumbnails.
+
+The design, kept for 0.5.4:
 
 - **One Git layer.** Every Git operation on the laptop path goes through one module with two implementations behind
   the same functions (commit, status, log, diff, ...): real `git` as a subprocess, and Dulwich (pure Python, a new
@@ -212,7 +251,6 @@ tools prompt was rejected: a 700 MB to 1 GB download of 5 to 15 minutes breaks t
   log, diff, ls-files, rev-list, merge-base, config, clean, check-ignore). Code that parses Git's text output on that
   path (status, the Library's history list, auto-sync's change detection) is rewritten onto the layer. Rebase, stash,
   worktree and signature checks are not used without a remote.
-- **Spike first.** A half-day throwaway spike runs the laptop flow (draft, publish, history) on Dulwich alone before
-  the build is committed; its findings come back into this document.
+- **Spike first.** Done 2026-12-20 (findings above).
 - **Tests.** The laptop-flow tests run against both implementations, plus one that writes history with Dulwich and
   then reads, diffs and commits it with real Git.
