@@ -58,7 +58,7 @@ is the same software and is covered by a docs page built on this, not by this de
 - Python 3.11 floor; installs with `uv`, which brings its own Python, so the writer needs no Python.
 - The server's single-user mode binds loopback only (`server/config.py`, SECURITY.md `server-local-only`); keep that.
 - Embedded PostgreSQL (`server/pg.py`, pixeltable-pgserver) stays; it already runs on macOS, Windows and Linux.
-- Git is still the history store. The writer must not be asked to install it (see Open questions).
+- Git is still the history store (the standard format). The writer must not be asked to install it (see Git).
 - Model backends already exist on the server (Anthropic API, Claude token, codex/OpenAI, litellm/Gemini); this design
   reuses them and adds no new backend kind.
 - Public repo rules: no company names in code, tests, demo content or docs.
@@ -78,7 +78,7 @@ is the same software and is covered by a docs page built on this, not by this de
 
 - `install.sh` (macOS, Linux) and `install.ps1` (Windows), served from the repo's releases (or a docs page) and
   pinned to a release tag. Each: install `uv` if missing (its official installer), `uv tool install
-  dockitchen==<version>`, make sure Git is present (Open question 1), then print one line: `Now run: dockitchen
+  dockitchen==<version>`, then print one line: `Now run: dockitchen
   start`. *(my call: print rather than auto-start, so the install line stays safe to re-run.)*
 - Re-running the installer upgrades in place.
 
@@ -182,8 +182,26 @@ the first-run path end to end with a stubbed model (key screen -> prompt -> draf
   rebuilds the home page's post list, and the server serves the result read-only at `/site/`. No Node, no site
   generator.
 
-## Git *(my call, on the "simplest" rule; the product owner can overrule)*
+## Git (decided with the product owner, 2026-12-21)
 
-macOS: accept Apple's one-time "install developer tools" prompt the first time Git is needed (the installer triggers
-it up front and says what it is, so it is the single OS prompt). Windows: the installer downloads a pinned portable
-Git (MinGit) into DocKitchen's own folder, no prompt. Linux: the system Git, with how to install it if missing.
+No Git program is needed for the first install, and no operating-system prompt on any platform. (Apple's developer
+tools prompt was rejected: a 700 MB to 1 GB download of 5 to 15 minutes breaks the five-minute goal.)
+
+- **One Git layer.** Every Git operation on the laptop path goes through one module with two implementations behind
+  the same functions (commit, status, log, diff, ...): real `git` as a subprocess, and Dulwich (pure Python, a new
+  dependency). Servers and teams always use real Git; their code paths are not moved onto the layer.
+- **Chosen at start.** When the server starts, a `git` program on the PATH at or above a version floor selects real
+  Git for that whole run; otherwise Dulwich. Never switched mid-run.
+- **Taking over later.** The repository is the standard format, so installing Git and restarting is the whole
+  migration. The "Connect a repo" page re-checks when clicked and says "Git found, restart to connect", or links
+  to an "Install Git first" page. Connecting a remote, pushing and pulling require real Git.
+- **Agreement settings.** The laptop repository is created with `core.autocrlf=false` and file-mode and symlink
+  settings both programs honour, so neither sees the other's files as changed.
+- **What the laptop uses.** The operations Dulwich supports well (init, add, commit, rm, reset, checkout, branch,
+  log, diff, ls-files, rev-list, merge-base, config, clean, check-ignore). Code that parses Git's text output on that
+  path (status, the Library's history list, auto-sync's change detection) is rewritten onto the layer. Rebase, stash,
+  worktree and signature checks are not used without a remote.
+- **Spike first.** A half-day throwaway spike runs the laptop flow (draft, publish, history) on Dulwich alone before
+  the build is committed; its findings come back into this document.
+- **Tests.** The laptop-flow tests run against both implementations, plus one that writes history with Dulwich and
+  then reads, diffs and commits it with real Git.
