@@ -123,6 +123,7 @@ class Web:
     keys: object = None                 # the instance's `statedir.Keys` (the TOTP routes seal and sign with them)
     backoff: object = None              # the app's `ratelimit.Backoff` (wrong TOTP codes count against it)
     demo_site: Path | None = None       # laptop mode: the folder served at `/site/` (`<state dir>/site`)
+    app: object = None                  # the FastAPI app (laptop.apply_choice gives its state a new model setting)
 
     @property
     def port(self) -> int:
@@ -246,7 +247,8 @@ def add_route(app: FastAPI, r: routes.Route) -> None:
             body = await _body(request)
             requester = requester_for(ws.account)
             req = Request(request.method, request.url.path, params, _query(request), body, web,
-                          request.state.csp_nonce, request.headers.get("range", ""), ws.account, ws)
+                          request.state.csp_nonce, request.headers.get("range", ""), ws.account, ws,
+                          request.headers)
             return _response(await run_in_threadpool(_call, r.handler, req, requester), request)
         except ApiError as e:
             return JSONResponse(e.json(), e.status)
@@ -421,6 +423,28 @@ def add_preview(app: FastAPI) -> None:
     app.add_api_route(PREVIEW, bare, name="preview:bare", **opts)
 
 
+def _site_file(out: Path, rel: str):
+    """`preview_file` for the demo site. A rebuild swaps the new site in with two renames, so the folder can be
+    missing, or replaced, during a look: "no such page" counts only when the same folder was there before and after
+    it; otherwise look again (a few times)."""
+    import time
+
+    def ident():
+        try:
+            st = os.stat(out)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino, st.st_mtime_ns)
+
+    for _ in range(50):
+        before = ident()
+        found = preview_file(out, rel)
+        if found is not None or (before is not None and ident() == before):
+            return found
+        time.sleep(0.005)
+    return None
+
+
 def add_site(app: FastAPI) -> None:
     """Laptop mode's demo site (0.5.3): `GET|HEAD /site/{path}` serves the file `path` names inside `web.demo_site`
     (`preview_file`'s rules: a folder serves its `index.html`, a 307 adds a missing slash, never a listing, nothing
@@ -432,7 +456,7 @@ def add_site(app: FastAPI) -> None:
 
     async def page(request: HttpRequest, path: str = "", ws=Depends(gate.require_session)) -> Response:
         out = request.app.state.web.demo_site
-        found = await run_in_threadpool(preview_file, out, path) if out is not None else None
+        found = await run_in_threadpool(_site_file, out, path) if out is not None else None
         if found is None:
             return missing()
         target, folder = found
@@ -465,11 +489,12 @@ def build_demo_site(web: Web) -> bool:
     """Laptop mode: build the workspace's `site/` into `web.demo_site` once (a `local-site` publish builds it again).
     False, with one log line, when there is no `site/` or it did not build."""
     from dockitchen import site_cli
+    from dockitchen.publishers.local_site import rebuild_site
     src = web.root / site.SITE
     if web.demo_site is None or not src.is_dir():
         return False
     try:
-        site_cli.build(src, web.demo_site)
+        rebuild_site(src, web.demo_site)        # locked and swapped in, as a publish's rebuild is
     except (site_cli.SiteError, OSError, ValueError) as e:
         LOG.warning("your site did not build: %s", e)
         return False
@@ -484,9 +509,12 @@ def mount_app_routes(app: FastAPI, cfg: ServerConfig) -> None:
     web = Web(cfg=cfg, root=Path(cfg.workspace).resolve(), static=static, with_site=True)
     web.keys = getattr(app.state, "keys", None)
     web.backoff = getattr(app.state, "backoff", None)
+    web.app = app
     app.state.web = web
     bridge.set_root(web.root)
     for r in list(routes.ROUTES):
+        if r.laptop and not cfg.laptop:     # as in 0.5.2: a server that is not a laptop's has no such path
+            continue
         add_route(app, r)
     for pattern in routes.PAGES:
         add_page(app, pattern)

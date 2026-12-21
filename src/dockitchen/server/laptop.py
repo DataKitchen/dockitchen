@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 import stat
+import threading
 from pathlib import Path
 
 from dockitchen import keys
@@ -27,6 +28,7 @@ SECRETS = "secrets.env"
 LAUNCH_FILE = "launch-token.sha256"
 LAUNCH_TTL_S = 600
 _LINE = re.compile(r"([A-Z][A-Z0-9_]*)=(.*)")
+CHOICE_LOCK = threading.Lock()      # one model choice at a time (the first screen and Settings)
 
 
 def _posix() -> bool:
@@ -160,3 +162,83 @@ def owner(session):
     q = select(Account).where(Account.state == "active", Account.role == "admin")
     return (session.scalars(q.where(Account.method == "local").order_by(Account.created)).first()
             or session.scalars(q.order_by(Account.created)).first())
+
+
+# ---- the model choice (0.5.3 Task 8): the first screen or Settings picks a provider; it applies without a restart
+
+def credential_set(cfg) -> bool:
+    """Has this laptop server been given a model (a backend in its config)? Until then jobs are refused."""
+    return cfg.models.backend is not None
+
+
+def _drop_block(text: str, key: str) -> str:
+    """`text` without its top-level `key:` block: that line and every indented, blank or comment line after it."""
+    out: list[str] = []
+    skipping = False
+    for line in text.splitlines(keepends=True):
+        top = bool(line.strip()) and not line[0].isspace() and not line.lstrip().startswith("#")
+        if top:
+            skipping = re.match(rf"{re.escape(key)}\s*:", line) is not None
+        if not skipping:
+            out.append(line)
+    return "".join(out)
+
+
+def write_models(config_path: Path, models) -> None:
+    """Rewrite only the `models:` block of the config file (backend and roles), keeping every other line as it was.
+    Atomic, and the file stays 0600. The key is never part of it."""
+    import yaml
+    config_path = Path(config_path)
+    try:
+        text = config_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = ""
+    rest = _drop_block(text, "models")
+    if rest and not rest.endswith("\n"):
+        rest += "\n"
+    block = {"backend": models.backend, "roles": dict(models.roles)}
+    _write_private(config_path, rest + yaml.safe_dump({"models": block}, sort_keys=False))
+
+
+def apply_choice(app, provider_id: str, key: str | None):
+    """Make `provider_id` this server's model, now: check the key with the provider (or that Claude Code is signed
+    in), save the key in the secrets file and the environment, write the `models:` block of the config file, and give
+    the running app, its executor and every job worker the new setting. Returns the new `ModelSetting`.
+
+    Raises ValueError (the clean_key message, an unknown provider), providers.KeyRefused, KeyUnreachable or
+    ClaudeCodeSignedOut before anything is saved. No message holds the key."""
+    import dataclasses
+
+    from dockitchen import providers
+    from dockitchen.server import config as config_mod
+    from dockitchen.server import settings_models
+    from dockitchen.server.config import ModelSetting
+
+    p = providers.PROVIDERS.get(provider_id) if isinstance(provider_id, str) else None
+    if p is None:
+        raise ValueError(f"Pick one of: {', '.join(providers.PROVIDERS)}.")
+    cfg = app.state.cfg
+    models = ModelSetting(backend=p.backend, roles=dict(p.models))
+    cfg2 = dataclasses.replace(cfg, models=models)
+    config_mod.validate_backend(cfg2)
+    config_mod.validate_prices(cfg2)
+    if p.key_name:
+        clean = providers.clean_key(key if isinstance(key, str) else "")
+        providers.check_key(p.id, clean)
+        write_secret(Path(cfg.state_dir) / SECRETS, p.key_name, clean)
+        os.environ[p.key_name] = clean
+    else:
+        providers.check_claude_code()
+    if cfg.config_path is not None:
+        write_models(cfg.config_path, models)
+    with contextlib.suppress(FileNotFoundError):        # the admin's role picks were for the old provider
+        (Path(cfg.state_dir) / settings_models.OVERLAY).unlink()
+    app.state.cfg = cfg2
+    executor = getattr(app.state, "executor", None)
+    if executor is not None:
+        executor.cfg = cfg2
+    web = getattr(app.state, "web", None)
+    if web is not None:
+        web.cfg = cfg2
+    settings_models.worker_config(cfg2)
+    return models

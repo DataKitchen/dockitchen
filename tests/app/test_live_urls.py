@@ -79,14 +79,17 @@ def test_an_unpublished_document_shows_no_live_link_on_the_canvas(page, lproc):
 
 
 @pytest.fixture(scope="module")
-def laptop_url(_chromium, lws):
-    p = app_server(lws.root, lws.env, laptop=True)
+def laptop_url(_chromium, lws, tmp_path_factory):
+    import shutil
+    root = tmp_path_factory.mktemp("liveurls-laptop") / "ws"     # its own copy: one server per workspace
+    shutil.copytree(lws.root, root, symlinks=True)
+    env = {k: (v.replace(str(lws.root), str(root)) if isinstance(v, str) else v) for k, v in lws.env.items()}
+    p = app_server(root, env, laptop=True)
     yield p
     p.stop()
 
 
-def test_documents_row_links_loopback_url(page, laptop_url, lproc):
-    lproc.stop()            # one server on the workspace at a time
+def test_documents_row_links_loopback_url(page, laptop_url):
     open_laptop(page, laptop_url, "/documents")
     page.wait_for_selector("#main tbody tr.row")
     got = links(page, '#main tr.row[data-doc="loop"] a.live')

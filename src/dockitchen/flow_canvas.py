@@ -893,14 +893,14 @@ def _published_to(doc: str) -> list[dict]:
         data = json.loads(f.read_text()) if f.is_file() else {}
     except Exception:  # noqa: BLE001
         return []
-    from dockitchen.unpublish import live, live_links
+    from dockitchen.unpublish import live, live_links, page_address
     urls = {r["url"] for r in live_links(data)}       # URL display (0.5.2): only a live page address (is_page_url)
     out = []
     for key, rec in live(data).items():
         if isinstance(rec, dict):
             out.append({"target": key.split("@")[0], "slug": rec.get("slug"), "at": rec.get("at"),
                         "step": rec.get("step"), "head": rec.get("head"),
-                        "url": rec.get("url") if rec.get("url") in urls else None})
+                        "url": page_address(rec) if page_address(rec) in urls else None})
     return sorted(out, key=lambda r: str(r.get("at") or ""), reverse=True)
 
 

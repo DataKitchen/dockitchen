@@ -328,3 +328,38 @@ def test_drain_from_another_process(served, fake_workers, tmp_path):
     _wait(lambda: _status(s, b) == "running", what="job B claimed after --off")
     fake_workers.finish(s["cfg"].workspace, b)
     _wait(lambda: _status(s, b) == "done", what="job B done")
+
+
+def test_drain_json_mark_cleared_is_stdout_only(served, fake_workers, tmp_path, capsys, monkeypatch):
+    """`drain --json` on every path puts one JSON object on stdout and nothing on stderr."""
+    import json
+    monkeypatch.setattr(drain, "POLL_S", 0.1)
+    s = served()
+    config = _config(s, tmp_path)
+    a = _submit(s)
+    _wait(lambda: _status(s, a) == "running", what="job A running")
+    box: dict = {}
+    t = threading.Thread(target=lambda: box.setdefault("code", serve_cli.main(
+        ["drain", "--config", str(config), "--wait", "30", "--json"])))
+    t.start()
+    try:
+        _wait(lambda: _draining(s), what="the drain mark")
+        drain.clear_mark(s["app"].state.executor.engine)
+        t.join(timeout=30)
+    finally:
+        fake_workers.finish(s["cfg"].workspace, a)
+        t.join(timeout=30)
+    out, err = capsys.readouterr()
+    assert box["code"] == 1 and err == ""
+    obj = json.loads(out)
+    assert obj["mark_cleared"] is True and obj["drained"] is False
+
+
+def test_drain_json_with_a_bad_config_writes_only_json_on_stdout(tmp_path):
+    import json
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-m", "dockitchen", "serve", "drain", "--json", "--config",
+                        str(tmp_path / "missing.yaml")], capture_output=True, text=True)
+    assert r.returncode == 2 and r.stderr == ""
+    assert "error" in json.loads(r.stdout)

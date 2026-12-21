@@ -162,6 +162,7 @@
       }
     }
     else if (p.sent) cf.append(el('p', null, p.sent));
+    else if (p.error && !p.confirming) { var fe = el('p', 'err', p.error); fe.setAttribute('role', 'alert'); cf.append(fe); }
     else if (p.confirming && cur) {
       cf.append(el('p', null, 'Publish ' + (info.head ? 'the ' + (info.label || info.head) + ' version' : 'the latest draft') + ' as ' + cur.label + '?'
         + (cur.published_at ? ' This overwrites what was published before.' : '')));
@@ -210,10 +211,23 @@
       p.openUrl = link(row);
       p.note = 'Published to your site.';
       if (tab) { try { tab.location.href = p.openUrl; } catch (e) { /* the tab was closed */ } }
-    } else {
+    } else {                // it failed: close the blank tab and say so in the box
       p.openUrl = null;
+      p.error = 'It did not publish to your site. Jobs shows why.';
       if (tab) { try { tab.close(); } catch (e) { /* gone already */ } }
     }
+  }
+
+  // whether the local-site job worked: its exit code (published.json's minute-precision time cannot tell a republish
+  // within the same minute from no publish), else whether a new publish landed
+  function finishLocal(p, info, job) {
+    var landedNew = newest(info) !== p.top;
+    var end = function (ok) { if (P !== p) { closeTab(p); return; } landed(p, info, ok); draw(p); };
+    if (!job) { end(landedNew); return; }
+    DK.api('/api/jobs').then(function (j) {
+      var st = ((j && j.jobs) || []).find(function (x) { return x.job === job; });
+      end(st ? !st.live && st.status === 'done' && (st.code === 0 || st.code == null) : landedNew);
+    }, function () { end(landedNew); });
   }
 
   function send(p, d) {
@@ -222,7 +236,7 @@
       p.busy = false; p.error = null; p.confirming = false;
       p.sent = r.queued ? 'Requested. The publish server publishes it; the result shows below when it is done.'
         : 'Publishing. Progress is in Jobs; the result shows below when it is done.';
-      p.sentJob = !r.queued; p.saw = false; p.top = newest(p.info);
+      p.sentJob = !r.queued; p.saw = false; p.top = newest(p.info); p.job = r.job || null;
       draw(p);
       if (DK.jobs) DK.jobs.refresh();
       reload(p);
@@ -241,7 +255,7 @@
         var live = p.sentJob ? !!info.running : info.history.some(function (h) { return h.pending; });
         if (live) p.saw = true;
         else if (p.saw || newest(info) !== p.top) {
-          landed(p, info, newest(info) !== p.top);
+          if (p.sentLocal) finishLocal(p, info, p.job);
           p.sent = null; DK.emit('doc', { doc: p.doc });       // the bar and the canvas follow
         }
       }
@@ -256,6 +270,7 @@
     var p = P;
     if (!p) return;
     P = null;
+    closeTab(p);            // a blank tab waiting for a publish the box no longer follows
     DK.off('doc', p.onDoc); DK.off('jobs:changed', p.onJobs); DK.off('route', p.onRoute);
     document.removeEventListener('keydown', p.onKey, true);
     window.removeEventListener('resize', p.onSize);

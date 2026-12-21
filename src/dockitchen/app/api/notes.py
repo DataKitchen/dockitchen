@@ -127,7 +127,8 @@ def redraft(req: Request) -> dict:
     yes = b.get("yes", False)
     if not isinstance(yes, bool):
         raise ApiError(400, "yes must be true or false")
-    plan = bridge.run_cli(["replay", doc, "seed"])        # the plan, structured (`replay --json`: steps, calls)
+    # the plan, structured (`replay --json`: steps, calls); manual sync, so planning never pulls
+    plan = bridge.run_cli(["replay", doc, "seed"], extra_env={"DOCKITCHEN_SYNC": "manual"})
     lines = plan.get("lines") or []
     steps = len(plan["steps"]) if isinstance(plan.get("steps"), list) else 0
     calls = plan["calls"] if isinstance(plan.get("calls"), int) else 0
@@ -135,7 +136,7 @@ def redraft(req: Request) -> dict:
         return {"steps": steps, "calls": calls, "lines": lines}
     if not steps:
         raise ApiError(409, "nothing to redraft: no step reads the notes yet")
-    return _job("replay", doc, [["replay", doc, "seed", "--yes"]], {}, calls)
+    return _job("replay", doc, [["--respect-claims", "replay", doc, "seed", "--yes"]], {}, calls)
 
 
 @route("POST", "/api/docs/{doc}/template")

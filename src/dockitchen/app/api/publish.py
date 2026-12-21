@@ -166,7 +166,7 @@ def plain(problem: str, label: str) -> str:
 def _history(doc: str) -> list[dict]:
     from dockitchen.engine.config import doc_paths
     from dockitchen.library import publish_label
-    from dockitchen.unpublish import is_page_url
+    from dockitchen.unpublish import is_page_url, page_address
     import yaml
     root = doc_paths(doc).root
     rows = []
@@ -178,14 +178,14 @@ def _history(doc: str) -> list[dict]:
         if not isinstance(rec, dict):
             continue
         base = str(key).split("@", 1)[0]
-        rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": rec.get("url"),
+        rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": page_address(rec),
                      "path": rec.get("path"), "head": rec.get("head"), "pending": False,
                      "commit": rec.get("site_commit"),          # a server's push of the website clone (sitepush.py)
                      # the address to link (is_page_url: https, or a loopback one on a laptop server), else None
-                     "link": rec["url"] if is_page_url(rec.get("url")) else None})
+                     "link": page_address(rec) if is_page_url(page_address(rec)) else None})
         off = rec.get("unpublished")
         if isinstance(off, dict):       # unpublished (0.5.2): the page left the site, the file is kept
-            rows.append({"target": base, "label": publish_label(base), "at": off.get("at"), "url": rec.get("url"),
+            rows.append({"target": base, "label": publish_label(base), "at": off.get("at"), "url": page_address(rec),
                          "path": rec.get("path"), "head": rec.get("head"), "pending": False, "unpublished": True,
                          "by": off.get("by"), "commit": off.get("site_commit")})
     rows.sort(key=lambda r: (str(r["at"] or ""), bool(r.get("unpublished"))), reverse=True)    # an unpublish after its publish

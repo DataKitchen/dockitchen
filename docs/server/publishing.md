@@ -129,7 +129,7 @@ The bundled destinations (`file`, `command`, `webhook`, `website`, `local-site`)
 What one publish does, holding a lock on the clone so two publishes never mix:
 
 1. Checks the clone: it must be on the `push` branch, with no uncommitted changes to tracked files and no commits the
-   remote lacks. A website repo with a `package.json` also needs `node` and its packages (`npm ci` run in the clone).
+   remote lacks. A website repo with a `package.json` also needs `node` and its packages (`npm ci` run in the clone, and again whenever `package-lock.json` changes: a publish is refused while the packages are older than the lock).
 2. Fetches, and rebases the clone onto the remote branch, so files other people pushed are kept.
 3. Runs the destination, which writes the post and its images and says which files it wrote.
 4. Stages only the files the destination says it wrote: the post, its images, and the WebP and `-400`/`-800` copies
@@ -162,7 +162,7 @@ destroys nothing:
 - it aborts a rebase left in progress and removes a stale `.git/index.lock`;
 - uncommitted edits to tracked files are stashed (`git stash push -m "dockitchen recovery <UTC time>"`; see
   `git stash list`), never discarded, before the clone is reset;
-- the killed publish's own unpushed commit (one with the `DocKitchen-Publish:` trailer) is dropped;
+- the killed publish's own unpushed commit (one whose trailer block is exactly `DocKitchen-Publish: <target>`, and that the marker names) is dropped;
 - untracked files it may have written are moved, keeping their paths, to
   `.git/dockitchen-recovered/<UTC time>/`, never deleted. These are the files it reported when it got that far;
   otherwise the new untracked files modified since it started (dotfiles excluded). An untracked file older than that

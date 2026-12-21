@@ -73,13 +73,14 @@ def test_site_route_needs_sign_in(laptop_server):  # noqa: F811
 
 
 @POSIX
-def test_publish_rebuild_shows_on_site(laptop_client):
-    """A `local-site` publish (in a worker, with the server's env) builds into the folder `/site/` serves."""
+def test_a_rebuild_into_the_served_folder_shows_on_site(laptop_client):
+    """A rebuild into `DOCKITCHEN_SITE_OUT` (what a `local-site` publish does; the worker path itself is covered by
+    tests/app/test_publish_box.py) shows at once at `/site/`."""
     c, s = laptop_client
-    from dockitchen import site_cli
+    from dockitchen.publishers.local_site import rebuild_site
     root = s["cfg"].workspace
     (root / "site" / "posts" / "second.md").write_text("---\ntitle: Second post\ndate: 2026-12-22\n---\n\nTwo.\n")
-    site_cli.build(root / "site", s["state_dir"] / "site")
+    rebuild_site(root / "site", os.environ["DOCKITCHEN_SITE_OUT"])
     assert "Second post" in c.get("/site/posts/second/").text
     assert "Second post" in c.get("/site/").text
 

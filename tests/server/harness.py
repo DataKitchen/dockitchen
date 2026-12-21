@@ -74,7 +74,7 @@ def make_cert(directory: Path) -> tuple[Path, Path]:
 def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=None, mcp_keepalive_s=None,
          owner_user_id: str | None = None, team: bool = False, tls: tuple[Path, Path] | None = None,
          signin=None, admins: tuple[str, ...] = (), log_level: str = "warning",
-         trusted_proxies: tuple[str, ...] = ()) -> tuple[dict, object]:
+         trusted_proxies: tuple[str, ...] = (), welcome: bool = False) -> tuple[dict, object]:
     """Start a server (fake backend) on a free port: `server.prepare`, the owner `run()` would have made,
     `create_app`, uvicorn. Single-user on http://127.0.0.1:<port> by default; `team=True` (with `tls`, a (cert, key)
     pair) is a team server on https://127.0.0.1:<port>. `signin` is the `config.SignIn`, `admins` the `admins:` list,
@@ -90,7 +90,7 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
     cfg = ServerConfig(state_dir=state_dir, workspace=workspace, instance=instance, port=port, single_user=not team,
                        public_url=f"{'https' if team else 'http'}://127.0.0.1:{port}",
                        models=ModelSetting(backend="fake"), signin=signin or SignIn(), admins=tuple(admins),
-                       trusted_proxies=tuple(trusted_proxies), **extra)
+                       trusted_proxies=tuple(trusted_proxies), welcome=welcome, **extra)
     prepared = server_mod.prepare(cfg)
     try:
         from dockitchen.server import accounts, db

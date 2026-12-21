@@ -483,3 +483,27 @@ def test_publish_opens_page_in_new_tab(page, laptop_url, site_ws):
     assert rec["url"] == tab.url and rec["local"] is True
     page.wait_for_selector(f'.pubpanel .publink[href="{tab.url}"]')       # the history links it too
     tab.close()
+
+
+def test_failed_local_publish_closes_the_tab_and_says_so(page, laptop_url, site_ws):
+    from .browser import open_laptop
+    broken = site_ws.root / "site" / "broken.md"
+    broken.write_text("---\ntitle: [unclosed\n---\n\nx\n")          # the site no longer builds
+    try:
+        open_laptop(page, laptop_url, "/docs/to-my-site")
+        canvas(page)
+        page.wait_for_selector("#c-pub:not([hidden])")
+        page.click("#c-pub")
+        page.wait_for_selector(".pubpanel .pubopt")
+        box = page.locator(".pubpanel")
+        opt(box, "My site").locator("input").check()
+        box.locator(".pubgo").click()
+        with page.expect_popup() as popped:
+            box.get_by_role("button", name="Yes, publish").click()
+        tab = popped.value
+        page.wait_for_selector(".pubconfirm .err", timeout=60000)
+        assert box.locator(".pubconfirm .err").inner_text() == "It did not publish to your site. Jobs shows why."
+        assert box.locator(".pubconfirm .pubopen").count() == 0
+        assert tab.is_closed()
+    finally:
+        broken.unlink()

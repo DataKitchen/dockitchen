@@ -153,3 +153,77 @@ def test_tuning_passes_the_site_settings_to_workers():
     got = env.tuning({"DOCKITCHEN_SITE_OUT": "/s", "DOCKITCHEN_PUBLIC_URL": "http://127.0.0.1:1", "DOCKITCHEN_LAPTOP": "1",
                       "SECRET": "x"})
     assert got == {"DOCKITCHEN_SITE_OUT": "/s", "DOCKITCHEN_PUBLIC_URL": "http://127.0.0.1:1", "DOCKITCHEN_LAPTOP": "1"}
+
+
+# ---- fix round 1: a locked, swapped rebuild; a failed build publishes nothing; the port may change
+
+def test_concurrent_rebuilds_never_collide_and_readers_never_miss(ws_with_starter, tmp_path):
+    import threading
+
+    from dockitchen.publishers.local_site import rebuild_site
+    from dockitchen.server.web import _site_file
+    site, out = ws_with_starter / "site", tmp_path / "out"
+    for i in range(30):
+        (site / "posts").mkdir(exist_ok=True)
+        (site / "posts" / f"p{i}.md").write_text(f"---\ntitle: Post {i}\ndate: 2026-12-{i % 28 + 1:02d}\n---\n\nText {i}.\n")
+    rebuild_site(site, out)
+    errors, misses, stop = [], [], threading.Event()
+
+    def builder():
+        try:
+            for _ in range(8):
+                rebuild_site(site, out)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    def reader():
+        while not stop.is_set():
+            for rel in ("", "posts/p7/"):
+                if _site_file(out, rel) is None:
+                    misses.append(rel)
+
+    readers = [threading.Thread(target=reader) for _ in range(2)]
+    builders = [threading.Thread(target=builder) for _ in range(3)]
+    for t in readers + builders:
+        t.start()
+    for t in builders:
+        t.join()
+    stop.set()
+    for t in readers:
+        t.join()
+    assert errors == [] and misses == []
+    assert "Post 29" in (out / "index.html").read_text()
+    assert sorted(p.name for p in out.parent.iterdir() if p.name.startswith(".out.")) == [".out.lock"]   # no leftovers
+
+
+def test_a_failed_build_publishes_nothing(ws_with_starter, monkeypatch, tmp_path):
+    monkeypatch.setenv("DOCKITCHEN_SITE_OUT", str(tmp_path / "out"))
+    (ws_with_starter / "site" / "broken.md").write_text("---\ntitle: [unclosed\n---\n\nx\n")
+    with pytest.raises(ValueError, match="your site did not build, so nothing was published"):
+        publish(ws_with_starter, "hello", "local-site")
+    assert not (ws_with_starter / "site" / "posts" / "hello-world.md").exists()
+    page = ws_with_starter / "site" / "posts" / "hello-world.md"
+    page.write_text("---\ntitle: Hello world\ndoc: hello\n---\n\nThe old text.\n")       # a republish puts it back
+    with pytest.raises(ValueError):
+        publish(ws_with_starter, "hello", "local-site")
+    assert "The old text." in page.read_text()
+
+
+def test_local_site_address_follows_the_servers_port(ws_with_starter, monkeypatch, tmp_path):
+    """`dockitchen start` may move to another port when the saved one is taken: a page published on one port is shown
+    at the port the server has now."""
+    monkeypatch.setenv("DOCKITCHEN_SITE_OUT", str(tmp_path / "out"))
+    monkeypatch.setenv("DOCKITCHEN_PUBLIC_URL", "http://127.0.0.1:8765")
+    rec = {**publish(ws_with_starter, "hello", "local-site"), "at": "2026-12-21T10:00"}
+    assert rec["site_path"] == "/site/posts/hello-world/"
+    monkeypatch.setenv("DOCKITCHEN_PUBLIC_URL", "http://127.0.0.1:8766")
+    monkeypatch.setenv("DOCKITCHEN_LAPTOP", "1")
+    assert unpublish.page_address(rec) == "http://127.0.0.1:8766/site/posts/hello-world/"
+    assert unpublish.live_links({"local-site": rec}) == [
+        {"target": "local-site", "url": "http://127.0.0.1:8766/site/posts/hello-world/"}]
+    monkeypatch.delenv("DOCKITCHEN_LAPTOP")              # not a laptop server: the recorded url, which is not a page
+    assert unpublish.page_address(rec) == "http://127.0.0.1:8765/site/posts/hello-world/"
+    assert unpublish.live_links({"local-site": rec}) == []
+    monkeypatch.setenv("DOCKITCHEN_LAPTOP", "1")
+    assert unpublish.page_address({**rec, "site_path": "/site/../x"}) == rec["url"]     # a bad path: as recorded
+    assert unpublish.page_address({"url": "https://example.com/a/", "site_path": "/site/a/"}) == "https://example.com/a/"

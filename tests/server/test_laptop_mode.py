@@ -277,7 +277,6 @@ def test_signin_page_in_laptop_mode_points_at_start(laptop_server):
 
 @POSIX
 def test_no_welcome_in_laptop_mode(laptop_server, monkeypatch):
-    monkeypatch.setenv("DOCKITCHEN_TEST_NO_WELCOME", "0")
     s = laptop_server()
     with s["client"]() as c:
         _sign_in(c, s["state_dir"])

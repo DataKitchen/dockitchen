@@ -76,12 +76,22 @@
     if (h && h.can && h.can('redraft')) {
       var go = mk('button', 'dknb-redraft', 'Redraft'); go.type = 'button';
       var said = mk('span', 'dknb-said'); said.setAttribute('role', 'status');
+      var held = '';          // who else is working on the document (their claim), '' when no one
       go.addEventListener('click', function () {
         go.disabled = true; said.textContent = '';
         h.act('redraft', {}).then(function (r) { said.textContent = (r && r.message) || ''; },
           function (e) { said.textContent = (e && e.error) || 'It did not run. Try again.'; })
-          .then(function () { go.disabled = false; });
+          .then(function () { go.disabled = !!held; });
       });
+      if (h.can('claims')) {      // someone else's claim: Redraft is off, and says whose (the server refuses it too)
+        h.act('claims', {}).then(function (r) {
+          var c = ((r && r.claims) || []).filter(function (x) { return x && x.doc === D.doc && !x.expired; })[0];
+          if (c && c.who && c.who !== h.user) {
+            held = c.who; go.disabled = true; go.dataset.claimed = held;
+            said.textContent = held + ' is working on this document.';
+          }
+        }, function () { /* no claim line: the server decides */ });
+      }
       parts.push(go, said);
     }
     b.replaceChildren.apply(b, parts);

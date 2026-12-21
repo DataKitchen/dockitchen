@@ -103,7 +103,8 @@ def _stop_orphan_postgres(pgdata: Path) -> None:
         time.sleep(0.1)
 
 
-def app_server(ws: Path, env: dict, new_session: bool = False, laptop: bool = False) -> AppProc:
+def app_server(ws: Path, env: dict, new_session: bool = False, welcome: bool = False,
+               laptop: bool = False) -> AppProc:
     """Start `dockitchen serve` on workspace `ws` with `env` added to the environment; returns once it printed `ready`
     and the owner is signed in. `new_session`: the server leads its own process group, as a command typed in a terminal
     does (Ctrl-C there signals the whole group: `os.killpg(proc.proc.pid, SIGINT)`). `laptop`: a `laptop: true`
@@ -112,7 +113,8 @@ def app_server(ws: Path, env: dict, new_session: bool = False, laptop: bool = Fa
     port = free_port()
     cfg = base / "serve.yaml"
     cfg.write_text(yaml.safe_dump({"instance": "default", "port": port, "single_user": True, "state_dir": str(base / "state"),
-                                   "workspace": str(ws), "models": {"backend": "fake"}, **({"laptop": True} if laptop else {})}))
+                                   "workspace": str(ws), "models": {"backend": "fake"},
+                                   "welcome": welcome, **({"laptop": True} if laptop else {})}))
     if not (env.get("WRITER_FAKE_RESPONSES") or os.environ.get("WRITER_FAKE_RESPONSES")):
         (base / "responses.json").write_text("[]")      # a server runs the fake backend only where this is set
         env = {**env, "WRITER_FAKE_RESPONSES": str(base / "responses.json")}

@@ -55,6 +55,19 @@ def executor():
     return srv.executor, resolved_backend(srv.cfg)
 
 
+def require_model() -> None:
+    """409 (the executor's own refusal, `NO_MODEL`) when this request's server is a laptop with no model chosen yet: a
+    route that makes something before its job starts asks first, so nothing is made for a job that cannot run."""
+    srv = current_server.get()
+    cfg = getattr(srv, "cfg", None)
+    if not getattr(cfg, "laptop", False):
+        return
+    from dockitchen.server import laptop
+    from dockitchen.server.executor import NO_MODEL
+    if not laptop.credential_set(cfg):
+        raise ApiError(409, NO_MODEL, setup=True)
+
+
 def busy(doc: str) -> dict | None:
     """The busy answer for `doc` on this request's server (who runs what on it, since when, `activity` the page's line:
     "Bea (via Claude Code) is running a review"); None when no job holds it, or there is no server."""

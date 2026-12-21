@@ -107,8 +107,17 @@ def _read_defines(path: Path, anywhere: bool) -> bool:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
         return False
-    nodes = ast.walk(tree) if anywhere else tree.body
-    return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "unpublish" for n in nodes)
+    nodes = list(ast.walk(tree) if anywhere else tree.body)
+    for n in nodes:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "unpublish":
+            return True
+        if isinstance(n, ast.ImportFrom) and any((a.asname or a.name) == "unpublish" for a in n.names):
+            return True         # `from helpers import unpublish`: brought in, still the module's own
+    for n in tree.body:         # `unpublish = _take_down`
+        targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
+        if any(isinstance(t, ast.Name) and t.id == "unpublish" for t in targets):
+            return True
+    return False
 
 
 def capable(publisher: str, settings: dict) -> bool:
@@ -136,9 +145,11 @@ def entries(doc: str, target: str, publisher: str, settings: dict, recs: dict | 
     want = site_key(publisher, settings)
     out = []
     for key, rec in live(_read(doc) if recs is None else recs).items():
+        if not isinstance(rec, dict):
+            continue
         base = str(key).split("@", 1)[0]
         mine = base == target if rec.get("kind") == "command" else base == want     # a command's is keyed by its name
-        if not isinstance(rec, dict) or not mine:
+        if not mine:
             continue
         named = rec.get("target") or rec.get("destination")
         if named and named != target:
@@ -238,7 +249,7 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
         raise Refused(f"{doc} is published to {label} more than once (versions {heads}); name one with --head")
     key, rec = found[0]
     out = {"doc": doc, "target": target, "label": label, "path": rec.get("path"),
-           "url": rec.get("url") or sitepush.page_url(rec, settings, target)}     # the destination's page_url too
+           "url": page_address(rec) or sitepush.page_url(rec, settings, target)}     # the destination's page_url too
     settings = {**settings, "doc_root": str(doc_paths(doc).root)}
     if rec.get("slug"):
         settings["slug"] = rec["slug"]
@@ -288,6 +299,8 @@ def line(r: dict) -> str:
         return f"failed {r.get('doc')} <- {r.get('target')}: {r.get('error')}"
     if r.get("local"):
         return f"{r.get('title') or r.get('doc')} is no longer on your site."
+    if r.get("path") and "pushed" not in r:      # a site publisher that committed nothing: its file is marked, not pushed
+        return f"Marked as draft in {r['path']}. Commit and push it to take the page down."
     kept = f"; {r['path']} is kept" if r.get("path") else ""
     pushed = f"; pushed to {r.get('branch')} as {str(r.get('site_commit'))[:12]}" if r.get("pushed") else ""
     url = f"; {r['url']} leaves the site" if r.get("url") else ""
@@ -314,6 +327,23 @@ def is_page_url(url, loopback: bool | None = None) -> bool:
     return bool(_LOOPBACK.fullmatch(url)) and (laptop_mode() if loopback is None else loopback)
 
 
+_SITE_PATH = re.compile(r"/site/[A-Za-z0-9._~/-]*")
+
+
+def page_address(rec) -> str | None:
+    """The address to show for a published.json entry: a `local-site` one (`local: true` with `site_path`) is rebuilt
+    from this laptop server's own address (`DOCKITCHEN_PUBLIC_URL`), since the port can change between starts; any other
+    entry's `url` as it was recorded."""
+    if not isinstance(rec, dict):
+        return None
+    path, public = rec.get("site_path"), os.environ.get("DOCKITCHEN_PUBLIC_URL", "").strip().rstrip("/")
+    if rec.get("local") and isinstance(path, str) and _SITE_PATH.fullmatch(path) and ".." not in path and public \
+            and laptop_mode():
+        return public + path
+    url = rec.get("url")
+    return url if isinstance(url, str) else None
+
+
 def _host(url: str) -> str:
     rest = url.split("://", 1)[-1]
     return re.split(r"[/?#]", rest, maxsplit=1)[0].rsplit("@", 1)[-1].split(":", 1)[0].lower()
@@ -330,7 +360,7 @@ def live_links(recs, loopback: bool | None = None) -> list[dict]:
                   key=lambda kv: str(kv[1].get("at") or ""), reverse=True)
     out, seen = [], set()
     for key, rec in rows:
-        url, target = rec.get("url"), key.split("@", 1)[0]
+        url, target = page_address(rec), key.split("@", 1)[0]
         if target.startswith("gdoc") or not is_page_url(url, loopback) or url in seen:
             continue
         if _host(url) == "docs.google.com":

@@ -124,3 +124,34 @@ def test_make_image_bad_target_is_refused_before_the_trust_gate(ws):
     code, obj, _ = _cli(ws, "make-image", DOC, "--target", "p99", "--body", "A figure")
     assert code == 2 and obj["error"] == "target p99 is not in the current draft", obj
     assert (sorted(p.name for p in pending.glob("*")) if pending.is_dir() else []) == before
+
+
+def test_failed_make_drops_its_hero_placeholder(tmp_path, monkeypatch):
+    """A Make image job on a draft with no hero adds the hero's place first. When the maker fails, the job puts the draft
+    back as it was: the place and the maker's step are both gone (UI review M1)."""
+    import time
+
+    from dockitchen import jobs, workspace
+    f = json_cases.build(tmp_path / "w")
+    json_cases.add_image_maker(f)
+    (f.root / "plugins" / json_cases.MAKER / "figure_step.py").write_text(
+        "from dockitchen import step_api\n\n\ndef run(doc, ctx):\n    raise RuntimeError('the maker broke')\n\n\n"
+        "if __name__ == '__main__':\n    step_api.run(run)\n")
+    for k in json_cases.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(f.root)
+    workspace._load.cache_clear()
+    before = jobs.step_ids(f.root, DOC)
+    started = jobs.start(f.root, "image.make", DOC,
+                         [["make-image", DOC, "--target=img:hero", "--body-file={file:description.md}"],
+                          ["run", DOC, "{step}"]], {"description.md": "A title card"}, 2, stop_on=1)
+    end = time.monotonic() + 90
+    while jobs.status(started["job"], f.root)["status"] == "running" and time.monotonic() < end:
+        time.sleep(0.1)
+    st = jobs.status(started["job"], f.root)
+    assert st["status"] in ("done", "failed") and st["code"] != 0, st      # the step failed (exit 1)
+    assert jobs.step_ids(f.root, DOC) == before
+    code, out, err = json_cases.run_json(["status", DOC, "--json"], f.env, f.root)
+    assert "hero-placeholder" not in out

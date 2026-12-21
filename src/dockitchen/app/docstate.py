@@ -415,7 +415,8 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
         key, rec = newest
         target = key.split("@", 1)[0]
         from dockitchen.library import publish_label
-        published = {"target": target, "label": publish_label(target), "url": rec.get("url"), "at": rec.get("at"),
+        from dockitchen.unpublish import page_address      # a local-site page: this laptop server's port today
+        published = {"target": target, "label": publish_label(target), "url": page_address(rec), "at": rec.get("at"),
                      "path": rec.get("path"), "links": _links(recs)}
         pub = str(rec["step"]) if rec.get("step") else None
         if pub is not None:

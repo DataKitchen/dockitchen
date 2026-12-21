@@ -103,3 +103,46 @@ def test_every_allowed_format_still_thumbnails(out, tmp_path, fmt, ext):
     assert library.thumb(src, ext) == f"thumbs/{ext}.jpg"
     with Image.open(out / "thumbs" / f"{ext}.jpg") as im:
         assert im.size == (480, 240)
+
+
+
+def _centre(path):
+    with Image.open(path) as im:
+        return im.convert("RGB").getpixel((im.width // 2, im.height // 2))
+
+
+def test_pa_transparency_flattens_on_white(out, tmp_path, monkeypatch):
+    """PA, La and RGBa come from a decoder as in-memory images (a file decodes to P, LA or RGBA); flat white either way."""
+    src = tmp_path / "hero.png"
+    Image.new("RGBA", (10, 10)).save(src)
+    out.mkdir(parents=True, exist_ok=True)
+    for mode, colour in (("PA", (0, 0)), ("La", (0, 0)), ("RGBa", (0, 0, 0, 0))):
+        with monkeypatch.context() as m:
+            m.setattr(Image, "open", lambda *a, _m=mode, _c=colour, **k: Image.new(_m, (200, 120), _c))
+            library._make_thumb(src, out / f"{mode}.jpg")
+        assert min(_centre(out / f"{mode}.jpg")) >= 250, mode
+
+
+def test_i16_grey_thumbnail_is_mid_grey(out, tmp_path):
+    src = tmp_path / "grey.png"
+    Image.new("I;16", (100, 60), 32768).save(src)
+    assert library.thumb(src, "g") == "thumbs/g.jpg"
+    assert all(120 <= v <= 136 for v in _centre(out / "thumbs" / "g.jpg"))
+
+
+def test_palette_transparency_flattens_on_white(out, tmp_path):
+    src = tmp_path / "pal.png"
+    im = Image.new("P", (100, 60), 0)
+    im.putpalette([0, 0, 0] * 256)
+    im.save(src, transparency=0)
+    library.thumb(src, "p")
+    assert min(_centre(out / "thumbs" / "p.jpg")) >= 250
+
+
+def test_hero_outside_doc_folder_is_ignored(tmp_path):
+    d = tmp_path / "area" / "doc"
+    d.mkdir(parents=True)
+    (tmp_path / "outside.png").write_bytes(b"x")
+    (d / "inside.png").write_bytes(b"x")
+    assert library.hero(d, "![x](../../outside.png)") is None
+    assert library.hero(d, "![x](inside.png)") == (d / "inside.png").resolve()
