@@ -115,6 +115,41 @@ jobs:
           fi
           ./gitleaks git --no-banner --redact --log-opts="$BASE..$HEAD" .
 
+  # The README's install lines, as a stranger runs them: the published release, on a clean runner. tests/test_readme.py
+  # checks its links and commands; this runs the lines themselves.
+  readme:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The one-line installer
+        run: |
+          line=$(grep -m1 '^curl -LsSf .*install.sh | sh$' README.md)
+          test -n "$line"
+          sh -c "$line"
+          export PATH="$HOME/.local/bin:$PATH"
+          dockitchen --version
+          dockitchen start --help >/dev/null
+      - name: uv tool install dockitchen (uv came with the installer above)
+        run: |
+          grep -q '`uv tool install --python 3.12 dockitchen`' README.md
+          export PATH="$HOME/.local/bin:$PATH"
+          uv tool install --force --python 3.12 dockitchen
+          dockitchen --version
+      - uses: actions/setup-python@v5   # a Python the README names (the runner's own may be newer than DocKitchen supports)
+        with:
+          python-version: "3.13"
+      - name: pip install dockitchen
+        run: |
+          grep -q '`pip install dockitchen`' README.md
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q dockitchen
+          "$RUNNER_TEMP/venv/bin/dockitchen" --version
+
   # Starts `dockitchen serve --single-user` (a generated config, an owner seeded with `admin add --password-stdin`)
   # and drives its MCP over streamable HTTP with the official MCP SDK and a personal access token. Also checks that
   # docs/reference/mcp-tools.md is the server's own tools/list.

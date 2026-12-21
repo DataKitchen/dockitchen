@@ -6,6 +6,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 - Fixed: a draft or rebuild that stops (a model error, a refused key) no longer leaves an unrun step behind. The
   document stays on its last finished draft, so the next draft runs instead of failing with "parent ... has not run".
+- Added: the docs are a website, https://datakitchen.github.io/dockitchen/, built from `docs/` on every change to
+  `main`.
+- Changed: a new README, written for someone who has never heard of DocKitchen, with a picture of a document's flow.
+- Added: `CONTRIBUTING.md`: how to run the tests and the leak check, and how releases are cut.
+- Added: issue forms, a pull request template, and private vulnerability reporting.
 
 ## 0.5.3 (2026-12-21)
 

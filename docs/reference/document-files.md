@@ -57,7 +57,7 @@ to `state.yaml` and removes `writer.yaml`. `dockitchen migrate` renames it for e
 (see [commands](commands.md#dockitchen-migrate)). A folder holding both files is refused by `migrate` until you keep
 one.
 
-## `heads.yaml` and `.state/<user>.yaml`: main and your current version
+## Main and your current version: `heads.yaml` and `.state/`
 
 ```yaml
 # heads.yaml (shared)
