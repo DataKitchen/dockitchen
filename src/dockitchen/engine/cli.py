@@ -746,6 +746,7 @@ def cmd_make_image(args) -> int:
     _require_maker_trusted(maker)       # last check, before the step is added: a refusal leaves no un-run step
     if not found:       # a draft with no hero yet (0.5.2): its placeholder goes under the title first, then is replaced
         cur = _hero_placeholder(doc, cur)
+        jsonout.put(hero_placeholder=cur)       # a job that fails or is cancelled takes it back (jobs._take_back)
     # a named image (img:hero, often a placeholder) is replaced by default; a paragraph gets the image after it
     scope = "image" if args.target.startswith("img:") else "paragraph"
     where = args.where or ("replace" if scope == "image" else "after")
