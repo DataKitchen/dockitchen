@@ -177,9 +177,9 @@ def test_put_notes_never_puts_text_on_a_command_line(ws, app, monkeypatch):
     seen = []
     real = bridge.run_cli
 
-    def spy(argv, files=None, raise_on_error=True):
+    def spy(argv, files=None, raise_on_error=True, **kw):
         seen.append((list(argv), dict(files or {})))
-        return real(argv, files, raise_on_error)
+        return real(argv, files, raise_on_error, **kw)
     monkeypatch.setattr(bridge, "run_cli", spy)
     _ok(put(app, "/api/docs/spied/notes", {"title": TITLE, "notes": NOTES + " More."}))
     (argv, files), = [s for s in seen if "set-inputs" in s[0]]
@@ -199,20 +199,24 @@ def test_redraft_shows_plan_before_running(ws, app, started, monkeypatch):
     seen = []
     real = bridge.run_cli
 
-    def spy(argv, files=None, raise_on_error=True):
-        out = real(argv, files, raise_on_error)
+    envs = []
+
+    def spy(argv, files=None, raise_on_error=True, **kw):
+        out = real(argv, files, raise_on_error, **kw)
         seen.append(out)
+        envs.append(kw.get("extra_env"))
         return out
     monkeypatch.setattr(bridge, "run_cli", spy)
     plan = _ok(post(app, f"/api/docs/{doc}/redraft", {}))
     (cli_plan,) = seen                       # the counts are replay's JSON plan, not its printed lines
+    assert envs == [{"DOCKITCHEN_SYNC": "manual"}]      # planning never pulls
     assert plan["steps"] == len(cli_plan["steps"]) == 1 and plan["calls"] == cli_plan["calls"] >= 1
     assert "job" not in plan
     assert started.jobs == []
     out = _ok(post(app, f"/api/docs/{doc}/redraft", {"yes": True}))
     assert out["job"] and out["estimate_calls"] == plan["calls"]
     (job,) = started.jobs
-    assert job["tool"] == "replay" and job["doc"] == doc and job["calls"] == [["replay", doc, "seed", "--yes"]]
+    assert job["tool"] == "replay" and job["doc"] == doc and job["calls"] == [["--respect-claims", "replay", doc, "seed", "--yes"]]
     assert job["estimate"] == plan["calls"]
 
 
@@ -274,9 +278,9 @@ def test_switch_template_shows_plan_before_switching(ws, app, monkeypatch):
     seen = []
     real = bridge.run_cli
 
-    def spy(argv, files=None, raise_on_error=True):
+    def spy(argv, files=None, raise_on_error=True, **kw):
         seen.append(list(argv))
-        return real(argv, files, raise_on_error)
+        return real(argv, files, raise_on_error, **kw)
     monkeypatch.setattr(bridge, "run_cli", spy)
     plan = _ok(post(app, f"/api/docs/{doc}/template", {"template": "post"}))
     assert seen == [["template", "adopt", doc, "post", "--switch", "--plan"]]
@@ -369,9 +373,9 @@ def test_attach_a_template_through_the_route(ws, app, monkeypatch):
     seen = []
     real = bridge.run_cli
 
-    def spy(argv, files=None, raise_on_error=True):
+    def spy(argv, files=None, raise_on_error=True, **kw):
         seen.append(list(argv))
-        return real(argv, files, raise_on_error)
+        return real(argv, files, raise_on_error, **kw)
     monkeypatch.setattr(bridge, "run_cli", spy)
     plan = _ok(post(app, f"/api/docs/{doc}/template", {"template": "article"}))
     assert seen == [["template", "adopt", doc, "article", "--plan"]]
@@ -388,3 +392,29 @@ def test_reuse_points_at_attach_a_template(ws):
     with pytest.raises(ApiError) as e:
         reuse._need_template("bare")
     assert "Attach a template on its Notes view (/docs/bare/notes)" in e.value.message
+
+
+def test_redraft_plan_does_not_pull(ws, app, started, monkeypatch):
+    """The Redraft plan is `replay <doc> seed` with DOCKITCHEN_SYNC=manual: planning must not pull (final review M4)."""
+    seen = []
+    real = bridge.run_cli
+    monkeypatch.setattr(bridge, "run_cli", lambda argv, files=None, raise_on_error=True, **kw:
+                        (seen.append((list(argv), kw.get("extra_env"))), real(argv, files, raise_on_error, **kw))[1])
+    _ok(post(app, "/api/docs/redrafted/redraft", {}))
+    assert seen == [(["replay", "redrafted", "seed"], {"DOCKITCHEN_SYNC": "manual"})]
+
+
+def test_redraft_respects_another_persons_claim(ws, app, started):
+    doc = "redrafted"
+    until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)).replace(microsecond=0).isoformat()
+    since = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    claims = ws.root / ".claims"
+    claims.mkdir(exist_ok=True)
+    (claims / f"{doc}.yaml").write_text(yaml.safe_dump({"who": "sam", "since": since, "note": "", "expires": until}))
+    try:
+        _ok(post(app, f"/api/docs/{doc}/redraft", {"yes": True}))
+        assert started.jobs[-1]["calls"][0][0] == "--respect-claims"       # the job refuses at its first call
+        code, o, e = jc.run_json(["--respect-claims", "replay", doc, "seed", "--yes", "--json"], ws.env, ws.root)
+        assert code == 2 and "claimed by sam" in o, (o, e)
+    finally:
+        (claims / f"{doc}.yaml").unlink()

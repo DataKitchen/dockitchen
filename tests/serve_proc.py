@@ -63,7 +63,8 @@ def write_config(base: Path, workspace: Path, instance: str = "default", port: i
     backend (the caller sets WRITER_FAKE_RESPONSES)."""
     cfg = base / f"{instance}.yaml"
     cfg.write_text(yaml.safe_dump({"instance": instance, "workspace": str(workspace), "state_dir": str(base / "state"),
-                                   "single_user": True, "port": port or free_port(), "models": {"backend": "fake"}}))
+                                   "single_user": True, "port": port or free_port(), "models": {"backend": "fake"},
+                                   "welcome": False}))
     return cfg
 
 

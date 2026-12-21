@@ -53,11 +53,6 @@ def _name(root: Path) -> str:
     return root.name
 
 
-def _laptop(req: Request) -> bool:
-    """Is this app served by a laptop-mode server (`laptop: true`)?"""
-    return bool(getattr(getattr(req.server, "cfg", None), "laptop", False))
-
-
 @route("GET", "/api/workspace")
 def workspace(req: Request) -> dict:
     from dockitchen import __version__, identity
@@ -65,7 +60,7 @@ def workspace(req: Request) -> dict:
     root = bridge.root()
     who = bridge.current_requester.get()        # on a server: the signed-in account, else the machine's user
     return {"name": _name(root), "root": str(root), "version": __version__, "user": who.user_id if who else identity.user(),
-            "welcome": show_welcome(req.account, _laptop(req)), "git": git_state(root)}
+            "welcome": show_welcome(req.account, req.server.cfg), "git": git_state(root)}
 
 
 @route("GET", "/api/events")

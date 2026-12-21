@@ -307,3 +307,21 @@ def test_workspace_and_site_sync_failures_are_remembered_apart(served, sent, mon
     ex.tick()
     time.sleep(0.5)
     assert len(sent) == 2
+
+
+def test_sync_alerts_resolve_git_dir_once(tmp_path, monkeypatch):
+    """The sync-failure file's place (the git dir) is asked of git once per clone per process, not on every tick."""
+    import subprocess
+    from dockitchen import gitsync
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    gitsync._GIT_DIRS.clear()
+    real, asked = gitsync._run, []
+
+    def counting(root, *a, **k):
+        if "--absolute-git-dir" in a:
+            asked.append(a)
+        return real(root, *a, **k)
+    monkeypatch.setattr(gitsync, "_run", counting)
+    for _ in range(10):
+        assert gitsync.failures(tmp_path) == {}
+    assert len(asked) == 1

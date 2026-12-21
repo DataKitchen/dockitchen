@@ -5,9 +5,8 @@ import pytest
 import yaml
 
 # The Welcome screen (Task 48d) opens over the first page a new account loads, which would cover every browser test's
-# page. Set at import, so the servers the tests start (in this process or as children) inherit it; the welcome's own
-# tests set it to 0 (src/dockitchen/app/api/me.py).
-os.environ["DOCKITCHEN_TEST_NO_WELCOME"] = "1"
+# page, so the test servers are configured `welcome: false` (tests/server/harness.py, tests/app/browser.py,
+# tests/serve_proc.py); the welcome's own tests start theirs with `welcome=True`.
 
 
 @pytest.fixture(autouse=True)

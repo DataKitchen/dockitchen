@@ -363,6 +363,19 @@ def backfill_csv() -> Path:
     return tl.templates_root() / "backfill.csv"
 
 
+def backfill_docs(args) -> list[str]:
+    """The documents `template backfill --apply` may change: each CSV row marked `adopt` with a template (the same
+    list before and after the run, so the commit after it finds them). [] when there is no CSV (the command itself
+    says so)."""
+    out = Path(args.csv) if args.csv else backfill_csv()
+    try:
+        with out.open() as f:
+            rows = list(csv.DictReader(f))
+    except OSError:
+        return []
+    return [r["doc"] for r in rows if r.get("action") == "adopt" and r.get("template") and r.get("doc")]
+
+
 def cmd_backfill(args) -> int:
     out = Path(args.csv) if args.csv else backfill_csv()
     if args.plan:

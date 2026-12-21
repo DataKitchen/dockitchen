@@ -313,6 +313,7 @@
       box.append(el('p', 'nd-muted', 'Write a few lines, then ask for two suggestions. One model call.'));
     }
     if (busy) box.append(el('p', 'nd-muted', 'Suggesting… one model call. Progress is in Jobs.'));
+    if (busy && w.waits && w.waits['suggest-template']) box.append(el('p', 'nd-muted nd-wait', w.waits['suggest-template']));
     if (err) box.append(errLine(err));
     var b = button('btn nd-sm', got && got.length ? 'Suggest again' : 'Suggest from my notes', function () {
       runHelper(w, 'suggest-template');
@@ -444,6 +445,7 @@
     box.setAttribute('aria-live', 'polite');
     var items = w.results[kind];
     if (w.busy[kind]) box.append(el('p', 'nd-muted', 'Working… one model call. Progress is in Jobs.'));
+    if (w.busy[kind] && w.waits && w.waits[kind]) box.append(el('p', 'nd-muted nd-wait', w.waits[kind]));
     if (w.errs[kind]) box.append(errLine(w.errs[kind]));
     if (items && items.length) {
       if (kind === 'angles') {
@@ -498,8 +500,11 @@
     w.redraw();
     var body = { kind: kind, title: w.title, notes: w.notes };
     if (w.template) body.template = w.template;
+    w.waits = w.waits || {};
+    w.waits[kind] = '';
     function done(err, items) {
       w.busy[kind] = false;
+      w.waits[kind] = '';
       if (err) w.errs[kind] = err;
       else if (kind === 'suggest-template') w.suggested = items;
       else { w.results[kind] = items; if (kind === 'angles') w.angle = null; }
@@ -511,7 +516,11 @@
         if (!w.alive) return;
         DK.api('/api/new/think/' + encodeURIComponent(r.job)).then(function (s) {
           if (!w.alive) return;
-          if (s.status === 'queued' || s.status === 'running') { setTimeout(poll, POLL_MS); return; }
+          if (s.status === 'queued' || s.status === 'running') {
+            var wait = (s.status === 'queued' && s.note) || '';     // a queued job while the server drains for an upgrade
+            if ((w.waits[kind] || '') !== wait) { w.waits[kind] = wait; w.redraw(); }
+            setTimeout(poll, POLL_MS); return;
+          }
           if (s.status === 'done' && Array.isArray(s.items)) done(null, s.items);
           else done(s.error || 'The helper did not finish. Try again.');
         }, function (e) { if (w.alive) done((e && e.error) || 'The helper could not be read.'); });

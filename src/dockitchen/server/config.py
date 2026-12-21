@@ -95,6 +95,7 @@ class ServerConfig:
     code_approval: str = "ask"
     laptop: bool = False                # `dockitchen start`'s server: one person on this computer (server/laptop.py)
     config_path: Path | None = None     # the config file this was loaded from (None: no file)
+    welcome: bool = True        # `welcome: false` hides the Welcome screen for everyone
 
     @property
     def session_cookie(self) -> str:
@@ -310,6 +311,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),
         laptop=_bool(data.get("laptop", False)),
         config_path=Path(path).expanduser().resolve() if path else None,
+        welcome=_bool(data.get("welcome", True)),
     )
 
 

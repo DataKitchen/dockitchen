@@ -2,8 +2,8 @@
 signed-in account, `POST /api/me/welcome {dismissed}` turns it off or on again for that account only, and 0011 adds the
 flag to an existing database with every account at "not dismissed". The modal itself: tests/app/test_welcome_page.py.
 
-tests/conftest.py sets DOCKITCHEN_TEST_NO_WELCOME=1 for the whole run (the modal would cover every other browser test's
-page); these tests turn it off."""
+the test servers are configured `welcome: false` (the modal would cover every other browser test's page); these tests
+start theirs with `welcome=True`."""
 from __future__ import annotations
 
 import shutil
@@ -21,11 +21,6 @@ from .test_join import GOOD
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
 
 
-@pytest.fixture(autouse=True)
-def _welcome_on(monkeypatch):
-    monkeypatch.setenv("DOCKITCHEN_TEST_NO_WELCOME", "0")
-
-
 def signed_in(s, email=None, password=None) -> Live:
     cookies, csrf = sign_in_raw(s["port"], *(a for a in (email, password) if a))
     return Live(s["port"], cookies, csrf, s["cfg"].workspace, None, s)
@@ -38,7 +33,7 @@ def welcome(app) -> bool:
 
 
 def test_a_new_account_is_welcomed_until_it_turns_it_off(served):
-    s = served()
+    s = served(welcome=True)
     app = signed_in(s)
     assert welcome(app) is True
     r = post(app, "/api/me/welcome", {"dismissed": True})
@@ -50,7 +45,7 @@ def test_a_new_account_is_welcomed_until_it_turns_it_off(served):
 
 
 def test_dismissing_is_per_account(served):
-    s = served()
+    s = served(welcome=True)
     with s["app"].state.sessionmaker() as d:
         accounts.create(d, "kim@example.org", "Kim", "password", "user", password=GOOD, approved_by="owner")
         d.commit()
@@ -60,7 +55,7 @@ def test_dismissing_is_per_account(served):
 
 
 def test_welcome_post_needs_csrf_and_a_boolean(served):
-    s = served()
+    s = served(welcome=True)
     app = signed_in(s)
     r = request(s["port"], "POST", "/api/me/welcome", {"Cookie": app.cookies, "Content-Type": "application/json",
                                                        "Origin": s["url"]}, '{"dismissed": true}')
@@ -73,7 +68,7 @@ def test_welcome_post_needs_csrf_and_a_boolean(served):
 def test_welcome_not_on_signin_or_password_change(served):
     """The sign-in page (where joining and the forced password change also happen) and the consent page are not the
     app shell and load none of its page scripts; and an account that must change its password is never welcomed."""
-    s = served()
+    s = served(welcome=True)
     page = request(s["port"], "GET", "/signin")
     assert page.status == 200 and "/static/pages/" not in page.text and "welcome" not in page.text.lower()
     from dockitchen.server import signin
@@ -87,11 +82,29 @@ def test_welcome_not_on_signin_or_password_change(served):
     assert welcome(app) is False
 
 
-def test_the_test_switch_hides_it(served, monkeypatch):
-    s = served()
-    app = signed_in(s)
-    monkeypatch.setenv("DOCKITCHEN_TEST_NO_WELCOME", "1")
-    assert welcome(app) is False
+def test_welcome_false_hides_welcome(served):
+    s = served(welcome=False)
+    assert s["cfg"].welcome is False
+    assert welcome(signed_in(s)) is False
+
+
+def test_welcome_config_key_is_read(tmp_path):
+    import argparse
+
+    from dockitchen.server import config as config_mod
+    f = tmp_path / "c.yaml"
+    f.write_text("welcome: false\n")
+    assert config_mod.load(argparse.Namespace(config=str(f)), {}).welcome is False
+    f.write_text("instance: x\n")
+    assert config_mod.load(argparse.Namespace(config=str(f)), {}).welcome is True
+
+
+def test_no_env_switch_left():
+    import subprocess
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[2] / "src"
+    assert subprocess.run(["grep", "-rl", "--include=*.py", "--include=*.js", "DOCKITCHEN_TEST_NO_WELCOME", str(src)], capture_output=True,
+                          text=True).stdout == ""
 
 
 def test_welcome_migration_on_existing_db(pg, tmp_path):
