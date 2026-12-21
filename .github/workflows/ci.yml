@@ -50,9 +50,18 @@ jobs:
       - name: Install the Playwright browser
         run: uv run playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       # --timeout: a test that hangs fails on its own, with its stack, instead of holding the job.
-      - run: uv run pytest -q -n auto -p no:cacheprovider --timeout=300 -rfE
+      # The step's own time limit leaves the job time to upload the report, which pytest writes test by test.
+      - run: uv run pytest -q -n auto -p no:cacheprovider --timeout=300 -rfE --report-log="$RUNNER_TEMP/pytest-report.jsonl"
+        timeout-minutes: 50
         env:
           DOCKITCHEN_EXAMPLE_SITE: ${{ runner.temp }}/example-site
+      - name: Keep the test report
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report-${{ matrix.os }}
+          path: ${{ runner.temp }}/pytest-report.jsonl
+          retention-days: 7
 
   # Starts `dockitchen serve --single-user` (a generated config, an owner seeded with `admin add --password-stdin`)
   # and drives its MCP over streamable HTTP with the official MCP SDK and a personal access token. Also checks that

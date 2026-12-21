@@ -30,8 +30,13 @@ def app(page, proc):
 
 
 def resized(page, width: int) -> None:
+    # Wait for the window's resize event itself, not a fixed pause: innerWidth changes before the event fires, and on a
+    # slow machine 30 ms was not always enough for the page's own resize listener (registered first, so run first).
+    changes = page.evaluate("(w) => { window.__resized = false; if (window.innerWidth === w) return false;"
+                            " window.addEventListener('resize', () => { window.__resized = true; }, {once: true});"
+                            " return true; }", width)
     set_viewport(page, width)
-    page.wait_for_function("(w) => window.innerWidth === w", arg=width)
+    page.wait_for_function("([w, c]) => window.innerWidth === w && (!c || window.__resized)", arg=[width, changes])
     page.wait_for_timeout(30)
 
 
