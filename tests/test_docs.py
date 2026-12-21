@@ -453,3 +453,31 @@ def test_docs_index_links_every_user_page():
         if page.name != "README.md":
             assert f"({page.name}" in server, page.name
     assert "750 KB" in server
+
+
+# -- 0.5.3 Task 21: set it up for a team, connect a repo --------------------------------------------------------------
+
+TEAM_PAGES = ["how-to/set-it-up-for-a-team.md", "how-to/connect-a-repo.md"]
+
+
+def test_team_and_connect_pages_linked_from_docs_index():
+    index = (DOCS / "README.md").read_text()
+    for page in TEAM_PAGES:
+        assert (DOCS / page).is_file(), page
+        assert f"]({page})" in index, f"docs/README.md does not link {page}"
+    assert "set-it-up-for-a-team.md" in (DOCS / "server" / "README.md").read_text()
+    assert "set-it-up-for-a-team.md" in (ROOT / "src" / "dockitchen" / "app" / "static" / "pages" / "instructions.js").read_text()
+
+
+def test_team_and_connect_pages_links_resolve_and_are_clean():
+    assert "## Git sync" in COMMANDS.read_text()
+    for page in TEAM_PAGES:
+        path = DOCS / page
+        text = path.read_text()
+        for target in re.findall(r"\]\(([^)#:]+\.md)(?:#[^)]*)?\)", text):
+            if target == "install-on-your-laptop.md":     # Task 5 adds this page (another lane)
+                continue
+            assert (path.parent / target).resolve().is_file(), f"{page} links {target}, which does not exist"
+        assert max(len(line) for line in text.splitlines()) <= 120, f"{page} has a line longer than 120 characters"
+        assert not re.search(r"datakitchen", text, re.I), f"{page} names a company"
+        assert "TBD" not in text

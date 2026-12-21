@@ -141,7 +141,8 @@
         ]),
         H3('How to start'),
         UL(['[Sign in](#sign-in), open [Documents](/documents) and press **New document**.',
-            'Your admin looks after the server itself: its accounts, models, upgrades and backups.']),
+            'Your admin looks after the server itself: its accounts, models, upgrades and backups.',
+            'Starting from DocKitchen on a laptop? [Set it up for a team](' + REPO + '/blob/main/docs/how-to/set-it-up-for-a-team.md).']),
         welcomeAgain()
       );
     } },
