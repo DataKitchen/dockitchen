@@ -2,6 +2,11 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.6.0 (unreleased)
+
+- Fixed: a draft or rebuild that stops (a model error, a refused key) no longer leaves an unrun step behind. The
+  document stays on its last finished draft, so the next draft runs instead of failing with "parent ... has not run".
+
 ## 0.5.3 (2026-12-21)
 
 - Added: install on your laptop with one line, then `dockitchen start`. It makes `~/DocKitchen`, starts DocKitchen on
