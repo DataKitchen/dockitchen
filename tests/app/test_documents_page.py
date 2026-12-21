@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 import yaml
+from playwright.sync_api import expect
 
 import json_cases as jc
 from .browser import app_server, open_app
@@ -79,32 +80,93 @@ def test_table_columns_and_copy(docs, app_ws):
 
 
 def test_search_and_filters_and_count(docs, app_ws):
+    """The filters run on the server (0.5.4, paging): each change asks again, so each check waits for the answer."""
     page = docs
     names = app_ws.docs_by_state
+    cnt = expect(page.locator("#main .count"))
     search = page.locator("#main input[type=search]")
     search.fill("brief ONLY")                                             # the title, any case
-    assert count(page) == "1 of 6 documents" and [r["doc"] for r in rows(page)] == [names["brief-only"]]
+    cnt.to_have_text("1 of 6 documents")
+    assert [r["doc"] for r in rows(page)] == [names["brief-only"]]
     search.fill("POST")                                                   # the template's label also matches
-    assert count(page) == "6 documents"
+    cnt.to_have_text("6 documents")
     search.fill("zzz-nothing")
+    cnt.to_have_text("0 of 6 documents")
     assert page.inner_text("#main .empty b") == "No documents match"
     assert page.inner_text("#main .empty span") == "Clear the search or the filters."
-    assert count(page) == "0 of 6 documents"
     search.fill("")
-    assert count(page) == "6 documents"
+    cnt.to_have_text("6 documents")
     page.locator("#main .seg button", has_text="Yes").click()
-    assert [r["doc"] for r in rows(page)] == [names["published"]] and count(page) == "1 of 6 documents"
+    cnt.to_have_text("1 of 6 documents")
+    assert [r["doc"] for r in rows(page)] == [names["published"]]
     assert page.get_attribute("#main .seg button:text('Yes')", "aria-pressed") == "true"
     page.locator("#main .seg button", has_text="No").click()
-    assert count(page) == "5 of 6 documents" and names["published"] not in [r["doc"] for r in rows(page)]
+    cnt.to_have_text("5 of 6 documents")
+    assert names["published"] not in [r["doc"] for r in rows(page)]
     page.locator("#main .seg button", has_text="All").click()
-    opts = page.eval_on_selector_all("#main select option", "(o) => o.map((x) => [x.value, x.textContent])")
+    cnt.to_have_text("6 documents")
+    opts = page.eval_on_selector_all("#main .toolbar select option", "(o) => o.map((x) => [x.value, x.textContent])")
     assert ["", "All templates"] in opts and any(v == "post" for v, _ in opts)
-    page.select_option("#main select", "post")
-    shown = {r["doc"] for r in rows(page)}
-    assert shown >= set(names.values()) and count(page) == "6 documents"
-    page.select_option("#main select", "notes")
-    assert page.inner_text("#main .empty b") == "No documents match" and count(page) == "0 of 6 documents"
+    page.select_option("#main .toolbar select", "post")
+    cnt.to_have_text("6 documents")
+    assert {r["doc"] for r in rows(page)} >= set(names.values())
+    page.select_option("#main .toolbar select", "notes")
+    cnt.to_have_text("0 of 6 documents")
+    assert page.inner_text("#main .empty b") == "No documents match"
+
+
+def _fake_rows(n: int, start: int) -> list[dict]:
+    return [{"doc": f"doc-{i:02d}", "title": f"Document {i:02d}", "guide": "", "tone": "", "word": "Draft ready",
+             "template": "post", "template_label": "Post", "last_step": None, "words": 100, "published": None,
+             "changed_by": "pat", "changed_at": None, "delete_block": None, "deletable": True, "unpublish": []}
+            for i in range(start, start + n)]
+
+
+def test_pager_pages_and_rows(page, proc):
+    """With more documents than a page: Next and Previous ask for the next page, Rows asks for 25 from page 1 and is
+    remembered. The API is answered here (32 made-up rows) so the test needs no big workspace."""
+    asked = []
+
+    def answer(route):
+        from urllib.parse import parse_qs, urlparse
+        qs = {k: v[0] for k, v in parse_qs(urlparse(route.request.url).query).items()}
+        asked.append(qs)
+        per, at = int(qs.get("per", 10)), int(qs.get("page", 1))
+        pages = -(-32 // per)
+        at = min(at, pages)
+        n = min(per, 32 - (at - 1) * per)
+        route.fulfill(json={"documents": _fake_rows(n, (at - 1) * per + 1), "templates": [{"name": "post", "label": "Post"}],
+                            "site_url": None, "total": 32, "all": 32, "page": at, "per": per, "pages": pages})
+
+    page.route("**/api/documents?*", answer)
+    open_app(page, proc, "/documents")
+    page.evaluate("() => localStorage.removeItem('dk-docs-per')")
+    page.reload()
+    page.wait_for_selector("#main tbody tr.row")
+    cnt = expect(page.locator("#main .count"))
+    cnt.to_have_text("1\u201310 of 32 documents")
+    assert len(rows(page)) == 10 and asked[-1]["per"] == "10" and asked[-1]["page"] == "1"
+    pager = page.locator("#main .pager")
+    assert pager.locator("button", has_text="Previous").is_disabled()
+    expect(pager.locator(".pgat")).to_have_text("Page 1 of 4")
+    pager.locator("button", has_text="Next").click()
+    cnt.to_have_text("11\u201320 of 32 documents")
+    assert rows(page)[0]["doc"] == "doc-11" and asked[-1]["page"] == "2"
+    pager.locator("button", has_text="Previous").click()
+    cnt.to_have_text("1\u201310 of 32 documents")
+    assert page.eval_on_selector_all("#main .pager select option", "(o) => o.map((x) => x.value)") == ["10", "25", "50"]
+    page.select_option("#main .pager select", "25")
+    cnt.to_have_text("1\u201325 of 32 documents")
+    assert len(rows(page)) == 25 and asked[-1]["per"] == "25"
+    pager.locator("button", has_text="Next").click()
+    cnt.to_have_text("26\u201332 of 32 documents")
+    assert pager.locator("button", has_text="Next").is_disabled()
+    page.reload()                                                        # Rows is remembered
+    page.wait_for_selector("#main tbody tr.row")
+    cnt.to_have_text("1\u201325 of 32 documents")
+    page.select_option("#main .pager select", "50")
+    cnt.to_have_text("32 documents")
+    expect(pager.locator(".pgat")).to_have_text("Page 1 of 1")
 
 
 def test_last_step_link_opens_step(docs, app_ws):
@@ -313,7 +375,7 @@ def test_unpublish_is_offered_only_where_it_can_and_asks_first(page, mut):
     def unpublish(route):
         sent.append(route.request.post_data_json)
         route.fulfill(status=200, content_type="application/json", body='{"job": "j9", "doc": "%s"}' % doc)
-    page.route("**/api/documents", listing)
+    page.route("**/api/documents?*", listing)   # 0.5.4: the page asks for one page (?per=...)
     page.route("**/api/docs/*/unpublish", unpublish)
     open_app(page, proc, "/documents")
     page.wait_for_selector("#main tbody tr.row")

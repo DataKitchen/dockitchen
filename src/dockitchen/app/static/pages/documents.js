@@ -13,6 +13,10 @@
   var loadError = null;
   var byName = {};
   var q = '', ftpl = '', fpub = '';
+  // Paging (0.5.4): the server sends one page of rows that match the filters; Rows (10, 25 or 50) is kept per browser
+  var PER = [10, 25, 50], PER_KEY = 'dk-docs-per';
+  var per = PER.indexOf(Number(DK.store.get(PER_KEY))) >= 0 ? Number(DK.store.get(PER_KEY)) : 10, pageNo = 1;
+  var searchTimer = null;
   var confirming = null;           // the document whose delete confirm row is open
   var handlers = [];
   var seq = 0;
@@ -111,16 +115,14 @@
   });
 
   // ---------- table ----------
-  function filtered() {
-    var all = (data && data.documents) || [], needle = q.trim().toLowerCase();
-    return all.filter(function (d) {
-      if (needle && (d.title + ' ' + (d.template_label || '')).toLowerCase().indexOf(needle) < 0) return false;
-      if (ftpl && d.template !== ftpl) return false;
-      if (fpub === 'pub' && !d.published) return false;
-      if (fpub === 'unpub' && d.published) return false;
-      return true;
-    });
+  function query() {               // the page and its filters, for /api/documents
+    var p = ['per=' + per, 'page=' + pageNo];
+    if (q.trim()) p.push('q=' + encodeURIComponent(q.trim()));
+    if (ftpl) p.push('template=' + encodeURIComponent(ftpl));
+    if (fpub) p.push('published=' + (fpub === 'pub' ? 'yes' : 'no'));
+    return '/api/documents?' + p.join('&');
   }
+  function refilter() { pageNo = 1; load(); }
 
   function row(d) {
     var site = data.site_url, tr = el('tr', 'row'), link = liveLink(d, site);
@@ -197,15 +199,46 @@
     byName = {};
     data.documents.forEach(function (d) { byName[d.doc] = d; });
     fillTemplates();
-    var all = data.documents, list = filtered();
+    var list = data.documents, all = data.all, total = data.total;
     list.forEach(function (d) { body.append(row(d)); });
     if (!list.length) {
-      if (all.length) body.append(emptyRow('No documents match', 'Clear the search or the filters.'));
+      if (all) body.append(emptyRow('No documents match', 'Clear the search or the filters.'));
       else body.append(emptyRow('No documents yet', 'Start one from a template.', true));
     }
-    count.textContent = list.length === all.length ? plural(all.length, 'document') : list.length + ' of ' + all.length + ' documents';
+    var first = (data.page - 1) * data.per + 1, lastNo = first + list.length - 1;
+    if (data.pages > 1) {
+      count.textContent = first + '\u2013' + lastNo + ' of ' + (total === all ? plural(all, 'document')
+        : total + ' matching (' + plural(all, 'document') + ')');
+    } else count.textContent = total === all ? plural(all, 'document') : total + ' of ' + all + ' documents';
+    drawPager();
     if (confirming && byName[confirming]) showConfirm(byName[confirming], false);
     else confirming = null;
+  }
+
+  // ---------- the pager (0.5.4) ----------
+  function drawPager() {
+    var pg = ui.pager;
+    if (!pg) return;
+    pg.replaceChildren();
+    if (!data || !data.all) { pg.hidden = true; return; }
+    pg.hidden = false;
+    var rl = el('label', 'ctl fit'), rs = el('select');
+    PER.forEach(function (n) { rs.append(new Option(String(n), String(n))); });
+    rs.value = String(per);
+    rs.setAttribute('aria-label', 'Rows per page');
+    rs.onchange = function () { per = Number(rs.value); DK.store.set(PER_KEY, String(per)); refilter(); };
+    rl.append(el('span', null, 'Rows'), rs);
+    var nav = el('div', 'pgnav'), prev = el('button', 'btn sm', 'Previous'), next = el('button', 'btn sm', 'Next');
+    prev.type = next.type = 'button';
+    prev.disabled = data.page <= 1;
+    next.disabled = data.page >= data.pages;
+    prev.onclick = function () { pageNo = data.page - 1; load(); };
+    next.onclick = function () { pageNo = data.page + 1; load(); };
+    var at = el('span', 'sub pgat', 'Page ' + data.page + ' of ' + data.pages);
+    at.setAttribute('aria-live', 'polite');
+    nav.setAttribute('aria-label', 'Pages');
+    nav.append(prev, at, next);
+    pg.append(rl, nav);
   }
 
   // ---------- delete ----------
@@ -315,9 +348,9 @@
   // ---------- loading ----------
   function load() {
     var mine = ++seq;
-    return DK.api('/api/documents').then(function (r) {
+    return DK.api(query()).then(function (r) {
       if (mine !== seq) return;
-      data = r; loadError = null;
+      data = r; loadError = null; pageNo = r.page || 1;
       redraw();
     }, function (e) {
       if (mine !== seq) return;
@@ -410,7 +443,7 @@
       b.onclick = function () {
         fpub = o[0];
         Array.prototype.forEach.call(seg.children, function (x) { x.setAttribute('aria-pressed', String(x === b)); });
-        draw();
+        refilter();
       };
       seg.append(b);
     });
@@ -425,12 +458,17 @@
     last.append(sr); hr.append(last);
     thead.append(hr); table.append(thead, body); wrap.append(table);
     var note = el('p', 'sub note'); note.setAttribute('role', 'status'); note.hidden = true;
-    main.append(ph, tb, note, wrap);
+    var pager = el('nav', 'pager'); pager.setAttribute('aria-label', 'Document pages'); pager.hidden = true;
+    main.append(ph, tb, note, wrap, pager);
     DK.nextCard.place(main, tb);
 
-    ui = { note: note, body: body, count: count, tpl: sel, search: search };
-    search.oninput = function () { q = search.value; draw(); };
-    sel.onchange = function () { ftpl = sel.value; draw(); };
+    ui = { note: note, body: body, count: count, tpl: sel, search: search, pager: pager };
+    search.oninput = function () {     // ask once typing pauses
+      q = search.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(refilter, 250);
+    };
+    sel.onchange = function () { ftpl = sel.value; refilter(); };
 
     ['docs', 'doc', 'jobs'].forEach(function (type) {
       var fn = function () { load(); if (type !== 'jobs') DK.nextCard.refresh(main, tb); };
@@ -441,6 +479,7 @@
     load();
   }
   function leave() {
+    clearTimeout(searchTimer);
     handlers.forEach(function (h) { DK.off(h[0], h[1]); });
     handlers = [];
     ui = {};

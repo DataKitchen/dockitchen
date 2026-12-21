@@ -5,6 +5,11 @@
                                     preview's path, `/preview/`, or null). `unpublish` (0.5.2): [{target, label, url,
                                     path, head, at}], the live publishes whose destination can unpublish (unpublish.py
                                     choices); empty when there is none, and then the row offers no Unpublish
+    GET  /api/documents?per=N&page=P&q=&template=&published=yes|no
+                                    One page of it (0.5.4): `per` is 10, 25 or 50, `page` counts from 1, and the page's
+                                    filters run here: `q` (title or template label, any case), `template` (its name),
+                                    `published`. Adds {total (rows that match), all (every document), page, per,
+                                    pages}. Only the page's rows get `unpublish` and `delete_block`, the slow part.
     POST /api/docs/{doc}/delete     `dockitchen delete <doc> --yes`; a published document: 409
 
 Listing reads in memory and writes nothing. A document that does not read is one row with `key` "broken" and its
@@ -38,13 +43,28 @@ def _when(s: dict) -> float:
         return float("-inf")
 
 
-def listing() -> dict:
+PER_PAGE = (10, 25, 50)
+
+
+def listing(page: dict | None = None) -> dict:
+    """Every document, newest change first; with `page` ({per, page, q, template, published}) only the rows that match
+    the filters and fall on that page."""
     from dockitchen.engine import memo
     with memo.scope():          # read-only: the workspace's signature, the jobs and the user are read once (engine/memo.py)
-        return _listing()
+        return _listing(page)
 
 
-def _listing() -> dict:
+def _matches(s: dict, q: str, template: str, published: str) -> bool:
+    if q and q not in (str(s.get("title") or "") + " " + str(s.get("template_label") or "")).lower():
+        return False
+    if template and s.get("template") != template:
+        return False
+    if published == "yes" and not s.get("published"):
+        return False
+    return not (published == "no" and s.get("published"))
+
+
+def _listing(page: dict | None = None) -> dict:
     from dockitchen.engine.template_cli import _docs
     labels = _template_labels()
     jobs = docstate.running_jobs()
@@ -53,20 +73,49 @@ def _listing() -> dict:
         s = docstate.as_json(docstate.state(doc, live_jobs=jobs))
         tpl = s["template"]
         s["template_label"] = labels.get(tpl, tpl) if tpl else None
-        s["delete_block"] = block(doc, s)
-        s["deletable"] = s["delete_block"] is None
-        s["unpublish"] = _unpublish_choices(doc) if s.get("published") else []
         rows.append(s)
     rows.sort(key=lambda s: (-_when(s), s["doc"]) if _when(s) != float("-inf") else (float("inf"), s["doc"]))
     used = {r["template"] for r in rows if r["template"] and r["template"] not in labels}
     templates = [{"name": n, "label": l} for n, l in labels.items()] + [{"name": n, "label": n} for n in sorted(used)]
-    return {"documents": rows, "templates": templates}
+    out: dict = {"templates": templates}
+    shown = rows
+    if page is not None:
+        q = str(page.get("q") or "").strip().lower()
+        hits = [r for r in rows if _matches(r, q, str(page.get("template") or ""), str(page.get("published") or ""))]
+        per = page["per"]
+        pages = max(1, -(-len(hits) // per))
+        at = min(max(1, page["page"]), pages)          # past the end (a delete, a narrower filter): the last page
+        shown = hits[(at - 1) * per: at * per]
+        out.update(total=len(hits), all=len(rows), page=at, per=per, pages=pages)
+    for s in shown:                                    # the slow part, for the rows on the page only
+        s["delete_block"] = block(s["doc"], s)
+        s["deletable"] = s["delete_block"] is None
+        s["unpublish"] = _unpublish_choices(s["doc"]) if s.get("published") else []
+    out["documents"] = shown
+    return out
+
+
+def _page_args(query: dict) -> dict | None:
+    if not query.get("per"):
+        return None
+    try:
+        per, at = int(query["per"]), int(query.get("page") or 1)
+    except ValueError:
+        raise ApiError(400, "per and page are whole numbers") from None
+    if per not in PER_PAGE:
+        raise ApiError(400, "per is 10, 25 or 50")
+    published = query.get("published") or ""
+    if published not in ("", "yes", "no"):
+        raise ApiError(400, "published is yes or no")
+    return {"per": per, "page": at, "q": query.get("q") or "", "template": query.get("template") or "",
+            "published": published}
 
 
 @route("GET", "/api/documents")
 def documents(req: Request) -> dict:
+    page = _page_args(req.query)
     with bridge.reads():
-        out = listing()
+        out = listing(page)
     out["site_url"] = req.server.site_url
     return out
 

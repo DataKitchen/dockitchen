@@ -8,6 +8,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   document stays on its last finished draft, so the next draft runs instead of failing with "parent ... has not run".
 - Added: a "Why we built it" page, an architecture diagram on the docs home, and screenshots of the canvas, a
   draft and the Read view.
+- Changed: the Documents page shows 10 documents at a time, newest first, with Previous and Next, and Rows to show
+  10, 25 or 50. The server builds only the rows on the page, so the page opens fast in a big workspace. The search
+  and filters still look through every document. `GET /api/documents` without `per` answers as before.
 - Added: the docs are a website, https://datakitchen.github.io/dockitchen/, built from `docs/` on every change to
   `main`.
 - Changed: a new README, written for someone who has never heard of DocKitchen, with a picture of a document's flow.
