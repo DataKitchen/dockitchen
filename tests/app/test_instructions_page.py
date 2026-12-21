@@ -398,9 +398,7 @@ def test_instructions_about_topic(page, proc):
     assert sec.locator("h2").inner_text() == "About DocKitchen"
     assert sec.locator("p").first.inner_text() == "Repeatable content, made by your team with AI."
     page.wait_for_function("(v) => document.querySelector('#about .about-ver').textContent === v", arg=dockitchen.__version__)
-    hrefs = sec.locator("a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
     ref = "main" if ".dev" in dockitchen.__version__ else f"v{dockitchen.__version__}"     # Task 20: this release's tag
-    page.wait_for_timeout(200)
     hrefs = sec.locator("a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
     for want in (REPO, f"{REPO}/blob/{ref}/docs/server/install.md", f"{REPO}/tree/{ref}/docs", f"{REPO}/blob/{ref}/CHANGELOG.md",
                  f"{REPO}/blob/{ref}/LICENSE", f"{REPO}/blob/{ref}/THIRD_PARTY_NOTICES.md"):
@@ -489,7 +487,6 @@ def test_about_links_use_release_tag(page, proc):
     version = dockitchen.__version__
     tag = "main" if ".dev" in version else f"v{version}"
     page.wait_for_function("(v) => document.querySelector('#about .about-ver').textContent === v", arg=version)
-    page.wait_for_timeout(200)
     hrefs = page.locator("section#about a").evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")
     docs = [h for h in hrefs if re.search(r"/(blob|tree)/", h)]
     assert docs
