@@ -16,7 +16,7 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Changed: the server's access log redacts what is sensitive in a request.
 - Added: an About page in the app.
 - Fixed: the leftovers from the 0.5.2 review (Unpublish and the other minor items).
-- Added: two docs pages, one to install on your laptop and one to start from the example.
+- Added: three docs pages: install on your laptop, connect a repo, and set it up for a team.
 - Fixed on Windows: static files in subfolders of the app were not found, and `serve.lock` was unreadable while held.
 - Changed: CI now runs on Linux, macOS and Windows, with time limits on every job.
 
