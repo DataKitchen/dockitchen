@@ -143,7 +143,7 @@ def _record_cost(out) -> None:
         return
     try:
         from dockitchen.engine.runner import cost_line
-        with (Path(folder) / "call.md").open("a", encoding="utf-8") as f:
+        with (Path(folder) / "call.md").open("w", encoding="utf-8") as f:       # this run's call only
             f.write(cost_line(out) + "\n")
     except OSError:
         pass

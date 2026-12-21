@@ -353,3 +353,13 @@ def test_drain_json_mark_cleared_is_stdout_only(served, fake_workers, tmp_path, 
     assert box["code"] == 1 and err == ""
     obj = json.loads(out)
     assert obj["mark_cleared"] is True and obj["drained"] is False
+
+
+def test_drain_json_with_a_bad_config_writes_only_json_on_stdout(tmp_path):
+    import json
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-m", "dockitchen", "serve", "drain", "--json", "--config",
+                        str(tmp_path / "missing.yaml")], capture_output=True, text=True)
+    assert r.returncode == 2 and r.stderr == ""
+    assert "error" in json.loads(r.stdout)

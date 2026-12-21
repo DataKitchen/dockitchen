@@ -471,7 +471,8 @@ def recover(repo: Path, git_dir: Path, name: str) -> bool:
     if _git(repo, "rev-parse", "-q", "--verify", upstream).returncode != 0:
         upstream = "FETCH_HEAD"
     ahead = _lines(_git(repo, "rev-list", f"{upstream}..HEAD"))
-    foreign = [c for c in ahead if not _ours(repo, c, _trailer_target(repo, c), left)]
+    named = left.get("target") if isinstance(left, dict) and isinstance(left.get("target"), str) else None
+    foreign = [c for c in ahead if not _ours(repo, c, named or _trailer_target(repo, c), left)]
     if foreign:
         fail(f"has {len(foreign)} commits that are not DocKitchen publishes and are not on {remote}/{name}")
     # Killed before the destination ran (no `before`), nothing was written. Otherwise the files it may have added
@@ -545,7 +546,7 @@ def publish(dest, doc, settings: dict, *, publisher: str, doc_name: str, target:
                         f"Nothing was published")
     check_tools(repo)
     message = f"Publish {doc_name} to {target} (requested by {requester_name()})\n\n{TRAILER}: {target}"
-    result, stage, sha = _change(repo, name, doc_name, lambda: dest.publish(doc, settings), message)
+    result, stage, sha = _change(repo, name, doc_name, lambda: dest.publish(doc, settings), message, target)
     if sha is None:
         return type(result)(result.target, {**result.record, "pushed": False,
                                             "note": "nothing changed in the website; nothing to push"})
@@ -559,7 +560,7 @@ def publish(dest, doc, settings: dict, *, publisher: str, doc_name: str, target:
     return type(result)(result.target, record)
 
 
-def _change(repo: Path, name: str, doc_name: str, run, message: str):
+def _change(repo: Path, name: str, doc_name: str, run, message: str, target: str | None = None):
     """Under the clone's lock: recover, sync, `run()` the destination, stage only the files it reports (module
     docstring), commit with `message` and push. (result, the staged paths, the new sha or None when nothing changed).
     Any failure puts the clone back and raises."""
@@ -568,7 +569,8 @@ def _change(repo: Path, name: str, doc_name: str, run, message: str):
         recover(repo, git_dir, name)
         marker = Marker(git_dir)
         started = time.time()
-        marker.update(pid=os.getpid(), doc=doc_name, branch=name, head=_head(repo), phase="sync", started=started)
+        marker.update(pid=os.getpid(), doc=doc_name, branch=name, head=_head(repo), phase="sync", started=started,
+                      **({"target": target} if target else {}))
         try:
             head = sync(repo, name)
         except PushError as e:
@@ -674,7 +676,8 @@ def unpublish(dest, doc, settings: dict, record: dict, *, publisher: str, doc_na
         raise PushError(f"{MARK}the website clone {repo} is not there (clone the website repo there first). "
                         f"Nothing was unpublished")
     message = f"Unpublish {doc_name} from {target} (requested by {requester_name()})\n\n{TRAILER}: {target}"
-    result, stage, sha = _change(repo, name, doc_name, lambda: dest.unpublish(doc, settings, record), message)
+    result, stage, sha = _change(repo, name, doc_name, lambda: dest.unpublish(doc, settings, record), message,
+                                 target)
     if sha is None:
         return type(result)(result.target, {**result.record, "pushed": False,
                                             "note": "nothing changed in the website; nothing to push"})

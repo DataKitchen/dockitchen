@@ -506,12 +506,20 @@ def _drop_added(root: Path, doc: str, job: dict, keep_finished: set[str] = froze
         added += [s for s in step_ids(root, doc) if s not in before and s not in added]
     present = set(step_ids(root, doc))
     dropped: list[str] = []
+    kept_later = False      # a step the job added after this one is still there (it finished, or would not drop)
     for step in reversed(added):
-        if step not in present or (step not in keep_finished and _run_finished(root, doc, step)):
+        if step not in present:
+            continue
+        if step in keep_finished:
+            if kept_later:      # a finished step stands on the hero's place: dropping it would orphan that step
+                continue
+        elif _run_finished(root, doc, step):
+            kept_later = True
             continue
         err = _drop(root, doc, step)
         if err:
             jsonout.warn(f"could not drop {step}: {err}")
+            kept_later = True
         else:
             dropped.append(step)
     return dropped

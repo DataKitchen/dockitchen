@@ -355,11 +355,6 @@ def restore(cfg: config_mod.ServerConfig, archive: str, yes: bool) -> str:
             got = check(cfg, archive, work)
             man = got.manifest
             if not yes:
-                if lock is not None:        # a dry run changes nothing: serve.lock keeps its bytes (and is never made)
-                    lock.seek(0)
-                    lock.truncate()
-                    lock.write(lock_before or b"")
-                    lock.flush()
                 return (f"would restore instance {cfg.instance!r} in {state} from the backup of {got.stamp} "
                         f"(dockitchen {man.get('dockitchen', '?')}, schema revision {man.get('schema_revision')}): "
                         "its pgdata, session.key and token.key would be moved aside to "
@@ -400,6 +395,11 @@ def restore(cfg: config_mod.ServerConfig, archive: str, yes: bool) -> str:
                     f"upgraded to {latest_revision()}); the previous state is in {aside}")
     finally:
         if lock is not None:
+            if not yes:         # a dry run, also one that was refused, changes nothing: serve.lock keeps its bytes
+                lock.seek(0)
+                lock.truncate()
+                lock.write(lock_before or b"")
+                lock.flush()
             lock.close()
             if not yes and lock_before is None:
                 lock_file.unlink(missing_ok=True)

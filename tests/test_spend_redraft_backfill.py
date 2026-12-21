@@ -34,8 +34,11 @@ def test_think_job_dollars_count_toward_monthly_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(backends, "backend_for", lambda model: (Priced(), "m"))
     monkeypatch.setenv(jobs.JOB_DIR_ENV, str(job_dir))
     assert think.think("reader", "A title and notes.") == ["One reader."]
+    assert jobs._spend(tmp_path, None, 0.0, job_dir=job_dir) == pytest.approx(0.0421)
+    # the job is marked lost and run again: its second attempt's call replaces the first's line, so the first call
+    # (which the executor already counted when it marked the job lost) is not counted twice
     assert think.think("reader", "A title and notes.") == ["One reader."]
-    assert jobs._spend(tmp_path, None, 0.0, job_dir=job_dir) == pytest.approx(0.0842)
+    assert jobs._spend(tmp_path, None, 0.0, job_dir=job_dir) == pytest.approx(0.0421)
     assert jobs._spend(tmp_path, None, 0.0) is None                     # no folder, no document: unknown
 
 

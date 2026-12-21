@@ -546,3 +546,15 @@ def test_recover_requires_the_marked_commit(tmp_path):
     assert "not DocKitchen publishes" in rec["site_error"]
     assert git(clone, "rev-parse", "HEAD").strip() == second
     assert remote_log(remote) == ["start"]
+
+
+def test_recover_compares_to_the_target_the_marker_names(tmp_path):
+    """The marker names the publish's target: an unpushed commit whose trailer names another target is foreign."""
+    f, remote, clone, _, env = setup(tmp_path)
+    head = git(clone, "rev-parse", "HEAD").strip()
+    _unpushed(clone, "a.md", "Publish a to blog (requested by Ana)\n\nDocKitchen-Publish: other")
+    (clone / ".git" / sitepush.MARKER).write_text(json.dumps({"head": head, "before": [], "phase": "write",
+                                                              "target": "blog"}))
+    code, rec, text = publish(f, env)
+    assert code == 1, text
+    assert "not DocKitchen publishes" in rec["site_error"]
