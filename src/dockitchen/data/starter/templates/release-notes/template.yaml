@@ -1,0 +1,17 @@
+name: release-notes
+label: Release notes
+description: Release notes for a version of a product, written for the people who use it.
+category: More templates
+version: 1
+voice: writers/plain-voice
+inputs:
+  - {key: version, label: Version, type: line, required: true}
+  - {key: changes, label: What changed (one change per line), type: list, required: true}
+brief: brief.md
+include: [facts.md]
+shape:
+  guidance: shape.md
+review:
+  panel: [reader, editor]
+  meta: {auto: true, max_picks: 3}
+destinations: [local-site]

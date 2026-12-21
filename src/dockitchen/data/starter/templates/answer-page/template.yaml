@@ -1,0 +1,17 @@
+name: answer-page
+label: An answer page
+description: A page that answers one question for a reader, in plain language.
+category: More templates
+version: 1
+voice: writers/plain-voice
+inputs:
+  - {key: question, label: "What question does the page answer?", type: line, required: true, ends_with: "?"}
+  - {key: notes, label: What you know about the answer, type: text}
+brief: brief.md
+shape:
+  required: [title-question]
+  guidance: shape.md
+review:
+  panel: [reader, editor]
+  meta: {auto: true, max_picks: 3}
+destinations: [local-site]
