@@ -29,7 +29,11 @@ from __future__ import annotations
 import ast
 import datetime as dt
 import json
+import logging
+import os
 from pathlib import Path
+
+LOG = logging.getLogger(__name__)
 
 
 class Refused(ValueError):
@@ -80,11 +84,26 @@ def destination(doc: str, target: str) -> tuple[dict, str, dict]:
     return d, str(d.get("how") or ""), settings
 
 
+_DEFINES: dict[tuple, bool] = {}
+
+
 def _defines(path: Path, anywhere: bool) -> bool:
     """Does the Python file define a function `unpublish` (at its top level, or `anywhere`, a class's method too)? Read
-    as text, never run: the Documents table asks this for every document."""
+    as text, never run. The Documents table asks this for every document, so the answer is remembered per file and
+    modification time: a load reads each destination's publisher file once, not once per document."""
+    path = Path(path)
     try:
-        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        key = (str(path), path.stat().st_mtime_ns, anywhere)
+    except OSError:
+        return False
+    if key not in _DEFINES:
+        _DEFINES[key] = _read_defines(path, anywhere)
+    return _DEFINES[key]
+
+
+def _read_defines(path: Path, anywhere: bool) -> bool:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
         return False
     nodes = ast.walk(tree) if anywhere else tree.body
@@ -156,16 +175,32 @@ def choices(doc: str) -> list[dict]:
     return out
 
 
-def mark(doc: str, key: str, by: str, **extra) -> dict:
-    """Mark published.json's entry `key` unpublished: `unpublished: {at, by, ...}`; the entry itself stays."""
+def mark(doc: str, key: str, by: str, also: tuple | list = (), **extra) -> dict:
+    """Mark published.json's entry `key` (and the entries named in `also`) unpublished: `unpublished: {at, by, ...}`;
+    the entries stay. One atomic write (a temp file, then a rename)."""
     data = _read(doc)
-    rec = data.get(key)
-    if not isinstance(rec, dict):
+    if not isinstance(data.get(key), dict):
         raise Refused(f"{doc} has no publish record {key}")
-    rec["unpublished"] = {"at": dt.datetime.now().astimezone().isoformat(timespec="minutes"), "by": by,
-                          **{k: v for k, v in extra.items() if v}}
-    _file(doc).write_text(json.dumps(data, indent=1) + "\n")
+    stamp = {"at": dt.datetime.now().astimezone().isoformat(timespec="minutes"), "by": by,
+             **{k: v for k, v in extra.items() if v}}
+    for k in (key, *also):
+        if isinstance(data.get(k), dict):
+            data[k]["unpublished"] = dict(stamp)
+    f = _file(doc)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1) + "\n")
+    os.replace(tmp, f)
     return data
+
+
+def _same_file(a: dict, b: dict) -> bool:
+    """Do two published.json entries name one post file? Compared from the last `/sites/` on, as the pack does, so a
+    laptop record and the server's match."""
+    def norm(r):
+        p = str(r.get("path") or "").replace("\\", "/")
+        i = p.rfind("/sites/")
+        return p[i:] if i >= 0 else p
+    return bool(norm(a)) and norm(a) == norm(b)
 
 
 def _label(d: dict, target: str) -> str:
@@ -192,12 +227,12 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
     if not capable(publisher, settings):
         raise Refused(f"{label} cannot unpublish: its destination ({publisher}) has no unpublish. Take the page down "
                       f"where it was published")
-    found = entries(doc, target, publisher, settings)
+    found_all = found = entries(doc, target, publisher, settings)
     if head:
         found = [(k, r) for k, r in found if (r.get("head") or None) == head]
     if not found:
         raise Refused(f"{doc} is not published to {label}" + (f" (version {head})" if head else ""))
-    if len(found) > 1:
+    if len(found) > 1 and not all(_same_file(r, found[0][1]) for _, r in found):   # one post: nothing to choose
         heads = ", ".join(str(r.get("head") or "(none)") for _, r in found)
         raise Refused(f"{doc} is published to {label} more than once (versions {heads}); name one with --head")
     key, rec = found[0]
@@ -228,9 +263,21 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
         return {**out, "status": "failed", "error": error,
                 **({"site_sync_failed": True} if sitepush.MARK in error else {})}
     r = result.record
-    mark(doc, key, sitepush.requester_name(), site_commit=r.get("site_commit"))
-    return {**out, "status": "done", "path": r.get("path") or rec.get("path"),
-            **{k: r[k] for k in ("pushed", "site_commit", "branch", "note") if k in r}}
+    # Another live entry for the same destination that names the same post file (two versions published to one post)
+    # is down too, so it is marked in the same write: leaving it live would show a page that is gone as Published.
+    twins = [k for k, o in found_all if k != key and _same_file(o, rec)]
+    landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note") if k in r}
+    try:
+        mark(doc, key, sitepush.requester_name(), also=twins, site_commit=r.get("site_commit"))
+    except (Refused, OSError, ValueError) as e:
+        # The page is down (and pushed, when a push is set) but published.json still says it is live. Say so, loudly.
+        msg = (f"the page was taken down but {doc}'s published.json was not updated ({str(e) or type(e).__name__}), "
+               f"so it still shows as published. Run `dockitchen unpublish {doc} --from {target}` again: it is safe to "
+               f"repeat, finds nothing left to change in the site, and records it")
+        LOG.error("unpublish %s from %s: %s", doc, target, msg)
+        return {**out, "status": "failed", "error": msg, "page_down": True, "record_not_updated": True, **landed}
+    return {**out, "status": "done", "path": r.get("path") or rec.get("path"), **landed,
+            **({"also_marked": twins} if twins else {})}
 
 
 def line(r: dict) -> str:
