@@ -89,6 +89,8 @@ def test_unknown_publisher_none_defined(tmp_workspace):
 def test_no_publishers_in_product():
     folder = Path(dockitchen.__file__).resolve().parent / "publishers"
     assert sorted(p.name for p in folder.iterdir() if p.name != "__pycache__") == [
-        "__init__.py", "base.py", "command.py", "file.py", "markdown_html.py", "preview.py", "webhook.py", "website.py"]       # the generic destinations only, and preview.py (the app's Publish box previews)
+        "__init__.py", "base.py", "command.py", "file.py", "local_site.py", "markdown_html.py", "preview.py", "webhook.py",
+        "website.py"]       # the generic destinations only (local_site.py, 0.5.3: the bundled `local-site`, the website
+    # destination aimed at the demo site on this computer), and preview.py (the app's Publish box previews)
     import dockitchen.publishers as pubs
     assert not hasattr(pubs, "require_site_repo") and not hasattr(pubs, "published_by_this_doc")

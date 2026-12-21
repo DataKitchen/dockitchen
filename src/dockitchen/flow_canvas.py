@@ -360,7 +360,7 @@ def _build(docname: str, light: bool = False):
         if not p: return None
         p = Path(p).resolve()
         for base in (docs_root, lambda: workspace_settings().root):    # the workspace is read only when needed
-            if base() in p.parents: return str(p.relative_to(base()))
+            if base() in p.parents: return p.relative_to(base()).as_posix()     # the same on Windows
         return str(p)
 
     def node(**k):

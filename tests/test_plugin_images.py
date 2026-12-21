@@ -60,6 +60,9 @@ def test_plugin_runs_in_named_venv(doc, tmp_path):
     link = tmp_path / "alt" / "bin" / "python"
     link.parent.mkdir(parents=True)
     link.symlink_to(sys.executable)
+    # A pyvenv.cfg makes alt/ a venv, so Python reports the link as sys.executable on every build: without one, some
+    # (Homebrew's on macOS) resolve the symlink and report the base interpreter instead.
+    (tmp_path / "alt" / "pyvenv.cfg").write_text(f"home = {Path(os.path.realpath(sys.executable)).parent}\n")
     _configure(tmp_path, venv="alt")
     _venvs(alt=link)
     _step(doc, "exe")

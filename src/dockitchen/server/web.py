@@ -302,7 +302,10 @@ class _Files(StaticFiles):
     without revalidation."""
 
     async def get_response(self, path: str, scope):
-        if not re.fullmatch(routes.PARAMS["path"], path) or any(part.startswith(".") for part in path.split("/")):
+        # Starlette hands over the path in the OS's form (os.path.normpath): `pages\admin.css` on Windows. The rules
+        # are about the URL's path, so check it with forward slashes, or every file in a subfolder is a 404 there.
+        url_path = path.replace(os.sep, "/")
+        if not re.fullmatch(routes.PARAMS["path"], url_path) or any(p.startswith(".") for p in url_path.split("/")):
             raise HTTPException(404, "no such file")
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"

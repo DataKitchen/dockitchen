@@ -72,7 +72,8 @@ def git_problem() -> str | None:
     """None when a `git` at or above 2.30 runs here; otherwise the plain message for this system."""
     system = _system()
     git = shutil.which("git")
-    if system == "Darwin" and (git is None or os.path.realpath(git) == "/usr/bin/git") and not _mac_tools_present():
+    if system == "Darwin" and (git is None or git == "/usr/bin/git" or os.path.realpath(git) == "/usr/bin/git") \
+            and not _mac_tools_present():
         return _MISSING[system]             # never run the shim: it would open Apple's install dialog
     if git is None:
         return _MISSING[system]

@@ -447,7 +447,7 @@ def test_every_relative_link_in_the_docs_resolves():
 def test_docs_index_links_every_user_page():
     index = (ROOT / "docs" / "README.md").read_text()
     for page in [*(ROOT / "docs" / "how-to").glob("*.md"), ROOT / "docs" / "server" / "README.md"]:
-        assert str(page.relative_to(ROOT / "docs")) in index, page.name
+        assert page.relative_to(ROOT / "docs").as_posix() in index, page.name
     server = (ROOT / "docs" / "server" / "README.md").read_text()
     for page in (ROOT / "docs" / "server").glob("*.md"):
         if page.name != "README.md":

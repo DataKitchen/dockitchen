@@ -11,7 +11,8 @@ import pytest
 
 from . import compare
 from .browser import open_app
-from .compare import MOCKUP, WIDTHS, assert_chrome_like_mockup, box, mockup_page, set_viewport, shot_pair, styles, tokens
+from .compare import (MOCKUP, WIDTHS, assert_chrome_like_mockup, box, mockup_page, resized, set_viewport, shot_pair, styles,
+                      tokens)
 
 STATIC = Path(__file__).resolve().parents[2] / "src" / "dockitchen" / "app" / "static"
 MOCKUP_SHA256 = "d1be3ea7c3daaa4ed51b789bc341ee81c1ccd22ff0a7db530d417f7fea59aa0a"   # re-pinned in Task 48e: the document bar is a second row
@@ -27,12 +28,6 @@ def paths(ws) -> list[str]:
 @pytest.fixture
 def app(page, proc):
     return open_app(page, proc)
-
-
-def resized(page, width: int) -> None:
-    set_viewport(page, width)
-    page.wait_for_function("(w) => window.innerWidth === w", arg=width)
-    page.wait_for_timeout(30)
 
 
 def is_folded(page) -> bool:

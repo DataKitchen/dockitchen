@@ -117,10 +117,11 @@ function Install-DkUv {
     Write-Host "Installing uv, which installs DocKitchen and the Python it runs on."
     & powershell -NoProfile -ExecutionPolicy ByPass -Command "irm https://astral.sh/uv/install.ps1 | iex" | Out-Host
     # uv's installer puts uv in one of these; it is on PATH in a new terminal, so put it on this run's PATH now.
+    # $env:PATH, not $env:Path: one variable on Windows, and the only one pwsh on macOS/Linux reads (the tests run there).
     $dirs = @((Join-Path (Join-Path $env:USERPROFILE ".cargo") "bin"), (Join-Path (Join-Path $env:USERPROFILE ".local") "bin"),
         $env:XDG_BIN_HOME, $env:UV_INSTALL_DIR)
     foreach ($d in $dirs) {
-        if ($d) { $env:Path = $d + [IO.Path]::PathSeparator + $env:Path }
+        if ($d) { $env:PATH = $d + [IO.Path]::PathSeparator + $env:PATH }
     }
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
         Write-Host "uv was installed, but this terminal cannot find it. Open a new terminal, then run this line again."
@@ -132,17 +133,17 @@ function Install-DkUv {
 function Test-DkOnStartPath([string]$Name, [string]$StartPath) {
     # Is $Name on the PATH this script started with? That is the PATH your terminal has; folders added for this run
     # (uv's, when it was just installed) are not on it until you open a new terminal.
-    $now = $env:Path
+    $now = $env:PATH
     try {
-        $env:Path = $StartPath
+        $env:PATH = $StartPath
         return [bool](Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)
     } finally {
-        $env:Path = $now
+        $env:PATH = $now
     }
 }
 
 function Install-DocKitchen {
-    $startPath = $env:Path
+    $startPath = $env:PATH
     $ErrorActionPreference = "Stop"
     $ProgressPreference = "SilentlyContinue"
     try {
