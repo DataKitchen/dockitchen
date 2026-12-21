@@ -179,7 +179,7 @@ the first-run path end to end with a stubbed model (key screen -> prompt -> draf
   still guarded *(my call)*.
 - **Installer location.** The scripts live in the repo and are attached to each GitHub release (the repo is public);
   the docs' install page links the latest *(my call)*. Windows gets an end-to-end check on a real Windows machine
-  before release.
+  before release, run by the product owner from a short checklist the plan provides.
 - **First-run key endpoint.** It accepts only loopback Host headers and same-origin requests (no cross-site posts,
   no DNS rebinding), and only while no key is set; after that, changing the key is in Settings *(my call)*.
 
