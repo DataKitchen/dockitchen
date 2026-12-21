@@ -41,7 +41,7 @@ def test_copied_code_and_data_are_named():
     for word in ("DataOps TestGen", "TestGen Enterprise", "server/pat.py", "PostgreSQL License",
                  "common-passwords.txt", "SecLists"):
         assert word in text, f"{NOTICES.name} does not name {word}"
-    ported = sorted(str(p.relative_to(ROOT / "src" / "dockitchen")) for p in (ROOT / "src").rglob("*.py")
+    ported = sorted(p.relative_to(ROOT / "src" / "dockitchen").as_posix() for p in (ROOT / "src").rglob("*.py")
                     if p.read_text().startswith("# Ported from dataops-testgen"))
     assert ported, "no ported files found"
     missing = [p for p in ported if f"`{p}`" not in text]

@@ -17,10 +17,18 @@ jobs:
             python: "3.11"
           - os: macos-latest
             python: "3.14"
+          # Windows runs the suite about three times slower, so it is split: the browser tests, and the rest.
           - os: windows-latest
             python: "3.12"
+            part: browser
+            paths: tests/app
+          - os: windows-latest
+            python: "3.12"
+            part: rest
+            paths: tests --ignore=tests/app
+    name: test (${{ matrix.os }}, ${{ matrix.python }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 100 || 60 }}
+    timeout-minutes: 75
     # No PYTHONUTF8 here: on Windows, `dockitchen` must run itself again in UTF-8 mode as it does on a user's console.
     defaults:
       run:
@@ -58,19 +66,21 @@ jobs:
         run: |
           args=(-q -p no:cacheprovider --timeout=300 -rfE --report-log="$RUNNER_TEMP/pytest-report.jsonl")
           if [ "$RUNNER_OS" = Windows ]; then
+            export PATH="$PWD/.venv/Scripts:$PATH"      # as `uv run` would: the venv's dockitchen and python first
             py=.venv/Scripts/python.exe     # the project's interpreter by path: a bare `python` is another one
-            "$py" -X utf8 -m pytest --dist load --tx "4*popen//python=$py -X utf8" "${args[@]}"
+            # shellcheck disable=SC2086 # matrix.paths is several words on purpose
+            "$py" -X utf8 -m pytest --dist load --tx "4*popen//python=$py -X utf8" "${args[@]}" ${{ matrix.paths }}
           else
             uv run pytest -n auto "${args[@]}"
           fi
-        timeout-minutes: ${{ matrix.os == 'windows-latest' && 85 || 50 }}
+        timeout-minutes: 60
         env:
           DOCKITCHEN_EXAMPLE_SITE: ${{ runner.temp }}/example-site
       - name: Keep the test report
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
-          name: pytest-report-${{ matrix.os }}
+          name: pytest-report-${{ matrix.os }}${{ matrix.part && format('-{0}', matrix.part) || '' }}
           path: ${{ runner.temp }}/pytest-report.jsonl
           retention-days: 7
 
