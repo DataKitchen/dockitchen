@@ -136,10 +136,13 @@ jobs:
           dockitchen start --help >/dev/null
       - name: uv tool install dockitchen (uv came with the installer above)
         run: |
-          grep -q '`uv tool install dockitchen`' README.md
+          grep -q '`uv tool install --python 3.12 dockitchen`' README.md
           export PATH="$HOME/.local/bin:$PATH"
-          uv tool install --force dockitchen
+          uv tool install --force --python 3.12 dockitchen
           dockitchen --version
+      - uses: actions/setup-python@v5   # a Python the README names (the runner's own may be newer than DocKitchen supports)
+        with:
+          python-version: "3.13"
       - name: pip install dockitchen
         run: |
           grep -q '`pip install dockitchen`' README.md

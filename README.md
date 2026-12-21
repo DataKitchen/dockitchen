@@ -40,7 +40,8 @@ dockitchen start
 
 Your browser opens on DocKitchen. Paste an AI key (Anthropic, OpenAI or Google Gemini), or use Claude Code if it is
 signed in on this computer, then type what you want on your first page. You need no Python: the install line brings
-it. Already use Python? `pip install dockitchen` or `uv tool install dockitchen` works too.
+it. Already use Python? `uv tool install --python 3.12 dockitchen` works too, or `pip install dockitchen` on Python
+3.11 to 3.14 (3.15 is not supported yet).
 
 More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockitchen/how-to/install-on-your-laptop/).
 
