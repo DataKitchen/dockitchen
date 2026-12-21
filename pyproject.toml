@@ -19,6 +19,7 @@ dependencies = [
     "pixeltable-pgserver>=0.6.0,<0.7.0",
     "psutil==7.2.2",
     "pillow==13.0.0",
+    "dulwich>=1.2.22",
 ]
 
 [project.optional-dependencies]
