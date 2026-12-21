@@ -591,8 +591,8 @@ def test_box_offers_the_revise_that_adds_what_the_destination_needs(page, box_pr
 
 def test_plain_reads_a_missing_setting():
     from dockitchen.app.api.publish import plain
-    out = plain("error: publish s261221192605-cbergh: answer_draft needs setting: topic", "DataKitchen.io answer")
-    assert out == "DataKitchen.io answer needs a topic setting: add \"topic: ...\" in Notes and publish again."
+    out = plain("error: publish s261221192605-pat: page_draft needs setting: topic", "Acme answer")
+    assert out == "Acme answer needs a topic setting: add \"topic: ...\" in Notes and publish again."
 
 
 def test_box_shows_a_failed_publish_and_why(page, box_proc):

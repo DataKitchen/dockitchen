@@ -162,7 +162,7 @@ def plain(problem: str, label: str) -> str:
     if problem.startswith("target must be one of"):
         return f"{label} cannot be published from here. Ask whoever set up this workspace."
     m = _SETTING.search(problem)
-    if m:           # a publisher's own refusal at publish time ("answer_draft needs setting: topic")
+    if m:           # a publisher's own refusal at publish time ("page_draft needs setting: topic")
         return f'{label} needs a {m.group(1)} setting: add "{m.group(1)}: ..." in Notes and publish again.'
     m = _NEEDS.match(problem)
     if m:
