@@ -166,6 +166,7 @@ def plain(problem: str, label: str) -> str:
 def _history(doc: str) -> list[dict]:
     from dockitchen.engine.config import doc_paths
     from dockitchen.library import publish_label
+    from dockitchen.unpublish import is_page_url, page_address
     import yaml
     root = doc_paths(doc).root
     rows = []
@@ -177,12 +178,14 @@ def _history(doc: str) -> list[dict]:
         if not isinstance(rec, dict):
             continue
         base = str(key).split("@", 1)[0]
-        rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": rec.get("url"),
+        rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": page_address(rec),
                      "path": rec.get("path"), "head": rec.get("head"), "pending": False,
-                     "commit": rec.get("site_commit")})        # a server's push of the website clone (sitepush.py)
+                     "commit": rec.get("site_commit"),          # a server's push of the website clone (sitepush.py)
+                     # the address to link (is_page_url: https, or a loopback one on a laptop server), else None
+                     "link": page_address(rec) if is_page_url(page_address(rec)) else None})
         off = rec.get("unpublished")
         if isinstance(off, dict):       # unpublished (0.5.2): the page left the site, the file is kept
-            rows.append({"target": base, "label": publish_label(base), "at": off.get("at"), "url": rec.get("url"),
+            rows.append({"target": base, "label": publish_label(base), "at": off.get("at"), "url": page_address(rec),
                          "path": rec.get("path"), "head": rec.get("head"), "pending": False, "unpublished": True,
                          "by": off.get("by"), "commit": off.get("site_commit")})
     rows.sort(key=lambda r: (str(r["at"] or ""), bool(r.get("unpublished"))), reverse=True)    # an unpublish after its publish
@@ -241,7 +244,7 @@ def info(req: Request) -> dict:
         problems = ([r["broken"]] if r["broken"] else [plain(p, r["label"]) for p in c["problems"]] if step
                     else ["There is no draft to publish yet."])
         row = {"name": r["name"], "label": r["label"], "help": r["help"], "template_choice": r["template_choice"],
-               "queue": r["queue"],
+               "queue": r["queue"], "how": r["how"],
                "checks": [{"ok": False, "text": p} for p in problems] or [{"ok": True, "text": "Ready"}]}
         if c["would"] and not problems:
             row["would"] = c["would"]

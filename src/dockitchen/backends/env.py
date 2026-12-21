@@ -24,7 +24,8 @@ CREDENTIALS = {
 # checker's key: a worker's `loop` runs that check itself, and no model backend or step ever sees it.
 TUNING = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DOCKITCHEN_CACHE", "DOCKITCHEN_TRUST", "DOCKITCHEN_TRUST_FILE",
           "SAPLING_API_KEY", "SAPLING_URL",
-          "DOCKITCHEN_SITE_REPO", "DOCKITCHEN_SITE_PUSH")      # the config's publish: (sitepush.py)
+          "DOCKITCHEN_SITE_REPO", "DOCKITCHEN_SITE_PUSH",      # the config's publish: (sitepush.py)
+          "DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP")  # laptop mode's demo site (local_site.py)
 
 
 def tuning(environ: Mapping[str, str] = os.environ) -> dict[str, str]:

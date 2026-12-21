@@ -25,6 +25,15 @@ CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 
 PREVIEW_CSP = ("sandbox allow-scripts allow-popups allow-forms; default-src 'self' data: blob: 'unsafe-inline'; "
                "img-src * data:; frame-ancestors 'self'")
 PREVIEW_PATH = "/preview"
+# Laptop mode's demo site at `/site/` (0.5.3): the writer's own pages, served on the app's origin. No script runs at
+# all (`script-src 'none'` and a `sandbox` without `allow-scripts`), no form posts, no frames, no fetch: a page there
+# cannot read anything of this origin's or call /api with the session. `allow-same-origin` keeps the page's own
+# images and styles loading with the session cookie (it only matters together with scripts, which are off).
+SITE_PATH = "/site"
+SITE_CSP = ("sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox; default-src 'none'; "
+            "script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; "
+            "media-src 'self' https:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'")
 # The capability URLs under it (`preview_cap`) are requested by an opaque-origin page, which `same-origin` CORP would
 # refuse: they carry `Cross-Origin-Resource-Policy: cross-origin` (they hold only what the cap already grants).
 PREVIEW_CAP_PREFIX = "/preview/c/"
@@ -52,16 +61,21 @@ def is_preview(path: str) -> bool:
     return path == PREVIEW_PATH or path.startswith(PREVIEW_PATH + "/")
 
 
+def is_site(path: str) -> bool:
+    """Is `path` laptop mode's demo site (`/site` or anything under `/site/`)?"""
+    return path == SITE_PATH or path.startswith(SITE_PATH + "/")
+
+
 def new_nonce() -> str:
     return secrets.token_urlsafe(16)
 
 
-def security_headers(nonce: str, *, path: str = "", hsts: bool = False) -> list[tuple[bytes, bytes]]:
+def security_headers(nonce: str, *, path: str = "", hsts: bool = False, site: bool = False) -> list[tuple[bytes, bytes]]:
     """The headers every response carries: the CSP with `nonce`, the static set, HSTS when the request came over
     https (HttpsOnly decides, through `scope["state"]["hsts"]`), and `Cache-Control: no-store` under /api. The
     `NO_FRAME_PATHS` refuse every frame, their own origin's too; the site preview gets `PREVIEW_CSP` instead of the
-    app's policy (still one CSP header)."""
-    csp = PREVIEW_CSP if is_preview(path) else CSP.format(nonce=nonce)
+    app's policy (still one CSP header), and with `site` (a laptop server) `/site/` gets `SITE_CSP`."""
+    csp = (SITE_CSP if site and is_site(path) else PREVIEW_CSP if is_preview(path) else CSP.format(nonce=nonce))
     static = STATIC_HEADERS
     if path in NO_FRAME_PATHS:
         csp = csp.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
@@ -194,10 +208,12 @@ class SecurityHeaders:
     """Make a fresh CSP nonce per request into `request.state.csp_nonce`, and set the CSP (with that nonce) and the
     other security headers on every response, replacing any copy the app set: each is sent exactly once. The one policy
     a route may set itself is a strict `sandbox` one (an uploaded SVG: no script, no frame access, never
-    `allow-scripts` or `allow-same-origin`), which stands in for ours."""
+    `allow-scripts` or `allow-same-origin`), which stands in for ours. `site` (a laptop server): `/site/` gets
+    `SITE_CSP`."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, site: bool = False) -> None:
         self.app = app
+        self.site = site
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -208,7 +224,8 @@ class SecurityHeaders:
 
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":
-                ours = security_headers(nonce, path=scope.get("path", ""), hsts=bool(state.get("hsts")))
+                ours = security_headers(nonce, path=scope.get("path", ""), hsts=bool(state.get("hsts")),
+                                        site=self.site)
                 own_csp = next((v for k, v in message.get("headers", [])
                                 if k.lower() == b"content-security-policy" and _strict_sandbox(v)), None)
                 if own_csp is not None:     # a route may only tighten: a strict `sandbox` policy (user SVG) replaces ours

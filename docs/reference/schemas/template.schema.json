@@ -438,7 +438,7 @@
         },
         "how": {
           "type": "string",
-          "description": "The destination that publishes: a bundled one (file, command, webhook), a plugin destination, or a publisher function the workspace or its pack names."
+          "description": "The destination that publishes: a bundled one (file, command, webhook, website, local-site), a plugin destination, or a publisher function the workspace or its pack names."
         },
         "settings": {
           "type": "object"
