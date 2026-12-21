@@ -1498,7 +1498,7 @@ def cmd_delete(args) -> int:
         recs = json.loads((p.root / "published.json").read_text()) if (p.root / "published.json").exists() else {}
     except ValueError:
         recs = {"unreadable": True}
-    web = sorted(k for k in recs if not str(k).startswith("gdoc"))     # a Google Doc copy does not count (2026-12-04)
+    web = sorted(k for k, v in recs.items() if locks_delete(k, v))     # not a Google Doc copy (2026-12-04), nor a command
     if web and not getattr(args, "published", False):
         raise BadInput(f"{args.doc} has been published to a website ({', '.join(web)}); delete it only on purpose, "
                        f"from chat or git, with --published (a Library delete request never may)")
@@ -1594,7 +1594,7 @@ def _web_publish_block(doc: str, g, step: str) -> str:
     `head` (its locked step is the entry's `step`; when that step is gone, the head's step now; with neither, the
     whole document) or a website publish step inside a version."""
     recs = _published_json(doc)
-    web = {str(k): v for k, v in recs.items() if not str(k).startswith("gdoc")}
+    web = {str(k): v for k, v in recs.items() if locks_delete(k, v)}
     site = _site_publishers()
     pub_steps = _ids.sort_ids(i for i, s in g.steps.items() if s.action == "publish" and s.publisher in site)
     old = [k for k, v in web.items() if not (isinstance(v, dict) and v.get("head"))]
@@ -1705,9 +1705,10 @@ def _publish_args(parser):
 def _publish_line(r: dict) -> str:
     if r.get("status") == "done":
         pushed = f"; pushed to {r.get('branch')} as {str(r.get('site_commit'))[:12]}" if r.get("pushed") else ""
-        url = f"; {r['url']}" if r.get("url") else ""
         deploys = "; the site deploys in a few minutes" if r.get("pushed") else ""
-        return f"done {r.get('doc')} -> {r.get('target')}: {r.get('path')}{pushed}{url}{deploys}"
+        where = r.get("path") or r.get("url") or "published"        # a command publish may report only a url, or nothing
+        url = f"; {r['url']}" if r.get("url") and r.get("path") else ""
+        return f"done {r.get('doc')} -> {r.get('target')}: {where}{pushed}{url}{deploys}"
     if r.get("status") == "would-publish":
         return f"would publish {r.get('doc')} -> {r.get('target')}"
     return f"failed {r.get('doc')} -> {r.get('target')}: {r.get('error')}"
@@ -1811,7 +1812,7 @@ def _publish_step(args) -> int:
     (run / "call.md").write_text(f"---\n{meta}\n---\n# {st.id} run {run.name}: publish "
                                  f"{st.publisher}\n")
     store.commit_run(doc, st.id, run, step_inputs(doc, st.id))
-    if result.record.get("path"):     # remember what this document wrote, so a republish may overwrite only that
+    if result.record.get("path") and st.publisher != "command":  # what it wrote, so a republish overwrites only that
         from dockitchen import gdoc_export
         site = settings.get("site") or settings.get("audience") or ""
         head = {"head": str(settings["head"])} if settings.get("head") else {}     # a version's publish (2026-12-09)
@@ -1819,6 +1820,8 @@ def _publish_step(args) -> int:
         pushed = {k: result.record[k] for k in ("url", "site_commit") if result.record.get(k)}    # a server's site push
         gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head,
                            **pushed)
+    elif st.publisher == "command":
+        _record_command_publish(doc, st, settings, result.record)
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
     sys.stdout.write(yaml.safe_dump(result.record, sort_keys=False))
@@ -1829,6 +1832,40 @@ def _publish_step(args) -> int:
     from dockitchen import identity, notify     # off in publish --pending's subprocesses: the caller notifies once
     notify.publish_event(doc, st.id, identity.user(), _publish_target(doc, st, settings), path=rec.get("path"))
     return OK
+
+
+def _record_command_publish(doc: str, st, settings: dict, record: dict) -> None:
+    """A `command` publish is recorded in published.json too (0.5.2), keyed by its destination's name (`@<head>` for a
+    version's), with the step, the slug, the url and path when known: what the command reported
+    (command.command_result), else the destination's `page_url` with {slug}. `kind: command` keeps it out of the
+    website delete lock unless the destination file says `website: true`. `record` gains the url, so the job line and
+    the Publish box show it."""
+    from dockitchen import gdoc_export, sitepush
+    target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)    # the destination's name
+    url = sitepush.page_url(record, settings, target if target != "command" else None)
+    if url and url.startswith("https://") and not record.get("url"):
+        record["url"] = url
+    website = False
+    if target != "command":
+        try:
+            from dockitchen.engine import templates_lib as tl
+            website = tl.load_destination(target).get("website") is True
+        except Exception:       # noqa: BLE001 - no destination file of that name: not a website
+            website = False
+    head = {"head": str(settings["head"])} if settings.get("head") else {}
+    fields = {"step": st.id, "kind": "command", **head,
+              **({"slug": str(settings["slug"])} if settings.get("slug") else {}),
+              **{k: str(record[k]) for k in ("url", "path") if record.get(k)},
+              **({"website": True} if website else {})}
+    gdoc_export.record(doc, target + (f"@{head['head']}" if head else ""), **fields)
+
+
+def locks_delete(key: str, rec) -> bool:
+    """Does a published.json entry count as a website publish (the delete lock, `delete --published`)? Every entry
+    but a Google Doc's, and a command's unless its destination said `website: true`."""
+    if str(key).startswith("gdoc"):
+        return False
+    return not (isinstance(rec, dict) and rec.get("kind") == "command" and rec.get("website") is not True)
 
 
 def _publish_target(doc: str, st, settings: dict) -> str:

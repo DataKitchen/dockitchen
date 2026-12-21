@@ -32,6 +32,31 @@ settings:
   is success; anything else fails the publish with the end of its error output.
 - `secret` names the environment variables the program needs. Each name must start with `PUBLISH_`.
 - `files` lists the workspace files the command runs. It is required with `secret`.
+- `page_url` (optional), such as `https://www.example.com/posts/{slug}/`: the page address when the command reports
+  none.
+
+A command publish is recorded in the document's `published.json` under the destination's name, with the step, the
+slug and the page address when known, so the app shows the document as published. The command can report where it
+published, on its standard output, in one of two ways:
+
+- its last line is exactly an `https://` URL, or
+- a line `DOCKITCHEN_RESULT {"url": "https://...", "path": "..."}`: JSON with only `url` and `path` (either may be
+  left out), `url` an `https://` address. The last such line counts.
+
+Anything else (an `http://` address, a URL inside a sentence, other JSON keys) is ignored, and `page_url` with
+`{slug}` is used instead; with neither, the publish says "published" with no address.
+
+A command publish does not lock the document against deleting steps, as a website publish does, unless the
+destination file sets `website: true`:
+
+```yaml
+# destinations/site-sync.yaml
+label: Site sync
+how: command
+website: true          # default false: this command publishes a website page
+settings:
+  argv: ["sh", "tools/site-sync.sh"]
+```
 
 ### Approval covers the listed files
 

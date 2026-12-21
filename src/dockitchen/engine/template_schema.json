@@ -464,6 +464,10 @@
             "linkedin"
           ],
           "description": "linkedin: the app's Publish box shows a LinkedIn preview of the text (plain text, the 3,000-character limit and the cut before \"see more\")."
+        },
+        "website": {
+          "type": "boolean",
+          "description": "true: a publish to this destination counts as a website publish for the delete lock, as a site publisher's does (default false). Only matters for a `command` destination: its publish is recorded in published.json either way."
         }
       }
     },

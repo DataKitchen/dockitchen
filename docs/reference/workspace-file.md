@@ -42,6 +42,8 @@ A destination file (`<destinations>/<name>.yaml`) also reads these keys, besides
   and a destination naming it does not load.
 - `preview`: `linkedin` shows the Publish box a LinkedIn preview of the text, cut with "…see more" at 210
   characters. Default: no preview.
+- `website`: `true` makes a `how: command` destination's publish lock the document against deletes as a website
+  publish does. Default `false`. See [Command destinations](../server/publishing.md#command-destinations).
 
 When `$WRITER_DOCS` is set (a test sandbox), `$WRITER_DOCS/templates`, `$WRITER_DOCS/personas` and
 `$WRITER_DOCS/destinations` win over these three keys. Production never sets it.
