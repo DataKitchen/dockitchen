@@ -52,13 +52,13 @@ admin hears about it. The server pushes the waiting commits again before its nex
 Install one release, pinned, as the service account:
 
 ```sh
-sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.1
+sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.2
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
 The repository is private for now. If the host cannot fetch it, build or download the wheel elsewhere, copy it over
-and install the file instead: `uv tool install ./dockitchen-0.5.1-py3-none-any.whl`. Add extras the same way when
-the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.1"`.
+and install the file instead: `uv tool install ./dockitchen-0.5.2-py3-none-any.whl`. Add extras the same way when
+the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.2"`.
 
 `uv tool install` puts the package in one virtualenv per account. To run two instances on different releases, give
 each its own virtualenv instead:
@@ -66,7 +66,7 @@ each its own virtualenv instead:
 ```sh
 sudo -u dockitchen -H uv venv /opt/dockitchen/venvs/team
 sudo -u dockitchen -H uv pip install --python /opt/dockitchen/venvs/team \
-  git+https://github.com/DataKitchen/dockitchen@v0.5.1
+  git+https://github.com/DataKitchen/dockitchen@v0.5.2
 ```
 
 ## Lay out the instance
@@ -202,7 +202,7 @@ Run the two printed commands, then check it:
 
 ```sh
 sudo journalctl -u dockitchen-team.service -n 20     # ends with: ready team 8080
-curl -s http://127.0.0.1:8080/api/version            # {"version":"0.5.1","instance":"team","draining":false}
+curl -s http://127.0.0.1:8080/api/version            # {"version":"0.5.2","instance":"team","draining":false}
 ```
 
 On macOS, run `dockitchen serve service install --config <file>` as the account itself. It writes

@@ -33,6 +33,20 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   again brings it back. New server notification event `unpublished`.
 - Added: a published document's live page address (published.json's `url`, https only, not unpublished) is a link on its
   Documents row and, as "Live: <host/path>", beside the latest draft's title on the canvas, one per destination.
+- Fixed: the Publish box no longer reports a command destination's `PUBLISH_` secret as missing when it is set in the
+  environment, so a dry run shows the real state.
+- Fixed: approving trust for a command destination now covers the destination's file or name, and
+  `dockitchen trust list --pending` shows it, so a destination's command can be approved like any other workspace code.
+- Fixed: a publish through a command destination is recorded in published.json with the page address it reports, and
+  locks the document only when the destination says `website: true`.
+- Fixed: **Cancel** on a job now asks "Cancel this job?" before stopping it.
+- Fixed: on the canvas, a comment on a heading aims at its own section, a job banner clears when the job ends, and the
+  picture-words note is announced to screen readers.
+- Fixed: a website push that is refused or cancelled no longer destroys anything in the clone: recovery keeps your
+  files, and a push that already landed survives a cancel.
+- Fixed: thumbnails decode only PNG, JPEG, WebP and GIF, and an image over 40 megapixels is refused before it is decoded.
+- Fixed: unpublishing marks every twin record of the same page, remembers what the destination reported it could do,
+  and says so plainly when the published record cannot be written.
 
 ## 0.5.1 (2026-12-21)
 

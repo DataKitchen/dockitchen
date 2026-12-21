@@ -15,7 +15,7 @@ own keys: the server holds the credential, counts the calls, and stops at the bu
 A plugin backend, or any other name, is refused at start: the server can count only these four.
 
 Install the extra with the package, for example
-`uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.1"`.
+`uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.5.2"`.
 
 ## Put the credential in the env file
 

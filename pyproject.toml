@@ -1,6 +1,6 @@
 [project]
 name = "dockitchen"
-version = "0.5.1"
+version = "0.5.2"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 requires-python = ">=3.11"
 license = "Apache-2.0"
