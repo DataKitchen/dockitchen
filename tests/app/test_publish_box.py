@@ -507,3 +507,67 @@ def test_failed_local_publish_closes_the_tab_and_says_so(page, laptop_url, site_
         assert tab.is_closed()
     finally:
         broken.unlink()
+
+
+# ---------- 0.5.4: what the destination requires, checked before it publishes, and one revise to add it ----------
+
+FIXED = ("# A title\n\n## Intro\n\nSome words.\n\n## Key points\n\n- One.\n\n## FAQ\n\n"
+         "### What are the key points in this blog?\n\nOne.\n")
+
+
+def test_requires_and_checks_refuse_before_publish_and_fix_adds_them(ws):
+    _destination(ws, "geoblog", label="Geo blog", requires=["section:key-points", "section:faq"],
+                 checks=["faq-first-key-points"], settings={"path": "out/blog-{slug}.md"})
+    doc = "pubfix"                       # its own document: the tests above move DOC's main
+    _cli(ws, "new", doc, "--template", "post", "--input", "title=Pub fix", "--input", "audience=engineers")
+    jc.add_step(ws, "s001", doc=doc, after="seed", action="draft", persona="writers/house", body="Draft.\n")
+    ws.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
+    _cli(ws, "run", doc, "s001", "--no-review", "--no-steps")
+    try:
+        with running(ws.root) as app:     # its own server: a test above starts one on another workspace
+            info = rows(app, doc)
+            b = dest(info, "geoblog")
+            text = b["checks"][0]["text"]
+            assert b["checks"][0]["ok"] is False and text.startswith("Geo blog needs what this draft lacks:")
+            assert "## Key points" in text and "What are the key points in this blog?" in text
+            assert b["fix"] is True and "fix" not in dest(info, "page")
+            assert "does not list Geo blog" in b["help"] and b["off_template"] is True
+            assert "does not list" not in dest(info, "local")["help"]          # no rules: no note
+            r = post(app, f"/api/docs/{doc}/publish", {"target": "geoblog"})
+            assert r.status == 409 and "Key points" in r.json()["error"] and requests(ws, doc) == []
+            assert post(app, f"/api/docs/{doc}/fix-for-publish", {"target": "page"}).status == 409   # nothing to add
+            ws.responses.write_text(json.dumps([f"<text>{FIXED}</text>"]))
+            r = post(app, f"/api/docs/{doc}/fix-for-publish", {"target": "geoblog"})
+            assert r.status == 200, r.text
+            assert r.json()["estimate_calls"] == 1 and any("Key points" in p for p in r.json()["problems"])
+            st = wait_done(app, r.json()["job"])
+            assert st["status"] == "done", st
+            after = dest(rows(app, doc), "geoblog")
+            assert after["checks"] == [{"ok": True, "text": "Ready"}] and "fix" not in after
+            rev = sorted((ws.docs / doc / "recipe" / "steps").glob("*revise*.md"))[-1].read_text()
+            assert "Before this publishes to Geo blog" in rev and "## Key points" in rev
+    finally:
+        (ws.root / "org" / "destinations" / "geoblog.yaml").unlink()
+        ws.responses.write_text("[]")
+
+
+def test_box_offers_the_revise_that_adds_what_the_destination_needs(page, box_proc, box_ws):
+    """0.5.4: a destination refusing the draft for missing sections shows them, and a button that starts one revise;
+    once it has run the destination is Ready."""
+    _destination(box_ws, "geoblog", label="Geo blog", requires=["section:key-points"],
+                 settings={"path": "out/geo-{slug}.md"})
+    try:
+        box = open_box(page, box_proc)
+        geo = opt(box, "Geo blog")
+        assert "Geo blog needs what this draft lacks" in geo.inner_text() and "Key points" in geo.inner_text()
+        assert opt(box, "Page").locator(".pubfix").count() == 0
+        box_ws.responses.write_text(json.dumps([f"<text>{FIXED}</text>"]))
+        geo.locator(".pubfix").click()
+        page.wait_for_selector(".pubconfirm:has-text('Revising the draft to add what Geo blog needs')")
+        page.wait_for_function("() => { const o = [...document.querySelectorAll('.pubpanel .pubopt')]"
+                               ".find((x) => x.textContent.includes('Geo blog')); return o && o.textContent.includes('Ready'); }",
+                               timeout=60000)
+        assert opt(box, "Geo blog").locator(".pubfix").count() == 0
+    finally:
+        (box_ws.root / "org" / "destinations" / "geoblog.yaml").unlink()
+        box_ws.responses.write_text("[]")

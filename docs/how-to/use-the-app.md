@@ -185,6 +185,10 @@ text as it will look. The server publishes it at once, as a job, and the result 
 
 A destination that runs a program (`how: command`), such as a social calendar or a Google Doc, publishes like any other: the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing. Such a destination must also list `files:`, the code it runs (workspace paths); approving it covers exactly those files, so list everything the command runs, including what its scripts import. See [Publishing and CI](../server/publishing.md).
 
+Each destination shows what it checked. When a destination needs sections the draft lacks, such as a blog's
+`## Key points` and `## FAQ`, it lists them and Publish waits. **Revise to add it** makes one model call that adds
+them; when it is done the destination says Ready.
+
 **Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.
 
 ## Code that asks first

@@ -85,6 +85,13 @@
     if (d.template_choice) b.append(el('span', 'tag', "Template's choice"));
     txt.append(b, el('span', null, d.help + (d.published_at ? ' Published before (' + day(d.published_at) + '): this replaces it.' : '')), checks(d));
     if (d.would) txt.append(el('span', null, d.would));
+    if (d.fix && !p.info.running && !p.info.read_only) {       // 0.5.4: one revise that adds what the destination needs
+      var fx = el('button', 'btn sm pubfix', 'Revise to add it (1 model call)');
+      fx.type = 'button'; fx.dataset.f = 'fix';
+      fx.disabled = !!p.fixing;
+      fx.onclick = function (ev) { ev.preventDefault(); fix(p, d); };
+      txt.append(fx);
+    }
     if (d.copy) txt.removeChild(txt.querySelector('.pubchecks'));
     if (d.preview) txt.append(linkedin(d.preview));
     r.onchange = function () { p.choice = d.name; p.sent = null; p.note = null; p.error = null; p.confirming = false; draw(p); };
@@ -247,6 +254,20 @@
     }, function (e) {
       p.busy = false; p.error = (e && e.error) || 'It did not publish. Try again.';
       p.sentLocal = false; closeTab(p);
+      draw(p);
+    });
+  }
+
+  function fix(p, d) {
+    p.fixing = true; p.note = null; p.error = null; p.confirming = false; draw(p);
+    DK.api('/api/docs/' + enc(p.doc) + '/fix-for-publish', { method: 'POST', body: { target: d.name } }).then(function () {
+      p.fixing = false;
+      p.note = 'Revising the draft to add what ' + d.label + ' needs. Progress is in Jobs; publish again when it is done.';
+      draw(p);
+      if (DK.jobs) DK.jobs.refresh();
+      reload(p);
+    }, function (e) {
+      p.fixing = false; p.error = (e && e.error) || 'The revise did not start. Try again.';
       draw(p);
     });
   }

@@ -696,6 +696,12 @@ a request whose document changed: upgrade the server, then request the publish a
 queue or with `--to`) is refused with `<destination> requires a review round before <step>` unless a document review
 step that has run is the pinned step or one of the steps before it.
 
+A destination's `requires` (`section:<slug>`, `title-question`) and `checks` (the shape checks a template's
+`shape.checks` names, such as `faq-first-key-points`) are checked on the draft before anything runs (0.5.4). A draft
+that lacks one is refused with `<destination> needs what this draft lacks: <each problem>`, from the queue, with
+`--to` and in the app's Publish box, which offers **Revise to add it**: one document revise that asks for exactly
+what is missing, with the template's `when: shape-fails` step's instructions when it has one.
+
 ### `dockitchen unpublish`
 
 `dockitchen unpublish <doc> --from <destination> [--head <version>]` takes a published document off a destination

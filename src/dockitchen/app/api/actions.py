@@ -319,6 +319,43 @@ def rebuild(req: Request) -> dict:
     return {**out, **({"taken": taken} if taken else {}), **({"comments": added} if added else {})}
 
 
+def _fix_text(doc: str, label: str, problems: list[str]) -> str:
+    """The revise's instruction: what the destination needs, then the template's own instructions for a draft that
+    fails its shape (the body of its `when: shape-fails` step, the GEO step), when it has one."""
+    from dockitchen.engine import templates_lib as tl
+    lines = [f"Before this publishes to {label}, the draft must have what it lacks. Add it, keep everything else:", ""]
+    lines += [f"- {p}" for p in problems]
+    snap = tl.read_snapshot(doc)
+    for st in (snap.template.get("steps") or []) if snap is not None else []:
+        if st.get("when") == "shape-fails" and st.get("body"):
+            f = tl.snapshot_dir(doc) / "files" / str(st["body"])
+            if f.is_file():
+                lines += ["", f.read_text().strip()]
+            break
+    return "\n".join(lines) + "\n"
+
+
+@route("POST", "/api/docs/{doc}/fix-for-publish")
+def fix_for_publish(req: Request) -> dict:
+    """`{target}` (0.5.4): a destination refused the draft for what it lacks (its `requires` and `checks`): one
+    document revise on the current draft that asks for exactly that, as a rebuild job (one model call). 409 when the
+    draft already has it all."""
+    from dockitchen import publish_queue as pq
+    doc, b = _doc(req), _body(req)
+    target = _ident("target", b.get("target"))
+    with bridge.reads():
+        if target not in pq.targets():
+            raise ApiError(404, f"no destination {target}")
+        dest = pq._destination(target)
+        step = pq._main_step(doc)
+        problems = pq.shape_list(doc, step, dest)
+        text = _fix_text(doc, str(dest.get("label") or target), problems) if problems else ""
+    if not problems:
+        raise ApiError(409, "The draft already has what this destination needs.")
+    calls = [["add", doc, "revise", "--scope=document", "--body-file={file:fix.md}"], ["run", doc, "{step}"]]
+    return {**_job("rebuild", doc, calls, {"fix.md": text}, 1), "problems": problems}
+
+
 @route("POST", "/api/docs/{doc}/review")
 def review(req: Request) -> dict:
     doc, b = _doc(req), _body(req)

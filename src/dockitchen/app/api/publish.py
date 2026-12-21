@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from dockitchen.app import bridge, docstate, events
 from dockitchen.app.routes import ApiError, Request, route
+from dockitchen.publish_queue import SHAPE_FIX
 from dockitchen.publishers import preview as previews
 
 MAX_VALUE = 4000
@@ -126,8 +127,11 @@ def _destination_rows(doc: str, head: str | None) -> list[dict]:
                          "template_choice": False, "broken": f"This destination's file does not read: {e}"})
             continue
         label = str(d.get("label") or name)
-        rows.append({"name": name, "label": label,
-                     "help": str(d.get("description") or "").strip() or f"Publishes to {label}.",
+        help_ = str(d.get("description") or "").strip() or f"Publishes to {label}."
+        if mine and name not in mine and (d.get("requires") or d.get("checks")):
+            # 0.5.4: a destination with rules that the template does not list (an answer page sent to a blog): say so
+            help_ += f" This document's template does not list {label}: check that the draft fits it."
+        rows.append({"name": name, "label": label, "help": help_, "off_template": bool(mine) and name not in mine,
                      "how": str(d.get("how") or ""), "queue": d.get("runs") == "server-queue", "runs": d.get("runs"),
                      "preview": d.get("preview"), "template_choice": bool(mine) and name == mine[0], "broken": None})
     return rows
@@ -244,10 +248,13 @@ def info(req: Request) -> dict:
         problems = ([r["broken"]] if r["broken"] else [plain(p, r["label"]) for p in c["problems"]] if step
                     else ["There is no draft to publish yet."])
         row = {"name": r["name"], "label": r["label"], "help": r["help"], "template_choice": r["template_choice"],
+               "off_template": bool(r.get("off_template")),
                "queue": r["queue"], "how": r["how"],
                "checks": [{"ok": False, "text": p} for p in problems] or [{"ok": True, "text": "Ready"}]}
         if c["would"] and not problems:
             row["would"] = c["would"]
+        if step and any(SHAPE_FIX in p for p in c["problems"]):
+            row["fix"] = True       # 0.5.4: the box offers one revise that adds what the destination needs
         if r["preview"] == "linkedin" and step and not r["broken"]:
             row["preview"] = previews.linkedin(text)
         at = _published_at(history, r["how"], head)
