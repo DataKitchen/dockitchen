@@ -1,7 +1,8 @@
 """The app's core API (Step 2.5, Task 1): the workspace, the event stream and one document's state.
 
-    GET /api/workspace              {name, root, version, user, welcome, git: {branch, state}}; `welcome`: open the
-                                    Welcome screen for the signed-in person (api/me.py)
+    GET /api/workspace              {name, root, version, user, welcome, setup, git: {branch, state}}; `welcome`: open
+                                    the Welcome screen for the signed-in person (api/me.py); `setup`: a laptop server
+                                    with no model chosen yet (the first screen, api/setup.py)
     GET /api/events                 server-sent events (events.py)
     GET /api/docs/{doc}/state       docstate.state(doc) as JSON (`?step=<id>`: the step a step link names), and
                                     `busy`: the busy answer while a server job holds the document (else null)
@@ -58,6 +59,14 @@ def _laptop(req: Request) -> bool:
     return bool(getattr(getattr(req.server, "cfg", None), "laptop", False))
 
 
+def _setup_needed(req: Request) -> bool:
+    """A laptop-mode server that has no model yet: the app opens the first screen."""
+    if not _laptop(req):
+        return False
+    from dockitchen.server import laptop
+    return not laptop.credential_set(req.server.cfg)
+
+
 @route("GET", "/api/workspace")
 def workspace(req: Request) -> dict:
     from dockitchen import __version__, identity
@@ -65,7 +74,7 @@ def workspace(req: Request) -> dict:
     root = bridge.root()
     who = bridge.current_requester.get()        # on a server: the signed-in account, else the machine's user
     return {"name": _name(root), "root": str(root), "version": __version__, "user": who.user_id if who else identity.user(),
-            "welcome": show_welcome(req.account, _laptop(req)), "git": git_state(root)}
+            "welcome": show_welcome(req.account, _laptop(req)), "setup": _setup_needed(req), "git": git_state(root)}
 
 
 @route("GET", "/api/events")

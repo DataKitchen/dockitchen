@@ -52,6 +52,7 @@ class Request:
     range: str = ""         # the request's Range header (videos are served in parts)
     account: Any = None     # the signed-in server.models.Account; None for a call made outside a request
     session: Any = None     # the request's server.models.WebSession (its `id_hash`); None outside a request
+    headers: Any = None     # the request's headers (case-insensitive `get`); None outside a request
 
 
 @dataclass
@@ -86,6 +87,7 @@ class Route:
     names: tuple[str, ...]
     handler: Callable[[Request], Any]
     role: str | None = None     # on a server, the role the signed-in account needs (one dependency, before the handler)
+    laptop: bool = False        # mounted only by a laptop-mode server (`laptop: true`); absent on every other one
 
 
 ROUTES: list[Route] = []
@@ -108,10 +110,11 @@ def compile_pattern(pattern: str) -> tuple[re.Pattern, tuple[str, ...]]:
     return re.compile("".join(out) + r"\Z"), tuple(names)
 
 
-def route(method: str, pattern: str, role: str | None = None):
+def route(method: str, pattern: str, role: str | None = None, laptop: bool = False):
     """Register the decorated function for `method` (GET, POST, ...) on `pattern`. `role` ("admin"): the server
     refuses the route, with 403 and a `denied` audit row, to any other account before the handler runs (B16 ruling
-    13: the check is one dependency, `gate.require_role`, never a line inside the handler)."""
+    13: the check is one dependency, `gate.require_role`, never a line inside the handler). `laptop`: only a
+    laptop-mode server mounts the route; any other answers it as a path it does not have."""
     method = method.upper()
 
     def add(fn):
@@ -120,9 +123,9 @@ def route(method: str, pattern: str, role: str | None = None):
             if r.method == method and r.pattern == pattern:
                 if (r.handler.__module__, r.handler.__qualname__) != (fn.__module__, fn.__qualname__):
                     raise ValueError(f"route {method} {pattern} is registered twice")
-                ROUTES[i] = Route(method, pattern, regex, names, fn, role)       # the same module imported again
+                ROUTES[i] = Route(method, pattern, regex, names, fn, role, laptop)       # the same module imported again
                 return fn
-        ROUTES.append(Route(method, pattern, regex, names, fn, role))
+        ROUTES.append(Route(method, pattern, regex, names, fn, role, laptop))
         return fn
     return add
 
