@@ -406,9 +406,19 @@
     window.addEventListener('popstate', function () { route(); });
   }
 
+  // ---------- the workspace answer (GET /api/workspace), kept for pages that need `laptop` ----------
+  var lastWs = null;
+  function workspace(fresh) {       // a promise of the answer; `fresh` asks again, else the last (or pending) one
+    if (lastWs && !fresh) return lastWs;
+    var p = api('/api/workspace');
+    lastWs = p;
+    p.catch(function () { if (lastWs === p) lastWs = null; });
+    return p;
+  }
+
   // ---------- workspace label (Design call 16c): name over "branch · state" ----------
   function workspaceLabel() {
-    api('/api/workspace').then(function (w) {
+    workspace(true).then(function (w) {
       $('#ws-name').textContent = w.name || '';
       var v = $('#app-ver'); if (v && w.version) { v.textContent = 'v' + w.version; v.parentNode.title = 'DocKitchen ' + w.version; }
       var g = w.git || {};
@@ -422,7 +432,7 @@
   window.DK = {
     el: el, api: api, page: page, go: go, on: on, off: off, emit: emit, docMenu: docMenu, closeMenus: closeMenus,
     hostAction: hostAction, hostActions: hostActions, docbar: docbar, jobsSlot: jobsSlot, theme: theme,
-    plural: plural, leftText: leftText, store: store, emptyState: emptyState, rerender: route,
+    plural: plural, leftText: leftText, store: store, emptyState: emptyState, rerender: route, workspace: workspace,
     current: function () { return current; },
     get main() { return $('#main'); }, get docView() { return $('#v-doc'); }
   };
@@ -433,7 +443,28 @@
     workspaceLabel();
     on('docs', workspaceLabel); on('site', workspaceLabel);
     started = true;
-    route();
+    firstRoute();
+  }
+
+  // ---------- where the first route goes (0.5.3) ----------
+  // An ordered list, read top to bottom against the /api/workspace answer; the first rule that returns a path wins and
+  // replaces the URL before the first page draws. Keep the order: the key screen (Task 9: `w.setup` -> '/setup', on
+  // every path) goes ABOVE the first-page rule, so a laptop with no key and no documents gets the key screen first.
+  // A rule only asks for the answer when `needs(path)` says so; no rule needing it means no wait.
+  var START_RULES = [
+    // Task 9 adds its /setup rule here, first.
+    { name: 'first-page', needs: function (path) { return path === '/'; },     // a laptop with no documents yet
+      to: function (w, path) { return path === '/' && w.laptop && w.documents === 0 ? '/new?first=1' : null; } }
+  ];
+  function firstRoute() {
+    var path = location.pathname, rules = START_RULES.filter(function (r) { return r.needs(path); });
+    if (!rules.length) { route(); return; }
+    workspace().then(function (w) {
+      for (var i = 0; w && i < rules.length; i++) {
+        var to = rules[i].to(w, location.pathname);
+        if (to) { history.replaceState({}, '', to); break; }
+      }
+    }, function () { /* no answer: the page asked for, as before */ }).then(route);
   }
   // always on DOMContentLoaded (after the deferred page scripts); only a script loaded after it starts at once
   if (document.readyState === 'complete') start(); else document.addEventListener('DOMContentLoaded', start);

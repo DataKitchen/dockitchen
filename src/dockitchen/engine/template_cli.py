@@ -52,6 +52,11 @@ def _docs() -> list[str]:
                   and (d / "recipe" / "seed.md").is_file() and is_doc(d))
 
 
+def doc_names() -> list[str]:
+    """Every document folder's name in the workspace, sorted (the same list `list` and the app's Documents read)."""
+    return _docs()
+
+
 def _last_step(doc: str) -> str:
     from dockitchen.engine import ids
     return ids.latest((s.id for s in list_steps(doc)), SEED)
