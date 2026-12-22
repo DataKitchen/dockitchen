@@ -56,7 +56,8 @@ More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockit
 
 Your text, templates and prompts go only to the AI provider you choose. DocKitchen sends no telemetry: no usage data,
 no crash reports, no update check. It talks only to the places you set up, such as your AI provider, a Git remote or a
-publishing destination. See [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+publishing destination. A reviewer you give a `web: true` line is the exception: it searches the web and reads pages
+from your computer or server, guided by the document's text. See [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
 
 ## What makes it different
 

@@ -5,7 +5,9 @@
 Reads the seed, the document the review step saw, and that step's latest reviews.
 Writes writing/<doc>/meta/<step>.md (the full decision) and
 writing/<doc>/meta/<step>.apply.txt (the picked points, for
-`apply-review --body-file`). One model call.
+`apply-review --body-file`). One model call. A pick that names a point of a
+reviewer that read the web (`web: true`) is not applied on its own: it goes to
+writing/<doc>/meta/<step>.held.txt and waits for a person.
 """
 from __future__ import annotations
 
@@ -21,10 +23,12 @@ from dockitchen.engine.config import doc_paths  # noqa: E402
 from dockitchen.engine.content import find  # noqa: E402
 
 
-def review_heading(reviewer: str) -> str:
-    """The heading of one reviewer's points in the prompt: its short label (workspace reviewer_labels), then its name."""
+def review_heading(reviewer: str, web: bool = False) -> str:
+    """The heading of one reviewer's points in the prompt: its short label (workspace reviewer_labels), then its name;
+    a reviewer that read the web is marked untrusted."""
     from dockitchen.library import reviewer_label
-    return f"## {reviewer_label(reviewer)} ({reviewer})"
+    from dockitchen.engine.reviews import UNTRUSTED
+    return f"## {reviewer_label(reviewer)} ({reviewer})" + (f" ({UNTRUSTED})" if web else "")
 
 
 def _persona(ref: str = "judges/meta-reviewer") -> Path:
@@ -90,8 +94,10 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     document = (run / "document.md").read_text() if (run / "document.md").exists() else heads.main_text(doc)
     parts = ["# Brief (seed)\n", (doc_dir / "recipe/seed.md").read_text(),
              "\n\n# Document\n", document, "\n\n# Reviews\n"]
+    from dockitchen.engine.reviews import parse_points, web_reviewers
+    web = web_reviewers(run)
     for r in reviews:
-        parts.append(f"\n{review_heading(r.stem)}\n\n{r.read_text().strip()}\n")
+        parts.append(f"\n{review_heading(r.stem, r.stem in web)}\n\n{r.read_text().strip()}\n")
     system, s = system_prompt(doc)
     model = model or s["model"]
     user = "".join(parts)
@@ -110,8 +116,29 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     (meta / f"{step}.md").write_text(out.text.strip() + "\n")
     m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", out.text, re.S)
     picks = parse_picks(m.group(1) if m else "")
+    # A web reviewer's points are never applied on their own (Chris, 2026-12-22): a pick that names one waits in
+    # <step>.held.txt for a person; apply.txt, which every automatic path applies, keeps only the rest.
+    from dockitchen.review_points import _flat, needs_person
+    points = [(r.stem, _flat(p.text)) for r in reviews for p in parse_points(r.read_text(), r.stem)]
+    waiting = [p for p in picks if needs_person(p, web, points)]
+    picks = [p for p in picks if p not in waiting]
     (meta / f"{step}.apply.txt").write_text("\n".join(picks) + ("\n" if picks else ""))
+    held = meta / f"{step}.held.txt"
+    if waiting:
+        held.write_text("\n".join(waiting) + "\n")
+    else:
+        held.unlink(missing_ok=True)
     return picks, meta / f"{step}.md"
+
+
+def print_held(doc: str, step: str) -> int:
+    """Say how many of the meta-reviewer's picks wait for a person (a web reviewer's points); returns that number."""
+    from dockitchen.review_points import held
+    n = len(held(doc, step))
+    if n:
+        print(f"{n} picked point{'s' if n != 1 else ''} from a reviewer that read the web wait{'s' if n == 1 else ''} "
+              f"for a person: review-points {doc} {step}, then apply-review with the ones you choose")
+    return n
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -122,8 +149,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     picks, path = pick(a.doc, a.step, a.model)
     print(f"{len(picks)} points picked -> {path.with_suffix('').as_posix()}.apply.txt")
+    print_held(a.doc, a.step)
     from dockitchen import jsonout
-    jsonout.put(picks=picks, path=f"{path.with_suffix('').as_posix()}.apply.txt")
+    from dockitchen.review_points import held
+    jsonout.put(picks=picks, path=f"{path.with_suffix('').as_posix()}.apply.txt", held=held(a.doc, a.step))
     return 0
 
 

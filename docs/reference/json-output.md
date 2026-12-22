@@ -97,7 +97,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `connect model` | `connect-model.json` | (none) |
 | `delete` | `delete.json` | `doc`, `step`, `path`, `calls`, `stop`, `deleted`, `commit`, `pushed` |
 | `diff` | `diff.json` | `a`, `b`, `diff` |
-| `review-points` | `review-points.json` | `doc`, `step`, `points`, `picked` |
+| `review-points` | `review-points.json` | `doc`, `step`, `points`, `picked`, `held` |
 | `docs` | `docs.json` | `documents`: a list of rows: `name`, `template`, `main`, `current`, `published`, `claimed_by` (a row that could not be read in full adds `error`) |
 | `doctor` | `doctor.json` | `checks` |
 | `drop` | `drop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
@@ -119,7 +119,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `library` | `library.json` | `path` |
 | `locks seed` | `locks-seed.json` | `path` |
 | `loop` | `loop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
-| `meta-review` | `meta-review.json` | `picks`, `path` |
+| `meta-review` | `meta-review.json` | `picks`, `path`, `held` |
 | `migrate` | `migrate.json` | `changed`, `refused`, `dry_run` |
 | `new` | `new.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `org fetch` | `org-fetch.json` | `rev` |

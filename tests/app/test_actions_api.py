@@ -188,6 +188,20 @@ def test_picks_on_an_applied_review_rerun_its_apply_from_the_review(ws, app, sta
     assert job["files"] == {"points.md": "Cut the intro.\n"} and job["estimate"] == 1
 
 
+def test_a_person_picks_a_web_reviewers_point(ws, app, started):
+    """A reviewer that read the web (`web: true`): its points are never applied on their own, but a person who
+    switches one on gets it applied, as any other point (Chris, 2026-12-22)."""
+    review = ws.applied_review
+    web = next((ws.docs / "applied" / "build" / review / "runs").iterdir()) / "reviews" / "web.txt"
+    web.write_text("editor\n")
+    try:
+        _ok(post(app, "/api/docs/applied/rebuild", {"picks": {"review": review, "points": ["editor 1"]}}))
+    finally:
+        web.unlink()
+    (job,) = started.jobs
+    assert job["files"] == {"points.md": "Cut the intro.\n"} and job["calls"][0][2] == "apply-review"
+
+
 def test_picks_after_an_apply_run_from_the_review_and_become_the_current_version(ws, app):
     """The job really runs: the new apply-review goes after the review (its input is the review's draft, as the
     applied one's was), carries the person's list, and is the document's version; the applied one stays in the

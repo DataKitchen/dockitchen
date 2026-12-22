@@ -546,7 +546,9 @@ _TOOLS = [
          _obj({"doc": A_DOC, "a": A_STEP, "b": _s(STEP, "a second step (optional)")}, ("doc", "a")),
          lambda a: [["diff", a["doc"], a["a"], *([a["b"]] if a.get("b") else [])]], job=False, read_only=True),
     Tool("review_points", "A review step's numbered points: for each, who made it, its number, severity, its text "
-         "and whether the meta-reviewer picked it. Read these to choose what apply_points applies.",
+         "and whether the meta-reviewer picked it. A point with needs_person: true (web: true) comes from a reviewer "
+         "that read web pages: it is never applied on its own, and only a person's pick applies it (held: true means "
+         "the meta-reviewer would have picked it). Read these to choose what apply_points applies.",
          _obj({"doc": A_DOC, "step": _s(STEP, "a review step's id (from status, or the review job's result)")},
               ("doc", "step")),
          lambda a: [["review-points", a["doc"], a["step"]]], job=False, read_only=True),
@@ -581,7 +583,8 @@ _TOOLS = [
          "background job (returns a job id; poll job_status, then read job_result). Get the points from "
          "review_points: pass the text of each point you chose, one per line. When the current version is that "
          "review's apply step (the meta-reviewer's automatic one, or an earlier list), the apply reruns from the "
-         "review's draft with exactly these points: pass every point to keep, not only the ones to add.",
+         "review's draft with exactly these points: pass every point to keep, not only the ones to add. Pass a point "
+         "with needs_person: true only when the person chose it.",
          _obj({"doc": A_DOC, "review_step": _s(STEP, "the review step the points come from (review_points' step)"),
                "points": _text("the chosen points' text, one point per line (the `text` of review_points' points)")}, ("doc", "review_step", "points")),
          lambda a: [["add", a["doc"], "apply-review", f"--from-review={a['review_step']}",

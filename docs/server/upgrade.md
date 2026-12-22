@@ -41,7 +41,8 @@ running, printing each running job (id, tool, document, who asked, minutes) ever
 `drained team: 0 running, <n> queued`.
 
 - `--wait SECONDS` (default 1800) is how long it waits. If jobs are still running then, it exits 1 and lists them;
-  the server stays drained. Wait longer, or cancel those jobs on the Jobs page.
+  the server stays drained. Wait longer, or cancel those jobs on the Jobs page. A review with a `web: true` reviewer
+  can run longer than 30 minutes on its own (its one call may take 30): give such a server `--wait 3600`.
 - `--off` lets the server start jobs again, if you decide not to upgrade now.
 - A server that is not running is already drained: it says so and exits 0.
 

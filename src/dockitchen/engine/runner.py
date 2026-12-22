@@ -32,7 +32,8 @@ from dockitchen.engine.personas import Persona, load_persona, run_check
 from dockitchen.engine.prompts import (TEMPLATE_ACTIONS, TEMPLATE_DIR, OutputError, build_prompt,
                             build_score_prompt,
                             build_judge_prompt,
-                            parse_output, validate_output)
+                            parse_output, validate_output, WEB_RULE)
+from dockitchen.engine.reviews import WEB_LIST, web_reviewers
 from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
 from dockitchen.engine.steps import Step, list_steps
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
@@ -386,7 +387,10 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
     r.calls += 1
     try:
         extra = {"read_dirs": read_dirs} if read_dirs else {}
-        if persona is not None and persona.web:
+        if persona is not None and persona.web:     # only a backend that says it can (`web = True`) gets web=True
+            if not getattr(type(backend), "web", False):
+                raise BackendError(f"{getattr(backend, 'name', type(backend).__name__)} backend can't search the "
+                                   "web; use claude-cli for reviewers with a `web: true` line")
             extra["web"] = True
         c = backend.complete(system, user, model, **extra)
     except UsageLimitError:     # not a stop: the command exits 75 and a job pauses (backends/limits.py)
@@ -469,16 +473,18 @@ def _text_action(r: _Run, backend) -> Document:
     seed = doc_paths(r.doc).seed
     previous = latest_document(r.doc, st.id) if st.action == "draft" else None
     reviews = None
+    web = set()
     if st.action == "apply-review":
         reviews = _review_texts(r.doc, st.from_review)
         if reviews is None:
             raise RuntimeError(f"review {st.from_review} has not run")
+        web = web_reviewers(latest_run(r.doc, st.from_review))
     if st.action == "draft" and st.scope == "section" and st.target in r.parent.ids():
         raise _Stopped("output-error", f"section {st.target} already exists in the parent; "
                                        "use revise or rewrite")
     prompt = build_prompt(st, r.parent, persona.text, previous,
                           seed.read_text() if seed.exists() else "", reviews, shape=template_shape(r.doc, st),
-                          examples=template_examples(r.doc, st))
+                          examples=template_examples(r.doc, st), web=web)
     r.prompt = _prompt_md(prompt.system, prompt.user)
     (r.run_dir / "prompt.md").write_text(r.prompt)
     _phase(st)
@@ -549,7 +555,10 @@ def _review(r: _Run, backend) -> Document:
             read_dirs = sorted({str(Path(p).parent) for _, p in images})
             r.lines.append(f"{name}: {len(images)} image(s) readable in {', '.join(read_dirs)}")
         if persona.web:
-            r.lines.append(f"{name}: may search and read the public web")
+            user += WEB_RULE
+            r.lines.append(f"{name}: may search and read the public web; its points wait for a person")
+            with (r.run_dir / "reviews" / WEB_LIST).open("a") as f:
+                f.write(name + "\n")
         prompts.append(f"# Reviewer: {name}\n\n" + _prompt_md(prompt.system, user))
         r.prompt = "\n".join(prompts)
         (r.run_dir / "prompt.md").write_text(r.prompt)

@@ -48,7 +48,9 @@ class BadInput(Exception):
 
 class _LazyBackend:
     """Builds each model backend on its first call, so edit and python steps need none. Each call goes to the backend
-    its model string names (backends.backend_name_for); one instance per backend, so a file-fed fake keeps its place."""
+    its model string names (backends.backend_name_for); one instance per backend, so a file-fed fake keeps its place.
+    `web`: it takes web=True and checks, per call, that the backend the model names can search the web."""
+    web = True
 
     def __init__(self):
         self._made: dict = {}
@@ -1331,6 +1333,8 @@ def _meta_and_apply(doc: str, review: Step, backend=None) -> int:
     def report(picks, decision):
         picked.append(1)
         print(f"meta-reviewer picked {len(picks)} points: {decision}")
+        from dockitchen.meta_review import print_held
+        print_held(doc, review.id)
         if not picks:
             print("nothing to apply; no new version")
 

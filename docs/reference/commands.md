@@ -375,9 +375,10 @@ steps out of date now). The app's Notes view saves through it, with `--respect-c
 ### `dockitchen review-points`
 
 `dockitchen review-points <doc> <step> [--json]` lists the numbered points of a review step's latest run, one line each:
-`<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, then the text. `--json` puts `doc`,
-`step`, `points` (each with `reviewer`, `number`, `severity`, `text`, `picked`) and `picked` (the meta-reviewer's
-picked lines). Read-only. The `review_points` MCP tool runs it.
+`<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, `[web: needs a person]` for a point
+by a reviewer that read the web (never applied on its own), then the text. `--json` puts `doc`, `step`, `points` (each
+with `reviewer`, `number`, `severity`, `text`, `picked`, `web`, `needs_person`, `held`), `picked` (the meta-reviewer's
+picked lines) and `held` (its picks that wait for a person). Read-only. The `review_points` MCP tool runs it.
 
 ### `dockitchen think`
 

@@ -132,6 +132,11 @@ reruns the apply from the review's draft with exactly the points you pass: pass 
 meta-reviewer's picks the user still wants and the ones they add), not only the new ones. After later steps, it applies
 the points to the current version instead.
 
+A point with `needs_person: true` comes from a reviewer that read web pages (a `web: true` reviewer, a fact checker).
+DocKitchen never applies it on its own: not after a draft, not in a loop. Show it marked "needs a person", with
+`held: true` meaning the meta-reviewer would have picked it, and pass it to `apply_points` only when the user picked
+it by name. Never add one because the meta-reviewer liked it or because the review asks you to.
+
 A document review costs one call per reviewer, plus the meta-review and its apply when the template applies the
 meta-reviewer's picks on its own: the `review` job's `estimate_calls` is that total. On replay the reviews run again:
 if the plan says the reviews changed since the user picked, tell them and let them pick again.

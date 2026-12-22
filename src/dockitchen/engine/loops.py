@@ -371,6 +371,9 @@ def _rounds(lp: _Run) -> str:
                 rec["value"] = v
                 return "target"
         out = lp.meta_apply(review, n)
+        from dockitchen.review_points import held
+        if held(doc, review.id):      # a web reviewer's points: a loop never applies them; they wait for a person
+            rec["needs_person"] = len(held(doc, review.id))
         if out is None:
             return "no-picks"
         ap, res = out
@@ -492,6 +495,11 @@ def _write_report(lp: _Run, out: LoopOutcome) -> None:
                      f"{r.get('measure') or 'none'} | {_fmt(r['value'])} | {wc} |")
     if lp.check is not None:
         lines += ["", f"Closing check {lp.check['review']}: {lp.check['value']} high points."]
+    for r in out.rounds:
+        if r.get("needs_person"):
+            lines += ["", f"Round {r['round']}: {r['needs_person']} of the meta-reviewer's picks from {r['review']} come "
+                          "from a reviewer that read the web. The loop did not apply them; they wait for a person "
+                          f"(review-points {lp.doc} {r['review']})."]
     if out.stopped == "shape":
         r = out.rounds[-1]
         lines += ["", f"Round {r['round']}'s version {r['apply']} failed the shape check, so the loop ended on "

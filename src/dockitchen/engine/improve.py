@@ -19,7 +19,7 @@ from dockitchen.engine.config import doc_paths
 from dockitchen.engine.content import listing
 from dockitchen.engine.locks import load_locks
 from dockitchen.engine.replay import model_calls
-from dockitchen.engine.reviews import Point, actionable, no_changes, parse_points
+from dockitchen.engine.reviews import Point, actionable, no_changes, parse_points, web_reviewers
 from dockitchen.engine.runner import RunResult, _model, read_scores, read_verdict, run_step
 from dockitchen.engine.steps import Step, new_step_path, next_step_id, save_step, validate
 from dockitchen.engine.store import latest_document, latest_run
@@ -59,9 +59,12 @@ class LoopResult:
 
 def default_reviewers() -> list[str]:
     """Prose reviewers only. An image reviewer (`sees-images: true`) runs only when named,
-    since the loop rewrites text and cannot act on design points."""
+    since the loop rewrites text and cannot act on design points. A web reviewer (`web: true`) too: the loop
+    never applies its points (they wait for a person)."""
+    from dockitchen.engine.personas import _header
     return sorted(p.stem for p in listing("personas", "reviewers/*.md")
-                  if not p.read_text().lstrip().lower().startswith(("sees-images: true", "engine:")))
+                  if not p.read_text().lstrip().lower().startswith(("sees-images: true", "engine:"))
+                  and _header(p.read_text()).get("web", "").lower() != "true")
 
 
 def calls_per_round(reviewers: int, candidates: int) -> int:
@@ -222,9 +225,14 @@ def _round(lp: _Loop, n: int, inc: str, rec: dict,
             if res.stop:
                 entry["note"] = f"stopped ({res.stop.reason}); counted as no points"
             else:
-                text = "".join(p.read_text() for p in
-                               sorted((latest_run(doc, res.step_id) / "reviews").glob("*.md")))
+                run = latest_run(doc, res.step_id)
+                text = "".join(p.read_text() for p in sorted((run / "reviews").glob("*.md")))
                 got = parse_points(text, name)
+                if web_reviewers(run):    # it read the web: the loop never applies its points; a person picks them
+                    entry.update(needs_person=True, points=[{"severity": p.severity, "quote": p.quote} for p in got],
+                                 note="read the web: its points wait for a person, the loop does not apply them")
+                    rec["reviews"].append(entry)
+                    continue
                 if not got and not no_changes(text):
                     # prose with no point is a reviewer output error, never convergence
                     entry.update(stop="no-points",
@@ -451,8 +459,10 @@ def _write_report(doc: str, start: str, plan: ImprovePlan, res: LoopResult) -> N
         if r.get("ceiling"):
             win_txt += ", ceiling reached"
         halted = [e["reviewer"] for e in r.get("reviews", []) if e["stop"]]
+        waiting = [e["reviewer"] for e in r.get("reviews", []) if e.get("needs_person") and e.get("points")]
         pts = f"{r.get('actionable', 'none')}" + (
-            f" ({', '.join(halted)} stopped)" if halted else "")
+            f" ({', '.join(halted)} stopped)" if halted else "") + (
+            f" ({', '.join(waiting)}: read the web, its points wait for a person)" if waiting else "")
         if (r.get("score") or {}).get("reused"):
             score = f"{score} (reused)"
         out.append(f"| {r['round']} | {r['incumbent']} | "

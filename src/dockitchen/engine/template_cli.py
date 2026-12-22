@@ -1348,6 +1348,7 @@ def cmd_repick(args) -> int:
     from dockitchen import meta_review
     picks, decision = meta_review.pick(doc, review, backend=_LazyBackend().ensure())
     print(f"meta-reviewer picked {len(picks)} points: {decision}")
+    meta_review.print_held(doc, review)
     if apply_steps:
         a = apply_steps[0]
         a.body = ("Points the meta-reviewer picked from " + review + " (writing/" + doc + "/meta/" + review +

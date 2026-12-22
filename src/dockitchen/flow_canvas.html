@@ -1878,6 +1878,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function isOn(n, p) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; return p.key in f ? f[p.key] : base(p); }
   function swWord(p, on) {   // changed now or in the person's applied list: theirs; else as the meta-reviewer left it
     if (on !== base(p) || base(p) !== p.picked) return on ? 'you added it' : 'you removed it';
+    if (p.needs_person) return 'needs a person';   // a web reviewer's point: never applied on its own
     return p.picked ? 'meta picked' : 'meta skipped';
   }
   const swBadge = (p, on) => { const w = swWord(p, on); return w.charAt(0).toUpperCase() + w.slice(1); };
@@ -1914,6 +1915,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       head.append(el('b', null, p.reviewer + ' ' + p.num));
       head.append(el('span', 'swstate', swWord(p, on)));
       main.append(head, el('div', 'swtext', p.text));
+      if (p.needs_person) main.append(el('div', 'swnote', 'From a reviewer that read web pages: never applied on its own. Check it, then switch it on to apply it.' + (p.held ? ' The meta-reviewer would have picked it.' : '')));
       if (p.picked && p.apply) main.append(el('div', 'swnote', 'Meta-reviewer\'s instruction: ' + p.apply));
       else if (p.reason) main.append(el('div', 'swnote', 'Why it skipped it: ' + p.reason));
       row.append(main); box.append(row);
@@ -2550,7 +2552,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     }
     if (edit === 'pick' && /^point /.test(b.dataset.pid) && Array.isArray(tabObj.picked)) {
       const num = Number(b.dataset.pid.replace('point ', ''));
-      const mb = el('span', 'metabadge' + (tabObj.picked.includes(num) ? '' : ' no'), tabObj.picked.includes(num) ? 'Meta picked' : 'Meta skipped');
+      const mb = el('span', 'metabadge' + (tabObj.picked.includes(num) ? '' : ' no'), tabObj.needs_person ? 'Needs a person' : tabObj.picked.includes(num) ? 'Meta picked' : 'Meta skipped');
       b.insertBefore(mb, b.firstChild);
     }
     if (edit === 'pick' && /^point /.test(b.dataset.pid)) {

@@ -145,3 +145,21 @@ def test_web_header(tmp_path):
     from dockitchen.engine.personas import _header
     assert _header("web: true\nmodel: m\n# Reviewer")["web"] == "true"
     assert "web" not in _header("# Reviewer\nweb: true\n")
+
+
+def test_lazy_backend_passes_web_only_when_asked():
+    from dockitchen.engine.cli import _LazyBackend
+    seen = []
+
+    class Web:
+        name, web = "webby", True
+
+        def complete(self, system, user, model, read_dirs=None, **kw):
+            seen.append(kw)
+            from dockitchen.backends import Completion
+            return Completion("t", model, 0, 0, 0)
+    lazy = _LazyBackend.__new__(_LazyBackend)
+    lazy._last, lazy._made, lazy._build = None, {}, lambda name: Web()
+    lazy.complete("s", "u", "fake:m")
+    lazy.complete("s", "u", "fake:m", web=True)
+    assert seen == [{}, {"web": True}] and _LazyBackend.web is True

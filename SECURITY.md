@@ -27,7 +27,9 @@ DocKitchen reads and writes these places, and no others:
   draft, a review, applying points, a publish, the app on `dockitchen serve --single-user`) on the fake backend makes no
   network connection that leaves this computer. <!-- claim: no-telemetry -->
 - It connects only to the hosts you configured: the model's provider, your git remotes, the org pack's repo, your
-  destinations and your `notify:` URLs. `dockitchen audit` lists each one. <!-- claim: network-only-configured -->
+  destinations and your `notify:` URLs. `dockitchen audit` lists each one. A reviewer whose file has a `web: true`
+  line is the exception you opt into: Claude Code searches the web and reads pages for it, from the machine that runs
+  the review. <!-- claim: network-only-configured -->
 - It writes nothing outside the places listed above: the workspace folder and the folders its workspace file
   names, the cache, the user config folder, a server's state folder, the temp folder and the keychain.
   <!-- claim: no-writes-outside -->

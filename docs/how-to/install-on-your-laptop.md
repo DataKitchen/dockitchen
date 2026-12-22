@@ -81,6 +81,8 @@ Your AI key is kept outside the documents, in a file only you can read. It is ne
 - DocKitchen sends no telemetry: no usage data, no crash reports, no update check.
 - It talks only to the places you set up: your AI provider, and, if you add them later, a Git remote, a publishing
   destination or a notification URL. `dockitchen audit` lists each one.
+- A reviewer you give a `web: true` line (a fact checker) is the exception: through Claude Code it searches the web
+  and reads pages from your computer, guided by the document's text. No reviewer has one unless you add it.
 
 [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md) has the details, each one checked by a
 test.

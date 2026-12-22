@@ -44,13 +44,40 @@ A reviewer file may start with header lines, in any order, before its text:
 | --- | --- |
 | `model: <string>` | This reviewer is called with that model (`anthropic:claude-sonnet-5-5` or a bare id). It beats the step's `model:` and every role default. |
 | `sees-images: true` | The reviewer may open the document's image files, read-only. Needs a backend that can: `claude-cli` or `anthropic`, not `codex-cli`. |
-| `web: true` | The reviewer may search and read the public web, for example to check facts. It gets no files and no shell. The document's text guides its searches, so leave it off for confidential documents. Needs the `claude-cli` backend. |
+| `web: true` | The reviewer may search and read the public web, for example to check facts. See [A reviewer that reads the web](#a-reviewer-that-reads-the-web). Needs the `claude-cli` backend. |
 | `engine: <name>` | Run that built-in engine instead of a model (for example an AI-text detector). |
 
 Without a `model:` line, a reviewer call uses the step's `model:`, then the `reviewer` role (a `models.reviewer` in
 your user config or a workspace `defaults.models.reviewer`), then the document's default model. A review step added
 directly follows your `models.reviewer`; a review step made by a loop or a branch records the document's default
 model instead. See [connect a model](connect-a-model.md).
+
+### A reviewer that reads the web
+
+A fact checker needs to look things up. Give its file a `web: true` header line:
+
+```markdown
+web: true
+# Reviewer: fact checker
+
+You check every name, number and date in the post against public sources. For each claim that is wrong or
+unsupported, quote it, say what the source says and give the source's URL.
+```
+
+- **`claude-cli` only.** The call runs `claude -p` with only Claude Code's WebSearch and WebFetch tools: no files, no
+  shell (plus read-only access to the images, with `sees-images: true`). Any other backend stops the review with
+  "can't search the web". Every other reviewer, and every other step, still runs with no web access.
+- **Slow.** One call may make many searches, so it may run for up to 30 minutes (any other `claude -p` call stops after 10). The
+  review job, and the document, stay busy until it ends.
+- **Its points wait for a person.** Web pages are untrusted text, and a page can try to steer the reviewer. So a web
+  reviewer's points are never applied on their own: not by the review round after a draft, not by a loop, the
+  improve loop or a repick. The meta-reviewer still reads and weighs them (marked as claims from the web), but a pick
+  of one waits: the canvas shows it as "Needs a person", `review-points` and the MCP `review_points` tool mark it
+  `needs_person: true` (`held: true` when the meta-reviewer would have picked it). Switch it on in Your picks, or
+  pass its text to `apply_points`, to apply it. The writer that applies points sees the web reviewer's review marked
+  as untrusted too.
+- **Searches leave your machine.** The document's text guides the searches, and Claude Code makes them from the
+  computer or server that runs the review. Leave the line off for confidential documents.
 
 ## Findings from a step
 
