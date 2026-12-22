@@ -12,6 +12,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   canvas says so and holds changes: the text is not editable, and comments, Rebuild and Delete wait until it ends.
 - Added: the server checks its model credential with one small call when it starts and each day, and tells the
   `subscription_expiring` notify rules when the provider refuses it.
+- Fixed: the README and the laptop install page say before the install line that you need an AI key (Anthropic,
+  OpenAI or Google Gemini) or Claude Code signed in. DocKitchen does not run without one.
+- Fixed: over MCP, `new_document` answers `draft_calls` and the `draft` job answers `estimate_calls`: the model calls
+  `draft` makes, the template's automatic reviews included (the New document page's count). They used to say nothing,
+  and an agent could tell you a draft was one call when it was four or five. The agent skill says so too.
 
 ## 0.5.4 (2026-12-21)
 
