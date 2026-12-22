@@ -4,6 +4,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Fixed: on a Mac, the first start of the built-in database could fail with "proc_cmdline returned a result with an
+  exception set" when another program exited at the wrong moment. The start now tries again, up to three times.
 - Fixed: on a Mac, the Claude Code model provider with a subscription sign-in answered "Not logged in": DocKitchen
   ran `claude` without `USER`, which Claude Code needs to find the sign-in in the keychain. A token in
   `CLAUDE_CODE_OAUTH_TOKEN` (servers) was not affected.
