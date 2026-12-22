@@ -118,8 +118,9 @@ SRC = PKG.parent
 # behaviour only).
 # 0.5.3 local-site (Task 11): the Live link also shows a laptop server's loopback http page address, and never a Google
 # Doc (page behaviour only).
+# 0.6 D1a: the canvas shows a job running on its document (waitChanged) and the reason a job stopped (jobEnded).
 ASSET_SHA256 = {
-    "flow_canvas.html": "8e336afc79277d4a6dec122ba4bd82cab9e15b7c56fbf0c66053c6f08038e2d1",
+    "flow_canvas.html": "f8568a20e9a8f94d97bd584f9d8984ae6962e47870564616a1a233b642a822ca",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
