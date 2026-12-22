@@ -195,6 +195,22 @@ def test_a_point_is_reverted_as_a_whole_and_settled(applied):
     assert [(p["number"], p["settled"]) for p in pts] == [(1, True), (2, False)]
     d = latest_document(applied, out["step"])
     assert d.get("p1").text == "One fish." and d.get("p2").text == "Two fish."
+    # the canvas: the meta box marks the point settled (shown "you removed it"); the apply step's draft has the
+    # "Changes in this step" data, read only now (not the current version); the revert step's own tab can revert
+    from dockitchen import flow_canvas
+    from dockitchen.engine.config import doc_paths
+    meta = doc_paths(applied).root / "meta"        # the meta-reviewer's picks, as after a review round
+    meta.mkdir(exist_ok=True)
+    (meta / "s002.md").write_text("## Apply\n1. [editor 1] Say what a failure prints.\n## Rejected\n- [editor 2]: no.\n")
+    (meta / "s002.apply.txt").write_text("1. [editor 1] Say what a failure prints.\n")
+    data = flow_canvas.build(applied)
+    pts = [p for n in data["nodes"] for p in (n.get("points") or [])]
+    assert any(p.get("settled") for p in pts) and not all(p.get("settled") for p in pts)
+    tabs = {n["id"]: t["changes"] for n in data["nodes"] for t in (n.get("tabs") or []) if t.get("changes")}
+    assert tabs["s003-out"]["head"] is False and tabs[f"{out['step']}-out"]["head"] is True
+    assert [e["kind"] for e in tabs["s003-out"]["entries"] if e["kind"] != "same"] == ["changed", "changed"]
+    assert not any("Changes in this step" == t["label"] for n in data["nodes"] if n["id"] in ("s001-out", "s002-out")
+                   for t in n.get("tabs") or [])          # no tab on the first draft or a review
     # Undo puts the point back
     undo = changes.revert(applied, out["step"])
     assert undo["unsettled"] == [{"review": "s002", "point": "editor 1"}]

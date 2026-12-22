@@ -403,6 +403,42 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .insp .read.post { max-width: 856px; padding-right: 96px; }   /* margin for the one Comment button */
 @media (max-width: 700px) { .insp .read.post { padding-right: 0; } }
 .read.wide { max-width: none; font-size: 14px; line-height: 1.55; }
+/* Changes in this step (0.6.1): one row per change, a margin note with its cause and the revert, unchanged runs folded */
+.chg { display: grid; gap: 12px; font-size: 15px; line-height: 1.65; }
+.chghead { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.chghead p { margin: 0; }
+.chgmeta { font: 12px/1.4 var(--mono); color: var(--muted); }
+.chgnav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chgnav .btn { min-height: 34px; }
+.chgpos { font-size: 13px; min-width: 7.5em; text-align: center; }
+.chgseg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-left: 8px; }
+.chgseg button { border: 0; background: transparent; color: var(--muted); padding: 7px 12px; font: 500 13px var(--body); cursor: pointer; }
+.chgseg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); }
+.chgseg button + button { border-left: 1px solid var(--line); }
+.chgnav .chgall { margin-left: auto; }
+.chgnote { font-size: 12.5px; color: var(--muted); }
+.chgnote.warn { color: var(--amber); }
+.chgrow { display: grid; grid-template-columns: 3px minmax(0, 1fr) minmax(180px, 250px); gap: 16px; border-radius: 6px; scroll-margin: 24px; }
+.chgrow.same { grid-template-columns: 3px minmax(0, 1fr); }
+.chgrow .bar { width: 3px; border-radius: 2px; background: var(--accent); }
+.chgrow.same .bar { background: transparent; }
+.chgrow.cur { outline: 2px solid var(--accent); outline-offset: 6px; }
+.chgrow .txt > :first-child { margin-top: 0; } .chgrow .txt > :last-child { margin-bottom: 0; }
+.chgrow .txt p { margin: 0 0 6px; }
+.chgrow.same .txt { color: var(--muted); }
+.chgrow .moved { font-size: 12.5px; color: var(--muted); margin: 0 0 4px; }
+.chgblk { border-radius: 6px; padding: 4px 8px; margin: 0 0 6px; }
+.chgblk.old { background: color-mix(in srgb, #b42318 7%, transparent); text-decoration: line-through; text-decoration-thickness: 1.5px; opacity: .8; }
+.chgblk.old img { opacity: .5; }
+.chgblk.new { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.chgblk .tblwrap, .chgblk pre, .chgblk figure { margin: 0; }
+.chgside { font-size: 12.5px; color: var(--muted); border-left: 1px solid var(--line); padding-left: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.chgside .who { color: var(--fg); }
+.chgside q { color: var(--fg); }
+.chgside .btn { font-size: 12.5px; min-height: 32px; }
+.chgside .why { color: var(--amber); }
+.chgfold { justify-self: start; margin-left: 19px; border: 1px dashed var(--line); background: transparent; color: var(--muted); border-radius: 6px; padding: 6px 12px; font: 13px var(--body); cursor: pointer; }
+@media (max-width: 760px) { .chgrow { grid-template-columns: 3px minmax(0, 1fr); } .chgrow .chgside { grid-column: 2; border-left: 0; padding-left: 0; } }
 .read h1 { font-size: 30px; } .read h2 { font-size: 22px; margin-top: 1.4em; } .read h3 { font-size: 18px; }
 .blk { position: relative; border-radius: 6px; transition: background .12s; }
 .blk:hover, .blk.hascm { background: color-mix(in srgb, var(--amber) 7%, transparent); }
@@ -1823,8 +1859,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     document.querySelectorAll('#itabs button').forEach((b, j) => b.setAttribute('aria-selected', String(i === j)));
     const body = document.getElementById('ibody'), top = body.scrollTop; body.replaceChildren(); if (typeof pcm !== 'undefined') { pcm.hidden = pim.hidden = true; pcmBlk = null; }
     const t = (n.tabs || [])[i];
-    const wrap = el('div', 'read' + (t && t.diff ? ' wide' : '') + (t && t.edit === 'revise' && !n.stale ? ' post' : ''));
-    if (t && t.publish) wrap.append(APP ? appPublishPanel(n) : publishPanel(n)); else if (t && t.switches) wrap.append(switchList(n)); else wrap.append(t && t.text ? md(t.text, 0, true, t && t.diff) : el('p', null, 'Empty.'));
+    const wrap = el('div', 'read' + (t && (t.diff || t.changes) ? ' wide' : '') + (t && t.edit === 'revise' && !n.stale ? ' post' : ''));
+    if (t && t.publish) wrap.append(APP ? appPublishPanel(n) : publishPanel(n)); else if (t && t.switches) wrap.append(switchList(n)); else if (t && t.changes) wrap.append(changesView(n, t)); else wrap.append(t && t.text ? md(t.text, 0, true, t && t.diff) : el('p', null, 'Empty.'));
     body.append(wrap);
     const tabLabel = t ? t.label : '', edit = t && !lockedNode(n) ? t.edit : null;
     paths(n, t);
@@ -1841,6 +1877,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       : n.kind === 'publish' ? 'Pick where the latest draft goes. Claude does the publish and records it below.'
       : n.stale ? 'This box was made with the earlier brief. Read only.'
       : isMeta ? 'Switch points on or off in Your picks, then press Rebuild. Its apply step reruns from the review with exactly your list.'
+      : t && t.changes ? (chgBlocked(t.changes, n) ? 'Read only. The changes this step made, paragraph by paragraph.' : 'Revert a change to take it back: a new step, with no model call.')
       : !edit ? 'Read only. To change it, comment on the box it came from.'
       : edit === 'revise' ? (canEdit ? 'Click the text to edit · Comment beside any paragraph · Rebuild makes a new version.'
         : 'Press Comment beside a paragraph to comment. On Rebuild your comments become a revise step on this post.')
@@ -1875,9 +1912,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const mkey = (n) => (n.id + '@' + (n.run || '')).replace(/[^A-Za-z0-9_-]/g, '_');
   // A point starts as the current version has it: in the person's own applied list (`applied`, after a Rebuild of
   // their picks), else as the meta-reviewer picked it.
-  const base = (p) => typeof p.applied === 'boolean' ? p.applied : p.picked;
-  function isOn(n, p) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; return p.key in f ? f[p.key] : base(p); }
+  // A settled point (0.6.1: a revert on the current version took its change back) is off and stays off: nothing to rebuild.
+  const base = (p) => p.settled ? false : typeof p.applied === 'boolean' ? p.applied : p.picked;
+  function isOn(n, p) { if (p.settled) return false; const f = (METAPICKS[mkey(n)] || {}).flips || {}; return p.key in f ? f[p.key] : base(p); }
   function swWord(p, on) {   // changed now or in the person's applied list: theirs; else as the meta-reviewer left it
+    if (p.settled) return 'you removed it';
     if (on !== base(p) || base(p) !== p.picked) return on ? 'you added it' : 'you removed it';
     if (p.needs_person) return 'needs a person';   // a web reviewer's point: never applied on its own
     return p.picked ? 'meta picked' : 'meta skipped';
@@ -1885,7 +1924,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const swBadge = (p, on) => { const w = swWord(p, on); return w.charAt(0).toUpperCase() + w.slice(1); };
   function metaChanges() {
     let k = 0;
-    for (const n of (D ? D.nodes : [])) if (n.points && !lockedNode(n)) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; for (const p of n.points) if (p.key in f && f[p.key] !== base(p)) k++; }
+    for (const n of (D ? D.nodes : [])) if (n.points && !lockedNode(n)) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; for (const p of n.points) if (!p.settled && p.key in f && f[p.key] !== base(p)) k++; }
     return k;
   }
   function flip(n, p, on) {    // one switch state for a review point, shared by the meta box and the review box
@@ -1907,7 +1946,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       if (p.reviewer !== lastRev) { box.append(el('h3', null, p.reviewer.charAt(0).toUpperCase() + p.reviewer.slice(1))); lastRev = p.reviewer; }
       const on = isOn(n, p), row = el('div', 'swrow' + (on ? ' on' : '') + (on !== base(p) ? ' changed' : ''));
       const lab = el('label', 'swtoggle'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = on; cb.id = 'sw-' + p.key.replace(':', '-');
-      cb.disabled = !writable() || !!n.stale || lockedNode(n); cb.setAttribute('aria-label', (on ? 'Remove ' : 'Apply ') + p.reviewer + ' point ' + p.num);
+      cb.disabled = !writable() || !!n.stale || lockedNode(n) || !!p.settled; cb.setAttribute('aria-label', (on ? 'Remove ' : 'Apply ') + p.reviewer + ' point ' + p.num);
       cb.onchange = () => flip(n, p, cb.checked);
       lab.append(cb, el('span', 'knob')); row.append(lab);
       const main = el('div', 'swmain');
@@ -1916,11 +1955,166 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       head.append(el('b', null, p.reviewer + ' ' + p.num));
       head.append(el('span', 'swstate', swWord(p, on)));
       main.append(head, el('div', 'swtext', p.text));
+      if (p.settled) main.append(el('div', 'swnote', 'You reverted its change, so it stays out: nothing to rebuild.'));
       if (p.needs_person) main.append(el('div', 'swnote', 'From a reviewer that read web pages: never applied on its own. Check it, then switch it on to apply it.' + (p.held ? ' The meta-reviewer would have picked it.' : '')));
       if (p.picked && p.apply) main.append(el('div', 'swnote', 'Meta-reviewer\'s instruction: ' + p.apply));
       else if (p.reason) main.append(el('div', 'swnote', 'Why it skipped it: ' + p.reason));
       row.append(main); box.append(row);
     }
+    return box;
+  }
+
+  // ---- Changes in this step (0.6.1): the step's paragraph diff, each change with its cause and a revert ----
+  // A revert is one new step with no model call (HOST.act 'revert' -> POST /api/docs/<doc>/revert). Only on the
+  // document's current version (main's head, t.changes.head); older steps, other versions and the page outside the
+  // app are read only. A job on the document, or an unsent edit on the paragraph, disables it, saying why.
+  const CHG = {};   // per draft box: {mode: 'changed' | 'all', pos, open: Set of folded runs opened}
+  const chgState = (n) => (CHG[key(n)] = CHG[key(n)] || { mode: 'changed', pos: 0, open: new Set() });
+  const WHOLE = { table: 1, code: 1, image: 1, title: 0, heading: 0, text: 0 };
+  function srLabel(frag) {   // a screen reader hears "removed:" and "added:" before each struck or marked stretch
+    frag.querySelectorAll('del.ed-del, mark.ed-ins').forEach((x) => x.prepend(el('span', 'sr', x.tagName === 'DEL' ? 'removed: ' : 'added: ')));
+    return frag;
+  }
+  const headText = (t) => String(t || '').replace(/^#{1,6}\s+/, '');
+  function chgBlock(cls, text, block) {   // a table, a code block or an image, whole: old struck through, then new
+    const d = el('div', 'chgblk ' + cls); d.append(el('span', 'sr', cls === 'old' ? 'removed: ' : 'added: '), md(text, 0, false)); return d;
+  }
+  function chgText(e) {
+    const box = el('div', 'txt'), whole = WHOLE[e.block];
+    if (e.kind === 'same') { box.append(md(e.new, 0, false)); return box; }
+    if (e.kind === 'moved') box.append(el('p', 'moved', 'Moved here' + (e.old !== e.new ? ', and changed' : '') + '.'));
+    if (whole) {
+      if (e.old != null && e.old !== e.new) box.append(chgBlock('old', e.old));
+      if (e.new != null) box.append(e.kind === 'moved' && e.old === e.new ? md(e.new, 0, false) : chgBlock('new', e.new));
+      return box;
+    }
+    const p = el(e.block === 'heading' || e.block === 'title' ? 'h3' : 'p');
+    if (e.kind === 'added') { const m = el('mark', 'ed-ins'); m.append(inlineText(headText(e.new))); p.append(m); }
+    else if (e.kind === 'deleted') { const d = el('del', 'ed-del'); d.append(inlineText(headText(e.old))); p.append(d); }
+    else if (e.old === e.new) p.append(inlineText(headText(e.new)));
+    else p.append(diffView(headText(e.old), headText(e.new), ''));
+    box.append(srLabel(p)); return box;
+  }
+  function causeNote(side, e, c, labels) {
+    if (c.kind === 'point') {
+      const h = el('div'); if (c.sev) h.append(el('span', 'sev sev-' + c.sev, c.sev));
+      if (c.text) h.append(el('span', 'who', c.text)); side.append(h);
+    } else if (c.kind === 'comment') {
+      const h = el('div'); h.append(el('span', 'who', 'Comment · ' + (NAMES[c.author] || c.author || 'someone')));
+      side.append(h, el('q', null, String(c.body || '').trim().slice(0, 240)));
+      side.append(el('span', null, c.outcome === 'declined' ? 'Declined: you kept the old text' : 'Resolved by this step'));
+    } else if (c.kind === 'edit') side.append(el('span', 'who', 'Hand edit' + (c.by ? ' by ' + (NAMES[c.by] || c.by) : '')));
+    else if (c.kind === 'revert') side.append(el('span', 'who', 'Revert of ' + ((labels || {})[c.step] || c.step || 'a step').toLowerCase()));
+  }
+  function chgBlocked(ch, n) {   // why reverting is not offered or not possible here, or ''
+    if (!APP || !hostCan('revert') || HOST.readOnly) return 'read';
+    if (!ch.head || !n.latest || n.stale || lockedNode(n)) return 'old';
+    if (jobRuns()) return 'busy';
+    return '';
+  }
+  const unsentOn = (pid) => openEdits().some((x) => x.pid === pid);
+  async function doRevert(ch, body, what, btn) {
+    const was = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Reverting…'; }
+    try {
+      const r = await HOST.act('revert', Object.assign({ step: ch.step, version: ch.step }, body));
+      if (r && r.cancelled) { if (btn) { btn.disabled = false; btn.textContent = was; } return; }
+      const made = r && r.step && D && D.labels && D.labels[r.step] ? 'step ' + D.labels[r.step] : 'a new step';
+      banner('ok', 'Reverted ' + what + '. Made ' + made + ', with no model call. ' + ch.label + ' stays in the history.', false, { hideAfter: 30000 });
+      if (r && r.step) {
+        const u = el('button', 'bx', 'Undo'); u.type = 'button';
+        u.onclick = () => { banner('', ''); HOST.act('revert', { step: r.step, version: r.step, all: true })
+          .then(() => banner('ok', 'Undone: the text is back as ' + ch.label.toLowerCase() + ' left it, as a new step.', false, { hideAfter: 8000 }))
+          .catch((e) => failBanner((e && (e.error || e.message)) || 'The undo did not run. Try again.')); };
+        document.getElementById('banner').insertBefore(u, document.querySelector('#banner .bxx'));
+      }
+    } catch (e) {
+      failBanner((e && (e.error || e.message)) || 'The revert did not run. Try again.');
+      if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = was; }
+    }
+  }
+  function changesView(n, t) {
+    const ch = t.changes, st = chgState(n), ents = ch.entries || [], changed = ents.filter((e) => e.kind !== 'same');
+    const box = el('div', 'chg'), head = el('div', 'chghead');
+    const what = el('p'); what.append(ch.action === 'revert' ? 'What ' + ch.label.toLowerCase() + ' took back in ' : 'What ' + ch.label.toLowerCase() + ' changed in ', el('b', null, ch.before || 'the draft before'), '.');
+    const w = ch.words || [0, 0], bits = [];
+    if (ch.action === 'apply-review' && (ch.points || []).length) bits.push(plural(ch.points.length, 'point') + ' applied');
+    if ((ch.comments || []).length) bits.push(plural(ch.comments.length, 'comment') + ' applied');
+    bits.push(w[0] + ' → ' + w[1] + ' words', plural(changed.length, 'change'));
+    head.append(what, el('p', 'chgmeta', bits.join(' · ')));
+    const blocked = chgBlocked(ch, n), canAct = !blocked || blocked === 'busy';
+    const nav = el('div', 'chgnav');
+    const prev = el('button', 'btn', '‹'), next = el('button', 'btn', '›'), pos = el('span', 'chgpos');
+    prev.type = next.type = 'button'; prev.setAttribute('aria-label', 'Previous change'); next.setAttribute('aria-label', 'Next change');
+    pos.setAttribute('aria-live', 'polite');
+    const seg = el('div', 'chgseg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Show');
+    [['changed', 'Changed paragraphs'], ['all', 'Whole document']].forEach(([k, label]) => {
+      const b = el('button', null, label); b.type = 'button'; b.setAttribute('aria-pressed', String(st.mode === k));
+      b.onclick = () => { st.mode = k; show(n, cur.i, true); }; seg.append(b);
+    });
+    nav.append(prev, pos, next, seg);
+    let wholeBtn = null;
+    if (canAct && changed.length) {
+      wholeBtn = el('button', 'btn chgall', ch.action === 'revert' ? 'Undo this revert' : 'Revert whole step'); wholeBtn.type = 'button';
+      const pending = changed.filter((e) => unsentOn(e.para));
+      wholeBtn.disabled = blocked === 'busy' || !!pending.length;
+      wholeBtn.title = blocked === 'busy' ? 'Wait until the job on this document finishes' : pending.length ? 'You have unsent edits on changed paragraphs' : 'Take back every change of this step as one new step, with no model call';
+      wholeBtn.onclick = () => doRevert(ch, { all: true }, 'every change of ' + ch.label.toLowerCase(), wholeBtn);
+      nav.append(wholeBtn);
+    }
+    head.append(nav);
+    const note = el('p', 'chgnote');
+    if (!changed.length) note.textContent = 'This step changed no text.';
+    else if (blocked === 'read') note.textContent = 'Read only here.';
+    else if (blocked === 'old') note.textContent = 'Read only: only the latest draft\u2019s changes can be reverted. This is an older step or another version.';
+    else if (blocked === 'busy') { note.classList.add('warn'); note.textContent = (HOST.wait || 'A job is running') + ': revert waits until it finishes.'; }
+    else note.textContent = 'A revert makes a new step, with no model call; Undo takes it back.';
+    head.append(note); box.append(head);
+    // the list: changes, and the unchanged paragraphs (folded in runs unless Whole document)
+    const list = el('div', 'chglist'), rows = [];
+    let k = 0;
+    while (k < ents.length) {
+      if (ents[k].kind === 'same' && st.mode !== 'all') {
+        let j = k; while (j < ents.length && ents[j].kind === 'same') j++;
+        const run = ents.slice(k, j), id = run[0].para || ('r' + k);
+        if (st.open.has(id)) run.forEach((e) => list.append(chgRow(e)));
+        else { const f = el('button', 'chgfold', 'Show ' + plural(run.length, 'unchanged paragraph')); f.type = 'button'; f.onclick = () => { st.open.add(id); show(n, cur.i, true); }; list.append(f); }
+        k = j; continue;
+      }
+      list.append(chgRow(ents[k])); k++;
+    }
+    function chgRow(e) {
+      const row = el('div', 'chgrow ' + (e.kind === 'same' ? 'same' : 'ch')); row.dataset.para = e.para || '';
+      row.append(el('div', 'bar'), chgText(e));
+      if (e.kind === 'same') return row;
+      rows.push(row);
+      const side = el('div', 'chgside'); (e.causes || []).forEach((c) => causeNote(side, e, c, ch.labels));
+      const pts = (e.causes || []).filter((c) => c.kind === 'point');
+      if (pts.length) side.append(el('span', null, pts.map((c) => c.point).join(', and ') + (e.kind === 'added' ? ' · new paragraph' : '')));
+      if (canAct) {
+        const keys = new Set(pts.map((c) => c.point));
+        const group = keys.size ? changed.filter((x) => (x.causes || []).some((c) => c.kind === 'point' && keys.has(c.point))) : [e];
+        const verb = e.kind === 'added' ? 'Remove added paragraph' : e.kind === 'deleted' ? 'Put back deleted paragraph' : e.kind === 'moved' ? 'Move it back' : 'Revert paragraph';
+        const label = verb + (group.length > 1 ? ' (' + group.length + ' paragraphs)' : pts.length > 1 ? ' (both points)' : '');
+        const b = el('button', 'btn', label); b.type = 'button';
+        b.setAttribute('aria-label', label + (pts.length ? ': ' + pts.map((c) => c.point).join(' and ') : ''));
+        const unsent = group.filter((x) => unsentOn(x.para));
+        b.disabled = blocked === 'busy' || !!unsent.length;
+        b.onclick = () => doRevert(ch, { paragraphs: [e.para] }, group.length > 1 ? plural(group.length, 'paragraph') + ' (' + pts.map((c) => c.point).join(', ') + ')' : pidLabel(e.para), b);
+        side.append(b);
+        if (unsent.length) side.append(el('span', 'why', 'You have an unsent edit ' + (unsent[0].para === e.para ? 'here' : 'on ' + pidLabel(unsent[0].para)) + '. Rebuild or discard it first.'));
+        else if (group.length > 1) side.append(el('span', null, 'The same point changed ' + plural(group.length, 'paragraph') + '; they revert together.'));
+      }
+      row.append(side); return row;
+    }
+    box.append(list);
+    const go = (i) => {
+      if (!rows.length) return; st.pos = Math.max(0, Math.min(rows.length - 1, i));
+      rows.forEach((r, j) => r.classList.toggle('cur', j === st.pos));
+      pos.textContent = 'Change ' + (st.pos + 1) + ' of ' + rows.length; prev.disabled = st.pos <= 0; next.disabled = st.pos >= rows.length - 1;
+    };
+    prev.onclick = () => { go(st.pos - 1); rows[st.pos].scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+    next.onclick = () => { go(st.pos + 1); rows[st.pos].scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+    if (rows.length) go(Math.min(st.pos, rows.length - 1)); else { pos.textContent = 'No changes'; prev.disabled = next.disabled = true; }
     return box;
   }
 
@@ -3156,7 +3350,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (mp) {
       const on = isOn(meta, mp);
       b.insertBefore(el('span', 'metabadge' + (on ? '' : ' no'), swBadge(mp, on)), b.firstChild);
-      if (writable() && !meta.stale && !lockedNode(meta)) {
+      if (writable() && !meta.stale && !lockedNode(meta) && !mp.settled) {
         const lab = el('label', 'swtoggle sm'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on;
         cb.setAttribute('aria-label', (on ? 'Leave out ' : 'Put in the next version: ') + mp.reviewer + ' point ' + mp.num);
         cb.onclick = (e) => e.stopPropagation(); cb.onchange = () => flip(meta, mp, cb.checked);

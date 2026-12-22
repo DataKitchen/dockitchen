@@ -202,6 +202,8 @@ def _phrase(st) -> str | None:
         return "Points applied"
     if a == "edit":
         return f"Edited {where or 'the document'} by hand"
+    if a == "revert":
+        return "Reverted changes"
     if a in ("revise", "rewrite"):
         return ("Revised" if a == "revise" else "Rewrote") + (f" {where}" if where else "")
     if a == "publish":

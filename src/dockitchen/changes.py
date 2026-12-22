@@ -68,7 +68,20 @@ def settled_points(doc: str) -> set[tuple[str, str]]:
 
 # -- causes -------------------------------------------------------------------------------------------------------
 
-def comments_used(doc: str, st) -> list:
+def _shown(doc: str, step: str, steps: dict) -> str:
+    """heads.shown_step from steps already read: `step`, or its nearest ancestor with a run."""
+    from dockitchen.engine import heads
+    from dockitchen.engine.config import doc_paths
+    root, seen, sid = doc_paths(doc).root, set(), step
+    while sid in steps and sid not in seen:
+        if heads._run_document(root, sid) is not None:
+            return sid
+        seen.add(sid)
+        sid = steps[sid].after
+    return step
+
+
+def comments_used(doc: str, st, steps: Optional[dict] = None) -> list:
     """The comments a revise step applied: the ids it recorded (`comments`, 0.6.1), else the resolved comments made on
     the draft it revised. Each is a comments.Comment."""
     from dockitchen import comments
@@ -84,7 +97,7 @@ def comments_used(doc: str, st) -> list:
         want = {str(c) for c in named}
         return [c for c in every if c.id in want]
     try:
-        before = heads.shown_step(doc, st.after)
+        before = _shown(doc, st.after, steps) if steps is not None else heads.shown_step(doc, st.after)
     except Exception:  # noqa: BLE001
         before = st.after
     return [c for c in every if c.status == "resolved" and not c.thread_parent and c.target
@@ -156,7 +169,7 @@ def step_changes(doc: str, step: str) -> Optional[dict]:
     info = _point_info(doc, review) if review and st.action == "apply-review" else {}
     groups = applied_groups(st)
     points = [_point(info, review, ref) for g in groups for ref in g] if review else []
-    used = comments_used(doc, st)
+    used = comments_used(doc, st, steps)
     for e in entries:
         e["causes"] = []
         if e["kind"] == "same":
