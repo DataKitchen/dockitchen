@@ -15,6 +15,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from typing import Callable, TypeVar
 
 from dockitchen.publishers.base import PublishResult
 
@@ -23,6 +24,7 @@ from .website import WebsiteDestination
 ENV_OUT = "DOCKITCHEN_SITE_OUT"
 ENV_PUBLIC = "DOCKITCHEN_PUBLIC_URL"
 DEFAULTS = {"site_dir": "site", "section": "posts"}
+T = TypeVar("T")
 
 
 def _with_defaults(settings: dict) -> dict:
@@ -56,16 +58,17 @@ def swapping(out: Path) -> bool:
     return any(out.parent.glob(f".{out.name}.old-*")) if out.parent.is_dir() else False
 
 
-def rebuild_site(site: Path, out: Path) -> int:
-    """Build `site` into `out` so a reader never sees a half-built site, two builds never collide and `out` is never
-    left missing. Under an exclusive lock (`.<name>.lock` beside it; portable.file_lock works on Windows too): remove
-    any `.<name>.new-*` / `.<name>.old-*` a build before left (under the lock every one is stale), build into a new
-    folder beside `out`, then swap it in: rename `out` aside to `old`, rename `new` to `out` (each rename tried again
-    for about a second on PermissionError), and remove `old` (one that cannot be removed now goes at the next build).
-    When the second rename fails, `old` goes back to `out` and `new` is removed. The number of pages; SiteError or
-    OSError (said plainly) when it did not build or could not be swapped in, and `out` is then as it was."""
+def swap_in(out: Path, make: Callable[[Path], T]) -> T:
+    """Build a folder with `make(new)` and put it in place at `out`, so a reader never sees a half-built folder, two
+    builds never collide and `out` is never left missing. Under an exclusive lock (`.<name>.lock` beside it;
+    portable.file_lock works on Windows too, and between threads of one process): remove any `.<name>.new-*` /
+    `.<name>.old-*` a build before left (under the lock every one is stale), have `make` build into a new folder beside
+    `out`, then swap it in: rename `out` aside to `old`, rename `new` to `out` (each rename tried again for about a
+    second on PermissionError), and remove `old` (one that cannot be removed now goes at the next build). When the
+    second rename fails, `old` goes back to `out` and `new` is removed. A reader that looks during the two renames sees
+    `swapping(out)` and looks again (server.web._site_file). What `make` returned; whatever `make` raised, or OSError
+    (said plainly) when the new folder could not be swapped in, and `out` is then as it was."""
     from dockitchen import portable
-    from dockitchen.site_cli import build
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with portable.file_lock(out.parent / f".{out.name}.lock"):
@@ -75,7 +78,7 @@ def rebuild_site(site: Path, out: Path) -> int:
         new, old = out.parent / f".{out.name}.new-{tag}", out.parent / f".{out.name}.old-{tag}"
         moved = False
         try:
-            pages = build(Path(site), new)
+            made = make(new)
             if out.exists():
                 try:
                     _rename(out, old)
@@ -97,7 +100,14 @@ def rebuild_site(site: Path, out: Path) -> int:
             shutil.rmtree(new, ignore_errors=True)
             raise
         shutil.rmtree(old, ignore_errors=True)
-        return pages
+        return made
+
+
+def rebuild_site(site: Path, out: Path) -> int:
+    """Build `site` into `out` with `swap_in` (locked, built beside `out`, swapped in). The number of pages; SiteError
+    or OSError (said plainly) when it did not build or could not be swapped in, and `out` is then as it was."""
+    from dockitchen.site_cli import build
+    return swap_in(out, lambda new: build(Path(site), new))
 
 
 class LocalSiteDestination(WebsiteDestination):

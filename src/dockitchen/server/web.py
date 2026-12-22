@@ -376,7 +376,7 @@ def add_preview(app: FastAPI) -> None:
 
     async def find(request: HttpRequest, path: str):
         out = request.app.state.web.site_out
-        return await run_in_threadpool(preview_file, out, path) if out is not None else None
+        return await run_in_threadpool(_site_file, out, path) if out is not None else None
 
     async def preview(request: HttpRequest, path: str = "", ws=Depends(gate.require_session)) -> Response:
         found = await find(request, path)
@@ -430,9 +430,9 @@ def add_preview(app: FastAPI) -> None:
 
 
 def _site_file(out: Path, rel: str):
-    """`preview_file` for the demo site. A rebuild swaps the new site in with two renames, so the folder can be
-    missing, or replaced, during a look: "no such page" counts only when the same folder was there before and after
-    it; otherwise look again (a few times)."""
+    """`preview_file` for the demo site (`/site/`) and the site preview (`/preview/`). A rebuild swaps the new site in
+    with two renames (`local_site.swap_in`), so the folder can be missing, or replaced, during a look: "no such page"
+    counts only when the same folder was there before and after it; otherwise look again (a few times)."""
     import time
 
     def ident():
