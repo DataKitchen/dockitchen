@@ -133,7 +133,7 @@ def test_loop_never_applies_web_points(checker):
 
 def test_improve_loop_leaves_web_points_out(checker):
     from dockitchen.engine.improve import default_reviewers, run_improve
-    assert "fact-checker" not in default_reviewers()
+    assert "fact-checker" in default_reviewers()      # it runs; its points just wait for a person
     be = WebFake()
     res = run_improve(D, "s001", be, rounds=1, candidates=1, reviewers=PANEL)
     entry = next(e for e in res.rounds[0]["reviews"] if e["reviewer"] == "fact-checker")

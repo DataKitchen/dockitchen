@@ -59,12 +59,10 @@ class LoopResult:
 
 def default_reviewers() -> list[str]:
     """Prose reviewers only. An image reviewer (`sees-images: true`) runs only when named,
-    since the loop rewrites text and cannot act on design points. A web reviewer (`web: true`) too: the loop
-    never applies its points (they wait for a person)."""
-    from dockitchen.engine.personas import _header
+    since the loop rewrites text and cannot act on design points. A web reviewer (`web: true`) runs like any
+    other, but the loop never applies its points: they wait for a person."""
     return sorted(p.stem for p in listing("personas", "reviewers/*.md")
-                  if not p.read_text().lstrip().lower().startswith(("sees-images: true", "engine:"))
-                  and _header(p.read_text()).get("web", "").lower() != "true")
+                  if not p.read_text().lstrip().lower().startswith(("sees-images: true", "engine:")))
 
 
 def calls_per_round(reviewers: int, candidates: int) -> int:
