@@ -20,6 +20,8 @@
     POST /api/docs/{doc}/image.add             add-image --file|--url --alt-file [--caption-file] [--where] [--after]
                                                                                     -> {step, path, image}
     POST /api/docs/{doc}/image.remove          remove-image --target [--after]          -> {step, path, removed}
+    POST /api/docs/{doc}/slot.remove           remove-slot --target [--after] | remove-image (a placeholder)
+                                                                                    -> {step, path, removed, taken}
     POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
@@ -35,6 +37,9 @@ folder that is removed when it ends, as do the description and caption. A target
 so is a `step` (the draft the canvas showed) that is no longer the current one.
 `image.remove` (0.2.10) takes an image or a placeholder out with an empty edit step; a text paragraph is 400, a target
 not in the current draft or a stale `step` 409.
+`slot.remove` (0.6) is the Publish box's Remove the slot: `{target, step?}` takes a paragraph's open slots out, every
+sentence holding one (`dockitchen remove-slot`, an edit step, no model call), or an image placeholder out
+(`remove-image`); a target with no slot is 400, one not in the current draft or a stale `step` 409.
 `image.make` runs the document's image maker (`runner.image_maker_for`: the template's, else the company-wide one);
 400 when there is none.
 """
@@ -644,6 +649,33 @@ def image_remove(req: Request) -> dict:
         # the draft changed under the canvas (the target is gone): a conflict, not a bad request
         raise ApiError(409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400, err)
     return {"step": out.get("step"), "path": out.get("path"), "removed": out.get("removed")}
+
+
+@route("POST", "/api/docs/{doc}/slot.remove")
+def slot_remove(req: Request) -> dict:
+    """`{target, step?}` -> `{step, path, removed, taken}`: the Publish box's Remove the slot (0.6). A paragraph's
+    slots go with their sentences (`remove-slot`); an image placeholder goes as Remove this image takes it out."""
+    doc, b = _doc(req), _body(req)
+    target = _ident("target", b.get("target"), ELEMENT)
+    shown = None if b.get("step") is None else _ident("step", b.get("step"))    # the draft the box showed
+    from dockitchen.engine import store
+    from dockitchen.engine.steps import get_current
+    with bridge.reads():
+        cur = store.latest_document(doc, get_current(doc))
+        try:
+            el = cur.get(target) if cur is not None else None
+        except KeyError:
+            el = None
+    image = el is not None and el.kind == "image"
+    argv = ["remove-image" if image else "remove-slot", doc, f"--target={target}",
+            *([f"--after={shown}"] if shown else [])]
+    _no_live_job(doc)                   # the edit step would go on top of steps a running job is changing
+    out = bridge.run_cli(argv, raise_on_error=False)
+    if "error" in out:
+        err = str(out["error"])
+        raise ApiError(409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400, err)
+    return {"step": out.get("step"), "path": out.get("path"), "removed": out.get("removed"),
+            "taken": out.get("taken") or []}
 
 
 @route("POST", "/api/docs/{doc}/image.make")
