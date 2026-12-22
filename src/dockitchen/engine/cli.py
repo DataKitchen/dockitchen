@@ -2671,4 +2671,8 @@ def _main(argv: Optional[list[str]]) -> int:
             raise
         traceback.print_exc()
         print(f"error: {type(e).__name__}: {e}")
+        from dockitchen import cli as top, support
+        if _main_depth == 1 and top._depth <= 1:    # a command run inside another one leaves this to the outer one
+            sys.stdout.flush()
+            support.say_where_to_get_help()
         return BAD

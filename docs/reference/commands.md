@@ -195,7 +195,8 @@ One line per check: the installed version, the workspace, its `requires`, and `o
 pack does not load. A `backends` block follows, one line per model backend and no network call: `claude-cli ok (2.1.346)`,
 `litellm skipped: install dockitchen[litellm]` or `claude-cli failed: <reason>`. `claude-cli` is skipped when `claude` is
 not on PATH and fails when it is broken or older than 2.1.0. Exit 1 when a check fails; a backend counts only when it is `claude-cli` and the writer role
-runs on it, so a skipped or failed `anthropic`, `litellm` or `codex-cli` never changes the exit code.
+runs on it, so a skipped or failed `anthropic`, `litellm` or `codex-cli` never changes the exit code. When a check
+fails, the last line says where to ask for help ([Get help](../how-to/get-help.md)); `--json` leaves it out.
 
 ### `dockitchen leaks`
 
