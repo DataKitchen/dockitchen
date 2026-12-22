@@ -16,6 +16,8 @@ Windows is a preview in 0.5.3: the installer and `dockitchen start` are new ther
 
 ## 1. Run the install line
 
+Have your AI key ready first, or sign in to Claude Code on this computer. DocKitchen does not run without one.
+
 Open a terminal and paste the line for your computer.
 
 On a Mac or Linux, in Terminal:
