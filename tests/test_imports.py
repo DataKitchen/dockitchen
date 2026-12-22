@@ -119,10 +119,11 @@ SRC = PKG.parent
 # 0.5.3 local-site (Task 11): the Live link also shows a laptop server's loopback http page address, and never a Google
 # Doc (page behaviour only).
 # 0.6 D1a: the canvas shows a job running on its document (waitChanged) and the reason a job stopped (jobEnded).
+# 0.6 D1a fix: an open "Run reviews?" question holds the panel's re-render until it is answered (page behaviour only).
 # 0.6 D1a fix: the app's first load no longer draws the cards a second time when a refresh drew them first (page
 # behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "b80a4c685c752210c1c856edc200bdbf30ea3bbb7ac3fab43c16d93dfc3febfe",
+    "flow_canvas.html": "19a27a7fe84ac3e7a9c0b1b18c5c638694684986de11bc5d6a29ae482616fd46",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
