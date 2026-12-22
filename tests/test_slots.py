@@ -63,3 +63,19 @@ def test_quoted_markers_in_code_and_reference_links_are_not_slots():
                        "<!-- p:p2 -->\n```\n# [TODO] fix\n```\n")
     assert open_slots(d) == []
     assert open_slots(Document.parse("<!-- p:p1 -->\nReal note [TODO: date] here, `[TODO]` quoted.\n"))
+
+
+def test_without_slots_takes_the_whole_sentence_lead_in_and_all():
+    from dockitchen.engine.slots import without_slots
+    lead = "Here is what that looks like in practice: [story needed: a real time a team forgot why]."
+    assert without_slots(f"Teams forget. {lead} So write it down.") == ("Teams forget. So write it down.", [lead])
+    # a slot followed by a capital letter is its own sentence; the next one stays
+    assert without_slots("More text. [story needed: a ticket] Then more.") == (
+        "More text. Then more.", ["[story needed: a ticket]"])
+    # mid-sentence: the sentence goes, never half of it
+    assert without_slots("We cut costs by [need the real number here] percent, which matters. Next.")[0] == "Next."
+    assert without_slots("[need the real number here]") == ("", ["[need the real number here]"])
+    assert without_slots("- one\n- [TODO] fill\n- three")[0] == "- one\n- three"
+    # code and links are not slots; no slot, no change
+    assert without_slots("Quote `[TODO]` here. A [Need help?](https://x.io) link.") == (
+        "Quote `[TODO]` here. A [Need help?](https://x.io) link.", [])

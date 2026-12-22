@@ -571,3 +571,78 @@ def test_box_offers_the_revise_that_adds_what_the_destination_needs(page, box_pr
     finally:
         (box_ws.root / "org" / "destinations" / "geoblog.yaml").unlink()
         box_ws.responses.write_text("[]")
+
+
+# ---------- an open slot: Remove the slot (0.6) ----------
+
+LEAD = "Here is what that looks like in practice: [story needed: a real time a team forgot why it made a decision]."
+SLOTTED = (f"# A title\n\n## Intro\n\nTeams forget why. {LEAD} So write it down.\n\n[TODO]\n\n"
+           "## FAQ\n\nA question.\n")
+
+
+def _slotted_doc(f, doc):
+    _cli(f, "new", doc, "--template", "post", "--input", "title=Slotted", "--input", "audience=engineers")
+    jc.add_step(f, "s001", doc=doc, after="seed", action="draft", persona="writers/house", body="Draft.\n")
+    f.responses.write_text(json.dumps([f"<text>{SLOTTED}</text>"]))
+    _cli(f, "run", doc, "s001", "--no-review", "--no-steps")
+    f.responses.write_text("[]")
+
+
+def test_open_slot_refuses_and_remove_the_slot_makes_it_ready(ws):
+    """A draft that honestly leaves a [story needed: ...] slot is refused; Remove the slot takes the sentence (lead-in
+    and all) out as an edit step with no model call, a paragraph that was only a slot goes whole, and the box is Ready."""
+    doc = "pubslot"                      # its own document and server: no order dependence
+    _slotted_doc(ws, doc)
+    with running(ws.root) as app:
+        info = rows(app, doc)
+        page = dest(info, "page")
+        assert page["checks"][0]["ok"] is False and "2 open slots" in page["checks"][0]["text"]
+        assert "Remove the slot" in page["checks"][0]["text"]
+        slots = page["slots"]
+        assert [s["kind"] for s in slots] == ["note", "note"]
+        first, only = slots
+        assert first["removes"] == [LEAD] and only["removes"] == ["[TODO]"]
+        r = post(app, f"/api/docs/{doc}/publish", {"target": "page"})
+        assert r.status == 409 and "open slot" in r.json()["error"]
+        # the MCP's request_publish (and the CLI) go through the same check and say the same
+        code, out, _ = jc.run_json(["publish", doc, "--to", "page", "--dry-run", "--json"], ws.env, ws.root)
+        assert "2 open slots" in out and "Remove the slot" in out
+
+        assert post(app, f"/api/docs/{doc}/slot.remove", {"target": first["id"], "step": "s000"}).status == 409
+        r = post(app, f"/api/docs/{doc}/slot.remove", {"target": first["id"], "step": info["step"]})
+        assert r.status == 200, r.text
+        assert r.json()["taken"] == [LEAD] and r.json()["removed"] == first["id"]
+        assert post(app, f"/api/docs/{doc}/slot.remove", {"target": first["id"]}).status == 400   # no slot left
+        mid = dest(rows(app, doc), "page")
+        assert "1 open slot " in mid["checks"][0]["text"] and [s["id"] for s in mid["slots"]] == [only["id"]]
+        assert post(app, f"/api/docs/{doc}/slot.remove", {"target": only["id"]}).status == 200
+
+        after = rows(app, doc)
+        assert dest(after, "page")["checks"] == [{"ok": True, "text": "Ready"}] and "slots" not in dest(after, "page")
+        text = after["markdown"]
+        assert "Teams forget why. So write it down." in text
+        assert "[" not in text and "in practice" not in text
+        steps = sorted(p.name for p in (ws.docs / doc / "recipe" / "steps").glob("*.md"))
+        assert sum("remove-slot" in n for n in steps) == 2 and not any("revise" in n for n in steps)
+
+
+def test_box_offers_remove_the_slot(page, box_proc, box_ws):
+    """0.6: a refused open slot shows Remove the slot (no model call) with the sentence it takes out; one press records
+    the hand edit and the destination is Ready."""
+    _slotted_doc(box_ws, "slotbox")
+    box = open_box(page, box_proc, "slotbox")
+    pg = opt(box, "Page")
+    assert "open slots waiting on a person" in pg.inner_text()
+    btns = pg.locator(".pubrmslot")
+    assert btns.count() == 2 and "(no model call)" in btns.first.inner_text()
+    assert "Takes out: " + LEAD in pg.inner_text()
+    btns.first.click()
+    page.wait_for_selector(".pubconfirm:has-text('as a hand edit')")
+    page.wait_for_function("() => { const o = [...document.querySelectorAll('.pubpanel .pubopt')]"
+                           ".find((x) => x.textContent.includes('Page')); return o && o.querySelectorAll('.pubrmslot').length === 1; }",
+                           timeout=30000)
+    opt(box, "Page").locator(".pubrmslot").click()
+    page.wait_for_function("() => { const o = [...document.querySelectorAll('.pubpanel .pubopt')]"
+                           ".find((x) => x.textContent.includes('Page')); return o && o.textContent.includes('Ready'); }",
+                           timeout=30000)
+    assert opt(box, "Page").locator(".pubrmslot").count() == 0
