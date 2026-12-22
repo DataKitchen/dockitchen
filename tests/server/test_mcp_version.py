@@ -292,7 +292,7 @@ def test_schemas_carry_the_version():
         assert ("version" in required) == (name in ("edit", "rebuild", "pick_version")), name   # pick_version's is what to pick
     served_tools = {t["name"]: t["inputSchema"] for t in mcp_tools.listing(versioned=True)}
     writes = {"draft", "run_step", "review", "apply_points", "branch", "loop", "replay", "add_image", "make_image",
-              "remove_image", "request_publish", "edit", "rebuild"}
+              "remove_image", "request_publish", "edit", "rebuild", "revert"}
     neutral = {"claim", "unclaim", "comment_reply", "comment_resolve"}       # take a version, do not need one
     for name in writes:
         assert "version" in served_tools[name]["required"], name

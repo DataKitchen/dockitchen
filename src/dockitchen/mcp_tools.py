@@ -491,7 +491,8 @@ def _rebuild_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict
     if not chosen:
         raise ArgError("nothing to rebuild: the document has no open comments; add one (comment_add), or name the "
                        "comments to apply")
-    return ([["add", doc, "revise", "--scope=document", f"--after={head}", "--body-file={file:comments.md}"],
+    return ([["add", doc, "revise", "--scope=document", f"--after={head}", "--set", "comments=" + json.dumps(chosen),
+              "--body-file={file:comments.md}"],
              _then_run(doc), *[["comment", "resolve", doc, cid] for cid in chosen]],
             {"comments.md": _comments_text([open_[c] for c in chosen])})
 
@@ -542,11 +543,19 @@ _TOOLS = [
     Tool("show_template", "A template's inputs, steps and review panel.",
          _obj({"template": _s(DOC, "the template's name")}, ("template",)),
          lambda a: [["template", "show", a["template"]]], job=False, read_only=True),
-    Tool("diff", "The change a step made (against the step before it), or the difference between two steps.",
-         _obj({"doc": A_DOC, "a": A_STEP, "b": _s(STEP, "a second step (optional)")}, ("doc", "a")),
-         lambda a: [["diff", a["doc"], a["a"], *([a["b"]] if a.get("b") else [])]], job=False, read_only=True),
-    Tool("review_points", "A review step's numbered points: for each, who made it, its number, severity, its text "
-         "and whether the meta-reviewer picked it. A point with needs_person: true (web: true) comes from a reviewer "
+    Tool("diff", "The change a step made (against the step before it), or the difference between two steps. With "
+         "paragraphs: true, paragraph by paragraph: `paragraphs` is a list of {para, kind (changed, added, deleted or "
+         "moved), old, new, causes}; a table, a code block or an image is one whole block (`block`). `causes` is "
+         "what is known for free: the comment a change on a commented paragraph came from, the point of an apply "
+         "step that applied one change, a hand edit (and who), or the step a revert reverted; empty when unknown. "
+         "Show the changes to the person before a revert.",
+         _obj({"doc": A_DOC, "a": A_STEP, "b": _s(STEP, "a second step (optional)"),
+               "paragraphs": _bool("paragraph by paragraph, with causes (default: the text diff)")}, ("doc", "a")),
+         lambda a: [["diff", a["doc"], a["a"], *([a["b"]] if a.get("b") else []),
+                     *_flag("paragraphs", a.get("paragraphs"))]], job=False, read_only=True),
+    Tool("review_points", "A review step's numbered points: for each, who made it, its number, severity, its text, "
+         "whether the meta-reviewer picked it, and settled: true when a revert on the current version took it back "
+         "(it stays out: do not apply it again unless the person asks). A point with needs_person: true (web: true) comes from a reviewer "
          "that read web pages: it is never applied on its own, and only a person's pick applies it (held: true means "
          "the meta-reviewer would have picked it). Read these to choose what apply_points applies.",
          _obj({"doc": A_DOC, "step": _s(STEP, "a review step's id (from status, or the review job's result)")},
@@ -678,6 +687,21 @@ _TOOLS = [
                "step": A_SHOWN}, ("doc", "target")),
          lambda a: [["remove-image", a["doc"], f"--target={a['target']}", *_opt("after", a.get("step"))]],
          job=False, read_only=False),
+    Tool("revert", "Take back changes a step made, as the app's Revert paragraph and Revert whole step do: one new "
+         "revert step with no model call, at once (answers its step and what it reverted). Only on the current "
+         "version: `step` must be the document's `main` step; older steps and other versions are refused. Name the "
+         "paragraphs (from diff with paragraphs: true) or all: true. A change whose review point changed other "
+         "paragraphs takes them back too. The points it takes back are settled (review_points shows settled: true; "
+         "a rebuild or a replay leaves them out) and the comments declined (outcome: declined). Undo is a revert of "
+         "the revert step: it puts them back. Ask before you run it.",
+         _obj({"doc": A_DOC, "step": _s(STEP, "the step whose changes to take back: the current version"),
+               "paragraphs": {"type": "array", "items": _s(ELEMENT, "a changed paragraph's id, such as p3"),
+                              "maxItems": 200, "description": "the changes to take back (give these or all)"},
+               "all": _bool("every change of the step (Revert whole step)")}, ("doc", "step")),
+         lambda a: [["revert", a["doc"], a["step"], *(["--all"] if a.get("all") else
+                                                       [f"--paragraph={p}" for p in a.get("paragraphs") or []]),
+                     *_opt("after", a.get("version"))]],
+         job=False, read_only=False),
     Tool("request_publish", "Publish the document at once: the request is pinned to a step and to the document's text "
          "as it is now, and on a server it runs as a background job (returns a job id; poll job_status, then read "
          "job_result). A document changed since is refused. A website repo is pushed only when the server's "
@@ -712,10 +736,15 @@ _TOOLS = [
               ("doc", "id", "body")),
          lambda a: [["comment", "reply", a["doc"], a["id"], "--body-file={file:body.md}"]], job=False,
          read_only=False, files=_body("body"), in_files=("body",)),
-    Tool("comment_resolve", "Mark a comment resolved.",
+    Tool("comment_resolve", "Mark a comment resolved. outcome: declined says the person kept the old text instead "
+         "(a comment already resolved by a rebuild takes it too, and keeps its resolution); done, made as asked.",
          _obj({"doc": A_DOC, "id": _s(COMMENT, "the comment's id"),
-               "note": {"type": "string", "maxLength": 2000, "description": "how it was resolved"}}, ("doc", "id")),
-         lambda a: [["comment", "resolve", a["doc"], a["id"], *_opt("note", a.get("note"))]], job=False,
+               "note": {"type": "string", "maxLength": 2000, "description": "how it was resolved"},
+               "outcome": {"type": "string", "enum": ["done", "declined"],
+                           "description": "declined: the person chose to keep the old text; done: made as asked"}},
+              ("doc", "id")),
+         lambda a: [["comment", "resolve", a["doc"], a["id"], *_opt("note", a.get("note")),
+                     *_opt("outcome", a.get("outcome"))]], job=False,
          read_only=False),
     Tool("claim", "Claim a document: tell others you are working on it.",
          _obj({"doc": A_DOC, "note": {"type": "string", "maxLength": 500, "description": "what you are doing"},
@@ -759,8 +788,8 @@ _add_versions()
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
 SERVER_JOBS = ("request_publish",)     # a request only locally; a job when the server's executor takes it (Task 24)
 STOP_ON_STOP = ("edit", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
-READ_AT_ONCE = ("add_image", "remove_image", "new_document")     # answer at once and change the document: they carry `url`
-WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image")    # sync tools that would change what a running job works on
+READ_AT_ONCE = ("add_image", "remove_image", "new_document", "revert")     # answer at once and change the document: they carry `url`
+WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image", "revert")    # sync tools that would change what a running job works on
 
 
 def schema_of(tool: Tool, versioned: bool = False) -> dict:

@@ -7,7 +7,8 @@ medium or low; medium when untagged), whether the meta-reviewer picked it (its `
 its text on one line, and `[web: needs a person]` for a point by a reviewer that read the web (never applied on its
 own). Read-only. A person or an agent reads this to choose points for `apply-review`, whose body is
 the chosen points' text, one per line. With --json: `step`, `doc`, `points: [{reviewer, number, severity, text,
-picked, web, needs_person, held}]`, `picked: [<the meta-reviewer's picked lines>]`, `held: [<its picks that wait for a
+picked, web, needs_person, held, settled}]` (settled, 0.6.1: a revert on the current version took
+the point back; it stays out of a rebuild and a replay), `picked: [<the meta-reviewer's picked lines>]`, `held: [<its picks that wait for a
 person>]`.
 """
 from __future__ import annotations
@@ -96,6 +97,11 @@ def read(doc: str, step: str) -> tuple[list[dict], list[str]]:
         picked = [ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()]
     from dockitchen.engine.reviews import web_reviewers
     web, waiting = web_reviewers(run), held(doc, step)
+    try:            # a revert on the current version took these points back (0.6.1): they stay out
+        from dockitchen.changes import settled_points
+        settled = {pt for rv, pt in settled_points(doc) if rv == step}
+    except Exception:  # noqa: BLE001 - a chain that cannot be read settles nothing
+        settled = set()
     points = []
     for r in sorted((run / "reviews").glob("*.md")):
         for p in parse_points(r.read_text(encoding="utf-8"), r.stem):
@@ -105,7 +111,9 @@ def read(doc: str, step: str) -> tuple[list[dict], list[str]]:
                            # a reviewer that read the web: never applied on its own; `held`: the meta-reviewer
                            # would have picked it, and it waits for a person
                            "web": p.reviewer in web, "needs_person": p.reviewer in web,
-                           "held": is_picked(p.reviewer, p.number, text, waiting, label)})
+                           "held": is_picked(p.reviewer, p.number, text, waiting, label),
+                           "settled": f"{label} {p.number}".lower() in settled
+                           or f"{p.reviewer} {p.number}".lower() in settled})
     return points, picked
 
 
@@ -118,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     points, picked = read(a.doc, a.step)
     for p in points:
         print(f"{p['reviewer']} {p['number']} [{p['severity']}]{' picked' if p['picked'] else ''}"
+              f"{' settled (reverted: it stays out)' if p.get('settled') else ''}"
               f"{' [web: needs a person]' if p['needs_person'] else ''} {p['text']}")
     if not points:
         print("no points: the reviewers asked for no changes")

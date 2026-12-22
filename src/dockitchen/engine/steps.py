@@ -15,7 +15,7 @@ from dockitchen.engine import ids, memo
 from dockitchen.engine.config import doc_paths
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
-           "guard", "score", "judge", "plugin"]
+           "guard", "score", "judge", "plugin", "revert"]
 SCOPES = ["title", "heading", "paragraph", "image", "subsection", "section", "document"]
 KEY_ORDER = ["id", "after", "action", "scope", "target", "persona", "model", "reviewers",
              "from_review", "run", "reproducible", "position", "publisher", "backend", "base", "against", "plugin"]

@@ -475,6 +475,8 @@ def _text_action(r: _Run, backend) -> Document:
     reviews = None
     web = set()
     if st.action == "apply-review":
+        _settled_out(r)
+        st = r.step
         reviews = _review_texts(r.doc, st.from_review)
         if reviews is None:
             raise RuntimeError(f"review {st.from_review} has not run")
@@ -908,6 +910,33 @@ def _edit(r: _Run) -> Document:
     _replace_scope(d, st, new)
     _finish_ids(r, d)
     return d
+
+
+def _revert(r: _Run) -> Document:
+    """A revert step (0.6.1, engine/revert.py): its ops on the parent's document, no model call."""
+    from dockitchen.engine import revert
+    r.prompt = "(revert step: no model call)\n"
+    r.output = r.step.body
+    try:
+        d = revert.apply(r.parent, revert.ops_of(r.step.body), sha, _target_text, r.lines)
+    except ValueError as e:
+        reason, detail = e.args if len(e.args) == 2 else ("output-error", str(e))
+        raise _Stopped(reason, detail)
+    _finish_ids(r, d)
+    return d
+
+
+def _settled_out(r: _Run) -> None:
+    """Replay of an apply step leaves out the points a revert after it settled (0.6.1): they do not come back."""
+    from dockitchen.engine import revert
+    st = r.step
+    out = {p for _, p in revert.settled_points(r.doc, st)}
+    if not out:
+        return
+    st = copy.copy(st)
+    st.body = revert.without_points(st.body, (st.extra or {}).get("picks"), out)
+    r.step = st
+    r.lines.append("left out (settled by a revert): " + ", ".join(sorted(out)))
 
 
 def _reuse_prior(r: _Run, fresh: bool, reproducible: bool) -> Optional[Document]:
@@ -1553,6 +1582,8 @@ def run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
             d = _review(r, backend)
         elif step.action == "edit":
             d = _edit(r)
+        elif step.action == "revert":
+            d = _revert(r)
         elif step.action == "guard":
             d = _guard(r)
         elif step.action == "score":

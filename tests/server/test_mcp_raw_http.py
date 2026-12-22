@@ -149,7 +149,8 @@ def test_every_tool_of_the_brief_is_there():
         "workspace", "list_documents", "status", "open_document", "list_templates", "show_template", "diff", "review_points",
         "new_document", "draft", "run_step", "review", "apply_points", "branch", "loop", "replay", "pick_version",
         "request_publish", "unpublish", "comment_add", "comment_list", "comment_reply", "comment_resolve", "claim", "unclaim",
-        "claims", "job_status", "job_result", "job_cancel", "add_image", "make_image", "remove_image", "edit", "rebuild"}
+        "claims", "job_status", "job_result", "job_cancel", "add_image", "make_image", "remove_image", "edit", "rebuild",
+        "revert"}
 
 
 def test_ping(client):
@@ -249,7 +250,8 @@ def test_review_points_tool_is_read_only(client, ws):
     obj = r["structuredContent"]
     assert obj["step"] == step and obj["picked"] == ["1. Cut the intro."]
     assert obj["points"] == [{"reviewer": "editor", "number": 1, "severity": "high", "text": "Cut the intro.",
-                              "picked": True, "web": False, "needs_person": False, "held": False}]
+                              "picked": True, "web": False, "needs_person": False, "held": False,
+                              "settled": False}]
     assert tree(ws.root) == before
     bad = client.tool("review_points", doc="alpha", step="s001")       # a draft, not a review
     assert bad["isError"] is True and "not a review" in bad["structuredContent"]["error"]

@@ -22,6 +22,8 @@
     POST /api/docs/{doc}/image.remove          remove-image --target [--after]          -> {step, path, removed}
     POST /api/docs/{doc}/slot.remove           remove-slot --target [--after] | remove-image (a placeholder)
                                                                                     -> {step, path, removed, taken}
+    POST /api/docs/{doc}/revert                revert <step> --all | --paragraph P ... [--after V] (0.6.1)
+                                                                -> {step, reverted, settled, declined, ...}
     POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
@@ -336,8 +338,9 @@ def rebuild(req: Request) -> dict:
                    f"--body-file={{file:edit-{n}.md}}"], ["run", doc, "{step}"]]
     if ids:
         files["comments.md"] = _comments_text(doc, ids)
+        # the comment ids, kept on the step (`comments`, 0.6.1): "Changes in this step" names each change's comment
         calls += [["add", doc, "revise", "--scope=document", *(["--after={step}"] if calls else []),
-                   "--body-file={file:comments.md}"], ["run", doc, "{step}"]]
+                   "--set", "comments=" + json.dumps(ids), "--body-file={file:comments.md}"], ["run", doc, "{step}"]]
         calls += [["comment", "resolve", doc, cid] for cid in ids]      # done once the revise has run
         model_steps += 1
     if picks is not None and not reapply:
@@ -702,6 +705,36 @@ def slot_remove(req: Request) -> dict:
         raise ApiError(409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400, err)
     return {"step": out.get("step"), "path": out.get("path"), "removed": out.get("removed"),
             "taken": out.get("taken") or []}
+
+
+@route("POST", "/api/docs/{doc}/revert")
+def revert(req: Request) -> dict:
+    """`{step, paragraphs?: [id], all?: true, version?}` -> `{step, reverted, settled, unsettled, declined,
+    reopened}` (0.6.1): take back changes of `step` as one revert step, no model call (`dockitchen revert`). Only on
+    the current version: `step` must be it (409 otherwise, and when `version`, the version the canvas read, is no
+    longer current); 409 while a job runs on the document."""
+    doc, b = _doc(req), _body(req)
+    step = _ident("step", b.get("step"))
+    every, paras = b.get("all"), b.get("paragraphs")
+    if every is not None and not isinstance(every, bool):
+        raise ApiError(400, "all must be true or false")
+    if paras is not None and (not isinstance(paras, list) or len(paras) > MAX_EDITS):
+        raise ApiError(400, f"paragraphs must be a list of at most {MAX_EDITS} paragraph ids")
+    paras = list(dict.fromkeys(_ident("paragraph", p, ELEMENT) for p in paras or []))
+    if bool(every) == bool(paras):
+        raise ApiError(400, "Give the paragraphs to revert, or all: true.")
+    shown = None if b.get("version") is None else _ident("step", b.get("version"))
+    argv = ["revert", doc, step, *(["--all"] if every else [f"--paragraph={p}" for p in paras]),
+            *([f"--after={shown}"] if shown else [])]
+    _no_live_job(doc)                   # the revert step would go on top of steps a running job is changing
+    out = bridge.run_cli(argv, raise_on_error=False)
+    if "error" in out:
+        err = str(out["error"])
+        conflict = re.search(r"not the current version|the draft changed|checked out|is not in the document|"
+                             r"changed since", err)
+        raise ApiError(409 if conflict or out.get("code") == 1 else 400, err)
+    return {k: out.get(k) for k in ("step", "path", "reverts", "reverted", "settled", "unsettled", "declined",
+                                    "reopened")}
 
 
 @route("POST", "/api/docs/{doc}/image.make")

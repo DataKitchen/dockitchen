@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "diff",
- "description": "`dockitchen diff <doc> <a> [<b>] --json`: a step's diff, or a unified diff of two steps' documents.",
+ "description": "`dockitchen diff <doc> <a> [<b>] [--paragraphs] --json`: a step's diff, or a unified diff of two steps' documents; with --paragraphs, paragraph by paragraph.",
  "type": "object",
  "properties": {
   "code": {
@@ -35,6 +35,80 @@
   "diff": {
    "type": "string",
    "description": "the diff text"
+  },
+  "paragraphs": {
+   "type": "array",
+   "description": "--paragraphs (0.6.1): each change, in document order",
+   "items": {
+    "type": "object",
+    "properties": {
+     "para": {
+      "type": "string",
+      "description": "the paragraph's id (a deleted one's old id)"
+     },
+     "kind": {
+      "enum": [
+       "changed",
+       "added",
+       "deleted",
+       "moved"
+      ]
+     },
+     "old": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "new": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "block": {
+      "enum": [
+       "table",
+       "code",
+       "image",
+       "heading",
+       "title"
+      ],
+      "description": "shown whole, never word by word; left out for text"
+     },
+     "old_id": {
+      "type": "string",
+      "description": "its id before, when it differs"
+     },
+     "causes": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "enum": [
+          "comment",
+          "point",
+          "edit",
+          "revert"
+         ]
+        }
+       },
+       "required": [
+        "kind"
+       ],
+       "description": "what caused it, known for free: a comment ({id, author, body, outcome?}), a review point ({review, point, text, sev}), a hand edit ({by}) or a revert ({step})"
+      }
+     }
+    },
+    "required": [
+     "para",
+     "kind",
+     "old",
+     "new",
+     "causes"
+    ]
+   }
   }
  },
  "required": [
