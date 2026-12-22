@@ -51,6 +51,43 @@ def test_release_workflow_jobs_in_order_and_least_privilege():
     assert "--notes-file" in release and "CHANGELOG.md" in release and "dist/*" in release
 
 
+
+def test_release_is_verifiable():
+    """B4: PyPI attestations stay on; the release attaches a CycloneDX SBOM and SHA256SUMS; the SBOM is kept out of
+    dist/, which goes to PyPI whole."""
+    wf = yaml.safe_load(RELEASE)
+    jobs = wf["jobs"]
+    publish = next(s for s in jobs["pypi"]["steps"] if s.get("uses", "").startswith("pypa/gh-action-pypi-publish"))
+    assert str(publish.get("with", {}).get("attestations", True)).lower() == "true"
+    build = jobs["build"]["steps"]
+    sbom = next(s for s in build if "cyclonedx-py" in s.get("run", ""))
+    assert re.search(r"--from cyclonedx-bom==\d+\.\d+\.\d+ ", sbom["run"])      # a pinned tool
+    assert "--frozen" in sbom["run"] and "--no-dev" in sbom["run"] and "sbom/" in sbom["run"]
+    assert "dist/" not in sbom["run"].replace("dist/*.whl", "")
+    uploads = {s["with"]["name"]: s["with"]["path"] for s in build if "upload-artifact" in s.get("uses", "")}
+    assert uploads == {"dist": "dist/", "sbom": "sbom/"}
+    assert [s["with"]["name"] for s in jobs["pypi"]["steps"] if "download-artifact" in s.get("uses", "")] == ["dist"]
+    release = "\n".join(s.get("run", "") for s in jobs["github-release"]["steps"])
+    assert "sha256sum" in release
+    create = release[release.index("gh release create"):]
+    assert "sbom/*" in create and "SHA256SUMS" in create
+    assert jobs["github-release"]["permissions"] == {"contents": "write"}
+
+
+def test_scorecard_workflow_is_pinned_and_least_privilege():
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "scorecard.yml").read_text(encoding="utf-8"))
+    assert wf[True]["push"] == {"branches": ["main"]} and wf[True]["schedule"]
+    assert wf["permissions"] == {} and "env" not in wf and "defaults" not in wf
+    (job,) = wf["jobs"].values()
+    assert job["permissions"] == {"security-events": "write", "id-token": "write", "contents": "read",
+                                  "actions": "read"}
+    uses = [s["uses"] for s in job["steps"]]
+    assert all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u) for u in uses), uses
+    scorecard = next(s for s in job["steps"] if s["uses"].startswith("ossf/scorecard-action@"))
+    assert scorecard["with"]["publish_results"] is True
+    assert any(u.startswith("github/codeql-action/upload-sarif@") for u in uses)
+    assert not any("run" in s for s in job["steps"])     # Scorecard refuses to publish from a job with run steps
+
 def _run_build_step_script(tmp_path: Path, ref_name: str) -> subprocess.CompletedProcess:
     """Run the build job's version-check step as written, in a folder holding copies of the files it reads."""
     wf = yaml.safe_load(RELEASE)
