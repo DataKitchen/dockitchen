@@ -40,6 +40,9 @@ def ws(tmp_path_factory):
                  settings={"path": "out/local-{slug}.md"})
     _destination(f, "linkedin", label="LinkedIn", preview="linkedin", settings={"path": "out/li-{slug}.md"})
     _destination(f, "bare", label="No path")                                      # `file` without its required path
+    _destination(f, "broken", label="Broken", runs="local", settings={"path": "out/blocker/{slug}.md"})   # fails when it runs:
+    (f.root / "out").mkdir(exist_ok=True)
+    (f.root / "out" / "blocker").write_text("a file where the folder would go\n")                  # out/blocker is a file
     _cli(f, "new", DOC, "--template", "post", "--input", "title=Pub box", "--input", "audience=engineers")
     jc.add_step(f, "s001", doc=DOC, after="seed", action="draft", persona="writers/house", body="Draft.\n")
     f.responses.write_text(json.dumps([f"<text>{jc.DRAFT}</text>"]))
@@ -175,6 +178,16 @@ def test_queue_destination_publishes_as_a_job_on_a_server(app, ws):
     assert requests(ws) == []
 
 
+def test_a_failed_publish_shows_in_the_history_with_its_reason(app, ws):
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "broken", "version": rows(app)["version"]})
+    assert r.status == 200, r.text
+    st = wait_done(app, r.json()["job"])
+    assert st["status"] in ("failed", "done") and st.get("code") != 0
+    first = rows(app)["history"][0]
+    assert first["failed"] is True and first["label"] == "Broken" and first["at"]
+    assert first["error"] and "DOCKITCHEN_TRUST" not in first["error"] and len(first["error"]) <= 300
+
+
 def test_direct_destination_publishes_as_job_then_status_updates(app, ws):
     r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "notes": "slug: from-the-box",
                                                "version": rows(app)["version"]})
@@ -204,6 +217,9 @@ def box_ws(tmp_path_factory):
                  settings={"path": "out/local-{slug}.md"})
     _destination(f, "linkedin", label="LinkedIn", preview="linkedin", settings={"path": "out/li-{slug}.md"})
     _destination(f, "bare", label="No path")
+    _destination(f, "broken", label="Broken", runs="local", settings={"path": "out/blocker/{slug}.md"})
+    (f.root / "out").mkdir(exist_ok=True)
+    (f.root / "out" / "blocker").write_text("a file where the folder would go\n")
     long = "\n\n".join(f"Paragraph {i} about the thing, with a [link](https://example.com) and **bold** words." for i in range(60))
     (f.docs / jc.DOC / "recipe").mkdir(exist_ok=True)
     _cli(f, "new", "long-one", "--template", "post", "--input", "title=Long")
@@ -571,3 +587,20 @@ def test_box_offers_the_revise_that_adds_what_the_destination_needs(page, box_pr
     finally:
         (box_ws.root / "org" / "destinations" / "geoblog.yaml").unlink()
         box_ws.responses.write_text("[]")
+
+
+def test_plain_reads_a_missing_setting():
+    from dockitchen.app.api.publish import plain
+    out = plain("error: publish s261221192605-pat: page_draft needs setting: topic", "Acme answer")
+    assert out == "Acme answer needs a topic setting: add \"topic: ...\" in Notes and publish again."
+
+
+def test_box_shows_a_failed_publish_and_why(page, box_proc):
+    box = open_box(page, box_proc)
+    opt(box, "Broken").locator("input").check()
+    box.locator(".pubgo").click()
+    box.locator('[data-f="yes"]').click()
+    row = box.locator(".publist .pubrow.fail").first
+    row.wait_for(timeout=60000)
+    text = row.inner_text()
+    assert text.startswith("Did not publish") and "to Broken: " in text and "DOCKITCHEN_TRUST" not in text
