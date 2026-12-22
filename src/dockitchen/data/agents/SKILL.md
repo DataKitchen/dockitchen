@@ -30,7 +30,8 @@ Call `workspace` once at the start of a session. This skill is version 0.5.4.
 ## Rules that always apply
 
 - **Plan, cost, go.** Every model call spends the team's budget. Before a tool that makes model calls (`draft`,
-  `run_step`, `review`, `apply_points`, `rebuild`, `make_image`), say how many calls it makes. `branch`, `loop` and
+  `run_step`, `review`, `apply_points`, `rebuild`, `make_image`), say how many calls it makes. `draft` is never one
+  call: its count includes the template's automatic reviews (`draft_calls` from `new_document`). `branch`, `loop` and
   `replay` take `yes: false` first: show the plan and its model-call count, and call again with `yes: true` only after
   the user says go. Never pass `yes: true` unasked.
 - **Never decide for the user.** The user picks the review points to apply, which version to keep, and what to do at
@@ -108,8 +109,9 @@ template, and **Save as template…** makes a new one.
 Every document starts from a template. Pick it from the user's words (`list_templates`; ask only if it is unclear),
 call `show_template` for its inputs, map what they said to those inputs (`title`, the brief or notes, links ...), and
 ask only for missing required ones. Choose a short kebab-case name. Then call `new_document` with `doc`, `template`
-and `inputs`. It writes the brief and makes no model call. Its answer says what a first draft costs; quote that, never
-a number from memory, and call `draft` only after the user says go.
+and `inputs`. It writes the brief and makes no model call. Its answer's `draft_calls` is what a first draft costs,
+the template's automatic reviews included; quote that, never a number from memory, and call `draft` only after the
+user says go. The `draft` job's answer gives the same total as `estimate_calls`.
 
 A first draft is followed by a review round on its own: the template's steps after the draft (images, checks), the
 document's reviewers, then the meta-reviewer, which picks the points worth applying and makes a new version from them.
