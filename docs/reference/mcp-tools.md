@@ -48,7 +48,7 @@ It has 34 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `claim` | Claim a document: tell others you are working on it. | `doc`, `note` (optional), `hours` (optional), `force` (optional), `version` (optional) | no | at once |
 | `unclaim` | Remove a claim on a document. | `doc`, `force` (optional), `version` (optional) | no | at once |
 | `claims` | Every claim in the workspace. | none | yes | at once |
-| `job_status` | A background job's status (running, done, failed or lost) and its last log lines. | `job` | yes | at once |
+| `job_status` | A background job's status (running, done, failed or lost), its last log lines, and while it runs its `phase` in plain words ("Reviewing (2 of 3)", "Applying 4 points") and progress. | `job` | yes | at once |
 | `job_result` | A finished job's result: the JSON object of its last command (its step, path, lines). | `job` | yes | at once |
 | `job_cancel` | Cancel a queued or running background job: a queued one never runs; a running one is stopped and the steps it had not finished are dropped. | `job` | no | at once |
 <!-- END tools -->
