@@ -51,6 +51,12 @@ it. Already use Python? `uv tool install --python 3.12 dockitchen` works too, or
 
 More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockitchen/how-to/install-on-your-laptop/).
 
+## What leaves your computer
+
+Your text, templates and prompts go only to the AI provider you choose. DocKitchen sends no telemetry: no usage data,
+no crash reports, no update check. It talks only to the places you set up, such as your AI provider, a Git remote or a
+publishing destination. See [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+
 ## What makes it different
 
 - **Templates carry the rules.** A template holds the structure, the house voice, the checks a page must pass and
@@ -93,8 +99,13 @@ try another version.
 ## Links
 
 - [Documentation](https://datakitchen.github.io/dockitchen/)
+- [Get help](https://datakitchen.github.io/dockitchen/how-to/get-help/): ask in
+  [Discussions](https://github.com/DataKitchen/dockitchen/discussions), report bugs in
+  [Issues](https://github.com/DataKitchen/dockitchen/issues). See
+  [SUPPORT.md](https://github.com/DataKitchen/dockitchen/blob/main/SUPPORT.md).
 - [Start from the example workspace](https://datakitchen.github.io/dockitchen/how-to/start-from-the-example/)
-- [Contributing](https://github.com/DataKitchen/dockitchen/blob/main/CONTRIBUTING.md)
+- [Contributing](https://github.com/DataKitchen/dockitchen/blob/main/CONTRIBUTING.md) and the
+  [Code of Conduct](https://github.com/DataKitchen/dockitchen/blob/main/CODE_OF_CONDUCT.md)
 - [Security](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md): what DocKitchen touches, and how to
   report a problem. It sends no telemetry.
 - [Changelog](https://github.com/DataKitchen/dockitchen/blob/main/CHANGELOG.md)

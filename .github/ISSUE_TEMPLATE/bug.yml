@@ -33,6 +33,31 @@ body:
     attributes:
       label: Where you ran it
       options: [Web app on my computer (dockitchen start), Team server (dockitchen serve), Claude Code over MCP, Command line, Other]
+  - type: dropdown
+    id: model
+    attributes:
+      label: AI model provider
+      description: The model DocKitchen uses (Settings, AI model card, or `dockitchen connect model`).
+      options: [Anthropic key, OpenAI key, Google Gemini key, Claude Code signed in on this computer, Other]
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed it
+      options: [One-line installer, uv tool install, pip, Other]
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `dockitchen doctor`
+      description: Run it in the same folder where the problem happens and paste what it prints.
+      render: text
+  - type: textarea
+    id: start
+    attributes:
+      label: Terminal output of `dockitchen start`
+      description: >-
+        If you use the app on your computer, the terminal where you ran `dockitchen start` shows the server's
+        messages. Paste the lines from around the time of the problem.
+      render: text
   - type: markdown
     attributes:
       value: Leave out model keys, tokens and private document text. A security problem goes through private reporting (see SECURITY.md), not an issue.
