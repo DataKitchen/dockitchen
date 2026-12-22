@@ -1779,7 +1779,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const tabs = document.getElementById('itabs'); tabs.replaceChildren();
     (n.tabs || []).forEach((t, i) => { const b = el('button', null, t.label); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'ibody'); b.onclick = () => show(n, i); tabs.append(b); });
     show(n, 0); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
-    cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null });
+    if (!quiet) document.getElementById('confirm').hidden = true;   // a box opened now cancels a Rebuild confirm still waiting
+    cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null, quiet: !!quiet });
   }
   // Writers do not need file paths (Task 48e): the meta line is "Step 2 · Input", and the box's files (its own, the one
   // a comment on this tab changes) sit behind the header's Details toggle, closed by default and remembered per browser.
@@ -2018,7 +2019,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // ---- Inline editing (2026-12-01) ----
   // The latest draft's paragraphs, headings and title are contenteditable. Each changed block is one doc in the page's
   // "edits" collection: {doc, node, step, run, pid, scope, base, text, by, at, status}; base and text are Markdown.
-  // Unfocused, an edited block shows a word diff against the draft (green = added, red strikethrough = removed).
+  // Unfocused, an edited block shows a word diff against the draft (green = added, red strikethrough = removed;
+  // a block mostly rewritten shows its old text struck through, then the new, each whole: see diffView).
   // On Rebuild each edit becomes an `edit` step (no model call); see the canvas procedure.
   let EDITS = [], pendingShow = false;
   const EDITOLD = {};
@@ -2085,10 +2087,26 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       else if (L[i + 1][j] >= L[i][j + 1]) ops.push(['del', A[i++]]); else ops.push(['ins', B[j++]]);
     }
     while (i < N) ops.push(['del', A[i++]]); while (j < M) ops.push(['ins', B[j++]]);
-    const frag = document.createDocumentFragment(); let prev = null, leaf = null;
-    for (const [op, tk] of ops) {
+    const frag = document.createDocumentFragment();
+    // most of the block rewritten (fewer than half its words kept): the old text struck through, then the new one, each
+    // whole. A word diff of a rewrite keeps the small words both share ("a", "the") and reads as a jumble.
+    const words = (T) => T.filter((x) => x.t !== '¶').length, kept = ops.filter(([op, tk]) => op === 'eq' && tk.t !== '¶').length;
+    if (kept * 2 < Math.max(words(A), words(B))) {
+      if (N) { const d = el('del', 'ed-del'); d.title = title; d.append(inlineText(oldSrc)); frag.append(d); }
+      if (N && M) frag.append(' ');
+      if (M) { const m = el('mark', 'ed-ins'); m.title = title; m.append(inlineText(newSrc)); frag.append(m); }
+      return frag;
+    }
+    // a small edit, word by word: each changed stretch shows its old words, then its new words (not interleaved)
+    const runs = []; for (let k = 0; k < ops.length;) {
+      if (ops[k][0] === 'eq') { runs.push(ops[k++]); continue; }
+      const run = []; while (k < ops.length && ops[k][0] !== 'eq') run.push(ops[k++]);
+      runs.push(...run.filter((o) => o[0] === 'del'), ...run.filter((o) => o[0] === 'ins'));
+    }
+    let prev = null, leaf = null;
+    for (const [op, tk] of runs) {
       if (tk.t === '¶') { if (op === 'del') frag.append(el('del', 'ed-del', '¶')); else frag.append(el('br'), el('br')); prev = null; continue; }
-      const sp = tk.sp && frag.childNodes.length ? ' ' : '';
+      const sp = (tk.sp || (prev && prev.op === 'del' && op === 'ins')) && frag.childNodes.length ? ' ' : '';   // "old new", never "oldnew"
       if (prev && prev.op === op && prev.f === tk.f) { if (leaf) leaf.append(sp + tk.t); else frag.append(sp + tk.t); continue; }
       if (sp) frag.append(' ');
       const chain = (tk.f ? tk.f.split('|') : []).map(fmtEl);

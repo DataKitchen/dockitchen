@@ -12,6 +12,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   canvas says so and holds changes: the text is not editable, and comments, Rebuild and Delete wait until it ends.
 - Added: the server checks its model credential with one small call when it starts and each day, and tells the
   `subscription_expiring` notify rules when the provider refuses it.
+- Fixed: the "Rebuild with these changes?" confirm no longer stays open behind the Publish box. Opening Publish…, or
+  a box on the canvas, cancels it; the unsent changes stay for the next Rebuild.
+- Fixed: a hand edit that rewrites most of a paragraph shows the old text struck through, then the new text, each
+  whole, instead of a word-by-word jumble. A small edit still marks words, each changed stretch old words then new.
 
 ## 0.5.4 (2026-12-21)
 
