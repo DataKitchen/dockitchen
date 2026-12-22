@@ -1074,7 +1074,7 @@ def reviewer_info() -> dict[str, str]:
     insider") or its first sentence."""
     out = {}
     for p in listing("personas", "reviewers/*.md"):
-        lines = [ln.strip() for ln in p.read_text().splitlines() if ln.strip() and not ln.lower().startswith("sees-images")]
+        lines = [ln.strip() for ln in p.read_text().splitlines() if ln.strip() and not ln.lower().startswith(("sees-images", "web:"))]
         head = next((ln.lstrip("# ").strip() for ln in lines if ln.startswith("#")), "")
         head = head.split(":", 1)[1].strip() if ":" in head else head
         body = next((ln for ln in lines if not ln.startswith("#")), "")

@@ -122,7 +122,7 @@ SRC = PKG.parent
 # 0.6 D1: a box the person opens cancels a waiting Rebuild confirm; a mostly rewritten paragraph shows old then new (display only).
 # 0.6 D1c: after an applied review, Your picks start from the person's applied list (`applied`) and say so (page behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "0ff64e356cd732478247aa994522e67355827f87c91693752dda911ed28c6f83",
+    "flow_canvas.html": "9368be41b9414fac29781e3dde0f86acd466114d7c5e1978c62f044e622bba6d",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

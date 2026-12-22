@@ -4,9 +4,11 @@
 
 One row per point, by reviewer name: who made it, its number in that reviewer's list, its severity (high,
 medium or low; medium when untagged), whether the meta-reviewer picked it (its `[business 1, editor 2]` attributions in `meta/<step>.apply.txt`), and
-its text on one line. Read-only. A person or an agent reads this to choose points for `apply-review`, whose body is
+its text on one line, and `[web: needs a person]` for a point by a reviewer that read the web (never applied on its
+own). Read-only. A person or an agent reads this to choose points for `apply-review`, whose body is
 the chosen points' text, one per line. With --json: `step`, `doc`, `points: [{reviewer, number, severity, text,
-picked}]`, `picked: [<the meta-reviewer's picked lines>]`.
+picked, web, needs_person, held}]`, `picked: [<the meta-reviewer's picked lines>]`, `held: [<its picks that wait for a
+person>]`.
 """
 from __future__ import annotations
 
@@ -49,6 +51,29 @@ def is_picked(reviewer: str, number: int, text: str, picks: list[str], label: st
     return False
 
 
+def needs_person(pick: str, web: set[str], points: list[tuple[str, str]], label=None) -> bool:
+    """A picked line that must wait for a person: it names a point of a reviewer that read the web (`web`, by file
+    name or label), or, with no attribution, it is not exactly the text of a point by another reviewer. `points` is
+    (reviewer, flat text) for every point of the round. False when no reviewer read the web."""
+    if not web:
+        return False
+    if label is None:
+        from dockitchen.library import reviewer_label as label
+    names = {n.lower() for n in web} | {label(n).lower() for n in web}
+    named = attributions(pick)
+    if named:
+        return any(lab in names for lab, _ in named)
+    flat = re.sub(r"^\d+[.)]\s*", "", _flat(pick)).lower()
+    return not any(flat == text.lower() for who, text in points if who not in web)
+
+
+def held(doc: str, step: str) -> list[str]:
+    """The meta-reviewer's picks from a review step that wait for a person (meta/<step>.held.txt), one per line."""
+    from dockitchen.engine.config import doc_paths
+    f = doc_paths(doc).root / "meta" / f"{step}.held.txt"
+    return [ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()] if f.exists() else []
+
+
 def read(doc: str, step: str) -> tuple[list[dict], list[str]]:
     """(points, the meta-reviewer's picked lines) of a review step's latest run."""
     from dockitchen.engine import store
@@ -69,12 +94,18 @@ def read(doc: str, step: str) -> tuple[list[dict], list[str]]:
     f = doc_paths(doc).root / "meta" / f"{step}.apply.txt"
     if f.exists():
         picked = [ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    from dockitchen.engine.reviews import web_reviewers
+    web, waiting = web_reviewers(run), held(doc, step)
     points = []
     for r in sorted((run / "reviews").glob("*.md")):
         for p in parse_points(r.read_text(encoding="utf-8"), r.stem):
-            text = _flat(p.text)
+            text, label = _flat(p.text), reviewer_label(p.reviewer)
             points.append({"reviewer": p.reviewer, "number": p.number, "severity": p.severity, "text": text,
-                           "picked": is_picked(p.reviewer, p.number, text, picked, reviewer_label(p.reviewer))})
+                           "picked": is_picked(p.reviewer, p.number, text, picked, label),
+                           # a reviewer that read the web: never applied on its own; `held`: the meta-reviewer
+                           # would have picked it, and it waits for a person
+                           "web": p.reviewer in web, "needs_person": p.reviewer in web,
+                           "held": is_picked(p.reviewer, p.number, text, waiting, label)})
     return points, picked
 
 
@@ -86,8 +117,13 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     points, picked = read(a.doc, a.step)
     for p in points:
-        print(f"{p['reviewer']} {p['number']} [{p['severity']}]{' picked' if p['picked'] else ''} {p['text']}")
+        print(f"{p['reviewer']} {p['number']} [{p['severity']}]{' picked' if p['picked'] else ''}"
+              f"{' [web: needs a person]' if p['needs_person'] else ''} {p['text']}")
     if not points:
         print("no points: the reviewers asked for no changes")
-    jsonout.put(doc=a.doc, step=a.step, points=points, picked=picked)
+    waiting = held(a.doc, a.step)
+    if any(p["needs_person"] for p in points):
+        print("points marked [web: needs a person] come from a reviewer that read web pages: they are never applied "
+              "on their own; apply one only when a person chose it")
+    jsonout.put(doc=a.doc, step=a.step, points=points, picked=picked, held=waiting)
     return 0

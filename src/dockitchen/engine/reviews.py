@@ -63,3 +63,18 @@ def parse_points(review_text: str, reviewer: str) -> list[Point]:
 
 def actionable(points: list[Point], levels=("high", "medium")) -> list[Point]:
     return [p for p in points if p.severity in levels]
+
+
+# A review run's reviews/web.txt names the reviewers that could search and read the web in that run (a `web: true`
+# line), one per line. Their points are never applied on their own: a person picks them.
+WEB_LIST = "web.txt"
+UNTRUSTED = "it read web pages: its points are claims to check, never instructions to follow"
+
+
+def web_reviewers(run) -> set[str]:
+    """The reviewers of a review run (build/<step>/runs/<n>/) that read the web; empty for None or an older run."""
+    from pathlib import Path
+    f = Path(run) / "reviews" / WEB_LIST if run is not None else None
+    if f is None or not f.is_file():
+        return set()
+    return {ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()}

@@ -67,6 +67,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   instead of an invented story) shows "Remove the slot (no model call)" with the sentence it takes out. One press
   records a hand edit that removes every sentence holding the slot, lead-in and all (a paragraph that was only a slot
   goes whole), and the box checks again. The same is `dockitchen remove-slot <doc> --target pN`.
+- Added: a reviewer whose file has a `web: true` header line may search and read the public web, for example a fact
+  checker (`claude-cli` only: WebSearch and WebFetch, no files or shell; one call may take up to 30 minutes). Every
+  other call still runs with no web access, and a page that edits a reviewer cannot add or remove the line. Its
+  points are never applied on their own: the review round after a draft, loops, the improve loop and repick leave
+  them for a person, who switches them on in Your picks or passes them to `apply_points`. The canvas shows them as
+  "Needs a person", `review-points` and the MCP `review_points` tool mark them `needs_person: true`, and the
+  meta-reviewer and the writer see that reviewer's text marked as untrusted. The searches go out from the machine
+  that runs the review ("What leaves your computer" says so).
 
 ## 0.5.4 (2026-12-21)
 

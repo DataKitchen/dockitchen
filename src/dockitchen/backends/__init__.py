@@ -19,6 +19,8 @@ is) or a factory function (`fake` uses one to read $WRITER_FAKE_RESPONSES). A ba
     name: str                                   # its registered name, printed in call.md as `backend <name>`
     complete(system, user, model, read_dirs=None) -> Completion
                                                 # model: the id with the provider prefix removed
+    web = True                                  # optional: complete() also takes `web=True` (a reviewer with a
+                                                # `web: true` line): the model may search and read the public web
     check() -> tuple[str, str]                  # optional: ("ok" | "skipped" | "failed", reason); no network call
     price(model) -> tuple[float, float, float] | None
                                                 # optional: USD per million input, output, cache-read tokens

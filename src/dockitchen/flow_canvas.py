@@ -448,6 +448,9 @@ def _build(docname: str, light: bool = False):
             if meta_md.exists():   # the meta-reviewer picked the points (runs after every review round)
                 decision = read(meta_md)
                 picked = [l for l in read(doc / "meta" / f"{st['id']}.apply.txt").splitlines() if l.strip()]
+                waiting = [l for l in read(doc / "meta" / f"{st['id']}.held.txt").splitlines() if l.strip()]
+                from dockitchen.engine.reviews import web_reviewers
+                web = web_reviewers(run)      # their points are never applied on their own: a person switches them on
                 from dockitchen.library import reviewer_label
                 short = {name: reviewer_label(name) for name in names}
                 refs = POINT_REF.findall(" ".join(re.findall(r"^\s*\d+\.\s*\[([^\]]+)\]", "\n".join(picked), re.M)))
@@ -455,6 +458,8 @@ def _build(docname: str, light: bool = False):
                     box = next(nn for nn in nodes if nn["id"] == f"{st['id']}-{name}-out")
                     box["tabs"][0]["picked"] = sorted({int(nb) for lab, nb in refs if lab == short.get(name, name)})
                     box["reviewer_key"] = short.get(name, name)     # review points share the meta box's switches
+                    if name in web:
+                        box["tabs"][0]["needs_person"] = True
                 # Every point of the round as a switch list (2026-12-01): picked ones start on, the rest off with
                 # the meta-reviewer's reason. The user's flips are saved on the page and applied by Rebuild.
                 reasons = {}
@@ -464,7 +469,10 @@ def _build(docname: str, light: bool = False):
                         if m:
                             for lab, nb in POINT_REF.findall(m.group(1)):
                                 reasons[(lab, int(nb))] = m.group(2).strip()
-                apply_text = {}
+                apply_text, held_refs = {}, set()
+                for line in waiting:
+                    m = re.match(r"\s*\d+\.\s*\[([^\]]+)\]", line)
+                    held_refs |= {(lab, int(nb)) for lab, nb in POINT_REF.findall(m.group(1))} if m else set()
                 for line in picked:
                     m = re.match(r"\s*\d+\.\s*\[([^\]]+)\]\s*(.*)", line)
                     if m:
@@ -480,7 +488,8 @@ def _build(docname: str, light: bool = False):
                         points.append({"key": f"{lab}:{num}", "reviewer": lab, "num": num,
                                        "sev": sev.group(1).lower() if sev else "", "text": body[sev.end():] if sev else body,
                                        "picked": (lab, num) in apply_text, "apply": apply_text.get((lab, num), ""),
-                                       "reason": reasons.get((lab, num), "")})
+                                       "reason": reasons.get((lab, num), ""),
+                                       **({"needs_person": True, "held": (lab, num) in held_refs} if name in web else {})})
                 n = nodes[-1]
                 n["points"] = points
                 # this review's apply step on the drawn path: the meta-reviewer's, or a person's own list (D1c,
@@ -498,7 +507,9 @@ def _build(docname: str, light: bool = False):
                          summary=f"{sum(p['picked'] for p in points)} of {len(points)} points picked, in {len(picked)} changes",
                          tabs=[{"label": "Your picks", "text": "", "edit": None, "switches": True},
                                {"label": "Decision", "text": decision, "edit": None},
-                               {"label": "Picked points", "text": "\n".join(picked) or "None picked.", "edit": None},
+                               {"label": "Picked points", "text": ("\n".join(picked) or "None picked.") + (
+                                   "\n\nWaiting for a person (from a reviewer that read the web; never applied on "
+                                   "its own):\n" + "\n".join(waiting) if waiting else ""), "edit": None},
                                {"label": "How it works", "edit": None, "text":
                                 "After every review round the meta-reviewer (writing/personas/judges/meta-reviewer.md) reads the brief, the post and every reviewer's points, and picks the ones to apply: facts and missing steps first, nothing that needs a fact the post does not have. Its picks become the next apply-review step, which makes a new version of the post.\n\nSwitch any point on or off in Your picks (or on the review box itself), then press Rebuild."}])
             for name in names:

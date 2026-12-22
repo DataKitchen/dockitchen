@@ -32,6 +32,13 @@
   "path": {
    "type": "string",
    "description": "the .apply.txt file"
+  },
+  "held": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "picks that wait for a person: they name a point of a reviewer that read the web"
   }
  },
  "required": [

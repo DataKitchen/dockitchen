@@ -48,7 +48,9 @@ class BadInput(Exception):
 
 class _LazyBackend:
     """Builds each model backend on its first call, so edit and python steps need none. Each call goes to the backend
-    its model string names (backends.backend_name_for); one instance per backend, so a file-fed fake keeps its place."""
+    its model string names (backends.backend_name_for); one instance per backend, so a file-fed fake keeps its place.
+    `web`: it takes web=True and checks, per call, that the backend the model names can search the web."""
+    web = True
 
     def __init__(self):
         self._made: dict = {}
@@ -79,7 +81,7 @@ class _LazyBackend:
         real = self._last if self._last is not None else self._get()
         return getattr(real, "name", type(real).__name__)
 
-    def complete(self, system, user, model, read_dirs=None):
+    def complete(self, system, user, model, read_dirs=None, web=False):
         from dockitchen import backends
         name, model_id = backends.backend_name_for(model)
         try:
@@ -87,8 +89,12 @@ class _LazyBackend:
         except (ValueError, OSError) as e:  # a provider prefix naming no backend: the step stops, no traceback
             raise backends.BackendError(f"model {model!r}: {e}") from None
         self._last = real
-        if read_dirs:
-            return real.complete(system, user, model_id, read_dirs=read_dirs)
+        if web and not getattr(real, "web", False):
+            raise backends.BackendError(f"{name} backend can't search the web; use claude-cli for reviewers "
+                                        "with a `web: true` line")
+        if read_dirs or web:
+            extra = {"web": True} if web else {}
+            return real.complete(system, user, model_id, read_dirs=read_dirs, **extra)
         return real.complete(system, user, model_id)
 
     def __getattr__(self, name):
@@ -1327,6 +1333,8 @@ def _meta_and_apply(doc: str, review: Step, backend=None) -> int:
     def report(picks, decision):
         picked.append(1)
         print(f"meta-reviewer picked {len(picks)} points: {decision}")
+        from dockitchen.meta_review import print_held
+        print_held(doc, review.id)
         if not picks:
             print("nothing to apply; no new version")
 

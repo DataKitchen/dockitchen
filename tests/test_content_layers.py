@@ -319,6 +319,32 @@ def test_reviewer_save_as_lands_in_the_path_pack(path_pack):
     assert "note" not in out and "org/acme/personas/reviewers/bb.md" in _committed(root)
 
 
+def test_reviewer_page_cannot_add_or_remove_web_access(path_pack):
+    """A reviewer edited on a page keeps its base's `web: true` line and cannot add one (0.6.0): web access is set in
+    the file, never from a page."""
+    from dockitchen.engine import template_cli as tc
+    root, pack = path_pack
+    base = pack / "personas/reviewers/a.md"
+    base.write_text("model: fake:m\nweb: true\n# Reviewer a\n\nReview a.\n")
+    _git(root, "commit", "-qam", "a reads the web")
+    tc.apply_reviewer_edit({"action": "reviewer_save", "reviewer": "a", "base_sha": sha(base.read_text()),
+                            "text": "model: fake:m\n# Reviewer a\n\nReview a, harder.\n", "by": "test"},
+                           git=True, rebuild=False)
+    saved = content.find("personas", "reviewers/a.md").read_text()
+    assert saved.startswith("web: true\n") and "Review a, harder." in saved
+    tc.apply_reviewer_edit({"action": "reviewer_save_as", "reviewer": "a", "name": "bb", "by": "test",
+                            "text": "# Reviewer b\n\nReview b.\n"}, git=True, rebuild=False)
+    assert content.find("personas", "reviewers/bb.md").read_text().startswith("web: true\n")    # as its base
+    (pack / "personas/reviewers/c.md").write_text("Review c.\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "c")
+    tc.apply_reviewer_edit({"action": "reviewer_save_as", "reviewer": "c", "name": "dd", "by": "test",
+                            "text": "web: true\nWEB : True\nReview d.\n"}, git=True, rebuild=False)
+    from dockitchen.engine.personas import load_persona
+    assert content.find("personas", "reviewers/dd.md").read_text() == "Review d.\n"
+    assert load_persona("reviewers/dd").web is False and load_persona("reviewers/bb").web is True
+
+
 def test_voice_save_as_lands_in_the_path_pack(path_pack):
     from dockitchen.engine import template_cli as tc
     root, pack = path_pack
