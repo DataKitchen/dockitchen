@@ -433,6 +433,32 @@ def _writer_check(r: _Run, persona: Persona, text: str) -> None:
 
 # -- actions ------------------------------------------------------------------
 
+_POINT = re.compile(r"^\s*(\d+[.)]|[-*])\s+\S")
+
+
+def apply_count(step: Step) -> int:
+    """How many review points an apply-review step applies: its `picks`, else its body's numbered or bulleted lines,
+    else its body's lines (one point per line, as apply_points sends them); 0 when it cannot tell."""
+    picks = (step.extra or {}).get("picks")
+    if isinstance(picks, list):
+        return len(picks)
+    lines = [ln for ln in str(step.body or "").splitlines() if ln.strip()]
+    marked = [ln for ln in lines if _POINT.match(ln)]
+    return len(marked) if marked else len([ln for ln in lines if not ln.rstrip().endswith(":")])
+
+
+def _phase(st: Step) -> None:
+    """A job's phase line before a writing step's model call (engine/progress.py)."""
+    from dockitchen.engine import progress
+    if st.action == "apply-review":
+        n = apply_count(st)
+        progress.phase("apply", f"Applying {n} point{'' if n == 1 else 's'}" if n else "Applying the points")
+    elif st.action == "draft":
+        progress.phase("draft", "Writing the draft" if st.scope == "document" else f"Writing {st.target or 'a part'}")
+    else:
+        progress.phase("revise", "Revising" if st.scope == "document" else f"Revising {st.target or 'a part'}")
+
+
 def _text_action(r: _Run, backend) -> Document:
     st = r.step
     _check_target(r)
@@ -453,6 +479,7 @@ def _text_action(r: _Run, backend) -> Document:
                           examples=template_examples(r.doc, st))
     r.prompt = _prompt_md(prompt.system, prompt.user)
     (r.run_dir / "prompt.md").write_text(r.prompt)
+    _phase(st)
     c = _call(r, backend, prompt.system, prompt.user)
     r.output = c.text
     (r.run_dir / "output.md").write_text(c.text)
@@ -496,7 +523,10 @@ def _review(r: _Run, backend) -> Document:
     _check_target(r)
     (r.run_dir / "reviews").mkdir()
     prompts, index = [], ["Reviews:", ""]
-    for persona in _personas(r):
+    from dockitchen.engine import progress
+    personas = _personas(r)
+    n_model, k = sum(1 for p in personas if not p.engine), 0
+    for persona in personas:
         name = persona.ref.split("/", 1)[1]
         if persona.engine:
             prompts.append(f"# Reviewer: {name}\n\n(no model call: engine {persona.engine})\n")
@@ -519,6 +549,8 @@ def _review(r: _Run, backend) -> Document:
         prompts.append(f"# Reviewer: {name}\n\n" + _prompt_md(prompt.system, user))
         r.prompt = "\n".join(prompts)
         (r.run_dir / "prompt.md").write_text(r.prompt)
+        k += 1
+        progress.phase("review", f"Reviewing ({k} of {n_model})")
         c = _call(r, backend, prompt.system, user, read_dirs, persona)
         try:
             text, notes = parse_output(st, c.text)
@@ -666,6 +698,8 @@ def _score(r: _Run, backend) -> Document:
     user = build_score_prompt(rubric.text, scorer.text, shown).user
     r.prompt = _prompt_md(scorer.text, user)
     (r.run_dir / "prompt.md").write_text(r.prompt)
+    from dockitchen.engine import progress
+    progress.phase("score", "Scoring")
     c = _call(r, backend, scorer.text, user)
     r.output = c.text
     (r.run_dir / "output.md").write_text(c.text)
@@ -773,6 +807,8 @@ def _judge(r: _Run, backend) -> Document:
         prompts.append(f"## Order: {order}\n\n{_prompt_md(judge.text, user)}")
         r.prompt = "\n".join(prompts)
         (r.run_dir / "prompt.md").write_text(r.prompt)
+        from dockitchen.engine import progress
+        progress.phase("judge", "Comparing versions")
         c = _call(r, backend, judge.text, user)
         raws.append(f"## Order: {order}\n\n{c.text}\n")
         r.output = "\n".join(raws)

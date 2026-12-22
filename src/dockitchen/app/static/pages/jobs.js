@@ -1,5 +1,6 @@
 /* Jobs (Step 2.5, Task 7): the Jobs panel (#joblist), the Jobs button's counts, and on a document page the bar's
-   progress ("<pct>% · about N min left") and Cancel for that document's running job.
+   progress ("<pct>% · <phase> · about N min left", the phase and time left each when the server has them) and Cancel
+   for that document's running job.
 
    Data: GET /api/jobs (running first, then the newest finished), again on every `jobs` event, every 5 s while a job
    runs, and after a cancel. Between fetches the time left counts down here. Text from the workspace (titles, errors)
@@ -19,6 +20,14 @@
     return Math.max(1, j.left_s - (Date.now() - fetchedAt) / 1000);
   }
   function leftText(j) { var s = left(j); return s == null ? 'Running' : DK.leftText(s); }
+  // 0.6.0: what the job is doing ("Reviewing (2 of 3)", "Applying 4 points") and, only when the server still has a
+  // figure, the time left. No figure once the estimate has run out or while review points are applied (jobs._progress).
+  function nowText(j) {
+    var s = left(j), parts = [];
+    if (j.phase) parts.push(j.phase);
+    if (s != null) parts.push(DK.leftText(s));
+    return parts.length ? parts.join(' · ') : 'Running';
+  }
   function pct(j) { return j.percent == null ? 0 : Math.round(j.percent); }
   function hhmm(iso) {
     var d = new Date(iso);
@@ -56,7 +65,7 @@
         bar.setAttribute('aria-valuemin', '0');
         bar.setAttribute('aria-valuemax', '100');
         bar.setAttribute('aria-valuenow', String(pct(j)));
-        bar.setAttribute('aria-valuetext', pct(j) + '%, ' + leftText(j));
+        bar.setAttribute('aria-valuetext', pct(j) + '%, ' + nowText(j));
         bar.setAttribute('aria-label', j.label + ': ' + docTitle(j));
         var fill = DK.el('i');
         fill.style.width = pct(j) + '%';
@@ -100,8 +109,8 @@
       return;
     }
     DK.docbar.set({ progress: {
-      text: pct(j) + '% · ' + leftText(j),
-      title: (j.detail || '') + ' · ' + leftText(j),
+      text: pct(j) + '% · ' + nowText(j),
+      title: (j.detail || '') + (left(j) == null ? '' : ' · ' + leftText(j)),
       label: 'Cancel ' + String(j.label).toLowerCase(),
       cancel: function () { if (!cancelling[j.job]) askCancel(j); }
     } });
@@ -192,7 +201,7 @@
       if (!row) return;
       row.querySelector('.l1 .r').textContent = leftText(j);
       var bar = row.querySelector('.pbar');
-      if (bar) bar.setAttribute('aria-valuetext', pct(j) + '%, ' + leftText(j));
+      if (bar) bar.setAttribute('aria-valuetext', pct(j) + '%, ' + nowText(j));
     });
     docbar();
   }

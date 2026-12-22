@@ -724,7 +724,8 @@ _TOOLS = [
          _obj({"doc": A_DOC, "force": _bool("remove someone else's claim")}, ("doc",)),
          lambda a: [["unclaim", a["doc"], *_flag("force", a.get("force"))]], job=False, read_only=False),
     Tool("claims", "Every claim in the workspace.", _obj({}), lambda a: [["claims"]], job=False, read_only=True),
-    Tool("job_status", "A background job's status (running, done, failed or lost) and its last log lines.",
+    Tool("job_status", "A background job's status (running, done, failed or lost), its last log lines, and while it "
+         "runs its `phase` in plain words (\"Reviewing (2 of 3)\", \"Applying 4 points\") and progress.",
          _obj({"job": _s(JOB, "the job's id")}, ("job",)),
          lambda a: [["job", "status", a["job"]]], job=False, read_only=True),
     Tool("job_result", "A finished job's result: the JSON object of its last command (its step, path, lines).",

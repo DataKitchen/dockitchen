@@ -117,7 +117,7 @@
    ],
    "minimum": 0,
    "maximum": 100,
-   "description": "100 once done; else at most 95 (null without an estimate)"
+   "description": "100 once done; else at most 90 (null without an estimate)"
   },
   "left_s": {
    "type": [
@@ -125,7 +125,14 @@
     "null"
    ],
    "minimum": 1,
-   "description": "seconds left while it runs (null when it does not run or has no estimate)"
+   "description": "seconds left while it runs (null when it does not run, has no estimate, has made as many calls as its estimate, or is applying review points)"
+  },
+  "phase": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "what it is doing while it runs, in plain words (Reviewing (2 of 3), Choosing points, Applying 4 points); null otherwise"
   },
   "label": {
    "type": "string",

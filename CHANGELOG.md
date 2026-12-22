@@ -49,6 +49,12 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed: over MCP, `new_document` answers `draft_calls` and the `draft` job answers `estimate_calls`: the model calls
   `draft` makes, the template's automatic reviews included (the New document page's count). They used to say nothing,
   and an agent could tell you a draft was one call when it was four or five. The agent skill says so too.
+- Fixed: a review job no longer sits at "95% · 1 s left" for minutes while the meta-reviewer's picks are applied.
+  Its estimate now counts the meta-review and the apply when the template applies them on its own (the MCP `review`
+  tool, the web app's Review, and a draft's automatic review round, counted the same way), and the meta-review's model
+  call now counts as done like every other call. The Jobs panel, the document bar and MCP `job_status` (`phase`) say
+  what runs ("Reviewing (2 of 3)", "Choosing points", "Applying 4 points"); there is no seconds-left figure while
+  points are applied or once the estimate has run out, and the bar stays at most 90% until the job ends.
 - Fixed: the "Rebuild with these changes?" confirm no longer stays open behind the Publish box. Opening Publish…, or
   a box on the canvas, cancels it; the unsent changes stay for the next Rebuild.
 - Fixed: a hand edit that rewrites most of a paragraph shows the old text struck through, then the new text, each

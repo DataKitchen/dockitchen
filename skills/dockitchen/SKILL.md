@@ -41,7 +41,9 @@ Call `workspace` once at the start of a session. This skill is version 0.5.4.
 - **Show what changed.** After a step that changes the text, call `diff` for it and show the change.
 - **Jobs.** A tool that makes steps starts a background job and answers with its id at once. Call `job_status` until
   `status` is `done`, `failed`, `cancelled` or `lost`, then `job_result` for the step it made (`step`, `path`). Tell the
-  user what the job is doing while you wait. `job_cancel` stops one the user no longer wants.
+  user what the job is doing while you wait: `phase` says it in plain words ("Reviewing (2 of 3)", "Choosing points",
+  "Applying 4 points"). `left_s` is left out while points are applied and once the estimate has run out: say the
+  phase then, not a time. `job_cancel` stops one the user no longer wants.
 - **Versions.** A write names the document's `version` you read: the `main` step from `status`, or the `version` of
   your last result. A stale one is refused with "this document changed since your last read (...); read it again":
   call `status`, then try again.
@@ -130,7 +132,8 @@ reruns the apply from the review's draft with exactly the points you pass: pass 
 meta-reviewer's picks the user still wants and the ones they add), not only the new ones. After later steps, it applies
 the points to the current version instead.
 
-A document review costs one call per reviewer, plus the meta-review and its apply. On replay the reviews run again:
+A document review costs one call per reviewer, plus the meta-review and its apply when the template applies the
+meta-reviewer's picks on its own: the `review` job's `estimate_calls` is that total. On replay the reviews run again:
 if the plan says the reviews changed since the user picked, tell them and let them pick again.
 
 ## Versions, loops and replays

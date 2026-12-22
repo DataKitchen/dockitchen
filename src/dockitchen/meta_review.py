@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import time
 from pathlib import Path
 
 from dockitchen import backends  # noqa: E402
@@ -101,7 +102,11 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
         backend, call_model = backends.backend_for(model)
     else:
         call_model = model
+    from dockitchen.engine import progress      # a job's phase and progress lines on stderr; recorded nowhere
+    progress.phase("meta", "Choosing points")
+    began = time.monotonic()
     out = backend.complete(system, user, call_model)
+    progress.model_call_done(getattr(out, "duration_s", 0) or (time.monotonic() - began))
     (meta / f"{step}.md").write_text(out.text.strip() + "\n")
     m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", out.text, re.S)
     picks = parse_picks(m.group(1) if m else "")
