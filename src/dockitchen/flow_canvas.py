@@ -191,6 +191,10 @@ def story(steps, nodes, frames, labels: dict | None = None):
             text = first_note(notes) or (st.get("body") or "")[:150]
             if (st.get("meta_review") or (st.get("extra") or {}).get("meta_review")):
                 text = "Applied the meta-reviewer's picks. " + text
+            elif act == "apply-review" and isinstance(st.get("picks"), list):     # a person's own list (D1c)
+                who = str(st.get("by") or "").split(" (for ", 1)[0]
+                whose = f"{who}'s" if who else "your"
+                text = f"Applied {whose} picks: {', '.join(map(str, st['picks']))}. " + text
         if act == "draft":
             text = f"Wrote {w:,} words from the brief. " + (first_note(notes) if notes else "")
         rows.append({"step": sid, "label": label, "text": text.strip(), "delta": delta, "words": w,
@@ -479,9 +483,17 @@ def _build(docname: str, light: bool = False):
                                        "reason": reasons.get((lab, num), "")})
                 n = nodes[-1]
                 n["points"] = points
-                n["apply_step"] = next((x["id"] for x in walked if x.get("action") == "apply-review" and x.get("after") == st["id"]
-                                        and (x.get("extra") or {}).get("meta_review") == st["id"] or
-                                        (x.get("action") == "apply-review" and x.get("after") == st["id"] and x.get("meta_review") == st["id"])), None)
+                # this review's apply step on the drawn path: the meta-reviewer's, or a person's own list (D1c,
+                # 2026-12-22: Rebuild reruns it from the review with exactly their list, kept on the step as `picks`)
+                applies = [x for x in walked if x.get("action") == "apply-review" and x.get("after") == st["id"]
+                           and (x.get("from_review") == st["id"] or x.get("meta_review") == st["id"]
+                                or (x.get("extra") or {}).get("meta_review") == st["id"])]
+                n["apply_step"] = applies[-1]["id"] if applies else None
+                mine = applies[-1].get("picks") if applies else None
+                if isinstance(mine, list):      # the person's list: each point says whether it is in the current version
+                    chosen = {str(c).lower() for c in mine}
+                    for p in points:
+                        p["applied"] = f"{p['reviewer']} {p['num']}".lower() in chosen
                 n.update(kind="model", title="Meta-reviewer picks the points", sub="Claude Opus 5.5 · 1 model call",
                          summary=f"{sum(p['picked'] for p in points)} of {len(points)} points picked, in {len(picked)} changes",
                          tabs=[{"label": "Your picks", "text": "", "edit": None, "switches": True},

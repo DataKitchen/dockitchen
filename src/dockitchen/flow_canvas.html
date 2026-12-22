@@ -1838,7 +1838,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const what = lockedNode(n) ? 'Being deleted: read only until Claude has committed it.'
       : n.kind === 'publish' ? 'Pick where the latest draft goes. Claude does the publish and records it below.'
       : n.stale ? 'This box was made with the earlier brief. Read only.'
-      : isMeta ? 'Switch points on or off in Your picks, then press Rebuild. Its apply step reruns with exactly your list.'
+      : isMeta ? 'Switch points on or off in Your picks, then press Rebuild. Its apply step reruns from the review with exactly your list.'
       : !edit ? 'Read only. To change it, comment on the box it came from.'
       : edit === 'revise' ? (canEdit ? 'Click the text to edit · Comment beside any paragraph · Rebuild makes a new version.'
         : 'Press Comment beside a paragraph to comment. On Rebuild your comments become a revise step on this post.')
@@ -1871,15 +1871,23 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // Saved in metapicks/<meta box id> as {flips: {key: true|false}}; only flips that differ from the meta-reviewer count.
   let METAPICKS = {};
   const mkey = (n) => (n.id + '@' + (n.run || '')).replace(/[^A-Za-z0-9_-]/g, '_');
-  function isOn(n, p) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; return p.key in f ? f[p.key] : p.picked; }
+  // A point starts as the current version has it: in the person's own applied list (`applied`, after a Rebuild of
+  // their picks), else as the meta-reviewer picked it.
+  const base = (p) => typeof p.applied === 'boolean' ? p.applied : p.picked;
+  function isOn(n, p) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; return p.key in f ? f[p.key] : base(p); }
+  function swWord(p, on) {   // changed now or in the person's applied list: theirs; else as the meta-reviewer left it
+    if (on !== base(p) || base(p) !== p.picked) return on ? 'you added it' : 'you removed it';
+    return p.picked ? 'meta picked' : 'meta skipped';
+  }
+  const swBadge = (p, on) => { const w = swWord(p, on); return w.charAt(0).toUpperCase() + w.slice(1); };
   function metaChanges() {
     let k = 0;
-    for (const n of (D ? D.nodes : [])) if (n.points && !lockedNode(n)) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; for (const p of n.points) if (p.key in f && f[p.key] !== p.picked) k++; }
+    for (const n of (D ? D.nodes : [])) if (n.points && !lockedNode(n)) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; for (const p of n.points) if (p.key in f && f[p.key] !== base(p)) k++; }
     return k;
   }
   function flip(n, p, on) {    // one switch state for a review point, shared by the meta box and the review box
     const before = Object.assign({}, (METAPICKS[mkey(n)] || {}).flips || {}), flips = Object.assign({}, before);
-    if (on === p.picked) delete flips[p.key]; else flips[p.key] = on;
+    if (on === base(p)) delete flips[p.key]; else flips[p.key] = on;
     METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips });   // show it now; the snapshot confirms it
     if (APP) keepLocal(); else DB.collection('metapicks').doc(mkey(n)).set({ doc: D.doc, node: n.id, run: n.run || '', step: stepKey(n.id), apply_step: n.apply_step || '', flips, by: ME || '', at: new Date().toISOString() })
       .catch((e) => { METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips: before }); banner('err', 'Not saved' + (e && e.code ? ' (' + e.code + ')' : '') + '. You may need edit access.'); if (cur) show(cur.n, cur.i, true); refreshButton(); });
@@ -1887,12 +1895,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function switchList(n) {
     const box = el('div', 'sw');
-    const ch = n.points.filter((p) => isOn(n, p) !== p.picked).length;
-    box.append(el('p', 'swhelp', 'Switched on points go into the next version. The meta-reviewer\'s picks start on; switch any point on or off, then press Rebuild. ' + (ch ? ch + ' change' + (ch > 1 ? 's' : '') + ' from its picks so far.' : '')));
+    const ch = n.points.filter((p) => isOn(n, p) !== base(p)).length, yours = n.points.some((p) => typeof p.applied === 'boolean');
+    box.append(el('p', 'swhelp', 'Switched on points go into the next version. ' + (yours ? 'Your last picks start on' : 'The meta-reviewer\'s picks start on')
+      + '; switch any point on or off, then press Rebuild. ' + (n.apply_step ? 'Its apply step reruns from the review with exactly your list. ' : '')
+      + (ch ? ch + ' change' + (ch > 1 ? 's' : '') + ' so far.' : '')));
     let lastRev = null;
     for (const p of n.points) {
       if (p.reviewer !== lastRev) { box.append(el('h3', null, p.reviewer.charAt(0).toUpperCase() + p.reviewer.slice(1))); lastRev = p.reviewer; }
-      const on = isOn(n, p), row = el('div', 'swrow' + (on ? ' on' : '') + (on !== p.picked ? ' changed' : ''));
+      const on = isOn(n, p), row = el('div', 'swrow' + (on ? ' on' : '') + (on !== base(p) ? ' changed' : ''));
       const lab = el('label', 'swtoggle'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = on; cb.id = 'sw-' + p.key.replace(':', '-');
       cb.disabled = !writable() || !!n.stale || lockedNode(n); cb.setAttribute('aria-label', (on ? 'Remove ' : 'Apply ') + p.reviewer + ' point ' + p.num);
       cb.onchange = () => flip(n, p, cb.checked);
@@ -1901,7 +1911,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       const head = el('div', 'swhead');
       if (p.sev) head.append(el('span', 'sev sev-' + p.sev, p.sev));
       head.append(el('b', null, p.reviewer + ' ' + p.num));
-      head.append(el('span', 'swstate', on !== p.picked ? (on ? 'you added it' : 'you removed it') : (p.picked ? 'meta picked' : 'meta skipped')));
+      head.append(el('span', 'swstate', swWord(p, on)));
       main.append(head, el('div', 'swtext', p.text));
       if (p.picked && p.apply) main.append(el('div', 'swnote', 'Meta-reviewer\'s instruction: ' + p.apply));
       else if (p.reason) main.append(el('div', 'swnote', 'Why it skipped it: ' + p.reason));
@@ -2515,7 +2525,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       cb.disabled = !!meta.stale; cb.setAttribute('aria-label', (on ? 'Leave out ' : 'Put in the next version: ') + mp.reviewer + ' point ' + mp.num);
       cb.onclick = (e) => e.stopPropagation(); cb.onchange = () => flip(meta, mp, cb.checked);
       lab.append(cb, el('span', 'knob'));
-      const st = el('span', 'metabadge' + (on ? '' : ' no'), on !== mp.picked ? (on ? 'You added it' : 'You removed it') : (mp.picked ? 'Meta picked' : 'Meta skipped'));
+      const st = el('span', 'metabadge' + (on ? '' : ' no'), swBadge(mp, on));
       b.insertBefore(st, b.firstChild); tools.append(lab);
       if (on) b.classList.add('picked');
       tools.append(btn); b.append(tools); return;
@@ -2816,7 +2826,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const edBox = {}; for (const e of eds) { const k = e.node.split('@')[0]; edBox[k] = (edBox[k] || 0) + 1; }
     for (const [k, c] of Object.entries(edBox)) { const li = el('li'); li.append(el('b', null, title(k)), document.createTextNode(': ' + c + ' hand edit' + (c > 1 ? 's' : '') + ' (no model call)')); ul.append(li); }
     for (const n of D.nodes) if (n.points && !lockedNode(n)) {
-      const f = (METAPICKS[mkey(n)] || {}).flips || {}, ch = n.points.filter((p) => p.key in f && f[p.key] !== p.picked);
+      const f = (METAPICKS[mkey(n)] || {}).flips || {}, ch = n.points.filter((p) => p.key in f && f[p.key] !== base(p));
       if (ch.length) { const li = el('li'); li.append(el('b', null, (n.step_label || '') + ' meta-reviewer picks'), document.createTextNode(': ' + ch.filter((p) => f[p.key]).length + ' added, ' + ch.filter((p) => !f[p.key]).length + ' removed. ' + (n.apply_step ? 'Its apply step reruns with your list, then the steps after it.' : ''))); ul.append(li); }
     }
     // rough cost: one call per changed draft or review round, plus every model call in the steps after the earliest change
@@ -3121,7 +3131,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const mp = meta && /^point /.test(b.dataset.pid) ? meta.points.find((p) => p.key === n.reviewer_key + ':' + b.dataset.pid.replace('point ', '')) : null;
     if (mp) {
       const on = isOn(meta, mp);
-      b.insertBefore(el('span', 'metabadge' + (on ? '' : ' no'), on !== mp.picked ? (on ? 'You added it' : 'You removed it') : (mp.picked ? 'Meta picked' : 'Meta skipped')), b.firstChild);
+      b.insertBefore(el('span', 'metabadge' + (on ? '' : ' no'), swBadge(mp, on)), b.firstChild);
       if (writable() && !meta.stale && !lockedNode(meta)) {
         const lab = el('label', 'swtoggle sm'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on;
         cb.setAttribute('aria-label', (on ? 'Leave out ' : 'Put in the next version: ') + mp.reviewer + ' point ' + mp.num);

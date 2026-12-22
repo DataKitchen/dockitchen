@@ -443,16 +443,11 @@ def test_new_user_writes_reviews_rebuilds_and_publishes(page, tmp_path, model):
             print("  " + line)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "product: after Write it, short-post's meta-reviewer has already applied its picks (review.meta.auto: true), so "
-    "every review switch is disabled (picks.js: \"This review's picks are already applied\") while the same panel says "
-    "\"Switch points on or off in Your picks, then press Rebuild. Its apply step reruns with exactly your list.\" "
-    "A new user cannot add a point the meta-reviewer skipped."))
 def test_a_skipped_point_can_be_switched_on_after_write_it(page, tmp_path):
     srv = _start(tmp_path, "fake")
     try:
         _sign_in(page, srv, "fake")
-        _write_it(page, srv, 120)
+        doc = _write_it(page, srv, 120)
         f = canvas(page)
         # the review is folded into the history once its picks are applied: unfold it, open the meta-reviewer's picks
         f.evaluate("() => { const b = document.getElementById('histbtn');"
@@ -466,6 +461,13 @@ def test_a_skipped_point_can_be_switched_on_after_write_it(page, tmp_path):
         assert not on.is_checked()
         assert on.is_enabled(), f.locator("#insp").inner_text()[:600]
         on.check()
-        page.wait_for_function("() => /^Rebuild \\(\\d+ picks?\\)/.test(document.querySelector('#c-rb').textContent)")
+        page.wait_for_function("() => /^Rebuild \\(2 picks\\)/.test(document.querySelector('#c-rb').textContent)")
+        # Rebuild: one more apply step, from the review, with exactly the person's list, recorded as theirs
+        auto = _state(page, doc)["last_step"]["id"]
+        st = _rebuild(page, doc, 120)
+        steps = {s["id"]: s for s in _steps(srv.ws, doc)}
+        mine, meta = steps[st["last_step"]["id"]], steps[auto]
+        assert mine["action"] == "apply-review" and mine["after"] == meta["after"] == mine["from_review"], (mine, meta)
+        assert sorted(mine["picks"]) == ["editor 1", "reader 1"] and "meta_review" not in mine, mine
     finally:
         _stop(srv)

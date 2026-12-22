@@ -496,6 +496,30 @@ def _rebuild_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict
             {"comments.md": _comments_text([open_[c] for c in chosen])})
 
 
+def _apply_points_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
+    """An apply-review step from the review, run. When the current version is an apply-review of that same review (the
+    meta-reviewer's automatic one, or an earlier list), the new step goes after the review, beside it: it reruns from
+    the review's draft with exactly these points, so nothing is applied twice (the app's Rebuild does the same).
+    Otherwise it goes on the current version, as before."""
+    from dockitchen.engine.steps import load_step
+    doc, review = a["doc"], a["review_step"]
+    folder = _folder(root, doc)
+    head = _main(folder)
+    if head is None:
+        raise ArgError(f"arguments.doc: no document named {doc}")
+    after = []
+    for f in sorted((folder / "recipe" / "steps").glob(f"{head}-*.md")):
+        try:
+            st = load_step(f)
+        except (OSError, ValueError):
+            continue
+        if st.id == head and st.action == "apply-review" and (
+                st.from_review == review or (st.extra or {}).get("meta_review") == review):
+            after = [f"--after={review}"]
+    return ([["add", doc, "apply-review", f"--from-review={review}", *after, "--body-file={file:points.md}"],
+             _then_run(doc)], {"points.md": a["points"]})
+
+
 def _body(key: str, name: str = "body.md") -> Callable[[dict], dict[str, str]]:
     return lambda a: {name: a[key]}
 
@@ -551,12 +575,15 @@ _TOOLS = [
          job=True, read_only=False),
     Tool("apply_points", "Apply chosen review points: adds an apply-review step from a review step and runs it as a "
          "background job (returns a job id; poll job_status, then read job_result). Get the points from "
-         "review_points: pass the text of each point you chose, one per line.",
+         "review_points: pass the text of each point you chose, one per line. When the current version is that "
+         "review's apply step (the meta-reviewer's automatic one, or an earlier list), the apply reruns from the "
+         "review's draft with exactly these points: pass every point to keep, not only the ones to add.",
          _obj({"doc": A_DOC, "review_step": _s(STEP, "the review step the points come from (review_points' step)"),
                "points": _text("the chosen points' text, one point per line (the `text` of review_points' points)")}, ("doc", "review_step", "points")),
          lambda a: [["add", a["doc"], "apply-review", f"--from-review={a['review_step']}",
                      "--body-file={file:points.md}"], _then_run(a["doc"])],
-         job=True, read_only=False, files=_body("points", "points.md"), in_files=("points",)),
+         job=True, read_only=False, files=_body("points", "points.md"), in_files=("points",),
+         plan=_apply_points_plan),
     Tool("edit", "Change one paragraph of the document. `version` is the step you read the paragraph at (the "
          "document's version from status, or a result's): when that paragraph has not changed since, the edit applies "
          "to the current draft even if other paragraphs have; when it has (or is gone) nothing is written and the "
