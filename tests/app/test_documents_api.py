@@ -185,3 +185,51 @@ def test_delete_refused_when_someone_else_claimed_it(app, ws):
     finally:
         claim.unlink(missing_ok=True)
         shutil.rmtree(ws.root / "docs" / "claimed", ignore_errors=True)
+
+
+# ---------- paging (0.5.4) ----------
+
+def page_of(app, query: str) -> dict:
+    r = get(app, "/api/documents?" + query)
+    assert r.status == 200, r.text
+    return r.json()
+
+
+def test_paging_slices_newest_first_and_counts(app):
+    every = [d["doc"] for d in listing(app)["documents"]]
+    assert len(every) == 6
+    p1 = page_of(app, "per=10&page=1")
+    assert [d["doc"] for d in p1["documents"]] == every
+    assert (p1["total"], p1["all"], p1["page"], p1["per"], p1["pages"]) == (6, 6, 1, 10, 1)
+    # the same order, split: a page of 10 is the API's smallest, so ask the slicer directly for pages of 4
+    from dockitchen.app.api import documents
+    rows = documents.listing({"per": 4, "page": 2, "q": "", "template": "", "published": ""})
+    assert [d["doc"] for d in rows["documents"]] == every[4:] and rows["pages"] == 2 and rows["page"] == 2
+    late = documents.listing({"per": 4, "page": 9, "q": "", "template": "", "published": ""})
+    assert late["page"] == 2 and [d["doc"] for d in late["documents"]] == every[4:]   # past the end: the last page
+
+
+def test_paging_filters_on_the_server(app, ws):
+    names = ws.docs_by_state
+    hit = page_of(app, "per=10&q=BRIEF%20only")
+    assert [d["doc"] for d in hit["documents"]] == [names["brief-only"]] and (hit["total"], hit["all"]) == (1, 6)
+    pub = page_of(app, "per=10&published=yes")
+    assert [d["doc"] for d in pub["documents"]] == [names["published"]]
+    assert page_of(app, "per=10&published=no")["total"] == 5
+    assert page_of(app, "per=10&template=notes")["total"] == 0
+    assert page_of(app, "per=10&template=post")["total"] == 6
+    empty = page_of(app, "per=10&q=zzz-nothing")
+    assert empty["documents"] == [] and empty["pages"] == 1 and empty["page"] == 1
+
+
+def test_only_the_page_gets_the_slow_fields(app, monkeypatch):
+    from dockitchen.app.api import documents
+    asked = []
+    monkeypatch.setattr(documents, "_unpublish_choices", lambda doc: asked.append(doc) or [])
+    documents.listing({"per": 10, "page": 1, "q": "zzz-nothing", "template": "", "published": ""})
+    assert asked == []                                  # nothing on the page: no unpublish lookups at all
+
+
+@pytest.mark.parametrize("query", ["per=7", "per=x", "per=10&page=x", "per=10&published=maybe"])
+def test_paging_refuses_bad_arguments(app, query):
+    assert get(app, "/api/documents?" + query).status == 400

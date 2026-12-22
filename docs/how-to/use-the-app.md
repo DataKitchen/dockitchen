@@ -29,6 +29,10 @@ you tick **Don't show this again** and close it. The setting belongs to your acc
 **Documents** lists every document: title, template, status, last step, words and when it changed. The status tells
 you the next thing to do. Use the search box for a title or a template, and **Open** to see a document.
 
+The newest changes come first, 10 to a page. **Previous** and **Next** under the table move a page at a time, and
+**Rows** shows 10, 25 or 50 at once; your browser remembers the choice. The search and the filters look through every
+document, not only the page you are on.
+
 A row shows "Can't read this document: <reason>" when its files are broken. The other documents still show.
 
 The **⋯** menu at the end of each row has **Open**, **Make another like this**, **Save as template…** and
@@ -67,6 +71,8 @@ template…** makes a new one. Voices, reviewers and image styles can be edited 
 
 A document has three views, in tabs under its title (`Documents / <title>`):
 
+![A document's Canvas with a draft open beside it: the Review this draft button, the hero image and the text](../images/draft-panel.jpg)
+
 - **Notes**: the title and notes the document was drafted from, on the same page as **New document**, opened on the
   **Think** tab. A green banner says when it was drafted, by how many reviewers it was reviewed (once it has been)
   and which version it is on now. You can keep editing the notes, and nothing runs. They save when you leave the
@@ -89,6 +95,8 @@ A document has three views, in tabs under its title (`Documents / <title>`):
 the canvas: nothing is deleted.
 
 ## Read, comment, rebuild
+
+![A review round on the canvas: three reviewers, their points, and the meta-reviewer's picks](../images/canvas-review.jpg)
 
 Open a document to see its flow. Click a step to read its text. The bar at the top shows the status and one button
 for what comes next:
@@ -176,6 +184,10 @@ as the slug, and press **Publish**, then **Yes, publish**. A destination with a 
 text as it will look. The server publishes it at once, as a job, and the result shows when it is done.
 
 A destination that runs a program (`how: command`), such as a social calendar or a Google Doc, publishes like any other: the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing. Such a destination must also list `files:`, the code it runs (workspace paths); approving it covers exactly those files, so list everything the command runs, including what its scripts import. See [Publishing and CI](../server/publishing.md).
+
+Each destination shows what it checked. When a destination needs sections the draft lacks, such as a blog's
+`## Key points` and `## FAQ`, it lists them and Publish waits. **Revise to add it** makes one model call that adds
+them; when it is done the destination says Ready.
 
 **Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.
 

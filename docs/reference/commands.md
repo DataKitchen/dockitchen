@@ -696,6 +696,12 @@ a request whose document changed: upgrade the server, then request the publish a
 queue or with `--to`) is refused with `<destination> requires a review round before <step>` unless a document review
 step that has run is the pinned step or one of the steps before it.
 
+A destination's `requires` (`section:<slug>`, `title-question`) and `checks` (the shape checks a template's
+`shape.checks` names, such as `faq-first-key-points`) are checked on the draft before anything runs (0.5.4). A draft
+that lacks one is refused with `<destination> needs what this draft lacks: <each problem>`, from the queue, with
+`--to` and in the app's Publish box, which offers **Revise to add it**: one document revise that asks for exactly
+what is missing, with the template's `when: shape-fails` step's instructions when it has one.
+
 ### `dockitchen unpublish`
 
 `dockitchen unpublish <doc> --from <destination> [--head <version>]` takes a published document off a destination
@@ -980,7 +986,7 @@ DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `docki
 `type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
 retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.3`); `git` must be on `PATH`, as must `gh` or `glab` for the
+`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.5.4`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself

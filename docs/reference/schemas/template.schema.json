@@ -455,6 +455,13 @@
         "description": {
           "type": "string"
         },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Named shape checks a draft must pass before it publishes here, as a template's shape.checks: faq-last, faq-first-key-points, answer-words, faq-questions. Checked with `requires` before the publish runs (the Publish box shows what fails)."
+        },
         "requires_panel": {
           "type": "boolean",
           "description": "true: a publish to this destination refuses unless a document review step with a run is on the published step's trail."

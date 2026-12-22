@@ -323,6 +323,33 @@ def panel_problem(doc: str, step: str | None, dest: dict) -> str | None:
     return f"{dest.get('name') or 'the destination'} requires a review round before {step or SEED}"
 
 
+def shape_list(doc: str, step: str | None, dest: dict) -> list[str]:
+    """What the destination declares a draft must have, checked on `step`'s draft: its `requires` (`section:<slug>`,
+    `title-question`) and its `checks` (shape checks). One line per problem; [] when it declares nothing, the draft
+    passes, or there is no draft yet (that has its own message)."""
+    req = [str(r) for r in dest.get("requires") or []]
+    checks = [str(c) for c in dest.get("checks") or []]
+    if not (req or checks) or not step or step == "seed":
+        return []
+    from dockitchen.engine import store
+    from dockitchen.engine.templates_lib import shape_problems
+    d = store.latest_document(doc, step)
+    return [] if d is None else shape_problems(d.render(markers=False), req, checks)
+
+
+SHAPE_FIX = "Revise the draft to add it, then publish again"
+
+
+def shape_problem(doc: str, step: str | None, dest: dict) -> str | None:
+    """shape_list as the one line a refused publish shows; None when there is nothing to fix. Checked before anything
+    runs, so the Publish box's check shows it and a publish never starts on a draft its destination would refuse."""
+    probs = shape_list(doc, step, dest)
+    if not probs:
+        return None
+    label = dest.get("label") or dest.get("name") or "the destination"
+    return f"{label} needs what this draft lacks: {'; '.join(probs)}. {SHAPE_FIX}"
+
+
 def pending() -> list[Path]:
     return sorted(p for p in docs_root().glob("*/publish_requests/*.yaml")
                   if (yaml.safe_load(p.read_text()) or {}).get("status") == "pending")
@@ -475,7 +502,8 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
                                    "error": f"the document at {pinned} changed since this request was made; "
                                             f"request the publish again"}, dry_run)
     problem = (slot_problem(doc, pinned or _main_step(doc))
-               or panel_problem(doc, pinned or _main_step(doc), _destination(target)))   # unpinned: main's step
+               or panel_problem(doc, pinned or _main_step(doc), _destination(target))   # unpinned: main's step
+               or shape_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
         return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
     if dry_run:
@@ -565,7 +593,8 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
         return {**result, "status": "failed", "error": f"the document at {pinned} changed since this request was made; "
                                                        f"request the publish again"}
     problem = (slot_problem(doc, pinned or _main_step(doc))
-               or panel_problem(doc, pinned or _main_step(doc), _destination(target)))
+               or panel_problem(doc, pinned or _main_step(doc), _destination(target))
+               or shape_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
         return {**result, "status": "failed", "error": problem}
     if dry_run:

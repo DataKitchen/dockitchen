@@ -307,3 +307,20 @@ def test_request_through_a_symlinked_path(two, monkeypatch, tmp_path, capsys):  
     code, out, err = _dk(capsys, "publish-queue", "request", D, "blog")
     assert code == 0, out + err
     assert out.startswith("docs/demo/publish_requests/")
+
+
+# -- requires and checks (0.5.4) -------------------------------------------------------------------------------------
+
+def test_destination_requires_refuse_a_queued_request_before_it_runs(two):  # noqa: F811
+    run, s1, s2 = two
+    d = doc_paths(D).root.parent.parent / "docs" / "destinations"
+    d.mkdir(exist_ok=True)
+    (d / "blog.yaml").write_text(yaml.safe_dump({"name": "blog", "label": "Blog", "runs": "server-queue", "how": "file",
+                                                 "settings": {"path": "out/{slug}.md"},
+                                                 "requires": ["section:key-points"]}, sort_keys=False))
+    f = pq.request(D, "blog", {}, by="ana")
+    res = pq.process_one(f)
+    assert res["status"] == "failed" and res["error"].startswith("Blog needs what this draft lacks: missing section")
+    assert "Key points" in res["error"] and pq.SHAPE_FIX in res["error"]
+    assert not any(s.action == "publish" for s in list_steps(D))
+    assert pq.shape_list(D, s2, {"requires": []}) == []

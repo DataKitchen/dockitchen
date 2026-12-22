@@ -97,7 +97,8 @@ def _shas(body) -> list[str]:
     return list(dict.fromkeys(shas))
 
 
-END_WAIT = 30.0        # seconds a refused job may take to end: its command has already exited 2
+END_WAIT = 120.0       # seconds a refused job may take to end: its command has already exited 2, but a draft
+                       # job first takes back the steps it added (jobs._take_back), one git commit each
 
 
 def _ended(job_id: str, root: Path) -> bool:

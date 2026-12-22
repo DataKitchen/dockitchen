@@ -14,6 +14,9 @@ document from a template. An AI drafts it in your voice. A panel of AI reviewers
 proposes which points matter, and a person decides which ones get applied. Every prompt, draft and review is kept in
 Git, so you can see how any page was made, try another version, or replay the whole document.
 
+[Why we built it](https://datakitchen.github.io/dockitchen/explanation/why-we-built-it/): one voice, one style and one
+set of checks for a whole team writing with AI.
+
 ![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
 
 ## Try it in five minutes
@@ -71,6 +74,18 @@ More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockit
 
 Content a team publishes over and over, that AI engines read first and people still read: answer pages,
 comparison pages, integration pages, glossaries, docs and how-tos, release notes and case studies.
+
+## Work the way you like
+
+Some people want to work entirely from Claude. DocKitchen's MCP server has a tool for everything the web app's
+buttons do, so you can start a document, draft it, edit it, run the reviewers and publish it without leaving the chat.
+
+Others want something closer to Microsoft Word. The web app's draft view is that: click the text to edit it, comment
+beside any paragraph, add an image, and press Rebuild for a new version.
+
+And some of you want to see what happened underneath. The canvas draws every step that built a document as a graph:
+each model call, its prompt, each review and the version it made. Don't like where it went? Branch from any step and
+try another version.
 
 ## Links
 

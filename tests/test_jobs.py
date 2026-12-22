@@ -568,3 +568,36 @@ def test_pid_alive_zombie_is_not_alive():
         assert p.poll() is None or p.returncode == 0
     finally:
         p.wait()
+
+
+@pytest.mark.parametrize("tool", ["draft", "rebuild"])
+def test_a_draft_that_stops_leaves_no_unrun_step(ws, tool):
+    """A draft or rebuild job whose run stops (here: the fake model has no answer) takes back the step it added, so the
+    document stays on its last finished draft. Otherwise the next draft hangs off the unrun step and fails with
+    "parent ... has not run" (seen on a team server, 2026-12-21)."""
+    ws.responses.write_text("[]")
+    before = sorted(s.id for s in list_steps("alpha"))
+    started = jobs.start(ws.root, tool, "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                  ["run", "alpha", "{step}", "--no-review", "--no-steps"]], stop_on=1)
+    st = wait(started["job"], ws.root)
+    assert st["status"] == "done" and st["code"] == 1, st
+    assert sorted(s.id for s in list_steps("alpha")) == before          # the unrun step is gone
+    res = jobs.result(started["job"], ws.root)
+    assert len(res["dropped"]) == 1 and res["dropped"][0] not in before, res
+    # the next draft runs on the last finished one
+    ws.responses.write_text(json.dumps([f"<text>{REVISED}</text>"]))
+    again = jobs.start(ws.root, tool, "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                ["run", "alpha", "{step}", "--no-review", "--no-steps"]], stop_on=1)
+    st = wait(again["job"], ws.root)
+    assert st["status"] == "done" and st["code"] == 0, (st, jobs.result(again["job"], ws.root))
+
+
+def test_other_jobs_keep_a_stopped_step(ws):
+    """A job that is not a single draft (a loop, a branch, a hand-made list) keeps its stopped step: its printed
+    command finishes it later."""
+    ws.responses.write_text("[]")
+    before = sorted(s.id for s in list_steps("alpha"))
+    started = jobs.start(ws.root, "loop", "alpha", [["add", "alpha", "revise", "--body", "Shorter."],
+                                                    ["run", "alpha", "{step}", "--no-review", "--no-steps"]], stop_on=1)
+    wait(started["job"], ws.root)
+    assert len(list_steps("alpha")) == len(before) + 1
