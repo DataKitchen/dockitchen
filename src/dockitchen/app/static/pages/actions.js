@@ -62,8 +62,11 @@
     try { return (f && f.contentDocument) || null; } catch (e) { return null; }
   }
 
+  var pending = null;                    // the open confirm's cancel, while it waits for an answer
+
   // o: {title, items: [text | [bold, text]], cost, note, go}; resolves true (go) or false (cancel)
   function confirmBox(o) {
+    if (pending) pending();              // a second confirm replaces the first, which answers Cancel
     var d = frameDoc() || document;
     var where = d.getElementById('vp') || (d === document ? DK.docView : d.body);
     var opener = document.activeElement, inner = d.activeElement;
@@ -88,13 +91,26 @@
     box.append(cf);
     where.append(box);
     go.focus();
+    var cv = null;
+    try { cv = (d.defaultView && d.defaultView.DKCanvas) || null; } catch (e) { cv = null; }
     return new Promise(function (resolve) {
-      function done(v) {
+      var ended = false;
+      function done(v, away) {           // away: a panel took over, and keeps the focus
+        if (ended) return;
+        ended = true;
+        if (pending === cancel) pending = null;
+        if (cv) cv.off('panel-open', cancel);
         box.remove();
-        var back = v ? null : (opener && opener !== document.body && opener.tagName !== 'IFRAME' ? opener : inner);
+        var back = v || away ? null : (opener && opener !== document.body && opener.tagName !== 'IFRAME' ? opener : inner);
         if (back && back.isConnected && back.focus) back.focus();
         resolve(v);
       }
+      // a panel opened while this confirm waits for an answer (the top bar's Publish…, a box on the canvas) cancels it:
+      // the confirm would otherwise stay up behind the panel, and still be there when the panel closes
+      // (a box the canvas opens by itself, quiet, on a refresh, leaves it be)
+      function cancel(e) { if (!(e && e.quiet)) done(false, true); }
+      pending = cancel;
+      if (cv) cv.on('panel-open', cancel);
       no.onclick = function () { done(false); };
       go.onclick = function () { done(true); };
       box.addEventListener('keydown', function (e) {
@@ -107,6 +123,7 @@
   }
 
   DK.docConfirm = confirmBox;          // the same confirm and job follow-up for docviews.js's Redraft (Task 48c)
+  DK.docConfirmCancel = function () { if (pending) pending(); };   // publish.js: opening the Publish box cancels it
   DK.docJobStarted = started;
 
   // ---- draft: the top bar's "Write the first draft" ----
