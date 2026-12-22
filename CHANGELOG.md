@@ -21,6 +21,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   a box on the canvas, cancels it; the unsent changes stay for the next Rebuild.
 - Fixed: a hand edit that rewrites most of a paragraph shows the old text struck through, then the new text, each
   whole, instead of a word-by-word jumble. A small edit still marks words, each changed stretch old words then new.
+- Added: a draft the Publish box refuses for an open slot (`[story needed: ...]`, which the house rules leave
+  instead of an invented story) shows "Remove the slot (no model call)" with the sentence it takes out. One press
+  records a hand edit that removes every sentence holding the slot, lead-in and all (a paragraph that was only a slot
+  goes whole), and the box checks again. The same is `dockitchen remove-slot <doc> --target pN`.
 
 ## 0.5.4 (2026-12-21)
 

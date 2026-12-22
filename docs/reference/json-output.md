@@ -73,6 +73,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `add-image` | `add-image.json` | `doc`, `step`, `path`, `url`, `image` (the stored file), `commit`, `pushed` |
 | `make-image` | `make-image.json` | `doc`, `step`, `path`, `url`, `commit`, `pushed` |
 | `remove-image` | `remove-image.json` | `doc`, `step`, `path`, `url`, `removed` (the image's id), `commit`, `pushed` |
+| `remove-slot` | `remove-slot.json` | `doc`, `step`, `path`, `url`, `removed` (the paragraph's id), `taken` (the sentences taken out), `text` (its new text), `commit`, `pushed` |
 | `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `audit` | `audit.json` | `workspace`, `runs_code`, `hosts`, `notes` |
 | `batch` | `batch.json` | `doc`, `step`, `path`, `calls`, `stop`, `created`, `failed`, `commit`, `pushed` |

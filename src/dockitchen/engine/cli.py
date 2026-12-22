@@ -675,6 +675,52 @@ def cmd_remove_image(args) -> int:
     return OK
 
 
+def cmd_remove_slot(args) -> int:
+    """Take the open slots out of one paragraph (0.6, the Publish box's Remove the slot): every sentence holding a
+    `[story needed: ...]` note goes (engine/slots.without_slots), as an `edit` step with no model call, so it replays
+    and shows in the history like any hand edit. A paragraph that was only slots is removed, as remove-image does."""
+    from dockitchen.engine.slots import without_slots
+    doc = args.doc
+    cur = get_current(doc)
+    if args.after and args.after != cur:     # the caller showed another draft: the wrong sentence could go
+        raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
+    parent = store.latest_document(doc, cur)
+    if parent is None:
+        raise _no_draft(doc, cur, "no slot to remove")
+    target = args.target
+    try:
+        el = parent.get(target)
+    except KeyError:
+        el = None
+    if el is None:
+        raise BadInput(f"target {target} is not in the current draft")
+    if el.kind != "paragraph" or "." in target:
+        raise BadInput(f"{target} is not a text paragraph; fill or delete its slot by hand")
+    text, taken = without_slots(el.text)
+    if not taken:
+        raise BadInput(f"{target} has no open slot")
+    if main(["add", doc, "edit", "--scope", "paragraph", "--target", target, "--after", cur,
+             "--slug", "remove-slot-" + _slug(target), f"--body={text}"]) != OK:
+        raise BadInput("the slot could not be removed, so nothing was changed")
+    step_id = get_current(doc)
+    if not text:
+        st = _step(doc, step_id)
+        st.extra["remove"] = True   # recorded before the run: only such an empty edit removes the paragraph
+        save_step(st)
+    if main(["run", doc, step_id]) != OK:
+        try:
+            dropped = main(["drop", doc, step_id]) == OK
+        except Exception:
+            dropped = False
+        if not dropped:
+            print(f"warning: the step {step_id} could not be taken back and is still in {doc}; drop it by hand",
+                  file=sys.stderr)
+        raise BadInput("the slot could not be removed, so the step was taken out again")
+    print(f"removed from {target}: " + " / ".join(taken) + ("" if text else f" ({target} was only slots: it is gone)"))
+    jsonout.put(removed=target, taken=taken, text=text)
+    return OK
+
+
 def _open_comments_on(doc: str, target: str) -> int:
     """How many open comments are on `target` (0 when they cannot be read: a warning only)."""
     from dockitchen import comments
@@ -2439,6 +2485,11 @@ def _parser() -> argparse.ArgumentParser:
 
     p = cmd("remove-image", cmd_remove_image, "take an image or a placeholder out of a document", step=False)
     p.add_argument("--target", required=True, help="the image's id (a paragraph id such as p3, or img:name)")
+    p.add_argument("--after", help="the draft (step) the removal is for; refused when it is not the current one")
+
+    p = cmd("remove-slot", cmd_remove_slot, "take a paragraph's open slots ([story needed: ...]) out, sentence and all",
+            step=False)
+    p.add_argument("--target", required=True, help="the paragraph's id (p3)")
     p.add_argument("--after", help="the draft (step) the removal is for; refused when it is not the current one")
 
     p = cmd("make-image", cmd_make_image, "add a step of the document's image maker (then run it)", step=False)

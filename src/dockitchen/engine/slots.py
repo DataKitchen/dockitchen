@@ -22,16 +22,66 @@ SLOT_RE = re.compile(r"\[(?:story needed|stories needed|need(?:ed)?\b[^\]]*|tk\b
 _CODE_RE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.S)
 
 
-def _slots_in(text: str) -> list[str]:
-    """Slots in prose only: code (fenced or inline) is blanked first, since a post may quote `[TODO]` on purpose
-    (review, 2026-12-18), and a bracket followed by `(` or `[` is a link, inline or reference-style."""
+def _slot_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each slot in prose only: code (fenced or inline) is blanked first, since a post may quote
+    `[TODO]` on purpose (review, 2026-12-18), and a bracket followed by `(` or `[` is a link, inline or
+    reference-style."""
     text = _CODE_RE.sub(lambda m: " " * len(m.group(0)), text)
-    out = []
-    for m in SLOT_RE.finditer(text):
-        if text[m.end():m.end() + 1] in ("(", "["):
-            continue
-        out.append(m.group(0))
-    return out
+    return [(m.start(), m.end()) for m in SLOT_RE.finditer(text) if text[m.end():m.end() + 1] not in ("(", "[")]
+
+
+def _slots_in(text: str) -> list[str]:
+    return [text[a:b] for a, b in _slot_spans(text)]
+
+
+# -- Taking a slot out (0.6, the Publish box's Remove the slot) ----------------------------------------------------
+# A first-time user's draft honestly leaves "Here is what that looks like in practice: [story needed: ...]." and the
+# Publish box refused it with no way out but hand-editing the paragraph. The rule, kept simple so it never leaves
+# half a sentence: every sentence that holds a slot goes, lead-in and all. A sentence ends at . ! or ? followed by a
+# space (or the line's end); a slot followed directly by a capital letter, another bracket or the line's end is its
+# own sentence. Lines left empty, or holding only a list marker, go too.
+
+_END = re.compile(r"[.!?][\"'”’)\]]*(?=\s|$)")
+_MARKER_ONLY = re.compile(r"^\s*(?:[-*+]|\d+[.)])?\s*$")
+
+
+def _sentence(text: str, a: int, b: int) -> tuple[int, int]:
+    """The sentence of `text` holding the slot text[a:b], as (start, end)."""
+    line_start = text.rfind("\n", 0, a) + 1
+    start = line_start
+    for m in _END.finditer(text, line_start, a):
+        start = m.end()
+    line_end = text.find("\n", b)
+    line_end = len(text) if line_end < 0 else line_end
+    rest = text[b:line_end]
+    lead = rest.lstrip(" \t")
+    if not lead or lead[0] in "[" or lead[0].isupper():
+        return start, b                          # the slot stands as its own sentence
+    m = _END.search(text, b, line_end)
+    return start, (m.end() if m else line_end)
+
+
+def without_slots(text: str) -> tuple[str, list[str]]:
+    """`text` with every sentence that holds an open slot taken out: (the new text, the sentences taken out). The new
+    text is "" when nothing is left (the paragraph was only slots)."""
+    spans = sorted(_sentence(text, a, b) for a, b in _slot_spans(text))
+    if not spans:
+        return text, []
+    merged: list[list[int]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    taken = [" ".join(text[a:b].split()) for a, b in merged]
+    out, at = [], 0
+    for a, b in merged:
+        out.append(text[at:a])
+        at = b
+    out.append(text[at:])
+    lines = [re.sub(r"[ \t]{2,}", " ", ln).strip() for ln in "".join(out).split("\n")]
+    lines = [re.sub(r"^((?:[-*+]|\d+[.)])) +", r"\1 ", ln) for ln in lines if not _MARKER_ONLY.match(ln)]
+    return "\n".join(lines).strip(), taken
 
 
 def open_slots(doc: Document) -> list[dict]:
@@ -60,8 +110,8 @@ def slots_problem(doc: Document | None) -> str | None:
     where = "; ".join(f"{s['id'] or '?'}: {s['text']}" for s in found[:6]) + (" …" if len(found) > 6 else "")
     n = len(found)
     return (f"the draft still has {n} open slot{'s' if n > 1 else ''} waiting on a person ({where}). "
-            f"Fill or delete {'each one' if n > 1 else 'it'} before publishing: a slot would print on the live "
-            f"page word for word")
+            f"Fill or delete {'each one' if n > 1 else 'it'} before publishing (Remove the slot in the Publish box "
+            f"deletes it with no model call): a slot would print on the live page word for word")
 
 
 # -- Heading levels (2026-12-18) -----------------------------------------------------------------------------------
