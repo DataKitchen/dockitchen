@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "comment resolve",
- "description": "`dockitchen comment resolve <doc> <id> --json`: mark a comment resolved, committed.",
+ "description": "`dockitchen comment resolve <doc> <id> [--note TEXT] [--outcome done|declined] --json`: mark a comment resolved, committed; `--outcome declined` also marks one already resolved.",
  "type": "object",
  "properties": {
   "code": {
@@ -94,6 +94,13 @@
     },
     "note": {
      "type": "string"
+    },
+    "outcome": {
+     "enum": [
+      "done",
+      "declined"
+     ],
+     "description": "a resolved comment's outcome (0.6.1): declined when the person kept the old text instead"
     }
    },
    "required": [
