@@ -53,6 +53,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   a box on the canvas, cancels it; the unsent changes stay for the next Rebuild.
 - Fixed: a hand edit that rewrites most of a paragraph shows the old text struck through, then the new text, each
   whole, instead of a word-by-word jumble. A small edit still marks words, each changed stretch old words then new.
+- Fixed: the site preview (`/preview/`) no longer answers "no such page in the site preview", or misses its styles
+  and images, while it is rebuilt after a publish or a `site/` change. A rebuild builds into a fresh folder beside it
+  and swaps it in under a lock, as a `local-site` publish already did, so two rebuilds never collide and a build that
+  fails leaves the preview as it was.
 - Added: a draft the Publish box refuses for an open slot (`[story needed: ...]`, which the house rules leave
   instead of an invented story) shows "Remove the slot (no model call)" with the sentence it takes out. One press
   records a hand edit that removes every sentence holding the slot, lead-in and all (a paragraph that was only a slot
