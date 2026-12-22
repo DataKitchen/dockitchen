@@ -32,4 +32,4 @@ def test_requires_python_311_and_server_pins():
         assert pin in deps, pin
     assert "mcp>=2.3.0" not in project["dependency-groups"]["dev"]
     notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
-    assert "DataKitchen DataOps TestGen, Copyright 2024 DataKitchen, Inc." in notice
+    assert notice.splitlines()[0] == "DocKitchen, Copyright 2026 DataKitchen, Inc."

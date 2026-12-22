@@ -236,3 +236,29 @@ def test_connect_model_test_reports_raw_exception(monkeypatch, capsys):
     monkeypatch.setitem(registry._bundled, ("backend", "raw"), registry.Plugin("raw", "backend", 1, "bundled", Raw))
     assert cli.main(["connect", "model", "raw", "--test", "--model", "m"]) == 1
     assert "raw test failed: KeyError" in capsys.readouterr().err
+
+
+def test_failed_doctor_ends_with_where_to_get_help(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
+    from dockitchen.support import HELP_LINE
+    tmp_workspace()
+    _fake_claude(tmp_path, monkeypatch, "2.0.9")
+    assert cli.main(["doctor"]) == 1
+    assert _lines(capsys)[-1] == HELP_LINE
+
+
+def test_passing_doctor_does_not_print_the_help_line(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
+    from dockitchen.support import HELP_LINE
+    tmp_workspace()
+    _fake_claude(tmp_path, monkeypatch, "2.1.346")
+    assert cli.main(["doctor"]) == 0
+    assert HELP_LINE not in capsys.readouterr().out
+
+
+def test_failed_doctor_json_has_no_help_line(tmp_path, monkeypatch, capsys, tmp_workspace, no_extras):
+    from dockitchen.support import HELP_LINE
+    tmp_workspace()
+    _fake_claude(tmp_path, monkeypatch, "2.0.9")
+    assert cli.main(["doctor", "--json"]) == 1
+    out, err = capsys.readouterr()
+    obj = json.loads(out)
+    assert obj["code"] == 1 and HELP_LINE not in obj["lines"] and HELP_LINE not in err

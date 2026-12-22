@@ -7,6 +7,8 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "DocKitchen contributors" }]
+# TODO: set the contact email, then uncomment. An invalid email breaks the build, so it stays a comment until then.
+# maintainers = [{ name = "DataKitchen", email = "CONTACT_EMAIL_TBD" }]
 keywords = ["writing", "documents", "ai", "content", "review", "publishing"]
 classifiers = [
     "Development Status :: 4 - Beta",

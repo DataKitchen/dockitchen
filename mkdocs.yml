@@ -43,6 +43,7 @@ nav:
   - Why we built it: explanation/why-we-built-it.md
   - Try it:
       - Install on your laptop: how-to/install-on-your-laptop.md
+      - Get help: how-to/get-help.md
   - Use it:
       - The web app: how-to/use-the-app.md
       - Claude Code: how-to/use-it-from-ai-tools.md

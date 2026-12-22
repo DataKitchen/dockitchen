@@ -3,6 +3,9 @@
 Thanks for helping. Bug reports, ideas and pull requests are all welcome. For a security problem, use private
 reporting instead of an issue (see [SECURITY.md](SECURITY.md)).
 
+Questions go to [GitHub Discussions](https://github.com/DataKitchen/dockitchen/discussions) (see
+[SUPPORT.md](SUPPORT.md)). Everyone in the project's spaces follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Before you start
 
 For anything bigger than a small fix, open an issue first and say what you want to change and why. A short
@@ -53,6 +56,8 @@ This repo is public, so CI checks that nothing private gets in:
   tests and docs: `example.com`, `/Users/me/...`, the made-up company "Acme".
 - The `secret-scan` job runs [gitleaks](https://github.com/gitleaks/gitleaks) over the commits a push or pull request
   adds. A test value that looks like a real key gets a `gitleaks:allow` comment on its line.
+- A private list of customer names is checked too. It needs a secret that pull requests from forks cannot see, so
+  for a fork it runs after the merge, on `main`. If it finds a name there, a maintainer fixes it.
 
 ## Pull requests
 
@@ -62,6 +67,10 @@ This repo is public, so CI checks that nothing private gets in:
 - Sign off your commits (`git commit -s`). The sign-off says you wrote the change, or have the right to contribute
   it, under the project's license ([Developer Certificate of Origin](https://developercertificate.org/)). There is no
   separate contributor agreement.
+- The `dco` check fails a pull request when a commit has no `Signed-off-by:` line matching its author. To sign off
+  commits you already made: `git rebase --signoff origin/main`, then `git push --force-with-lease`.
+- Your first pull request from a fork waits for a maintainer to approve its CI run. That is GitHub's rule for new
+  contributors. After that, CI runs on its own.
 
 ## How releases are cut
 
