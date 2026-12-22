@@ -42,20 +42,30 @@ def _run(capsys, *argv: str) -> tuple[int, str, str]:
 
 
 class FakeWorkers:
-    """Claimed jobs start no process: job.json says `running`, locked, and this test holds `.alive` until `finish`."""
+    """Claimed jobs start no process: job.json says `running`, locked, and this test holds `.alive` until `finish`.
+
+    The executor commits a claimed row `running` before it launches the worker, so a job's row can say `running`
+    before `_spawn` has run: `finish` waits for the fake worker to have started (never a KeyError, and never a `done`
+    that `_spawn`'s own job.json write would overwrite). A second `finish` of the same job does nothing."""
 
     def __init__(self, monkeypatch):
         self.held: dict[str, object] = {}
+        self.finished: set[str] = set()
         monkeypatch.setattr(jobs, "_spawn", self._spawn)
 
     def _spawn(self, root, d, job, env):
-        self.held[job["id"]] = portable.hold_lock(d / jobs.ALIVE)
+        lock = portable.hold_lock(d / jobs.ALIVE)
         jobs._write(d / "job.json", {**job, "pid": os.getpid(), "locked": True})
+        self.held[job["id"]] = lock         # last: once a job is here, its job.json says running
 
     def finish(self, root: Path, job_id: str) -> None:
+        if job_id in self.finished:
+            return
+        _wait(lambda: job_id in self.held, what=f"the fake worker of {job_id} to start")
         d = Path(root) / jobs.DIR / job_id
         jobs._update(d, status="done", code=0, finished_at=jobs._now())
         self.held.pop(job_id).close()
+        self.finished.add(job_id)
 
     def close(self) -> None:
         for fh in self.held.values():
