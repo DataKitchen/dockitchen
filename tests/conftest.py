@@ -181,6 +181,9 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "slow: builds a wheel and virtualenvs and runs real servers (runs by default; "
                                        "deselect with -m 'not slow')")
     config.addinivalue_line("markers", "trust_gate: run with the trust gate on (no DOCKITCHEN_TRUST=all)")
+    config.addinivalue_line("markers", "e2e: a new user's whole path against a real `dockitchen start` "
+                                       "(tests/app/test_e2e_publish.py); select with -m e2e")
+    config.addinivalue_line("markers", "real_model: calls a real model (needs DOCKITCHEN_E2E_ANTHROPIC_KEY, else skipped)")
 
 
 @pytest.fixture(autouse=True)
