@@ -313,6 +313,7 @@
 
   function open(doc, payload) {
     if (P) close();
+    if (DK.docConfirmCancel) DK.docConfirmCancel();    // a confirm still waiting (Rebuild with these changes?) is cancelled
     var view = DK.docView, node = el('aside', 'ac pubpanel'), head = el('div', 'ih'), row = el('div', 'row');
     var h2 = el('h2', null, 'Publish'), x = el('button', 'btn sm', 'Close');
     h2.tabIndex = -1; h2.id = 'pub-title';
