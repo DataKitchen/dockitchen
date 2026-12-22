@@ -395,10 +395,13 @@ def test_unpublish_is_offered_only_where_it_can_and_asks_first(page, mut):
     assert page.locator(".dkunpub").count() == 0 and sent == []
     row(page, doc).locator("button[aria-haspopup]").click()
     page.locator("#main .menu button", has_text="Unpublish…").click()
-    page.locator(".dkunpub button.danger", has_text="Unpublish").click()
+    # Unpublish closes the box and loads the list again: wait for that load, so `listing` is not still fetching when
+    # the routes go and the page closes (its route would then fall through to the page fixture's guard, already handled)
+    with page.expect_response(lambda r: "/api/documents?" in r.url):
+        page.locator(".dkunpub button.danger", has_text="Unpublish").click()
     page.wait_for_function("() => !document.querySelector('.dkunpub')")
     assert sent == [{"target": "web"}]
-    page.unroute_all(behavior="ignoreErrors")
+    page.unroute_all(behavior="wait")       # a load still in a handler finishes first
 
 
 # ---------- an empty workspace ----------
