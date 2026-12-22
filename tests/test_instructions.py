@@ -104,7 +104,9 @@ def test_three_places_carry_the_same_install_line(tmp_workspace):
     js = (HERE / "app" / "static" / "pages" / "instructions.js").read_text()
     assert f"var REPO = '{get_app.REPO}';" in js
     assert "uv tool install" not in js
-    assert f"'claude plugin marketplace add {get_app.MARKETPLACE}', 'claude plugin install dockitchen@dockitchen'" in js
+    # The app's page knows its own address, so its install line also sets the plugin's server address (0.6 B6).
+    assert (f"'claude plugin marketplace add {get_app.MARKETPLACE}', "
+            "'claude plugin install dockitchen@dockitchen --config server_url=' + location.origin") in js
     page = page_html(HERE / "library.html")
     section = page.split('<details class="getapp"', 1)[1].split("</details>", 1)[0]
     setup = page.split('id="hw-setup"', 1)[1].split("</section>", 1)[0]
