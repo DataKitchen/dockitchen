@@ -67,7 +67,7 @@ This repo is public, so CI checks that nothing private gets in:
 - Sign off your commits (`git commit -s`). The sign-off says you wrote the change, or have the right to contribute
   it, under the project's license ([Developer Certificate of Origin](https://developercertificate.org/)). There is no
   separate contributor agreement.
-- The `dco` check fails a pull request when a commit has no `Signed-off-by:` line matching its author. To sign off
+- The `dco` check fails a pull request when a commit has no `Signed-off-by:` line with its author's email. To sign off
   commits you already made: `git rebase --signoff origin/main`, then `git push --force-with-lease`.
 - Your first pull request from a fork waits for a maintainer to approve its CI run. That is GitHub's rule for new
   contributors. After that, CI runs on its own.
