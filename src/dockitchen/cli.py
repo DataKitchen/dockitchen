@@ -167,9 +167,22 @@ def _hook(argv: list[str]) -> int:
     return 0
 
 
+_depth = 0      # main() runs inside itself (github-action, batch): only the outermost call says where to get help
+
+
 def main(argv: list[str] | None = None) -> int:
+    global _depth
+    _depth += 1
+    try:
+        return _outer_main(argv)
+    finally:
+        _depth -= 1
+
+
+def _outer_main(argv: list[str] | None) -> int:
     import os
-    from dockitchen import workspace
+    import traceback
+    from dockitchen import support, workspace
     argv = sys.argv[1:] if argv is None else list(argv)
     from dockitchen import portable
     portable.ensure_git_on_path()       # Windows: the installer's MinGit, when no other Git is installed
@@ -202,11 +215,17 @@ def main(argv: list[str] | None = None) -> int:
             return resolved_main(argv)
         except Exception as e:      # noqa: BLE001 - only a usage limit (backends/limits.py) is turned into an exit code
             if getattr(e, "exit_code", None) != 75:
-                raise
+                if _depth > 1 or isinstance(e, workspace.WorkspaceError):
+                    raise
+                traceback.print_exc()       # an unexpected error: the traceback, then where to get help, exit 1 as before
+                support.say_where_to_get_help()
+                return 1
             print(f"error: {e}", file=sys.stderr)
             return 75
     except workspace.WorkspaceError as e:   # no workspace, an unknown one, or one needing a newer dockitchen
         print(e, file=sys.stderr)
+        if argv and argv[0] == "doctor" and _depth == 1:
+            support.say_where_to_get_help()
         return 2
     finally:
         if saved is None:

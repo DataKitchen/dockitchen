@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -768,6 +769,7 @@ def doctor_cmd(argv: list[str]) -> int:
     except WorkspaceError as e:
         say("workspace file", False, str(e))
         jsonout.put(checks=checks)
+        _doctor_help()
         return 1
     if s is not None:
         rs = workspace.requires_status(s, __version__)
@@ -790,7 +792,16 @@ def doctor_cmd(argv: list[str]) -> int:
                 say("org warning", True, out["warning"])
     ok = _doctor_backends(checks) and ok
     jsonout.put(checks=checks)
+    if not ok:
+        _doctor_help()
     return 0 if ok else 1
+
+
+def _doctor_help() -> None:
+    """A failed doctor says where to ask, on stdout after its checks; under --json the object says it all."""
+    if not jsonout.active():
+        from dockitchen import support
+        support.say_where_to_get_help(sys.stdout)
 
 
 def _doctor_backends(checks: list[dict]) -> bool:
