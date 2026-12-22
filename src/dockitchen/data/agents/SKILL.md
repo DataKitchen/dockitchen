@@ -122,7 +122,11 @@ After a `review` job is done, call `review_points` with the review step. Show ev
 
 When the user picks points ("engineer 2 and buyer 1"), call `apply_points` with the review step and the TEXT of each
 picked point, one per line, not the labels: a replay applies those words again, so they have to stand on their own.
-The user may pick points the meta-reviewer rejected.
+The user may pick points the meta-reviewer rejected, also after the meta-reviewer has applied its own picks. While
+the current version is that review's apply step (the meta-reviewer's, or an earlier list of the user's), `apply_points`
+reruns the apply from the review's draft with exactly the points you pass: pass every point to keep (the
+meta-reviewer's picks the user still wants and the ones they add), not only the new ones. After later steps, it applies
+the points to the current version instead.
 
 A document review costs one call per reviewer, plus the meta-review and its apply. On replay the reviews run again:
 if the plan says the reviews changed since the user picked, tell them and let them pick again.

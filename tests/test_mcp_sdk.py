@@ -103,16 +103,22 @@ def test_sdk_create_review_pick(server, ws):
         ws.responses.write_text(json.dumps([f"<text>{DRAFT}</text>"]))
         applied = await wait(s, (await call(s, "apply_points", doc="beta", version=await version(s, "beta"),
                                             review_step=review["step"], points="- Too slow."))["job"])
+        # D1c: the current version is that review's apply, so a new list reruns from the review (beside it)
+        ws.responses.write_text(json.dumps([f"<text>{DRAFT}</text>"]))
+        again = await wait(s, (await call(s, "apply_points", doc="beta", version=await version(s, "beta"),
+                                          review_step=review["step"], points="- Too slow.\n- Say what it costs."))["job"])
         picked = await call(s, "pick_version", doc="beta", version=draft["step"],
                             document_version=await version(s, "beta"))
         docs = await call(s, "list_documents")
-        return draft, review, applied, picked, docs
-    draft, review, applied, picked, docs = session(server, body)
+        return draft, review, applied, again, picked, docs
+    draft, review, applied, again, picked, docs = session(server, body)
     steps = {s.id: s for s in list_steps("beta")}
     assert steps[draft["step"]].action == "draft"
     assert steps[review["step"]].action == "review" and steps[review["step"]].after == draft["step"]
     assert steps[applied["step"]].action == "apply-review"
     assert steps[applied["step"]].from_review == review["step"]
+    assert steps[again["step"]].after == review["step"] and steps[again["step"]].from_review == review["step"]
+    assert "Say what it costs." in steps[again["step"]].body
     assert picked["code"] == 0 and get_current("beta") == draft["step"]
     assert "beta" in [d["name"] for d in docs["documents"]]
 

@@ -28,6 +28,23 @@ def ws(tmp_path_factory):
     _js(f, "run", "applied", review, "--no-meta")
     _js(f, "add", "applied", "apply-review", f"--from-review={review}", "--body", "Cut the intro.")
     f.applied_review = review
+    _drafted(f, "moved")                         # an applied review the draft has moved on from (a revise on top)
+    moved = _js(f, "add", "moved", "review", "--reviewers", "editor")["step"]
+    _answers(f, "<text>1. [high] Cut the intro.</text>")
+    _js(f, "run", "moved", moved, "--no-meta")
+    _js(f, "add", "moved", "apply-review", f"--from-review={moved}", "--body", "Cut the intro.")
+    _js(f, "add", "moved", "revise", "--body", "Shorter.")
+    f.moved_review = moved
+    _drafted(f, "reapplied")                     # an apply that ran and is the current version, as after Write it
+    rr = _js(f, "add", "reapplied", "review", "--reviewers", "editor")["step"]
+    _answers(f, "<text>1. [high] Cut the intro.\n2. [low] Name the reader.</text>")
+    _js(f, "run", "reapplied", rr, "--no-meta")
+    _answers(f, "## Apply\n1. [editor 1] Cut the intro.\n## Rejected\n- [editor 2]: not asked for.\n")
+    _js(f, "meta-review", "reapplied", rr)
+    f.reapplied_auto = _js(f, "add", "reapplied", "apply-review", f"--from-review={rr}", "--body", "Cut the intro.")["step"]
+    _answers(f, "<text># reapplied\n\nThe intro, cut.\n</text>")
+    _js(f, "run", "reapplied", f.reapplied_auto)
+    f.reapplied_review = rr
     st = f.docs / "handpicked" / "state.yaml"          # its meta-reviewer picks; the person applies (Task 16)
     st.write_text(yaml.safe_dump({**(yaml.safe_load(st.read_text()) or {}), "auto_meta": False}))
     _drafted(f, "newer")
@@ -159,10 +176,82 @@ def test_rebuild_with_comments_and_picks_order(ws, app, started):
     _ok(post(app, f"/api/docs/{doc}/comment.resolve", {"id": c["id"]}))
 
 
-def test_picks_on_applied_review_refused(ws, app, started):
-    """No CLI command rewrites an apply step's list: picks on an applied review are refused, never a second apply."""
-    r = post(app, "/api/docs/applied/rebuild", {"picks": {"review": ws.applied_review, "points": ["editor 1"]}})
-    assert r.status == 409 and r.json()["error"] == "This review's picks are already applied; ask Claude to change them."
+def test_picks_on_an_applied_review_rerun_its_apply_from_the_review(ws, app, started):
+    """D1c (2026-12-22, "allow adding points after the automatic apply"): while the review's apply step is the current
+    version, the person's list makes a new apply-review after the review (beside the applied one), never on top of the
+    applied draft: the same input and exactly their list, kept on the step as `picks`."""
+    review = ws.applied_review
+    _ok(post(app, "/api/docs/applied/rebuild", {"picks": {"review": review, "points": ["editor 1"]}}))
+    (job,) = started.jobs
+    assert job["calls"] == [["add", "applied", "apply-review", f"--from-review={review}", f"--after={review}", "--set",
+                             'picks=["editor 1"]', "--body-file={file:points.md}"], ["run", "applied", "{step}"]]
+    assert job["files"] == {"points.md": "Cut the intro.\n"} and job["estimate"] == 1
+
+
+def test_picks_after_an_apply_run_from_the_review_and_become_the_current_version(ws, app):
+    """The job really runs: the new apply-review goes after the review (its input is the review's draft, as the
+    applied one's was), carries the person's list, and is the document's version; the applied one stays in the
+    history."""
+    from dockitchen.engine import heads
+    from dockitchen.engine.steps import list_steps
+    review, auto = ws.reapplied_review, ws.reapplied_auto
+    ws.responses.write_text(json.dumps(["<text># reapplied\n\nThe intro, cut, for engineers.\n</text>"]))
+    out = _ok(post(app, "/api/docs/reapplied/rebuild", {"picks": {"review": review,
+                                                                  "points": ["editor 1", "editor 2"]}}))
+    deadline = time.time() + 120
+    while jobs.status(out["job"], ws.root)["status"] in ("running", "queued") and time.time() < deadline:
+        time.sleep(0.3)
+    st = jobs.status(out["job"], ws.root)
+    assert st["status"] == "done" and st["code"] == 0, st
+    with bridge.reads():
+        steps = {s.id: s for s in list_steps("reapplied")}
+        main = heads.main(ws.docs / "reapplied")
+    new = steps[main]
+    assert main != auto and auto in steps
+    assert new.action == "apply-review" and new.after == review and new.from_review == review
+    assert new.extra.get("picks") == ["editor 1", "editor 2"] and "Name the reader." in new.body
+    from dockitchen.engine import store
+    with bridge.reads():
+        parents = [yaml.safe_load((store.latest_run("reapplied", s) / "inputs.yaml").read_text())["parent"]
+                   for s in (auto, main)]
+    assert parents[0] == parents[1]         # the same input as the applied one: the review's draft, never the applied
+    from dockitchen import flow_canvas
+    with bridge.reads():
+        data = flow_canvas.build("reapplied")
+    meta = next(n for n in data["nodes"] if n["id"] == f"{review}-pick")
+    assert meta["apply_step"] == main and {p["key"]: p["applied"] for p in meta["points"]} == {"editor:1": True,
+                                                                                               "editor:2": True}
+    row = next(r for r in data["timeline"] if r["step"] == main)
+    assert row["text"].startswith("Applied ") and "picks: editor 1, editor 2." in row["text"], row
+    from dockitchen.app.api.actions import _applied
+    assert _applied("reapplied", review) == (True, True)     # the person's own apply is current: it can change again
+
+
+def test_picks_after_an_apply_with_comments_put_the_revise_on_the_new_apply(ws, app, started):
+    review = ws.applied_review
+    c = _ok(post(app, "/api/docs/applied/comment.add", {"body": "Tighter.", "step": "s001"}))["comment"]
+    _ok(post(app, "/api/docs/applied/rebuild", {"comments": [c["id"]],
+                                                "picks": {"review": review, "points": ["editor 1"]}}))
+    (job,) = started.jobs
+    assert [x[:3] for x in job["calls"]] == [["add", "applied", "apply-review"], ["run", "applied", "{step}"],
+                                             ["add", "applied", "revise"], ["run", "applied", "{step}"],
+                                             ["comment", "resolve", "applied"]]
+    assert f"--after={review}" in job["calls"][0] and "--after={step}" in job["calls"][2] and job["estimate"] == 2
+    _ok(post(app, "/api/docs/applied/comment.resolve", {"id": c["id"]}))
+
+
+def test_picks_after_an_apply_refuse_hand_edits_in_the_same_rebuild(ws, app, started):
+    r = post(app, "/api/docs/applied/rebuild", {"edits": [{"step": "s001", "target": "p1", "text": "a"}],
+                                                "picks": {"review": ws.applied_review, "points": ["editor 1"]}})
+    assert r.status == 409 and r.json()["error"].startswith("Switched points rebuild the draft from the review"), r.text
+    assert not started.jobs
+
+
+def test_picks_on_an_applied_review_the_draft_moved_on_from_refused(ws, app, started):
+    """Steps built on the applied draft: rerunning its apply would drop them, so the picks are refused."""
+    r = post(app, "/api/docs/moved/rebuild", {"picks": {"review": ws.moved_review, "points": ["editor 1"]}})
+    assert r.status == 409 and r.json()["error"].startswith("The draft has changed since this review's points were "
+                                                            "applied"), r.text
     assert not started.jobs
 
 
@@ -186,8 +275,8 @@ def test_rebuild_picks(ws, app, started):
     _ok(post(app, f"/api/docs/{doc}/rebuild", {"edits": [], "comments": [],
                                                "picks": {"review": review, "points": ["editor 1"]}}))
     (job,) = started.jobs
-    assert job["calls"] == [["add", doc, "apply-review", f"--from-review={review}", "--body-file={file:points.md}"],
-                            ["run", doc, "{step}"]]
+    assert job["calls"] == [["add", doc, "apply-review", f"--from-review={review}", "--set", 'picks=["editor 1"]',
+                             "--body-file={file:points.md}"], ["run", doc, "{step}"]]
     assert job["files"] == {"points.md": "Cut the intro.\n"} and job["estimate"] == 1
     r = post(app, f"/api/docs/{doc}/rebuild", {"picks": {"review": review, "points": ["editor 9"]}})
     assert r.status == 400 and "no point editor 9" in r.json()["error"]

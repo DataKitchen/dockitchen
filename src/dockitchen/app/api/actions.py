@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import re
 
 import yaml
@@ -138,15 +139,23 @@ def _no_live_job(doc: str) -> None:
         raise ApiError(409, f"job {live} is still running on {doc}", job=live)
 
 
-def _applied(doc: str, review: str) -> bool:
-    """Has an apply-review step already applied `review`'s points (the meta-reviewer's, or a person's picks)?"""
+def _applied(doc: str, review: str) -> tuple[bool, bool]:
+    """(has an apply-review step applied `review`'s points (the meta-reviewer's, or a person's picks), is the current
+    version (`main`) such a step). While it is, a person's own list reruns the apply from the review (`rebuild`)."""
     from dockitchen.engine.steps import list_steps
     with bridge.reads():
-        return any(s.action == "apply-review" and (s.from_review == review or (s.extra or {}).get("meta_review") == review)
-                   for s in list_steps(doc))
+        mine = [s for s in list_steps(doc) if s.action == "apply-review"
+                and (s.from_review == review or (s.extra or {}).get("meta_review") == review)]
+        if not mine:
+            return False, False
+        head = mcp_tools._main(mcp_tools._folder(bridge.root(), doc))
+    return True, any(s.id == head for s in mine)
 
 
-APPLIED = "This review's picks are already applied; ask Claude to change them."
+APPLIED = ("The draft has changed since this review's points were applied, so its switches no longer rebuild it. "
+           "Ask Claude to change them.")
+WITH_EDITS = ("Switched points rebuild the draft from the review, so they cannot go with hand edits in one Rebuild. "
+              "Rebuild the points first, then make your hand edits.")
 
 
 def _ceiling(obj: dict) -> int | None:
@@ -259,6 +268,7 @@ def rebuild(req: Request) -> dict:
     the request says for each what to do (`on_conflict`: keep, take or comment)."""
     doc, b = _doc(req), _body(req)
     edits, ids, picks = b.get("edits") or [], b.get("comments") or [], b.get("picks")
+    reapply = False
     if not isinstance(edits, list) or len(edits) > MAX_EDITS or not all(isinstance(e, dict) for e in edits):
         raise ApiError(400, f"edits must be a list of at most {MAX_EDITS} edits")
     if not isinstance(ids, list):
@@ -271,8 +281,12 @@ def rebuild(req: Request) -> dict:
         chosen = [_ident("point", p, POINT) for p in picks["points"]]
         if not chosen:
             raise ApiError(400, "Switch on at least one point first.")
-        if _applied(doc, review):       # no CLI command rewrites an apply step's list: never a second apply on top
+        applied, current = _applied(doc, review)
+        if applied and not current:     # steps were built on the applied draft: rerunning the apply would drop them
             raise ApiError(409, APPLIED)
+        reapply = applied               # rerun from the review with exactly this list, never on top of the applied draft
+        if reapply and edits:
+            raise ApiError(409, WITH_EDITS)
     if not edits and not ids and picks is None:
         raise ApiError(400, "Nothing to rebuild: edit the text, comment or switch a point first.")
     checked = []
@@ -293,6 +307,16 @@ def rebuild(req: Request) -> dict:
     calls: list[list[str]] = []
     files: dict[str, str] = {}
     model_steps = 0
+    if picks is not None:
+        files["points.md"] = _points_text(doc, review, chosen)
+        # the person's own list, kept on the step (`picks`) so the canvas shows it as theirs; after an apply that is
+        # still the current version, the new apply goes after the review (beside the old one): the same input, exactly
+        # this list, so nothing is applied twice and replay stays the same
+        apply_call = ["add", doc, "apply-review", f"--from-review={review}", "--set", "picks=" + json.dumps(chosen),
+                      "--body-file={file:points.md}"]
+        if reapply:
+            calls += [apply_call[:4] + [f"--after={review}"] + apply_call[4:], ["run", doc, "{step}"]]
+            model_steps += 1
     with bridge.reads():
         head = mcp_tools._main(mcp_tools._folder(bridge.root(), doc))
     for n, (target, text) in enumerate(apply, 1):
@@ -307,11 +331,9 @@ def rebuild(req: Request) -> dict:
                    "--body-file={file:comments.md}"], ["run", doc, "{step}"]]
         calls += [["comment", "resolve", doc, cid] for cid in ids]      # done once the revise has run
         model_steps += 1
-    if picks is not None:
-        files["points.md"] = _points_text(doc, review, chosen)
+    if picks is not None and not reapply:
         # after a revise, {step} is still its step: `comment resolve` puts no step in its object
-        calls += [["add", doc, "apply-review", f"--from-review={review}", *(["--after={step}"] if calls else []),
-                   "--body-file={file:points.md}"], ["run", doc, "{step}"]]
+        calls += [apply_call[:4] + (["--after={step}"] if calls else []) + apply_call[4:], ["run", doc, "{step}"]]
         model_steps += 1
     if not calls:       # every edit was taken or made a comment: nothing to run
         return {"job": None, "status": "done", "doc": doc, "estimate_calls": 0, "taken": taken, "comments": added}
