@@ -325,6 +325,20 @@ def test_review_bar_says_what_a_review_does(page, bproc, bws):
                                                       " until you press Rebuild · about 2 model calls")
 
 
+def test_a_refresh_keeps_the_review_confirm_open(page, bproc, bws):
+    """A doc event's refresh (a teammate's comment, a job ending elsewhere) lands while "Run reviews" asks: the question
+    stays, and Yes still starts the review; the panel redraws once it is answered (macOS CI: the redraw took the box
+    away under the click)."""
+    f = open_settled(page, bproc, "/docs/review-me")
+    f.click(".revbar button.btn.pri")
+    f.wait_for_selector(".revconfirm:not([hidden])")
+    page.evaluate("() => document.querySelector('iframe.cv').contentWindow.DKCanvas.refresh().then(() => true)")
+    settled(page)
+    assert f.locator(".revconfirm:not([hidden])").count() == 1
+    f.click(".revconfirm button:has-text('Cancel')")
+    f.wait_for_function("() => !document.querySelector('.revconfirm:not([hidden])')")
+
+
 def test_review_from_text_panel(page, bproc, bws):
     """Run reviews: the reviewers, the meta-reviewer, then its picks applied as a new version (one job)."""
     doc = "review-me"

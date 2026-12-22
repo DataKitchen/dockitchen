@@ -123,8 +123,9 @@ SRC = PKG.parent
 # 0.6 D1c: after an applied review, Your picks start from the person's applied list (`applied`) and say so (page behaviour only).
 # 0.6 D1a fix: the app's first load no longer draws the cards a second time when a refresh drew them first (page
 # behaviour only).
+# 0.6 D1a fix: an open "Run reviews?" question holds the panel's re-render until it is answered (page behaviour only).
 ASSET_SHA256 = {
-    "flow_canvas.html": "ada6a66a2306d758ee636374d2bf201de520be748c5867a2c1a4441718c1fe5e",
+    "flow_canvas.html": "a17dd3314232cf23a0208ef5c5352c8870ab886e0fb6b506c5a8d13dd3b6231d",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

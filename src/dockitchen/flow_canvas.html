@@ -2219,7 +2219,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function editCountLine() { const s = document.querySelector('#cstate .edc'), k = cur ? openEdits().filter((e) => e.node === key(cur.n)).length : 0;
     if (s && k) s.textContent = k + (k > 1 ? ' paragraphs' : ' paragraph') + ' edited'; else if (cur && !!k !== !!s) { pendingShow = true; setTimeout(safeShow, 0); } }
-  const editing = () => { const a = document.activeElement; return !!(a && a.isContentEditable && a.closest('#ibody')) || BUB.busy || !!document.querySelector('#ibody .cform'); };   // an open comment box also holds re-renders
+  const editing = () => { const a = document.activeElement; return !!(a && a.isContentEditable && a.closest('#ibody')) || BUB.busy || !!document.querySelector('#ibody .cform, #ibody .revconfirm:not([hidden])'); };   // an open comment box, and Run reviews' open question, also hold re-renders
   function safeShow() { if (!cur) return; if (editing()) { pendingShow = true; return; } pendingShow = false; show(cur.n, cur.i, true); }
 
   // the selection bubble: Bold, Italic, Link, Comment; only while words are selected on a draft
@@ -2597,12 +2597,15 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       cf.replaceChildren(el('span', null, 'Run ' + (revs.length ? plural(revs.length, 'reviewer') : 'every reviewer') + (auto || APP ? ' and the meta-review' : '')
         + ' on the draft after ' + (n.step_label || step).toLowerCase() + '? ' + cost[0].toUpperCase() + cost.slice(1) + '.'));
       const yes = el('button', 'btn pri', 'Yes, run reviews'), no = el('button', 'btn', 'Cancel'); yes.type = no.type = 'button';
-      no.onclick = () => { cf.hidden = true; go.focus(); };
+      const answered = () => { cf.hidden = true; if (pendingShow) safeShow(); };   // a refresh held while it asked redraws now
+      no.onclick = () => { answered(); if (go.isConnected) go.focus(); };
       yes.onclick = async () => {
         yes.disabled = go.disabled = true; yes.textContent = 'Sending…';
         if (APP) {   // the app runs it as a job; the canvas refreshes when its steps land
-          if (await appAct('review', { step })) cf.hidden = true;
-          yes.disabled = go.disabled = false; yes.textContent = 'Yes, run reviews'; return;
+          const ok = await appAct('review', { step });
+          yes.disabled = go.disabled = false; yes.textContent = 'Yes, run reviews';
+          if (ok) answered();
+          return;
         }
         const req = { doc: D.doc, step, node: key(n), reviewers: revs, status: 'requested', by: ME || '', at: new Date().toISOString() };
         let ref = null;
