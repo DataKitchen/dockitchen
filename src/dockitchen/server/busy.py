@@ -2,6 +2,8 @@
 the MCP tool or the HTTP route returns as is."""
 from __future__ import annotations
 
+import re
+
 from dockitchen import jobs
 from dockitchen.server.models import Job
 
@@ -45,10 +47,37 @@ def activity(answer: dict) -> str:
     return f"{answer.get('by') or 'Someone'} ({answer.get('via') or VIA['app']}) is running {what}"
 
 
-def finished_line(name: str, action: str, status: str) -> str:
-    """What the pages say when a job on their document ends: "Bea's Review finished: the document has a new draft"."""
+KEY_REFUSED = "the AI model refused the server's key. An admin renews the Claude token (or API key) on the server"
+_AUTH = re.compile(r"\b40[13]\b|authentication|unauthori[sz]ed|invalid (?:x-)?api[ -]key|oauth token|please run /login"
+                   r"|not logged in|credit balance|permission_error", re.I)
+_LIMIT = re.compile(r"usage limit|rate limit|\b429\b|overloaded|\b529\b", re.I)
+
+
+def plain_reason(error) -> str | None:
+    """A failed job's own error (its first, not a later "parent ... has not run") in words a writer can act on (D1a):
+    a refused key says who fixes it, a usage limit says wait; anything else is its first line, scrubbed and cut."""
+    from dockitchen import notify
+    text = " ".join(str(error or "").split())
+    if not text:
+        return None
+    if _AUTH.search(text):
+        return KEY_REFUSED
+    if _LIMIT.search(text):
+        return "the AI model is over its usage limit or busy. Try again later"
+    return notify.scrub_error(notify._one_line(re.sub(r"^(?:call \d+: )+", "", text), 200))
+
+
+def finished_line(name: str, action: str, status: str, reason: str | None = None, unchanged: bool = True) -> str:
+    """What the pages say when a job on their document ends: "Bea's Review finished: the document has a new draft".
+    A failure says why when it knows (`plain_reason`)."""
     if status == "done":
         return f"{name}'s {action} finished: the document has a new draft"
+    if status == "stopped":         # a step stopped (D1a): a draft or rebuild took its unrun step back (jobs._take_back)
+        why = f" because {reason}." if reason else "."
+        return f"{name}'s {action} stopped{why}" + (" The document is as it was before it" if unchanged else
+                                                     " Open the document to see where")
+    if status == "failed" and reason:
+        return f"{name}'s {action} failed because {reason}. The document is as it was before it"
     if status == "failed":
         return f"{name}'s {action} failed: the document is as it was before it"
     return f"{name}'s {action} was {status}"

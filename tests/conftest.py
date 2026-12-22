@@ -345,3 +345,11 @@ def _workers_see_test_hooks(monkeypatch):
     monkeypatch.setattr(backend_env, "tuning", lambda environ=None: {
         **real(*([environ] if environ is not None else [])),
         **{k: v for k, v in os.environ.items() if k == "PYTHONPATH" or k.startswith(TEST_HOOK_PREFIXES)}})
+
+
+@pytest.fixture(autouse=True)
+def _no_model_credential_check(monkeypatch):
+    """D1a: housekeeping checks the server's model credential with one real call (claude -p); never in a test. The
+    check's own tests call settings_models.credential_problem with fakes."""
+    from dockitchen.server import settings_models
+    monkeypatch.setattr(settings_models, "check_model_credential", lambda *a, **k: None)

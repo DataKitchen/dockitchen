@@ -639,6 +639,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const APP = document.documentElement.dataset.host === 'app';
   const claudeHost = { mode: 'claude', readOnly: false, openOn: null };   // claude.ai: the page's store, as before
   let HOST = APP ? null : claudeHost;          // app mode: window.__DK_HOST__, read at start-up (after host.js ran)
+  // D1a (0.6): a job on this document, wherever it started (the draft page's Write it, Jobs, chat), reaches here as
+  // HOST.wait: the canvas says so (waitChanged), and the host refuses actions that make steps until it ends (doc.js).
+  // Text edits and comments stay open: they wait as unsent changes for the next Rebuild.
+  const jobRuns = () => !!(APP && HOST && HOST.wait);
   const hostCan = (name) => !!(APP && HOST && HOST.can && HOST.can(name));
   const CVL = Object.create(null);                              // DKCanvas listeners: panel-open, panel-close, data, changes
   const cvEmit = (type, data) => (CVL[type] || []).slice().forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } });
@@ -3141,6 +3145,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function appStateLine(n, edit, canEdit, open, what) {
     if (HOST.readOnly) return 'Read only: ' + (HOST.readOnlyText || 'this document was saved with a newer dockitchen.');
+    if (jobRuns()) return (open ? open + ' open on this box. ' : '') + HOST.wait + '. You can edit and comment; Rebuild waits until it finishes.';
     const cm = hostCan('comment.add'), can = (edit === 'revise' && canEdit) || (edit === 'pick' && writable()) || (cm && !n.stale && edit !== undefined && edit !== null)
       || (n.kind === 'publish' && hostCan('publish')) || (/-pick$/.test(n.id) && writable());
     return (open ? open + ' open on this box. ' : '') + (lockedNode(n) || n.stale || can ? what : 'Read only.');
@@ -3176,6 +3181,19 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     else if (moved) appStartView(); else if (n) open(n, true); else if (keep) appStartView();
     cvEmit('data', D); loadComments(); jobBannerCheck();
   }
+  // the host's HOST.wait changed (a job on this document started or ended): say so, and redraw the open box so its
+  // text is (or is again) editable. A job that ends hands over to jobBannerCheck's "Done" note.
+  let WAITWAS = '';
+  function waitChanged() {
+    const now = (HOST && HOST.wait) || '';
+    if (now === WAITWAS) return;
+    const was = WAITWAS; WAITWAS = now;
+    world.classList.toggle('busy', !!now);
+    if (now) banner('amber', now + '. You can keep editing and commenting: Rebuild, Review and Delete wait until it finishes, and the canvas updates when it does.', true, { running: true });
+    else if (was && BN && !BN.running) banner('', '');
+    if (cur) safeShow();
+    cvEmit('wait', now);
+  }
   function appLoaded() { cvEmit('data', D); refreshButton(); loadComments(); }
   function appMode() {   // the page's own chrome gives way to the app's: header, theme, help, welcome
     HOST = window.__DK_HOST__ || { mode: 'app', readOnly: true, openOn: null, can: () => false, act: () => Promise.reject({ error: 'no host' }),
@@ -3199,6 +3217,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     changes: () => hostChanges(),
     comments: () => COMMENTS_ALL.slice(),
     refresh: () => (APP ? Promise.all([reloadData(), loadComments()]) : reloadData()),
+    waitChanged: () => waitChanged(),
+    // D1a: a job on this document ended (the app's job_finished): one that failed or stopped says why, here too
+    jobEnded: (d) => { if (d && (d.status === 'failed' || d.stopped) && d.line) failBanner(d.line); },
     send: (name) => send(name),
     open: (step) => { const n = D && stepNode(step); if (n) open(n); return !!n; },
     commentActions: { add(a) { if (a && a.label && typeof a.run === 'function') { CACTIONS.push(a); if (cur) safeShow(); } } },

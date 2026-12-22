@@ -97,9 +97,14 @@ def expire_join_requests(session: Session, now: dt.datetime, cfg: ServerConfig) 
         LOG.info("deleted %d requests to join older than %d days", n, join.STALE_DAYS)
 
 
+def _check_model_credential(session, now: dt.datetime, cfg: ServerConfig) -> None:
+    """settings_models.check_model_credential, looked up at each run (D1a)."""
+    settings_models.check_model_credential(session, now, cfg)
+
+
 JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
     delete_unused_clients, delete_expired_codes, delete_dead_tokens, prune_sessions,
-    warn_expiring_pats, audit.delete_old_audit, settings_models.warn_expiring_subscription, expire_join_requests,
+    warn_expiring_pats, audit.delete_old_audit, settings_models.warn_expiring_subscription, _check_model_credential, expire_join_requests,
 ]
 
 

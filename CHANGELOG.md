@@ -2,6 +2,17 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.6.0 (unreleased)
+
+- Fixed: a job that stops or fails says why in words you can act on, beside the document's status and on the
+  canvas. A refused Claude token says "the AI model refused the server's key. An admin renews the Claude token",
+  where it used to say the job finished with a new draft. A failed `claude -p` call reports its reason and HTTP
+  status, not its usage counters.
+- Changed: while a job runs on a document, wherever it was started (Write it on the draft page, Jobs, chat), the
+  canvas says so and holds changes: the text is not editable, and comments, Rebuild and Delete wait until it ends.
+- Added: the server checks its model credential with one small call when it starts and each day, and tells the
+  `subscription_expiring` notify rules when the provider refuses it.
+
 ## 0.5.4 (2026-12-21)
 
 - Fixed: a draft or rebuild that stops (a model error, a refused key) no longer leaves an unrun step behind. The

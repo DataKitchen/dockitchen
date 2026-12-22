@@ -339,3 +339,23 @@ def test_like_mockup_shots(page, proc, app_ws, width):
         open_doc(page, proc, f"/docs/{app_ws.docs_by_state['brief-only']}")
         shot_pair("doc-brief", page, brief, width)
         brief.close()
+
+
+def test_a_running_job_shows_on_the_canvas_and_holds_rebuild(page, proc, app_ws):
+    """D1a (0.6): a job on the document, wherever it started (the draft page's Write it, Jobs, chat), reaches the canvas
+    as the host's `wait`: a banner says so and actions that make steps (Rebuild, Review, Delete ...) are refused with
+    the app's busy message; text edits and comments stay open as unsent changes. A job that stops says why there
+    (jobEnded), not "Done"."""
+    f = open_doc(page, proc, f"/docs/{app_ws.docs_by_state['draft-ready']}")
+    f.evaluate("() => { window.__DK_HOST__.wait = 'Wait: Chris is writing the first draft'; window.DKCanvas.waitChanged(); }")
+    f.wait_for_function("() => document.getElementById('banner').textContent.includes('Chris is writing the first draft')")
+    assert "You can keep editing and commenting: Rebuild, Review and Delete wait until it finishes" in f.inner_text("#banner")
+    assert "Rebuild waits until it finishes" in f.inner_text("#cstate")
+    assert f.evaluate("() => document.querySelectorAll('#ibody .blk[contenteditable=true]').length") > 0
+    refused = f.evaluate("() => window.__DK_HOST__.act('review', {}).then(() => 'ran', (e) => e.error)")
+    assert refused == "Another job is still running on this document. Wait for it to finish; progress is in Jobs."
+    f.evaluate("() => { window.__DK_HOST__.wait = ''; window.DKCanvas.waitChanged(); }")
+    f.evaluate("() => window.DKCanvas.jobEnded({status: 'done', stopped: true, line: \"Chris's Write it stopped because "
+               "the AI model refused the server's key. The document is as it was before it\"})")
+    assert "stopped because the AI model refused the server's key" in f.inner_text("#banner")
+    assert "err" in f.get_attribute("#banner", "class")

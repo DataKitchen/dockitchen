@@ -86,7 +86,7 @@ class ClaudeCLI:
         if proc.returncode != 0:
             text = proc.stderr or proc.stdout
             _limit(self.name, proc.stderr, proc.stdout)
-            raise BackendError(f"claude -p failed (exit {proc.returncode}): {text.strip()}",
+            raise BackendError(f"claude -p failed (exit {proc.returncode}): {_why(proc.stdout, proc.stderr)}",
                                stderr=text)
         try:
             data = json.loads(proc.stdout)
@@ -110,3 +110,22 @@ class ClaudeCLI:
             duration_s=data.get("duration_ms", 0) / 1000,
             command=cmd,
         )
+
+
+def _why(stdout: str, stderr: str) -> str:
+    """A failed `claude -p`'s reason, short (D1a): with --output-format json it prints a result object whose `result`
+    and `api_error_status` say what went wrong (a refused token: 401 and "Invalid API key"), where the whole object is
+    kilobytes of usage counters. Anything that is not such an object is passed on as it was."""
+    for text in (stdout, stderr):
+        try:
+            data = json.loads((text or "").strip())
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        parts = [str(data.get("result") or "").strip(), str(data.get("error") or "").strip()]
+        msg = " ".join(p for p in parts if p) or str(data.get("terminal_reason") or "").strip()
+        status = data.get("api_error_status")
+        if msg or status:
+            return (msg or "the API answered with an error") + (f" (HTTP {status})" if status else "")
+    return (stderr or stdout or "").strip()

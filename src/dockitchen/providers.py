@@ -230,15 +230,15 @@ def claude_code_available() -> bool:
     return ClaudeCLI().check()[0] == "ok"
 
 
-def check_claude_code(*, run=subprocess.run) -> None:
+def check_claude_code(*, run=subprocess.run, env: Mapping[str, str] | None = None) -> None:
     """One tiny `claude -p` call in an empty folder. ClaudeCodeSignedOut when it is not signed in; ValueError for any
-    other failure."""
+    other failure. `env`: the call's environment (default: the claude-cli backend's, from this process)."""
     from dockitchen.backends import env as _env
     try:
         with tempfile.TemporaryDirectory(prefix="dockitchen-claude-check-") as cwd:
             proc = run([portable.exe(CLAUDE_CHECK_CMD[0]), *CLAUDE_CHECK_CMD[1:]], input="Reply with OK.",
                        capture_output=True, text=True, timeout=CLAUDE_CHECK_TIMEOUT_S, cwd=cwd,
-                       env=_env.backend_env("claude-cli"))
+                       env=dict(env) if env is not None else _env.backend_env("claude-cli"))
     except subprocess.TimeoutExpired:
         raise ValueError(f"Claude Code did not answer within {CLAUDE_CHECK_TIMEOUT_S} seconds. Try again.") from None
     except OSError as e:
