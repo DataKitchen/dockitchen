@@ -4,6 +4,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Fixed: on a Mac, the first start of the built-in database could fail with "proc_cmdline returned a result with an
+  exception set" when another program exited at the wrong moment. The start now tries again, up to three times.
 - Fixed: a job that stops or fails says why in words you can act on, beside the document's status and on the
   canvas. A refused Claude token says "the AI model refused the server's key. An admin renews the Claude token",
   where it used to say the job finished with a new draft. A failed `claude -p` call reports its reason and HTTP
