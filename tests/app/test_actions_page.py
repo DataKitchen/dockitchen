@@ -280,14 +280,35 @@ def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
     s = wait_done(page, doc, start_job(page, f, "#c-cfgo"))
     assert s["key"] != "picks"
     agree(page, doc)
-    # the review's picks are applied now: its switches are greyed, with the line that says why
+    # D1c: the person's apply is the current version, so the switches stay live and start as their list
+    f = _open_picks(page)
+    f.wait_for_selector("#insp .swrow input[type=checkbox]")
+    assert f.locator("#insp .dkapplied").count() == 0
+    first = f.locator("#insp .swrow input[type=checkbox]").first
+    assert first.is_enabled() and not first.is_checked()
+    assert f.locator("#insp .swrow .swstate").first.text_content() == "you removed it"
+    assert f.locator("#insp .swrow input[type=checkbox]").nth(1).is_checked()
+    assert f.text_content("#insp .swhelp").startswith("Switched on points go into the next version. Your last picks start on")
+    first.check()
+    page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (2 picks)'")
+    first.uncheck()                                                  # back to the applied list: nothing to send
+    page.wait_for_function("() => !/picks?\\)/.test(document.querySelector('#c-rb').textContent)")
+    # a step on top of the applied draft: rerunning the apply would drop it, so the switches grey, saying why
+    _js(bws, "add", doc, "revise", "--body", "Shorter.")
+    open_settled(page, bproc, f"/docs/{doc}")
+    f = _open_picks(page)
+    f.wait_for_selector("#insp .dkapplied")
+    assert f.text_content("#insp .dkapplied").startswith("The draft has changed since this review's points were applied")
+    assert f.evaluate("() => [...document.querySelectorAll('#insp .swtoggle input')].every((i) => i.disabled)")
+
+
+def _open_picks(page):
+    """The meta-reviewer's box, its history unfolded, opened with the keyboard (the open panel covers the card)."""
     f = canvas(page)
     f.evaluate("() => { const b = document.getElementById('histbtn'); if (!b.hidden && b.getAttribute('aria-pressed') === 'true') b.click(); }")
-    f.focus('.card[data-id$="-pick"]')                              # the open panel covers the card: use the keyboard
+    f.focus('.card[data-id$="-pick"]')
     page.keyboard.press("Enter")
-    f.wait_for_selector("#insp .dkapplied")
-    assert f.text_content("#insp .dkapplied") == "This review's picks are already applied; ask Claude to change them."
-    assert f.evaluate("() => [...document.querySelectorAll('#insp .swtoggle input')].every((i) => i.disabled)")
+    return f
 
 
 # ---------- review ----------

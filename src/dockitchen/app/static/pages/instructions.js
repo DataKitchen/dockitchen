@@ -178,7 +178,7 @@
     { id: 'review', nav: 'Review and change', title: 'Review and change', build: function (s) {
       s.append(
         P('**Review this draft** sits at the top of every draft. It sends the draft to every reviewer on the panel. A meta-reviewer then reads all the reviews, picks the points worth applying and makes a new version from them. The bar says what it costs in model calls, and it asks first.'),
-        P('Open the review box to see every point and the ones the meta-reviewer picked. Picks on a review that is already applied do not change in the app. Ask Claude to change them.'),
+        P('Open the review box to see every point and the ones the meta-reviewer picked. After the meta-reviewer applies its picks, you can still switch points on or off and press Rebuild: the apply step reruns from the review with exactly your list. Once the draft has changed after that, ask Claude to change them.'),
         P('When the template\'s `review.meta.auto` is `false` (or the document\'s `auto_meta`), **Review this draft** still runs the meta-reviewer after the reviewers, so its picks start switched on; only applying them waits for **Rebuild**. Switch any point on or off, then press **Rebuild (N picks)** in the top bar. The rebuild applies exactly the points you left on.'),
         H3('Edits and comments'),
         P('On the latest draft, click into the text to edit it, or press **Comment** beside a paragraph. Hand edits need no model call. With changes waiting, the button reads **Rebuild (N changes)**. It asks "Rebuild with these changes?" first, then makes a new version and reruns the steps after it.'),
