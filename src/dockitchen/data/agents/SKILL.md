@@ -15,9 +15,9 @@ person's name on it.
 Call `workspace` once at the start of a session. This skill is version 0.5.4.
 
 - If the DocKitchen tools are not there (no `workspace`, `list_documents` ...), the server is not connected. Tell the
-  user to add it and sign in: with the plugin, set `DOCKITCHEN_URL` to the server's address and restart Claude Code;
-  without it, `claude mcp add --transport http dockitchen https://<their server>/mcp`. The first call opens the
-  browser to sign in. Stop until the tools are there. The steps are in `docs/how-to/use-it-from-ai-tools.md`.
+  user to add it and sign in: with the plugin, run `/plugin configure dockitchen@dockitchen`, enter the server's
+  address (`server_url`, such as `https://dockitchen.example.com`) and restart Claude Code; without it,
+  `claude mcp add --transport http dockitchen https://<their server>/mcp`. The first call opens the browser to sign in. Stop until the tools are there. The steps are in `docs/how-to/use-it-from-ai-tools.md`.
 - If the result's `version` is not this skill's version, tell the user both. The server's version is its admin's to
   change. To bring this skill in line, the user runs `claude plugin marketplace update dockitchen` then
   `claude plugin update dockitchen@dockitchen`, and restarts. Ask whether to go on before doing anything else.

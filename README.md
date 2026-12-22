@@ -75,9 +75,10 @@ publishing destination. See [SECURITY.md](https://github.com/DataKitchen/dockitc
 - **On your laptop:** `dockitchen start` runs it for you alone, with the web app in your browser.
 - **For a team:** the same program runs as a server your team signs in to, with a shared Git repo for the documents.
   See [Running a server](https://datakitchen.github.io/dockitchen/server/).
-- **From Claude Code:** connect it to the server's MCP with
-  `claude mcp add --transport http dockitchen https://<your-server>/mcp`, sign in through the link it gives, and ask
-  in chat: "new answer page about our pricing", "have the reviewers look at it". See
+- **From Claude Code:** install the plugin with `/plugin marketplace add DataKitchen/dockitchen` and
+  `/plugin install dockitchen@dockitchen`, and give it your server's address when it asks (or, without the plugin,
+  `claude mcp add --transport http dockitchen https://<your-server>/mcp`). Sign in when the browser opens on the first
+  call, and ask in chat: "new answer page about our pricing", "have the reviewers look at it". See
   [Use it from Claude Code](https://datakitchen.github.io/dockitchen/how-to/use-it-from-ai-tools/).
 
 ## What it fits

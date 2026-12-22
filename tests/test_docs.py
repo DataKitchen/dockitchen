@@ -336,13 +336,16 @@ def test_ai_tool_snippets_parse():
 
 
 def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
-    """Review P37: the tool count on the page is the server's. Task 25: the plugin reaches the server DOCKITCHEN_URL
-    names, and the page says to add a second instance by hand under its own name. (The stdio server's
+    """Review P37: the tool count on the page is the server's. B6: the plugin reaches the server whose address the
+    install asked for (`userConfig` `server_url`), and the page says to add a second instance by hand under its own name. (The stdio server's
     `--respect-claims` entry went with it: the HTTP server has no per-client flags.)"""
     from dockitchen import mcp_tools
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
     assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 34
-    assert "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp" in text
+    assert "${user_config.server_url}/mcp" in text and "DOCKITCHEN_URL" not in text
+    for line in ("/plugin marketplace add DataKitchen/dockitchen", "/plugin install dockitchen@dockitchen",
+                 "/plugin configure dockitchen@dockitchen", "--config server_url="):
+        assert line in text, line
     second = text.split("## Two instances", 1)[1].split("\n## ", 1)[0]
     assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second
     # Task 49: installing the command moved to the advanced page; the release pin is checked there

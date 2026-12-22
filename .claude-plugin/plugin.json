@@ -9,7 +9,15 @@
   "repository": "https://github.com/DataKitchen/dockitchen",
   "license": "Apache-2.0",
   "keywords": ["writing", "documents", "review", "templates", "content"],
+  "userConfig": {
+    "server_url": {
+      "type": "string",
+      "title": "DocKitchen server address",
+      "description": "Your team's DocKitchen server, the address you open the web app at, such as https://dockitchen.example.com: https, with no /mcp and no slash at the end. For a single-user server on this computer: http://127.0.0.1:8765.",
+      "required": true
+    }
+  },
   "mcpServers": {
-    "dockitchen": {"type": "http", "url": "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp"}
+    "dockitchen": {"type": "http", "url": "${user_config.server_url}/mcp"}
   }
 }
