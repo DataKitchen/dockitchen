@@ -17,6 +17,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed: over MCP, `new_document` answers `draft_calls` and the `draft` job answers `estimate_calls`: the model calls
   `draft` makes, the template's automatic reviews included (the New document page's count). They used to say nothing,
   and an agent could tell you a draft was one call when it was four or five. The agent skill says so too.
+- Fixed: the "Rebuild with these changes?" confirm no longer stays open behind the Publish box. Opening Publish…, or
+  a box on the canvas, cancels it; the unsent changes stay for the next Rebuild.
+- Fixed: a hand edit that rewrites most of a paragraph shows the old text struck through, then the new text, each
+  whole, instead of a word-by-word jumble. A small edit still marks words, each changed stretch old words then new.
 
 ## 0.5.4 (2026-12-21)
 
