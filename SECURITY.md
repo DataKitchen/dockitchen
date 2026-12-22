@@ -158,6 +158,12 @@ checks the setup. The container still reaches the network, which the model needs
 needs no model (`dockitchen check-replay`, `dockitchen test`). A dev container works the same way: mount only the
 workspace folder, and set the key with `"remoteEnv": {"ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY}"}`.
 
+## Verify a release
+
+Each wheel and sdist on PyPI carries a PyPI attestation (a Sigstore signature naming this repository and
+`release.yml`), each GitHub release attaches `SHA256SUMS` and a CycloneDX SBOM, and release tags are signed.
+[Verify a release](docs/how-to/verify-a-release.md) shows how to check each one.
+
 ## Report a vulnerability
 
 Use GitHub's private vulnerability reporting: on the repository `DataKitchen/dockitchen`, open the Security tab and

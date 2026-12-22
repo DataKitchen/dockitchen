@@ -1,0 +1,11 @@
+# Keeps the GitHub Actions in .github/workflows up to date (the SHA pins in scorecard.yml included).
+# Python dependencies are locked in uv.lock and updated with the release; Dependabot security updates cover them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

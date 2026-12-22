@@ -89,11 +89,25 @@ Maintainers release from `main`:
    Claude plan (about six model calls) and no API key; it never runs in CI. When the draft leaves a
    `[story needed: ...]` slot, it deletes the slot by hand and says so in its output. Without
    `DOCKITCHEN_E2E_REAL=1` it skips. The same test on the fake model runs in CI on every push.
-4. Commit as `release: <version>`, then tag it `v<version>` and push the tag.
+4. Commit as `release: <version>`, then make a signed tag and push it:
+
+   ```sh
+   git tag -s v<version> -m "DocKitchen <version>"
+   git tag -v v<version>                # checks the signature before anything is published
+   git push origin v<version>
+   ```
+
+   Release tags are always signed. With `tag.gpgSign=true` in the clone's git config (the maintainer's release key
+   is an SSH key: `gpg.format=ssh`, `user.signingKey`, and `gpg.ssh.allowedSignersFile` listing that key, which
+   `git tag -v` needs), a plain `git tag -a` signs too. The key must be on the
+   maintainer's GitHub account as a signing key, so the tag shows **Verified** on the repository's tags page: check
+   it there after the push.
 
 The tag starts `.github/workflows/release.yml`: it checks that the tag, `pyproject.toml` and both installers agree,
-builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere), and makes a GitHub
-release with the two installers attached. Running servers are upgraded with
+builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere; the publish action
+attaches a PyPI attestation to each file), and makes a GitHub release with the two installers, a CycloneDX SBOM of
+the locked runtime dependencies and `SHA256SUMS` attached. How a user checks each of these:
+[Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/). Running servers are upgraded with
 [Upgrade a server](https://datakitchen.github.io/dockitchen/server/upgrade/).
 
 ## License

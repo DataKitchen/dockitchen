@@ -6,6 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/dockitchen)](https://pypi.org/project/dockitchen/)
 [![Python](https://img.shields.io/pypi/pyversions/dockitchen)](https://pypi.org/project/dockitchen/)
 [![License](https://img.shields.io/github/license/DataKitchen/dockitchen)](https://github.com/DataKitchen/dockitchen/blob/main/LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DataKitchen/dockitchen/badge)](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen)
 
 Yes, this is an AI writing machine. Here's what keeps it from producing slop.
 

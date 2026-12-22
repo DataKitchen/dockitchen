@@ -1,8 +1,10 @@
 name: release
 
 # Pushing a tag v<version> publishes that version: the wheel and sdist to PyPI (trusted publishing, no token
-# anywhere), then a GitHub release on the same tag with the two installers attached. The tag exists before
+# anywhere; the publish action signs each file and PyPI keeps the attestation), then a GitHub release on the same tag
+# with the wheel, the sdist, the two installers, a CycloneDX SBOM and SHA256SUMS attached. The tag exists before
 # anything is published, so the About page's /blob/v<version>/ links resolve as soon as the release is out.
+# How a user checks all this: docs/how-to/verify-a-release.md.
 on:
   push:
     tags: ["v*"]
@@ -36,10 +38,27 @@ jobs:
           grep -qx "\$DockitchenVersion = \"$version\"" install/install.ps1 \
             || { echo "::error::install/install.ps1 does not pin $version"; exit 1; }
       - run: uv build
+      # The SBOM lists what the wheel runs with: every package uv.lock pins for it, its extras included (the
+      # installers add anthropic and litellm), installed with the wheel in a clean venv on this Linux runner.
+      # It goes in its own artifact: dist/ is uploaded to PyPI whole.
+      - name: CycloneDX SBOM of the wheel and its locked runtime dependencies
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          uv export --frozen --no-dev --all-extras --no-emit-project --no-hashes -o "$RUNNER_TEMP/requirements.txt"
+          uv venv "$RUNNER_TEMP/sbom-venv"
+          uv pip install --python "$RUNNER_TEMP/sbom-venv" --no-deps -r "$RUNNER_TEMP/requirements.txt" dist/*.whl
+          mkdir sbom
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py environment --pyproject pyproject.toml --mc-type application \
+            --output-reproducible --of JSON -o "sbom/dockitchen-$version.cdx.json" "$RUNNER_TEMP/sbom-venv"
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom/
           if-no-files-found: error
 
   pypi:
@@ -68,7 +87,18 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Create the GitHub release with the installers
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: sbom/
+      - name: SHA256SUMS of every file the release attaches
+        run: |
+          mkdir sums
+          cp dist/* sbom/* install/install.sh install/install.ps1 sums/
+          (cd sums && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")
+          mv "$RUNNER_TEMP/SHA256SUMS" sums/SHA256SUMS
+          cat sums/SHA256SUMS
+      - name: Create the GitHub release with the installers, the SBOM and SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -84,5 +114,6 @@ jobs:
             echo "::error::CHANGELOG.md has no '## $version' section"
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* install/install.sh install/install.ps1 --verify-tag \
+          gh release create "$GITHUB_REF_NAME" dist/* sbom/* install/install.sh install/install.ps1 sums/SHA256SUMS \
+            --verify-tag \
             --title "DocKitchen $version" --notes-file "$notes"
