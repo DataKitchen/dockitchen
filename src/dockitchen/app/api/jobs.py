@@ -66,7 +66,8 @@ def detail(st: dict, root: Path, draining: bool = False) -> str:
         return "Waiting to start"
     if s == "running":
         done, est = st.get("done_calls") or 0, st.get("estimate_calls")
-        return f"{done} of {_plural(est, 'model call')} done" if est else f"{_plural(done, 'model call')} done"
+        calls = f"{done} of {_plural(est, 'model call')} done" if est else f"{_plural(done, 'model call')} done"
+        return f"{st['phase']} · {calls}" if st.get("phase") else calls
     if s == "done":
         return DONE_TEXT.get(str(st.get("tool")), "Done.")
     if s == "cancelled":

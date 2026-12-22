@@ -796,11 +796,14 @@ it is its own commit, and commits the job made but had not pushed are pushed. A 
 in a warning. A job that has finished cannot be cancelled (exit 2); a `lost` job can: nothing is stopped (its process
 is gone), and what it left half done is dropped. `--json` puts `job`, `status` (`cancelled`) and `dropped`.
 
-While a job runs, each model call writes `dockitchen-progress: call done <seconds>` to its log. `job status` counts
-those lines: `done_calls`, `estimate_calls` (what its starter expected), `percent` (at most 95 until it is done, 100
-then), `left_s` (seconds left: the calls left times this job's seconds per call, else the mean of the last 20 finished
-jobs, else 30, less the time since the last call; at least 1), `label`, `added_steps` and `ran_steps` (the
-steps whose run finished during the job).
+While a job runs, each model call writes `dockitchen-progress: call done <seconds>` to its log, and before it
+`dockitchen-progress: phase <kind> <text>`. `job status` counts the call lines: `done_calls`, `estimate_calls` (what
+its starter expected), `percent` (at most 90 until it is done, 100 then), `left_s` (seconds left: the calls left times
+this job's seconds per call, else the mean of the last 20 finished jobs, else 30, less the time since the last call;
+at least 1; null once it has made as many calls as its estimate, and while it applies review points, whose time
+follows the document's length), `phase` (the last phase line's text, such as "Reviewing (2 of 3)", "Choosing points"
+or "Applying 4 points"; null when it is not running), `label`, `added_steps` and `ran_steps` (the steps whose run
+finished during the job).
 
 ## The server: the app and the MCP
 

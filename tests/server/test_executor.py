@@ -535,8 +535,9 @@ def test_terminate_group_kills_what_ignores_term(tmp_path):
 
 def test_estimate_calls_per_tool(ws):
     est = jobs.estimate_calls
-    assert est("review", {"doc": "alpha", "reviewers": ["a", "b", "c"]}, ws.root) == 3
-    assert est("review", {"doc": "alpha"}, ws.root) == 1                     # the template's panel: one reviewer (editor)
+    # the reviewers, then the meta-review and its apply (the template applies the meta-reviewer's picks on its own)
+    assert est("review", {"doc": "alpha", "reviewers": ["a", "b", "c"]}, ws.root) == 5
+    assert est("review", {"doc": "alpha"}, ws.root) == 3                     # the template's panel: one reviewer (editor)
     assert est("comment_add", {"doc": "alpha", "body": "x"}, ws.root) == 0
     assert est("draft", {"doc": "alpha", "instruction": "x"}, ws.root) == 1
     assert est("run_step", {"doc": "alpha", "step": "s001"}, ws.root) == 1

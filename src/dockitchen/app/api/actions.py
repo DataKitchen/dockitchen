@@ -1,11 +1,11 @@
 """What the document view does (Step 2.5, Task 10): every host action but `publish` and `rule`, as CLI commands.
 
     POST /api/docs/{doc}/draft            job  add draft (the body DRAFT_BODY), run; {reviews: false} runs it
-                                               with --no-review (the Notes view's Draft it)  estimate 1
+                                               with --no-review (the Notes view's Draft it)  jobs.draft_calls
     POST /api/docs/{doc}/rebuild          job  per hand edit: add edit + run; the comments: add revise + run; the
                                                picks: add apply-review + run; then resolve the comments it used
                                                                                                   1 per model step
-    POST /api/docs/{doc}/review           job  add review --after <step>, run                       reviewers + 1
+    POST /api/docs/{doc}/review           job  add review --after <step>, run                   jobs.review_calls
     POST /api/docs/{doc}/branch           job  branch … --versions-file (the plan first, without --yes)  its ceiling
     POST /api/docs/{doc}/loop             job  loop … --until (the plan first, without --yes)            its ceiling
     POST /api/docs/{doc}/prune                 prune <step> (the preview), then prune <step> --yes
@@ -180,9 +180,13 @@ def draft(req: Request) -> dict:
     reviews = _body(req).get("reviews", True)
     if not isinstance(reviews, bool):
         raise ApiError(400, "reviews must be true or false")
+    from dockitchen import jobs
     from dockitchen.engine.batch import DRAFT_BODY
+    with bridge.reads():        # the draft, the template's steps and (with reviews) its review round: as MCP `draft`
+        estimate = jobs.draft_calls(doc, bridge.root(), review=reviews)
     return _job("draft", doc, [["add", doc, "draft", "--scope=document", "--body-file={file:body.md}"],
-                               ["run", doc, "{step}"] + ([] if reviews else ["--no-review"])], {"body.md": DRAFT_BODY}, 1)
+                               ["run", doc, "{step}"] + ([] if reviews else ["--no-review"])], {"body.md": DRAFT_BODY},
+                estimate)
 
 
 def _comments_text(doc: str, ids: list[str]) -> str:
@@ -388,22 +392,22 @@ def review(req: Request) -> dict:
     doc, b = _doc(req), _body(req)
     step = _ident("step", b.get("step"))
     with bridge.reads():
-        from dockitchen.engine.cli import auto_meta, review_panel
-        try:
-            reviewers = len(review_panel(doc))
-        except Exception:  # noqa: BLE001 - the estimate only; the command says what is wrong
-            reviewers = 0
+        from dockitchen import jobs
+        from dockitchen.engine.cli import auto_meta
         try:
             auto = auto_meta(doc)
         except Exception:  # noqa: BLE001 - as the run decides it; the run says what is wrong
             auto = True
+        # the reviewers, then (auto) the meta-reviewer and its picks applied as a new version, or (not auto) the
+        # meta-reviewer on its own: counted as the MCP review and a draft's review round are (jobs.review_calls)
+        estimate = jobs.review_calls(doc, bridge.root(), meta_without_auto=True)
     calls = [["add", doc, "review", "--scope=document", f"--after={step}"], ["run", doc, "{step}"]]
-    if auto:        # the reviewers, the meta-reviewer, then its picks applied as a new version
-        return _job("review", doc, calls, None, reviewers + 2)
+    if auto:
+        return _job("review", doc, calls, None, estimate)
     # the template's meta-reviewer does not apply on its own (review.meta.auto: false): the run stops with the points
     # open, and the meta-reviewer picks them (`dockitchen meta-review`), so the person has switches to change before
     # Rebuild applies them (Task 16)
-    return _job("review", doc, [*calls, ["meta-review", doc, "{step}"]], None, reviewers + 1)
+    return _job("review", doc, [*calls, ["meta-review", doc, "{step}"]], None, estimate)
 
 
 def _planned(doc: str, tool: str, call: list[str], files: dict[str, str], yes) -> dict:

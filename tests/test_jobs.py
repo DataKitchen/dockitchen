@@ -232,7 +232,8 @@ def test_status_progress_tail(ws):
     assert st["status"] == "running" and st["progress"] == [f"line {i}" for i in range(4, 9)]
     assert set(st) == {"job", "tool", "doc", "status", "code", "started_at", "finished_at", "elapsed_s", "step",
                        "path", "progress",
-                       "done_calls", "estimate_calls", "percent", "left_s", "label", "added_steps", "ran_steps"}   # 2.5 Task 7
+                       "done_calls", "estimate_calls", "percent", "left_s", "label", "added_steps", "ran_steps",
+                       "phase"}   # 2.5 Task 7; `phase` 0.6.0
     assert st["job"] == job_id and st["finished_at"] is None and st["elapsed_s"] >= 0
     assert jobs.result(job_id, ws.root) == {**st, "elapsed_s": jobs.result(job_id, ws.root)["elapsed_s"]}
 

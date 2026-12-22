@@ -113,7 +113,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `job cancel` | `job-cancel.json` | `job`, `status`, `dropped` |
 | `job list` | `job-list.json` | `jobs` |
 | `job result` | `job-result.json` | `doc`, `step`, `path`, `job`, `tool`, `status`, `started_at`, `finished_at`, `elapsed_s`, `progress`, `job_code` |
-| `job status` | `job-status.json` | `job`, `tool`, `doc`, `status`, `started_at`, `finished_at`, `elapsed_s`, `step`, `path`, `progress`, `job_code`, `done_calls`, `estimate_calls`, `percent`, `left_s`, `label`, `added_steps`, `ran_steps` |
+| `job status` | `job-status.json` | `job`, `tool`, `doc`, `status`, `started_at`, `finished_at`, `elapsed_s`, `step`, `path`, `progress`, `job_code`, `done_calls`, `estimate_calls`, `percent`, `left_s`, `phase`, `label`, `added_steps`, `ran_steps` |
 | `keep-edit` | `keep-edit.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `leaks` | `leaks.json` | `hits` |
 | `library` | `library.json` | `path` |
