@@ -21,6 +21,9 @@ set of checks for a whole team writing with AI.
 
 ## Try it in five minutes
 
+You need an AI key from Anthropic, OpenAI or Google Gemini, or Claude Code signed in on this computer. DocKitchen
+does not run without one.
+
 Open a terminal and paste one line.
 
 On a Mac or Linux:

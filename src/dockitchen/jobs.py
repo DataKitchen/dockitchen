@@ -358,7 +358,9 @@ def estimate_calls(tool: str, arguments: Mapping[str, Any], root: Path) -> int:
     `review`, the `max_calls` ceiling of a `loop` or `make_image` (a loop's default: its rounds, each a panel's
     reviews and a revise), one per version of a `branch`, and none for a tool that calls no model."""
     a = arguments or {}
-    if tool in ("draft", "run_step", "apply_points", "replay", "rebuild"):
+    if tool == "draft":
+        return draft_calls(a.get("doc"), root)
+    if tool in ("run_step", "apply_points", "replay", "rebuild"):
         return 1
     if tool == "branch":
         versions = a.get("versions")
@@ -389,6 +391,35 @@ def estimate_calls(tool: str, arguments: Mapping[str, Any], root: Path) -> int:
         except Exception:  # noqa: BLE001 - as above
             return 1
     return 0
+
+
+def draft_calls(doc: str | None, root: Path) -> int:
+    """The model calls of the MCP `draft` tool (add a document draft, run it) on `doc`: the draft, then what `run`
+    does after a document draft: the template's steps and its automatic review round (reviewers, meta-review, apply).
+    Counted by templates_lib.call_count, the New document page's "About N model calls": on the document's template
+    snapshot, or on its review panel when it has none; without the review round when its `auto_review` (or
+    WRITER_AUTO_REVIEW) is off, without the template's steps when WRITER_TEMPLATE_STEPS is off. 1 when the document
+    cannot be read."""
+    from dockitchen.engine import templates_lib as tl
+    try:
+        from dockitchen.engine import memo
+        from dockitchen.engine.config import state_file_for
+        folder = _docs_dir(root) / str(doc)
+        snap = folder / "recipe" / "template" / "template.yaml"
+        if snap.is_file():
+            t = memo.safe_load(snap.read_text()) or {}
+        else:
+            from dockitchen.engine.cli import review_panel
+            t = {"review": {"panel": review_panel(str(doc))}}
+        sf = state_file_for(folder)
+        state = (memo.safe_load(sf.read_text()) or {}) if sf.is_file() else {}
+        if os.environ.get("WRITER_TEMPLATE_STEPS", "1") == "0":         # `run` then skips the template's steps
+            t = {**t, "steps": []}
+        if state.get("auto_review", True) is False or os.environ.get("WRITER_AUTO_REVIEW", "1") == "0":
+            t = tl.draft_only(t)
+        return max(1, int(tl.call_count(t)["total"]))
+    except Exception:  # noqa: BLE001 - an estimate only; the command says what is wrong
+        return 1
 
 
 def _head(root: Path, doc: str | None) -> str | None:

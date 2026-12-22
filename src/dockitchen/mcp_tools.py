@@ -526,13 +526,17 @@ _TOOLS = [
          _obj({"doc": A_DOC, "step": _s(STEP, "a review step's id (from status, or the review job's result)")},
               ("doc", "step")),
          lambda a: [["review-points", a["doc"], a["step"]]], job=False, read_only=True),
-    Tool("new_document", "Start a new document from a template, with the template's inputs.",
+    Tool("new_document", "Start a new document from a template, with the template's inputs. The answer's "
+         "`draft_calls` is how many model calls `draft` will make on it: the draft and the template's automatic "
+         "reviews.",
          _obj({"doc": A_DOC, "template": _s(DOC, "the template's name (list_templates)"),
                "inputs": {"type": "object", "description": "the template's inputs: key -> value (show_template)",
                           "additionalProperties": True}}, ("doc", "template")),
          _new, job=False, read_only=False, files=_new_files, in_files=("inputs",)),
     Tool("draft", "Draft the whole document from an instruction: adds a draft step and runs it as a background job "
-         "(returns a job id; poll job_status, then read job_result).",
+         "(returns a job id; poll job_status, then read job_result). The run goes on with the template's steps and "
+         "its automatic review round (reviewers, meta-review, apply), so it makes more than one model call: "
+         "new_document's `draft_calls` and this answer's `estimate_calls` give the total.",
          _obj({"doc": A_DOC, "instruction": _text("what to write")}, ("doc", "instruction")),
          lambda a: [["add", a["doc"], "draft", "--scope=document", "--body-file={file:body.md}"], _then_run(a["doc"])],
          job=True, read_only=False, files=_body("instruction"), in_files=("instruction",)),
@@ -975,14 +979,17 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
                                  f"then {name} again"))
     stop_on = 1 if name in STOP_ON_STOP else 2      # a stopped run (a conflict) must not let later calls run on it
     if as_job and arguments.get("yes", True):
+        estimate = jobs.estimate_calls(name, arguments, root)
         if submit is not None:
             if requester is None:
                 return result(_error("internal: a job needs the account that asks for it"))
             req = jobs.JobRequest(tool=name, doc=doc, calls=calls, files=files, requester=requester, backend=backend,
-                                  estimate_calls=jobs.estimate_calls(name, arguments, root), stop_on=stop_on)
-            return result({**submit(req), "next": "poll job_status until it is done or failed, then read job_result"})
+                                  estimate_calls=estimate, stop_on=stop_on)
+            return result({**submit(req), "estimate_calls": estimate,
+                           "next": "poll job_status until it is done or failed, then read job_result"})
         try:
-            started = jobs.start(root, name, arguments.get("doc"), calls, files, requester=requester, stop_on=stop_on)
+            started = jobs.start(root, name, arguments.get("doc"), calls, files, estimate_calls=estimate,
+                                 requester=requester, stop_on=stop_on)
         except jobs.JobError as e:
             return result(_error(str(e)))
         return result({**started, "next": "poll job_status until it is done or failed, then read job_result"})
@@ -994,6 +1001,11 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
             return result(_error(str(e)))
         if "error" in obj:
             break
+    if name == "new_document" and "error" not in obj:
+        n = jobs.draft_calls(doc, root)
+        obj = {**obj, "draft_calls": n,
+               "draft_note": f"draft on this document makes about {n} model call{'s' if n != 1 else ''}: the draft "
+                             "and the template's automatic reviews. Say so before you call draft."}
     return result(obj)
 
 
