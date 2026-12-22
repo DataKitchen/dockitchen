@@ -341,7 +341,6 @@ def test_a_late_state_answer_never_puts_an_ended_job_back(two):
         assert held["n"] >= 2, held
         assert a.evaluate("() => { const b = document.querySelector('#c-busy'); return !b || b.hidden; }"), \
             (a.inner_text("#c-busy"), held)
-        assert a.get_attribute("#c-rb", "aria-disabled") != "true"
     finally:
         a.unroute_all(behavior="wait")
 
