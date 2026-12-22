@@ -2,6 +2,23 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.6.1 (unreleased)
+
+- Added: **Changes in this step** shows what a step changed, paragraph by paragraph (changed, added, deleted, moved;
+  tables, code and images whole), with unchanged paragraphs folded, **Change N of M** with previous and next, and a
+  **Changed paragraphs / Whole document** switch. Beside each change is its cause when it is known for free: the
+  comment on that paragraph, the review point (when an apply step applied one change), a hand edit or a revert.
+- Added: revert, with no model call. On the current version, **Revert paragraph**, **Remove added paragraph**, **Put
+  back deleted paragraph** and **Revert whole step** make one `revert` step; **Undo** reverts the revert. A point
+  that changed several paragraphs reverts them together. Older steps and other versions are read only; revert waits
+  while a job runs and is off on a paragraph with an unsent edit. A paragraph put back gets a new id.
+- Added: a reverted review point is settled. Your picks shows "you removed it" and it stays out of Rebuild and of
+  a replay. A reverted comment's change marks the comment `outcome: declined`; Undo takes both back.
+- Added: `dockitchen revert <doc> <step> (--all | --paragraph P ...)`, `POST /api/docs/<doc>/revert` and the MCP
+  `revert` tool; `diff --paragraphs` (MCP `diff` with `paragraphs: true`) lists each change with its causes;
+  `comment resolve --outcome done|declined` (MCP `comment_resolve` `outcome`); `review_points` gives each point
+  `settled`. A Rebuild's revise step records the comments it applied (`comments`).
+
 ## 0.6.0 (unreleased)
 
 - Fixed: on a Mac, the Claude Code model provider with a subscription sign-in answered "Not logged in": DocKitchen

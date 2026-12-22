@@ -80,11 +80,12 @@ text show them.
 | "p3 should say ..." (their exact words for the paragraph) | `edit` with the new text: a hand edit, no model call |
 | "p1 is too slow" / "tighten the intro" (a change for the writer to make) | `comment_add` on the paragraph (`target: p1`), then `rebuild` after the user's go |
 | "make the changes in the comments" | `rebuild` (all open comments, or the ones in `comments`) |
-| "what changed in sN" / "compare s4 and s7" | `diff` |
+| "what changed in sN" / "compare s4 and s7" | `diff` (`paragraphs: true`: each change with what caused it) |
+| "put p3 back" / "undo that step" / "keep the old text" | `revert` (below): no model call |
 | "comment on p3: ..." / "leave a note for Ana" | `comment_add` (`target`, or `quote` for words) |
 | "ask Ana to check this" | `comment_add` with `request: true`, `assign: [ana]` (`due` for a date) |
 | "what comments are open?" / "what does Ana need to do?" | `comment_list` (`assigned_to`, `requests`; `all` adds resolved ones) |
-| "reply to that" / "resolve it" | `comment_reply` / `comment_resolve` |
+| "reply to that" / "resolve it" | `comment_reply` / `comment_resolve` (`outcome: declined` when the user kept the old text) |
 | "I'm working on X" / "I'm done with X" | `claim` / `unclaim`; `claims` lists them. Someone else's claim needs the user's OK and `force: true` |
 | "try a shorter version and a warmer one" | `branch` (below) |
 | "loop this until the AI score is under 0.3" | `loop` (below) |
@@ -131,6 +132,19 @@ the current version is that review's apply step (the meta-reviewer's, or an earl
 reruns the apply from the review's draft with exactly the points you pass: pass every point to keep (the
 meta-reviewer's picks the user still wants and the ones they add), not only the new ones. After later steps, it applies
 the points to the current version instead.
+
+A point with `settled: true` was taken back by a `revert` on the current version: it stays out of a rebuild and a
+replay. Say so; do not offer to apply it again unless the user asks.
+
+## Reverting a change
+
+`revert` takes back changes of the current version's step as one new step, with no model call: a changed paragraph
+goes back to its old text, an added one comes out, a deleted one goes back in its place. Call `diff` with
+`paragraphs: true` first and show the changes; then pass the user's `paragraphs` (ids), or `all: true` for the whole
+step. A change made for a review point takes back every paragraph that point changed, and settles the point; a change
+made for a comment marks the comment declined. Only the current version's step can be reverted (`version` is that
+step): an older step, or a branch, is refused. To undo a revert, `revert` the revert step with `all: true`; that puts
+the points and comments back too.
 
 A point with `needs_person: true` comes from a reviewer that read web pages (a `web: true` reviewer, a fact checker).
 DocKitchen never applies it on its own: not after a draft, not in a loop. Show it marked "needs a person", with

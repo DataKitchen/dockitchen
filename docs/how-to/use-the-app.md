@@ -117,6 +117,25 @@ A document saved with a newer dockitchen opens read only. The bar says "Saved wi
 
 Picks on a review that is already applied are not changed in the app. Ask Claude to change them.
 
+### Changes in this step
+
+A draft made by a step (not the first draft, not a review) has a **Changes in this step** tab: what the step changed
+in the draft before it, one paragraph at a time. Unchanged paragraphs fold away (**Show N unchanged paragraphs**, or
+**Whole document** to see them all); **‹** and **›** step through the changes. Removed words are struck through and
+added ones marked; a table, a code block or an image shows whole, the old one struck through, then the new one.
+
+The note beside each change says what caused it, when that is known without a model call: the comment on that
+paragraph, the review point (when the step applied one change), a hand edit, or a revert. A change with no known cause
+has no note.
+
+On the latest draft (the document's current version) each change has **Revert paragraph**, **Remove added
+paragraph** or **Put back deleted paragraph**, and the tab has **Revert whole step**. A revert is a new step with no
+model call; the step it reverted stays in the history, and **Undo** in the note that follows reverts the revert. A
+review point that changed several paragraphs reverts them all together. Reverting a point's change settles it: it
+shows "you removed it" in Your picks and stays out of the next Rebuild and of a replay. Reverting a comment's change
+marks the comment declined. An older step or another version is read only. Revert waits while a job runs on the
+document, and is off on a paragraph with an edit you have not sent yet.
+
 ## Comments and claims
 
 **Comment** on a paragraph writes a comment on it; the comments panel lists the ones on the step you are reading,

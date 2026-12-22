@@ -13,7 +13,7 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 34 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 35 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -23,8 +23,8 @@ It has 34 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `open_document` | Get a link to the whole document, rendered with its images. | `doc`, `step` (optional) | yes | at once |
 | `list_templates` | The templates a new document can start from. | none | yes | at once |
 | `show_template` | A template's inputs, steps and review panel. | `template` | yes | at once |
-| `diff` | The change a step made (against the step before it), or the difference between two steps. | `doc`, `a`, `b` (optional) | yes | at once |
-| `review_points` | A review step's numbered points: for each, who made it, its number, severity, its text and whether the meta-reviewer picked it. | `doc`, `step` | yes | at once |
+| `diff` | The change a step made (against the step before it), or the difference between two steps. | `doc`, `a`, `b` (optional), `paragraphs` (optional) | yes | at once |
+| `review_points` | A review step's numbered points: for each, who made it, its number, severity, its text, whether the meta-reviewer picked it, and settled: true when a revert on the current version took it back (it stays out: do not apply it again unless the person asks). | `doc`, `step` | yes | at once |
 | `new_document` | Start a new document from a template, with the template's inputs. | `doc`, `template`, `inputs` (optional) | no | at once |
 | `draft` | Draft the whole document from an instruction: adds a draft step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `instruction`, `version` | no | starts a job |
 | `run_step` | Run (or re-run) one step as a background job. | `doc`, `step`, `no_review` (optional), `version` | no | starts a job |
@@ -39,12 +39,13 @@ It has 34 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `add_image` | Put an image you have into the document at the target: give its bytes (data, base64) or an https url. | `doc`, `target`, `alt`, `caption` (optional), `where` (optional), `step` (optional), `url` (optional), `data` (optional), `filename` (optional), `version` | no | at once |
 | `make_image` | Have the document's image maker draw an image from a description and put it in the document at the target, as the app's Make image does: adds the maker's step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `target`, `description`, `where` (optional), `step` (optional), `version` | no | starts a job |
 | `remove_image` | Take an image (or a Missing image placeholder) out of the document, as the app's Remove image does: an edit step with no model call, at once (answers its step, path and removed). | `doc`, `target`, `step` (optional), `version` | no | at once |
+| `revert` | Take back changes a step made, as the app's Revert paragraph and Revert whole step do: one new revert step with no model call, at once (answers its step and what it reverted). | `doc`, `step`, `paragraphs` (optional), `all` (optional), `version` | no | at once |
 | `request_publish` | Publish the document at once: the request is pinned to a step and to the document's text as it is now, and on a server it runs as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `target` (optional), `step` (optional), `settings` (optional), `version` | no | starts a job |
 | `unpublish` | Take a published document off a destination; its file is kept (a website page gets draft: true and leaves the site). | `doc`, `target`, `head` (optional) | no | starts a job |
 | `comment_add` | Comment on a document (or a request: someone is asked to act). | `doc`, `body`, `step` (optional), `target` (optional), `quote` (optional), `request` (optional), `assign` (optional), `due` (optional) | no | at once |
 | `comment_list` | List comments: open ones by default. | `doc` (optional), `all` (optional), `resolved` (optional), `assigned_to` (optional), `requests` (optional) | yes | at once |
 | `comment_reply` | Reply to a comment. | `doc`, `id`, `body`, `version` (optional) | no | at once |
-| `comment_resolve` | Mark a comment resolved. | `doc`, `id`, `note` (optional), `version` (optional) | no | at once |
+| `comment_resolve` | Mark a comment resolved. | `doc`, `id`, `note` (optional), `outcome` (optional), `version` (optional) | no | at once |
 | `claim` | Claim a document: tell others you are working on it. | `doc`, `note` (optional), `hours` (optional), `force` (optional), `version` (optional) | no | at once |
 | `unclaim` | Remove a claim on a document. | `doc`, `force` (optional), `version` (optional) | no | at once |
 | `claims` | Every claim in the workspace. | none | yes | at once |
@@ -95,7 +96,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 38 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 39 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
