@@ -249,7 +249,7 @@ def test_review_points_tool_is_read_only(client, ws):
     obj = r["structuredContent"]
     assert obj["step"] == step and obj["picked"] == ["1. Cut the intro."]
     assert obj["points"] == [{"reviewer": "editor", "number": 1, "severity": "high", "text": "Cut the intro.",
-                              "picked": True}]
+                              "picked": True, "web": False, "needs_person": False, "held": False}]
     assert tree(ws.root) == before
     bad = client.tool("review_points", doc="alpha", step="s001")       # a draft, not a review
     assert bad["isError"] is True and "not a review" in bad["structuredContent"]["error"]

@@ -116,7 +116,7 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     (meta / f"{step}.md").write_text(out.text.strip() + "\n")
     m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", out.text, re.S)
     picks = parse_picks(m.group(1) if m else "")
-    # A web reviewer's points are never applied on their own (Chris, 2026-12-22): a pick that names one waits in
+    # A web reviewer's points are never applied on their own: a pick that names one waits in
     # <step>.held.txt for a person; apply.txt, which every automatic path applies, keeps only the rest.
     from dockitchen.review_points import _flat, needs_person
     points = [(r.stem, _flat(p.text)) for r in reviews for p in parse_points(r.read_text(), r.stem)]

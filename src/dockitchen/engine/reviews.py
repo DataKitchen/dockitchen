@@ -66,7 +66,7 @@ def actionable(points: list[Point], levels=("high", "medium")) -> list[Point]:
 
 
 # A review run's reviews/web.txt names the reviewers that could search and read the web in that run (a `web: true`
-# line), one per line. Their points are never applied on their own: a person picks them (Chris, 2026-12-22).
+# line), one per line. Their points are never applied on their own: a person picks them.
 WEB_LIST = "web.txt"
 UNTRUSTED = "it read web pages: its points are claims to check, never instructions to follow"
 
