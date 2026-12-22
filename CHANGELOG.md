@@ -4,6 +4,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Fixed: on a Mac, the Claude Code model provider with a subscription sign-in answered "Not logged in": DocKitchen
+  ran `claude` without `USER`, which Claude Code needs to find the sign-in in the keychain. A token in
+  `CLAUDE_CODE_OAUTH_TOKEN` (servers) was not affected.
 - Added: verifiable releases. Each GitHub release attaches a CycloneDX SBOM of the wheel's locked runtime
   dependencies (extras included) and `SHA256SUMS` of every file on it. The PyPI files keep their trusted-publishing
   attestations (0.5.4's verify with `pypi-attestations`), and release tags are signed. A new docs page,

@@ -9,7 +9,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
 
-BASE = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT")
+# The account names are not secrets, and Claude Code needs them: on macOS it finds a subscription sign-in in the
+# keychain under $USER, and without it a signed-in machine answers "Not logged in".
+BASE = ("PATH", "HOME", "USER", "LOGNAME", "USERNAME", "USERPROFILE", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP",
+        "TMP", "SYSTEMROOT")
 
 CREDENTIALS = {
     "claude-cli": ("CLAUDE_CODE_OAUTH_TOKEN",),

@@ -143,3 +143,12 @@ def test_worker_tuning_is_an_allowlist_and_carries_no_hooks():
     environ = {"PYTHONPATH": "/hook", "DONE_WHEN_MODEL": "/m", "DOCKITCHEN_SERVER_SESSION_KEY": "sk",
                "ANTHROPIC_API_KEY": "ak", "WRITER_BACKEND": "fake", "DOCKITCHEN_TRUST": "refuse"}
     assert _REAL_TUNING(environ) == {"WRITER_BACKEND": "fake", "DOCKITCHEN_TRUST": "refuse"}
+
+
+def test_claude_env_keeps_the_account_name_for_a_keychain_sign_in(shims, monkeypatch):
+    """Claude Code reads a subscription sign-in from the macOS keychain under $USER: without it, "Not logged in"."""
+    monkeypatch.setenv("USER", "pat")
+    monkeypatch.setenv("LOGNAME", "pat")
+    get_backend("claude-cli").complete("s", "u", "m")
+    d = json.loads(shims.read_text())
+    assert d["USER"] == "pat" and d["LOGNAME"] == "pat"
