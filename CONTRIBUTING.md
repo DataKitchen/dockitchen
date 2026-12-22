@@ -69,7 +69,18 @@ Maintainers release from `main`:
 
 1. Set the version in `pyproject.toml` and pin the same version in `install/install.sh` and `install/install.ps1`.
 2. Move the `CHANGELOG.md` notes under the new version with the date.
-3. Commit as `release: <version>`, then tag it `v<version>` and push the tag.
+3. Run the end-to-end test on a real model, on a Mac or Linux machine where Claude Code is installed and signed in:
+
+   ```sh
+   DOCKITCHEN_E2E_REAL=1 uv run pytest -m real_model -s -p no:cacheprovider tests/app/test_e2e_publish.py
+   ```
+
+   It runs `dockitchen start` in a fresh folder, picks **Use Claude Code** on the setup screen, writes a short post
+   from the first page, rebuilds it after a comment, publishes it to My site and checks the live page. It uses your
+   Claude plan (about six model calls) and no API key; it never runs in CI. When the draft leaves a
+   `[story needed: ...]` slot, it deletes the slot by hand and says so in its output. Without
+   `DOCKITCHEN_E2E_REAL=1` it skips. The same test on the fake model runs in CI on every push.
+4. Commit as `release: <version>`, then tag it `v<version>` and push the tag.
 
 The tag starts `.github/workflows/release.yml`: it checks that the tag, `pyproject.toml` and both installers agree,
 builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere), and makes a GitHub

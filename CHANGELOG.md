@@ -10,6 +10,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   status, not its usage counters.
 - Changed: while a job runs on a document, wherever it was started (Write it on the draft page, Jobs, chat), the
   canvas says so and holds changes: the text is not editable, and comments, Rebuild and Delete wait until it ends.
+- Added: an end-to-end test of a new user's path (tests/app/test_e2e_publish.py, marker `e2e`): `dockitchen start`
+  in a fresh folder, the sign-in link, the first page's Write it, a comment and Rebuild, a `[story needed: ...]` slot
+  deleted by hand when Publish refuses it, Publish to My site, then the live page, the file, the state and the step history are checked and SIGTERM must leave no process. It runs on the
+  fake model in CI on every push; a release runs it once on a real model through Claude Code (CONTRIBUTING.md).
 - Added: the server checks its model credential with one small call when it starts and each day, and tells the
   `subscription_expiring` notify rules when the provider refuses it.
 
