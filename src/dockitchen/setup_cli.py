@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from dockitchen import jsonout, portable, userconfig
+from dockitchen import identity, jsonout, portable, userconfig
 from dockitchen.workspace import FILE, WorkspaceError
 
 SUBCOMMANDS = ("list", "add", "use", "remove")
@@ -174,9 +174,6 @@ def init(folder: str, name: str | None = None, remote: str | None = None, create
     root = Path(folder).expanduser().resolve()
     _empty_or_absent(root, "init")
     name = _new_name(name, root)
-    if _sh(None, "git", "var", "GIT_AUTHOR_IDENT").returncode != 0:
-        raise WorkspaceError("git does not know who you are; run git config --global user.name '<name>' and "
-                             "git config --global user.email '<email>', then retry")
     root.mkdir(parents=True, exist_ok=True)
     (root / FILE).write_text("# A DocKitchen workspace: docs/reference/workspace-file.md lists every key.\n"
                              f"requires: dockitchen>={__version__}\n"
@@ -187,7 +184,7 @@ def init(folder: str, name: str | None = None, remote: str | None = None, create
     (root / ".gitignore").write_text(GITIGNORE)
     write_agent_files(root, overwrite=True)
     for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "Start a DocKitchen workspace")):
-        p = _sh(root, "git", *args)
+        p = _sh(root, "git", *args, env=identity.git_env(root, args))     # no git identity: DocKitchen's own
         if p.returncode != 0:
             raise WorkspaceError(f"git {args[0]} failed in {root}: {_tail(p)}")
     print(f"created workspace {root}")

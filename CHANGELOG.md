@@ -4,6 +4,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Fixed: DocKitchen commits on a machine where git has no identity (no `user.name`/`user.email` and an empty
+  full name, as on a fresh Linux account), where git used to refuse with "Please tell me who you are" and
+  `dockitchen init` stopped. It fills in only what is missing: `$DOCKITCHEN_USER`, else `DocKitchen`, at
+  `dockitchen@localhost`. A configured identity, and a server job's requester as author, are kept.
 - Added: where to get help. A "Get help" docs page, `SUPPORT.md`, and links on the new issue page to ask a question
   in GitHub Discussions, read the docs, or report a vulnerability. A failed `dockitchen doctor` and an unexpected
   error print one line saying where to ask, with what to include (not under `--json`).
