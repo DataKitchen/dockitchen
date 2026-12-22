@@ -841,8 +841,11 @@ def _edit(r: _Run) -> Document:
         if target_el.kind == "heading" and lead:     # `### X` on a heading sets its level (2026-12-18): the only way
             level = len(lead.group(1))               # to fix an import that flattened every section to one level
         new = [Element(st.target, target_el.kind, level, text)]
-    elif st.extra.get("remove") and not body and target_el.kind == "image" and not _SUB_RE.fullmatch(st.target):
-        new = []        # `dockitchen remove-image` (0.2.10): only a step recorded with `remove: true` takes it out
+    elif (st.extra.get("remove") and not body and target_el.kind in ("image", "paragraph")
+          and not _SUB_RE.fullmatch(st.target)):
+        # `dockitchen remove-image` (0.2.10), `remove-slot` (0.6) on a paragraph that was only slots: only a step
+        # recorded with `remove: true` takes it out
+        new = []
     else:
         new = Document.parse(body).elements or [Element("", "paragraph", None, "")]
         for e in new:

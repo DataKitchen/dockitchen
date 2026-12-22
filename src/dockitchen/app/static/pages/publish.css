@@ -51,3 +51,5 @@
 .pubpanel .publist .pubrow.done { border-left-color: var(--accent); }
 .pubpanel .publist .pubrow.wait { border-left-color: var(--warn); }
 .pubpanel .pubfix { justify-self: start; margin-top: 4px; }
+.pubpanel .pubslot { display: grid; gap: 2px; justify-items: start; margin-top: 4px; }
+.pubpanel .pubslot .takes { font-size: 12px; color: var(--muted); }

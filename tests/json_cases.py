@@ -246,6 +246,13 @@ def _remove_image_case(f: Fixture) -> list[str]:
     return ["remove-image", DOC, "--target", "p1", "--json"]
 
 
+def _remove_slot_case(f: Fixture) -> list[str]:
+    step = _json(["add", DOC, "edit", "--scope", "paragraph", "--target", "p1", "--body",
+                  "Some words. Here it is: [story needed: a real case]."], f)["step"]
+    _json(["run", DOC, step], f)
+    return ["remove-slot", DOC, "--target", "p1", "--json"]
+
+
 def _make_image_case(f: Fixture) -> list[str]:
     add_image_maker(f)
     return ["make-image", DOC, "--target", "p1", "--body", "A bar chart of sales", "--json"]
@@ -254,6 +261,7 @@ def _make_image_case(f: Fixture) -> list[str]:
 CASES.update({
     "make-image": _make_image_case,
     "remove-image": _remove_image_case,
+    "remove-slot": _remove_slot_case,
     "new": lambda f: ["new", "beta", "--template", "post", "--input", "title=Beta", "--json"],
     "add": lambda f: ["add", DOC, "revise", "--body", "Shorter.", "--json"],
     "run": _run_case,

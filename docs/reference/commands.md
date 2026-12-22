@@ -319,6 +319,20 @@ changed"); a refusal exits 2 and adds no step. The image's file stays under `ima
 Under `--json` the object has the usual step fields and `removed`, the id taken out. The app's Image dialog (Remove this
 image) and the `remove_image` MCP tool run it.
 
+### `dockitchen remove-slot`
+
+`dockitchen remove-slot <doc> --target ID [--after STEP]` (0.6) takes the open slots (`[story needed: ...]`, `[TODO]`
+and the other bracketed notes a draft leaves for a person) out of one paragraph of the current draft, so a draft the
+publish check refuses for them can go out without one. The rule: every sentence that holds a slot goes, lead-in and
+all ("Here is what that looks like in practice: [story needed: ...]." goes whole); a sentence ends at `.`, `!` or `?`
+followed by a space or the line's end, and a slot followed by a capital letter, another bracket or the line's end is
+its own sentence. Lines left empty or holding only a list marker go too; a paragraph that was only slots is removed.
+It adds and runs an `edit` step (no model call), so the removal replays and shows in the history like any hand edit.
+A target that is not a text paragraph or has no slot is refused, as is one not in the current draft and an `--after
+STEP` that is not the current one ("the draft changed"); a refusal exits 2 and adds no step. Under `--json` the object
+has the usual step fields, `removed` (the paragraph's id), `taken` (the sentences taken out) and `text` (its new text,
+empty when it is gone). The Publish box's Remove the slot button runs it.
+
 ### `dockitchen make-image`
 
 `dockitchen make-image <doc> --target ID (--body TEXT | --body-file PATH) [--where after|replace] [--after STEP]`

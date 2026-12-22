@@ -2,7 +2,7 @@
 
     GET  /api/docs/{doc}/publish[?head=<version>]
          {step, head, label, picked, summary, destinations: [{name, label, help, template_choice, queue, checks:
-          [{ok, text}], would?, preview?, published_at?}], history: [{target, label, at, url, path, pending,
+          [{ok, text}], would?, preview?, published_at?, fix?, slots?: [{id, kind, text, removes}]}], history: [{target, label, at, url, path, pending,
           unpublished?, by?}]}  An unpublished entry (0.5.2) is two rows: its publish, and the unpublish
           (`unpublished: true`, `by`, `at` the time it was taken off).
          What a publish would send: `main`'s shown step, or the named version's step. Each destination's checks are the
@@ -218,6 +218,27 @@ def _text(doc: str, step: str) -> str:
     return d.render() if d is not None else ""
 
 
+def _slots(doc: str, step: str) -> list[dict]:
+    """The open slots the box can take out in one click (0.6): [{id, kind, text, removes}], one per paragraph or image
+    placeholder, `removes` the sentences that would go (engine/slots.without_slots). A slot in a heading or a title is
+    left to a hand edit."""
+    from dockitchen.engine import store
+    from dockitchen.engine.slots import open_slots, without_slots
+    d = store.latest_document(doc, step)
+    if d is None:
+        return []
+    out: dict[str, dict] = {}
+    for s in open_slots(d):
+        if not s["id"] or s["id"] in out:
+            continue
+        el = d.get(s["id"])
+        if s["kind"] == "image":
+            out[s["id"]] = {"id": s["id"], "kind": "image", "text": s["text"], "removes": [s["text"]]}
+        elif el.kind == "paragraph" and "." not in s["id"]:
+            out[s["id"]] = {"id": s["id"], "kind": "note", "text": s["text"], "removes": without_slots(el.text)[1]}
+    return list(out.values())
+
+
 def _markdown(text: str) -> str:
     """The draft's Markdown without its paragraph id markers (what Copy as Markdown puts on the clipboard)."""
     return re.sub(r"^<!--.*?-->\s*$\n?", "", text, flags=re.M).strip() + "\n"
@@ -236,6 +257,8 @@ def info(req: Request) -> dict:
         rows = _destination_rows(doc, head)
         history = _history(doc)
         text = _text(doc, step) if step else ""
+        # 0.6: Remove the slot, offered on the latest draft only (the removal is an edit step on it)
+        slots = _slots(doc, step) if step and not head else []
     checks: dict[str, dict] = {}
     if step:
         live = [r for r in rows if not r["broken"]]
@@ -255,6 +278,8 @@ def info(req: Request) -> dict:
             row["would"] = c["would"]
         if step and any(SHAPE_FIX in p for p in c["problems"]):
             row["fix"] = True       # 0.5.4: the box offers one revise that adds what the destination needs
+        if slots and any("open slot" in p for p in c["problems"]):
+            row["slots"] = slots    # 0.6: the box offers Remove the slot (no model call) for each
         if r["preview"] == "linkedin" and step and not r["broken"]:
             row["preview"] = previews.linkedin(text)
         at = _published_at(history, r["how"], head)

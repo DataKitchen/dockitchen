@@ -12,6 +12,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   canvas says so and holds changes: the text is not editable, and comments, Rebuild and Delete wait until it ends.
 - Added: the server checks its model credential with one small call when it starts and each day, and tells the
   `subscription_expiring` notify rules when the provider refuses it.
+- Added: a draft the Publish box refuses for an open slot (`[story needed: ...]`, which the house rules leave
+  instead of an invented story) shows "Remove the slot (no model call)" with the sentence it takes out. One press
+  records a hand edit that removes every sentence holding the slot, lead-in and all (a paragraph that was only a slot
+  goes whole), and the box checks again. The same is `dockitchen remove-slot <doc> --target pN`.
 
 ## 0.5.4 (2026-12-21)
 
