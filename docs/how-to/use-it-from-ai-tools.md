@@ -13,22 +13,35 @@ You need the server's address, for example `https://dockitchen.example.com`, and
 Two ways. The plugin also gives Claude the DocKitchen skill: what to call for each request, and the rules it keeps
 (it asks before spending model calls, and never picks review points for you).
 
-**With the plugin:**
+**With the plugin.** In Claude Code, add the marketplace (this repository) and install the plugin:
+
+```
+/plugin marketplace add DataKitchen/dockitchen
+/plugin install dockitchen@dockitchen
+```
+
+The install asks for one thing, the **DocKitchen server address**: the address you open the web app at, such as
+`https://dockitchen.example.com`, with no `/mcp` and no slash at the end. Restart Claude Code (or run
+`/reload-plugins`). The first time Claude calls a DocKitchen tool, your browser opens to [sign in](#sign-in).
+
+The plugin is a thin wrapper: the skill, the `/dockitchen:new`, `/dockitchen:review` and `/dockitchen:open` prompts, and
+one MCP entry,
+
+```
+"dockitchen": {"type": "http", "url": "${user_config.server_url}/mcp"}
+```
+
+that reaches the server at the address you gave. It runs nothing on your computer and holds no key: you sign in to
+the server. To change the address later, run `/plugin configure dockitchen@dockitchen` and restart. From your shell,
+`claude plugin install` does not ask, so give the address with it:
 
 ```
 claude plugin marketplace add DataKitchen/dockitchen
-claude plugin install dockitchen@dockitchen
-export DOCKITCHEN_URL=https://dockitchen.example.com
+claude plugin install dockitchen@dockitchen --config server_url=https://dockitchen.example.com
 ```
 
-Put the `export` line in your shell's profile, then restart Claude Code. The plugin's MCP entry is
-
-```
-"dockitchen": {"type": "http", "url": "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp"}
-```
-
-so it reaches the server `DOCKITCHEN_URL` names. To update the plugin later: `claude plugin marketplace update dockitchen`,
-then `claude plugin update dockitchen@dockitchen`, and restart.
+To update the plugin later: `claude plugin marketplace update dockitchen`, then
+`claude plugin update dockitchen@dockitchen`, and restart.
 
 **Without the plugin:**
 
@@ -113,7 +126,7 @@ takes an image or a placeholder out (no model call; its file stays under `images
 ## Two instances
 
 Each instance is its own server with its own address, tools and sign-in. The plugin reaches one of them, the one
-`DOCKITCHEN_URL` names. Add the second by hand under its own name, so its tools are told apart from the first's:
+whose address you gave it. Add the second by hand under its own name, so its tools are told apart from the first's:
 
 ```
 claude mcp add --transport http dockitchen-mine https://lab.dockitchen.example.com/mcp

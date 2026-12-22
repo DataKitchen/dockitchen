@@ -232,8 +232,8 @@
     { id: 'claude-code', nav: 'Use it from Claude Code', title: 'Use it from Claude Code', build: function (s) {
       s.append(
         P('Claude Code works on this server\'s documents through its MCP tools. Add the server once:'),
-        UL(['**With the plugin**, which also teaches Claude the DocKitchen rules (it asks before spending model calls, and never picks review points for you). Install it, set `DOCKITCHEN_URL` in your shell profile, and restart Claude Code:']),
-        PRE(['claude plugin marketplace add DataKitchen/dockitchen', 'claude plugin install dockitchen@dockitchen', 'export DOCKITCHEN_URL=' + location.origin], 'Plugin install commands'),
+        UL(['**With the plugin**, which also teaches Claude the DocKitchen rules (it asks before spending model calls, and never picks review points for you). Install it and restart Claude Code. In a Claude Code session, `/plugin install` asks for the server address: give it `' + location.origin + '`. From your shell:']),
+        PRE(['claude plugin marketplace add DataKitchen/dockitchen', 'claude plugin install dockitchen@dockitchen --config server_url=' + location.origin], 'Plugin install commands'),
         P('To update the plugin later, then restart Claude Code:'),
         PRE(['claude plugin marketplace update dockitchen', 'claude plugin update dockitchen@dockitchen'], 'Plugin update commands'),
         UL(['**Without the plugin:** `claude mcp add --transport http dockitchen ' + MCP_URL + '`. Add `--scope project` to write it to the project\'s `.mcp.json`.']),

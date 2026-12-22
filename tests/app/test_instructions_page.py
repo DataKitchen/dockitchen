@@ -64,7 +64,7 @@ def test_mcp_snippets_name_this_server(page, proc):
     origin = page.evaluate("() => location.origin")
     cli = page.locator("#claude-code code").all_inner_texts()
     assert f"claude mcp add --transport http dockitchen {origin}/mcp" in cli
-    assert f"export DOCKITCHEN_URL={origin}" in page.locator("#claude-code pre.cmd code").first.inner_text()
+    assert f"--config server_url={origin}" in page.locator("#claude-code pre.cmd code").first.inner_text()
     assert f'"args": ["-y", "mcp-remote", "{origin}/mcp"]' in page.locator("#mcp pre.cmd code").inner_text()
 
 
@@ -259,7 +259,8 @@ def test_page_commands_are_the_documented_ones():
                   "dockitchen serve", "claude.ai", "`runs:"):
         assert local not in text, local
     plugin = [c for c in _codes() if c.startswith("claude plugin")]
-    assert plugin == ["claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
+    assert plugin == ["claude plugin marketplace add DataKitchen/dockitchen",
+                      "claude plugin install dockitchen@dockitchen --config server_url=",
                       "claude plugin marketplace update dockitchen", "claude plugin update dockitchen@dockitchen"]
     for c in plugin:
         assert c in docs, c

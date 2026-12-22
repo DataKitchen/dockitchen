@@ -61,7 +61,8 @@ def test_skill_says_how_to_connect():
     Installing the command is on the advanced page."""
     text = SKILL.read_text()
     before = text.split("## Before anything", 1)[1].split("\n## ", 1)[0]
-    assert "DOCKITCHEN_URL" in before and "claude mcp add --transport http dockitchen" in before
+    assert "/plugin configure dockitchen@dockitchen" in before and "claude mcp add --transport http dockitchen" in before
+    assert "DOCKITCHEN_URL" not in text
     assert "sign in" in before
     assert "uv tool install" not in text
 
@@ -127,10 +128,18 @@ def test_open_publishes_nothing():
 
 
 def test_plugin_mcp_is_http():
-    """The plugin reaches the MCP of a running `dockitchen serve` over streamable HTTP (Task 25): one tool set, the
-    server's, at the URL the user configures in $DOCKITCHEN_URL (default: a single-user server on this computer). No
-    host is written in: the repository is public."""
+    """B6: the plugin is a thin wrapper. Its one MCP entry reaches a running server over streamable HTTP, at the address
+    the user gives when installing (`userConfig` `server_url`, required, no default). No local command runs, no key or
+    header is configured (the user signs in), and no host is written in: the repository is public."""
     m = json.loads(PLUGIN.read_text())
-    assert m["mcpServers"] == {"dockitchen": {"type": "http", "url": "${DOCKITCHEN_URL:-http://127.0.0.1:8765}/mcp"}}
+    assert m["mcpServers"] == {"dockitchen": {"type": "http", "url": "${user_config.server_url}/mcp"}}
+    assert set(m["userConfig"]) == {"server_url"}
+    opt = m["userConfig"]["server_url"]
+    assert opt["type"] == "string" and opt["required"] is True and "default" not in opt
+    assert not opt.get("sensitive") and opt["title"] and "/mcp" in opt["description"]
     assert "mcp" not in FORWARDING
-    assert "datakitchen.io" not in PLUGIN.read_text()
+    text = PLUGIN.read_text()
+    assert "datakitchen.io" not in text and "DOCKITCHEN_URL" not in text
+    for word in ("command", "args", "headers", "env", "hooks"):
+        assert f'"{word}"' not in text, word
+    assert not (ROOT / ".mcp.json").exists() and not (ROOT / "hooks").exists()
