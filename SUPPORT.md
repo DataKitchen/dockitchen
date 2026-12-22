@@ -37,7 +37,7 @@ Never report a security problem in a public issue or discussion. Use GitHub's pr
 
 ## Other contact
 
-For anything that does not fit above, email CONTACT_EMAIL_TBD.
+For anything that does not fit above, email dockitchen@datakitchen.io.
 
 ## Contribute
 
