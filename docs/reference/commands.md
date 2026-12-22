@@ -1029,7 +1029,9 @@ Settings page changes a voice, reviewer or image style, or a command changes a t
   the upstream. A rejected push gets one `pull --rebase` and one more push; it never forces. With no upstream it
   prints `no upstream; not pushed`.
 
-The commit uses your own git identity (`git config user.name` and `user.email`).
+The commit uses your own git identity (`git config user.name` and `user.email`). When git has none (a fresh Linux
+account with no full name, say), DocKitchen fills in only what is missing: `$DOCKITCHEN_USER`, else `DocKitchen`, at
+`dockitchen@localhost`. An identity you configured is never replaced.
 
 With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`,
 `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `set-inputs`,

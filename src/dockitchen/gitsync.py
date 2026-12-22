@@ -57,8 +57,11 @@ class SyncError(RuntimeError):
 
 
 def _run(root: Path | str, *args: str) -> subprocess.CompletedProcess:
-    """git in `root`. Tests wrap this to see every git command gitsync runs."""
-    return subprocess.run([portable.exe("git"), "-C", str(root), *args], capture_output=True, text=True)
+    """git in `root`. Tests wrap this to see every git command gitsync runs. A command that makes commits gets an
+    identity when git has none (identity.commit_env)."""
+    from dockitchen import identity
+    return subprocess.run([portable.exe("git"), "-C", str(root), *args], capture_output=True, text=True,
+                          env=identity.git_env(root, args))
 
 
 def _err(p: subprocess.CompletedProcess) -> str:
