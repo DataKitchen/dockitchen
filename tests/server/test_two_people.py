@@ -302,6 +302,48 @@ def test_mcp_job_ui_buttons_disabled(two):
     assert len(two.comments()) == 1
 
 
+def test_a_late_state_answer_never_puts_an_ended_job_back(two):
+    """Refreshes overlap: one starts while Bea's job runs (her comment), the job is cancelled, and the cancel's refresh
+    answers first. The older answer, landing last, is dropped: the ended job does not come back as "Bea (via Claude
+    Code) is running a review" with Rebuild off (macOS CI, test_mcp_job_ui_buttons_disabled)."""
+    a = two.page("a")
+    held: dict = {"n": 0, "fetched": False, "late": False}
+
+    def late(route):            # the first state load: read now (the job runs), answered after the newer one landed
+        held["n"] += 1
+        if held["n"] > 1:
+            route.continue_()
+            return
+        r = route.fetch()
+        held["fetched"] = True
+        end = time.time() + 15
+        while time.time() < end and not (held["n"] >= 2 and a.evaluate("() => DK.docRefreshes() <= 1")):
+            a.wait_for_timeout(50)
+        route.fulfill(response=r)
+        held["late"] = True
+
+    try:
+        with two.hold():
+            started = two.tool(two.b, "review", doc=DOC, version=two.main())
+            a.wait_for_function("() => { const b = document.querySelector('#c-busy'); return b && !b.hidden; }", timeout=15000)
+            a.route(f"**/api/docs/{DOC}", late)
+            two.b.tool("comment_add", doc=DOC, body="Say who it is for.", target="p2")      # a refresh starts
+            end = time.time() + 15
+            while not held["fetched"]:
+                assert time.time() < end, held
+                a.wait_for_timeout(50)
+            assert two.tool(two.b, "job_cancel", job=started["job"])["status"] == "cancelled"
+        end = time.time() + 20
+        while not held["late"]:
+            assert time.time() < end, held
+            a.wait_for_timeout(50)
+        a.wait_for_function("() => DK.docRefreshes() === 0", timeout=15000)
+        assert held["n"] >= 2, held
+        assert a.evaluate("() => { const b = document.querySelector('#c-busy'); return !b || b.hidden; }"), \
+            (a.inner_text("#c-busy"), held)
+    finally:
+        a.unroute_all(behavior="wait")
+
 def test_comment_allowed_while_busy(two):
     a = two.page("a")
     with two.hold():

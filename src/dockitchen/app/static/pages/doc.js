@@ -88,9 +88,13 @@
 
   // ---- the state: top bar, the host's view of it, the canvas's bottom-bar meta ----
   function loadState(st) {
-    var q = st.step ? '?step=' + enc(st.step) : '';
+    var q = st.step ? '?step=' + enc(st.step) : '', n = st.stateSeq = (st.stateSeq || 0) + 1;
     return DK.api('/api/docs/' + enc(st.doc) + q).then(function (s) {
       if (S !== st) return s;
+      // loads overlap (a comment's refresh, then a job's end): an answer older than one already shown is dropped, so
+      // an ended job never comes back as running
+      if (n < (st.stateShown || 0)) return st.state;
+      st.stateShown = n;
       st.state = s;
       var h = st.host;
       h.readOnly = !!s.read_only; h.readOnlyText = s.read_only ? s.guide : '';
