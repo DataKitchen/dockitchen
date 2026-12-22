@@ -67,6 +67,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   instead of an invented story) shows "Remove the slot (no model call)" with the sentence it takes out. One press
   records a hand edit that removes every sentence holding the slot, lead-in and all (a paragraph that was only a slot
   goes whole), and the box checks again. The same is `dockitchen remove-slot <doc> --target pN`.
+- Added: a reviewer whose file has a `web: true` header line may search and read the public web (`claude-cli` only).
+  Every other call still runs with no web access.
 
 ## 0.5.4 (2026-12-21)
 

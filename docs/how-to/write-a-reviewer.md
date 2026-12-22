@@ -44,6 +44,7 @@ A reviewer file may start with header lines, in any order, before its text:
 | --- | --- |
 | `model: <string>` | This reviewer is called with that model (`anthropic:claude-sonnet-5-5` or a bare id). It beats the step's `model:` and every role default. |
 | `sees-images: true` | The reviewer may open the document's image files, read-only. Needs a backend that can: `claude-cli` or `anthropic`, not `codex-cli`. |
+| `web: true` | The reviewer may search and read the public web, for example to check facts. It gets no files and no shell. The document's text guides its searches, so leave it off for confidential documents. Needs the `claude-cli` backend. |
 | `engine: <name>` | Run that built-in engine instead of a model (for example an AI-text detector). |
 
 Without a `model:` line, a reviewer call uses the step's `model:`, then the `reviewer` role (a `models.reviewer` in

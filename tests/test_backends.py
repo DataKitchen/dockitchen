@@ -115,3 +115,33 @@ def test_backend_names_and_cost_default():
     assert ClaudeCLI.name == "claude-cli" and FakeBackend.name == "fake"
     assert Completion("t", "m", 1, 2, 0.1).cost_usd is None
     assert FakeBackend(["x"]).complete("s", "u", "m").cost_usd is None
+
+
+def test_claude_cli_web_tools_only_when_asked(monkeypatch):
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append((cmd, kw["timeout"]))
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": "ok"}), "")
+    monkeypatch.setattr(subprocess, "run", run)
+    b = ClaudeCLI()
+    b.complete("s", "u", "m")
+    b.complete("s", "u", "m", web=True)
+    plain, web = seen
+    assert plain[0][plain[0].index("--tools") + 1] == "" and "--allowedTools" not in plain[0]
+    assert web[0][web[0].index("--tools") + 1] == web[0][web[0].index("--allowedTools") + 1] == "WebSearch,WebFetch"
+    assert web[1] > plain[1]
+
+
+def test_web_refused_by_a_backend_without_it():
+    from dockitchen.engine.cli import _LazyBackend
+    lazy = _LazyBackend.__new__(_LazyBackend)
+    lazy._last, lazy._build = None, lambda name: FakeBackend(["x"])
+    with pytest.raises(BackendError, match="can't search the web"):
+        lazy.complete("s", "u", "fake:m", web=True)
+
+
+def test_web_header(tmp_path):
+    from dockitchen.engine.personas import _header
+    assert _header("web: true\nmodel: m\n# Reviewer")["web"] == "true"
+    assert "web" not in _header("# Reviewer\nweb: true\n")

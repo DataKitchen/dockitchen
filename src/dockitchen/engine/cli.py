@@ -79,7 +79,7 @@ class _LazyBackend:
         real = self._last if self._last is not None else self._get()
         return getattr(real, "name", type(real).__name__)
 
-    def complete(self, system, user, model, read_dirs=None):
+    def complete(self, system, user, model, read_dirs=None, web=False):
         from dockitchen import backends
         name, model_id = backends.backend_name_for(model)
         try:
@@ -87,8 +87,12 @@ class _LazyBackend:
         except (ValueError, OSError) as e:  # a provider prefix naming no backend: the step stops, no traceback
             raise backends.BackendError(f"model {model!r}: {e}") from None
         self._last = real
-        if read_dirs:
-            return real.complete(system, user, model_id, read_dirs=read_dirs)
+        if web and not getattr(real, "web", False):
+            raise backends.BackendError(f"{name} backend can't search the web; use claude-cli for reviewers "
+                                        "with a `web: true` line")
+        if read_dirs or web:
+            extra = {"web": True} if web else {}
+            return real.complete(system, user, model_id, read_dirs=read_dirs, **extra)
         return real.complete(system, user, model_id)
 
     def __getattr__(self, name):

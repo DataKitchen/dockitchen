@@ -385,8 +385,10 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
     model = model or _model(r.doc, r.step, persona)
     r.calls += 1
     try:
-        c = (backend.complete(system, user, model, read_dirs=read_dirs) if read_dirs
-             else backend.complete(system, user, model))
+        extra = {"read_dirs": read_dirs} if read_dirs else {}
+        if persona is not None and persona.web:
+            extra["web"] = True
+        c = backend.complete(system, user, model, **extra)
     except UsageLimitError:     # not a stop: the command exits 75 and a job pauses (backends/limits.py)
         raise
     except BackendError as e:
@@ -546,6 +548,8 @@ def _review(r: _Run, backend) -> Document:
                      + "\n".join(f"- {iid}: {p}" for iid, p in images))
             read_dirs = sorted({str(Path(p).parent) for _, p in images})
             r.lines.append(f"{name}: {len(images)} image(s) readable in {', '.join(read_dirs)}")
+        if persona.web:
+            r.lines.append(f"{name}: may search and read the public web")
         prompts.append(f"# Reviewer: {name}\n\n" + _prompt_md(prompt.system, user))
         r.prompt = "\n".join(prompts)
         (r.run_dir / "prompt.md").write_text(r.prompt)

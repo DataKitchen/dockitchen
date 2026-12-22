@@ -33,7 +33,7 @@ from dockitchen.engine import templates_lib as tl
 from dockitchen.engine.config import doc_paths, docs_root, is_doc
 from dockitchen.engine.content import content_dir
 from dockitchen.engine.graph import SEED
-from dockitchen.engine.personas import writer_skill
+from dockitchen.engine.personas import _header, writer_skill
 from dockitchen.engine.steps import list_steps
 
 OK, STOPPED, BAD = 0, 1, 2
@@ -1009,7 +1009,7 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
     """A reviewer persona edited on a page: `reviewer_save` overwrites writing/personas/reviewers/<reviewer>.md (every
     template and document that uses it reviews with the new text from now on; their old review steps go stale), and
     `reviewer_save_as` writes a new reviewer, optionally adding it to the record's template panel (a template edit,
-    its own commit). The page cannot change the `sees-images` line or write anywhere else."""
+    its own commit). The page cannot change the `sees-images` and `web` lines or write anywhere else."""
     if not isinstance(rec, dict):
         _bad("refused: the record must be a mapping")
     errs = _check_doc(rec)
@@ -1032,10 +1032,11 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
     base_text = content.find("personas", f"reviewers/{base_name}.md").read_text()
     if action == "reviewer_save" and not rec.get("base_sha"):
         _bad("refused: saving over a reviewer needs base_sha (the text the page started from)")
-    flag = "sees-images: true"
-    body = "\n".join(ln for ln in text.splitlines() if ln.strip().lower() != flag).strip() + "\n"
-    if base_text.lstrip().lower().startswith(flag):      # keep the base's image access; a page cannot add or remove it
-        body = flag + "\n" + body
+    flags = {"sees-images": "sees-images: true", "web": "web: true"}
+    is_flag = re.compile(r"\s*(sees-images|web)\s*:\s*true\s*", re.I)
+    body = "\n".join(ln for ln in text.splitlines() if not is_flag.fullmatch(ln)).strip() + "\n"
+    head = _header(base_text)      # keep the base's image and web access; a page cannot add or remove either
+    body = "".join(f"{ln}\n" for k, ln in flags.items() if head.get(k, "").lower() == "true") + body
     target = _save_target("personas", f"reviewers/{name}.md") if action == "reviewer_save" else d / f"{name}.md"
     in_pack = content.owner(target) == "pack"
     if action == "reviewer_save" and body == base_text:
