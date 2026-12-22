@@ -1010,8 +1010,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (collapsedFor === D.doc) return;
     collapsedFor = D.doc; collapsed = true;
   }
+  function clearWorld() { world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren(); }
   function rerender() {
-    world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
+    clearWorld();
     build(); badges(); stepStrip();
     if (cur) { const c = document.querySelector(`.card[data-id="${CSS.escape(cur.n.id)}"]`); if (c) c.classList.add('sel'); }
   }
@@ -3002,12 +3003,15 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   document.getElementById('help').onclick = () => welcome(true);
   function appBoot() {
     HOST.data().then((d) => {
+      // a doc event's data can land first (appData drew it, and it is the newer): drawing this too would put every
+      // card on the canvas twice
+      if (D && D.nodes && D.nodes.length) return;
       D = d; window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || '';
       if (!D.nodes || !D.nodes.length) {   // a brief only: the top bar's action writes the first draft
         document.getElementById('loading').textContent = 'Nothing has run yet. Write the first draft and it shows here.';
         document.documentElement.classList.add('dk-empty'); cvEmit('data', D); return;
       }
-      appRestore(); initCollapsed(); initLoops(); build(); badges(); statusChip(); stepStrip(); storyPanel(); appStartView(); appLoaded();
+      appRestore(); initCollapsed(); initLoops(); clearWorld(); build(); badges(); statusChip(); stepStrip(); storyPanel(); appStartView(); appLoaded();
     })
       .catch(() => { document.getElementById('loading').textContent = 'The flow data did not load. Reload the page.'; });
   }

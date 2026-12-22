@@ -14,6 +14,7 @@ import yaml
 from .browser import app_server, open_app
 from .http import request, write_headers
 from .test_doc_notes import NOTES, TITLE, _article, _new_drafted
+from .test_actions_page import settled
 from .test_doc_page import canvas, open_doc
 from .workspace import _js, build_app_ws
 
@@ -139,6 +140,45 @@ def test_changed_notes_show_on_canvas_and_redraft_asks_first(page, vproc):
     assert f.locator(".card.dk-notes .dkn-changed").count() == 0 and f.locator("#dk-notesbar").count() == 0
     assert views(page)[0]["dot"] is False
 
+
+
+def test_a_refresh_before_the_canvas_first_loads_draws_each_card_once(page, vproc):
+    """The canvas's first data.json answers after a doc event's refresh has drawn the canvas (CI, 0.6 D1a): the
+    refresh's data stands, and no card shows twice (it did: the first load drew a second set on top)."""
+    import time
+    held: dict = {"n": 0, "first": None}
+
+    def hold_first(route):
+        held["n"] += 1
+        if held["n"] == 1:              # the canvas's own first load: answered after the refresh has drawn the canvas
+            held["first"] = route.request
+            end = time.time() + 20
+            while time.time() < end and not (held["n"] >= 2 and drawn()):
+                page.wait_for_timeout(50)
+        route.continue_()
+
+    def drawn() -> bool:                # the refresh's data has drawn the canvas's cards
+        return page.evaluate("() => { const f = document.querySelector('iframe.cv'), w = f && f.contentWindow;"
+                             " return !!(w && w.document && w.document.querySelector('.card')); }")
+    page.route("**/data.json*", hold_first)
+    try:
+        open_app(page, vproc, "/docs/edited")
+        page.wait_for_function("() => !!document.querySelector('iframe.cv')")
+        while held["first"] is None:
+            page.wait_for_timeout(50)
+        put = request(vproc.port, "PUT", "/api/docs/edited/notes", write_headers(vproc),
+                      json.dumps({"title": TITLE, "notes": NOTES + "\n\nA refresh first."}))
+        assert put.status == 200, put.text
+        assert held["first"].response().finished() is None        # the first load has answered, after the refresh's
+        assert held["n"] >= 2
+        settled(page)
+        f = canvas(page)
+        f.locator('.card[data-id="s001-brief"]').first.wait_for()
+        ids = f.evaluate("() => [...document.querySelectorAll('.card')].map((c) => c.dataset.id)")
+        assert len(ids) == len(set(ids)), ids
+    finally:
+        page.unroute_all(behavior="wait")
+        request(vproc.port, "PUT", "/api/docs/edited/notes", write_headers(vproc), json.dumps({"title": TITLE, "notes": NOTES}))
 
 
 # ---------- the Notes view (part 2) ----------
