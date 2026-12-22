@@ -4,6 +4,12 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Added: verifiable releases. Each GitHub release attaches a CycloneDX SBOM of the wheel's locked runtime
+  dependencies (extras included) and `SHA256SUMS` of every file on it. The PyPI files keep their trusted-publishing
+  attestations (0.5.4's verify with `pypi-attestations`), and release tags are signed. A new docs page,
+  "Verify a release", and `SECURITY.md` say how to check each one; `CONTRIBUTING.md` says how a signed tag is made.
+- Added: an OpenSSF Scorecard workflow (on each push to `main` and weekly; results published for the README badge
+  and uploaded to code scanning), its actions pinned by commit SHA.
 - Added: where to get help. A "Get help" docs page, `SUPPORT.md`, and links on the new issue page to ask a question
   in GitHub Discussions, read the docs, or report a vulnerability. A failed `dockitchen doctor` and an unexpected
   error print one line saying where to ask, with what to include (not under `--json`).

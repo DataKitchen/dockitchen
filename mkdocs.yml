@@ -44,6 +44,7 @@ nav:
   - Try it:
       - Install on your laptop: how-to/install-on-your-laptop.md
       - Get help: how-to/get-help.md
+      - Verify a release: how-to/verify-a-release.md
   - Use it:
       - The web app: how-to/use-the-app.md
       - Claude Code: how-to/use-it-from-ai-tools.md
