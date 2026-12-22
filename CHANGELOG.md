@@ -4,6 +4,15 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.0 (unreleased)
 
+- Added: where to get help. A "Get help" docs page, `SUPPORT.md`, and links on the new issue page to ask a question
+  in GitHub Discussions, read the docs, or report a vulnerability. A failed `dockitchen doctor` and an unexpected
+  error print one line saying where to ask, with what to include (not under `--json`).
+- Added: the bug form asks for your AI model provider, how you installed DocKitchen, the output of `dockitchen doctor`
+  and the terminal output of `dockitchen start`.
+- Added: a "What leaves your computer" section in the README and the laptop install page.
+- Added: `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1). `CONTRIBUTING.md` says a first pull request from a fork waits
+  for a maintainer to approve CI, and a `dco` check fails a pull request with a commit that is not signed off.
+- Fixed: `NOTICE` names DocKitchen.
 - Fixed: a job that stops or fails says why in words you can act on, beside the document's status and on the
   canvas. A refused Claude token says "the AI model refused the server's key. An admin renews the Claude token",
   where it used to say the job finished with a new draft. A failed `claude -p` call reports its reason and HTTP

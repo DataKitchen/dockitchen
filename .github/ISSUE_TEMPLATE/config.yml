@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask a question
+    url: https://github.com/DataKitchen/dockitchen/discussions/categories/q-a
+    about: Questions, setup help and "how do I" go to Discussions. Maintainers answer as time allows.
+  - name: Read the docs
+    url: https://datakitchen.github.io/dockitchen/
+    about: Install, use the app, write templates, run a server.
   - name: Report a vulnerability
     url: https://github.com/DataKitchen/dockitchen/security/advisories/new
     about: Report security problems privately, never in a public issue.
