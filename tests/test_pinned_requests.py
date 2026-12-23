@@ -79,8 +79,8 @@ def test_request_records_saved_with(two):  # noqa: F811
     req = _req(f)
     assert req["saved_with"] == f"dockitchen {dockitchen.__version__}"
     keys = list(req)
-    assert keys == ["doc", "target", "settings", "requested_by", "requested_at", "step", "doc_sha", "saved_with",
-                    "status"]
+    assert keys == ["doc", "target", "settings", "requested_by", "asked_by_person", "requested_at", "step", "doc_sha",
+                    "saved_with", "status"]           # asked_by_person: the suite stands for a person (0.6.2)
     assert f.read_text().index("saved_with:") < f.read_text().index("status:")
 
 

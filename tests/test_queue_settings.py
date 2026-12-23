@@ -34,7 +34,7 @@ def test_command_destination_from_the_queue_gets_its_argv_list(two, monkeypatch,
     req = doc_paths(D).root / "publish_requests" / "20261212-120000-run-it.yaml"
     req.parent.mkdir()
     req.write_text(yaml.safe_dump({"doc": D, "target": "run-it", "settings": {"tags": ["a", "b"]},
-                                   "status": "pending"}))
+                                   "asked_by_person": True, "status": "pending"}))
     res = pq.process_one(req)
     assert res["status"] == "done", res
     assert "Version two of the text" in out.read_text()
@@ -72,7 +72,8 @@ def test_queue_finds_the_new_step_in_a_windows_path(two, monkeypatch):  # noqa: 
     monkeypatch.setattr(pq, "resolve", lambda *a, **k: {"publisher": "fake-publisher", "settings": {}})
     req = doc_paths(D).root / "publish_requests" / "20261212-120000-blog.yaml"
     req.parent.mkdir()
-    req.write_text(yaml.safe_dump({"doc": D, "target": "blog", "settings": {}, "status": "pending"}))
+    req.write_text(yaml.safe_dump({"doc": D, "target": "blog", "settings": {}, "asked_by_person": True,
+                                   "status": "pending"}))
     published = []
 
     def fake_run(argv, **kw):

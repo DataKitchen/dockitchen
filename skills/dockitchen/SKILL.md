@@ -194,8 +194,8 @@ with the user where it goes and the settings. On the server it runs at once as a
 went. A document that changed after the request is refused. A website destination writes the page into the workspace's
 site folder with `draft: true`, so the site leaves it out.
 
-Publishing live, and taking a live post down, need a person: the Publish box in the web app (or `dockitchen publish` in
-a terminal, where the person answers a prompt). There is no setting that lets you do it. The server refuses, and records
+Publishing live, and taking a live post down, need a person: the Publish box in the web app (or the publish command in
+their own terminal, where they answer a prompt). There is no setting that lets you do it. The server refuses, and records
 in its audit log, a request for `draft: false`, a destination that cannot hold a draft (a file, a webhook, a command), a
 publish that would change a post that is live, and an `unpublish` of a live post. When it refuses, tell the user what
 it said and give them the document's link (`open_document`) to publish it from the app. Never try another way round.
