@@ -20,7 +20,7 @@ The action is this repo's `action.yml`. Use it after the checkout, pinned to a r
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: DataKitchen/dockitchen@v0.6.0
+- uses: DataKitchen/dockitchen@v0.6.1
   with:
     mode: test
 ```
@@ -50,7 +50,7 @@ The action checks the repo's own code, so it sets `DOCKITCHEN_TRUST=all` for the
 behaves like `refuse`:
 
 ```yaml
-- uses: DataKitchen/dockitchen@v0.6.0
+- uses: DataKitchen/dockitchen@v0.6.1
   with:
     mode: test
     trust: refuse
@@ -73,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DataKitchen/dockitchen@v0.6.0
+      - uses: DataKitchen/dockitchen@v0.6.1
         with:
           mode: test
 ```
@@ -147,7 +147,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DataKitchen/dockitchen@v0.6.0
+      - uses: DataKitchen/dockitchen@v0.6.1
         with:
           mode: publish
         env:
@@ -188,7 +188,7 @@ jobs:
         with:
           fetch-depth: 0
       - run: npm install -g @anthropic-ai/claude-code
-      - uses: DataKitchen/dockitchen@v0.6.0
+      - uses: DataKitchen/dockitchen@v0.6.1
         with:
           mode: ci
           backend: claude-cli

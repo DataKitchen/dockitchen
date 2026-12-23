@@ -20,7 +20,7 @@ everyone; see [Models and budgets](../server/models.md).
 An extra is installed with the command, naming the extras you want:
 
 ```
-uv tool install "dockitchen[anthropic,keyring] @ git+https://github.com/DataKitchen/dockitchen@v0.6.0"
+uv tool install "dockitchen[anthropic,keyring] @ git+https://github.com/DataKitchen/dockitchen@v0.6.1"
 ```
 
 `dockitchen connect model` lists every backend and whether it is ready, with no network call. `dockitchen doctor`
