@@ -37,7 +37,7 @@ def test_action_yml_is_composite_bash_from_action_path():
     assert ins["args"]["default"] == "" and ins["git-name"]["default"] == "DocKitchen"
     assert ins["git-email"]["default"] == "dockitchen@users.noreply.github.com" and ins["backend"]["default"] == ""
     steps = doc["runs"]["steps"]
-    assert steps[0]["uses"] == "astral-sh/setup-uv@v6"
+    assert steps[0]["uses"] == "astral-sh/setup-uv@v7"
     runs = [s for s in steps if "run" in s]
     assert all(s["shell"] == "bash" for s in runs)
     assert any("GITHUB_ACTION_PATH" in s["run"] and "uv tool install --force" in s["run"] for s in runs)

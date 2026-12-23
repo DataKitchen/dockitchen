@@ -19,7 +19,7 @@ machine). None of them makes a model call.
 The action is this repo's `action.yml`. Use it after the checkout, pinned to a release tag:
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v7
 - uses: DataKitchen/dockitchen@v0.6.1
   with:
     mode: test
@@ -72,7 +72,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: DataKitchen/dockitchen@v0.6.1
         with:
           mode: test
@@ -146,7 +146,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: DataKitchen/dockitchen@v0.6.1
         with:
           mode: publish
@@ -184,7 +184,7 @@ jobs:
   regenerate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - run: npm install -g @anthropic-ai/claude-code
