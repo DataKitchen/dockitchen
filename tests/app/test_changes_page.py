@@ -66,6 +66,9 @@ def test_the_tab_lists_each_change_with_its_cause_then_reverts_it_and_undoes(pag
     assert v["side"][0].startswith("Hand edit"), v
     assert v["folds"] and all(x.startswith("Show ") and "unchanged paragraph" in x for x in v["folds"]), v
     assert ["Revert paragraph", False] in v["buttons"] and ["Revert whole step", False] in v["buttons"], v
+    # the row's three columns are laid out: the app shell hides its own top `.bar`, which once took the row's marker too
+    txt, side = f.evaluate("() => ['.txt', '.chgside'].map((s) => document.querySelector('#insp .chgrow.ch ' + s).getBoundingClientRect().width)")
+    assert txt > side > 0, (txt, side)
     # Whole document shows every paragraph, nothing folded
     f.click("#insp .chgseg button:has-text('Whole document')")
     f.wait_for_function("() => !document.querySelector('#insp .chgfold') && document.querySelectorAll('#insp .chgrow.same').length > 0")

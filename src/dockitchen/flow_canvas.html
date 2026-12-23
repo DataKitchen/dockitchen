@@ -420,8 +420,8 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .chgnote.warn { color: var(--amber); }
 .chgrow { display: grid; grid-template-columns: 3px minmax(0, 1fr) minmax(180px, 250px); gap: 16px; border-radius: 6px; scroll-margin: 24px; }
 .chgrow.same { grid-template-columns: 3px minmax(0, 1fr); }
-.chgrow .bar { width: 3px; border-radius: 2px; background: var(--accent); }
-.chgrow.same .bar { background: transparent; }
+.chgrow .chgbar { width: 3px; border-radius: 2px; background: var(--accent); }
+.chgrow.same .chgbar { background: transparent; }
 .chgrow.cur { outline: 2px solid var(--accent); outline-offset: 6px; }
 .chgrow .txt > :first-child { margin-top: 0; } .chgrow .txt > :last-child { margin-bottom: 0; }
 .chgrow .txt p { margin: 0 0 6px; }
@@ -2084,7 +2084,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     }
     function chgRow(e) {
       const row = el('div', 'chgrow ' + (e.kind === 'same' ? 'same' : 'ch')); row.dataset.para = e.para || '';
-      row.append(el('div', 'bar'), chgText(e));
+      row.append(el('div', 'chgbar'), chgText(e));
       if (e.kind === 'same') return row;
       rows.push(row);
       const side = el('div', 'chgside'); (e.causes || []).forEach((c) => causeNote(side, e, c, ch.labels));
