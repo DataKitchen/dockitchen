@@ -132,8 +132,9 @@ SRC = PKG.parent
 # 0.6.1: instructions panel: take a change back; plugin setup matches the 0.6.0 HTTP MCP plugin.
 # 0.6.1: the repo is public: instructions.html and library.html no longer say to run `gh auth setup-git` first (page
 # text only).
+# 0.6.2: flow_canvas.html: a data refresh keeps the open tab instead of going back to the first.
 ASSET_SHA256 = {
-    "flow_canvas.html": "a14a32ff0589c73dd8f5742692a5158c0e6f96ac503ee0d1cbf0d567ae1b63fb",
+    "flow_canvas.html": "f3ae10c481ff8fcb8e31afbe0272e94c4406edb966a70c2459cb0b214097c804",
     "instructions.html": "5c2e9eaae09b796a26300944d603fe3fafb35795c4e8c93a7e81d133e45f5117",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label

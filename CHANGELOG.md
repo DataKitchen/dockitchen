@@ -2,6 +2,11 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.6.2 (unreleased)
+
+- Fixed: a data refresh (a document event, a job ending) no longer sends the open box back to its first tab; the tab
+  you were on (such as **Changes in this step**) stays open.
+
 ## 0.6.1 (2026-12-23)
 
 - Added: **Changes in this step** shows what a step changed, paragraph by paragraph (changed, added, deleted, moved;

@@ -26,7 +26,7 @@ def _edited(f, doc: str) -> str:
 @pytest.fixture(scope="module")
 def cws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("changespage"))
-    f.edit_steps = {doc: _edited(f, doc) for doc in ("rv-flow", "rv-busy")}
+    f.edit_steps = {doc: _edited(f, doc) for doc in ("rv-flow", "rv-busy", "rv-tab")}
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "more documents")):
         subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=env)
@@ -119,3 +119,21 @@ def test_revert_is_disabled_while_a_job_runs_and_on_an_unsent_edit(page, cproc, 
     v = view(f)
     assert ["Revert paragraph", True] in v["buttons"], v
     assert "You have an unsent edit here. Rebuild or discard it first." in v["side"][0], v
+
+
+def test_a_data_refresh_keeps_the_open_tab(page, cproc, cws):
+    """0.6.2: every data refresh (a doc event, a job ending) reopened the box on its first tab (Post), so a writer on
+    "Changes in this step" was thrown back to the text. The open tab stays open across a refresh."""
+    doc, step = "rv-tab", cws.edit_steps["rv-tab"]
+    f = open_settled(page, cproc, f"/docs/{doc}")
+    open_tab(f, step)
+    push = "() => { const h = window.__DK_HOST__; return h.data().then((d) => h._data.forEach((cb) => cb(d))); }"
+    sel = "() => (document.querySelector('#itabs button[aria-selected=\"true\"]') || {}).textContent"
+    for _ in range(2):
+        f.evaluate(push)
+        f.wait_for_selector("#insp .chg")
+        assert f.evaluate(sel) == TAB
+    # the refresh also keeps the tab through the page's own reload (DKCanvas.refresh)
+    f.evaluate("() => DKCanvas.refresh()")
+    f.wait_for_selector("#insp .chg")
+    assert f.evaluate(sel) == TAB
