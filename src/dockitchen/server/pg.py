@@ -83,6 +83,11 @@ def _get_server(pgserver, data_dir: Path, version):
         try:
             return pgserver.get_server(data_dir, postgres_version=version)
         except (SystemError, psutil.Error) as error:
+            # PostgresServer.start() registers the handle before it scans, so a failed scan leaves a half-made handle
+            # that get_server would hand straight back: forget it before trying again.
+            instances = getattr(getattr(pgserver, "PostgresServer", None), "_instances", None)
+            if isinstance(instances, dict):
+                instances.pop(data_dir, None)
             if attempt == START_TRIES:
                 raise
             LOG.warning("Embedded PostgreSQL start: process scan failed (%s); trying again", error)
