@@ -123,6 +123,12 @@ Request: publish notes
 $ dockitchen publish --pending --no-push
 ```
 
+At a terminal, `publish-queue request` first asks `Publish notes live to Out when the queue runs? [y/N]`: answer `y`
+and the request records `asked_by_person: true`, so the queue publishes it live, whoever runs the queue. Agents never
+publish live: a request made with no terminal (an agent running the command) publishes as a draft when the queue runs,
+and one that asks for `draft=false`, or goes to a destination that cannot hold a draft such as this `file` one, is
+refused (see [Who may publish live](../reference/commands.md#who-may-publish-live)).
+
 The last command finds nothing to do and prints nothing. `--no-push` keeps the commit local and `--no-pull` skips the
 pull. A checkout with no upstream (a detached `HEAD`, a branch that tracks nothing) stops with exit 2 before anything
 is published, unless you pass `--no-push`. The exit code is 0 when every request was published or none was

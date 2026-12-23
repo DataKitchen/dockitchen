@@ -700,6 +700,31 @@ failure. Without `--kind` it checks every kind that has a plugin of that name.
 `dockitchen publish <doc> <step>` runs a publish step of a document (an id from `dockitchen status`; any other step is
 refused). `--dry-run` previews it (below). `--pending` publishes the queue and `--to` publishes by hand, both below.
 
+### Who may publish live
+
+Agents never publish live (0.6.2), and no workspace setting changes that. A publish with no person behind it is a
+draft: it goes to the destination with `draft: true`, and a website page is written with `draft: true` in its front
+matter, so `site build` (and Hugo, and most site builders) leave it out. `published.json` records `draft: true`, and the
+command says `Published as a draft: only a person can publish it live, from the Publish box in the web app.`
+
+A person is:
+
+- the web app's Publish box and Unpublish (their jobs run as the person who clicked);
+- a yes at a terminal's prompt: `dockitchen publish` and `dockitchen unpublish` ask `Publish <doc> live to <label>?
+  [y/N]` (or `Take <doc> off <label>? It is live there.`) when both standard input and standard error are a terminal.
+  Anything else (no terminal, a pipe, a server, a job) is not asked and counts as an agent;
+- a queued request a person made (`publish-queue request` at a terminal, answered yes, or the app's Publish box): it
+  records `asked_by_person: true`, and the queue publishes it live whoever runs the queue (a GitHub Action).
+
+For an agent the command refuses, with exit 2 and nothing published, a request for `draft=false` ("An agent cannot
+publish live: a person must publish it from the Publish box in the web app..."), a destination that cannot hold a draft
+(`file`, `command`, `webhook`, and a workspace's own publisher unless its file says `DRAFTS = True`), and a publish to a
+destination where the document is live: a draft would change or hide the live post. A publish step run with
+`dockitchen publish <doc> <step>` follows the same rule whatever its settings say. `dockitchen unpublish` of a live post
+by an agent is refused with exit 2; a draft an agent made, it may take down. Replays, loops and branches never run a
+publish step. On a server, MCP's refusals are written to the audit log (see
+[Publishing](../server/publishing.md#agents-never-publish-live)).
+
 ### `dockitchen publish --dry-run`
 
 `dockitchen publish <doc> <step> [--dry-run]` runs a publish step. With `--dry-run` it validates the step's settings,
@@ -758,8 +783,8 @@ what is missing, with the template's `when: shape-fails` step's instructions whe
 that can unpublish: a website page gets `draft: true` in its front matter (the file is kept), a command destination
 runs its `unpublish` argv. The `published.json` entry stays, marked unpublished. `--head` picks the version when more
 than one was published there. Exit 0 done, 1 the destination or the site push failed (nothing is marked), 2 refused:
-the destination cannot unpublish, or the document is not published there. See
-[Publishing](../server/publishing.md#unpublish).
+the destination cannot unpublish, the document is not published there, or it is live and no person asked (see
+[Who may publish live](#who-may-publish-live)). See [Publishing](../server/publishing.md#unpublish).
 
 ### `dockitchen site build`
 

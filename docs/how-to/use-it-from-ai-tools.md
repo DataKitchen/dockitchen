@@ -81,10 +81,17 @@ The server has 35 tools, listed with every argument in the [MCP tools reference]
 | what changed, paragraph by paragraph and why; take a change back | `diff` (`paragraphs: true`), `revert` |
 | try versions, loop until a target, rerun from a step, pick a version | `branch`, `loop`, `replay`, `pick_version` |
 | pictures | `add_image`, `make_image`, `remove_image` |
-| publish, take a page off the site again | `request_publish`, `unpublish` |
+| publish a draft, take a draft off the site again | `request_publish`, `unpublish` |
 | comments and claims | `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `claim`, `unclaim`, `claims` |
 | follow a job | `job_status`, `job_result`, `job_cancel` |
 | see the document | `open_document` |
+
+Publishing live is done in the web app, by a person: Claude never publishes live, and no setting changes that.
+`request_publish` makes a draft (a website page is written with `draft: true`, so the site leaves it out); you open
+the document's **Publish…** box and publish it live. Claude's request is refused, with a message that says so, when it
+asks for a live publish, goes to a destination that cannot hold a draft (a file, a webhook, a command), or would change
+a post that is already live; and `unpublish` of a live post is refused. The server writes each refusal to its audit
+log. See [Agents never publish live](../server/publishing.md#agents-never-publish-live).
 
 Some things are done in the web app: the **New document** page's suggestions and helpers, editing voices, reviewers
 and image styles (**Settings**), changing a document's title and notes, **Redraft from these notes**, and moving it to

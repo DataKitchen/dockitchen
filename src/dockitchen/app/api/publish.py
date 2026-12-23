@@ -29,6 +29,7 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+from dockitchen import live_gate
 from dockitchen.app import bridge, docstate, events
 from dockitchen.app.routes import ApiError, Request, route
 from dockitchen.publish_queue import SHAPE_FIX
@@ -185,6 +186,7 @@ def _history(doc: str) -> list[dict]:
         rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": page_address(rec),
                      "path": rec.get("path"), "head": rec.get("head"), "pending": False,
                      "commit": rec.get("site_commit"),          # a server's push of the website clone (sitepush.py)
+                     "draft": rec.get("draft") is True,         # an agent's publish (0.6.2): not on the live site
                      # the address to link (is_page_url: https, or a loopback one on a laptop server), else None
                      "link": page_address(rec) if is_page_url(page_address(rec)) else None})
         off = rec.get("unpublished")
@@ -208,7 +210,7 @@ def _history(doc: str) -> list[dict]:
 def _published_at(history: list[dict], how: str, head: str | None) -> str | None:
     for r in history:       # newest first: an entry unpublished since has its unpublish row first
         if not r["pending"] and r["target"].split(":", 1)[0] == how and (r.get("head") or None) == head:
-            return None if r.get("unpublished") else r["at"]
+            return None if r.get("unpublished") or r.get("draft") else r["at"]     # a draft is not live (0.6.2)
     return None
 
 
@@ -341,10 +343,11 @@ def publish(req: Request) -> dict:
         return _publish_in_serve(req, executor, doc, target, step, head, body.get("version"), settings)
     if dest.get("runs") == "server-queue":
         head_args = [f"--head={head}"] if head else []
-        out = bridge.run_cli(["publish-queue", "request", doc, target, f"--step={step}", *head_args, *_sets(settings)])
+        out = bridge.run_cli(["publish-queue", "request", doc, target, f"--step={step}", *head_args, *_sets(settings)],
+                             extra_env=live_gate.person_env())     # the Publish box: a person's request (0.6.2)
         events.publish("doc", doc=doc)
         return {"queued": True, "file": out.get("file"), "target": target, "step": step, "head": head}
     args, files = _note_files(settings)
-    job = bridge.start_job("publish", doc, [["publish", doc, step, f"--to={target}", *args]], files)
+    job = bridge.start_job("publish", doc, [["publish", doc, step, f"--to={target}", *args]], files, person=True)
     events.publish("jobs")
     return {"queued": False, "target": target, "step": step, "head": head, **job}

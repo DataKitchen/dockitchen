@@ -1911,6 +1911,7 @@ def _publish_step(args) -> int:
             print(f"dry run: {st.id} with {st.publisher}")
             print(dest.preview(parent, settings))
             return OK
+        _agents_publish_drafts(doc, st, dest, settings)
         if st.publisher == "command":
             _refuse_command_key_clash(doc, st, settings)
         from dockitchen import sitepush        # on a server with `publish.push` set: commit and push the site clone
@@ -1938,12 +1939,19 @@ def _publish_step(args) -> int:
         key = f"{st.publisher}:{site}".rstrip(":") + (f"@{head['head']}" if head else "")
         pushed = {k: result.record[k] for k in ("url", "site_commit", "local", "site_path")     # a server's site push; local-site
                   if result.record.get(k)}
+        from dockitchen import live_gate
+        draft = {"draft": True} if live_gate.is_draft(settings) else {}      # not on the site: no live post (0.6.2)
         gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head,
-                           **pushed)
+                           **pushed, **draft)
     elif st.publisher == "command":
         _record_command_publish(doc, st, settings, result.record)
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
+    from dockitchen import live_gate
+    if live_gate.is_draft(settings) and not live_gate.person_asked():
+        result.record.setdefault("draft", True)
+        result.record.setdefault("note", live_gate.DRAFT_NOTE)
+        print(live_gate.DRAFT_NOTE)
     sys.stdout.write(yaml.safe_dump(result.record, sort_keys=False))
     jsonout.put(target=result.target, record=_jsonable(result.record))
     rec = result.record
@@ -1952,6 +1960,24 @@ def _publish_step(args) -> int:
     from dockitchen import identity, notify     # off in publish --pending's subprocesses: the caller notifies once
     notify.publish_event(doc, st.id, identity.user(), _publish_target(doc, st, settings), path=rec.get("path"))
     return OK
+
+
+def _agents_publish_drafts(doc: str, st, dest, settings: dict) -> None:
+    """The backstop of live_gate.py (0.6.2): a publish no person asked for (no app button behind it, no yes at the
+    terminal's prompt) is a draft, whatever path reached this step and whatever its settings say. ValueError (the
+    publish is refused) when the destination cannot hold a draft, or when this document is live there: a draft would
+    change or hide the live post."""
+    from dockitchen import live_gate, sitepush
+    target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
+    try:
+        person = live_gate.check(doc, target, target, st.publisher, None, settings,
+                                 f"Publish {doc} ({st.id}) live to {target}?")
+    except live_gate.Refused as e:
+        raise ValueError(str(e)) from None
+    if not person:
+        if getattr(dest, "drafts", False) is not True:          # the loaded destination has the last word
+            raise ValueError(live_gate.no_drafts(target))
+        settings["draft"] = "true"
 
 
 def cmd_unpublish(args) -> int:

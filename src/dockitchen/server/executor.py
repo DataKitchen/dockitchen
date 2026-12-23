@@ -22,7 +22,7 @@ from sqlalchemy import Engine, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from dockitchen import jobs
+from dockitchen import jobs, live_gate
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import audit, budgets, drain, housekeeping, settings_models
@@ -700,6 +700,9 @@ class Executor:
         out["DOCKITCHEN_SERVER"] = "1"
         out["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"      # no OS keychain lookup from a publish worker
         out.update(self._destination_secrets(job))
+        out.pop(live_gate.ENV, None)
+        if job.get("tool") in live_gate.PERSON_TOOLS and getattr(requester, "via", None) == "app":
+            out.update(live_gate.person_env())      # the app's Publish box: a person asked (0.6.2); never MCP's jobs
         return out
 
     def _destination_secrets(self, job: dict) -> dict[str, str]:

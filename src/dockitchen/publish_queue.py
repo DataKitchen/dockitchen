@@ -243,6 +243,10 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     if problem:
         raise SystemExit(f"not queued: {problem}")
     pin = {"step": step, "doc_sha": _doc_hash(doc, step)} if step and step != "seed" else {}
+    # agents never publish live (live_gate.py): a person's request says so, and the queue publishes it live; any
+    # other is checked now (refused, or published as a draft when the queue runs)
+    r = resolve(doc, target, settings, head=head, step=step if head else None)
+    person = _person_or_draft(doc, target, r, settings, f"Publish {doc} live to {_label(target)} when the queue runs?")
     out = d / "publish_requests"
     out.mkdir(exist_ok=True)
     now = dt.datetime.now().astimezone()
@@ -250,6 +254,7 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     from dockitchen import __version__
     f.write_text(yaml.safe_dump({"doc": doc, "target": target, **({"head": head} if head else {}),
                                  "settings": settings, "requested_by": by,
+                                 **({"asked_by_person": True} if person else {}),
                                  "requested_at": now.isoformat(timespec="seconds"), **pin,
                                  "saved_with": f"dockitchen {__version__}", "status": "pending"},
                                 sort_keys=False))
@@ -389,6 +394,10 @@ def request_env(req: dict) -> dict:
     who = str(req.get("requested_by") or "").strip()
     if who:
         env[ENV_REQUESTED_BY] = who
+    from dockitchen import live_gate
+    env.pop(live_gate.ENV, None)            # whoever runs the queue: only the request says a person asked (0.6.2)
+    if req.get("asked_by_person") is True:
+        env.update(live_gate.person_env())
     return env
 
 
@@ -442,7 +451,7 @@ def _add_and_publish(doc: str, publisher: str, settings: dict, pinned: str | Non
             out = {**result, "status": "done", "step": step, "path": rec.get("path"),
                    "copied": (rec.get("images_copied") or []) + (rec.get("images") or []),
                    "webp_note": rec.get("webp_note"), "overwrote": rec.get("overwrote"),
-                   **{k: rec[k] for k in ("pushed", "site_commit", "branch", "url", "note", "recovered")
+                   **{k: rec[k] for k in ("pushed", "site_commit", "branch", "url", "note", "recovered", "draft")
                       if k in rec}}
     return out
 
@@ -506,6 +515,12 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
                or shape_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
         return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
+    if req.get("asked_by_person") is not True:      # an agent's request: a draft, or refused (live_gate.py)
+        from dockitchen import live_gate
+        problem = live_gate.agent_problem(doc, target, _label(target), publisher, req.get("settings"), settings)
+        if problem:
+            return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
+        settings = live_gate.as_draft(settings)
     if dry_run:
         return {**result, "status": "would-publish", "publisher": publisher, "settings": settings,
                 **({"step": pinned} if pinned else {})}
@@ -607,9 +622,29 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     # code nobody approved is refused (or asked about, on a terminal) here, before a publish step is added: the
     # publish's own child process cannot ask, and its refusal would be a failed publish (exit 1) instead of exit 2
     trust.require(_unapproved(r["publisher"], {**r["settings"], "doc_root": str(doc_paths(doc).root)}))
-    out = _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({}), result)
+    person = _person_or_draft(doc, target, r, settings, f"Publish {doc} live to {_label(target)}?")
+    out = _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({"asked_by_person": person}),
+                           result)
     _notify(out, None)
     return out
+
+
+def _label(target: str) -> str:
+    return str(_destination(target).get("label") or target) if target else "the destination"
+
+
+def _person_or_draft(doc: str, target: str, r: dict, asked: dict | None, question: str) -> bool:
+    """Agents never publish live (live_gate.check): True when a person asked for this publish (the app's button, or a
+    yes to `question` at the terminal). Otherwise `r`'s settings become a draft's, or SystemExit says why an agent may
+    not make this publish at all."""
+    from dockitchen import live_gate
+    try:
+        person = live_gate.check(doc, target, _label(target), r["publisher"], asked, r["settings"], question)
+    except live_gate.Refused as e:
+        raise SystemExit(str(e)) from None
+    if not person:
+        r["settings"] = live_gate.as_draft(r["settings"])
+    return person
 
 
 def _notify(res: dict, by: str | None) -> None:

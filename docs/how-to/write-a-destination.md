@@ -48,6 +48,11 @@ DESTINATION = Wiki
 - A publish request (`dockitchen publish-queue request`) may set only `slug`, `title`, `description`, `tags`, `date`,
   `draft`, `author` and `topic`. Where and how a document is sent (`url`, `secret`, `argv`, `path`, `site_dir`, ...)
   stays in the destination file, so a request cannot redirect a publish.
+- Drafts (0.6.2): agents never publish live, so a publish an agent makes (Claude through MCP, a command run with no
+  terminal) reaches your destination only if it can hold a draft. Say so with `drafts = True` on the class (or
+  `DRAFTS = True` at the top of a `publishers:` file), and when `settings["draft"]` is `"true"` keep the post off the
+  live site (a draft post, front matter `draft: true`). Without it, agents are refused and only a person publishes to
+  it. See [Agents never publish live](../server/publishing.md#agents-never-publish-live).
 - A failure is a `ValueError` with the reason. The publish stops, nothing is recorded in `published.json`, and
   DocKitchen shows the reason.
 - `dockitchen publish <doc> <step> --dry-run` runs `validate` and prints `preview`; it never calls `publish` and

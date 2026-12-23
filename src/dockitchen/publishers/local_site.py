@@ -153,7 +153,7 @@ class LocalSiteDestination(WebsiteDestination):
         # (unpublish.page_address); `url` is the address it had at this publish
         record = {**result.record, "local": True, "site_path": f"/site/{settings['section']}/{result.record['slug']}/"}
         public = os.environ.get(ENV_PUBLIC, "").strip().rstrip("/")
-        if public:
+        if public and not result.record.get("draft"):          # a draft is not on the site: it has no address
             record["url"] = public + record["site_path"]
         return PublishResult(target=self.name, record=record)
 
