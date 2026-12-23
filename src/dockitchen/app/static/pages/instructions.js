@@ -183,6 +183,10 @@
         H3('Edits and comments'),
         P('On the latest draft, click into the text to edit it, or press **Comment** beside a paragraph. Hand edits need no model call. With changes waiting, the button reads **Rebuild (N changes)**. It asks "Rebuild with these changes?" first, then makes a new version and reruns the steps after it.'),
         P('A comment that should hold for every document made from the template can become a rule: press **Make this a rule** on the comment, then **Add rule**.'),
+        P('A point from a reviewer that read the web, such as a fact checker, is never applied on its own. It is marked **Needs a person**: check it, then switch it on to apply it.'),
+        H3('Changes in this step'),
+        P('A draft made by a step has a tab of that name: what the step changed, paragraph by paragraph, and what caused each change when that is known, such as the comment or the review point. **‹** and **›** step through the changes.'),
+        P('On the latest draft, **Revert paragraph** takes one change back and **Revert whole step** takes them all back. A revert is a new step with no model call, and **Undo** takes it back. A review point you revert stays out of the next Rebuild; a comment you revert is marked declined.'),
         H3('Versions'),
         P('To try another direction, hover a box on the flow, press ⋯ and choose **Branch from here…**. Give each version its own instruction, for example a shorter cut. The dialog shows the cost, and **Run the branch** starts it. Each version gets its own lane on the flow.'),
         P('Press **Pick this version** on the one you want. The others stay for reference.')
