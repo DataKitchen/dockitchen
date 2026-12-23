@@ -20,6 +20,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `settled`. A Rebuild's revise step records the comments it applied (`comments`).
 - Changed: the sign-in screen shows the tagline "Repeatable content, made by your team with AI." under the product
   name.
+- Changed: the Instructions panel's In Claude Code and Set up tabs describe the 0.6.0 plugin: it connects to the
+  team's server over MCP (`--config server_url=...`, or `claude mcp add --transport http`), signs in on the first
+  call, and runs nothing locally. In Claude Code lists "Take a change back".
 
 ## 0.6.0 (2026-12-23)
 

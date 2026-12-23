@@ -129,9 +129,10 @@ SRC = PKG.parent
 # "you removed it" and stays off; a revert step's box says what it took back.
 # 0.6.1: Changes in this step tab with paragraph diff and revert.
 # 0.6.1 fix: the change row's marker is `.chgbar` (the app shell hides every `.bar`, which squeezed the text into 3px).
+# 0.6.1: instructions panel: take a change back; plugin setup matches the 0.6.0 HTTP MCP plugin.
 ASSET_SHA256 = {
     "flow_canvas.html": "a14a32ff0589c73dd8f5742692a5158c0e6f96ac503ee0d1cbf0d567ae1b63fb",
-    "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
+    "instructions.html": "257b54e48041e63970d513f4aff0455e1c4258936e5b355b12a72015fbd978c9",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",

@@ -89,7 +89,7 @@
     </section>
 
     <section class="hw-sec hw-code" id="hw-code" role="tabpanel" aria-labelledby="hw-t-code" hidden>
-      <p class="hw-lead">Everything the pages do, you can say to Claude Code started in the workspace (see <b>Set up</b>). The DocKitchen plugin's skill (<code>/dockitchen:dockitchen</code>) turns what you say into <code>dockitchen</code> commands on your machine. Pull before you start; commit and push when you finish.</p>
+      <p class="hw-lead">Everything the pages do, you can say to Claude Code once it is connected to your team's DocKitchen server (see <b>Set up</b>). The DocKitchen plugin's skill (<code>/dockitchen:dockitchen</code>) turns what you say into calls to the server's tools. The documents live on the server, the same ones these pages show, and each step carries your name. Nothing runs on your computer, and there is nothing to pull or push.</p>
       <dl class="hw-list">
         <dt>Start a document</dt><dd><code>/dockitchen:new &lt;template&gt; &lt;what it is about&gt;</code>, or “new blog post about data checks, here are my notes …”</dd>
         <dt>Review a draft</dt><dd><code>/dockitchen:review &lt;doc&gt;</code>, or “have the reviewers look at it”</dd>
@@ -98,18 +98,20 @@
         <dt>Change the text</dt><dd>“p2 is too slow, make it plainer” · “I fixed p3 by hand: …”</dd>
         <dt>Pick review points</dt><dd>“apply engineer 2 and buyer 1”</dd>
         <dt>More from the template</dt><dd>“another one like this, about …” · “make that a rule” · “the template changed, update this document”</dd>
+        <dt>Take a change back</dt><dd>“what changed in that step?” · “put p3 back” · “undo that step”</dd>
         <dt>Publish or delete</dt><dd>“publish it” · “delete everything from s007”</dd>
       </dl>
     </section>
 
     <section class="hw-sec hw-setup" id="hw-setup" role="tabpanel" aria-labelledby="hw-t-setup" hidden>
-      <p>Clone your workspace's repo. While the dockitchen repo is private, run <code>gh auth setup-git</code> first, so git can fetch it. This installs the <code>dockitchen</code> command, or brings it to this version:</p>
+      <p>Add the DocKitchen plugin for <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>. It brings the skill, the <code>/dockitchen:new</code>, <code>/dockitchen:review</code> and <code>/dockitchen:open</code> commands, and one MCP entry that reaches your team's server at <code>&lt;address&gt;/mcp</code>; it runs nothing on your computer. Give it the address you open the web app at (no <code>/mcp</code>, no slash at the end), then restart Claude Code. The first time Claude calls a DocKitchen tool, your browser opens on the server's sign-in page:</p>
+      <pre>claude plugin marketplace add <!--DOCKITCHEN_MARKETPLACE-->
+claude plugin install dockitchen@dockitchen --config server_url=https://&lt;your server&gt;</pre>
+      <p>Without the plugin: <code>claude mcp add --transport http dockitchen https://&lt;your server&gt;/mcp</code>. Use one way, not both.</p>
+      <p>To run DocKitchen on your own computer instead, with no server: clone your workspace's repo and install the <code>dockitchen</code> command, or bring it to this version. While the dockitchen repo is private, run <code>gh auth setup-git</code> first, so git can fetch it:</p>
       <pre>gh auth setup-git
 <!--DOCKITCHEN_INSTALL_LINE--></pre>
-      <p>Add the DocKitchen plugin for <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>, then restart Claude Code and start it in the workspace folder. The plugin brings the skill and the <code>/dockitchen:new</code>, <code>/dockitchen:review</code> and <code>/dockitchen:open</code> commands:</p>
-      <pre>claude plugin marketplace add <!--DOCKITCHEN_MARKETPLACE-->
-claude plugin install dockitchen@dockitchen</pre>
-      <p>To work in the app instead, write a config file that names the workspace (<code>instance: default</code>, <code>workspace: ~/my-workspace</code>, <code>single_user: true</code>, <code>port: 8765</code>) and run this, then open <code>http://127.0.0.1:8765</code> and sign in:</p>
+      <p>Then write a config file that names the workspace (<code>instance: default</code>, <code>workspace: ~/my-workspace</code>, <code>single_user: true</code>, <code>port: 8765</code>) and run this, then open <code>http://127.0.0.1:8765</code> and sign in. The plugin's address for this server is <code>http://127.0.0.1:8765</code>:</p>
       <pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>
       <p>Then use your workspace's pinned version: its <code>dockitchen.workspace.yaml</code> says which version it <code>requires:</code>, and its README ("Upgrading dockitchen") says how to install it, so the command, the plugin and the workspace run the same version.</p>
       <p class="muted">Canvases you publish start private: share them from the Share menu.</p>
