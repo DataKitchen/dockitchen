@@ -17,8 +17,7 @@ everyone; see [Models and budgets](../server/models.md).
 | `codex-cli` | `codex exec` | the Codex CLI on `PATH` |
 | `fake` | canned answers, for tests | `WRITER_FAKE_RESPONSES` |
 
-An extra is installed with the command, from the repo (the package is not on PyPI yet; run `gh auth
-setup-git` first while the repo is private), naming the extras you want:
+An extra is installed with the command, naming the extras you want:
 
 ```
 uv tool install "dockitchen[anthropic,keyring] @ git+https://github.com/DataKitchen/dockitchen@v0.6.0"

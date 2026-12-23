@@ -108,9 +108,8 @@
       <pre>claude plugin marketplace add <!--DOCKITCHEN_MARKETPLACE-->
 claude plugin install dockitchen@dockitchen --config server_url=https://&lt;your server&gt;</pre>
       <p>Without the plugin: <code>claude mcp add --transport http dockitchen https://&lt;your server&gt;/mcp</code>. Use one way, not both.</p>
-      <p>To run DocKitchen on your own computer instead, with no server: clone your workspace's repo and install the <code>dockitchen</code> command, or bring it to this version. While the dockitchen repo is private, run <code>gh auth setup-git</code> first, so git can fetch it:</p>
-      <pre>gh auth setup-git
-<!--DOCKITCHEN_INSTALL_LINE--></pre>
+      <p>To run DocKitchen on your own computer instead, with no server: clone your workspace's repo and install the <code>dockitchen</code> command, or bring it to this version:</p>
+      <pre><!--DOCKITCHEN_INSTALL_LINE--></pre>
       <p>Then write a config file that names the workspace (<code>instance: default</code>, <code>workspace: ~/my-workspace</code>, <code>single_user: true</code>, <code>port: 8765</code>) and run this, then open <code>http://127.0.0.1:8765</code> and sign in. The plugin's address for this server is <code>http://127.0.0.1:8765</code>:</p>
       <pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>
       <p>Then use your workspace's pinned version: its <code>dockitchen.workspace.yaml</code> says which version it <code>requires:</code>, and its README ("Upgrading dockitchen") says how to install it, so the command, the plugin and the workspace run the same version.</p>

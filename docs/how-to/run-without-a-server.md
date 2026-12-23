@@ -15,13 +15,11 @@ ones (`...` stands for a path, a time or an id that differs on your machine). No
 ## Install the command
 
 ```
-gh auth setup-git
 uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.0
 ```
 
-`gh auth setup-git` lets git fetch the repo while it is private. The package is not on PyPI yet, so `pip install
-dockitchen` does not work. Check it with `dockitchen --version`. To move to another release later:
-`uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>`.
+The same release is on PyPI, so `uv tool install dockitchen` works too. Check it with `dockitchen --version`. To
+move to another release later: `uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<version>`.
 
 ## The app on your own computer
 
@@ -71,8 +69,8 @@ file. Each has its own state folder (`~/.dockitchen/<instance>`), owner account,
 The example workspace has three finished documents with recorded runs, so you can look at a whole document before
 you make one.
 
-1. `dockitchen clone example-site` clones it into `~/example-site` and names it. It is private until DocKitchen goes
-   public; if git refuses, start your own with `dockitchen init <folder>`.
+1. `dockitchen clone example-site` clones it into `~/example-site` and names it. If git cannot clone it, start your
+   own with `dockitchen init <folder>`.
 2. `cd ~/example-site && dockitchen doctor`.
 3. `dockitchen status <doc>` on each document shows its steps and what is current.
 4. `dockitchen check-replay` replays the recorded runs with no model and tells you whether they still match.

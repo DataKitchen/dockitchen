@@ -48,7 +48,7 @@ def test_generic_text_covers_the_plugin_and_commands(tmp_workspace):
     for s in ("claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
               "<pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>",
               "/dockitchen:dockitchen", "/dockitchen:new", "/dockitchen:review", "/dockitchen:open", "dockitchen view",
-              "gh auth setup-git", "your workspace's server", "pinned version"):
+              "your workspace's server", "pinned version"):
         assert s in html, s
 
 

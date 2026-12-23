@@ -56,8 +56,8 @@ sudo -u dockitchen -H uv tool install git+https://github.com/DataKitchen/dockitc
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
-The repository is private for now. If the host cannot fetch it, build or download the wheel elsewhere, copy it over
-and install the file instead: `uv tool install ./dockitchen-0.5.3-py3-none-any.whl`. Add extras the same way when
+If the host cannot reach GitHub or PyPI, download the wheel elsewhere (from PyPI or the GitHub release), copy it
+over and install the file instead: `uv tool install ./dockitchen-0.5.3-py3-none-any.whl`. Add extras the same way when
 the server uses an API backend: `uv tool install "dockitchen[anthropic] @ git+https://github.com/DataKitchen/dockitchen@v0.6.0"`.
 
 `uv tool install` puts the package in one virtualenv per account. To run two instances on different releases, give

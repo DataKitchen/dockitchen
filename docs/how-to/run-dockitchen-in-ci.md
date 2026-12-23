@@ -16,40 +16,15 @@ machine). None of them makes a model call.
 
 ## Where the action comes from
 
-While the DocKitchen repo is private, a workflow checks it out into the workspace and uses that copy. The folder
-must be ignored by git, or `dockitchen ci` will refuse the tree as dirty (an untracked folder counts). Add this line to
-the workspace's `.gitignore`:
-
-```text
-.dockitchen-action/
-```
-
-In the workflow, check the workspace out, then DocKitchen's repo (with a token that can read it) into that folder, and
-use it as a local action:
+The action is this repo's `action.yml`. Use it after the checkout, pinned to a release tag:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: actions/checkout@v4
-  with:
-    repository: DataKitchen/dockitchen
-    ref: main
-    path: .dockitchen-action
-    token: ${{ secrets.DOCKITCHEN_READ_TOKEN }}
-- uses: ./.dockitchen-action
+- uses: DataKitchen/dockitchen@v0.6.0
   with:
     mode: test
 ```
 
-Once the repo is public, the first two steps shrink to the checkout and one line, pinned to a release:
-
-```yaml
-- uses: actions/checkout@v4
-- uses: DataKitchen/dockitchen@vX
-  with:
-    mode: test
-```
-
-(Replace `vX` with a release tag.) The examples below use the first form; swap the lines when you move to the second.
 The action installs DocKitchen with `uv`.
 
 The action's inputs:
@@ -75,7 +50,7 @@ The action checks the repo's own code, so it sets `DOCKITCHEN_TRUST=all` for the
 behaves like `refuse`:
 
 ```yaml
-- uses: ./.dockitchen-action
+- uses: DataKitchen/dockitchen@v0.6.0
   with:
     mode: test
     trust: refuse
@@ -98,12 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: DataKitchen/dockitchen
-          path: .dockitchen-action
-          token: ${{ secrets.DOCKITCHEN_READ_TOKEN }}
-      - uses: ./.dockitchen-action
+      - uses: DataKitchen/dockitchen@v0.6.0
         with:
           mode: test
 ```
@@ -177,12 +147,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: DataKitchen/dockitchen
-          path: .dockitchen-action
-          token: ${{ secrets.DOCKITCHEN_READ_TOKEN }}
-      - uses: ./.dockitchen-action
+      - uses: DataKitchen/dockitchen@v0.6.0
         with:
           mode: publish
         env:
@@ -222,13 +187,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/checkout@v4
-        with:
-          repository: DataKitchen/dockitchen
-          path: .dockitchen-action
-          token: ${{ secrets.DOCKITCHEN_READ_TOKEN }}
       - run: npm install -g @anthropic-ai/claude-code
-      - uses: ./.dockitchen-action
+      - uses: DataKitchen/dockitchen@v0.6.0
         with:
           mode: ci
           backend: claude-cli
@@ -253,8 +213,8 @@ jobs:
   `GITHUB_TOKEN` to open a pull request, turn on "Allow GitHub Actions to create and approve pull requests" in the
   repository's Actions settings.
 - `ci` refuses a working tree with uncommitted or untracked files and returns to the branch it started on on every
-  exit, so keep the `.dockitchen-action/` line in `.gitignore`. When the push fails, the regenerated commits stay on
-  the local `dockitchen-ci/...` branch, and `ci` prints its name.
+  exit. When the push fails, the regenerated commits stay on the local `dockitchen-ci/...` branch, and `ci` prints
+  its name.
 - On a detached `HEAD` (a `workflow_dispatch` on a tag or sha), give `--base` in `args`, the branch the pull request
   goes to.
 

@@ -38,7 +38,7 @@ def test_built_library_has_the_install_section(tmp_workspace):
     assert '<span class="ga-toggle" aria-hidden="true"></span></summary>' in sec      # Show / Hide, from CSS
     assert re.findall(r"<h3>([^<]*)</h3>", sec) == ["The web Library", "The installed app", "Claude Code"]
     for s in ("Three ways to work", "Set up:</b> nothing", "/dockitchen:new", "/dockitchen:review", "/dockitchen:open",
-              "your team's workspace repository", "gh auth setup-git", "dockitchen --version",
+              "your team's workspace repository", "dockitchen --version",
               "claude plugin marketplace add DataKitchen/dockitchen", "claude plugin install dockitchen@dockitchen",
               "<pre>dockitchen serve --config ~/.config/dockitchen/serve/default.yaml --single-user</pre>", "dockitchen audit --json &gt; a.json",
               "dockitchen trust approve --from-audit a.json", "Run it",

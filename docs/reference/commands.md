@@ -111,8 +111,8 @@ reads it into a prompt.
 repo's name) and names it. When git fails (no access, a wrong URL), it prints git's message and exits 2; your config
 is unchanged. A repo with no `dockitchen.workspace.yaml` stays cloned but is not named (exit 2).
 `dockitchen clone example-site` clones the example workspace (DataKitchen/example-site; `$DOCKITCHEN_EXAMPLE_URL`
-overrides the URL) into `~/example-site` and names it `example-site`. While that repo is private, a clone without
-access exits 2 and says to ask for access or start with `dockitchen init <folder>`.
+overrides the URL) into `~/example-site` and names it `example-site`. When the clone fails, it exits 2 and says to
+start with `dockitchen init <folder>` instead.
 
 Run `dockitchen` with no arguments and no workspace: it prints the help and the hint `No workspace yet: run dockitchen
 start`. It never prompts.
@@ -1038,8 +1038,8 @@ error (exit 2).
 DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `dockitchen test`, `dockitchen ci`,
 `type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
-retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
+retried for half a second). Install it as on any system
+(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself
