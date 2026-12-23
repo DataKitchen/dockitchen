@@ -28,6 +28,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   worker has ended before it decides the document is busy.
 - Fixed: after someone cancelled a job, a document page could keep showing it as running, with Rebuild off. The
   page was told before the job's record said cancelled, and nothing told it again. It is now told after.
+- Added: **Sign out** in the web app. The top bar shows the signed-in person's name after **Jobs** and the theme
+  button; its menu has **Sign out**, which ends the session and opens the sign-in page. Not on a laptop server, which
+  has no sign-in.
 
 ## 0.6.1 (2026-12-23)
 

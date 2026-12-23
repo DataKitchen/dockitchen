@@ -152,7 +152,8 @@
         UL(['**With Google**, when the server accepts your team\'s Google Workspace accounts. Your account is made the first time.',
             '**With a password**, when an admin made you an account or approved your request to join. To ask, use the request form on the sign-in page.']),
         P('An admin who signs in with a password also gives a code from an authenticator app. Anyone else can turn codes on in [Settings](/settings).'),
-        P('Your session lasts across server restarts. A tool that cannot sign in through a browser uses a personal access token from the **Tokens** page instead.')
+        P('Your session lasts across server restarts. A tool that cannot sign in through a browser uses a personal access token from the **Tokens** page instead.'),
+        P('To sign out, press your name at the right of the top bar, then **Sign out**.')
       );
     } },
     { id: 'first-document', nav: 'A first document', title: 'A first document', build: function (s) {

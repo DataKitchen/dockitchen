@@ -262,9 +262,10 @@ def add_route(app: FastAPI, r: routes.Route) -> None:
                       name=f"app:{r.method} {r.pattern}", dependencies=deps)
 
 
-def shell(web: Web, csrf: str, instance: str, role: str = "user") -> str:
+def shell(web: Web, csrf: str, instance: str, role: str = "user", user: str = "") -> str:
     """The page shell: `index.html` with the assets of `static/pages/` after `<!--DK:PAGES-->`, the session's CSRF
-    token, the instance's name and the account's role as `<meta>` tags, and `dk-laptop` on a laptop-mode server."""
+    token, the instance's name and the account's role as `<meta>` tags, and `dk-laptop` on a laptop-mode server, else
+    `dk-user`, the signed-in person's name for the top bar's Sign out (0.6.2; in the shell, so the bar never shifts)."""
     f = web.static / "index.html"
     text = f.read_text(encoding="utf-8") if f.is_file() else FALLBACK_SHELL
     tags = routes.asset_tags("pages", web.static)
@@ -274,6 +275,8 @@ def shell(web: Web, csrf: str, instance: str, role: str = "user") -> str:
              f'<meta name="dk-role" content="{html.escape(role, quote=True)}">')
     if getattr(web.cfg, "laptop", False):       # 0.5.3: the app checks for the key screen before its first page
         metas += '\n<meta name="dk-laptop" content="1">'
+    elif user:
+        metas += f'\n<meta name="dk-user" content="{html.escape(user, quote=True)}">'
     if _TOKEN_META.search(text):
         return _TOKEN_META.sub(lambda _m: metas, text, count=1)
     return text.replace("</head>", metas + "\n</head>", 1)
@@ -290,7 +293,8 @@ def add_page(app: FastAPI, pattern: str) -> None:
             return JSONResponse(e.json(), e.status)
         key = request.app.state.keys.session
         csrf = sessions.csrf_for(request.cookies.get(web.cfg.session_cookie), key) or ""
-        text = add_nonce(shell(web, csrf, web.cfg.instance, ws.account.role), request.state.csp_nonce)
+        text = add_nonce(shell(web, csrf, web.cfg.instance, ws.account.role,
+                                   ws.account.name or ws.account.username or ws.account.email or ""), request.state.csp_nonce)
         return Response(text, media_type="text/html", headers={"Cache-Control": "no-store"})
 
     app.add_api_route(_fastapi_path(pattern), page, methods=["GET", "HEAD"], include_in_schema=False,

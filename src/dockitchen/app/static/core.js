@@ -225,7 +225,43 @@
     if (window.ResizeObserver) new ResizeObserver(hdr).observe(TOP); else window.addEventListener('resize', hdr);
     $('#c-theme').onclick = function () { themeSet(MODES[(MODES.indexOf(themeGet()) + 1) % MODES.length]); };
     $('#jobsbtn').onclick = function (e) { e.stopPropagation(); jobsSlot.toggle(); };
+    $('#acctbtn').onclick = function (e) { e.stopPropagation(); account.toggle(); };
   }
+
+  // ---------- the signed-in person and Sign out (0.6.2) ----------
+  // The shell's dk-user meta names the person: a server with sign-in sets it, a laptop (no sign-in there) never does.
+  // Sign out posts /signout, which ends this session (audited "signout"), then goes to the sign-in page.
+  var account = {
+    show: function () {
+      var m = $('meta[name="dk-user"]'), box = $('#acct'), b = $('#acctbtn'), name = m ? m.getAttribute('content') || '' : '';
+      box.hidden = LAPTOP || !$('meta[name="dk-csrf"]') || !name;
+      b.textContent = name; b.title = 'Signed in as ' + name;
+      b.setAttribute('aria-label', 'Signed in as ' + name + ': account menu');
+      account.name = name;
+    },
+    toggle: function () {
+      var b = $('#acctbtn');
+      if ($('#acct .menu')) { closeMenus(); return; }
+      closeMenus();
+      b.setAttribute('aria-expanded', 'true');
+      var m = el('div', 'menu'), out = el('button', null, 'Sign out');
+      m.setAttribute('role', 'menu');
+      out.type = 'button'; out.setAttribute('role', 'menuitem');
+      out.onclick = function (e) { e.stopPropagation(); account.signOut(out); };
+      m.append(el('div', 'who', 'Signed in as ' + account.name), out);
+      $('#acct').append(m);
+      out.focus();
+      m.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { e.stopPropagation(); closeMenus(); b.focus(); }
+      });
+    },
+    signOut: function (btn) {
+      btn.setAttribute('aria-disabled', 'true');
+      api('/signout', { method: 'POST', body: {} }).then(function (r) {
+        window.location.assign((r && typeof r.next === 'string' && r.next.charAt(0) === '/') ? r.next : '/signin');
+      }, function () { window.location.assign('/signin'); });
+    }
+  };
 
   // ---------- Jobs slot (Task 7 fills it) ----------
   var jobsSlot = {
@@ -441,7 +477,7 @@
   };
 
   function start() {
-    wireTopBar(); wireDocbar(); linkClicks();
+    wireTopBar(); wireDocbar(); linkClicks(); account.show();
     themeIcon(); jobsSlot.setCount(0);
     workspaceLabel();
     on('docs', workspaceLabel); on('site', workspaceLabel);
