@@ -23,6 +23,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Changed: the Instructions panel's In Claude Code and Set up tabs describe the 0.6.0 plugin: it connects to the
   team's server over MCP (`--config server_url=...`, or `claude mcp add --transport http`), signs in on the first
   call, and runs nothing locally. In Claude Code lists "Take a change back".
+- Changed: the Welcome screen's How it works has six steps: Draft it says that with reviewers on you get a reviewed
+  first version; Steer it (comment, switch review points, edit, try another version); See what changed, and take back
+  any change; Publish.
 
 ## 0.6.0 (2026-12-23)
 
