@@ -10,6 +10,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   each claim before it writes. A run's `call.md` records each `claude -p` call's `turns`, and names a web reviewer
   that answered in one turn ("did not use the web"). Its `claude -p` call already had WebSearch and WebFetch; a test
   now runs the real claude-cli backend against a fake `claude` and fails if a web reviewer's call lacks them.
+- Fixed: MCP `job_status` said `running` on the first poll after a job finished, until the server's next pass over
+  the queue (longer when that pass was busy). A status read now settles a job whose worker has ended.
 
 ## 0.6.1 (2026-12-23)
 

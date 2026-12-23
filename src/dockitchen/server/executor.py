@@ -174,7 +174,9 @@ class Executor:
     def view(self, job_id: str) -> dict | None:
         """What the jobs table says of a job: `{status, error, position, resets_at, cost_usd, note}` (position: its
         place in the queue while queued; note: `DRAINING_QUEUED` for a queued job while the server drains, else None),
-        None when there is no such row."""
+        None when there is no such row. A running row whose job.json says the worker ended is settled first, as the
+        next tick would: else the first poll after a job ends still says running (0.6.2)."""
+        self._settle_if_ended(job_id)
         with self._session() as s:
             row = s.get(Job, job_id)
             if row is None:
@@ -188,6 +190,16 @@ class Executor:
             return {"status": row.status, "error": row.error, "position": position,
                     "resets_at": row.resets_at.isoformat() if row.resets_at else None,
                     "cost_usd": float(row.cost_usd) if row.cost_usd is not None else None, "note": note}
+
+    def _settle_if_ended(self, job_id: str) -> None:
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            if row is None or row.status != "running":
+                return
+        job = self._job_json(job_id)
+        if job is not None and job.get("status") in ("done", "failed"):
+            with self._lock:
+                self._settle_one(job_id, False)
 
     def report_lost(self, requester_key: str) -> list[dict]:
         """The requester's `lost` jobs not yet told to them (and now marked told): `[{job, status, doc, tool, error}]`."""

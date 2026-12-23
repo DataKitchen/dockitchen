@@ -794,3 +794,20 @@ def test_code_approval_ask_refuses_unapproved_code(mk, ws, monkeypatch):
 def test_trust_variable_in_the_environment_wins_over_code_approval_off(mk, ws, monkeypatch):
     monkeypatch.setenv("DOCKITCHEN_TRUST", "refuse")
     assert mk(code_approval="off")._worker_env("fake", None)["DOCKITCHEN_TRUST"] == "refuse"
+
+
+def test_view_of_a_job_that_just_finished_says_done_before_the_next_tick(mk):
+    """0.6.2: MCP job_status read the jobs table, which only a tick settles, so the first poll after the worker wrote
+    `done` still said running (and a tick held up by housekeeping made that longer). view() settles an ended job."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    ex.tick()
+    assert status_of(ex, j) == "running"
+    end = time.monotonic() + 90
+    while jobs._load(ex._folder(j)).get("status") == "running" and time.monotonic() < end:   # no tick meanwhile
+        time.sleep(0.05)
+    assert jobs._load(ex._folder(j))["status"] == "done"
+    assert status_of(ex, j) == "running"        # the table has not caught up: no tick ran
+    v = ex.view(j)
+    assert v["status"] == "done", v
+    assert status_of(ex, j) == "done" and rows(ex)[j].finished
