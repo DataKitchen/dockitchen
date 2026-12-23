@@ -11,6 +11,8 @@ Open a document and point at a paragraph:
   each with who wrote it and when, and **Reply** and **Resolve**.
 - **Rebuild (N changes)** has the writer make the changes the open comments ask for, as one new version, and then
   resolves those comments. It asks first and says how many model calls it takes.
+- If you would rather keep the old text, revert the change on the new version's **Changes in this step** tab. The
+  comment is then marked declined (`outcome: declined`). See [Changes in this step](use-the-app.md#changes-in-this-step).
 
 **Claim** says you are working on the document; **Unclaim** lets it go. A claim lasts 24 hours unless you give another
 time, and one that runs out stops counting, so a forgotten claim never blocks anyone. A claim is a sign, not a lock:
@@ -27,7 +29,7 @@ Ask in chat, and Claude calls the tools:
 | "comment on p3: which systems does this cover?" | `comment_add` (`target: p3`, or `quote` for a few words) |
 | "ask Ana to check the intro by Friday" | `comment_add` with `request: true`, `assign: [ana]`, `due` |
 | "what comments are open?" / "what does Ana need to do?" | `comment_list` (`assigned_to`, `requests`; `all` adds resolved ones) |
-| "reply: Linux and macOS" / "resolve it" | `comment_reply` / `comment_resolve` |
+| "reply: Linux and macOS" / "resolve it" / "I'll keep my wording" | `comment_reply` / `comment_resolve` (`outcome: declined` when you keep the old text) |
 | "make the changes the comments ask for" | `rebuild` (all open comments, or the ones you name) |
 | "I'm working on the pricing post" / "I'm done with it" | `claim` / `unclaim` |
 | "who is working on what?" | `claims` |
