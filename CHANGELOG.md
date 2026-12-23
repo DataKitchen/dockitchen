@@ -2,8 +2,11 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-23)
 
+- Fixed: in a new workspace, the starter meta-reviewer was never told how to answer, so a real model's picks were
+  not read and a review applied nothing. It now answers in `## Apply` and `## Rejected` sections. A workspace with its
+  own meta-reviewer was not affected.
 - Fixed: on a Mac, the first start of the built-in database could fail with "proc_cmdline returned a result with an
   exception set" when another program exited at the wrong moment. The start now tries again, up to three times.
 - Fixed: on a Mac, the Claude Code model provider with a subscription sign-in answered "Not logged in": DocKitchen

@@ -133,6 +133,12 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _real_path() -> str:
+    """PATH without conftest's fake `claude` and `codex` (its "fakebin" folders), so the real-model run reaches the
+    real Claude Code."""
+    return os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if "fakebin" not in Path(d).name)
+
+
 def _real_home() -> str:
     import pwd
     return pwd.getpwuid(os.getuid()).pw_dir
@@ -166,7 +172,8 @@ def _start(tmp_path: Path, model: str) -> Started:
         env.update({"WRITER_FAKE_RESPONSES": str(tmp_path / "responses.json"),
                     "WRITER_E2E_MODEL": str(tmp_path / "model.json"), "PYTHONPATH": str(hook)})
     else:
-        env.update({"HOME": _real_home()})      # Claude Code's own sign-in; DocKitchen's files stay in tmp_path
+        env.update({"HOME": _real_home(),       # Claude Code's own sign-in; DocKitchen's files stay in tmp_path
+                    "PATH": _real_path()})      # and the real `claude`, not conftest's fake one
     (home / "server.yaml").write_text(config)
     (home / "server.yaml").chmod(0o600)
     return Started(tmp_path, env)
@@ -364,7 +371,7 @@ def _plain(html: str) -> str:
 
 def _a_sentence(markdown: str) -> str:
     """A plain sentence of the body (no heading, marker, link, emphasis or code), to look for on the page."""
-    body = re.sub(r"<!--.*?-->|^#.*$", "", markdown, flags=re.M | re.S)
+    body = re.sub(r"^#.*$", "", re.sub(r"<!--.*?-->", "", markdown, flags=re.S), flags=re.M)   # re.S here ate the rest
     for s in re.split(r"(?<=[.!?])\s+", " ".join(body.split())):
         if len(s) > 40 and not re.search(r"[\[\]*_`<>|]", s):
             return s
@@ -379,7 +386,7 @@ def model(request):
         if os.environ.get(REAL_ENV) != "1":
             pytest.skip(f"the real-model run is a local pre-release check: {REAL_ENV}=1 runs it "
                         "(Claude Code installed and signed in; CONTRIBUTING.md)")
-        if not shutil.which("claude"):
+        if not shutil.which("claude", path=_real_path()):
             pytest.skip("the real-model run needs Claude Code (`claude`) on PATH, signed in")
     return request.param
 
