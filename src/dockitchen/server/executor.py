@@ -795,6 +795,11 @@ class Executor:
             except Exception:  # noqa: BLE001 - the thread must outlive one bad pass
                 LOG.exception("executor tick failed")
 
+    def halt(self) -> None:
+        """Ask the thread to stop after the pass it is in, without waiting: a shutdown's first step (0.6.2), so no new
+        pass starts while the server waits for its connections or after its database has gone. `stop` waits."""
+        self._stop.set()
+
     def stop(self, drain: bool = True) -> None:
         """Stop the thread. `drain`: let the pass it is in finish (up to 60 s) and claim nothing more; otherwise wait
         only a moment. The workers are detached and are left running; the next start's `reconcile` adopts them."""

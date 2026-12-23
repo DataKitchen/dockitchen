@@ -15,6 +15,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed: two jobs on different documents in one clone could break each other's commit: the library page's
   `git status` refreshed the index under `.git/index.lock` while the other job committed, so that commit failed and
   the job's next call stopped with "... are not committed". The library's git reads now take no optional locks.
+- Fixed: on SIGTERM or Ctrl-C, `dockitchen serve` stops its job queue at once, before it waits for open connections
+  and before its Postgres stops. A 0.6.0 and 0.6.1 restart with an open live-updates stream logged an "executor tick
+  failed" traceback every half second for 10 seconds after systemd stopped Postgres. A stop is bounded: after 80
+  seconds serve stops Postgres and exits 1. `serve service install` writes `KillMode=mixed`, so systemd's SIGTERM
+  goes to serve alone; reinstall the unit to get it.
+- Fixed (tests): a test run no longer leaves `dockitchen serve` and Postgres processes behind. The browser tests' server
+  helpers stop the server when sign-in fails, and a safety net stops what a run's servers left at the end of the run,
+  and what a killed run left at the start of the next one.
 
 ## 0.6.1 (2026-12-23)
 

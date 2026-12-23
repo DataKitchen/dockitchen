@@ -203,7 +203,9 @@ The unit runs `<venv>/bin/dockitchen serve --config <file>` as `dockitchen`, rea
 restarts after a crash (not after a refusal, exit 2), and is hardened: the system is read only except the state folder,
 the workspace and the account's home, and `~/.ssh` stays read only. It refuses a path with a space, a second unit for
 the same instance with another configuration, and a port another installed instance uses. With `--venv DIR` it runs
-the package in that virtualenv instead of the one you ran it from.
+the package in that virtualenv instead of the one you ran it from. On `systemctl stop` or `restart` the unit
+(`KillMode=mixed`) sends SIGTERM to the server alone: it stops its job queue, then its Postgres. A unit written by 0.6.1
+or earlier lets systemd stop Postgres first; install the unit again to get the new one.
 
 Run the two printed commands, then check it:
 

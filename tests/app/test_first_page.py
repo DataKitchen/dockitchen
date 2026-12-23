@@ -78,11 +78,15 @@ def laptop_server(docs: tuple[str, ...] = (), published: tuple[str, ...] = (), m
     out = AppProc(p, f"http://127.0.0.1:{port}", port, base=base, lines=lines)
     out.drain()
     out.ws = ws
-    r = request(port, "GET", f"{LAUNCH_PATH}?t={laptop.mint_launch_token(state)}")
-    assert r.status == 303, r.text
-    got = set_cookies(r)
-    out.cookies = "; ".join(f"{k}={v}" for k, v in got.items())
-    out.csrf = next(v for k, v in got.items() if k.endswith("_csrf"))
+    try:
+        r = request(port, "GET", f"{LAUNCH_PATH}?t={laptop.mint_launch_token(state)}")
+        assert r.status == 303, r.text
+        got = set_cookies(r)
+        out.cookies = "; ".join(f"{k}={v}" for k, v in got.items())
+        out.csrf = next(v for k, v in got.items() if k.endswith("_csrf"))
+    except BaseException:       # never a server nobody will stop (0.6.2)
+        out.stop()
+        raise
     return out
 
 

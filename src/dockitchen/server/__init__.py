@@ -167,6 +167,10 @@ SSL_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
                "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
                "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384")
 GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwise hold a shutdown forever
+# The longest a stop may take once SIGTERM (or SIGINT) arrives: the connections' wait, the executor's last pass (its
+# join waits up to 60 s) and Postgres. Past it serve stops Postgres and exits 1, so a stop never hangs (0.6.2). Under
+# systemd's default TimeoutStopSec (90 s). DOCKITCHEN_STOP_LIMIT_S changes it (tests).
+STOP_LIMIT_S = 80.0
 
 
 def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
@@ -205,6 +209,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
             async with mcp_sessions.run():
                 yield
         finally:
+            _hang_hook()
             web.stop(app)
             executor.stop()
 
@@ -290,6 +295,44 @@ def uvicorn_config(cfg: config_mod.ServerConfig, app, **over):
     return config
 
 
+def _hang_hook() -> None:
+    """Test only, never set in production: DOCKITCHEN_TEST_HANG_ON_STOP=1 makes the app's shutdown hang, so a test
+    can check that STOP_LIMIT_S cuts it off."""
+    if os.environ.get("DOCKITCHEN_TEST_HANG_ON_STOP") == "1":
+        time.sleep(3600)
+
+
+def _stop_limit() -> float:
+    try:
+        return float(os.environ.get("DOCKITCHEN_STOP_LIMIT_S", "") or STOP_LIMIT_S)
+    except ValueError:
+        return STOP_LIMIT_S
+
+
+def _watchdog(limit: float, held: list) -> None:
+    """Started by the first SIGTERM/SIGINT: if serve is still here after `limit` seconds, stop Postgres (waiting at
+    most 20 s for it) and exit 1. A stop stuck anywhere (a pass that does not end, a blocked write) never leaves
+    serve and its database running."""
+    def cut() -> None:
+        time.sleep(limit)
+        LOG.error("dockitchen serve did not stop within %g s of the signal: stopping Postgres and exiting", limit)
+        print(f"dockitchen serve: did not stop within {limit:g} s of the signal; exiting", file=sys.stderr, flush=True)
+
+        def pg_stop() -> None:
+            from dockitchen.server import pg
+            for p in list(held):
+                if p.pgdata is not None:
+                    try:
+                        pg.stop(p.pgdata)
+                    except Exception:       # noqa: BLE001 - best effort: the exit below must happen
+                        LOG.exception("stopping Postgres failed")
+        t = threading.Thread(target=pg_stop, name="dockitchen-stop-pg", daemon=True)
+        t.start()
+        t.join(20)
+        os._exit(1)
+    threading.Thread(target=cut, name="dockitchen-stop-limit", daemon=True).start()
+
+
 class _Shutdown(BaseException):
     """SIGTERM or SIGINT arrived while the server was starting."""
 
@@ -366,14 +409,30 @@ def run(cfg: config_mod.ServerConfig) -> int:
             return 2
         return 0
     stop = threading.Event()
-    state = {"starting": True}
+    state = {"starting": True, "watchdog": False}
+    held: list[Prepared] = []
+
+    def stopping() -> None:
+        """The first signal: stop the executor now (no pass after this one), and bound the whole stop."""
+        for p in held:
+            p.executor.halt()
+        if not state["watchdog"]:
+            state["watchdog"] = True
+            _watchdog(_stop_limit(), held)
 
     def on_signal(signum, _frame):
+        stopping()
         if state["starting"]:   # during startup: unwind prepare(), which undoes what it did (Postgres, locks)
             raise _Shutdown(signum)
         stop.set()
 
     class _Server(uvicorn.Server):
+        def handle_exit(self, sig, frame) -> None:
+            # uvicorn's own handler while it serves: the executor stops before uvicorn waits for open connections
+            # (up to GRACEFUL_SHUTDOWN_S) and before the lifespan and prepare() stop it and then Postgres
+            stopping()
+            super().handle_exit(sig, frame)
+
         async def startup(self, sockets=None) -> None:
             await super().startup(sockets)
             if stop.is_set():       # a signal between startup's end and uvicorn taking the handlers over
@@ -382,7 +441,6 @@ def run(cfg: config_mod.ServerConfig) -> int:
                 print(f"ready {cfg.instance} {cfg.port}", flush=True)
 
     old = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGINT)}
-    held: list[Prepared] = []
     try:
         try:
             gate.trusted_proxies(cfg)       # refused here, before prepare() starts Postgres
