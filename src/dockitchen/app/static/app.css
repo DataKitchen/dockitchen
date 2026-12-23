@@ -57,7 +57,8 @@ body.docmode main.ac { display: none; }
 .jobsbtn { margin-left: auto; align-self: center; }
 .themebtn { align-self: center; }
 /* 0.6.2: the signed-in person, with Sign out in its menu (not on a laptop, which has no sign-in) */
-.acct { position: relative; align-self: center; }
+.acct { position: relative; align-self: center; flex: 0 0 auto; }    /* the workspace label gives way first */
+.themebtn, .jobsbtn { flex-shrink: 0; }
 .acctbtn { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .ac .acct .menu { min-width: 200px; }
 .ac .acct .menu .who { padding: 6px 10px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -217,6 +218,7 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
   .jobsbtn { padding: 0 10px !important; }
   .jobsbtn .n { display: none; }
   .jobsbtn .ns { display: inline; }
+  .acctbtn { max-width: 88px; padding: 0 10px !important; }
   .ac .hide-sm { display: none; }
   .ac .only-sm { display: block; }
   .ac .toolbar input[type=search] { width: 100%; }
@@ -227,6 +229,10 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
   .ac td, .ac th { padding-left: 8px; padding-right: 8px; }
   .ac .srow { grid-template-columns: minmax(0, 1fr); }
   .ac .srow > .lab { padding-top: 0; }
+}
+@media (max-width: 480px) {      /* the name in the top bar (0.6.2) needs the room on a phone */
+  .top .in { gap: 6px; }
+  .acctbtn { max-width: 64px; }
 }
 @media (prefers-reduced-motion: reduce) { .ac * { transition: none !important; } }
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from .browser import open_app
+from .compare import set_viewport
 from .test_first_page import laptop_server, open_laptop
 
 
@@ -50,3 +51,15 @@ def test_no_sign_out_on_a_laptop(page, laptop):
     open_laptop(page, laptop, "/documents")
     page.wait_for_timeout(300)
     assert page.is_hidden("#acct")
+
+
+@pytest.mark.parametrize("width", [390, 760, 1440])
+def test_the_name_never_squeezes_the_theme_button(page, proc, width):
+    """The name gives way first on a narrow window: the theme button keeps its 34px square, everything stays on screen."""
+    open_app(page, proc, "/documents")
+    page.wait_for_selector("#acctbtn:not([hidden])")
+    set_viewport(page, width)
+    page.wait_for_timeout(100)
+    theme, acct = page.locator("#c-theme").bounding_box(), page.locator("#acctbtn").bounding_box()
+    assert theme["width"] == 34 and theme["height"] == 34
+    assert acct["x"] >= theme["x"] + theme["width"] and acct["x"] + acct["width"] <= width
