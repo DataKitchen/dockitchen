@@ -42,7 +42,7 @@ The **⋯** menu at the end of each row has **Open**, **Make another like this**
 
 ## Start a document
 
-**New document** opens the writing page (`/new`). The left side is a page for your notes; the right side has three
+**New document**, at the top right of **Documents** on the heading's line, opens the writing page (`/new`). The left side is a page for your notes; the right side has three
 tabs.
 
 1. Write a working title and your notes on the left. The notes box grows as you write.

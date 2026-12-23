@@ -427,6 +427,24 @@ def test_empty_workspace_states(page, empty):
     assert rows(page) == []
 
 
+@pytest.mark.parametrize("width", [1440, 760, 390])
+def test_new_document_sits_at_the_right_of_the_heading(page, proc, width):
+    """0.6.2: New document is on the "Documents" heading's line, at its right edge, and above the lead text; on a
+    narrow window it stays on the page and does not overlap the heading."""
+    open_app(page, proc, "/documents")
+    page.wait_for_selector("#main tbody tr.row")
+    set_viewport(page, width)
+    page.wait_for_timeout(100)
+    h1, btn, lead, ph = (page.locator(s).bounding_box() for s in ("#main .ph h1", "#main .ph a.btn.pri", "#main .ph p",
+                                                                  "#main .ph"))
+    assert btn["x"] + btn["width"] <= width                                 # on screen
+    assert abs((btn["x"] + btn["width"]) - (ph["x"] + ph["width"])) <= 1    # at the header's right edge
+    assert btn["y"] + btn["height"] <= lead["y"] + 1                        # above the lead text
+    same_line = btn["y"] < h1["y"] + h1["height"] and h1["y"] < btn["y"] + btn["height"]
+    assert same_line, (h1, btn)
+    assert h1["x"] + h1["width"] <= btn["x"]                                # beside the heading, not over it
+
+
 # ---------- the mockup ----------
 
 @pytest.mark.parametrize("width", [1440, 760, 390])

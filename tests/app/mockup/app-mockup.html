@@ -82,6 +82,9 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
 .ac .ph h1 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; }
 .ac .ph p { margin: 2px 0 0; color: var(--muted); }
 .ac .ph .acts { margin: 12px 0 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.ac .ph > .phmain { flex: 1 1 100%; }
+.ac .ph .phrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.ac .ph .phrow .acts { margin: 0; }
 .ac .crumb { font-size: 13px; color: var(--muted); margin-bottom: 2px; }
 .ac .crumb a { color: var(--muted); }
 
@@ -594,7 +597,7 @@ body.docmode .top .docbar { display: flex; align-items: center; gap: 10px; min-w
 <main class="ac" id="main">
 <section id="v-documents" data-view="documents">
   <div class="ph">
-    <div><h1>Documents</h1><p>Every document in this workspace. Open one to see its flow and its latest text.</p><div class="acts"><a class="btn pri" href="#templates">New document</a></div></div>
+    <div class="phmain"><div class="phrow"><h1>Documents</h1><div class="acts"><a class="btn pri" href="#templates">New document</a></div></div><p>Every document in this workspace. Open one to see its flow and its latest text.</p></div>
   </div>
   <div class="toolbar">
     <label class="ctl"><span>Search</span><input type="search" id="q" placeholder="Title or template"></label>

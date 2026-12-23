@@ -31,6 +31,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Added: **Sign out** in the web app. The top bar shows the signed-in person's name after **Jobs** and the theme
   button; its menu has **Sign out**, which ends the session and opens the sign-in page. On a phone the workspace label
   gives it room. Not on a laptop server, which has no sign-in.
+- Changed: on **Documents**, **New document** sits at the top right, on the heading's line. When the line has no
+  room, it moves under the heading.
 
 ## 0.6.1 (2026-12-23)
 

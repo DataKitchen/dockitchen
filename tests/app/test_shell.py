@@ -15,8 +15,9 @@ from .compare import (MOCKUP, WIDTHS, assert_chrome_like_mockup, box, mockup_pag
                       tokens)
 
 STATIC = Path(__file__).resolve().parents[2] / "src" / "dockitchen" / "app" / "static"
-# re-pinned in 0.6.2: the top bar has the signed-in person, with Sign out in its menu, after the theme button
-MOCKUP_SHA256 = "ebd5cf8525f77daf4f3a9022a4f5c98cc37fc03f073aed76c137b561d7e89465"
+# re-pinned in 0.6.2: the top bar has the signed-in person, with Sign out in its menu, after the theme button; the
+# Documents page has New document at the right of its heading
+MOCKUP_SHA256 = "baeddb0ec3014ffead26f89e6ac1ace09fb21cfbf74a5be0ff229c246053278d"
 TABS = {"documents": "/documents", "templates": "/templates", "settings": "/settings", "instructions": "/instructions"}
 
 
