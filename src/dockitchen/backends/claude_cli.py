@@ -115,6 +115,7 @@ class ClaudeCLI:
             output_tokens=usage.get("output_tokens", 0),
             duration_s=data.get("duration_ms", 0) / 1000,
             command=cmd,
+            turns=data.get("num_turns") if isinstance(data.get("num_turns"), int) else None,
         )
 
 

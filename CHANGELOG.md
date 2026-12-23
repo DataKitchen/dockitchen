@@ -6,6 +6,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 - Fixed: a data refresh (a document event, a job ending) no longer sends the open box back to its first tab; the tab
   you were on (such as **Changes in this step**) stays open.
+- Fixed: a reviewer with `web: true` could answer from memory without one search. Its prompt now tells it to look up
+  each claim before it writes. A run's `call.md` records each `claude -p` call's `turns`, and names a web reviewer
+  that answered in one turn ("did not use the web"). Its `claude -p` call already had WebSearch and WebFetch; a test
+  now runs the real claude-cli backend against a fake `claude` and fails if a web reviewer's call lacks them.
 
 ## 0.6.1 (2026-12-23)
 
