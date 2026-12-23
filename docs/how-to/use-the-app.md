@@ -115,7 +115,33 @@ version** when a document has more than one. Hand edits make no model call.
 
 A document saved with a newer dockitchen opens read only. The bar says "Saved with dockitchen X. Upgrade to edit."
 
-Picks on a review that is already applied are not changed in the app. Ask Claude to change them.
+After a review is applied you can still switch its points on or off and press **Rebuild**: the apply step reruns from
+the review with exactly your list. Once the draft has changed after that apply, the switches grey and say why; ask
+Claude to change the picks then.
+
+A point from a reviewer that read the web (a fact checker with a `web: true` line) is never applied on its own. Your
+picks marks it "needs a person" and its box says **Needs a person**. Check it, then switch it on to apply it.
+
+### Changes in this step
+
+A draft made by a step (not the first draft, not a review) has a **Changes in this step** tab: what the step changed
+in the draft before it, one paragraph at a time. Unchanged paragraphs fold away (**Show N unchanged paragraphs**, or
+**Whole document** to see them all, and **Changed paragraphs** to fold them again); **‹** and **›** step through the
+changes, and the bar says **Change N of M**. Removed words are struck through and
+added ones marked; a table, a code block or an image shows whole, the old one struck through, then the new one.
+
+The note beside each change says what caused it, when that is known without a model call: the comment on that
+paragraph, the review point (when the step applied one change), a hand edit, or a revert. A change with no known cause
+has no note.
+
+On the latest draft (the document's current version) each change has **Revert paragraph**, **Remove added
+paragraph**, **Put back deleted paragraph** or **Move it back**, and the tab has **Revert whole step**. A revert is a
+new step with no model call; the step it reverted stays in the history. **Undo**, on the banner that follows, reverts
+the revert, as does **Undo this revert** on the revert step's own tab. A paragraph put back gets a new id. A
+review point that changed several paragraphs reverts them all together. Reverting a point's change settles it: it
+shows "you removed it" in Your picks and stays out of the next Rebuild and of a replay. Reverting a comment's change
+marks the comment declined. An older step or another version is read only. Revert waits while a job runs on the
+document, and is off on a paragraph with an edit you have not sent yet.
 
 ## Comments and claims
 

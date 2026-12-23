@@ -10,7 +10,7 @@ command and may stand anywhere on the line; see [the user config](user-config.md
   steps refuse, with exit 2 and before it writes anything, when someone else has claimed the document. Without it
   the command only warns. See [`dockitchen claim`](#dockitchen-claim).
 - **The step line.** A command that makes steps (`new`, `set-inputs`, `add`, `run`, `replay`, `improve`, `loop`,
-  `branch`, `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`,
+  `branch`, `checkout`, `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `revert`,
   `publish` of a step or `--to`, `template adopt` without `--plan`) ends, on exit 0 or 1, with one line, `step <id>: <folder>`. `<id>` is the document's current step after
   the command and `<folder>` its folder, relative to the workspace root (`<docs>/<doc>/build/<id>`;
   `<docs>/<doc>/recipe` for `seed`), or absolute when the documents folder is outside the root. With `--json` the
@@ -111,8 +111,8 @@ reads it into a prompt.
 repo's name) and names it. When git fails (no access, a wrong URL), it prints git's message and exits 2; your config
 is unchanged. A repo with no `dockitchen.workspace.yaml` stays cloned but is not named (exit 2).
 `dockitchen clone example-site` clones the example workspace (DataKitchen/example-site; `$DOCKITCHEN_EXAMPLE_URL`
-overrides the URL) into `~/example-site` and names it `example-site`. While that repo is private, a clone without
-access exits 2 and says to ask for access or start with `dockitchen init <folder>`.
+overrides the URL) into `~/example-site` and names it `example-site`. When the clone fails, it exits 2 and says to
+start with `dockitchen init <folder>` instead.
 
 Run `dockitchen` with no arguments and no workspace: it prints the help and the hint `No workspace yet: run dockitchen
 start`. It never prompts.
@@ -334,6 +334,36 @@ STEP` that is not the current one ("the draft changed"); a refusal exits 2 and a
 has the usual step fields, `removed` (the paragraph's id), `taken` (the sentences taken out) and `text` (its new text,
 empty when it is gone). The Publish box's Remove the slot button runs it.
 
+### `dockitchen diff`
+
+`dockitchen diff <doc> <a> [<b>] [--paragraphs]` shows what changed. With one step, it prints the change that step
+made (its run's `diff.md`); with two, a unified diff of their documents. `seed` has no diff. `--paragraphs` (0.6.1)
+lists the changes paragraph by paragraph instead, one line each: `<paragraph> <kind>`, where the kind is `changed`,
+`added`, `deleted` or `moved`, then its causes in brackets when they are known without a model call: `comment <id>`,
+`<point> of <review>` (when an apply step applied one change), `hand edit by <who>`, or `revert of <step>`. It prints
+`no changes` when there are none. With `--paragraphs`, a review step (it changes no text) is refused. Under `--json` the object has `a`,
+`b`, `diff` and, with `--paragraphs`, `paragraphs`: each with `para`, `kind`, `old`, `new` and `causes` (`block` for a
+table, a code block or an image, which is one whole block). Between two steps the causes are always empty. The `diff`
+MCP tool runs it (`paragraphs: true` adds `--paragraphs`).
+
+### `dockitchen revert`
+
+`dockitchen revert <doc> <step> (--all | --paragraph ID ...) [--after STEP]` (0.6.1) takes back changes `<step>`
+made, as one new `revert` step with no model call. A changed paragraph gets its old text back, an added one comes
+out, a deleted one goes back in its place with a new id, and a moved one moves back. `--all` takes back every change
+(the app's Revert whole step); `--paragraph`, repeatable, names the changes to take back (their ids come from
+`diff --paragraphs`). Give one or the other. A change made for a review point takes back every paragraph that point
+changed. Only the document's current version can be reverted: `<step>` must be its `main` step and your current step
+too, and it cannot be a review or the first draft. `--after STEP` names the version the caller read; when it is not
+the current one the command refuses ("the draft changed"). A refusal exits 2 and adds no step.
+
+The points it takes back are settled: `review-points` shows them `settled`, and a Rebuild or a replay leaves them out.
+The comments whose changes it takes back get `outcome: declined`. To undo a revert, revert the revert step with
+`--all`: the text, the points and the comments go back as they were. It prints `reverted <paragraphs> of <step> as
+<new step> (no model call)`, then a line for each point settled or put back and each comment declined or no longer
+declined. Under `--json` the object has the usual step fields, `reverts`, `reverted` (the paragraphs), `settled`,
+`unsettled`, `declined` and `reopened`. The app's Changes in this step tab and the `revert` MCP tool run it.
+
 ### `dockitchen make-image`
 
 `dockitchen make-image <doc> --target ID (--body TEXT | --body-file PATH) [--where after|replace] [--after STEP]`
@@ -375,9 +405,11 @@ steps out of date now). The app's Notes view saves through it, with `--respect-c
 ### `dockitchen review-points`
 
 `dockitchen review-points <doc> <step> [--json]` lists the numbered points of a review step's latest run, one line each:
-`<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, `[web: needs a person]` for a point
-by a reviewer that read the web (never applied on its own), then the text. `--json` puts `doc`, `step`, `points` (each
-with `reviewer`, `number`, `severity`, `text`, `picked`, `web`, `needs_person`, `held`), `picked` (the meta-reviewer's
+`<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, `settled (reverted: it stays out)`
+for a point a revert on the current version took back (0.6.1; a Rebuild and a replay leave it out), `[web: needs a
+person]` for a point by a reviewer that read the web (never applied on its own), then the text. `--json` puts `doc`,
+`step`, `points` (each with `reviewer`, `number`, `severity`, `text`, `picked`, `web`, `needs_person`, `held`,
+`settled`), `picked` (the meta-reviewer's
 picked lines) and `held` (its picks that wait for a person). Read-only. The `review_points` MCP tool runs it.
 
 ### `dockitchen think`
@@ -429,8 +461,10 @@ is `<id>`) and commits it.
 
 ### `dockitchen comment resolve`
 
-`dockitchen comment resolve <doc> <id> [--note TEXT]` marks a comment resolved (`resolved_by`, `resolved_at` and
-the note are added to its file) and commits it.
+`dockitchen comment resolve <doc> <id> [--note TEXT] [--outcome done|declined]` marks a comment resolved
+(`resolved_by`, `resolved_at` and the note are added to its file) and commits it. `--outcome declined` (0.6.1) says the
+person kept the old text instead; a comment already resolved takes it too and keeps its resolution. `--outcome done`
+says it was made as asked. A revert of a comment's change declines the comment on its own.
 
 Comment commands always commit their one file, in both `git.sync` modes. Under `auto` they pull first and push after.
 A comment is never read into a prompt, a template snapshot or a step's inputs.
@@ -1004,8 +1038,8 @@ error (exit 2).
 DocKitchen supports Windows with Python 3.11 or later. The GitHub Action, `dockitchen test`, `dockitchen ci`,
 `type: file` template inputs and a server's background jobs are not yet verified on a Windows runner: there a job's calls do not inherit the job's lock (the lock is lent to them only on
 macOS and Linux), and a write of `job.json` can meet a sharing violation while another process reads it (it is
-retried for half a second). Install it as on any system (`gh auth setup-git`, then
-`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
+retried for half a second). Install it as on any system
+(`uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.0`); `git` must be on `PATH`, as must `gh` or `glab` for the
 commands that use them.
 
 - The `dockitchen` command works with no setting of yours: on Windows, when Python is not in UTF-8 mode, it runs itself

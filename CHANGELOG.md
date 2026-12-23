@@ -2,6 +2,34 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.6.1 (unreleased)
+
+- Added: **Changes in this step** shows what a step changed, paragraph by paragraph (changed, added, deleted, moved;
+  tables, code and images whole), with unchanged paragraphs folded, **Change N of M** with previous and next, and a
+  **Changed paragraphs / Whole document** switch. Beside each change is its cause when it is known for free: the
+  comment on that paragraph, the review point (when an apply step applied one change), a hand edit or a revert.
+- Added: revert, with no model call. On the current version, **Revert paragraph**, **Remove added paragraph**, **Put
+  back deleted paragraph** and **Revert whole step** make one `revert` step; **Undo** reverts the revert. A point
+  that changed several paragraphs reverts them together. Older steps and other versions are read only; revert waits
+  while a job runs and is off on a paragraph with an unsent edit. A paragraph put back gets a new id.
+- Added: a reverted review point is settled. Your picks shows "you removed it" and it stays out of Rebuild and of
+  a replay. A reverted comment's change marks the comment `outcome: declined`; Undo takes both back.
+- Added: `dockitchen revert <doc> <step> (--all | --paragraph P ...)`, `POST /api/docs/<doc>/revert` and the MCP
+  `revert` tool; `diff --paragraphs` (MCP `diff` with `paragraphs: true`) lists each change with its causes;
+  `comment resolve --outcome done|declined` (MCP `comment_resolve` `outcome`); `review_points` gives each point
+  `settled`. A Rebuild's revise step records the comments it applied (`comments`).
+- Changed: the sign-in screen shows the tagline "Repeatable content, made by your team with AI." under the product
+  name.
+- Changed: the Instructions panel's In Claude Code and Set up tabs describe the 0.6.0 plugin: it connects to the
+  team's server over MCP (`--config server_url=...`, or `claude mcp add --transport http`), signs in on the first
+  call, and runs nothing locally. In Claude Code lists "Take a change back".
+- Changed: the Welcome screen's How it works has six steps: Draft it says that with reviewers on you get a reviewed
+  first version; Steer it (comment, switch review points, edit, try another version); See what changed, and take back
+  any change; Publish.
+- Changed: the repo is public, so the install steps (Instructions panel, Library, docs) no longer say to run `gh
+  auth setup-git` first; the CI how-to uses the action as `DataKitchen/dockitchen@<tag>` with no second checkout or
+  token; `dockitchen clone example-site` no longer calls the example private when a clone fails.
+
 ## 0.6.0 (2026-12-23)
 
 - Fixed: in a new workspace, the starter meta-reviewer was never told how to answer, so a real model's picks were

@@ -103,7 +103,44 @@ def change_diff(old: str, new: str, old_label: str, new_label: str) -> str:
 
 
 ACT = {"draft": "Draft", "review": "Review", "revise": "Revise", "rewrite": "Rewrite", "apply-review": "Apply review points",
-       "edit": "Hand edit", "python": "Python step", "publish": "Publish"}
+       "edit": "Hand edit", "revert": "Revert", "python": "Python step", "publish": "Publish"}
+NO_MODEL = ("python", "edit", "revert")
+
+
+def revert_text(st: dict, step_no) -> str:
+    """A revert step's box: what it took back, in words (0.6.1)."""
+    from dockitchen.engine.revert import ops_of
+    ops = ops_of(st.get("body") or "")
+    word = {"replace": "put back as it was", "remove": "taken out", "insert": "put back", "move": "moved back"}
+    lines = [f"Takes back changes of {step_no(str(st.get('reverts') or '?')).lower()}. No model call.", ""]
+    lines += [f"- {o.get('target') or o.get('key')}: {word.get(o.get('op'), o.get('op'))}" for o in ops]
+    if st.get("settles"):
+        lines += ["", "Settled (they stay out): " + ", ".join(str(x.get("point")) for x in st["settles"] if isinstance(x, dict))]
+    if st.get("unsettles"):
+        lines += ["", "Back in: " + ", ".join(str(x.get("point")) for x in st["unsettles"] if isinstance(x, dict))]
+    if st.get("declines"):
+        lines += ["", f"Declined {len(st['declines'])} comment{'s' if len(st['declines']) != 1 else ''}."]
+    return "\n".join(lines)
+
+
+def step_tab(docname: str, st: dict, before: str, step_no, main: str | None) -> dict | None:
+    """The "Changes in this step" tab's data (0.6.1): the step's paragraph diff with causes (changes.step_changes),
+    the draft it changed, and whether it can be reverted (it is main's head)."""
+    from dockitchen import changes
+    try:
+        ch = changes.step_changes(docname, st["id"])
+    except Exception:  # noqa: BLE001 - a canvas still builds; the tab is left out
+        return None
+    if ch is None or ch["first"]:
+        return None
+    labels = {}
+    for e in ch["entries"]:
+        for c in e.get("causes") or []:
+            if c.get("kind") == "revert" and c.get("step"):
+                labels[c["step"]] = step_no(c["step"])
+    return {"step": st["id"], "label": step_no(st["id"]), "before": before, "after": ch["after"],
+            "action": ch["action"], "head": bool(main) and st["id"] == main, "entries": ch["entries"],
+            "points": ch["points"], "comments": ch["comments"], "words": ch["words"], "labels": labels}
 
 
 def _step_no(sid: str, labels: dict | None = None) -> str:
@@ -498,6 +535,11 @@ def _build(docname: str, light: bool = False):
                            and (x.get("from_review") == st["id"] or x.get("meta_review") == st["id"]
                                 or (x.get("extra") or {}).get("meta_review") == st["id"])]
                 n["apply_step"] = applies[-1]["id"] if applies else None
+                from dockitchen.engine.revert import settled as _settled
+                gone = {pt for rv, pt in _settled(walked) if rv == st["id"]}     # 0.6.1: a revert took them back
+                for p in points:
+                    if f"{p['reviewer']} {p['num']}".lower() in gone:
+                        p["settled"] = True
                 mine = applies[-1].get("picks") if applies else None
                 if isinstance(mine, list):      # the person's list: each point says whether it is in the current version
                     chosen = {str(c).lower() for c in mine}
@@ -538,8 +580,9 @@ def _build(docname: str, light: bool = False):
             frames.append({"title": "Inputs" + (" (earlier brief)" if stale else ""), "x": x(col) - 40, "y": -70, "w": COL + 80, "h": 940, "dashed": stale})
             col += 1
             ins = [(bid, "user prompt"), (writer_persona, "system prompt"), (sid, "")]
-        elif act == "edit":
-            # a hand edit has no separate instruction box (2026-12-01): its text is shown on the "Hand edit applied" box
+        elif act in ("edit", "revert"):
+            # a hand edit has no separate instruction box (2026-12-01): its text is shown on the "Hand edit applied" box;
+            # nor has a revert (0.6.1): "Revert applied" says what it took back
             ins = [(prev_out, "current post")]
         else:
             sid = node(id=f"{st['id']}-step", kind="file", x=x(col), y=0, h=220, title=f"{step_no(st['id'])}: {ACT.get(act, act)}", **runtag,
@@ -548,10 +591,15 @@ def _build(docname: str, light: bool = False):
                              {"label": "Prompt sent", "text": userp, "edit": None}])
             ins = [(prev_out, "current post"), (sid, "instruction")]
             if pick and act == "apply-review": ins.insert(0, (pick, "picked points"))
-            if writer_persona and st.get("action") not in ("python", "edit"): ins.append((writer_persona, "system prompt"))
+            if writer_persona and st.get("action") not in NO_MODEL: ins.append((writer_persona, "system prompt"))
             col += 1
-        no_model = act in ("python", "edit")
-        if no_model:
+        no_model = act in NO_MODEL
+        if act == "revert":
+            cid = node(id=f"{st['id']}-call", kind="file", x=x(col), y=base_y, h=220, **runtag, title="Revert applied",
+                       sub=f"{label} · no model call", summary=f"Takes back changes of {step_no(str(st.get('reverts') or '?')).lower()}",
+                       tabs=[{"label": "What it reverted", "text": revert_text(st, step_no), "edit": None},
+                             {"label": "Log", "text": log(run / 'call.md'), "edit": None}])
+        elif no_model:
             code_rel = str(st.get("run") or "")
             code_file = (doc / "recipe" / code_rel) if code_rel.startswith("code/") else (actions_root() / code_rel) if code_rel else None
             cid = node(id=f"{st['id']}-call", kind="file", x=x(col), y=base_y, h=220, **runtag,
@@ -568,17 +616,20 @@ def _build(docname: str, light: bool = False):
             if a: edge(a, cid, l)
         post = read(run / "document.md")
         tabs = [{"label": "Post", "text": post, "edit": "revise"}, {"label": "Writer's notes", "text": read(run / "notes.md"), "edit": None}]
+        if prev_doc_text is not None and not light:     # 0.6.1: paragraph by paragraph, with causes and revert
+            before = next((nn["title"] for nn in nodes if nn["id"] == prev_out), "the draft before")
+            ch = step_tab(docname, st, before, step_no, cfg.get("current"))
+            if ch is not None:
+                tabs.append({"label": "Changes in this step", "text": "", "edit": None, "changes": ch})
         if len(runs) > 1:
             tabs.append({"label": f"Changes since {attempt(runs[-2].name)}", "text": diff(read(runs[-2] / "document.md"), post, attempt(runs[-2].name), attempt(run.name)), "edit": None, "diff": True})
-        elif prev_doc_text is not None:
-            tabs.append({"label": "Changes in this step", "text": diff(prev_doc_text, post, "the draft before", step_no(st["id"]).lower()), "edit": None, "diff": True})
         for r in reversed(runs[:-1]):
             t = read(r / "document.md")
             if t.strip(): tabs.append({"label": f"Earlier {attempt(r.name)}", "text": t, "edit": None})
         oid = node(id=f"{st['id']}-out", kind="doc", x=x(col + 1), y=base_y - 30, h=280, title=f"Draft after {step_no(st['id']).lower()}", **runtag,
                    sub=f"{attempt(run.name)} · document.md", summary=f"{words(post):,} words · {len(re.findall(r'^## ', post, re.M))} sections", tabs=tabs)
         edge(cid, oid, "output, split")
-        frames.append({"title": f"{label}  ·  " + ("no model call" if act in ("python", "edit") else "1 model call"), "x": x(col) - 40, "y": base_y - 90, "w": 2 * COL + GAP + 80, "h": 420, "dashed": stale})
+        frames.append({"title": f"{label}  ·  " + ("no model call" if act in NO_MODEL else "1 model call"), "x": x(col) - 40, "y": base_y - 90, "w": 2 * COL + GAP + 80, "h": 420, "dashed": stale})
         prev_out, prev_doc_text, pick = oid, post, None
         col += 2
         return True
@@ -849,7 +900,7 @@ def _planned(docname, steps, node, edge, frames, x, rel, seed_now, model: str) -
     frames.append({"title": "Step 1 · Draft  ·  1 model call", "x": x(1) - 40, "y": 210, "w": 2 * COL + GAP + 80, "h": 420, "dashed": True})
     prev, col, calls = out, 3, 1
     planned = [(f"{(s.get('label') or ACT.get(s.get('action'), s.get('action') or 'Step'))}",
-                snap.part(s.get("body")) if snap is not None else "", 1 if s.get("action") not in ("python", "edit") else 0)
+                snap.part(s.get("body")) if snap is not None else "", 1 if s.get("action") not in NO_MODEL else 0)
                for s in tmpl.get("steps") or [] if s.get("action") not in ("loop", "branch")]
     panel = list((tmpl.get("review") or {}).get("panel") or [])
     if panel:

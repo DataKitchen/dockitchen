@@ -20,7 +20,7 @@ from .workspace import _answers, _drafted, _js, build_app_ws
 @pytest.fixture(scope="module")
 def ws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionsapi"))
-    for doc in ("prunable", "textdoc", "commented", "stopper", "handpicked"):
+    for doc in ("prunable", "textdoc", "commented", "stopper", "handpicked", "reverting"):
         _drafted(f, doc)
     _drafted(f, "applied")                       # a review whose points an apply-review step already applied
     review = _js(f, "add", "applied", "review", "--reviewers", "editor")["step"]
@@ -142,7 +142,8 @@ def test_rebuild_edits_and_comments(ws, app, started):
         ["run", doc, "{step}"],
         ["add", doc, "edit", "--scope=paragraph", "--target=p2", "--after={step}", "--body-file={file:edit-2.md}"],
         ["run", doc, "{step}"],
-        ["add", doc, "revise", "--scope=document", "--after={step}", "--body-file={file:comments.md}"],
+        ["add", doc, "revise", "--scope=document", "--after={step}", "--set", f'comments=["{c["id"]}"]',
+         "--body-file={file:comments.md}"],     # the ids kept on the step (0.6.1): Changes in this step names them
         ["run", doc, "{step}"],
         ["comment", "resolve", doc, c["id"]]]          # resolved right after the revise has run
     assert job["files"]["edit-1.md"] == "First hand edit." and job["files"]["edit-2.md"] == "Second hand edit."
@@ -414,6 +415,25 @@ def test_claim_claims_unclaim(ws, app):
     assert _ok(post(app, f"/api/docs/{doc}/claims"))["claims"] == []
 
 
+# ---------- revert (0.6.1) ----------
+
+def test_revert_route(ws, app):
+    """Revert paragraph / Revert whole step: one revert step at once, no job; only on the current version."""
+    doc = "reverting"
+    step = _js(ws, "add", doc, "edit", "--scope", "paragraph", "--target", "p1", "--body", "Other words.")["step"]
+    _js(ws, "run", doc, step)
+    for body in ({"step": step}, {"step": step, "all": True, "paragraphs": ["p1"]}, {"step": step, "all": "yes"},
+                 {"step": step, "paragraphs": ["--all"]}, {"step": "--all", "all": True}):
+        assert post(app, f"/api/docs/{doc}/revert", body).status == 400, body
+    assert post(app, f"/api/docs/{doc}/revert", {"step": "s001", "all": True}).status == 409   # not the current one
+    assert post(app, f"/api/docs/{doc}/revert", {"step": step, "all": True, "version": "s001"}).status == 409
+    out = _ok(post(app, f"/api/docs/{doc}/revert", {"step": step, "paragraphs": ["p1"], "version": step}))
+    assert out["reverts"] == step and out["reverted"] == ["p1"] and out["step"] != step
+    assert post(app, f"/api/docs/{doc}/revert", {"step": step, "all": True}).status == 409     # read only now
+    undo = _ok(post(app, f"/api/docs/{doc}/revert", {"step": out["step"], "all": True}))
+    assert undo["reverts"] == out["step"]
+
+
 # ---------- refusals ----------
 
 def test_second_job_refused_409(ws, app):
@@ -431,7 +451,8 @@ def test_second_job_refused_409(ws, app):
         r = post(app, f"/api/docs/{doc}/rebuild", {"edits": [{"step": "s001", "target": "p1", "text": "x"}]})
         assert r.status == 409 and r.json()["job"] == d.name
         for path, body in (("prune", {"step": "s001", "yes": True}), ("prune", {"step": "s001"}),
-                           ("pick", {"version": "s001"})):        # a prune or a pick would change the steps under it
+                           ("pick", {"version": "s001"}),        # a prune or a pick would change the steps under it
+                           ("revert", {"step": "s001", "all": True})):     # 0.6.1: D1a's busy gating, a revert too
             r = post(app, f"/api/docs/{doc}/{path}", body)
             assert r.status == 409 and r.json() == {"error": f"job {d.name} is still running on {doc}", "job": d.name}
     finally:

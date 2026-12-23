@@ -11,6 +11,7 @@
          border-radius: 8px; }
   h1 { font-size: 1.3rem; margin: 0 0 1.25rem; }
   .dk-instance { font-weight: 400; color: #6b6b66; }
+  .dk-tagline { margin: -1rem 0 1.25rem; font-size: .9rem; color: #6b6b66; }
   label { display: block; margin: 0 0 .9rem; font-size: .9rem; }
   input { display: block; box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .5rem .6rem;
           font: inherit; border: 1px solid #c9c9c4; border-radius: 5px; }
@@ -37,6 +38,7 @@
 <body>
 <main>
   <h1>DocKitchen{{instance_heading}}</h1>
+  <p class="dk-tagline">Repeatable content, made by your team with AI.</p>
   <form id="dk-signin" method="post" data-next="{{next}}">
     <label>Email or username <input name="email" type="text" autocomplete="username" autocapitalize="none"
            spellcheck="false" required autofocus></label>

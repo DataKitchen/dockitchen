@@ -94,6 +94,13 @@
     },
     "note": {
      "type": "string"
+    },
+    "outcome": {
+     "enum": [
+      "done",
+      "declined"
+     ],
+     "description": "a resolved comment's outcome (0.6.1): declined when the person kept the old text instead"
     }
    },
    "required": [

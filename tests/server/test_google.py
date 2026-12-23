@@ -424,6 +424,15 @@ def test_signin_page_shows_google_button(served_team):
     assert 'href="/signin/google"' in page and "Sign in with Google" in page
 
 
+def test_signin_page_shows_the_tagline_under_the_name(served_team):
+    srv = served_team()
+    with srv["client"]() as c:
+        page = c.get("/signin").text
+    head, _, rest = page.partition("</h1>")
+    assert "<h1>DocKitchen" in head
+    assert rest.lstrip().startswith('<p class="dk-tagline">Repeatable content, made by your team with AI.</p>'), rest[:200]
+
+
 def test_google_routes_404_when_not_configured(served):
     srv = served()
     import httpx

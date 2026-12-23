@@ -27,9 +27,11 @@ STEPS = [
     "Pick a template. It sets the voice, the shape, the reviewers and where the piece gets published.",
     "Write your notes. A working title and whatever you know: the point, the reader, links, a rough outline. Think "
     "and Examples help if you're stuck.",
-    "Draft it. You see how many model calls it will make before anything runs.",
-    "Review and revise on the canvas: read the reviewers' points, pick the ones you want, edit by hand, try another "
-    "version.",
+    "Draft it. With reviewers on, DocKitchen drafts it, has the reviewers read it and applies the points worth taking, "
+    "so you get a reviewed first version. You see how many model calls it will make before anything runs.",
+    "Steer it on the canvas: comment on a paragraph, switch which review points are applied, edit by hand, or try "
+    "another version.",
+    "See what changed in each step, and take back any change you don't want.",
     "Publish to the template's destination when it's ready.",
 ]
 WAYS = "Two ways in. Here in the web app, or from Claude Code once you add the DocKitchen MCP server (see Instructions)."
@@ -88,7 +90,7 @@ def test_welcome_shown_on_first_sign_in(page, proc):
     text = " ".join(dlg.inner_text().split())
     for words in [LEAD, "How it works", *STEPS, WAYS, "Start my first document", "Close", "Don't show this again"]:
         assert " ".join(words.split()) in text, words
-    assert dlg.locator("ol > li").count() == 5
+    assert dlg.locator("ol > li").count() == 6
     assert not page.is_checked("#dk-welcome-off")
     for _ in range(12):                                    # Tab and Shift+Tab never leave it
         page.keyboard.press("Tab")

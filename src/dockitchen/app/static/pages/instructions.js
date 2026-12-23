@@ -183,6 +183,10 @@
         H3('Edits and comments'),
         P('On the latest draft, click into the text to edit it, or press **Comment** beside a paragraph. Hand edits need no model call. With changes waiting, the button reads **Rebuild (N changes)**. It asks "Rebuild with these changes?" first, then makes a new version and reruns the steps after it.'),
         P('A comment that should hold for every document made from the template can become a rule: press **Make this a rule** on the comment, then **Add rule**.'),
+        P('A point from a reviewer that read the web, such as a fact checker, is never applied on its own. It is marked **Needs a person**: check it, then switch it on to apply it.'),
+        H3('Changes in this step'),
+        P('A draft made by a step has a tab of that name: what the step changed, paragraph by paragraph, and what caused each change when that is known, such as the comment or the review point. **‹** and **›** step through the changes.'),
+        P('On the latest draft, **Revert paragraph** takes one change back and **Revert whole step** takes them all back. A revert is a new step with no model call, and **Undo** takes it back. A review point you revert stays out of the next Rebuild; a comment you revert is marked declined.'),
         H3('Versions'),
         P('To try another direction, hover a box on the flow, press ⋯ and choose **Branch from here…**. Give each version its own instruction, for example a shorter cut. The dialog shows the cost, and **Run the branch** starts it. Each version gets its own lane on the flow.'),
         P('Press **Pick this version** on the one you want. The others stay for reference.')
@@ -280,8 +284,8 @@
         ['`open_document`', 'A link to the whole document, rendered with its images. Show it to the person.', '`doc`, `step` (optional)'],
         ['`list_templates`', 'The templates a new document can start from.', 'none'],
         ['`show_template`', 'A template\'s inputs, steps and review panel.', '`template`'],
-        ['`diff`', 'The change a step made, or the difference between two steps.', '`doc`, `a`, `b` (optional)'],
-        ['`review_points`', 'A review\'s numbered points: who made each, its severity and text, and whether the meta-reviewer picked it.', '`doc`, `step`']
+        ['`diff`', 'The change a step made, or the difference between two steps; `paragraphs` lists each change with its cause.', '`doc`, `a`, `b` (optional), `paragraphs` (optional)'],
+        ['`review_points`', 'A review\'s numbered points: who made each, its severity and text, whether the meta-reviewer picked it, and whether a revert settled it.', '`doc`, `step`']
       ]);
       group('Write', [
         ['`new_document`', 'Start a document from a template, with its inputs.', '`doc`, `template`, `inputs` (optional)'],
@@ -296,7 +300,8 @@
       group('Images', [
         ['`add_image`', 'Put in a picture you have, as base64 `data` or an https `url`. No model call.', '`doc`, `target`, `alt`, `version`, then optional `caption`, `where`, `step`, `filename`; one of `url` or `data`'],
         ['`make_image`', 'Have the document\'s image maker draw one, up to its `max_calls` model calls. Starts a job.', '`doc`, `target`, `description`, `version`, then optional `where`, `step`'],
-        ['`remove_image`', 'Take a picture or a placeholder out. No model call; its file stays.', '`doc`, `target`, `step` (optional), `version`']
+        ['`remove_image`', 'Take a picture or a placeholder out. No model call; its file stays.', '`doc`, `target`, `step` (optional), `version`'],
+        ['`revert`', 'Take back changes of the current version\'s step as one new step, no model call; Undo is a revert of the revert.', '`doc`, `step`, `paragraphs` or `all`, `version`']
       ]);
       group('Versions', [
         ['`branch`', 'Try versions from a step, each from its own instruction, then review or loop them and pick one.', '`doc`, `step`, `versions`, `then`, `pick`, `resume` (all optional), `yes`, `version`'],
@@ -312,7 +317,7 @@
         ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],
         ['`comment_list`', 'List comments, open ones by default.', '`doc`, `all`, `resolved`, `assigned_to`, `requests` (all optional)'],
         ['`comment_reply`', 'Reply to a comment.', '`doc`, `id`, `body`'],
-        ['`comment_resolve`', 'Mark a comment resolved.', '`doc`, `id`, `note` (optional)'],
+        ['`comment_resolve`', 'Mark a comment resolved; `outcome: declined` when the old text was kept.', '`doc`, `id`, `note` (optional), `outcome` (optional)'],
         ['`claim`', 'Tell others you are working on a document.', '`doc`, then optional `note`, `hours`, `force`'],
         ['`unclaim`', 'Remove a claim.', '`doc`, `force` (optional)'],
         ['`claims`', 'Every claim in the workspace.', 'none']

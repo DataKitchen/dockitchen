@@ -215,12 +215,12 @@ def clone(url: str, folder: str | None = None, name: str | None = None) -> Path:
     root = Path(folder or base or "workspace").expanduser().resolve()
     _empty_or_absent(root, "clone")
     name = _new_name(name, root)
-    # the example never asks for a password: a private repo without access fails into the "ask for access" text
+    # the example never asks for a password: a failed clone says to start with dockitchen init instead
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"} if example else None
     p = _sh(None, "git", "clone", "-q", url, str(root), timeout=600, env=env)
     if p.returncode != 0 and example:
-        raise WorkspaceError(f"could not clone the example workspace: {_tail(p)}. It is private until DocKitchen "
-                             "goes public; ask for access, or start your own with dockitchen init <folder>")
+        raise WorkspaceError(f"could not clone the example workspace: {_tail(p)}. Start your own with "
+                             "dockitchen init <folder>")
     if p.returncode != 0:
         raise WorkspaceError(f"git clone failed: {jsonout.scrub(_tail(p))}")
     if not (root / FILE).is_file():

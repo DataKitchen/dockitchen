@@ -2,7 +2,9 @@
 
 One file per comment, `<docs>/<doc>/comments/<id>.yaml`, keys in this order: `kind` (comment|request), `id`, `author`,
 `step`, `target`, `anchor_quote`, `status` (open|resolved), `assignees`, `mentions`, `thread_parent`, `due`,
-`created_at`, `body`, then `resolved_by`, `resolved_at`, `note` once resolved. A key whose value is None is left out.
+`created_at`, `body`, then `resolved_by`, `resolved_at`, `note` once resolved, and `outcome` (0.6.1): `declined` when
+the person kept the old text instead (a revert of the change it asked for, or `comment resolve --outcome declined`), or
+`done`. A key whose value is None is left out.
 A request is a comment with at least one assignee (the spec's `from` is `author`, its `to` is `assignees`).
 
 The id is `c<YYYYmmdd-HHMMSS>-<user>` in UTC, with `-2`, `-3`, ... when that id is taken in the workspace: the author
@@ -29,6 +31,7 @@ from dockitchen.engine import memo
 DIR = "comments"
 KINDS = ("comment", "request")
 STATUSES = ("open", "resolved")
+OUTCOMES = ("done", "declined")      # a resolved comment's outcome (0.6.1); none: resolved as asked
 MAX_BODY = 20000
 MAX_QUOTE = 500
 ID_RE = re.compile(r"^c[0-9]{8}-[0-9]{6}-[a-z0-9]{1,16}(-[0-9]+)?$")
@@ -61,6 +64,7 @@ class Comment:
     resolved_by: Optional[str] = None
     resolved_at: Optional[str] = None
     note: Optional[str] = None
+    outcome: Optional[str] = None
 
     def to_dict(self) -> dict:
         """The file's keys in Design call 6's order; None values left out."""
@@ -70,7 +74,7 @@ class Comment:
     def from_dict(cls, data: dict) -> "Comment":
         known = {f.name for f in fields(cls)}
         kw = {k: v for k, v in data.items() if k in known}
-        for k in ("target", "anchor_quote", "thread_parent", "due", "resolved_by", "resolved_at", "note"):
+        for k in ("target", "anchor_quote", "thread_parent", "due", "resolved_by", "resolved_at", "note", "outcome"):
             kw.setdefault(k, None)
         for k, v in kw.items():
             if k in ("assignees", "mentions"):
@@ -290,7 +294,9 @@ def _build(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = 
 def message(doc: str, c: Comment, action: str) -> str:
     """The commit message: `add` (a comment or a request), `reply` or `resolve`."""
     if action == "resolve":
-        return f"Resolve {c.id} on {doc}"
+        return f"{'Decline' if c.outcome == 'declined' else 'Resolve'} {c.id} on {doc}"
+    if action == "reopen":
+        return f"Undo the decline of {c.id} on {doc}"
     if action == "reply":
         return f"Reply {c.id} to {c.thread_parent} on {doc}"
     if c.kind == "request":
@@ -403,25 +409,56 @@ def reply(doc: str, parent_id: str, body: str) -> Comment:
     return _reply(doc, parent_id, body)[0]
 
 
-def _resolve(doc: str, id: str, note: Optional[str] = None) -> tuple[Comment, Optional[str]]:
+def _resolve(doc: str, id: str, note: Optional[str] = None,
+             outcome: Optional[str] = None) -> tuple[Comment, Optional[str]]:
     _require_doc(doc)
     _check_id(id)
     if note is not None:
         if len(note) > MAX_BODY:
             raise _bad(f"the note has {len(note)} characters; at most {MAX_BODY}")
         note = note if note.strip() else None
+    if outcome is not None and outcome not in OUTCOMES:
+        raise _bad(f"outcome must be {' or '.join(OUTCOMES)}, got {outcome!r}")
     with _locked(doc):
         _pull(doc)
         c = get(doc, id)
         if c.status == "resolved":
-            raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
-        c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
+            if outcome is None or outcome == c.outcome:
+                raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
+            # a resolved comment declined afterwards (its change reverted): the resolution stays, the outcome changes
+            c.outcome, c.note = outcome, note if note is not None else c.note
+        else:
+            c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
+            c.outcome = outcome
         return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
 
 
-def resolve(doc: str, id: str, note: Optional[str] = None) -> Comment:
-    """Mark comment `id` resolved, recording who and when (and the note), and commit it."""
-    return _resolve(doc, id, note)[0]
+def resolve(doc: str, id: str, note: Optional[str] = None, outcome: Optional[str] = None) -> Comment:
+    """Mark comment `id` resolved, recording who and when (and the note and the outcome), and commit it. A resolved
+    comment takes a new outcome (`declined`) and keeps its resolution."""
+    return _resolve(doc, id, note, outcome)[0]
+
+
+def decline(doc: str, id: str) -> Optional[Comment]:
+    """A revert kept the old text a resolved comment had changed (0.6.1): it is declined. None when it already was."""
+    c = get(doc, id)
+    if c.outcome == "declined":
+        return None
+    return _resolve(doc, id, None, "declined")[0]
+
+
+def undecline(doc: str, id: str) -> Optional[Comment]:
+    """An Undo of that revert: the comment is resolved as it was, with no outcome. None when it was not declined."""
+    _require_doc(doc)
+    _check_id(id)
+    with _locked(doc):
+        _pull(doc)
+        c = get(doc, id)
+        if c.outcome != "declined":
+            return None
+        c.outcome = None
+        save(doc, c, message(doc, c, "reopen"), pulled=True)
+        return c
 
 
 # -- command line ---------------------------------------------------------------------------------------------------
@@ -461,7 +498,7 @@ def cmd_reply(args) -> int:
 
 
 def cmd_resolve(args) -> int:
-    c, sha = _resolve(args.doc, args.id, args.note)
+    c, sha = _resolve(args.doc, args.id, args.note, getattr(args, "outcome", None))
     return _done(args.doc, c, sha)
 
 
@@ -515,6 +552,8 @@ def add_parser(sub) -> None:
     q.add_argument("doc")
     q.add_argument("id")
     q.add_argument("--note", help="how it was resolved")
+    q.add_argument("--outcome", choices=OUTCOMES, help="declined: the person kept the old text instead (a resolved "
+                   "comment takes it too); done: made as asked")
     q.set_defaults(fn=cmd_resolve)
 
     q = cs.add_parser("reply", help="reply to a comment")

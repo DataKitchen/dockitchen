@@ -513,7 +513,7 @@ def cmd_add(args) -> int:
         st.persona = args.persona
     elif st.action in WRITING and not _is_image_making(st):
         st.persona = writer_for(doc)
-    if st.action in ("edit", "python", "publish", "plugin") and not args.model:
+    if st.action in ("edit", "revert", "python", "publish", "plugin") and not args.model:
         st.model = None  # no model call
     if st.action == "edit" and st.target:
         parent = store.latest_document(doc, after)
@@ -1499,7 +1499,48 @@ def cmd_status(args) -> int:
     return code
 
 
+def _paragraph_diff(args) -> int:
+    """`diff --paragraphs` (0.6.1): a step's changes paragraph by paragraph, with their causes; or two steps'."""
+    from dockitchen import changes
+    from dockitchen.engine import paradiff
+    if args.b is None:
+        step_id, _ = _parse_ref(args.a)
+        if step_id == SEED:
+            raise BadInput("seed has no diff")
+        _step(args.doc, step_id)
+        ch = changes.step_changes(args.doc, step_id)
+        if ch is None:
+            raise BadInput(f"{step_id} changes no text (a review), or has not run")
+        rows = [changes.public(e) for e in ch["entries"] if e["kind"] != "same"]
+    else:
+        (ta, _), (tb, _) = _document_text(args.doc, args.a), _document_text(args.doc, args.b)
+        from dockitchen.engine.document import Document
+        rows = [changes.public({**e, "causes": []}) for e in paradiff.changes(Document.parse(ta), Document.parse(tb))]
+    lines = []
+    for r in rows:
+        why = "; ".join(_cause_line(c) for c in r["causes"])
+        lines.append(f"{r['para']} {r['kind']}" + (f" ({why})" if why else ""))
+    text = "\n".join(lines) + ("\n" if lines else "")
+    sys.stdout.write(text or "no changes\n")
+    jsonout.put(a=args.a, b=args.b, diff=text, paragraphs=rows)
+    return OK
+
+
+def _cause_line(c: dict) -> str:
+    if c.get("kind") == "comment":
+        return f"comment {c.get('id')}"
+    if c.get("kind") == "point":
+        return f"{c.get('point')} of {c.get('review')}"
+    if c.get("kind") == "edit":
+        return f"hand edit by {c.get('by') or 'someone'}"
+    if c.get("kind") == "revert":
+        return f"revert of {c.get('step')}"
+    return str(c.get("kind"))
+
+
 def cmd_diff(args) -> int:
+    if getattr(args, "paragraphs", False):
+        return _paragraph_diff(args)
     if args.b is None:
         step_id, _ = _parse_ref(args.a)
         if step_id == SEED:
@@ -2522,6 +2563,8 @@ def _parser() -> argparse.ArgumentParser:
     p = cmd("diff", cmd_diff, "a step's diff, or two steps' documents", step=False)
     p.add_argument("a")
     p.add_argument("b", nargs="?")
+    p.add_argument("--paragraphs", action="store_true", help="paragraph by paragraph: each change's kind (changed, "
+                   "added, deleted, moved), old and new text, and what caused it (0.6.1)")
 
     cmd("checkout", cmd_checkout, "make a step current")
     cmd("graph", cmd_graph, "regenerate graph.md", step=False)
@@ -2613,6 +2656,8 @@ def _parser() -> argparse.ArgumentParser:
     ci.add_parser(sub)
     from dockitchen import claims, comments
     comments.add_parser(sub)
+    from dockitchen import changes
+    changes.add_parser(sub)
     claims.add_parser(sub)
     return ap
 

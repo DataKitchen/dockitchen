@@ -120,7 +120,11 @@ body: Which systems does this cover?
 resolved_by: ana           # the next three only once resolved
 resolved_at: '2026-12-13T15:27:16+00:00'
 note: Linux and macOS
+outcome: declined          # optional (0.6.1): declined (the old text was kept) or done
 ```
+
+`outcome: declined` says the person kept the old text instead of the change the comment asked for. A revert of that
+change sets it, and so does `comment resolve --outcome declined`; an Undo of the revert takes it off again.
 
 No step reads a comment: it is never part of a prompt, a template snapshot or a step's inputs, so adding, replying to
 or resolving one never makes a step stale. A `comment` command commits its one file.

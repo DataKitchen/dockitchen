@@ -299,6 +299,17 @@
     return post(ctx.doc, 'prune', { step: p.step, yes: true }).then(function () { refreshDoc(ctx.doc); return {}; }, failed(ctx.doc));
   });
 
+  // revert (0.6.1): {step, paragraphs | all, version}; a revert step with no model call, so the draft refreshes now.
+  // The canvas says what it did (with Undo); the answer carries the new step.
+  DK.hostAction('revert', function (p, ctx) {
+    var body = { step: p.step, version: p.version || null };
+    if (p.all) body.all = true; else body.paragraphs = p.paragraphs || [];
+    return post(ctx.doc, 'revert', body).then(function (r) {
+      refreshDoc(ctx.doc);
+      return { step: r.step, reverts: r.reverts, reverted: r.reverted, settled: r.settled, declined: r.declined };
+    }, failed(ctx.doc));
+  });
+
   // ---- images (2026-12-14): after the canvas's own Add image / Make image dialogs, which show any error in place ----
   // image.add: {target, alt, caption, where, file: {name, data_base64} | url}; no model call, so the draft refreshes now
   DK.hostAction('image.add', function (p, ctx) {

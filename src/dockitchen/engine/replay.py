@@ -45,7 +45,7 @@ def _load(doc: str, step_id: str) -> Step:
 def model_calls(step: Step) -> int:
     """Model calls one run of this step makes (image-backend calls are not model calls). A plugin step: the calls its
     latest run recorded (0 before it ran)."""
-    if step.action in ("edit", "python", "publish", "guard") or _is_image_making(step):
+    if step.action in ("edit", "revert", "python", "publish", "guard") or _is_image_making(step):
         return 0
     if step.action == "score":
         return 1

@@ -73,6 +73,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `add-image` | `add-image.json` | `doc`, `step`, `path`, `url`, `image` (the stored file), `commit`, `pushed` |
 | `make-image` | `make-image.json` | `doc`, `step`, `path`, `url`, `commit`, `pushed` |
 | `remove-image` | `remove-image.json` | `doc`, `step`, `path`, `url`, `removed` (the image's id), `commit`, `pushed` |
+| `revert` | `revert.json` | `doc`, `step` (the revert step), `path`, `url`, `reverts`, `reverted` (the paragraphs), `settled`, `unsettled`, `declined`, `reopened`, `commit`, `pushed` |
 | `remove-slot` | `remove-slot.json` | `doc`, `step`, `path`, `url`, `removed` (the paragraph's id), `taken` (the sentences taken out), `text` (its new text), `commit`, `pushed` |
 | `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `audit` | `audit.json` | `workspace`, `runs_code`, `hosts`, `notes` |
@@ -96,8 +97,8 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `connect git` | `connect-git.json` | `root`, `name` |
 | `connect model` | `connect-model.json` | (none) |
 | `delete` | `delete.json` | `doc`, `step`, `path`, `calls`, `stop`, `deleted`, `commit`, `pushed` |
-| `diff` | `diff.json` | `a`, `b`, `diff` |
-| `review-points` | `review-points.json` | `doc`, `step`, `points`, `picked`, `held` |
+| `diff` | `diff.json` | `a`, `b`, `diff`; with `--paragraphs`, `paragraphs` (each `para`, `kind`, `old`, `new`, `causes`) |
+| `review-points` | `review-points.json` | `doc`, `step`, `points` (each with `settled`, among others), `picked`, `held` |
 | `docs` | `docs.json` | `documents`: a list of rows: `name`, `template`, `main`, `current`, `published`, `claimed_by` (a row that could not be read in full adds `error`) |
 | `doctor` | `doctor.json` | `checks` |
 | `drop` | `drop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |

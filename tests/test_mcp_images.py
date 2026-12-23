@@ -258,3 +258,45 @@ def test_add_image_data_url_with_parameters(ws):
     data = "data:image/png;name=dot.png;charset=binary;base64," + _b64(PNG)
     r = call(ws, "add_image", doc=DOC, target="p1", alt="Params", data=data)
     assert r["isError"] is False, r
+
+
+# ---------- revert, diff paragraphs, comment_resolve outcome (0.6.1) ----------
+
+def test_revert_and_paragraph_diff(ws):
+    tool = mcp_tools.TOOLS["revert"]
+    assert not tool.job and not tool.read_only and "revert" in mcp_tools.WAIT_FOR_JOBS
+    assert set(tool.input_schema["properties"]) == {"doc", "step", "paragraphs", "all", "version"}
+    doc = "made"
+    added = call(ws, "add_image", doc=doc, target="p1", alt="Chart", where="after", data=_b64(PNG))
+    assert added["isError"] is False, added
+    head = _current(doc)
+    d = call(ws, "diff", doc=doc, a=head, paragraphs=True)
+    assert d["isError"] is False, d
+    rows = d["structuredContent"]["paragraphs"]
+    assert rows and all({"para", "kind", "old", "new", "causes"} <= set(r) for r in rows)
+    assert any(r["kind"] == "added" and r.get("block") == "image" for r in rows)
+    assert rows[0]["causes"] and rows[0]["causes"][0]["kind"] == "edit"
+    old = [s for s in _steps(doc) if s != head][-1]
+    r = call(ws, "revert", doc=doc, step=old, all=True)
+    assert r["isError"] and "not the current version" in r["structuredContent"]["error"]
+    r = call(ws, "revert", doc=doc, step=head, all=True, version="seed")
+    assert r["isError"]
+    r = call(ws, "revert", doc=doc, step=head, all=True)
+    assert r["isError"] is False, r
+    out = r["structuredContent"]
+    assert out["step"] == _current(doc) != head and out["reverts"] == head
+    assert {x["para"] for x in rows} >= set(out["reverted"])
+    undo = call(ws, "revert", doc=doc, step=out["step"], all=True, version=out["step"])
+    assert undo["isError"] is False, undo
+
+
+def test_comment_resolve_outcome(ws):
+    tool = mcp_tools.TOOLS["comment_resolve"]
+    assert tool.input_schema["properties"]["outcome"]["enum"] == ["done", "declined"]
+    c = call(ws, "comment_add", doc="made", body="Say more.", target="p1")
+    assert c["isError"] is False, c
+    cid = c["structuredContent"]["comment"]["id"]
+    r = call(ws, "comment_resolve", doc="made", id=cid, outcome="declined")
+    assert r["isError"] is False, r
+    assert r["structuredContent"]["comment"]["outcome"] == "declined"
+    assert r["structuredContent"]["comment"]["status"] == "resolved"

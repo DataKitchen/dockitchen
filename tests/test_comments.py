@@ -114,6 +114,25 @@ def test_resolve_records_who_and_when(ws, monkeypatch):
         comments.resolve(DOC, c.id)
 
 
+def test_declined_outcome_and_undo(ws):
+    """0.6.1: a revert of a comment's change declines it; resolving with --outcome declined does the same; the Undo
+    takes the outcome off again, and the comment stays resolved."""
+    c = comments.add(DOC, "Cut it.")
+    comments.resolve(DOC, c.id)
+    d = comments.decline(DOC, c.id)
+    assert (d.status, d.outcome) == ("resolved", "declined")
+    assert git(ws.root, "log", "-1", "--format=%s").strip() == f"Decline {c.id} on {DOC}"
+    assert comments.decline(DOC, c.id) is None                     # already declined: nothing to do
+    u = comments.undecline(DOC, c.id)
+    assert (u.status, u.outcome) == ("resolved", None)
+    assert "outcome" not in yaml.safe_load(comment_file(ws, c.id).read_text())
+    e = comments.add(DOC, "Shorter.")
+    code, out, _ = cli(ws, "comment", "resolve", DOC, e.id, "--outcome", "declined", "--json")
+    assert code == 0 and json.loads(out)["comment"]["outcome"] == "declined"
+    with pytest.raises(BadInput, match="outcome must be"):
+        comments.resolve(DOC, e.id, outcome="maybe")
+
+
 def test_list_filters(ws, monkeypatch):
     assert json_cases.run_json(["new", "beta"], ws.env, ws.root)[0] == 0
     ids = iter(range(10))

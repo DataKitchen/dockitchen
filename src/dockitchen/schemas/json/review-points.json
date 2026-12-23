@@ -66,6 +66,10 @@
      "held": {
       "type": "boolean",
       "description": "the meta-reviewer would have picked it; it waits for a person"
+     },
+     "settled": {
+      "type": "boolean",
+      "description": "a revert on the current version took this point back (0.6.1): it stays out of a rebuild and a replay"
      }
     },
     "required": [

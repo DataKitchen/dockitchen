@@ -83,13 +83,13 @@ def test_clone_example_existing_folder_refused(example_url, home_env, capsys):
     assert code == 2 and "is not empty" in err and userconfig.load()["workspaces"] == {}
 
 
-def test_clone_example_failure_says_private(tmp_path, monkeypatch, capsys):
+def test_clone_example_failure_says_init(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DOCKITCHEN_EXAMPLE_URL", f"file://{tmp_path}/missing.git")
     code, _, err = run(capsys, "clone", "example-site")
     assert code == 2
     assert err.startswith("could not clone the example workspace: ")
-    assert err.strip().endswith("It is private until DocKitchen goes public; ask for access, or start your own "
-                                "with dockitchen init <folder>")
+    assert err.strip().endswith("Start your own with dockitchen init <folder>")
+    assert "is private" not in err and "ask for access" not in err
     assert userconfig.load()["workspaces"] == {}
 
 
