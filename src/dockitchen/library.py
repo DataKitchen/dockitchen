@@ -86,8 +86,11 @@ def _docs_rel() -> str:
 
 
 def _git(*args) -> str:
+    """A read: --no-optional-locks, so `git status` never refreshes the index under .git/index.lock while another
+    process (a job on another document) commits in the same clone, which would make that commit fail (0.6.2)."""
     try:
-        return subprocess.run(["git", "-C", str(_root()), *args], capture_output=True, text=True, check=True).stdout
+        return subprocess.run(["git", "--no-optional-locks", "-C", str(_root()), *args], capture_output=True, text=True,
+                              check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return ""
 

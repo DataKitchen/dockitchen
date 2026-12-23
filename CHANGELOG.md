@@ -12,6 +12,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   now runs the real claude-cli backend against a fake `claude` and fails if a web reviewer's call lacks them.
 - Fixed: MCP `job_status` said `running` on the first poll after a job finished, until the server's next pass over
   the queue (longer when that pass was busy). A status read now settles a job whose worker has ended.
+- Fixed: two jobs on different documents in one clone could break each other's commit: the library page's
+  `git status` refreshed the index under `.git/index.lock` while the other job committed, so that commit failed and
+  the job's next call stopped with "... are not committed". The library's git reads now take no optional locks.
 
 ## 0.6.1 (2026-12-23)
 

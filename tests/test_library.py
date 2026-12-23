@@ -49,3 +49,31 @@ def test_a_bad_loop_record_leaves_the_loop_line_out(doc):
         assert library.versions_of(doc_paths(D).root) == {}, bad
     f.write_text("- not\n- a mapping\n")
     assert library.versions_of(doc_paths(D).root) == {}
+
+
+def test_the_library_reads_git_without_taking_the_index_lock(tmp_path, monkeypatch):
+    """0.6.2: two jobs on one clone: one job's library page ran `git status`, which refreshes the index under
+    .git/index.lock, while the other committed under the sync lock; that commit failed ("index.lock: File exists") and
+    the next call refused ("... are not committed"). The library's reads take no optional lock, so they never write
+    the index."""
+    import os
+    import subprocess
+
+    from dockitchen import library
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+    git("init", "-q")
+    run = tmp_path / "docs" / "a" / "build" / "s1" / "runs" / "1"
+    run.mkdir(parents=True)
+    (run / "call.md").write_text("x\n")
+    git("add", "-A")
+    git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "one")
+    index = tmp_path / ".git" / "index"
+    os.utime(run / "call.md", (1, 1))           # stat changed, content not: a plain `git status` rewrites the index
+    before = index.stat().st_mtime_ns, index.stat().st_ino
+    monkeypatch.setattr(library, "_root", lambda: tmp_path)
+    monkeypatch.setattr(library, "_docs", lambda: tmp_path / "docs")
+    monkeypatch.setattr(library, "_TIMES", None)
+    assert "a" in library._all_times()
+    assert (index.stat().st_mtime_ns, index.stat().st_ino) == before
