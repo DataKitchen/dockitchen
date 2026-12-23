@@ -115,3 +115,51 @@ def test_two_data_dirs_at_once(tmp_path):
         pg.stop(b)
         _kill_postmaster(a)
         _kill_postmaster(b)
+
+
+def test_start_retries_a_failed_process_scan(monkeypatch):
+    """psutil can raise SystemError on macOS when a process exits during pgserver's scan; start tries again."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    calls = []
+
+    def get_server(data_dir, postgres_version):
+        calls.append(data_dir)
+        if len(calls) < pg.START_TRIES:
+            raise SystemError("<built-in function proc_cmdline> returned a result with an exception set")
+        return "server"
+
+    fake = SimpleNamespace(get_server=get_server)
+    assert pg._get_server(fake, Path("/x"), 16) == "server"
+    assert len(calls) == pg.START_TRIES
+
+    calls.clear()
+    fake.get_server = lambda data_dir, postgres_version: (calls.append(1), (_ for _ in ()).throw(SystemError("again")))
+    with pytest.raises(SystemError):
+        pg._get_server(fake, Path("/x"), 16)
+    assert len(calls) == pg.START_TRIES
+
+
+def test_a_retry_never_gets_the_half_made_handle_back():
+    """The failed attempt's handle stays in PostgresServer._instances (start() registers it before the scan); the retry
+    must start a new one, not return that handle with no postmaster info (seen on macOS CI)."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    data_dir = Path("/x/pgdata")
+    instances: dict = {}
+
+    def get_server(d, postgres_version):
+        if d in instances:
+            return instances[d]
+        instances[d] = "half-made"
+        if len(calls) == 0:
+            calls.append(1)
+            raise SystemError("proc_cmdline returned a result with an exception set")
+        instances[d] = "server"
+        return "server"
+
+    calls: list = []
+    fake = SimpleNamespace(get_server=get_server, PostgresServer=SimpleNamespace(_instances=instances))
+    assert pg._get_server(fake, data_dir, 16) == "server"

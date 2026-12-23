@@ -19,8 +19,13 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `comment resolve --outcome done|declined` (MCP `comment_resolve` `outcome`); `review_points` gives each point
   `settled`. A Rebuild's revise step records the comments it applied (`comments`).
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-23)
 
+- Fixed: in a new workspace, the starter meta-reviewer was never told how to answer, so a real model's picks were
+  not read and a review applied nothing. It now answers in `## Apply` and `## Rejected` sections. A workspace with its
+  own meta-reviewer was not affected.
+- Fixed: on a Mac, the first start of the built-in database could fail with "proc_cmdline returned a result with an
+  exception set" when another program exited at the wrong moment. The start now tries again, up to three times.
 - Fixed: on a Mac, the Claude Code model provider with a subscription sign-in answered "Not logged in": DocKitchen
   ran `claude` without `USER`, which Claude Code needs to find the sign-in in the keychain. A token in
   `CLAUDE_CODE_OAUTH_TOKEN` (servers) was not affected.

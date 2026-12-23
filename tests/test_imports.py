@@ -123,11 +123,13 @@ SRC = PKG.parent
 # 0.6 D1c: after an applied review, Your picks start from the person's applied list (`applied`) and say so (page behaviour only).
 # 0.6 D1a fix: the app's first load no longer draws the cards a second time when a refresh drew them first (page
 # behaviour only).
+# 0.6 D1a fix: an open "Run reviews?" question holds the panel's re-render until it is answered (page behaviour only).
 # 0.6.1 Changes in this step: the draft's tab lists each change paragraph by paragraph with its cause, folds unchanged
 # paragraphs, steps through them, and reverts one or the whole step (HOST.act 'revert', Undo); a settled point shows
 # "you removed it" and stays off; a revert step's box says what it took back.
+# 0.6.1: Changes in this step tab with paragraph diff and revert.
 ASSET_SHA256 = {
-    "flow_canvas.html": "8214ea1c79168a39573be5fcabd732aeb8ffc782478f4430b8059c7cd53cd654",
+    "flow_canvas.html": "315d3f17b7c1a10c95a15af1fcc34bc4a9a297132b0e0098f49c6f9c568c724b",
     "instructions.html": "345b3016ca993ec8a5aa188f0308d94a6b615a8bbd2268f0788987785d3cfc97",
     "library.html": "796224e2eab0b3674abbe77fabdcf47d3aa2ea9413495422108fb5ed9ba5221f",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
