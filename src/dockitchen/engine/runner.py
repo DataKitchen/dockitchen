@@ -32,7 +32,8 @@ from dockitchen.engine.personas import Persona, load_persona, run_check
 from dockitchen.engine.prompts import (TEMPLATE_ACTIONS, TEMPLATE_DIR, OutputError, build_prompt,
                             build_score_prompt,
                             build_judge_prompt,
-                            parse_output, validate_output)
+                            parse_output, validate_output, WEB_RULE)
+from dockitchen.engine.reviews import WEB_LIST, web_reviewers
 from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
 from dockitchen.engine.steps import Step, list_steps
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
@@ -385,8 +386,13 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
     model = model or _model(r.doc, r.step, persona)
     r.calls += 1
     try:
-        c = (backend.complete(system, user, model, read_dirs=read_dirs) if read_dirs
-             else backend.complete(system, user, model))
+        extra = {"read_dirs": read_dirs} if read_dirs else {}
+        if persona is not None and persona.web:     # only a backend that says it can (`web = True`) gets web=True
+            if not getattr(type(backend), "web", False):
+                raise BackendError(f"{getattr(backend, 'name', type(backend).__name__)} backend can't search the "
+                                   "web; use claude-cli for reviewers with a `web: true` line")
+            extra["web"] = True
+        c = backend.complete(system, user, model, **extra)
     except UsageLimitError:     # not a stop: the command exits 75 and a job pauses (backends/limits.py)
         raise
     except BackendError as e:
@@ -433,6 +439,32 @@ def _writer_check(r: _Run, persona: Persona, text: str) -> None:
 
 # -- actions ------------------------------------------------------------------
 
+_POINT = re.compile(r"^\s*(\d+[.)]|[-*])\s+\S")
+
+
+def apply_count(step: Step) -> int:
+    """How many review points an apply-review step applies: its `picks`, else its body's numbered or bulleted lines,
+    else its body's lines (one point per line, as apply_points sends them); 0 when it cannot tell."""
+    picks = (step.extra or {}).get("picks")
+    if isinstance(picks, list):
+        return len(picks)
+    lines = [ln for ln in str(step.body or "").splitlines() if ln.strip()]
+    marked = [ln for ln in lines if _POINT.match(ln)]
+    return len(marked) if marked else len([ln for ln in lines if not ln.rstrip().endswith(":")])
+
+
+def _phase(st: Step) -> None:
+    """A job's phase line before a writing step's model call (engine/progress.py)."""
+    from dockitchen.engine import progress
+    if st.action == "apply-review":
+        n = apply_count(st)
+        progress.phase("apply", f"Applying {n} point{'' if n == 1 else 's'}" if n else "Applying the points")
+    elif st.action == "draft":
+        progress.phase("draft", "Writing the draft" if st.scope == "document" else f"Writing {st.target or 'a part'}")
+    else:
+        progress.phase("revise", "Revising" if st.scope == "document" else f"Revising {st.target or 'a part'}")
+
+
 def _text_action(r: _Run, backend) -> Document:
     st = r.step
     _check_target(r)
@@ -441,18 +473,21 @@ def _text_action(r: _Run, backend) -> Document:
     seed = doc_paths(r.doc).seed
     previous = latest_document(r.doc, st.id) if st.action == "draft" else None
     reviews = None
+    web = set()
     if st.action == "apply-review":
         reviews = _review_texts(r.doc, st.from_review)
         if reviews is None:
             raise RuntimeError(f"review {st.from_review} has not run")
+        web = web_reviewers(latest_run(r.doc, st.from_review))
     if st.action == "draft" and st.scope == "section" and st.target in r.parent.ids():
         raise _Stopped("output-error", f"section {st.target} already exists in the parent; "
                                        "use revise or rewrite")
     prompt = build_prompt(st, r.parent, persona.text, previous,
                           seed.read_text() if seed.exists() else "", reviews, shape=template_shape(r.doc, st),
-                          examples=template_examples(r.doc, st))
+                          examples=template_examples(r.doc, st), web=web)
     r.prompt = _prompt_md(prompt.system, prompt.user)
     (r.run_dir / "prompt.md").write_text(r.prompt)
+    _phase(st)
     c = _call(r, backend, prompt.system, prompt.user)
     r.output = c.text
     (r.run_dir / "output.md").write_text(c.text)
@@ -496,7 +531,10 @@ def _review(r: _Run, backend) -> Document:
     _check_target(r)
     (r.run_dir / "reviews").mkdir()
     prompts, index = [], ["Reviews:", ""]
-    for persona in _personas(r):
+    from dockitchen.engine import progress
+    personas = _personas(r)
+    n_model, k = sum(1 for p in personas if not p.engine), 0
+    for persona in personas:
         name = persona.ref.split("/", 1)[1]
         if persona.engine:
             prompts.append(f"# Reviewer: {name}\n\n(no model call: engine {persona.engine})\n")
@@ -516,9 +554,16 @@ def _review(r: _Run, backend) -> Document:
                      + "\n".join(f"- {iid}: {p}" for iid, p in images))
             read_dirs = sorted({str(Path(p).parent) for _, p in images})
             r.lines.append(f"{name}: {len(images)} image(s) readable in {', '.join(read_dirs)}")
+        if persona.web:
+            user += WEB_RULE
+            r.lines.append(f"{name}: may search and read the public web; its points wait for a person")
+            with (r.run_dir / "reviews" / WEB_LIST).open("a") as f:
+                f.write(name + "\n")
         prompts.append(f"# Reviewer: {name}\n\n" + _prompt_md(prompt.system, user))
         r.prompt = "\n".join(prompts)
         (r.run_dir / "prompt.md").write_text(r.prompt)
+        k += 1
+        progress.phase("review", f"Reviewing ({k} of {n_model})")
         c = _call(r, backend, prompt.system, user, read_dirs, persona)
         try:
             text, notes = parse_output(st, c.text)
@@ -666,6 +711,8 @@ def _score(r: _Run, backend) -> Document:
     user = build_score_prompt(rubric.text, scorer.text, shown).user
     r.prompt = _prompt_md(scorer.text, user)
     (r.run_dir / "prompt.md").write_text(r.prompt)
+    from dockitchen.engine import progress
+    progress.phase("score", "Scoring")
     c = _call(r, backend, scorer.text, user)
     r.output = c.text
     (r.run_dir / "output.md").write_text(c.text)
@@ -773,6 +820,8 @@ def _judge(r: _Run, backend) -> Document:
         prompts.append(f"## Order: {order}\n\n{_prompt_md(judge.text, user)}")
         r.prompt = "\n".join(prompts)
         (r.run_dir / "prompt.md").write_text(r.prompt)
+        from dockitchen.engine import progress
+        progress.phase("judge", "Comparing versions")
         c = _call(r, backend, judge.text, user)
         raws.append(f"## Order: {order}\n\n{c.text}\n")
         r.output = "\n".join(raws)
@@ -841,8 +890,11 @@ def _edit(r: _Run) -> Document:
         if target_el.kind == "heading" and lead:     # `### X` on a heading sets its level (2026-12-18): the only way
             level = len(lead.group(1))               # to fix an import that flattened every section to one level
         new = [Element(st.target, target_el.kind, level, text)]
-    elif st.extra.get("remove") and not body and target_el.kind == "image" and not _SUB_RE.fullmatch(st.target):
-        new = []        # `dockitchen remove-image` (0.2.10): only a step recorded with `remove: true` takes it out
+    elif (st.extra.get("remove") and not body and target_el.kind in ("image", "paragraph")
+          and not _SUB_RE.fullmatch(st.target)):
+        # `dockitchen remove-image` (0.2.10), `remove-slot` (0.6) on a paragraph that was only slots: only a step
+        # recorded with `remove: true` takes it out
+        new = []
     else:
         new = Document.parse(body).elements or [Element("", "paragraph", None, "")]
         for e in new:

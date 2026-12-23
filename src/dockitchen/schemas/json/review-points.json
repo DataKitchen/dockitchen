@@ -54,6 +54,18 @@
      "picked": {
       "type": "boolean",
       "description": "the meta-reviewer picked it"
+     },
+     "web": {
+      "type": "boolean",
+      "description": "its reviewer read web pages (a `web: true` line): never applied on its own"
+     },
+     "needs_person": {
+      "type": "boolean",
+      "description": "only a person's pick applies it (true for a web reviewer's point)"
+     },
+     "held": {
+      "type": "boolean",
+      "description": "the meta-reviewer would have picked it; it waits for a person"
      }
     },
     "required": [
@@ -71,6 +83,13 @@
     "type": "string"
    },
    "description": "the meta-reviewer's picked lines (empty: no meta-review)"
+  },
+  "held": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the meta-reviewer's picks that wait for a person (they name a web reviewer's point)"
   }
  },
  "required": [

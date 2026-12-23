@@ -58,7 +58,7 @@ def _prose(text: str) -> str:
                 break
     for ln in lines:
         s = ln.strip()
-        if not s or s.startswith("#") or re.match(r"(sees-images|engine|model)\s*:", s, re.I):
+        if not s or s.startswith("#") or re.match(r"(sees-images|web|engine|model)\s*:", s, re.I):
             continue
         return _short(s)
     return ""

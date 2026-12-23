@@ -9,7 +9,10 @@
 
    A destination whose `how` is `local-site` (0.5.3, the demo site on this computer) opens a blank tab in the click
    that sends the publish (a tab opened later would be blocked as a popup); when the publish is done the tab goes to
-   the page's address, when it fails the tab closes. The box then says so, with an "Open your page" link. */
+   the page's address, when it fails the tab closes. The box then says so, with an "Open your page" link.
+
+   A destination refused for an open slot (0.6) shows "Remove the slot (no model call)" per paragraph, with the
+   sentences it would take out: POST /api/docs/<doc>/slot.remove records it as a hand edit and the box checks again. */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -91,6 +94,19 @@
       fx.disabled = !!p.fixing;
       fx.onclick = function (ev) { ev.preventDefault(); fix(p, d); };
       txt.append(fx);
+    }
+    if (d.slots && !p.info.running && !p.info.read_only) {   // 0.6: take an open slot out, no model call
+      d.slots.forEach(function (s) {
+        var sb = el('div', 'pubslot'), many = d.slots.length > 1;
+        var rm = el('button', 'btn sm pubrmslot', (s.kind === 'image' ? 'Remove the placeholder' : 'Remove the slot')
+          + (many ? ' in ' + s.id : '') + ' (no model call)');
+        rm.type = 'button'; rm.dataset.f = 'rmslot-' + s.id;
+        rm.disabled = !!p.removing;
+        rm.onclick = function (ev) { ev.preventDefault(); removeSlot(p, s); };
+        sb.append(rm);
+        if (s.removes && s.removes.length) sb.append(el('span', 'takes', 'Takes out: ' + s.removes.join(' ')));
+        txt.append(sb);
+      });
     }
     if (d.copy) txt.removeChild(txt.querySelector('.pubchecks'));
     if (d.preview) txt.append(linkedin(d.preview));
@@ -272,6 +288,20 @@
     });
   }
 
+  // 0.6: a hand edit (an edit step, no model call) that takes the slot's sentence out; the box then checks again
+  function removeSlot(p, s) {
+    p.removing = true; p.note = null; p.error = null; p.confirming = false; draw(p);
+    DK.api('/api/docs/' + enc(p.doc) + '/slot.remove', { method: 'POST', body: { target: s.id, step: p.info.step } }).then(function () {
+      p.removing = false;
+      p.note = 'Took the ' + (s.kind === 'image' ? 'placeholder' : 'slot') + ' out of ' + s.id + ' as a hand edit. It shows in the history.';
+      DK.emit('doc', { doc: p.doc });      // the bar and the canvas follow; the box reloads on it
+      reload(p);
+    }, function (e) {
+      p.removing = false; p.error = (e && e.error) || 'The slot was not removed. Try again.';
+      draw(p);
+    });
+  }
+
   function reload(p) {
     return DK.api(url(p)).then(function (info) {
       if (P !== p) return;
@@ -313,6 +343,7 @@
 
   function open(doc, payload) {
     if (P) close();
+    if (DK.docConfirmCancel) DK.docConfirmCancel();    // a confirm still waiting (Rebuild with these changes?) is cancelled
     var view = DK.docView, node = el('aside', 'ac pubpanel'), head = el('div', 'ih'), row = el('div', 'row');
     var h2 = el('h2', null, 'Publish'), x = el('button', 'btn sm', 'Close');
     h2.tabIndex = -1; h2.id = 'pub-title';

@@ -423,7 +423,7 @@ def test_cancel_from_panel_and_docbar(page, jproc, jws, blocking, monkeypatch):
     job2 = blocked_job(jws, blocking, tool="review")
     reload(page, jproc, "/docs/alpha")
     page.wait_for_selector("#c-jprog:not([hidden])")
-    assert re.fullmatch(r"\d+% · about \d+ (min|s) left", page.inner_text("#c-jprog"))
+    assert re.fullmatch(r"\d+% · Revising · about \d+ (min|s) left", page.inner_text("#c-jprog"))
     assert page.get_attribute("#c-jcancel", "aria-label") == "Cancel review"
     assert page.is_visible("#c-jcancel")
     page.click("#c-jcancel")
@@ -434,6 +434,31 @@ def test_cancel_from_panel_and_docbar(page, jproc, jws, blocking, monkeypatch):
     while "dropped" not in jobs.status(job2, jws.root) and time.monotonic() < end:     # the bar hides at "cancelled"
         time.sleep(0.05)
     assert jobs.status(job2, jws.root)["status"] == "cancelled" and steps(jws) == before
+
+
+def test_phase_shows_and_the_countdown_goes_while_points_are_applied(page, jproc, jws):
+    """0.6.0: a review job names its phase in the panel and the document bar; while the meta-reviewer's picks are
+    applied (or once the estimate has run out) there is no "about N left", only the phase."""
+    ph = "dockitchen-progress: phase "
+    reviewing = hand_job(jws.root, log=f"{ph}review Reviewing (1 of 3)\n" + lines(30) + f"{ph}review Reviewing (2 of 3)\n",
+                         estimate=5)
+    reload(page, jproc)
+    open_panel(page)
+    r = row(page, reviewing)
+    assert r.locator(".l3 span").inner_text() == "Reviewing (2 of 3) · 1 of 5 model calls done"
+    assert re.fullmatch(r"20%, Reviewing \(2 of 3\) · about \d+ (min|s) left", r.locator(".pbar").get_attribute("aria-valuetext"))
+    release()
+    shutil.rmtree(jws.root / jobs.DIR, ignore_errors=True)
+    applying = hand_job(jws.root, log=lines(80, 20) + f"{ph}apply Applying 4 points\n", estimate=3)
+    reload(page, jproc, "/docs/alpha")
+    page.wait_for_selector("#c-jprog:not([hidden])")
+    assert page.inner_text("#c-jprog") == "66% · Applying 4 points"
+    open_panel(page)
+    r = row(page, applying)
+    assert r.locator(".l1 .r").inner_text() == "Running"
+    assert r.locator(".l3 span").inner_text() == "Applying 4 points · 2 of 3 model calls done"
+    assert r.locator(".pbar").get_attribute("aria-valuetext") == "66%, Applying 4 points"
+    page.keyboard.press("Escape")
 
 
 def test_counts_update_on_events(app, jws):

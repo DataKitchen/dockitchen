@@ -178,7 +178,7 @@
     { id: 'review', nav: 'Review and change', title: 'Review and change', build: function (s) {
       s.append(
         P('**Review this draft** sits at the top of every draft. It sends the draft to every reviewer on the panel. A meta-reviewer then reads all the reviews, picks the points worth applying and makes a new version from them. The bar says what it costs in model calls, and it asks first.'),
-        P('Open the review box to see every point and the ones the meta-reviewer picked. Picks on a review that is already applied do not change in the app. Ask Claude to change them.'),
+        P('Open the review box to see every point and the ones the meta-reviewer picked. After the meta-reviewer applies its picks, you can still switch points on or off and press Rebuild: the apply step reruns from the review with exactly your list. Once the draft has changed after that, ask Claude to change them.'),
         P('When the template\'s `review.meta.auto` is `false` (or the document\'s `auto_meta`), **Review this draft** still runs the meta-reviewer after the reviewers, so its picks start switched on; only applying them waits for **Rebuild**. Switch any point on or off, then press **Rebuild (N picks)** in the top bar. The rebuild applies exactly the points you left on.'),
         H3('Edits and comments'),
         P('On the latest draft, click into the text to edit it, or press **Comment** beside a paragraph. Hand edits need no model call. With changes waiting, the button reads **Rebuild (N changes)**. It asks "Rebuild with these changes?" first, then makes a new version and reruns the steps after it.'),
@@ -232,8 +232,8 @@
     { id: 'claude-code', nav: 'Use it from Claude Code', title: 'Use it from Claude Code', build: function (s) {
       s.append(
         P('Claude Code works on this server\'s documents through its MCP tools. Add the server once:'),
-        UL(['**With the plugin**, which also teaches Claude the DocKitchen rules (it asks before spending model calls, and never picks review points for you). Install it, set `DOCKITCHEN_URL` in your shell profile, and restart Claude Code:']),
-        PRE(['claude plugin marketplace add DataKitchen/dockitchen', 'claude plugin install dockitchen@dockitchen', 'export DOCKITCHEN_URL=' + location.origin], 'Plugin install commands'),
+        UL(['**With the plugin**, which also teaches Claude the DocKitchen rules (it asks before spending model calls, and never picks review points for you). Install it and restart Claude Code. In a Claude Code session, `/plugin install` asks for the server address: give it `' + location.origin + '`. From your shell:']),
+        PRE(['claude plugin marketplace add DataKitchen/dockitchen', 'claude plugin install dockitchen@dockitchen --config server_url=' + location.origin], 'Plugin install commands'),
         P('To update the plugin later, then restart Claude Code:'),
         PRE(['claude plugin marketplace update dockitchen', 'claude plugin update dockitchen@dockitchen'], 'Plugin update commands'),
         UL(['**Without the plugin:** `claude mcp add --transport http dockitchen ' + MCP_URL + '`. Add `--scope project` to write it to the project\'s `.mcp.json`.']),

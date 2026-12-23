@@ -6,6 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/dockitchen)](https://pypi.org/project/dockitchen/)
 [![Python](https://img.shields.io/pypi/pyversions/dockitchen)](https://pypi.org/project/dockitchen/)
 [![License](https://img.shields.io/github/license/DataKitchen/dockitchen)](https://github.com/DataKitchen/dockitchen/blob/main/LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DataKitchen/dockitchen/badge)](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen)
 
 Yes, this is an AI writing machine. Here's what keeps it from producing slop.
 
@@ -20,6 +21,9 @@ set of checks for a whole team writing with AI.
 ![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
 
 ## Try it in five minutes
+
+You need an AI key from Anthropic, OpenAI or Google Gemini, or Claude Code signed in on this computer. DocKitchen
+does not run without one.
 
 Open a terminal and paste one line.
 
@@ -48,6 +52,13 @@ it. Already use Python? `uv tool install --python 3.12 dockitchen` works too, or
 
 More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockitchen/how-to/install-on-your-laptop/).
 
+## What leaves your computer
+
+Your text, templates and prompts go only to the AI provider you choose. DocKitchen sends no telemetry: no usage data,
+no crash reports, no update check. It talks only to the places you set up, such as your AI provider, a Git remote or a
+publishing destination. A reviewer you give a `web: true` line is the exception: it searches the web and reads pages
+from your computer or server, guided by the document's text. See [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+
 ## What makes it different
 
 - **Templates carry the rules.** A template holds the structure, the house voice, the checks a page must pass and
@@ -65,9 +76,10 @@ More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockit
 - **On your laptop:** `dockitchen start` runs it for you alone, with the web app in your browser.
 - **For a team:** the same program runs as a server your team signs in to, with a shared Git repo for the documents.
   See [Running a server](https://datakitchen.github.io/dockitchen/server/).
-- **From Claude Code:** connect it to the server's MCP with
-  `claude mcp add --transport http dockitchen https://<your-server>/mcp`, sign in through the link it gives, and ask
-  in chat: "new answer page about our pricing", "have the reviewers look at it". See
+- **From Claude Code:** install the plugin with `/plugin marketplace add DataKitchen/dockitchen` and
+  `/plugin install dockitchen@dockitchen`, and give it your server's address when it asks (or, without the plugin,
+  `claude mcp add --transport http dockitchen https://<your-server>/mcp`). Sign in when the browser opens on the first
+  call, and ask in chat: "new answer page about our pricing", "have the reviewers look at it". See
   [Use it from Claude Code](https://datakitchen.github.io/dockitchen/how-to/use-it-from-ai-tools/).
 
 ## What it fits
@@ -90,8 +102,13 @@ try another version.
 ## Links
 
 - [Documentation](https://datakitchen.github.io/dockitchen/)
+- [Get help](https://datakitchen.github.io/dockitchen/how-to/get-help/): ask in
+  [Discussions](https://github.com/DataKitchen/dockitchen/discussions), report bugs in
+  [Issues](https://github.com/DataKitchen/dockitchen/issues). See
+  [SUPPORT.md](https://github.com/DataKitchen/dockitchen/blob/main/SUPPORT.md).
 - [Start from the example workspace](https://datakitchen.github.io/dockitchen/how-to/start-from-the-example/)
-- [Contributing](https://github.com/DataKitchen/dockitchen/blob/main/CONTRIBUTING.md)
+- [Contributing](https://github.com/DataKitchen/dockitchen/blob/main/CONTRIBUTING.md) and the
+  [Code of Conduct](https://github.com/DataKitchen/dockitchen/blob/main/CODE_OF_CONDUCT.md)
 - [Security](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md): what DocKitchen touches, and how to
   report a problem. It sends no telemetry.
 - [Changelog](https://github.com/DataKitchen/dockitchen/blob/main/CHANGELOG.md)

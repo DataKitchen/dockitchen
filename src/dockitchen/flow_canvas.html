@@ -639,6 +639,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   const APP = document.documentElement.dataset.host === 'app';
   const claudeHost = { mode: 'claude', readOnly: false, openOn: null };   // claude.ai: the page's store, as before
   let HOST = APP ? null : claudeHost;          // app mode: window.__DK_HOST__, read at start-up (after host.js ran)
+  // D1a (0.6): a job on this document, wherever it started (the draft page's Write it, Jobs, chat), reaches here as
+  // HOST.wait: the canvas says so (waitChanged), and the host refuses actions that make steps until it ends (doc.js).
+  // Text edits and comments stay open: they wait as unsent changes for the next Rebuild.
+  const jobRuns = () => !!(APP && HOST && HOST.wait);
   const hostCan = (name) => !!(APP && HOST && HOST.can && HOST.can(name));
   const CVL = Object.create(null);                              // DKCanvas listeners: panel-open, panel-close, data, changes
   const cvEmit = (type, data) => (CVL[type] || []).slice().forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } });
@@ -1006,8 +1010,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (collapsedFor === D.doc) return;
     collapsedFor = D.doc; collapsed = true;
   }
+  function clearWorld() { world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren(); }
   function rerender() {
-    world.querySelectorAll('.card, .frame, .scis, .foldbtn, .lanebtn').forEach((x) => x.remove()); svg.replaceChildren();
+    clearWorld();
     build(); badges(); stepStrip();
     if (cur) { const c = document.querySelector(`.card[data-id="${CSS.escape(cur.n.id)}"]`); if (c) c.classList.add('sel'); }
   }
@@ -1775,7 +1780,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const tabs = document.getElementById('itabs'); tabs.replaceChildren();
     (n.tabs || []).forEach((t, i) => { const b = el('button', null, t.label); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'ibody'); b.onclick = () => show(n, i); tabs.append(b); });
     show(n, 0); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
-    cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null });
+    if (!quiet) document.getElementById('confirm').hidden = true;   // a box opened now cancels a Rebuild confirm still waiting
+    cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null, quiet: !!quiet });
   }
   // Writers do not need file paths (Task 48e): the meta line is "Step 2 · Input", and the box's files (its own, the one
   // a comment on this tab changes) sit behind the header's Details toggle, closed by default and remembered per browser.
@@ -1834,7 +1840,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const what = lockedNode(n) ? 'Being deleted: read only until Claude has committed it.'
       : n.kind === 'publish' ? 'Pick where the latest draft goes. Claude does the publish and records it below.'
       : n.stale ? 'This box was made with the earlier brief. Read only.'
-      : isMeta ? 'Switch points on or off in Your picks, then press Rebuild. Its apply step reruns with exactly your list.'
+      : isMeta ? 'Switch points on or off in Your picks, then press Rebuild. Its apply step reruns from the review with exactly your list.'
       : !edit ? 'Read only. To change it, comment on the box it came from.'
       : edit === 'revise' ? (canEdit ? 'Click the text to edit · Comment beside any paragraph · Rebuild makes a new version.'
         : 'Press Comment beside a paragraph to comment. On Rebuild your comments become a revise step on this post.')
@@ -1867,15 +1873,24 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // Saved in metapicks/<meta box id> as {flips: {key: true|false}}; only flips that differ from the meta-reviewer count.
   let METAPICKS = {};
   const mkey = (n) => (n.id + '@' + (n.run || '')).replace(/[^A-Za-z0-9_-]/g, '_');
-  function isOn(n, p) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; return p.key in f ? f[p.key] : p.picked; }
+  // A point starts as the current version has it: in the person's own applied list (`applied`, after a Rebuild of
+  // their picks), else as the meta-reviewer picked it.
+  const base = (p) => typeof p.applied === 'boolean' ? p.applied : p.picked;
+  function isOn(n, p) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; return p.key in f ? f[p.key] : base(p); }
+  function swWord(p, on) {   // changed now or in the person's applied list: theirs; else as the meta-reviewer left it
+    if (on !== base(p) || base(p) !== p.picked) return on ? 'you added it' : 'you removed it';
+    if (p.needs_person) return 'needs a person';   // a web reviewer's point: never applied on its own
+    return p.picked ? 'meta picked' : 'meta skipped';
+  }
+  const swBadge = (p, on) => { const w = swWord(p, on); return w.charAt(0).toUpperCase() + w.slice(1); };
   function metaChanges() {
     let k = 0;
-    for (const n of (D ? D.nodes : [])) if (n.points && !lockedNode(n)) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; for (const p of n.points) if (p.key in f && f[p.key] !== p.picked) k++; }
+    for (const n of (D ? D.nodes : [])) if (n.points && !lockedNode(n)) { const f = (METAPICKS[mkey(n)] || {}).flips || {}; for (const p of n.points) if (p.key in f && f[p.key] !== base(p)) k++; }
     return k;
   }
   function flip(n, p, on) {    // one switch state for a review point, shared by the meta box and the review box
     const before = Object.assign({}, (METAPICKS[mkey(n)] || {}).flips || {}), flips = Object.assign({}, before);
-    if (on === p.picked) delete flips[p.key]; else flips[p.key] = on;
+    if (on === base(p)) delete flips[p.key]; else flips[p.key] = on;
     METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips });   // show it now; the snapshot confirms it
     if (APP) keepLocal(); else DB.collection('metapicks').doc(mkey(n)).set({ doc: D.doc, node: n.id, run: n.run || '', step: stepKey(n.id), apply_step: n.apply_step || '', flips, by: ME || '', at: new Date().toISOString() })
       .catch((e) => { METAPICKS[mkey(n)] = Object.assign({}, METAPICKS[mkey(n)] || {}, { flips: before }); banner('err', 'Not saved' + (e && e.code ? ' (' + e.code + ')' : '') + '. You may need edit access.'); if (cur) show(cur.n, cur.i, true); refreshButton(); });
@@ -1883,12 +1898,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function switchList(n) {
     const box = el('div', 'sw');
-    const ch = n.points.filter((p) => isOn(n, p) !== p.picked).length;
-    box.append(el('p', 'swhelp', 'Switched on points go into the next version. The meta-reviewer\'s picks start on; switch any point on or off, then press Rebuild. ' + (ch ? ch + ' change' + (ch > 1 ? 's' : '') + ' from its picks so far.' : '')));
+    const ch = n.points.filter((p) => isOn(n, p) !== base(p)).length, yours = n.points.some((p) => typeof p.applied === 'boolean');
+    box.append(el('p', 'swhelp', 'Switched on points go into the next version. ' + (yours ? 'Your last picks start on' : 'The meta-reviewer\'s picks start on')
+      + '; switch any point on or off, then press Rebuild. ' + (n.apply_step ? 'Its apply step reruns from the review with exactly your list. ' : '')
+      + (ch ? ch + ' change' + (ch > 1 ? 's' : '') + ' so far.' : '')));
     let lastRev = null;
     for (const p of n.points) {
       if (p.reviewer !== lastRev) { box.append(el('h3', null, p.reviewer.charAt(0).toUpperCase() + p.reviewer.slice(1))); lastRev = p.reviewer; }
-      const on = isOn(n, p), row = el('div', 'swrow' + (on ? ' on' : '') + (on !== p.picked ? ' changed' : ''));
+      const on = isOn(n, p), row = el('div', 'swrow' + (on ? ' on' : '') + (on !== base(p) ? ' changed' : ''));
       const lab = el('label', 'swtoggle'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = on; cb.id = 'sw-' + p.key.replace(':', '-');
       cb.disabled = !writable() || !!n.stale || lockedNode(n); cb.setAttribute('aria-label', (on ? 'Remove ' : 'Apply ') + p.reviewer + ' point ' + p.num);
       cb.onchange = () => flip(n, p, cb.checked);
@@ -1897,8 +1914,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       const head = el('div', 'swhead');
       if (p.sev) head.append(el('span', 'sev sev-' + p.sev, p.sev));
       head.append(el('b', null, p.reviewer + ' ' + p.num));
-      head.append(el('span', 'swstate', on !== p.picked ? (on ? 'you added it' : 'you removed it') : (p.picked ? 'meta picked' : 'meta skipped')));
+      head.append(el('span', 'swstate', swWord(p, on)));
       main.append(head, el('div', 'swtext', p.text));
+      if (p.needs_person) main.append(el('div', 'swnote', 'From a reviewer that read web pages: never applied on its own. Check it, then switch it on to apply it.' + (p.held ? ' The meta-reviewer would have picked it.' : '')));
       if (p.picked && p.apply) main.append(el('div', 'swnote', 'Meta-reviewer\'s instruction: ' + p.apply));
       else if (p.reason) main.append(el('div', 'swnote', 'Why it skipped it: ' + p.reason));
       row.append(main); box.append(row);
@@ -2014,7 +2032,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   // ---- Inline editing (2026-12-01) ----
   // The latest draft's paragraphs, headings and title are contenteditable. Each changed block is one doc in the page's
   // "edits" collection: {doc, node, step, run, pid, scope, base, text, by, at, status}; base and text are Markdown.
-  // Unfocused, an edited block shows a word diff against the draft (green = added, red strikethrough = removed).
+  // Unfocused, an edited block shows a word diff against the draft (green = added, red strikethrough = removed;
+  // a block mostly rewritten shows its old text struck through, then the new, each whole: see diffView).
   // On Rebuild each edit becomes an `edit` step (no model call); see the canvas procedure.
   let EDITS = [], pendingShow = false;
   const EDITOLD = {};
@@ -2081,10 +2100,26 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       else if (L[i + 1][j] >= L[i][j + 1]) ops.push(['del', A[i++]]); else ops.push(['ins', B[j++]]);
     }
     while (i < N) ops.push(['del', A[i++]]); while (j < M) ops.push(['ins', B[j++]]);
-    const frag = document.createDocumentFragment(); let prev = null, leaf = null;
-    for (const [op, tk] of ops) {
+    const frag = document.createDocumentFragment();
+    // most of the block rewritten (fewer than half its words kept): the old text struck through, then the new one, each
+    // whole. A word diff of a rewrite keeps the small words both share ("a", "the") and reads as a jumble.
+    const words = (T) => T.filter((x) => x.t !== '¶').length, kept = ops.filter(([op, tk]) => op === 'eq' && tk.t !== '¶').length;
+    if (kept * 2 < Math.max(words(A), words(B))) {
+      if (N) { const d = el('del', 'ed-del'); d.title = title; d.append(inlineText(oldSrc)); frag.append(d); }
+      if (N && M) frag.append(' ');
+      if (M) { const m = el('mark', 'ed-ins'); m.title = title; m.append(inlineText(newSrc)); frag.append(m); }
+      return frag;
+    }
+    // a small edit, word by word: each changed stretch shows its old words, then its new words (not interleaved)
+    const runs = []; for (let k = 0; k < ops.length;) {
+      if (ops[k][0] === 'eq') { runs.push(ops[k++]); continue; }
+      const run = []; while (k < ops.length && ops[k][0] !== 'eq') run.push(ops[k++]);
+      runs.push(...run.filter((o) => o[0] === 'del'), ...run.filter((o) => o[0] === 'ins'));
+    }
+    let prev = null, leaf = null;
+    for (const [op, tk] of runs) {
       if (tk.t === '¶') { if (op === 'del') frag.append(el('del', 'ed-del', '¶')); else frag.append(el('br'), el('br')); prev = null; continue; }
-      const sp = tk.sp && frag.childNodes.length ? ' ' : '';
+      const sp = (tk.sp || (prev && prev.op === 'del' && op === 'ins')) && frag.childNodes.length ? ' ' : '';   // "old new", never "oldnew"
       if (prev && prev.op === op && prev.f === tk.f) { if (leaf) leaf.append(sp + tk.t); else frag.append(sp + tk.t); continue; }
       if (sp) frag.append(' ');
       const chain = (tk.f ? tk.f.split('|') : []).map(fmtEl);
@@ -2184,7 +2219,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function editCountLine() { const s = document.querySelector('#cstate .edc'), k = cur ? openEdits().filter((e) => e.node === key(cur.n)).length : 0;
     if (s && k) s.textContent = k + (k > 1 ? ' paragraphs' : ' paragraph') + ' edited'; else if (cur && !!k !== !!s) { pendingShow = true; setTimeout(safeShow, 0); } }
-  const editing = () => { const a = document.activeElement; return !!(a && a.isContentEditable && a.closest('#ibody')) || BUB.busy || !!document.querySelector('#ibody .cform'); };   // an open comment box also holds re-renders
+  const editing = () => { const a = document.activeElement; return !!(a && a.isContentEditable && a.closest('#ibody')) || BUB.busy || !!document.querySelector('#ibody .cform, #ibody .revconfirm:not([hidden])'); };   // an open comment box, and Run reviews' open question, also hold re-renders
   function safeShow() { if (!cur) return; if (editing()) { pendingShow = true; return; } pendingShow = false; show(cur.n, cur.i, true); }
 
   // the selection bubble: Bold, Italic, Link, Comment; only while words are selected on a draft
@@ -2511,14 +2546,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       cb.disabled = !!meta.stale; cb.setAttribute('aria-label', (on ? 'Leave out ' : 'Put in the next version: ') + mp.reviewer + ' point ' + mp.num);
       cb.onclick = (e) => e.stopPropagation(); cb.onchange = () => flip(meta, mp, cb.checked);
       lab.append(cb, el('span', 'knob'));
-      const st = el('span', 'metabadge' + (on ? '' : ' no'), on !== mp.picked ? (on ? 'You added it' : 'You removed it') : (mp.picked ? 'Meta picked' : 'Meta skipped'));
+      const st = el('span', 'metabadge' + (on ? '' : ' no'), swBadge(mp, on));
       b.insertBefore(st, b.firstChild); tools.append(lab);
       if (on) b.classList.add('picked');
       tools.append(btn); b.append(tools); return;
     }
     if (edit === 'pick' && /^point /.test(b.dataset.pid) && Array.isArray(tabObj.picked)) {
       const num = Number(b.dataset.pid.replace('point ', ''));
-      const mb = el('span', 'metabadge' + (tabObj.picked.includes(num) ? '' : ' no'), tabObj.picked.includes(num) ? 'Meta picked' : 'Meta skipped');
+      const mb = el('span', 'metabadge' + (tabObj.picked.includes(num) ? '' : ' no'), tabObj.needs_person ? 'Needs a person' : tabObj.picked.includes(num) ? 'Meta picked' : 'Meta skipped');
       b.insertBefore(mb, b.firstChild);
     }
     if (edit === 'pick' && /^point /.test(b.dataset.pid)) {
@@ -2562,12 +2597,15 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       cf.replaceChildren(el('span', null, 'Run ' + (revs.length ? plural(revs.length, 'reviewer') : 'every reviewer') + (auto || APP ? ' and the meta-review' : '')
         + ' on the draft after ' + (n.step_label || step).toLowerCase() + '? ' + cost[0].toUpperCase() + cost.slice(1) + '.'));
       const yes = el('button', 'btn pri', 'Yes, run reviews'), no = el('button', 'btn', 'Cancel'); yes.type = no.type = 'button';
-      no.onclick = () => { cf.hidden = true; go.focus(); };
+      const answered = () => { cf.hidden = true; if (pendingShow) safeShow(); };   // a refresh held while it asked redraws now
+      no.onclick = () => { answered(); if (go.isConnected) go.focus(); };
       yes.onclick = async () => {
         yes.disabled = go.disabled = true; yes.textContent = 'Sending…';
         if (APP) {   // the app runs it as a job; the canvas refreshes when its steps land
-          if (await appAct('review', { step })) cf.hidden = true;
-          yes.disabled = go.disabled = false; yes.textContent = 'Yes, run reviews'; return;
+          const ok = await appAct('review', { step });
+          yes.disabled = go.disabled = false; yes.textContent = 'Yes, run reviews';
+          if (ok) answered();
+          return;
         }
         const req = { doc: D.doc, step, node: key(n), reviewers: revs, status: 'requested', by: ME || '', at: new Date().toISOString() };
         let ref = null;
@@ -2812,7 +2850,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const edBox = {}; for (const e of eds) { const k = e.node.split('@')[0]; edBox[k] = (edBox[k] || 0) + 1; }
     for (const [k, c] of Object.entries(edBox)) { const li = el('li'); li.append(el('b', null, title(k)), document.createTextNode(': ' + c + ' hand edit' + (c > 1 ? 's' : '') + ' (no model call)')); ul.append(li); }
     for (const n of D.nodes) if (n.points && !lockedNode(n)) {
-      const f = (METAPICKS[mkey(n)] || {}).flips || {}, ch = n.points.filter((p) => p.key in f && f[p.key] !== p.picked);
+      const f = (METAPICKS[mkey(n)] || {}).flips || {}, ch = n.points.filter((p) => p.key in f && f[p.key] !== base(p));
       if (ch.length) { const li = el('li'); li.append(el('b', null, (n.step_label || '') + ' meta-reviewer picks'), document.createTextNode(': ' + ch.filter((p) => f[p.key]).length + ' added, ' + ch.filter((p) => !f[p.key]).length + ' removed. ' + (n.apply_step ? 'Its apply step reruns with your list, then the steps after it.' : ''))); ul.append(li); }
     }
     // rough cost: one call per changed draft or review round, plus every model call in the steps after the earliest change
@@ -2998,12 +3036,15 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   document.getElementById('help').onclick = () => welcome(true);
   function appBoot() {
     HOST.data().then((d) => {
+      // a doc event's data can land first (appData drew it, and it is the newer): drawing this too would put every
+      // card on the canvas twice
+      if (D && D.nodes && D.nodes.length) return;
       D = d; window.DK_WAKE_CHANNEL = d.wake_channel || window.DK_WAKE_CHANNEL || ''; window.DK_WAKE_OWNER = d.wake_owner || '';
       if (!D.nodes || !D.nodes.length) {   // a brief only: the top bar's action writes the first draft
         document.getElementById('loading').textContent = 'Nothing has run yet. Write the first draft and it shows here.';
         document.documentElement.classList.add('dk-empty'); cvEmit('data', D); return;
       }
-      appRestore(); initCollapsed(); initLoops(); build(); badges(); statusChip(); stepStrip(); storyPanel(); appStartView(); appLoaded();
+      appRestore(); initCollapsed(); initLoops(); clearWorld(); build(); badges(); statusChip(); stepStrip(); storyPanel(); appStartView(); appLoaded();
     })
       .catch(() => { document.getElementById('loading').textContent = 'The flow data did not load. Reload the page.'; });
   }
@@ -3117,7 +3158,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     const mp = meta && /^point /.test(b.dataset.pid) ? meta.points.find((p) => p.key === n.reviewer_key + ':' + b.dataset.pid.replace('point ', '')) : null;
     if (mp) {
       const on = isOn(meta, mp);
-      b.insertBefore(el('span', 'metabadge' + (on ? '' : ' no'), on !== mp.picked ? (on ? 'You added it' : 'You removed it') : (mp.picked ? 'Meta picked' : 'Meta skipped')), b.firstChild);
+      b.insertBefore(el('span', 'metabadge' + (on ? '' : ' no'), swBadge(mp, on)), b.firstChild);
       if (writable() && !meta.stale && !lockedNode(meta)) {
         const lab = el('label', 'swtoggle sm'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on;
         cb.setAttribute('aria-label', (on ? 'Leave out ' : 'Put in the next version: ') + mp.reviewer + ' point ' + mp.num);
@@ -3141,6 +3182,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   function appStateLine(n, edit, canEdit, open, what) {
     if (HOST.readOnly) return 'Read only: ' + (HOST.readOnlyText || 'this document was saved with a newer dockitchen.');
+    if (jobRuns()) return (open ? open + ' open on this box. ' : '') + HOST.wait + '. You can edit and comment; Rebuild waits until it finishes.';
     const cm = hostCan('comment.add'), can = (edit === 'revise' && canEdit) || (edit === 'pick' && writable()) || (cm && !n.stale && edit !== undefined && edit !== null)
       || (n.kind === 'publish' && hostCan('publish')) || (/-pick$/.test(n.id) && writable());
     return (open ? open + ' open on this box. ' : '') + (lockedNode(n) || n.stale || can ? what : 'Read only.');
@@ -3176,6 +3218,19 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     else if (moved) appStartView(); else if (n) open(n, true); else if (keep) appStartView();
     cvEmit('data', D); loadComments(); jobBannerCheck();
   }
+  // the host's HOST.wait changed (a job on this document started or ended): say so, and redraw the open box so its
+  // text is (or is again) editable. A job that ends hands over to jobBannerCheck's "Done" note.
+  let WAITWAS = '';
+  function waitChanged() {
+    const now = (HOST && HOST.wait) || '';
+    if (now === WAITWAS) return;
+    const was = WAITWAS; WAITWAS = now;
+    world.classList.toggle('busy', !!now);
+    if (now) banner('amber', now + '. You can keep editing and commenting: Rebuild, Review and Delete wait until it finishes, and the canvas updates when it does.', true, { running: true });
+    else if (was && BN && !BN.running) banner('', '');
+    if (cur) safeShow();
+    cvEmit('wait', now);
+  }
   function appLoaded() { cvEmit('data', D); refreshButton(); loadComments(); }
   function appMode() {   // the page's own chrome gives way to the app's: header, theme, help, welcome
     HOST = window.__DK_HOST__ || { mode: 'app', readOnly: true, openOn: null, can: () => false, act: () => Promise.reject({ error: 'no host' }),
@@ -3199,6 +3254,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     changes: () => hostChanges(),
     comments: () => COMMENTS_ALL.slice(),
     refresh: () => (APP ? Promise.all([reloadData(), loadComments()]) : reloadData()),
+    waitChanged: () => waitChanged(),
+    // D1a: a job on this document ended (the app's job_finished): one that failed or stopped says why, here too
+    jobEnded: (d) => { if (d && (d.status === 'failed' || d.stopped) && d.line) failBanner(d.line); },
     send: (name) => send(name),
     open: (step) => { const n = D && stepNode(step); if (n) open(n); return !!n; },
     commentActions: { add(a) { if (a && a.label && typeof a.run === 'function') { CACTIONS.push(a); if (cur) safeShow(); } } },

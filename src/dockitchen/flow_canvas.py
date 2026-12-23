@@ -191,6 +191,10 @@ def story(steps, nodes, frames, labels: dict | None = None):
             text = first_note(notes) or (st.get("body") or "")[:150]
             if (st.get("meta_review") or (st.get("extra") or {}).get("meta_review")):
                 text = "Applied the meta-reviewer's picks. " + text
+            elif act == "apply-review" and isinstance(st.get("picks"), list):     # a person's own list (D1c)
+                who = str(st.get("by") or "").split(" (for ", 1)[0]
+                whose = f"{who}'s" if who else "your"
+                text = f"Applied {whose} picks: {', '.join(map(str, st['picks']))}. " + text
         if act == "draft":
             text = f"Wrote {w:,} words from the brief. " + (first_note(notes) if notes else "")
         rows.append({"step": sid, "label": label, "text": text.strip(), "delta": delta, "words": w,
@@ -444,6 +448,9 @@ def _build(docname: str, light: bool = False):
             if meta_md.exists():   # the meta-reviewer picked the points (runs after every review round)
                 decision = read(meta_md)
                 picked = [l for l in read(doc / "meta" / f"{st['id']}.apply.txt").splitlines() if l.strip()]
+                waiting = [l for l in read(doc / "meta" / f"{st['id']}.held.txt").splitlines() if l.strip()]
+                from dockitchen.engine.reviews import web_reviewers
+                web = web_reviewers(run)      # their points are never applied on their own: a person switches them on
                 from dockitchen.library import reviewer_label
                 short = {name: reviewer_label(name) for name in names}
                 refs = POINT_REF.findall(" ".join(re.findall(r"^\s*\d+\.\s*\[([^\]]+)\]", "\n".join(picked), re.M)))
@@ -451,6 +458,8 @@ def _build(docname: str, light: bool = False):
                     box = next(nn for nn in nodes if nn["id"] == f"{st['id']}-{name}-out")
                     box["tabs"][0]["picked"] = sorted({int(nb) for lab, nb in refs if lab == short.get(name, name)})
                     box["reviewer_key"] = short.get(name, name)     # review points share the meta box's switches
+                    if name in web:
+                        box["tabs"][0]["needs_person"] = True
                 # Every point of the round as a switch list (2026-12-01): picked ones start on, the rest off with
                 # the meta-reviewer's reason. The user's flips are saved on the page and applied by Rebuild.
                 reasons = {}
@@ -460,7 +469,10 @@ def _build(docname: str, light: bool = False):
                         if m:
                             for lab, nb in POINT_REF.findall(m.group(1)):
                                 reasons[(lab, int(nb))] = m.group(2).strip()
-                apply_text = {}
+                apply_text, held_refs = {}, set()
+                for line in waiting:
+                    m = re.match(r"\s*\d+\.\s*\[([^\]]+)\]", line)
+                    held_refs |= {(lab, int(nb)) for lab, nb in POINT_REF.findall(m.group(1))} if m else set()
                 for line in picked:
                     m = re.match(r"\s*\d+\.\s*\[([^\]]+)\]\s*(.*)", line)
                     if m:
@@ -476,17 +488,28 @@ def _build(docname: str, light: bool = False):
                         points.append({"key": f"{lab}:{num}", "reviewer": lab, "num": num,
                                        "sev": sev.group(1).lower() if sev else "", "text": body[sev.end():] if sev else body,
                                        "picked": (lab, num) in apply_text, "apply": apply_text.get((lab, num), ""),
-                                       "reason": reasons.get((lab, num), "")})
+                                       "reason": reasons.get((lab, num), ""),
+                                       **({"needs_person": True, "held": (lab, num) in held_refs} if name in web else {})})
                 n = nodes[-1]
                 n["points"] = points
-                n["apply_step"] = next((x["id"] for x in walked if x.get("action") == "apply-review" and x.get("after") == st["id"]
-                                        and (x.get("extra") or {}).get("meta_review") == st["id"] or
-                                        (x.get("action") == "apply-review" and x.get("after") == st["id"] and x.get("meta_review") == st["id"])), None)
+                # this review's apply step on the drawn path: the meta-reviewer's, or a person's own list (D1c,
+                # 2026-12-22: Rebuild reruns it from the review with exactly their list, kept on the step as `picks`)
+                applies = [x for x in walked if x.get("action") == "apply-review" and x.get("after") == st["id"]
+                           and (x.get("from_review") == st["id"] or x.get("meta_review") == st["id"]
+                                or (x.get("extra") or {}).get("meta_review") == st["id"])]
+                n["apply_step"] = applies[-1]["id"] if applies else None
+                mine = applies[-1].get("picks") if applies else None
+                if isinstance(mine, list):      # the person's list: each point says whether it is in the current version
+                    chosen = {str(c).lower() for c in mine}
+                    for p in points:
+                        p["applied"] = f"{p['reviewer']} {p['num']}".lower() in chosen
                 n.update(kind="model", title="Meta-reviewer picks the points", sub="Claude Opus 5.5 · 1 model call",
                          summary=f"{sum(p['picked'] for p in points)} of {len(points)} points picked, in {len(picked)} changes",
                          tabs=[{"label": "Your picks", "text": "", "edit": None, "switches": True},
                                {"label": "Decision", "text": decision, "edit": None},
-                               {"label": "Picked points", "text": "\n".join(picked) or "None picked.", "edit": None},
+                               {"label": "Picked points", "text": ("\n".join(picked) or "None picked.") + (
+                                   "\n\nWaiting for a person (from a reviewer that read the web; never applied on "
+                                   "its own):\n" + "\n".join(waiting) if waiting else ""), "edit": None},
                                {"label": "How it works", "edit": None, "text":
                                 "After every review round the meta-reviewer (writing/personas/judges/meta-reviewer.md) reads the brief, the post and every reviewer's points, and picks the ones to apply: facts and missing steps first, nothing that needs a fact the post does not have. Its picks become the next apply-review step, which makes a new version of the post.\n\nSwitch any point on or off in Your picks (or on the review box itself), then press Rebuild."}])
             for name in names:

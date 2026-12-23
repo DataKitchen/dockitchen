@@ -195,7 +195,8 @@ One line per check: the installed version, the workspace, its `requires`, and `o
 pack does not load. A `backends` block follows, one line per model backend and no network call: `claude-cli ok (2.1.346)`,
 `litellm skipped: install dockitchen[litellm]` or `claude-cli failed: <reason>`. `claude-cli` is skipped when `claude` is
 not on PATH and fails when it is broken or older than 2.1.0. Exit 1 when a check fails; a backend counts only when it is `claude-cli` and the writer role
-runs on it, so a skipped or failed `anthropic`, `litellm` or `codex-cli` never changes the exit code.
+runs on it, so a skipped or failed `anthropic`, `litellm` or `codex-cli` never changes the exit code. When a check
+fails, the last line says where to ask for help ([Get help](../how-to/get-help.md)); `--json` leaves it out.
 
 ### `dockitchen leaks`
 
@@ -319,6 +320,20 @@ changed"); a refusal exits 2 and adds no step. The image's file stays under `ima
 Under `--json` the object has the usual step fields and `removed`, the id taken out. The app's Image dialog (Remove this
 image) and the `remove_image` MCP tool run it.
 
+### `dockitchen remove-slot`
+
+`dockitchen remove-slot <doc> --target ID [--after STEP]` (0.6) takes the open slots (`[story needed: ...]`, `[TODO]`
+and the other bracketed notes a draft leaves for a person) out of one paragraph of the current draft, so a draft the
+publish check refuses for them can go out without one. The rule: every sentence that holds a slot goes, lead-in and
+all ("Here is what that looks like in practice: [story needed: ...]." goes whole); a sentence ends at `.`, `!` or `?`
+followed by a space or the line's end, and a slot followed by a capital letter, another bracket or the line's end is
+its own sentence. Lines left empty or holding only a list marker go too; a paragraph that was only slots is removed.
+It adds and runs an `edit` step (no model call), so the removal replays and shows in the history like any hand edit.
+A target that is not a text paragraph or has no slot is refused, as is one not in the current draft and an `--after
+STEP` that is not the current one ("the draft changed"); a refusal exits 2 and adds no step. Under `--json` the object
+has the usual step fields, `removed` (the paragraph's id), `taken` (the sentences taken out) and `text` (its new text,
+empty when it is gone). The Publish box's Remove the slot button runs it.
+
 ### `dockitchen make-image`
 
 `dockitchen make-image <doc> --target ID (--body TEXT | --body-file PATH) [--where after|replace] [--after STEP]`
@@ -360,9 +375,10 @@ steps out of date now). The app's Notes view saves through it, with `--respect-c
 ### `dockitchen review-points`
 
 `dockitchen review-points <doc> <step> [--json]` lists the numbered points of a review step's latest run, one line each:
-`<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, then the text. `--json` puts `doc`,
-`step`, `points` (each with `reviewer`, `number`, `severity`, `text`, `picked`) and `picked` (the meta-reviewer's
-picked lines). Read-only. The `review_points` MCP tool runs it.
+`<reviewer> <number> [<severity>]`, then `picked` when the meta-reviewer picked it, `[web: needs a person]` for a point
+by a reviewer that read the web (never applied on its own), then the text. `--json` puts `doc`, `step`, `points` (each
+with `reviewer`, `number`, `severity`, `text`, `picked`, `web`, `needs_person`, `held`), `picked` (the meta-reviewer's
+picked lines) and `held` (its picks that wait for a person). Read-only. The `review_points` MCP tool runs it.
 
 ### `dockitchen think`
 
@@ -781,11 +797,14 @@ it is its own commit, and commits the job made but had not pushed are pushed. A 
 in a warning. A job that has finished cannot be cancelled (exit 2); a `lost` job can: nothing is stopped (its process
 is gone), and what it left half done is dropped. `--json` puts `job`, `status` (`cancelled`) and `dropped`.
 
-While a job runs, each model call writes `dockitchen-progress: call done <seconds>` to its log. `job status` counts
-those lines: `done_calls`, `estimate_calls` (what its starter expected), `percent` (at most 95 until it is done, 100
-then), `left_s` (seconds left: the calls left times this job's seconds per call, else the mean of the last 20 finished
-jobs, else 30, less the time since the last call; at least 1), `label`, `added_steps` and `ran_steps` (the
-steps whose run finished during the job).
+While a job runs, each model call writes `dockitchen-progress: call done <seconds>` to its log, and before it
+`dockitchen-progress: phase <kind> <text>`. `job status` counts the call lines: `done_calls`, `estimate_calls` (what
+its starter expected), `percent` (at most 90 until it is done, 100 then), `left_s` (seconds left: the calls left times
+this job's seconds per call, else the mean of the last 20 finished jobs, else 30, less the time since the last call;
+at least 1; null once it has made as many calls as its estimate, and while it applies review points, whose time
+follows the document's length), `phase` (the last phase line's text, such as "Reviewing (2 of 3)", "Choosing points"
+or "Applying 4 points"; null when it is not running), `label`, `added_steps` and `ran_steps` (the steps whose run
+finished during the job).
 
 ## The server: the app and the MCP
 
@@ -1014,7 +1033,9 @@ Settings page changes a voice, reviewer or image style, or a command changes a t
   the upstream. A rejected push gets one `pull --rebase` and one more push; it never forces. With no upstream it
   prints `no upstream; not pushed`.
 
-The commit uses your own git identity (`git config user.name` and `user.email`).
+The commit uses your own git identity (`git config user.name` and `user.email`). When git has none (a fresh Linux
+account with no full name, say), DocKitchen fills in only what is missing: `$DOCKITCHEN_USER`, else `DocKitchen`, at
+`dockitchen@localhost`. An identity you configured is never replaced.
 
 With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`,
 `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `set-inputs`,

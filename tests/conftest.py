@@ -181,6 +181,9 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "slow: builds a wheel and virtualenvs and runs real servers (runs by default; "
                                        "deselect with -m 'not slow')")
     config.addinivalue_line("markers", "trust_gate: run with the trust gate on (no DOCKITCHEN_TRUST=all)")
+    config.addinivalue_line("markers", "e2e: a new user's whole path against a real `dockitchen start` "
+                                       "(tests/app/test_e2e_publish.py); select with -m e2e")
+    config.addinivalue_line("markers", "real_model: calls a real model (needs DOCKITCHEN_E2E_ANTHROPIC_KEY, else skipped)")
 
 
 @pytest.fixture(autouse=True)
@@ -345,3 +348,11 @@ def _workers_see_test_hooks(monkeypatch):
     monkeypatch.setattr(backend_env, "tuning", lambda environ=None: {
         **real(*([environ] if environ is not None else [])),
         **{k: v for k, v in os.environ.items() if k == "PYTHONPATH" or k.startswith(TEST_HOOK_PREFIXES)}})
+
+
+@pytest.fixture(autouse=True)
+def _no_model_credential_check(monkeypatch):
+    """D1a: housekeeping checks the server's model credential with one real call (claude -p); never in a test. The
+    check's own tests call settings_models.credential_problem with fakes."""
+    from dockitchen.server import settings_models
+    monkeypatch.setattr(settings_models, "check_model_credential", lambda *a, **k: None)

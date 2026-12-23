@@ -73,6 +73,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `add-image` | `add-image.json` | `doc`, `step`, `path`, `url`, `image` (the stored file), `commit`, `pushed` |
 | `make-image` | `make-image.json` | `doc`, `step`, `path`, `url`, `commit`, `pushed` |
 | `remove-image` | `remove-image.json` | `doc`, `step`, `path`, `url`, `removed` (the image's id), `commit`, `pushed` |
+| `remove-slot` | `remove-slot.json` | `doc`, `step`, `path`, `url`, `removed` (the paragraph's id), `taken` (the sentences taken out), `text` (its new text), `commit`, `pushed` |
 | `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `audit` | `audit.json` | `workspace`, `runs_code`, `hosts`, `notes` |
 | `batch` | `batch.json` | `doc`, `step`, `path`, `calls`, `stop`, `created`, `failed`, `commit`, `pushed` |
@@ -96,7 +97,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `connect model` | `connect-model.json` | (none) |
 | `delete` | `delete.json` | `doc`, `step`, `path`, `calls`, `stop`, `deleted`, `commit`, `pushed` |
 | `diff` | `diff.json` | `a`, `b`, `diff` |
-| `review-points` | `review-points.json` | `doc`, `step`, `points`, `picked` |
+| `review-points` | `review-points.json` | `doc`, `step`, `points`, `picked`, `held` |
 | `docs` | `docs.json` | `documents`: a list of rows: `name`, `template`, `main`, `current`, `published`, `claimed_by` (a row that could not be read in full adds `error`) |
 | `doctor` | `doctor.json` | `checks` |
 | `drop` | `drop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
@@ -112,13 +113,13 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `job cancel` | `job-cancel.json` | `job`, `status`, `dropped` |
 | `job list` | `job-list.json` | `jobs` |
 | `job result` | `job-result.json` | `doc`, `step`, `path`, `job`, `tool`, `status`, `started_at`, `finished_at`, `elapsed_s`, `progress`, `job_code` |
-| `job status` | `job-status.json` | `job`, `tool`, `doc`, `status`, `started_at`, `finished_at`, `elapsed_s`, `step`, `path`, `progress`, `job_code`, `done_calls`, `estimate_calls`, `percent`, `left_s`, `label`, `added_steps`, `ran_steps` |
+| `job status` | `job-status.json` | `job`, `tool`, `doc`, `status`, `started_at`, `finished_at`, `elapsed_s`, `step`, `path`, `progress`, `job_code`, `done_calls`, `estimate_calls`, `percent`, `left_s`, `phase`, `label`, `added_steps`, `ran_steps` |
 | `keep-edit` | `keep-edit.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `leaks` | `leaks.json` | `hits` |
 | `library` | `library.json` | `path` |
 | `locks seed` | `locks-seed.json` | `path` |
 | `loop` | `loop.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
-| `meta-review` | `meta-review.json` | `picks`, `path` |
+| `meta-review` | `meta-review.json` | `picks`, `path`, `held` |
 | `migrate` | `migrate.json` | `changed`, `refused`, `dry_run` |
 | `new` | `new.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `org fetch` | `org-fetch.json` | `rev` |

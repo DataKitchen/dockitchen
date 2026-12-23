@@ -94,8 +94,16 @@ def test_whole_draft_comment_aims_at_the_hero(page, aproc):
     assert f.locator('.imgcf input[name="imkind"]').count() == 0              # no hero yet: Make one is the only choice
     assert shown(f, ".imgcf .impane.make") and f.locator(".imgcf .impane.own").count() == 0
     assert f.text_content(".imgcf .imwhere-hero") == "Under the title, as the hero"
-    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/image.make")) as req:
-        f.click(".imgcf button.pri")
+    # answered here, not by the server: a real image job would still be running on "asks" when the next test opens it,
+    # and while a job runs the page refuses Make image (D1a), so that test's dialog would never close
+    page.route("**/image.make", lambda route: route.fulfill(status=200, content_type="application/json",
+                                                            body='{"message": "Started"}'))
+    try:
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/image.make")) as req:
+            f.click(".imgcf button.pri")
+        f.wait_for_function("() => !document.querySelector('.imgcf')")
+    finally:
+        page.unroute("**/image.make")
     body = req.value.post_data_json
     assert body["target"] == "img:hero" and body["where"] == "replace" and body["description"] == "Add a hero picture: a kitchen"
 

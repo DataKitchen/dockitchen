@@ -23,6 +23,10 @@ how does the work pass from hand to hand, with pictures that match?
 
 DocKitchen is our answer.
 
+![The page where you start a document: a title and notes on the left, the templates to pick from on the right](../images/write-first-page.jpg)
+
+You start with a title and a few lines of notes, then pick a template.
+
 ## One voice, written down once
 
 Your house style lives in the workspace, not in anybody's head or chat history. Ours runs close to 7,000 words of
@@ -74,6 +78,11 @@ The canvas shows how it got there. Here is the second review round: three review
 then the meta-reviewer, which picked 12 of their 21 points for a person to approve.
 
 ![The document's canvas: the draft after step 4 goes to a data leader buyer, a skeptical data engineer and a writing editor, and the meta-reviewer picks the points](../images/canvas-review.jpg)
+
+Images are steps too. Here is an answer page from the example workspace. The flow is on the left. The latest draft
+is open on the right, with its title card and a figure in the text.
+
+![The canvas with the second review round on the left and the latest draft on the right, showing its title card and a figure](../images/canvas-draft-images.jpg)
 
 Nobody on the team had to remember the style guide. That was the point.
 

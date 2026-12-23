@@ -14,7 +14,9 @@ RAW = "https://raw.githubusercontent.com/DataKitchen/dockitchen/main/"
 SITE = "https://datakitchen.github.io/dockitchen/"
 # Hosts the README may link to without a file behind them in this repo.
 EXTERNAL = ("https://pypi.org/project/dockitchen/", "https://img.shields.io/", f"{REPO}/actions/workflows/",
-            f"{REPO}/releases/latest/download/")
+            f"{REPO}/releases/latest/download/", f"{REPO}/discussions", f"{REPO}/issues",
+            "https://api.scorecard.dev/projects/github.com/DataKitchen/dockitchen/badge",
+            "https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen")
 
 LINKS = re.findall(r"\]\((https?://[^)\s]+)\)", README) + re.findall(r"https?://[^\s)\"`|]+", README)
 

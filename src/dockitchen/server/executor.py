@@ -26,7 +26,8 @@ from dockitchen import jobs
 from dockitchen.backends import _canon, env as backend_env, parse_model
 from dockitchen.identity import Requester
 from dockitchen.server import audit, budgets, drain, housekeeping, settings_models
-from dockitchen.server.busy import VIA, DRAINING_QUEUED, BudgetExceeded, Busy, NotAllowed, busy_result, finished_line
+from dockitchen.server.busy import VIA, DRAINING_QUEUED, BudgetExceeded, Busy, NotAllowed, busy_result, finished_line, plain_reason
+from dockitchen.server.busy import KEY_REFUSED
 from dockitchen.server.config import ServerConfig, resolved_backend, trust_env
 from dockitchen.server.models import Account, BackendPause, Job, JobStatus
 
@@ -486,8 +487,22 @@ class Executor:
 
     def _finished_event(self, status: str, doc: str | None, job_id: str, tool: str | None, name: str) -> None:
         action = jobs.label(tool)
-        _publish("job_finished", doc=doc, job=job_id, status=status, by=name, action=action,
-                 line=finished_line(name, action, status))
+        reason, shown = None, status
+        try:        # D1a: say why a job failed or stopped, from its own first error (never a later "parent ... has not run")
+            job = self._job_json(job_id) or {}
+            if status == "failed":
+                reason = plain_reason(job.get("error"))
+            elif status == "done" and job.get("code") == 1:        # it ran, and a step stopped (a refused key ...)
+                res = jobs._read(self._folder(job_id) / "result.json") or {}
+                stop = res.get("stop") if isinstance(res.get("stop"), dict) else {}
+                shown, reason = "stopped", plain_reason(stop.get("detail") or stop.get("reason") or res.get("error"))
+        except Exception:  # noqa: BLE001 - the line without a reason
+            pass
+        if shown == "stopped" and reason == KEY_REFUSED:    # a refused key is the admin's at once, not at tomorrow's check
+            what = f"{action.lower()} of {doc}" if doc else action.lower()
+            self._alert("job_failed", f"DocKitchen ({self.cfg.instance}): the {what} (asked by {name}) stopped: {reason}")
+        _publish("job_finished", doc=doc, job=job_id, status=status, by=name, action=action, stopped=shown == "stopped",
+                 line=finished_line(name, action, shown, reason, unchanged=tool in jobs.TAKE_BACK_TOOLS), reason=reason)
 
     def _record_spend(self, s: Session, row: Job, job: dict) -> None:
         """`job_spend` (C23): the calls this run of the job made and what they cost (None for a subscription backend,

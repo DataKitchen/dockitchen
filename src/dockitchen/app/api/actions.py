@@ -1,11 +1,11 @@
 """What the document view does (Step 2.5, Task 10): every host action but `publish` and `rule`, as CLI commands.
 
     POST /api/docs/{doc}/draft            job  add draft (the body DRAFT_BODY), run; {reviews: false} runs it
-                                               with --no-review (the Notes view's Draft it)  estimate 1
+                                               with --no-review (the Notes view's Draft it)  jobs.draft_calls
     POST /api/docs/{doc}/rebuild          job  per hand edit: add edit + run; the comments: add revise + run; the
                                                picks: add apply-review + run; then resolve the comments it used
                                                                                                   1 per model step
-    POST /api/docs/{doc}/review           job  add review --after <step>, run                       reviewers + 1
+    POST /api/docs/{doc}/review           job  add review --after <step>, run                   jobs.review_calls
     POST /api/docs/{doc}/branch           job  branch … --versions-file (the plan first, without --yes)  its ceiling
     POST /api/docs/{doc}/loop             job  loop … --until (the plan first, without --yes)            its ceiling
     POST /api/docs/{doc}/prune                 prune <step> (the preview), then prune <step> --yes
@@ -20,6 +20,8 @@
     POST /api/docs/{doc}/image.add             add-image --file|--url --alt-file [--caption-file] [--where] [--after]
                                                                                     -> {step, path, image}
     POST /api/docs/{doc}/image.remove          remove-image --target [--after]          -> {step, path, removed}
+    POST /api/docs/{doc}/slot.remove           remove-slot --target [--after] | remove-image (a placeholder)
+                                                                                    -> {step, path, removed, taken}
     POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
@@ -35,6 +37,9 @@ folder that is removed when it ends, as do the description and caption. A target
 so is a `step` (the draft the canvas showed) that is no longer the current one.
 `image.remove` (0.2.10) takes an image or a placeholder out with an empty edit step; a text paragraph is 400, a target
 not in the current draft or a stale `step` 409.
+`slot.remove` (0.6) is the Publish box's Remove the slot: `{target, step?}` takes a paragraph's open slots out, every
+sentence holding one (`dockitchen remove-slot`, an edit step, no model call), or an image placeholder out
+(`remove-image`); a target with no slot is 400, one not in the current draft or a stale `step` 409.
 `image.make` runs the document's image maker (`runner.image_maker_for`: the template's, else the company-wide one);
 400 when there is none.
 """
@@ -42,6 +47,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import re
 
 import yaml
@@ -138,15 +144,23 @@ def _no_live_job(doc: str) -> None:
         raise ApiError(409, f"job {live} is still running on {doc}", job=live)
 
 
-def _applied(doc: str, review: str) -> bool:
-    """Has an apply-review step already applied `review`'s points (the meta-reviewer's, or a person's picks)?"""
+def _applied(doc: str, review: str) -> tuple[bool, bool]:
+    """(has an apply-review step applied `review`'s points (the meta-reviewer's, or a person's picks), is the current
+    version (`main`) such a step). While it is, a person's own list reruns the apply from the review (`rebuild`)."""
     from dockitchen.engine.steps import list_steps
     with bridge.reads():
-        return any(s.action == "apply-review" and (s.from_review == review or (s.extra or {}).get("meta_review") == review)
-                   for s in list_steps(doc))
+        mine = [s for s in list_steps(doc) if s.action == "apply-review"
+                and (s.from_review == review or (s.extra or {}).get("meta_review") == review)]
+        if not mine:
+            return False, False
+        head = mcp_tools._main(mcp_tools._folder(bridge.root(), doc))
+    return True, any(s.id == head for s in mine)
 
 
-APPLIED = "This review's picks are already applied; ask Claude to change them."
+APPLIED = ("The draft has changed since this review's points were applied, so its switches no longer rebuild it. "
+           "Ask Claude to change them.")
+WITH_EDITS = ("Switched points rebuild the draft from the review, so they cannot go with hand edits in one Rebuild. "
+              "Rebuild the points first, then make your hand edits.")
 
 
 def _ceiling(obj: dict) -> int | None:
@@ -166,9 +180,13 @@ def draft(req: Request) -> dict:
     reviews = _body(req).get("reviews", True)
     if not isinstance(reviews, bool):
         raise ApiError(400, "reviews must be true or false")
+    from dockitchen import jobs
     from dockitchen.engine.batch import DRAFT_BODY
+    with bridge.reads():        # the draft, the template's steps and (with reviews) its review round: as MCP `draft`
+        estimate = jobs.draft_calls(doc, bridge.root(), review=reviews)
     return _job("draft", doc, [["add", doc, "draft", "--scope=document", "--body-file={file:body.md}"],
-                               ["run", doc, "{step}"] + ([] if reviews else ["--no-review"])], {"body.md": DRAFT_BODY}, 1)
+                               ["run", doc, "{step}"] + ([] if reviews else ["--no-review"])], {"body.md": DRAFT_BODY},
+                estimate)
 
 
 def _comments_text(doc: str, ids: list[str]) -> str:
@@ -259,6 +277,7 @@ def rebuild(req: Request) -> dict:
     the request says for each what to do (`on_conflict`: keep, take or comment)."""
     doc, b = _doc(req), _body(req)
     edits, ids, picks = b.get("edits") or [], b.get("comments") or [], b.get("picks")
+    reapply = False
     if not isinstance(edits, list) or len(edits) > MAX_EDITS or not all(isinstance(e, dict) for e in edits):
         raise ApiError(400, f"edits must be a list of at most {MAX_EDITS} edits")
     if not isinstance(ids, list):
@@ -271,8 +290,12 @@ def rebuild(req: Request) -> dict:
         chosen = [_ident("point", p, POINT) for p in picks["points"]]
         if not chosen:
             raise ApiError(400, "Switch on at least one point first.")
-        if _applied(doc, review):       # no CLI command rewrites an apply step's list: never a second apply on top
+        applied, current = _applied(doc, review)
+        if applied and not current:     # steps were built on the applied draft: rerunning the apply would drop them
             raise ApiError(409, APPLIED)
+        reapply = applied               # rerun from the review with exactly this list, never on top of the applied draft
+        if reapply and edits:
+            raise ApiError(409, WITH_EDITS)
     if not edits and not ids and picks is None:
         raise ApiError(400, "Nothing to rebuild: edit the text, comment or switch a point first.")
     checked = []
@@ -293,6 +316,16 @@ def rebuild(req: Request) -> dict:
     calls: list[list[str]] = []
     files: dict[str, str] = {}
     model_steps = 0
+    if picks is not None:
+        files["points.md"] = _points_text(doc, review, chosen)
+        # the person's own list, kept on the step (`picks`) so the canvas shows it as theirs; after an apply that is
+        # still the current version, the new apply goes after the review (beside the old one): the same input, exactly
+        # this list, so nothing is applied twice and replay stays the same
+        apply_call = ["add", doc, "apply-review", f"--from-review={review}", "--set", "picks=" + json.dumps(chosen),
+                      "--body-file={file:points.md}"]
+        if reapply:
+            calls += [apply_call[:4] + [f"--after={review}"] + apply_call[4:], ["run", doc, "{step}"]]
+            model_steps += 1
     with bridge.reads():
         head = mcp_tools._main(mcp_tools._folder(bridge.root(), doc))
     for n, (target, text) in enumerate(apply, 1):
@@ -307,11 +340,9 @@ def rebuild(req: Request) -> dict:
                    "--body-file={file:comments.md}"], ["run", doc, "{step}"]]
         calls += [["comment", "resolve", doc, cid] for cid in ids]      # done once the revise has run
         model_steps += 1
-    if picks is not None:
-        files["points.md"] = _points_text(doc, review, chosen)
+    if picks is not None and not reapply:
         # after a revise, {step} is still its step: `comment resolve` puts no step in its object
-        calls += [["add", doc, "apply-review", f"--from-review={review}", *(["--after={step}"] if calls else []),
-                   "--body-file={file:points.md}"], ["run", doc, "{step}"]]
+        calls += [apply_call[:4] + (["--after={step}"] if calls else []) + apply_call[4:], ["run", doc, "{step}"]]
         model_steps += 1
     if not calls:       # every edit was taken or made a comment: nothing to run
         return {"job": None, "status": "done", "doc": doc, "estimate_calls": 0, "taken": taken, "comments": added}
@@ -361,22 +392,22 @@ def review(req: Request) -> dict:
     doc, b = _doc(req), _body(req)
     step = _ident("step", b.get("step"))
     with bridge.reads():
-        from dockitchen.engine.cli import auto_meta, review_panel
-        try:
-            reviewers = len(review_panel(doc))
-        except Exception:  # noqa: BLE001 - the estimate only; the command says what is wrong
-            reviewers = 0
+        from dockitchen import jobs
+        from dockitchen.engine.cli import auto_meta
         try:
             auto = auto_meta(doc)
         except Exception:  # noqa: BLE001 - as the run decides it; the run says what is wrong
             auto = True
+        # the reviewers, then (auto) the meta-reviewer and its picks applied as a new version, or (not auto) the
+        # meta-reviewer on its own: counted as the MCP review and a draft's review round are (jobs.review_calls)
+        estimate = jobs.review_calls(doc, bridge.root(), meta_without_auto=True)
     calls = [["add", doc, "review", "--scope=document", f"--after={step}"], ["run", doc, "{step}"]]
-    if auto:        # the reviewers, the meta-reviewer, then its picks applied as a new version
-        return _job("review", doc, calls, None, reviewers + 2)
+    if auto:
+        return _job("review", doc, calls, None, estimate)
     # the template's meta-reviewer does not apply on its own (review.meta.auto: false): the run stops with the points
     # open, and the meta-reviewer picks them (`dockitchen meta-review`), so the person has switches to change before
     # Rebuild applies them (Task 16)
-    return _job("review", doc, [*calls, ["meta-review", doc, "{step}"]], None, reviewers + 1)
+    return _job("review", doc, [*calls, ["meta-review", doc, "{step}"]], None, estimate)
 
 
 def _planned(doc: str, tool: str, call: list[str], files: dict[str, str], yes) -> dict:
@@ -644,6 +675,33 @@ def image_remove(req: Request) -> dict:
         # the draft changed under the canvas (the target is gone): a conflict, not a bad request
         raise ApiError(409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400, err)
     return {"step": out.get("step"), "path": out.get("path"), "removed": out.get("removed")}
+
+
+@route("POST", "/api/docs/{doc}/slot.remove")
+def slot_remove(req: Request) -> dict:
+    """`{target, step?}` -> `{step, path, removed, taken}`: the Publish box's Remove the slot (0.6). A paragraph's
+    slots go with their sentences (`remove-slot`); an image placeholder goes as Remove this image takes it out."""
+    doc, b = _doc(req), _body(req)
+    target = _ident("target", b.get("target"), ELEMENT)
+    shown = None if b.get("step") is None else _ident("step", b.get("step"))    # the draft the box showed
+    from dockitchen.engine import store
+    from dockitchen.engine.steps import get_current
+    with bridge.reads():
+        cur = store.latest_document(doc, get_current(doc))
+        try:
+            el = cur.get(target) if cur is not None else None
+        except KeyError:
+            el = None
+    image = el is not None and el.kind == "image"
+    argv = ["remove-image" if image else "remove-slot", doc, f"--target={target}",
+            *([f"--after={shown}"] if shown else [])]
+    _no_live_job(doc)                   # the edit step would go on top of steps a running job is changing
+    out = bridge.run_cli(argv, raise_on_error=False)
+    if "error" in out:
+        err = str(out["error"])
+        raise ApiError(409 if out.get("code") != 2 or _NOT_IN_DRAFT.match(err) else 400, err)
+    return {"step": out.get("step"), "path": out.get("path"), "removed": out.get("removed"),
+            "taken": out.get("taken") or []}
 
 
 @route("POST", "/api/docs/{doc}/image.make")

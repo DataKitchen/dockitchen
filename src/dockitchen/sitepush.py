@@ -98,6 +98,10 @@ def writes_site(publisher: str) -> bool:
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    """git in `repo`; a command that makes commits gets an identity when git has none (identity.commit_env)."""
+    if env is None:
+        from dockitchen import identity
+        env = identity.git_env(repo, args)
     return subprocess.run([portable.exe("git"), "-C", str(repo), *args], capture_output=True, text=True,
                           env=env)
 

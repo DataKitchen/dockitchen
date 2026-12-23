@@ -1,7 +1,7 @@
 """Step 2.5, Task 7: a background job's progress (Design call 13).
 
 The worker runs its calls with DOCKITCHEN_PROGRESS=1, so each model call writes `dockitchen-progress: call done <s>`
-to the job's log; `jobs.status` counts the lines against the starter's estimate (`percent`, at most 95 until done)
+to the job's log; `jobs.status` counts the lines against the starter's estimate (`percent`, at most 90 until done)
 and works out the time left (this job's seconds per call, else the last 20 finished jobs', else 30). The line is
 written nowhere else and changes nothing a step records."""
 from __future__ import annotations
@@ -119,10 +119,10 @@ def test_added_steps_recorded_per_call(ws):
     assert st["status"] == "done" and st["added_steps"] == [st["step"]] and st["done_calls"] == 1
 
 
-def test_percent_caps_at_95_until_done(ws):
+def test_percent_caps_at_90_until_done(ws):
     assert jobs.status(hand_job(ws.root, log=lines(3, 3), estimate=4), ws.root)["percent"] == 50
-    assert jobs.status(hand_job(ws.root, log=lines(3, 3, 3, 3, 3), estimate=4), ws.root)["percent"] == 95
-    assert jobs.status(hand_job(ws.root, log=lines(3, 3, 3, 3), estimate=4), ws.root)["percent"] == 95
+    assert jobs.status(hand_job(ws.root, log=lines(3, 3, 3, 3, 3), estimate=4), ws.root)["percent"] == 90
+    assert jobs.status(hand_job(ws.root, log=lines(3, 3, 3, 3), estimate=4), ws.root)["percent"] == 90
     assert jobs.status(hand_job(ws.root, status="done", log=lines(3), estimate=4), ws.root)["percent"] == 100
     st = jobs.status(hand_job(ws.root, log=lines(3), estimate=None), ws.root)
     assert st["percent"] is None and st["left_s"] is None and st["done_calls"] == 1

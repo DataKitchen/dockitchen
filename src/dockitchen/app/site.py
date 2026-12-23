@@ -4,7 +4,8 @@ When the workspace has `site/`, the server (single-user or team) builds it with 
 <tmp>/dockitchen-app-XXXX/site` (a child process; the output is outside the workspace, in a private 0700 folder from
 `tempfile.mkdtemp`) and serves the result at `/preview/` on its own port, behind the login and under a sandbox CSP
 (`server/web.py`, `server/middleware.py`). There is no second listener. Task 11 rebuilds it after a publish and on
-`site/` changes (`build` again into the same folder).
+`site/` changes (`build` again: into a fresh folder beside it, swapped in under a lock, so a reader never finds it
+missing or half-written).
 """
 from __future__ import annotations
 
@@ -29,22 +30,36 @@ def make_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="dockitchen-app-"))
 
 
+class _BuildFailed(Exception):
+    pass
+
+
 def build(root: Path, out: Path) -> bool:
-    """Build the workspace's site into `out` (a child process). False when the workspace has no `site/` or the build
-    failed (one stderr line)."""
+    """Build the workspace's site into `out` (a child process). It builds into a fresh folder beside `out` and swaps
+    it in under a lock (`local_site.swap_in`, as a `local-site` publish's rebuild does), so the preview a reader looks
+    at is never missing or half-written and two builds never collide; a build that fails leaves `out` as it was.
+    False when the workspace has no `site/` or the build failed (one stderr line)."""
+    from dockitchen.publishers.local_site import swap_in
     root = Path(root)
     if not (root / SITE).is_dir():
         return False
-    out.parent.mkdir(parents=True, exist_ok=True)
+    out = Path(out)
     env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
-    p = subprocess.run(portable.dockitchen_cmd("site", "build", "--out", str(out)), cwd=root,
-                       env=portable.dockitchen_env(env),
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                       encoding="utf-8", errors="replace")
-    _built[root.resolve()] = Path(out)
-    if p.returncode != 0:
-        last = (p.stderr.strip().splitlines() or [""])[-1][:300]
-        print(f"dockitchen serve: the site did not build (exit {p.returncode}): {last}", file=sys.stderr, flush=True)
+
+    def make(new: Path) -> None:
+        p = subprocess.run(portable.dockitchen_cmd("site", "build", "--out", str(new)), cwd=root,
+                           env=portable.dockitchen_env(env),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                           encoding="utf-8", errors="replace")
+        if p.returncode != 0:
+            last = (p.stderr.strip().splitlines() or [""])[-1][:300]
+            raise _BuildFailed(f"exit {p.returncode}: {last}")
+
+    _built[root.resolve()] = out
+    try:
+        swap_in(out, make)
+    except (_BuildFailed, OSError) as e:
+        print(f"dockitchen serve: the site did not build ({e})", file=sys.stderr, flush=True)
         return False
     return True
 

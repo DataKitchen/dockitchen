@@ -27,7 +27,9 @@ DocKitchen reads and writes these places, and no others:
   draft, a review, applying points, a publish, the app on `dockitchen serve --single-user`) on the fake backend makes no
   network connection that leaves this computer. <!-- claim: no-telemetry -->
 - It connects only to the hosts you configured: the model's provider, your git remotes, the org pack's repo, your
-  destinations and your `notify:` URLs. `dockitchen audit` lists each one. <!-- claim: network-only-configured -->
+  destinations and your `notify:` URLs. `dockitchen audit` lists each one. A reviewer whose file has a `web: true`
+  line is the exception you opt into: Claude Code searches the web and reads pages for it, from the machine that runs
+  the review. <!-- claim: network-only-configured -->
 - It writes nothing outside the places listed above: the workspace folder and the folders its workspace file
   names, the cache, the user config folder, a server's state folder, the temp folder and the keychain.
   <!-- claim: no-writes-outside -->
@@ -157,6 +159,12 @@ Inside it, `dockitchen audit` shows what the workspace would run and which hosts
 checks the setup. The container still reaches the network, which the model needs; add `--network none` for work that
 needs no model (`dockitchen check-replay`, `dockitchen test`). A dev container works the same way: mount only the
 workspace folder, and set the key with `"remoteEnv": {"ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY}"}`.
+
+## Verify a release
+
+Each wheel and sdist on PyPI carries a PyPI attestation (a Sigstore signature naming this repository and
+`release.yml`), each GitHub release attaches `SHA256SUMS` and a CycloneDX SBOM, and release tags are signed.
+[Verify a release](docs/how-to/verify-a-release.md) shows how to check each one.
 
 ## Report a vulnerability
 

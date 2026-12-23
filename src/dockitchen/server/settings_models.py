@@ -20,6 +20,10 @@ file names, so changing that is a config edit and a restart.
 backend in the user config's own format. With `DOCKITCHEN_SERVER=1` a worker reads no other user config, so a person's
 own `~/.config/dockitchen/config.yaml` cannot change what a job runs on.
 
+`check_model_credential` (housekeeping: at start and daily, D1a) makes one tiny model call with the server's own
+credential, and tells the same `notify:` rules (event `subscription_expiring`) when the provider refuses it, so an
+admin hears before a writer's first draft fails.
+
 `warn_expiring_subscription` (housekeeping, daily) tells the `notify:` rules when the subscription token is within
 30 days of its end. A `claude setup-token` token lasts a year, so `expires` defaults to `made` + 365 days.
 """
@@ -222,6 +226,56 @@ def warn_expiring_subscription(session, now: dt.datetime, cfg: ServerConfig) -> 
         rules = notify.rules_from(list(cfg.notify))
     except Exception as e:      # noqa: BLE001 - a bad rule must not stop the other housekeeping jobs
         LOG.warning("the subscription alert was not sent: %s", e)
+        return
+    for failure in notify.send_to(rules, "subscription_expiring", {"event": "subscription_expiring", "text": text}):
+        LOG.warning("%s", failure)
+
+
+def credential_problem(cfg: ServerConfig, *, run=None, opener=None) -> str | None:
+    """Does the server's model credential work? One tiny call: `claude -p` for claude-cli, the provider's key check for
+    anthropic. The refusal in words (never the credential), None when it works or the backend has no check here. A
+    provider that cannot be reached is not a refusal: None (the next day tries again)."""
+    from dockitchen import providers
+    from dockitchen.backends import env as _env
+    backend = cfg.models.backend
+    env = _env.backend_env(backend or "", secret=cfg.models.secret)
+    try:
+        if backend == "claude-cli":
+            providers.check_claude_code(env=env, **({"run": run} if run else {}))
+        elif backend == "anthropic":
+            key = env.get("ANTHROPIC_API_KEY") or ""
+            if not key:
+                return "no Anthropic API key is set on the server"
+            providers.check_key("anthropic", key, **({"opener": opener} if opener else {}))
+        else:
+            return None
+    except providers.KeyUnreachable:
+        return None
+    except (providers.ClaudeCodeSignedOut, providers.KeyRefused) as e:
+        return str(e) or "the provider refused the credential"
+    except ValueError as e:
+        from dockitchen.server.busy import KEY_REFUSED, plain_reason
+        return str(e) if plain_reason(str(e)) == KEY_REFUSED else None     # a timeout or a hiccup is not a refusal
+    return None
+
+
+def check_model_credential(session, now: dt.datetime, cfg: ServerConfig) -> None:      # noqa: ARG001
+    """Housekeeping (at start, then daily): alert the config's `notify:` rules when the model credential is refused.
+    The send never raises."""
+    from dockitchen import notify
+    from dockitchen.server.busy import KEY_REFUSED
+    problem = credential_problem(cfg)
+    if problem is None:
+        return
+    from dockitchen.providers import _KEYLIKE
+    said = _KEYLIKE.sub("***", notify._one_line(notify.scrub_error(problem), 200))      # never a key, even a refused one
+    text = (f"DocKitchen {cfg.instance}: {KEY_REFUSED}. Model jobs (Write it, Rebuild, reviews) fail until it is "
+            f"renewed. The check said: {said}")
+    LOG.warning("%s", text)
+    try:
+        rules = notify.rules_from(list(cfg.notify))
+    except Exception as e:      # noqa: BLE001 - a bad rule must not stop the other housekeeping jobs
+        LOG.warning("the model credential alert was not sent: %s", e)
         return
     for failure in notify.send_to(rules, "subscription_expiring", {"event": "subscription_expiring", "text": text}):
         LOG.warning("%s", failure)

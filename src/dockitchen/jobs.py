@@ -34,7 +34,8 @@ cancel`. One live job per document: starting a second on a document with a runni
 
 Progress (Step 2.5, Design call 13): the worker runs its calls with `DOCKITCHEN_PROGRESS=1`, so each model call writes
 `dockitchen-progress: call done <seconds>` to log.txt (engine/progress.py). `status` counts those lines (`done_calls`)
-against the starter's `estimate_calls` for `percent` and `left_s`. Before each call the worker notes the document's
+against the starter's `estimate_calls` for `percent` and `left_s`, and reads the last `dockitchen-progress: phase`
+line for `phase` (0.6.0). Before each call the worker notes the document's
 steps (`steps_before_call`, `call_started_at`); after it, the steps the call added join `added_steps`.
 
 Cancel (Design call 13): mark the job `cancelled`; then, holding the clone's git sync lock (so a kill never cuts a
@@ -65,6 +66,7 @@ from typing import Any, Protocol
 
 from dockitchen import jsonout, portable
 from dockitchen.engine.progress import ENV as PROGRESS_ENV
+from dockitchen.engine.progress import PHASE
 from dockitchen.engine.progress import PREFIX as PROGRESS
 
 DIR = ".dockitchen/jobs"
@@ -354,17 +356,22 @@ def requeue(job_id: str, root: Path) -> None:
 
 
 def estimate_calls(tool: str, arguments: Mapping[str, Any], root: Path) -> int:
-    """The model calls a job of MCP tool `tool` would make: one per draft, run, apply or replay, one per reviewer of a
-    `review`, the `max_calls` ceiling of a `loop` or `make_image` (a loop's default: its rounds, each a panel's
-    reviews and a revise), one per version of a `branch`, and none for a tool that calls no model."""
+    """The model calls a job of MCP tool `tool` would make: one per run, apply or replay, a `draft`'s draft_calls, a
+    `review`'s review_calls (its reviewers, and the meta-review and apply when they run on their own), the
+    `max_calls` ceiling of a `loop` or `make_image` (a loop's default: its rounds, each a panel's reviews and a
+    revise), one per version of a `branch`, and none for a tool that calls no model."""
     a = arguments or {}
-    if tool in ("draft", "run_step", "apply_points", "replay", "rebuild"):
+    if tool == "draft":
+        return draft_calls(a.get("doc"), root)
+    if tool in ("run_step", "apply_points", "replay", "rebuild"):
         return 1
     if tool == "branch":
         versions = a.get("versions")
         return len(versions) if isinstance(versions, list) and versions else 1
-    if tool in ("review", "loop"):
-        panel = a.get("reviewers") if tool == "review" else a.get("panel")
+    if tool == "review":
+        return review_calls(a.get("doc"), root, a.get("reviewers"))
+    if tool == "loop":
+        panel = a.get("panel")
         if isinstance(panel, list) and panel:
             reviewers = len(panel)
         else:
@@ -373,8 +380,6 @@ def estimate_calls(tool: str, arguments: Mapping[str, Any], root: Path) -> int:
                 reviewers = len(review_panel(a["doc"])) or 1
             except Exception:  # noqa: BLE001 - an estimate only; the command says what is wrong
                 reviewers = 1
-        if tool == "review":
-            return reviewers
         if type(a.get("max_calls")) is int and a["max_calls"] > 0:
             return a["max_calls"]
         rounds = a.get("max_rounds") if type(a.get("max_rounds")) is int else 5
@@ -389,6 +394,81 @@ def estimate_calls(tool: str, arguments: Mapping[str, Any], root: Path) -> int:
         except Exception:  # noqa: BLE001 - as above
             return 1
     return 0
+
+
+def _template_and_state(doc: str | None, root: Path) -> tuple[dict, dict]:
+    """The document's template snapshot (its review panel only when it has none) and its state.yaml, for a count."""
+    from dockitchen.engine import memo
+    from dockitchen.engine.config import state_file_for
+    folder = _docs_dir(root) / str(doc)
+    snap = folder / "recipe" / "template" / "template.yaml"
+    if snap.is_file():
+        t = memo.safe_load(snap.read_text()) or {}
+    else:
+        from dockitchen.engine.cli import review_panel
+        t = {"review": {"panel": review_panel(str(doc))}}
+    sf = state_file_for(folder)
+    state = (memo.safe_load(sf.read_text()) or {}) if sf.is_file() else {}
+    return t, state
+
+
+def _meta_auto(t: dict, state: dict) -> dict:
+    """`t` with review.meta.auto as the run decides it: the document's `auto_meta` wins over the template's
+    (engine.cli.auto_meta)."""
+    if "auto_meta" not in state:
+        return t
+    review = dict(t.get("review") or {})
+    review["meta"] = {**(review.get("meta") or {}), "auto": bool(state["auto_meta"])}
+    return {**t, "review": review}
+
+
+def draft_calls(doc: str | None, root: Path, review: bool = True) -> int:
+    """The model calls of the MCP `draft` tool (add a document draft, run it) on `doc`: the draft, then what `run`
+    does after a document draft: the template's steps and its automatic review round (reviewers, meta-review, apply).
+    Counted by templates_lib.call_count, the New document page's "About N model calls": on the document's template
+    snapshot, or on its review panel when it has none; without the review round when its `auto_review` (or
+    WRITER_AUTO_REVIEW) is off, without the meta-review and apply when its `auto_meta` (else the template's
+    review.meta.auto) is off, without the template's steps when WRITER_TEMPLATE_STEPS is off. `review` false: as
+    `run --no-review`, no review round. 1 when the document cannot be read."""
+    from dockitchen.engine import templates_lib as tl
+    try:
+        t, state = _template_and_state(doc, root)
+        t = _meta_auto(t, state)
+        if os.environ.get("WRITER_TEMPLATE_STEPS", "1") == "0":         # `run` then skips the template's steps
+            t = {**t, "steps": []}
+        if not review or state.get("auto_review", True) is False or os.environ.get("WRITER_AUTO_REVIEW", "1") == "0":
+            t = tl.draft_only(t)
+        return max(1, int(tl.call_count(t)["total"]))
+    except Exception:  # noqa: BLE001 - an estimate only; the command says what is wrong
+        return 1
+
+
+def review_calls(doc: str | None, root: Path, reviewers: list | None = None, meta_without_auto: bool = False) -> int:
+    """The model calls of a review round on `doc` (the MCP `review` tool, the web app's Review): one per reviewer
+    that calls a model (`reviewers`, else the document's panel), then, when the meta-reviewer applies on its own
+    (`auto_meta`, else the template's review.meta.auto), the meta-review and its apply. The same round `draft_calls`
+    counts after a draft (templates_lib.call_count, less the draft). `meta_without_auto`: the caller runs the
+    meta-reviewer itself when it does not apply on its own (the web app's Review): one more call. At least 1."""
+    from dockitchen.engine import templates_lib as tl
+    try:
+        t, state = _template_and_state(doc, root)
+    except Exception:  # noqa: BLE001 - as below
+        t, state = {}, {}
+    try:
+        t = _meta_auto(t, state)
+        review = dict(t.get("review") or {})
+        if isinstance(reviewers, list) and reviewers:
+            review["panel"] = list(reviewers)
+        elif not review.get("panel"):
+            from dockitchen.engine.cli import review_panel
+            review["panel"] = review_panel(str(doc))
+        counted = tl.call_count({"review": review, "steps": []})
+        n = int(counted["total"]) - int(counted["draft"])
+        if meta_without_auto and not counted["meta"] and counted["reviewers"]:
+            n += 1
+        return max(1, n)
+    except Exception:  # noqa: BLE001 - an estimate only; the command says what is wrong
+        return len(reviewers) if isinstance(reviewers, list) and reviewers else 1
 
 
 def _head(root: Path, doc: str | None) -> str | None:
@@ -723,9 +803,27 @@ def history_per_call(jobs_dir: Path, skip: str | None = None) -> float | None:
 _UNKNOWN = object()
 
 
+PERCENT_CAP = 90    # `percent` while a job runs: never near 100 while a call is still to come
+
+
+def last_phase(log: Path) -> tuple[str, str] | None:
+    """(kind, text) of the job log's last phase line (engine/progress.py), None when it has none."""
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for ln in reversed(text.splitlines()):
+        if ln.startswith(PHASE):
+            kind, _, words = ln[len(PHASE):].strip().partition(" ")
+            return (kind, words.strip()) if words.strip() else None
+    return None
+
+
 def _progress(job: dict, d: Path, history: float | None | object) -> dict:
-    """`done_calls, estimate_calls, percent, left_s` (Design call 13). `history`: the workspace's seconds per call
-    when the caller has it already (a list of jobs reads it once)."""
+    """`done_calls, estimate_calls, percent, left_s, phase` (Design call 13; `phase` 0.6.0). `history`: the
+    workspace's seconds per call when the caller has it already (a list of jobs reads it once). No `left_s` once
+    the estimate has run out (more calls than it said: the time left is not known), nor while the current call is an
+    apply (its time follows the document's length, not the other calls' mean): `phase` says what runs instead."""
     secs = call_seconds(d / "log.txt")
     done, estimate = len(secs), job.get("estimate_calls")
     estimate = estimate if isinstance(estimate, int) and not isinstance(estimate, bool) and estimate > 0 else None
@@ -733,20 +831,23 @@ def _progress(job: dict, d: Path, history: float | None | object) -> dict:
     if status_ == "done":
         percent = 100
     elif estimate:
-        percent = min(95, int(100 * done / estimate))
+        percent = min(PERCENT_CAP, int(100 * done / estimate))
     else:
         percent = None
-    left = None
-    if status_ == "running" and estimate:
-        if secs:
-            per_call = sum(secs) / len(secs)
-        else:
-            if history is _UNKNOWN:
-                history = history_per_call(d.parent, skip=d.name)
-            per_call = history if history is not None else DEFAULT_PER_CALL
-        since = _since_last_line(job, d, bool(secs))
-        left = max(1, round((estimate - done) * per_call - since))
-    return {"done_calls": done, "estimate_calls": estimate, "percent": percent, "left_s": left}
+    left, phase = None, None
+    if status_ == "running":
+        now = last_phase(d / "log.txt")
+        phase = now[1] if now else None
+        if estimate and done < estimate and not (now and now[0] == "apply"):
+            if secs:
+                per_call = sum(secs) / len(secs)
+            else:
+                if history is _UNKNOWN:
+                    history = history_per_call(d.parent, skip=d.name)
+                per_call = history if history is not None else DEFAULT_PER_CALL
+            since = _since_last_line(job, d, bool(secs))
+            left = max(1, round((estimate - done) * per_call - since))
+    return {"done_calls": done, "estimate_calls": estimate, "percent": percent, "left_s": left, "phase": phase}
 
 
 def _since_last_line(job: dict, d: Path, any_line: bool) -> float:
@@ -778,10 +879,12 @@ def _status_of(d: Path, history=_UNKNOWN) -> dict:
 
 def status(job_id: str, root: Path | None = None) -> dict:
     """`{job, tool, doc, status, code, started_at, finished_at, elapsed_s, step, path, progress, done_calls,
-    estimate_calls, percent, left_s, label, added_steps, ran_steps}` (a cancelled job adds `dropped`); `ran_steps`:
-    the steps whose run finished during the job; `code` is null until the
-    job has finished, `progress` the last lines of its log. `percent` (null without an estimate) stays at most 95
-    until the job is done; `left_s` (seconds, at least 1) is set only while it runs and has an estimate."""
+    estimate_calls, percent, left_s, phase, label, added_steps, ran_steps}` (a cancelled job adds `dropped`);
+    `ran_steps`: the steps whose run finished during the job; `code` is null until the job has finished, `progress`
+    the last lines of its log. `percent` (null without an estimate) stays at most 90 until the job is done; `left_s`
+    (seconds, at least 1) is set only while it runs, has an estimate with calls still to come, and is not applying
+    review points; `phase` (null when not running, or before the first model call says) is what it is doing in
+    plain words, such as "Reviewing (2 of 3)", "Choosing points" or "Applying 4 points"."""
     return _status_of(_folder(job_id, root))
 
 

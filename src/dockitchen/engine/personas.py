@@ -23,6 +23,8 @@ class Persona:
     # A reviewer whose file starts with a `sees-images: true` line is given read-only
     # access to the document's image files during a review (design review).
     sees_images: bool = False
+    # A reviewer whose header lines hold `web: true` may search and read the public web (a fact checker). Nothing else.
+    web: bool = False
     # A reviewer whose file starts with `engine: <name>` runs that engine module instead of a model (`sapling`).
     engine: str = ""
     # A reviewer whose header lines hold `model: <string>` (`anthropic:claude-sonnet-5-5`) is called with that model.
@@ -82,7 +84,8 @@ def load_persona(ref: str) -> Persona:
         text = path.read_text()
     head = _header(text) if kind == "reviewer" else {}
     return Persona(ref=ref, kind=kind, text=text, hash=sha(text), check_script=check_script,
-                   sees_images=head.get("sees-images", "").lower() == "true", engine=head.get("engine", "").lower(),
+                   sees_images=head.get("sees-images", "").lower() == "true",
+                   web=head.get("web", "").lower() == "true", engine=head.get("engine", "").lower(),
                    model=head.get("model", ""))
 
 
@@ -93,11 +96,11 @@ def _voice_references() -> tuple[str, ...]:
     return s.voice_references if s is not None else ()
 
 
-_HEADER_KEYS = ("sees-images", "engine", "model")
+_HEADER_KEYS = ("sees-images", "web", "engine", "model")
 
 
 def _header(text: str) -> dict[str, str]:
-    """A reviewer file's header: the `sees-images:`, `engine:` and `model:` lines it starts with, in any order."""
+    """A reviewer file's header: the `sees-images:`, `web:`, `engine:` and `model:` lines it starts with, in any order."""
     out: dict[str, str] = {}
     for line in text.lstrip().splitlines():
         key, sep, value = line.partition(":")

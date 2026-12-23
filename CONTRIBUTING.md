@@ -3,6 +3,9 @@
 Thanks for helping. Bug reports, ideas and pull requests are all welcome. For a security problem, use private
 reporting instead of an issue (see [SECURITY.md](SECURITY.md)).
 
+Questions go to [GitHub Discussions](https://github.com/DataKitchen/dockitchen/discussions) (see
+[SUPPORT.md](SUPPORT.md)). Everyone in the project's spaces follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Before you start
 
 For anything bigger than a small fix, open an issue first and say what you want to change and why. A short
@@ -53,6 +56,8 @@ This repo is public, so CI checks that nothing private gets in:
   tests and docs: `example.com`, `/Users/me/...`, the made-up company "Acme".
 - The `secret-scan` job runs [gitleaks](https://github.com/gitleaks/gitleaks) over the commits a push or pull request
   adds. A test value that looks like a real key gets a `gitleaks:allow` comment on its line.
+- A private list of customer names is checked too. It needs a secret that pull requests from forks cannot see, so
+  for a fork it runs after the merge, on `main`. If it finds a name there, a maintainer fixes it.
 
 ## Pull requests
 
@@ -62,6 +67,10 @@ This repo is public, so CI checks that nothing private gets in:
 - Sign off your commits (`git commit -s`). The sign-off says you wrote the change, or have the right to contribute
   it, under the project's license ([Developer Certificate of Origin](https://developercertificate.org/)). There is no
   separate contributor agreement.
+- The `dco` check fails a pull request when a commit has no `Signed-off-by:` line with its author's email. To sign off
+  commits you already made: `git rebase --signoff origin/main`, then `git push --force-with-lease`.
+- Your first pull request from a fork waits for a maintainer to approve its CI run. That is GitHub's rule for new
+  contributors. After that, CI runs on its own.
 
 ## How releases are cut
 
@@ -69,11 +78,36 @@ Maintainers release from `main`:
 
 1. Set the version in `pyproject.toml` and pin the same version in `install/install.sh` and `install/install.ps1`.
 2. Move the `CHANGELOG.md` notes under the new version with the date.
-3. Commit as `release: <version>`, then tag it `v<version>` and push the tag.
+3. Run the end-to-end test on a real model, on a Mac or Linux machine where Claude Code is installed and signed in:
+
+   ```sh
+   DOCKITCHEN_E2E_REAL=1 uv run pytest -m real_model -s -p no:cacheprovider tests/app/test_e2e_publish.py
+   ```
+
+   It runs `dockitchen start` in a fresh folder, picks **Use Claude Code** on the setup screen, writes a short post
+   from the first page, rebuilds it after a comment, publishes it to My site and checks the live page. It uses your
+   Claude plan (about six model calls) and no API key; it never runs in CI. When the draft leaves a
+   `[story needed: ...]` slot, it deletes the slot by hand and says so in its output. Without
+   `DOCKITCHEN_E2E_REAL=1` it skips. The same test on the fake model runs in CI on every push.
+4. Commit as `release: <version>`, then make a signed tag and push it:
+
+   ```sh
+   git tag -s v<version> -m "DocKitchen <version>"
+   git tag -v v<version>                # checks the signature before anything is published
+   git push origin v<version>
+   ```
+
+   Release tags are always signed. With `tag.gpgSign=true` in the clone's git config (the maintainer's release key
+   is an SSH key: `gpg.format=ssh`, `user.signingKey`, and `gpg.ssh.allowedSignersFile` listing that key, which
+   `git tag -v` needs), a plain `git tag -a` signs too. The key must be on the
+   maintainer's GitHub account as a signing key, so the tag shows **Verified** on the repository's tags page: check
+   it there after the push.
 
 The tag starts `.github/workflows/release.yml`: it checks that the tag, `pyproject.toml` and both installers agree,
-builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere), and makes a GitHub
-release with the two installers attached. Running servers are upgraded with
+builds the wheel and sdist, publishes them to PyPI through trusted publishing (no token anywhere; the publish action
+attaches a PyPI attestation to each file), and makes a GitHub release with the two installers, a CycloneDX SBOM of
+the locked runtime dependencies and `SHA256SUMS` attached. How a user checks each of these:
+[Verify a release](https://datakitchen.github.io/dockitchen/how-to/verify-a-release/). Running servers are upgraded with
 [Upgrade a server](https://datakitchen.github.io/dockitchen/server/upgrade/).
 
 ## License

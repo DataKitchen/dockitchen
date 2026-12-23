@@ -55,6 +55,11 @@
       can: function (name) { return can(st, name); },
       act: function (name, payload) {
         if (!can(st, name)) return Promise.reject({ error: 'This build of the app cannot do that.' });
+        // D1a: while a job runs on the document, no action that makes steps starts from here (comments, claims and
+        // the Publish box's own Wait stay; text edits wait as unsent changes for the next Rebuild)
+        if (host.wait && !/^(comment\.\w+|claims?|unclaim|publish)$/.test(name)) {
+          return Promise.reject({ error: 'Another job is still running on this document. Wait for it to finish; progress is in Jobs.' });
+        }
         var fn = handler(name);
         return Promise.resolve().then(function () {
           return fn(Object.assign({}, payload || {}), { doc: st.doc, state: st.state, canvas: st.canvas });
@@ -83,15 +88,20 @@
 
   // ---- the state: top bar, the host's view of it, the canvas's bottom-bar meta ----
   function loadState(st) {
-    var q = st.step ? '?step=' + enc(st.step) : '';
+    var q = st.step ? '?step=' + enc(st.step) : '', n = st.stateSeq = (st.stateSeq || 0) + 1;
     return DK.api('/api/docs/' + enc(st.doc) + q).then(function (s) {
       if (S !== st) return s;
+      // loads overlap (a comment's refresh, then a job's end): an answer older than one already shown is dropped, so
+      // an ended job never comes back as running
+      if (n < (st.stateShown || 0)) return st.state;
+      st.stateShown = n;
       st.state = s;
       var h = st.host;
       h.readOnly = !!s.read_only; h.readOnlyText = s.read_only ? s.guide : '';
       h.imageMaker = s.image_maker || null;      // {name, max_calls}: Make image's "Up to N model calls" (2026-12-14)
       h.openOn = s.open_on || { step: null, panel: 'diagram' };
       h.wait = s.key === 'running' ? 'Wait: ' + s.word : '';
+      if (st.canvas && st.canvas.waitChanged) st.canvas.waitChanged();     // D1a: the canvas locks or unlocks
       document.title = (s.title || st.doc) + ' · DocKitchen';
       bar(st); meta(st);
       return s;
@@ -227,7 +237,11 @@
       st.onJob = function (d) { if (S === st && d && d.doc === st.doc) refresh(st); };
       st.onFinished = function (d) {
         if (S !== st || !d || d.doc !== st.doc) return;
-        refresh(st).then(function () { if (S === st && typeof d.line === 'string') line('c-done', d.line); });
+        refresh(st).then(function () {
+          if (S !== st) return;
+          if (typeof d.line === 'string') line('c-done', d.line);
+          if (st.canvas && st.canvas.jobEnded) st.canvas.jobEnded(d);       // D1a: the canvas says why it failed
+        });
       };
       st.onTheme = function (t) { st.host.theme = t; st.host._theme.slice().forEach(function (cb) { try { cb(t); } catch (e) { /* a closed frame */ } }); };
       DK.on('doc', st.onDoc);

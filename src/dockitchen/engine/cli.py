@@ -48,7 +48,9 @@ class BadInput(Exception):
 
 class _LazyBackend:
     """Builds each model backend on its first call, so edit and python steps need none. Each call goes to the backend
-    its model string names (backends.backend_name_for); one instance per backend, so a file-fed fake keeps its place."""
+    its model string names (backends.backend_name_for); one instance per backend, so a file-fed fake keeps its place.
+    `web`: it takes web=True and checks, per call, that the backend the model names can search the web."""
+    web = True
 
     def __init__(self):
         self._made: dict = {}
@@ -79,7 +81,7 @@ class _LazyBackend:
         real = self._last if self._last is not None else self._get()
         return getattr(real, "name", type(real).__name__)
 
-    def complete(self, system, user, model, read_dirs=None):
+    def complete(self, system, user, model, read_dirs=None, web=False):
         from dockitchen import backends
         name, model_id = backends.backend_name_for(model)
         try:
@@ -87,8 +89,12 @@ class _LazyBackend:
         except (ValueError, OSError) as e:  # a provider prefix naming no backend: the step stops, no traceback
             raise backends.BackendError(f"model {model!r}: {e}") from None
         self._last = real
-        if read_dirs:
-            return real.complete(system, user, model_id, read_dirs=read_dirs)
+        if web and not getattr(real, "web", False):
+            raise backends.BackendError(f"{name} backend can't search the web; use claude-cli for reviewers "
+                                        "with a `web: true` line")
+        if read_dirs or web:
+            extra = {"web": True} if web else {}
+            return real.complete(system, user, model_id, read_dirs=read_dirs, **extra)
         return real.complete(system, user, model_id)
 
     def __getattr__(self, name):
@@ -672,6 +678,52 @@ def cmd_remove_image(args) -> int:
         print(f"warning: {note}")
         jsonout.warn(note)
     jsonout.put(removed=target)
+    return OK
+
+
+def cmd_remove_slot(args) -> int:
+    """Take the open slots out of one paragraph (0.6, the Publish box's Remove the slot): every sentence holding a
+    `[story needed: ...]` note goes (engine/slots.without_slots), as an `edit` step with no model call, so it replays
+    and shows in the history like any hand edit. A paragraph that was only slots is removed, as remove-image does."""
+    from dockitchen.engine.slots import without_slots
+    doc = args.doc
+    cur = get_current(doc)
+    if args.after and args.after != cur:     # the caller showed another draft: the wrong sentence could go
+        raise BadInput(f"the draft changed: {args.after} is not the current version ({cur}); reload it and try again")
+    parent = store.latest_document(doc, cur)
+    if parent is None:
+        raise _no_draft(doc, cur, "no slot to remove")
+    target = args.target
+    try:
+        el = parent.get(target)
+    except KeyError:
+        el = None
+    if el is None:
+        raise BadInput(f"target {target} is not in the current draft")
+    if el.kind != "paragraph" or "." in target:
+        raise BadInput(f"{target} is not a text paragraph; fill or delete its slot by hand")
+    text, taken = without_slots(el.text)
+    if not taken:
+        raise BadInput(f"{target} has no open slot")
+    if main(["add", doc, "edit", "--scope", "paragraph", "--target", target, "--after", cur,
+             "--slug", "remove-slot-" + _slug(target), f"--body={text}"]) != OK:
+        raise BadInput("the slot could not be removed, so nothing was changed")
+    step_id = get_current(doc)
+    if not text:
+        st = _step(doc, step_id)
+        st.extra["remove"] = True   # recorded before the run: only such an empty edit removes the paragraph
+        save_step(st)
+    if main(["run", doc, step_id]) != OK:
+        try:
+            dropped = main(["drop", doc, step_id]) == OK
+        except Exception:
+            dropped = False
+        if not dropped:
+            print(f"warning: the step {step_id} could not be taken back and is still in {doc}; drop it by hand",
+                  file=sys.stderr)
+        raise BadInput("the slot could not be removed, so the step was taken out again")
+    print(f"removed from {target}: " + " / ".join(taken) + ("" if text else f" ({target} was only slots: it is gone)"))
+    jsonout.put(removed=target, taken=taken, text=text)
     return OK
 
 
@@ -1281,6 +1333,8 @@ def _meta_and_apply(doc: str, review: Step, backend=None) -> int:
     def report(picks, decision):
         picked.append(1)
         print(f"meta-reviewer picked {len(picks)} points: {decision}")
+        from dockitchen.meta_review import print_held
+        print_held(doc, review.id)
         if not picks:
             print("nothing to apply; no new version")
 
@@ -2441,6 +2495,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--target", required=True, help="the image's id (a paragraph id such as p3, or img:name)")
     p.add_argument("--after", help="the draft (step) the removal is for; refused when it is not the current one")
 
+    p = cmd("remove-slot", cmd_remove_slot, "take a paragraph's open slots ([story needed: ...]) out, sentence and all",
+            step=False)
+    p.add_argument("--target", required=True, help="the paragraph's id (p3)")
+    p.add_argument("--after", help="the draft (step) the removal is for; refused when it is not the current one")
+
     p = cmd("make-image", cmd_make_image, "add a step of the document's image maker (then run it)", step=False)
     p.add_argument("--target", required=True, help="the paragraph the image goes after, or the image (img:name) it "
                    "replaces")
@@ -2620,4 +2679,8 @@ def _main(argv: Optional[list[str]]) -> int:
             raise
         traceback.print_exc()
         print(f"error: {type(e).__name__}: {e}")
+        from dockitchen import cli as top, support
+        if _main_depth == 1 and top._depth <= 1:    # a command run inside another one leaves this to the outer one
+            sys.stdout.flush()
+            support.say_where_to_get_help()
         return BAD

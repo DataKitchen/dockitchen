@@ -13,6 +13,8 @@ from dockitchen.backends import env as _env
 from . import BackendError, Completion, contract_completion, limits
 
 TIMEOUT_S = 600
+WEB_TIMEOUT_S = 1800         # a reviewer looking claims up makes many searches in one call
+WEB_TOOLS = "WebSearch,WebFetch"
 SETTING_SOURCES = ""
 MIN_CLAUDE = (2, 1, 0)
 NOT_FOUND = "claude not on PATH; install Claude Code or pick another backend (dockitchen connect model)"
@@ -39,6 +41,7 @@ def _plain(t: str) -> str:
 
 class ClaudeCLI:
     name = "claude-cli"
+    web = True
 
     def check(self) -> tuple[str, str]:
         """`claude --version` prints `2.1.346 (Claude Code)`. Skipped when claude is not on PATH (Ruling T9a: doctor
@@ -60,13 +63,16 @@ class ClaudeCLI:
         return "ok", version
 
     def complete(self, system: str, user: str, model: str,
-                 read_dirs: list[str] | None = None) -> Completion:
+                 read_dirs: list[str] | None = None, web: bool = False) -> Completion:
         canned = contract_completion(model)
         if canned is not None:
             return canned
         # No tools by default. A design review gets Read only, scoped to the image
-        # folders it was handed, so it can look at the pictures and nothing else.
-        tools = ["--tools", "Read", "--allowedTools", "Read"] if read_dirs else ["--tools", ""]
+        # folders it was handed, so it can look at the pictures and nothing else. A reviewer
+        # with a `web: true` line gets web search and page reading, and no files or shell.
+        names = ",".join((["Read"] if read_dirs else []) + ([WEB_TOOLS] if web else []))
+        tools = ["--tools", names, "--allowedTools", names] if names else ["--tools", ""]
+        timeout = WEB_TIMEOUT_S if web else TIMEOUT_S
         cmd = ["claude", "-p", "--model", model, "--system-prompt", system,
                "--output-format", "json", "--no-session-persistence", *tools,
                "--strict-mcp-config", "--disable-slash-commands",
@@ -77,16 +83,16 @@ class ClaudeCLI:
             # Fresh empty cwd: no CLAUDE.md, project memory or skills get loaded.
             with tempfile.TemporaryDirectory(prefix="writer-claude-") as cwd:
                 proc = subprocess.run([portable.exe(cmd[0]), *cmd[1:]], input=user, capture_output=True, text=True,
-                                      timeout=TIMEOUT_S, cwd=cwd, env=_env.backend_env(self.name))
+                                      timeout=timeout, cwd=cwd, env=_env.backend_env(self.name))
         except subprocess.TimeoutExpired as e:
-            raise BackendError(f"claude -p timed out after {TIMEOUT_S}s") from e
+            raise BackendError(f"claude -p timed out after {timeout}s") from e
         except OSError as e:
             raise BackendError(f"could not run claude: {e}; install Claude Code or pick another backend "
                                "(dockitchen connect model)", stderr=str(e)) from e
         if proc.returncode != 0:
             text = proc.stderr or proc.stdout
             _limit(self.name, proc.stderr, proc.stdout)
-            raise BackendError(f"claude -p failed (exit {proc.returncode}): {text.strip()}",
+            raise BackendError(f"claude -p failed (exit {proc.returncode}): {_why(proc.stdout, proc.stderr)}",
                                stderr=text)
         try:
             data = json.loads(proc.stdout)
@@ -110,3 +116,22 @@ class ClaudeCLI:
             duration_s=data.get("duration_ms", 0) / 1000,
             command=cmd,
         )
+
+
+def _why(stdout: str, stderr: str) -> str:
+    """A failed `claude -p`'s reason, short (D1a): with --output-format json it prints a result object whose `result`
+    and `api_error_status` say what went wrong (a refused token: 401 and "Invalid API key"), where the whole object is
+    kilobytes of usage counters. Anything that is not such an object is passed on as it was."""
+    for text in (stdout, stderr):
+        try:
+            data = json.loads((text or "").strip())
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        parts = [str(data.get("result") or "").strip(), str(data.get("error") or "").strip()]
+        msg = " ".join(p for p in parts if p) or str(data.get("terminal_reason") or "").strip()
+        status = data.get("api_error_status")
+        if msg or status:
+            return (msg or "the API answered with an error") + (f" (HTTP {status})" if status else "")
+    return (stderr or stdout or "").strip()

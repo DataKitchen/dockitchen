@@ -3,6 +3,13 @@
 `user()` is `$DOCKITCHEN_USER`, else the first word of `git config user.name`, else `$USER`, else `"user"`. Every
 value is normalized to what a step id accepts: lowercase, only `[a-z0-9]`, at most 16 characters. A value that
 normalizes to nothing falls through to the next source.
+
+`commit_env(root)` is the environment for a git command that makes commits (commit, rebase, stash, pull): None when
+git already knows who the author and committer are in `root`, else a copy of the environment that fills in only the
+missing one. A fresh Linux account with no `user.name`/`user.email` and an empty full name (GECOS) has none, and git
+refuses to commit ("Please tell me who you are"); DocKitchen commits anyway, as `$GIT_AUTHOR_NAME`/`EMAIL` when set (a
+server job's requester), else whatever `user.name`/`user.email` is configured, else `$DOCKITCHEN_USER`, else
+`DocKitchen`, at `dockitchen@localhost`. An identity git already has is never replaced.
 """
 from __future__ import annotations
 
@@ -40,6 +47,49 @@ def user() -> str:
         if v:
             return v
     return "user"
+
+
+FALLBACK_NAME = "DocKitchen"
+FALLBACK_EMAIL = "dockitchen@localhost"
+COMMITTING = frozenset({"commit", "rebase", "stash", "pull", "merge", "cherry-pick", "revert", "am"})
+
+
+def _git_out(root, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess | None:
+    from dockitchen import portable
+    try:
+        return subprocess.run([portable.exe("git"), "-C", str(root), *args], capture_output=True, text=True,
+                              timeout=10, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def commit_env(root) -> dict[str, str] | None:
+    """The environment for a git command that makes commits in `root` (module docstring); None when git needs none."""
+    env = dict(os.environ)
+    filled = False
+    for role in ("AUTHOR", "COMMITTER"):
+        r = _git_out(root, "var", f"GIT_{role}_IDENT", env=env)
+        if r is None or r.returncode == 0:
+            continue
+        for key, fallback in (("name", (os.environ.get("DOCKITCHEN_USER") or "").strip() or FALLBACK_NAME),
+                              ("email", FALLBACK_EMAIL)):
+            var = f"GIT_{role}_{key.upper()}"
+            if (env.get(var) or "").strip():
+                continue
+            c = _git_out(root, "config", f"user.{key}", env=env)
+            mine = c.stdout.strip() if c is not None and c.returncode == 0 else ""
+            env[var] = mine or (env.get(f"GIT_AUTHOR_{key.upper()}") or "").strip() or fallback
+        filled = True
+    return env if filled else None
+
+
+def git_env(root, args: tuple[str, ...] | list[str]) -> dict[str, str] | None:
+    """commit_env(root) when `args` is a git command that makes commits (its first word, after any `-c k=v`), else
+    None: the env= for subprocess.run in the git helpers (gitsync._run, sitepush._git)."""
+    words = list(args)
+    while len(words) >= 2 and words[0] == "-c":
+        words = words[2:]
+    return commit_env(root) if words and words[0] in COMMITTING else None
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")

@@ -73,6 +73,22 @@ def _describe_start_failure(pgserver_errors: list[str], new_server_log: str, err
     return f"Embedded PostgreSQL could not start.\n{output}".rstrip()
 
 
+# On a first start pixeltable_pgserver scans the running processes for a stale server; on macOS psutil can raise
+# SystemError when a process exits mid-read. The scan comes before initdb, so starting again is safe.
+START_TRIES = 3
+
+
+def _get_server(pgserver, data_dir: Path, version):
+    for attempt in range(1, START_TRIES + 1):
+        try:
+            return pgserver.get_server(data_dir, postgres_version=version)
+        except (SystemError, psutil.Error) as error:
+            if attempt == START_TRIES:
+                raise
+            LOG.warning("Embedded PostgreSQL start: process scan failed (%s); trying again", error)
+    raise AssertionError("unreachable")
+
+
 def start(data_dir: Path) -> str:
     """Start (or reuse) the embedded server for `data_dir` and return its connection URI.
 
@@ -98,7 +114,7 @@ def start(data_dir: Path) -> str:
     pg_logger = logging.getLogger("pixeltable_pgserver")
     pg_logger.addHandler(capture)
     try:
-        server = pgserver.get_server(data_dir, postgres_version=version)
+        server = _get_server(pgserver, data_dir, version)
     except subprocess.SubprocessError as error:
         raise EmbeddedPostgresError(
             _describe_start_failure(capture.messages, _read_from(server_log, offset), error)

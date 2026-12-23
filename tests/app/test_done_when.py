@@ -268,8 +268,16 @@ def _flow(page, proc, ws: Path, env: dict, short: str) -> None:
             pass
         assert time.time() < end, f"{url} did not show the page"
         time.sleep(0.5)
-    page.goto(url)                               # in the browser too (the preview is on the app's origin)
-    assert QUESTION in page.inner_text("body")
+    # in the browser too (the preview is on the app's origin). The publish starts two rebuilds (the job's end and the
+    # watcher's site/ change), and a build replaces its folder, so the page can be missing for a moment after the
+    # first one showed it: load it until it shows, as a person would
+    end = time.time() + 60
+    while True:
+        page.goto(url)
+        if QUESTION in page.inner_text("body"):
+            break
+        assert time.time() < end, f"{url} did not show the page in the browser: {page.inner_text('body')[:300]}"
+        page.wait_for_timeout(500)
     assert "What Larder runs" not in page.inner_text("body")       # the Shorter cut version went out
 
     # 6. A step run from the CLI shows in the open canvas without a reload

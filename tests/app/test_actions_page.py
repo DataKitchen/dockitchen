@@ -40,7 +40,7 @@ def _picks(f, doc: str) -> str:
 def bws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionspage"))
     for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot", "comment-act", "handpicked",
-                "banner-me"):
+                "banner-me", "confirm-away", "diff-view"):
         _drafted(f, doc)
     st = f.docs / "handpicked" / "state.yaml"          # its meta-reviewer picks; the person applies
     st.write_text(yaml.safe_dump({**(yaml.safe_load(st.read_text()) or {}), "auto_meta": False}))
@@ -188,6 +188,76 @@ def test_edit_then_rebuild_n_changes(page, bproc, bws):
     assert bar(page)["rb"] == "Rebuild" and page.get_attribute("#c-rb", "aria-disabled") == "true"   # all sent
 
 
+def test_opening_a_panel_cancels_the_rebuild_confirm(page, bproc, bws):
+    """0.6: the Rebuild confirm does not stay up behind the Publish box (or under a box opened on the canvas); the
+    unsent change is kept for the next Rebuild."""
+    f = open_settled(page, bproc, "/docs/confirm-away")
+    f.locator("#insp p.blk.ed").first.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" Edited by hand.")
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (1 change)'")
+    page.click("#c-rb")
+    assert confirm(f)["title"] == "Rebuild with these changes?"
+    page.click("#c-pub")
+    page.wait_for_selector(".pubpanel")
+    assert f.locator("#c-confirm").count() == 0
+    page.click(".pubpanel .ih button:has-text('Close')")
+    assert page.locator(".pubpanel").count() == 0 and f.locator("#c-confirm").count() == 0
+    assert bar(page)["rb"] == "Rebuild (1 change)"
+    page.click("#c-rb")                                              # a box opened on the canvas cancels it too
+    confirm(f)
+    assert f.evaluate("() => DKCanvas.open(DKCanvas.current().step)")
+    assert f.locator("#c-confirm").count() == 0
+    page.click("#c-rb")                                              # and the confirm still works after that
+    confirm(f)
+    f.click("#c-cfno")
+    assert f.locator("#c-confirm").count() == 0 and bar(page)["rb"] == "Rebuild (1 change)"
+
+
+def _hand_edit(page, f, k: int, keys) -> None:
+    f.locator("#insp p.blk.ed").nth(k).click()
+    keys()
+    page.keyboard.press("Escape")
+    f.wait_for_function("(k) => document.querySelectorAll('#insp p.blk.ed')[k].classList.contains('edited')", arg=k)
+
+
+def _shown(f, k: int) -> dict:
+    return f.evaluate("""(k) => { const b = document.querySelectorAll('#insp p.blk.ed')[k];
+      return { dels: [...b.querySelectorAll('del.ed-del')].map((x) => x.textContent),
+               inss: [...b.querySelectorAll('mark.ed-ins')].map((x) => x.textContent),
+               order: [...b.querySelectorAll('del.ed-del, mark.ed-ins')].map((x) => x.tagName),
+               text: b.textContent }; }""", k)
+
+
+def test_a_rewritten_paragraph_shows_old_then_new_whole_and_a_small_edit_word_by_word(page, bproc, bws):
+    """0.6: a paragraph mostly rewritten shows the old text struck through, then the new text, each whole (not a word
+    diff that keeps the small shared words and reads as a jumble); a small edit keeps word marks, each changed stretch
+    old words then new words. Only the display changes: the edit sent to Rebuild is the new text."""
+    f = open_settled(page, bproc, "/docs/diff-view")
+    olds = f.evaluate("() => [...document.querySelectorAll('#insp p.blk.ed')].map((b) => b.textContent)")
+    assert len(olds) >= 2, olds
+    new = "Some say a one page note, settled the day you decide, says it in so many words."   # shares "Some", "words."
+
+    def rewrite():
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.type(new)
+    _hand_edit(page, f, 0, rewrite)
+    s = _shown(f, 0)
+    assert s["order"] == ["DEL", "MARK"], s
+    assert " ".join(s["dels"][0].split()) == " ".join(olds[0].split()) and s["inss"] == [new], s
+
+    def tweak():                                                     # "A question." -> "The question.": one word
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.type("The question.")
+    assert olds[1] == "A question."
+    _hand_edit(page, f, 1, tweak)
+    s = _shown(f, 1)
+    assert s["order"] == ["DEL", "MARK"] and s["dels"] == ["A"] and s["inss"] == ["The"], s
+    assert s["text"] == "A The question.", s
+    assert sorted(f.evaluate("() => DKCanvas.changes().edits.map((e) => e.text)")) == sorted([new, "The question."])
+
+
 # ---------- rebuild with picks ----------
 
 def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
@@ -210,14 +280,35 @@ def test_picks_switch_then_rebuild_n_picks(page, bproc, bws):
     s = wait_done(page, doc, start_job(page, f, "#c-cfgo"))
     assert s["key"] != "picks"
     agree(page, doc)
-    # the review's picks are applied now: its switches are greyed, with the line that says why
+    # D1c: the person's apply is the current version, so the switches stay live and start as their list
+    f = _open_picks(page)
+    f.wait_for_selector("#insp .swrow input[type=checkbox]")
+    assert f.locator("#insp .dkapplied").count() == 0
+    first = f.locator("#insp .swrow input[type=checkbox]").first
+    assert first.is_enabled() and not first.is_checked()
+    assert f.locator("#insp .swrow .swstate").first.text_content() == "you removed it"
+    assert f.locator("#insp .swrow input[type=checkbox]").nth(1).is_checked()
+    assert f.text_content("#insp .swhelp").startswith("Switched on points go into the next version. Your last picks start on")
+    first.check()
+    page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (2 picks)'")
+    first.uncheck()                                                  # back to the applied list: nothing to send
+    page.wait_for_function("() => !/picks?\\)/.test(document.querySelector('#c-rb').textContent)")
+    # a step on top of the applied draft: rerunning the apply would drop it, so the switches grey, saying why
+    _js(bws, "add", doc, "revise", "--body", "Shorter.")
+    open_settled(page, bproc, f"/docs/{doc}")
+    f = _open_picks(page)
+    f.wait_for_selector("#insp .dkapplied")
+    assert f.text_content("#insp .dkapplied").startswith("The draft has changed since this review's points were applied")
+    assert f.evaluate("() => [...document.querySelectorAll('#insp .swtoggle input')].every((i) => i.disabled)")
+
+
+def _open_picks(page):
+    """The meta-reviewer's box, its history unfolded, opened with the keyboard (the open panel covers the card)."""
     f = canvas(page)
     f.evaluate("() => { const b = document.getElementById('histbtn'); if (!b.hidden && b.getAttribute('aria-pressed') === 'true') b.click(); }")
-    f.focus('.card[data-id$="-pick"]')                              # the open panel covers the card: use the keyboard
+    f.focus('.card[data-id$="-pick"]')
     page.keyboard.press("Enter")
-    f.wait_for_selector("#insp .dkapplied")
-    assert f.text_content("#insp .dkapplied") == "This review's picks are already applied; ask Claude to change them."
-    assert f.evaluate("() => [...document.querySelectorAll('#insp .swtoggle input')].every((i) => i.disabled)")
+    return f
 
 
 # ---------- review ----------
@@ -232,6 +323,20 @@ def test_review_bar_says_what_a_review_does(page, bproc, bws):
     f = open_settled(page, bproc, "/docs/handpicked")
     assert f.text_content(".revbar .revtxt span") == ("1 reviewer, then the meta-reviewer picks the points; nothing changes"
                                                       " until you press Rebuild · about 2 model calls")
+
+
+def test_a_refresh_keeps_the_review_confirm_open(page, bproc, bws):
+    """A doc event's refresh (a teammate's comment, a job ending elsewhere) lands while "Run reviews" asks: the question
+    stays, and Yes still starts the review; the panel redraws once it is answered (macOS CI: the redraw took the box
+    away under the click)."""
+    f = open_settled(page, bproc, "/docs/review-me")
+    f.click(".revbar button.btn.pri")
+    f.wait_for_selector(".revconfirm:not([hidden])")
+    page.evaluate("() => document.querySelector('iframe.cv').contentWindow.DKCanvas.refresh().then(() => true)")
+    settled(page)
+    assert f.locator(".revconfirm:not([hidden])").count() == 1
+    f.click(".revconfirm button:has-text('Cancel')")
+    f.wait_for_function("() => !document.querySelector('.revconfirm:not([hidden])')")
 
 
 def test_review_from_text_panel(page, bproc, bws):

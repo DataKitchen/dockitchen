@@ -2,6 +2,85 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.6.0 (unreleased)
+
+- Fixed: on a Mac, the first start of the built-in database could fail with "proc_cmdline returned a result with an
+  exception set" when another program exited at the wrong moment. The start now tries again, up to three times.
+- Fixed: on a Mac, the Claude Code model provider with a subscription sign-in answered "Not logged in": DocKitchen
+  ran `claude` without `USER`, which Claude Code needs to find the sign-in in the keychain. A token in
+  `CLAUDE_CODE_OAUTH_TOKEN` (servers) was not affected.
+- Added: verifiable releases. Each GitHub release attaches a CycloneDX SBOM of the wheel's locked runtime
+  dependencies (extras included) and `SHA256SUMS` of every file on it. The PyPI files keep their trusted-publishing
+  attestations (0.5.4's verify with `pypi-attestations`), and release tags are signed. A new docs page,
+  "Verify a release", and `SECURITY.md` say how to check each one; `CONTRIBUTING.md` says how a signed tag is made.
+- Added: an OpenSSF Scorecard workflow (on each push to `main` and weekly; results published for the README badge
+  and uploaded to code scanning), its actions pinned by commit SHA.
+- Changed: the Claude Code plugin asks for your server's address when you install it
+  (`/plugin marketplace add DataKitchen/dockitchen`, `/plugin install dockitchen@dockitchen`) and its MCP entry
+  reaches `<address>/mcp`; `DOCKITCHEN_URL` is no longer read. If you set it, run
+  `/plugin configure dockitchen@dockitchen` once after updating. The plugin stays a thin wrapper: the skill, three
+  prompt commands and one HTTP MCP entry, no local command and no key.
+- Fixed: DocKitchen commits on a machine where git has no identity (no `user.name`/`user.email` and an empty
+  full name, as on a fresh Linux account), where git used to refuse with "Please tell me who you are" and
+  `dockitchen init` stopped. It fills in only what is missing: `$DOCKITCHEN_USER`, else `DocKitchen`, at
+  `dockitchen@localhost`. A configured identity, and a server job's requester as author, are kept.
+- Added: where to get help. A "Get help" docs page, `SUPPORT.md`, and links on the new issue page to ask a question
+  in GitHub Discussions, read the docs, or report a vulnerability. A failed `dockitchen doctor` and an unexpected
+  error print one line saying where to ask, with what to include (not under `--json`).
+- Added: the bug form asks for your AI model provider, how you installed DocKitchen, the output of `dockitchen doctor`
+  and the terminal output of `dockitchen start`.
+- Added: a "What leaves your computer" section in the README and the laptop install page.
+- Added: `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1). `CONTRIBUTING.md` says a first pull request from a fork waits
+  for a maintainer to approve CI, and a `dco` check fails a pull request with a commit that is not signed off.
+- Fixed: `NOTICE` names DocKitchen.
+- Fixed: a job that stops or fails says why in words you can act on, beside the document's status and on the
+  canvas. A refused Claude token says "the AI model refused the server's key. An admin renews the Claude token",
+  where it used to say the job finished with a new draft. A failed `claude -p` call reports its reason and HTTP
+  status, not its usage counters.
+- Changed: while a job runs on a document, wherever it was started (Write it on the draft page, Jobs, chat), the
+  canvas says so and holds changes: the text is not editable, and comments, Rebuild and Delete wait until it ends.
+- Added: an end-to-end test of a new user's path (tests/app/test_e2e_publish.py, marker `e2e`): `dockitchen start`
+  in a fresh folder, the sign-in link, the first page's Write it, a comment and Rebuild, a `[story needed: ...]` slot
+  deleted by hand when Publish refuses it, Publish to My site, then the live page, the file, the state and the step history are checked and SIGTERM must leave no process. It runs on the
+  fake model in CI on every push; a release runs it once on a real model through Claude Code (CONTRIBUTING.md).
+- Changed: after Write it applies the meta-reviewer's picks, you can still switch review points on or off (add a
+  point it skipped, drop one it applied) and press Rebuild: the apply step reruns from the review with exactly your
+  list, recorded on the step as your picks. MCP `apply_points` does the same while that apply is the current version.
+  Once the draft has changed after it, the switches grey and say why.
+- Added: the server checks its model credential with one small call when it starts and each day, and tells the
+  `subscription_expiring` notify rules when the provider refuses it.
+- Fixed: the README and the laptop install page say before the install line that you need an AI key (Anthropic,
+  OpenAI or Google Gemini) or Claude Code signed in. DocKitchen does not run without one.
+- Fixed: over MCP, `new_document` answers `draft_calls` and the `draft` job answers `estimate_calls`: the model calls
+  `draft` makes, the template's automatic reviews included (the New document page's count). They used to say nothing,
+  and an agent could tell you a draft was one call when it was four or five. The agent skill says so too.
+- Fixed: a review job no longer sits at "95% · 1 s left" for minutes while the meta-reviewer's picks are applied.
+  Its estimate now counts the meta-review and the apply when the template applies them on its own (the MCP `review`
+  tool, the web app's Review, and a draft's automatic review round, counted the same way), and the meta-review's model
+  call now counts as done like every other call. The Jobs panel, the document bar and MCP `job_status` (`phase`) say
+  what runs ("Reviewing (2 of 3)", "Choosing points", "Applying 4 points"); there is no seconds-left figure while
+  points are applied or once the estimate has run out, and the bar stays at most 90% until the job ends.
+- Fixed: the "Rebuild with these changes?" confirm no longer stays open behind the Publish box. Opening Publish…, or
+  a box on the canvas, cancels it; the unsent changes stay for the next Rebuild.
+- Fixed: a hand edit that rewrites most of a paragraph shows the old text struck through, then the new text, each
+  whole, instead of a word-by-word jumble. A small edit still marks words, each changed stretch old words then new.
+- Fixed: the site preview (`/preview/`) no longer answers "no such page in the site preview", or misses its styles
+  and images, while it is rebuilt after a publish or a `site/` change. A rebuild builds into a fresh folder beside it
+  and swaps it in under a lock, as a `local-site` publish already did, so two rebuilds never collide and a build that
+  fails leaves the preview as it was.
+- Added: a draft the Publish box refuses for an open slot (`[story needed: ...]`, which the house rules leave
+  instead of an invented story) shows "Remove the slot (no model call)" with the sentence it takes out. One press
+  records a hand edit that removes every sentence holding the slot, lead-in and all (a paragraph that was only a slot
+  goes whole), and the box checks again. The same is `dockitchen remove-slot <doc> --target pN`.
+- Added: a reviewer whose file has a `web: true` header line may search and read the public web, for example a fact
+  checker (`claude-cli` only: WebSearch and WebFetch, no files or shell; one call may take up to 30 minutes). Every
+  other call still runs with no web access, and a page that edits a reviewer cannot add or remove the line. Its
+  points are never applied on their own: the review round after a draft, loops, the improve loop and repick leave
+  them for a person, who switches them on in Your picks or passes them to `apply_points`. The canvas shows them as
+  "Needs a person", `review-points` and the MCP `review_points` tool mark them `needs_person: true`, and the
+  meta-reviewer and the writer see that reviewer's text marked as untrusted. The searches go out from the machine
+  that runs the review ("What leaves your computer" says so).
+
 ## 0.5.4 (2026-12-21)
 
 - Fixed: a draft or rebuild that stops (a model error, a refused key) no longer leaves an unrun step behind. The

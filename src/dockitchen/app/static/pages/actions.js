@@ -3,12 +3,14 @@
 
    - draft, rebuild and pick ask first in the canvas's confirm (#c-confirm, the mockup's): "Write the first draft?",
      "Rebuild with these changes?" with the list and "About N model calls.", "Pick the <Label> version?".
-   - rebuild owns the top bar's label: "Rebuild (N changes)", or on a review waiting for picks "Rebuild (N picks,
-     M changes)", from the canvas's unsent changes (the `label` hook doc.js asks the action for).
+   - rebuild owns the top bar's label: "Rebuild (N changes)", or with review points switched (on a review waiting for
+     picks, or one whose apply step is the current version) "Rebuild (N picks, M changes)", from the canvas's unsent
+     changes (the `label` hook doc.js asks the action for).
    - review runs after the canvas's own confirm; prune after its own preview and confirm (yes: true); loop and branch
      after their canvas dialogs and then this confirm, which shows the CLI's plan ceiling (the plan runs first).
-   - picks on a review whose points are already applied: the server refuses (409; no CLI command rewrites an apply
-     step's list), and static/canvas/picks.js greys those switches.
+   - picks on a review whose apply step is the current version (the meta-reviewer's automatic one after Write it, or
+     the person's own): the server reruns that apply from the review with exactly the switched-on points (D1c). Once
+     steps are built on the applied draft the server refuses (409), and static/canvas/picks.js greys those switches.
    - comment.add / reply / resolve / list, claim, unclaim and claims for the text panel (static/canvas/comments.js).
    - rebuild with a hand edit on a paragraph someone else changed meanwhile: the server holds it (409 with
      `conflicts`) and nothing runs; the conflict box (#c-conflict) shows theirs and yours and offers three choices for
@@ -62,8 +64,11 @@
     try { return (f && f.contentDocument) || null; } catch (e) { return null; }
   }
 
+  var pending = null;                    // the open confirm's cancel, while it waits for an answer
+
   // o: {title, items: [text | [bold, text]], cost, note, go}; resolves true (go) or false (cancel)
   function confirmBox(o) {
+    if (pending) pending();              // a second confirm replaces the first, which answers Cancel
     var d = frameDoc() || document;
     var where = d.getElementById('vp') || (d === document ? DK.docView : d.body);
     var opener = document.activeElement, inner = d.activeElement;
@@ -88,13 +93,26 @@
     box.append(cf);
     where.append(box);
     go.focus();
+    var cv = null;
+    try { cv = (d.defaultView && d.defaultView.DKCanvas) || null; } catch (e) { cv = null; }
     return new Promise(function (resolve) {
-      function done(v) {
+      var ended = false;
+      function done(v, away) {           // away: a panel took over, and keeps the focus
+        if (ended) return;
+        ended = true;
+        if (pending === cancel) pending = null;
+        if (cv) cv.off('panel-open', cancel);
         box.remove();
-        var back = v ? null : (opener && opener !== document.body && opener.tagName !== 'IFRAME' ? opener : inner);
+        var back = v || away ? null : (opener && opener !== document.body && opener.tagName !== 'IFRAME' ? opener : inner);
         if (back && back.isConnected && back.focus) back.focus();
         resolve(v);
       }
+      // a panel opened while this confirm waits for an answer (the top bar's Publish…, a box on the canvas) cancels it:
+      // the confirm would otherwise stay up behind the panel, and still be there when the panel closes
+      // (a box the canvas opens by itself, quiet, on a refresh, leaves it be)
+      function cancel(e) { if (!(e && e.quiet)) done(false, true); }
+      pending = cancel;
+      if (cv) cv.on('panel-open', cancel);
       no.onclick = function () { done(false); };
       go.onclick = function () { done(true); };
       box.addEventListener('keydown', function (e) {
@@ -107,6 +125,7 @@
   }
 
   DK.docConfirm = confirmBox;          // the same confirm and job follow-up for docviews.js's Redraft (Task 48c)
+  DK.docConfirmCancel = function () { if (pending) pending(); };   // publish.js: opening the Publish box cancels it
   DK.docJobStarted = started;
 
   // ---- draft: the top bar's "Write the first draft" ----
@@ -138,7 +157,7 @@
     if (p.picks && ctx.state && ctx.state.key === 'picks') {
       items.push(['Review points', DK.plural(picks, 'point') + ' switched on' + (flips ? ' (' + flips + ' changed from the meta-reviewer\'s picks)' : ', as the meta-reviewer picked') + '. The apply step uses exactly this list.']);
     } else if (p.picks) {
-      items.push(['Meta-reviewer picks', flips + ' switched from its picks. The apply step runs with your list.']);
+      items.push(['Review points', DK.plural(picks, 'point') + ' switched on (' + DK.plural(flips, 'change') + '). The apply step reruns from the review with exactly this list.']);
     }
     return items;
   }
@@ -219,7 +238,7 @@
   rebuild.label = function (s, c) {
     if (!c) return null;
     var mine = (c.edits || 0) + (c.comments || 0);
-    if (s && s.key === 'picks') {
+    if ((s && s.key === 'picks') || c.flips) {      // waiting for picks, or points switched on an applied review
       if (!c.picks && !mine) return { label: 'Rebuild (0 picks)', primary: true, disabled: 'Switch on at least one point first' };
       return { label: 'Rebuild (' + DK.plural(c.picks || 0, 'pick') + (mine ? ', ' + DK.plural(mine, 'change') : '') + ')', primary: true, disabled: false };
     }

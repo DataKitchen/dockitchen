@@ -171,6 +171,7 @@ A backend is registered as a zero-argument callable that returns a backend: a cl
 | `name` | its registered name; the provider in `provider:model` |
 | `complete(system, user, model, read_dirs=None) -> Completion` | one call. `model` is the id with the provider prefix removed; `read_dirs` are folders of images the model may look at (a backend that cannot raises `BackendError`) |
 | `check() -> (status, reason)` | optional; `status` is `ok`, `skipped` or `failed`. Makes no network call. Used by `doctor` and `connect model` |
+| `web = True` | optional; `complete` also takes `web=True`, for a reviewer with a `web: true` line: the model may search and read the public web. Without it such a reviewer stops with a `BackendError` |
 | `price(model) -> (input, output, cache_read) or None` | optional; USD per million tokens |
 
 `dockitchen.backends.Completion` has `text`, `model`, `input_tokens`, `output_tokens`, `duration_s`, `command` and

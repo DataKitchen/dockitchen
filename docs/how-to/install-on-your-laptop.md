@@ -16,6 +16,8 @@ Windows is a preview in 0.5.3: the installer and `dockitchen start` are new ther
 
 ## 1. Run the install line
 
+Have your AI key ready first, or sign in to Claude Code on this computer. DocKitchen does not run without one.
+
 Open a terminal and paste the line for your computer.
 
 On a Mac or Linux, in Terminal:
@@ -72,6 +74,19 @@ Everything is in a folder called `DocKitchen` in your home folder: `~/DocKitchen
 
 Your AI key is kept outside the documents, in a file only you can read. It is never written into a document.
 
+## What leaves your computer
+
+- Your text, templates and prompts go only to the AI provider you choose: Anthropic, OpenAI or Google Gemini, or
+  Anthropic through Claude Code.
+- DocKitchen sends no telemetry: no usage data, no crash reports, no update check.
+- It talks only to the places you set up: your AI provider, and, if you add them later, a Git remote, a publishing
+  destination or a notification URL. `dockitchen audit` lists each one.
+- A reviewer you give a `web: true` line (a fact checker) is the exception: through Claude Code it searches the web
+  and reads pages from your computer, guided by the document's text. No reviewer has one unless you add it.
+
+[SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md) has the details, each one checked by a
+test.
+
 ## Stop it
 
 Press Ctrl-C in the terminal where DocKitchen is running. Run `dockitchen start` to start it again. Your documents
@@ -93,3 +108,4 @@ This removes the program. Your documents stay in `~/DocKitchen`; delete that fol
 
 - [Start, review and publish in the web app](use-the-app.md)
 - [Set it up for a team](set-it-up-for-a-team.md), when you want others to use it with you
+- [Get help](get-help.md), when something does not work
