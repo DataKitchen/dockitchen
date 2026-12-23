@@ -18,6 +18,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `revert` tool; `diff --paragraphs` (MCP `diff` with `paragraphs: true`) lists each change with its causes;
   `comment resolve --outcome done|declined` (MCP `comment_resolve` `outcome`); `review_points` gives each point
   `settled`. A Rebuild's revise step records the comments it applied (`comments`).
+- Changed: the sign-in screen shows the tagline "Repeatable content, made by your team with AI." under the product
+  name.
 
 ## 0.6.0 (2026-12-23)
 
