@@ -26,6 +26,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed: Run it in the trust dialog could fail to start the job again (busy) when the server had not yet noted that
   the refused job ended; the dialog closed and nothing ran. A new job on a document now settles a job there whose
   worker has ended before it decides the document is busy.
+- Fixed: after someone cancelled a job, a document page could keep showing it as running, with Rebuild off. The
+  page was told before the job's record said cancelled, and nothing told it again. It is now told after.
 
 ## 0.6.1 (2026-12-23)
 

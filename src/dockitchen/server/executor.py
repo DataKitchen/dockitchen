@@ -754,13 +754,11 @@ class Executor:
                 row.status, row.finished = JobStatus.CANCELLED.value, self.clock()
                 row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
                 ended = ("cancelled", row.doc, row.id, row.tool, self._name(row))
-            self._finished_event(*ended)
-            if ended[3] == "ci":
-                self._ci_settled(job_id, "cancelled")
             if was == "queued":
                 d = self._folder(job_id)
                 if self._job_json(job_id) is not None:
                     jobs._update(d, status="cancelled", finished_at=jobs._now())
+                self._cancelled(job_id, ended)
                 return {"job": job_id, "status": "cancelled", "dropped": []}
         try:
             out = jobs.cancel(job_id, self.root)        # outside the row lock: it can take the whole grace
@@ -778,7 +776,15 @@ class Executor:
                 s.execute(update(Job).where(Job.id == job_id, Job.status == "cancelled")
                           .values(status="running", finished=None, error=None))
             raise
+        self._cancelled(job_id, ended)
         return out
+
+    def _cancelled(self, job_id: str, ended: tuple) -> None:
+        """Tell the pages (job_finished) once job.json says cancelled too: a page refreshes its document's state on
+        the event, and a job.json still live then showed the job as running with nothing to refresh it again (0.6.2)."""
+        self._finished_event(*ended)
+        if ended[3] == "ci":
+            self._ci_settled(job_id, "cancelled")
 
     def reconcile(self) -> list[str]:
         """After a restart: running rows whose worker is gone become `lost`, after their `made_commit` is copied from

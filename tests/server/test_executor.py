@@ -826,3 +826,35 @@ def test_a_job_on_a_document_whose_last_job_just_ended_is_not_busy(mk):
     assert status_of(ex, j) == "running"
     k = ex.submit(quick("alpha"))
     assert k["status"] == "queued" and status_of(ex, j) == "done"
+
+
+def _job_json_at_finished_event(ex, monkeypatch) -> list:
+    seen = []
+    real = ex._finished_event
+
+    def spy(status, doc, job_id, *rest):
+        seen.append((status, jobs.status(job_id, ex.root)["status"]))
+        return real(status, doc, job_id, *rest)
+    monkeypatch.setattr(ex, "_finished_event", spy)
+    return seen
+
+
+def test_cancel_tells_the_page_only_once_job_json_says_cancelled(mk, monkeypatch):
+    """0.6.2 (test_mcp_job_ui_buttons_disabled on macOS CI): the job_finished event went out before job.json said
+    cancelled. The page refreshed on it, read the job as still live (Rebuild off, "Wait") and nothing refreshed it
+    again. The event now follows job.json."""
+    ex = mk()
+    seen = _job_json_at_finished_event(ex, monkeypatch)
+    j = ex.submit(req("alpha"))["job"]
+    ex.cancel(j, ME)
+    assert seen == [("cancelled", "cancelled")]
+
+
+def test_cancel_of_a_running_job_tells_the_page_after_job_json(mk, hooked, monkeypatch):
+    ex = mk()
+    seen = _job_json_at_finished_event(ex, monkeypatch)
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    ex.cancel(j, ME)
+    assert seen == [("cancelled", "cancelled")]
