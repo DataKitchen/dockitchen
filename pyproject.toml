@@ -1,6 +1,6 @@
 [project]
 name = "dockitchen"
-version = "0.6.0"
+version = "0.6.1"
 description = "DocKitchen: Repeatable content, made by your team with AI."
 readme = "README.md"
 requires-python = ">=3.11"

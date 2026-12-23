@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## 0.6.1 (unreleased)
+## 0.6.1 (2026-12-23)
 
 - Added: **Changes in this step** shows what a step changed, paragraph by paragraph (changed, added, deleted, moved;
   tables, code and images whole), with unchanged paragraphs folded, **Change N of M** with previous and next, and a
