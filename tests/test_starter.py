@@ -106,3 +106,14 @@ def test_copy_into_refuses_non_empty(tmp_path):
     empty.mkdir()
     starter.copy_into(empty)
     assert (empty / workspace.FILE).is_file()
+
+
+def test_meta_reviewer_answers_in_the_sections_the_parser_reads():
+    """A new user's reviews applied nothing (0.6.0 release check, real model): the starter meta-reviewer said to answer
+    "between the tags the task names", the task named none, and pick() reads only an `## Apply` section."""
+    from dockitchen import meta_review
+    text = (resources.files("dockitchen") / "data/starter/personas/judges/meta-reviewer.md").read_text()
+    assert "## Apply" in text and "## Rejected" in text and "tags the task names" not in text
+    answer = "## Apply\n\n1. [editor 5] Drop the five-minute figure.\n2. [reader 6] Fix the day-one step.\n\n## Rejected\n"
+    m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", answer, re.S)
+    assert len(meta_review.parse_picks(m.group(1))) == 2
