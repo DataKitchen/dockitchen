@@ -129,6 +129,9 @@ class Executor:
             from dockitchen.server import laptop
             if not laptop.credential_set(self.cfg):
                 raise Busy({"line": NO_MODEL, "setup": True})
+        if req.doc is not None:         # a job on the document that has just ended is settled first, as view() does
+            for job_id in self._running_on(req.doc):
+                self._settle_if_ended(job_id)
         with self._lock, self._session() as s:
             if req.doc is not None:
                 s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"dockitchen-doc:{req.doc}"})
@@ -190,6 +193,10 @@ class Executor:
             return {"status": row.status, "error": row.error, "position": position,
                     "resets_at": row.resets_at.isoformat() if row.resets_at else None,
                     "cost_usd": float(row.cost_usd) if row.cost_usd is not None else None, "note": note}
+
+    def _running_on(self, doc: str) -> list[str]:
+        with self._session() as s:
+            return list(s.scalars(select(Job.id).where(Job.doc == doc, Job.status == "running")))
 
     def _settle_if_ended(self, job_id: str) -> None:
         with self._session() as s:

@@ -811,3 +811,18 @@ def test_view_of_a_job_that_just_finished_says_done_before_the_next_tick(mk):
     v = ex.view(j)
     assert v["status"] == "done", v
     assert status_of(ex, j) == "done" and rows(ex)[j].finished
+
+
+def test_a_job_on_a_document_whose_last_job_just_ended_is_not_busy(mk):
+    """0.6.2 (test_make_image_with_an_unapproved_maker_asks_then_runs on macOS CI): Run it restarts the refused job as
+    soon as its job.json says it ended, but submit read the table, which the next tick settles: under a slow tick
+    the restart was refused (busy), the trust dialog closed anyway and no image came. submit settles it first."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    ex.tick()
+    end = time.monotonic() + 90
+    while jobs._load(ex._folder(j)).get("status") == "running" and time.monotonic() < end:   # no tick meanwhile
+        time.sleep(0.05)
+    assert status_of(ex, j) == "running"
+    k = ex.submit(quick("alpha"))
+    assert k["status"] == "queued" and status_of(ex, j) == "done"

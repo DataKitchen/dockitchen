@@ -23,6 +23,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed (tests): a test run no longer leaves `dockitchen serve` and Postgres processes behind. The browser tests' server
   helpers stop the server when sign-in fails, and a safety net stops what a run's servers left at the end of the run,
   and what a killed run left at the start of the next one.
+- Fixed: Run it in the trust dialog could fail to start the job again (busy) when the server had not yet noted that
+  the refused job ended; the dialog closed and nothing ran. A new job on a document now settles a job there whose
+  worker has ended before it decides the document is busy.
 
 ## 0.6.1 (2026-12-23)
 
