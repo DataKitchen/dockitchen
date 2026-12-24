@@ -7,6 +7,7 @@ rewritten in the same clock tick with the same size, and the parsed-YAML cache n
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -377,3 +378,26 @@ def test_org_pack_file_change_shows(tmp_workspace, monkeypatch):
     docstate.state("brief", live_jobs=[])
     docstate.canvas_json("brief")
     assert calls == {"state": 2, "build": 2}        # the pack changed: both again
+
+
+
+def test_zz_probe_two_builds_same(ws, monkeypatch):
+    """TEMPORARY (W3 diagnosis, removed before merge): what changes between two canvas builds on Windows."""
+    monkeypatch.setattr(docstate, "RACY_NS", 3600 * 10**9)
+    a = docstate.canvas_json(ws[0])
+    sig1 = docstate._signature(ws[0], None, None)
+    b = docstate.canvas_json(ws[0])
+    sig2 = docstate._signature(ws[0], None, None)
+
+    def flat(sig):
+        ws_part, files = sig[1]
+        out = {("doc", e[0]): e[1:] for e in files}
+        for folder, entries in ws_part[1]:
+            out.update({(folder, e[0]): e[1:] for e in entries})
+        out[("env", "")] = ws_part[2]
+        return out
+    f1, f2 = flat(sig1), flat(sig2)
+    changed = {k: (f1.get(k), f2.get(k)) for k in set(f1) | set(f2) if f1.get(k) != f2.get(k)}
+    assert not changed and sig1[2] == sig2[2], (changed, sig1[2], sig2[2])
+    ja, jb = json.loads(a), json.loads(b)
+    assert ja == jb, [k for k in set(ja) | set(jb) if ja.get(k) != jb.get(k)]

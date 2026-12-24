@@ -149,17 +149,18 @@ def test_long_planned_title_shows_in_full_on_hover_and_focus(page, proc, app_ws)
     f.wait_for_selector(".world.far", state="attached")
     card = '.card[data-id="planned-4"]'
     cut = f"() => {{ const h = document.querySelector('{card} h3'); return h.scrollHeight > h.clientHeight + 1; }}"
+    whole = f"() => !({cut})()"
     assert f.text_content(f"{card} h3") == "Step 4: Meta-reviewer picks the points (not run)"
     assert f.evaluate(cut)                                         # cut while nothing points at it
     f.hover(card)
-    assert not f.evaluate(cut)
+    f.wait_for_function(whole, timeout=5000)                       # the hover style lands with the next frame
     page.mouse.move(2, 400)
     f.wait_for_function(cut)
     f.focus(card)
     page.keyboard.press("Shift+Tab")
     page.keyboard.press("Tab")                                     # keyboard focus (:focus-visible)
     f.wait_for_function(f"() => document.activeElement === document.querySelector('{card}')")
-    assert not f.evaluate(cut)
+    f.wait_for_function(whole, timeout=5000)
 
 
 # ---------- bars and style ----------
