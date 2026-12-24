@@ -754,8 +754,8 @@ class Executor:
         out["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"      # no OS keychain lookup from a publish worker
         out.update(self._destination_secrets(job))
         out.pop(live_gate.ENV, None)
-        if job.get("tool") in live_gate.PERSON_TOOLS and getattr(requester, "via", None) == "app":
-            out.update(live_gate.person_env())      # the app's Publish box: a person asked (0.6.2); never MCP's jobs
+        if job.get("tool") in live_gate.PERSON_TOOLS and job.get("person") is True:
+            out.update(live_gate.person_env())      # the app's Publish box or Unpublish asked (job.json's `person`)
         return out
 
     def _destination_secrets(self, job: dict) -> dict[str, str]:

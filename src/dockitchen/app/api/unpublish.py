@@ -39,7 +39,8 @@ def unpublish(req: Request) -> dict:
         if requester is None:           # fail closed: a job always belongs to an account
             raise ApiError(403, "an unpublish needs the account that asks for it")
         with req.server.sessionmaker() as session:
-            out = serve_publish.unpublish_now(session, executor, doc, target, requester, head=head)
+            out = serve_publish.unpublish_now(session, executor, doc, target, requester, head=head,
+                                               person=True)
     else:
         from dockitchen.server.publish import unpublish_call
         out = bridge.start_job("unpublish", doc, [unpublish_call(doc, target, head)], {}, person=True)
