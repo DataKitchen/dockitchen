@@ -133,7 +133,8 @@ def test_title_names_the_document_and_the_topic_keeps_the_whole_prompt():
         prompt = "Why small teams should write things down. It saves the same question twice."
         r = post(srv, "/api/templates/short-post/start", {"title": "Why small teams should write things down",
                                                           "notes": "", "inputs": {"topic": prompt, "notes": ""},
-                                                          "draft": False, "reviews": True})
+                                                          "draft": False, "reviews": True},
+                 timeout=60)        # the start runs the CLI: slow on a loaded Windows runner
         assert r.status == 200, r.text
         assert r.json()["doc"] == "why-small-teams-should-write-things-down"
         inputs = yaml.safe_load((srv.ws / "docs" / r.json()["doc"] / "recipe" / "inputs.yaml").read_text())
