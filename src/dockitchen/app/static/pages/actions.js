@@ -310,6 +310,15 @@
     }, failed(ctx.doc));
   });
 
+  // attribute (0.6.2): {step}; Retry of the paid matching after a writing step: a job on no document (it never makes
+  // the document busy), one model call; the Changes tab refreshes when its result is in.
+  DK.hostAction('attribute', function (p, ctx) {
+    return post(ctx.doc, 'attribution', { step: p.step }).then(function (r) {
+      started(ctx.doc, r);
+      return { message: 'Matching the changes to their points' + upTo(r.estimate_calls) + '.' };
+    }, failed(ctx.doc));
+  });
+
   // ---- images (2026-12-14): after the canvas's own Add image / Make image dialogs, which show any error in place ----
   // image.add: {target, alt, caption, where, file: {name, data_base64} | url}; no model call, so the draft refreshes now
   DK.hostAction('image.add', function (p, ctx) {

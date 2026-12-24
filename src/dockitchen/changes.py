@@ -9,6 +9,10 @@ each change with its free causes, the ones known with no model call:
   every change no comment explains; a step that applied more names none (0.6.2's matching call will);
 - a hand edit names itself (and who made it); a revert names the step it reverted.
 
+With paid attribution on (attribution.py, 0.6.2), a change no free cause explains gets the causes one model call
+found after the step (`paid: true`), or {"kind": "none"}: "No point or comment asked for this". A point found that
+way groups paragraphs for a revert as a free one does. `attribution` says the state (off, matching, failed, done).
+
 `dockitchen revert <doc> <step> (--paragraph P ... | --all)` takes changes of `step` back as one `revert` step (no
 model call, engine/revert.py). Only on the document's current version (`main`): `step` must be it, and so must the
 person's current step. A change whose point changed other paragraphs too takes them back with it: a point is reverted
@@ -149,10 +153,10 @@ def _point(info: dict, review: str, ref: str) -> dict:
             "text": (got or {}).get("text") or "", "sev": (got or {}).get("sev") or ""}
 
 
-def step_changes(doc: str, step: str) -> Optional[dict]:
+def step_changes(doc: str, step: str, paid: bool = True) -> Optional[dict]:
     """The step's changes (see the module doc), or None for a step with no draft before it or after it (a review,
     a step that has not run). {step, after, action, first, head, entries: [paradiff entry + causes], points, comments,
-    words: [before, after]}."""
+    words: [before, after], attribution?}. `paid` false: the free causes only."""
     from dockitchen.engine import heads, store
     from dockitchen.engine.graph import SEED
     steps = _steps(doc)
@@ -188,16 +192,24 @@ def step_changes(doc: str, step: str) -> Optional[dict]:
         head = heads.main(doc) == step
     except Exception:  # noqa: BLE001
         head = False
-    return {"step": step, "after": st.after, "action": st.action, "first": first, "head": head, "review": review,
-            "entries": entries, "points": points,
-            "comments": [{"id": c.id, "target": c.target, "author": c.author, "body": c.body,
-                          **({"outcome": c.outcome} if c.outcome else {})} for c in used],
-            "words": [paradiff.words(old.render(markers=False)) if old else 0,
-                      paradiff.words(new.render(markers=False))]}
+    out = {"step": step, "after": st.after, "action": st.action, "first": first, "head": head, "review": review,
+           "entries": entries, "points": points,
+           "comments": [{"id": c.id, "target": c.target, "author": c.author, "body": c.body,
+                         **({"outcome": c.outcome} if c.outcome else {})} for c in used],
+           "words": [paradiff.words(old.render(markers=False)) if old else 0,
+                     paradiff.words(new.render(markers=False))]}
+    if paid and not first:
+        from dockitchen import attribution
+        try:
+            attribution.merge(doc, st, out, info)
+        except Exception:  # noqa: BLE001 - a stored match that does not read hides no change: the free causes stay
+            pass
+    return out
 
 
 def public(entry: dict) -> dict:
-    """An entry as the MCP `diff` gives it: {para, kind, old, new, causes} (and its block when not text)."""
+    """An entry as the MCP `diff` gives it: {para, kind, old, new, causes} (and its block when not text). A cause the
+    paid matching found carries `paid: true`; {"kind": "none"} is a change no point or comment asked for."""
     out = {"para": entry["para"], "kind": entry["kind"], "old": entry.get("old"), "new": entry.get("new"),
            "causes": entry.get("causes") or []}
     if entry.get("block") and entry["block"] != "text":

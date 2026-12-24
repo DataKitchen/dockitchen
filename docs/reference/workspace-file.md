@@ -137,6 +137,12 @@ Workspace defaults for the engine, as a map. Default: `{}`.
   `review.meta`. Unset keys keep the engine's defaults (`judges/meta-reviewer`, the engine's judge model, no
   priorities, no cap, on). With `auto` off a review round does not apply the meta-reviewer's picks on its own; the
   app's **Review this draft** still runs the meta-review to get the picks, and only the apply waits for Rebuild.
+- `attribution: true` or `attribution: {on: true, model: <model>}` (0.6.2): paid attribution, off by default. After
+  an apply step, or a revise that applied comments, one model call matches each change that no free cause explains
+  to the review point or comment that asked for it, or marks it "No point or comment asked for this". It uses
+  `model` when given (a cheaper one), else the workspace's review model. It runs after the step commits and after
+  its job has let go of the document; replay, loop and branch plans count its calls. See
+  [`dockitchen attribute`](commands.md#dockitchen-attribute).
 - `models: {template: <model>}`: the model `dockitchen save-template --from` asks for a template's shape and rules.
   Unset, it uses the engine's judge model.
 - `image_maker: <step plugin>`: the step plugin the app's **Make image** runs, company-wide (newer than 0.2.8). It names a plugin

@@ -1,0 +1,113 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "attribute",
+ "description": "`dockitchen attribute <doc> <step> ... [--after-job] --json` (0.6.2): paid attribution: match each change of a writing step that no free cause explains to the review point or comment that asked for it, one model call per step; kept per run in `<doc>/.state/attribution/`, never committed.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    2
+   ],
+   "description": "0 done (or --after-job), 2 a matching failed"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string",
+   "description": "the document"
+  },
+  "attribution": {
+   "type": "array",
+   "description": "one result per step matched (none with --after-job when it is off)",
+   "items": {
+    "type": "object",
+    "properties": {
+     "step": {
+      "type": "string"
+     },
+     "run": {
+      "type": "string",
+      "description": "the step's run the result belongs to"
+     },
+     "model": {
+      "type": "string",
+      "description": "the model of the call: defaults.attribution.model, else the review model"
+     },
+     "state": {
+      "enum": [
+       "done",
+       "failed"
+      ]
+     },
+     "calls": {
+      "type": "integer",
+      "description": "model calls made: 0 when the free causes explained every change"
+     },
+     "error": {
+      "type": "string",
+      "description": "state failed: why"
+     },
+     "tokens": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "input and output tokens"
+     },
+     "cost_usd": {
+      "type": "number"
+     },
+     "changes": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "key": {
+         "type": "string",
+         "description": "`<kind>:<paragraph>` of the change"
+        },
+        "refs": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "the points (`editor 2`) and comments (`comment <id>`) that asked for it; empty: none did"
+        }
+       },
+       "required": [
+        "key",
+        "refs"
+       ]
+      }
+     }
+    },
+    "required": [
+     "step",
+     "run",
+     "model",
+     "state",
+     "calls"
+    ]
+   }
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "attribution"
+ ]
+}

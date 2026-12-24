@@ -125,7 +125,8 @@ def revert_text(st: dict, step_no) -> str:
 
 def step_tab(docname: str, st: dict, before: str, step_no, main: str | None) -> dict | None:
     """The "Changes in this step" tab's data (0.6.1): the step's paragraph diff with causes (changes.step_changes),
-    the draft it changed, and whether it can be reverted (it is main's head)."""
+    the draft it changed, and whether it can be reverted (it is main's head). `attribution` (0.6.2): the paid
+    matching's state, {state: off | matching | failed | done, error?}, or None for a step that gets none."""
     from dockitchen import changes
     try:
         ch = changes.step_changes(docname, st["id"])
@@ -140,7 +141,8 @@ def step_tab(docname: str, st: dict, before: str, step_no, main: str | None) -> 
                 labels[c["step"]] = step_no(c["step"])
     return {"step": st["id"], "label": step_no(st["id"]), "before": before, "after": ch["after"],
             "action": ch["action"], "head": bool(main) and st["id"] == main, "entries": ch["entries"],
-            "points": ch["points"], "comments": ch["comments"], "words": ch["words"], "labels": labels}
+            "points": ch["points"], "comments": ch["comments"], "words": ch["words"], "labels": labels,
+            "attribution": ch.get("attribution")}
 
 
 def _step_no(sid: str, labels: dict | None = None) -> str:

@@ -340,7 +340,9 @@ empty when it is gone). The Publish box's Remove the slot button runs it.
 made (its run's `diff.md`); with two, a unified diff of their documents. `seed` has no diff. `--paragraphs` (0.6.1)
 lists the changes paragraph by paragraph instead, one line each: `<paragraph> <kind>`, where the kind is `changed`,
 `added`, `deleted` or `moved`, then its causes in brackets when they are known without a model call: `comment <id>`,
-`<point> of <review>` (when an apply step applied one change), `hand edit by <who>`, or `revert of <step>`. It prints
+`<point> of <review>` (when an apply step applied one change), `hand edit by <who>`, or `revert of <step>`. With
+paid attribution on, a cause the matching call found ends in `(matched)`, and a change nothing asked for says `no
+point or comment asked for this` (see [`dockitchen attribute`](#dockitchen-attribute)). It prints
 `no changes` when there are none. With `--paragraphs`, a review step (it changes no text) is refused. Under `--json` the object has `a`,
 `b`, `diff` and, with `--paragraphs`, `paragraphs`: each with `para`, `kind`, `old`, `new` and `causes` (`block` for a
 table, a code block or an image, which is one whole block). Between two steps the causes are always empty. The `diff`
@@ -363,6 +365,27 @@ The comments whose changes it takes back get `outcome: declined`. To undo a reve
 <new step> (no model call)`, then a line for each point settled or put back and each comment declined or no longer
 declined. Under `--json` the object has the usual step fields, `reverts`, `reverted` (the paragraphs), `settled`,
 `unsettled`, `declined` and `reopened`. The app's Changes in this step tab and the `revert` MCP tool run it.
+
+### `dockitchen attribute`
+
+`dockitchen attribute <doc> <step> ... [--after-job]` (0.6.2) matches each change of a writing step to the review
+point or comment that asked for it, in one model call per step: paid attribution. It is off until the workspace sets
+`defaults.attribution` ([the workspace file](workspace-file.md#defaults)); while it is off the command refuses. A
+step gets matching when it is an `apply-review` step, or a `revise` or `rewrite` that applied comments. Only changes
+no free cause explains are sent (see `diff --paragraphs`), so a step whose every change has a free cause makes no
+call. The model is `defaults.attribution.model`, else the workspace's review model.
+
+DocKitchen runs it on its own after such a step commits: a step command at a terminal runs it after its commit, and a
+job's worker runs it (`--after-job`) after the job has finished and let go of the document, so the document is never
+busy with it. Replay, loop and branch plans count its calls (`replay` adds them to its total; `loop` and `branch` say
+`matching changes to points: up to N model calls` and add them to the `ceiling:` line). Run it yourself to retry one
+that failed. The result is kept per run in `<doc>/.state/attribution/<step>/<run>.json`, which is never committed;
+`diff --paragraphs`, the MCP `diff` and the app's Changes in this step tab show what it found. The tab says
+"Matching..." while it runs, "Matching changes to points failed" with a Retry button when it failed (or did not finish
+within 15 minutes), and that it is off when it is. It prints `matched <step>: N changes to a point or comment, M that
+nothing asked for (K model calls)`, or `matching <step> failed: <why>` and exits 2. `--after-job` skips steps that get
+no matching, does nothing when it is off, and exits 0. Under `--json` the object has `doc` and `attribution`, one
+result per step.
 
 ### `dockitchen make-image`
 

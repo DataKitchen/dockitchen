@@ -564,7 +564,27 @@ def run(job_id: str, root: Path | None = None) -> int:
                                     "code": code, "step": step, "path": path, "finished_at": _now(), **extra,
                                     **({"cost_usd": cost} if cost is not None else {})})
     alive.close()
+    _match_after(root, d, log_path=d / "log.txt")
     return code
+
+
+def _match_after(root: Path, d: Path, log_path: Path) -> None:
+    """Paid attribution (0.6.2, attribution.py): after the job has ended and let go of its document, match the changes
+    of the steps it ran to their points and comments, in one more call. Never fails the job: it is already over."""
+    from dockitchen import attribution
+    try:
+        job = _load(d)
+        doc, ran = job.get("doc"), [s for s in job.get("ran_steps") or [] if isinstance(s, str)]
+        if not doc or not attribution.worker_should_match(root, ran):
+            return
+        with log_path.open("a", encoding="utf-8") as log:
+            log.write(f"--- after the job: dockitchen attribute {doc} {' '.join(ran)} --after-job\n")
+            log.flush()
+            subprocess.run(portable.dockitchen_cmd("--json", "attribute", doc, *ran, "--after-job"), cwd=root,
+                           env=portable.dockitchen_env(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                           text=True, encoding="utf-8", errors="replace", timeout=900)
+    except Exception:  # noqa: BLE001 - the steps stand; the canvas offers Retry
+        pass
 
 
 JOB_DIR_ENV = "DOCKITCHEN_JOB_DIR"      # a job's call knows its job folder (a think call writes its cost there)
@@ -757,7 +777,7 @@ def _tail(path: Path) -> list[str]:
 
 
 LABELS = {"draft": "First draft", "review": "Review", "publish": "Publish", "rebuild": "Rebuild",
-          "apply_points": "Apply your picks"}
+          "apply_points": "Apply your picks", "attribute": "Match changes to points"}
 
 
 def label(tool) -> str:

@@ -437,6 +437,8 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .chgside q { color: var(--fg); }
 .chgside .btn { font-size: 12.5px; min-height: 32px; }
 .chgside .why { color: var(--amber); }
+.chgside .paid { font-size: 11.5px; font-style: italic; }
+.chgatt .btn { font-size: 12.5px; min-height: 30px; margin-left: 2px; }
 .chgfold { justify-self: start; margin-left: 19px; border: 1px dashed var(--line); background: transparent; color: var(--muted); border-radius: 6px; padding: 6px 12px; font: 13px var(--body); cursor: pointer; }
 @media (max-width: 760px) { .chgrow { grid-template-columns: 3px minmax(0, 1fr); } .chgrow .chgside { grid-column: 2; border-left: 0; padding-left: 0; } }
 .read h1 { font-size: 30px; } .read h2 { font-size: 22px; margin-top: 1.4em; } .read h3 { font-size: 18px; }
@@ -2006,8 +2008,30 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       const h = el('div'); h.append(el('span', 'who', 'Comment · ' + (NAMES[c.author] || c.author || 'someone')));
       side.append(h, el('q', null, String(c.body || '').trim().slice(0, 240)));
       side.append(el('span', null, c.outcome === 'declined' ? 'Declined: you kept the old text' : 'Resolved by this step'));
-    } else if (c.kind === 'edit') side.append(el('span', 'who', 'Hand edit' + (c.by ? ' by ' + (NAMES[c.by] || c.by) : '')));
+    } else if (c.kind === 'none') side.append(el('span', 'who', 'No point or comment asked for this'));
+    else if (c.kind === 'edit') side.append(el('span', 'who', 'Hand edit' + (c.by ? ' by ' + (NAMES[c.by] || c.by) : '')));
     else if (c.kind === 'revert') side.append(el('span', 'who', 'Revert of ' + ((labels || {})[c.step] || c.step || 'a step').toLowerCase()));
+  }
+  // Paid attribution (0.6.2): one model call after the step matches each change to its point or comment. Its state:
+  // matching, failed (with Retry: a job on no document, so it never makes the document busy), or off.
+  function chgAttribution(ch, changed) {
+    const a = ch.attribution; if (!a || !changed.length) return null;
+    const p = el('p', 'chgnote chgatt');
+    if (a.state === 'matching') p.textContent = 'Matching each change to its point or comment…';
+    else if (a.state === 'failed') {
+      p.classList.add('warn'); p.append('Matching changes to points failed' + (a.error ? ': ' + a.error : '') + '.');
+      if (APP && hostCan('attribute') && !HOST.readOnly) {
+        const b = el('button', 'btn', 'Retry'); b.type = 'button';
+        b.title = 'Match the changes again: one model call';
+        b.onclick = () => { b.disabled = true; b.textContent = 'Matching…';
+          HOST.act('attribute', { step: ch.step }).catch((e) => { failBanner((e && (e.error || e.message)) || 'The matching did not start. Try again.'); if (b.isConnected) { b.disabled = false; b.textContent = 'Retry'; } }); };
+        p.append(' · ', b);
+      }
+    } else if (a.state === 'off') {
+      if (!changed.some((e) => !(e.causes || []).length)) return null;
+      p.textContent = 'Matching each change to its point or comment is off for this workspace.';
+    } else return null;
+    return p;
   }
   function chgBlocked(ch, n) {   // why reverting is not offered or not possible here, or ''
     if (!APP || !hostCan('revert') || HOST.readOnly) return 'read';
@@ -2071,7 +2095,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     else if (blocked === 'old') note.textContent = 'Read only: only the latest draft\u2019s changes can be reverted. This is an older step or another version.';
     else if (blocked === 'busy') { note.classList.add('warn'); note.textContent = (HOST.wait || 'A job is running') + ': revert waits until it finishes.'; }
     else note.textContent = 'A revert makes a new step, with no model call; Undo takes it back.';
-    head.append(note); box.append(head);
+    head.append(note);
+    const att = chgAttribution(ch, changed); if (att) head.append(att);
+    box.append(head);
     // the list: changes, and the unchanged paragraphs (folded in runs unless Whole document)
     const list = el('div', 'chglist'), rows = [];
     let k = 0;
@@ -2091,6 +2117,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       if (e.kind === 'same') return row;
       rows.push(row);
       const side = el('div', 'chgside'); (e.causes || []).forEach((c) => causeNote(side, e, c, ch.labels));
+      if ((e.causes || []).some((c) => c.paid && c.kind !== 'none')) side.append(el('span', 'paid', 'Matched by the model'));
       const pts = (e.causes || []).filter((c) => c.kind === 'point');
       if (pts.length) side.append(el('span', null, pts.map((c) => c.point).join(', and ') + (e.kind === 'added' ? ' · new paragraph' : '')));
       if (canAct) {
