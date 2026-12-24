@@ -26,7 +26,7 @@ def _edited(f, doc: str) -> str:
 @pytest.fixture(scope="module")
 def cws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("changespage"))
-    f.edit_steps = {doc: _edited(f, doc) for doc in ("rv-flow", "rv-busy", "rv-tab")}
+    f.edit_steps = {doc: _edited(f, doc) for doc in ("rv-flow", "rv-busy", "rv-tab", "rv-look")}
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "more documents")):
         subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=env)
@@ -66,6 +66,10 @@ def test_the_tab_lists_each_change_with_its_cause_then_reverts_it_and_undoes(pag
     assert v["side"][0].startswith("Hand edit"), v
     assert v["folds"] and all(x.startswith("Show ") and "unchanged paragraph" in x for x in v["folds"]), v
     assert ["Revert paragraph", False] in v["buttons"] and ["Revert whole step", False] in v["buttons"], v
+    # the line above the tab says what can be done here (it said "Read only." until 2026-12-24); attribution is off,
+    # and one hand edit leaves no cause to explain, so no note about it
+    assert f.text_content("#cstate") == "Revert a change to take it back: a new step, with no model call.", f.text_content("#cstate")
+    assert not f.query_selector("#insp .chgatt")
     # the row's three columns are laid out: the app shell hides its own top `.bar`, which once took the row's marker too
     txt, side = f.evaluate("() => ['.txt', '.chgside'].map((s) => document.querySelector('#insp .chgrow.ch ' + s).getBoundingClientRect().width)")
     assert txt > side > 0, (txt, side)
@@ -84,6 +88,9 @@ def test_the_tab_lists_each_change_with_its_cause_then_reverts_it_and_undoes(pag
     open_tab(f, step)
     v = view(f)
     assert v["note"].startswith("Read only: only the latest draft"), v
+    # one read-only message: the tab's, which says why; the line above it does not repeat a bare "Read only."
+    assert "Read only" not in f.text_content("#cstate"), f.text_content("#cstate")
+    assert f.evaluate("() => [...document.querySelectorAll('#insp .chgnote')].filter((x) => /read only/i.test(x.textContent)).length") == 1
     assert not [b for b in v["buttons"] if b[0].startswith("Revert")], v
     # the revert step's own tab names what it reverted; Undo makes one more step that puts the edit back
     settled(page)
@@ -141,3 +148,44 @@ def test_a_data_refresh_keeps_the_open_tab(page, cproc, cws):
     f.evaluate("() => DKCanvas.refresh()")
     f.wait_for_selector("#insp .chg")
     assert f.evaluate(sel) == TAB
+
+
+# A step's tab data, changed in the page (the host's data, pushed again): entries with no cause, an older step, a
+# table changed whole, paid attribution off on a step that applied several points.
+RESHAPE = """(a) => { const h = window.__DK_HOST__; return h.data().then((d) => {
+  const n = d.nodes.find((x) => (x.tabs || []).some((t) => t.changes && t.changes.step === a.step)), ch = n.tabs.find((t) => t.changes).changes;
+  if (a.old) ch.head = false;
+  if (a.bare) ch.entries.forEach((e) => { e.causes = []; });
+  ch.entries = ch.entries.filter((e) => e.para !== 'p9');   // the host may hand back the same object
+  if (a.table) ch.entries.push({ kind: 'changed', block: 'table', para: 'p9', causes: [],
+    old: '| a | b |\\n|---|---|\\n| 1 | 2 |', new: '| a | b |\\n|---|---|\\n| 1 | 3 |' });
+  if (a.points) { ch.points = a.points; ch.attribution = { state: 'off' }; }
+  h._data.forEach((cb) => cb(d)); }); }"""
+
+
+def test_the_layout_and_labels_follow_what_the_rows_hold(page, cproc, cws):
+    """2026-12-24, after a design review: no row with a note or a button leaves no empty side column; a table changed
+    whole says Removed and Added; the attribution-off note shows only where causes are missing from several points."""
+    doc, step = "rv-look", cws.edit_steps["rv-look"]
+    f = open_settled(page, cproc, f"/docs/{doc}")
+    open_tab(f, step)
+    assert not f.query_selector("#insp .chg.noside")                       # a cause and a revert: the side column stays
+    # an older step (no revert) whose changes have no known cause: no side column, the text takes the row's width
+    f.evaluate(RESHAPE, {"step": step, "old": True, "bare": True, "table": True})
+    f.wait_for_selector("#insp .chg.noside .chgblk")
+    assert not f.query_selector("#insp .chgside")
+    w = f.evaluate("""() => { const r = document.querySelector('#insp .chgrow.ch'), t = r.querySelector('.txt');
+      return [t.getBoundingClientRect().width, r.getBoundingClientRect().width]; }""")
+    assert w[0] > w[1] - 40, w
+    # the table changed whole: a visible Removed over the old one and Added over the new one, and the screen-reader words
+    labs = f.evaluate("() => [...document.querySelectorAll('#insp .chgblk')].map((b) => [b.className, b.querySelector('.blklab').textContent, b.querySelector('.sr').textContent])")
+    assert labs == [["chgblk old", "Removed", "removed: "], ["chgblk new", "Added", "added: "]], labs
+    deco = f.evaluate("() => getComputedStyle(document.querySelector('#insp .chgblk.old .blklab')).display")
+    assert deco == "inline-block", deco                                     # so the old block's strike does not cross it
+    # attribution off: no note for a step that applied one point; a note when several points left changes unexplained
+    f.evaluate(RESHAPE, {"step": step, "bare": True, "table": True, "points": ["P1"]})
+    f.wait_for_function("() => document.querySelectorAll('#insp .chgblk').length === 2")
+    assert not f.query_selector("#insp .chgatt")
+    f.evaluate(RESHAPE, {"step": step, "bare": True, "table": True, "points": ["P1", "P2"]})
+    f.wait_for_selector("#insp .chgatt")
+    assert f.text_content("#insp .chgatt") == "Matching each change to its point or comment is off for this workspace."
