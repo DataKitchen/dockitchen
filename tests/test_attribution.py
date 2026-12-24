@@ -345,3 +345,140 @@ def test_estimates_add_the_matching_call(applied, engine_env, monkeypatch):
     assert jobs.draft_calls(applied, root, review=False) == 1       # no review round, no apply: nothing to match
     from dockitchen.app import docstate
     assert docstate._matching_calls() == 1
+
+
+# -- 0.6.2 review fixes ------------------------------------------------------------------------------------------------
+
+def test_a_revert_refuses_when_the_grouping_changed_since_the_page(applied, on):
+    """The page showed p2 alone (before the matching grouped p2 and p3): the revert says look again, writes nothing."""
+    from dockitchen.engine.cli import BadInput
+    attribution.run(applied, "s003", FakeBackend(["C1: P1\nC2: P2\nC3: P2\nC4: none"]))
+    steps = set(changes._steps(applied))
+    with pytest.raises(BadInput, match="look again"):
+        changes.revert(applied, "s003", ["p2"], expect=["p2"])
+    assert set(changes._steps(applied)) == steps
+    out = changes.revert(applied, "s003", ["p2"], expect=["p3", "p2"])     # what the page showed now: it goes
+    assert out["reverted"] == ["p2", "p3"]
+
+
+def test_revert_cli_takes_the_shown_paragraphs(applied, on, cli):
+    attribution.run(applied, "s003", FakeBackend(["C1: P1\nC2: P2\nC3: P2\nC4: none"]))
+    code, out = cli("revert", applied, "s003", "--paragraph", "p2", "--expect", "p2")
+    assert code == 2 and "look again" in out
+
+
+def _pull_writes(doc, step, run):
+    """A stand-in for auto-sync's pull in stepcmd.before: someone else's run of `step` arrives."""
+    from dockitchen.engine import stepcmd
+    from dockitchen.engine.config import doc_paths
+    real = stepcmd.before
+
+    def before(name, args):
+        b = doc_paths(doc).build / step
+        (b / "runs" / run).mkdir(parents=True, exist_ok=True)
+        (b / "latest").write_text(run)
+        return real(name, args)
+    return before
+
+
+def test_steps_pulled_before_a_command_are_not_matched(applied, on, cli, monkeypatch):
+    from dockitchen.engine import stepcmd
+    monkeypatch.setattr(stepcmd, "before", _pull_writes(applied, "s003", "pulled"))
+    seen = []
+    monkeypatch.setattr(attribution, "match_steps", lambda doc, steps, *a, **kw: seen.append(sorted(steps)) or [])
+    add(applied, "s004", after="s002", action="apply-review", from_review="s002", body=META_BODY)
+    code, out = cli("run", applied, "s004", responses_list=[APPLIED])
+    assert code == 0, out
+    assert seen == [["s004"]]
+
+
+def test_a_job_call_notes_the_runs_after_its_pull(applied, on, cli, monkeypatch, tmp_path):
+    """Inside a job the command writes the runs it found after the pull, so the job's `ran` leaves pulled steps out."""
+    from dockitchen.engine import stepcmd
+    monkeypatch.setattr(stepcmd, "before", _pull_writes(applied, "s003", "pulled"))
+    monkeypatch.setenv(jobs.JOB_DIR_ENV, str(tmp_path))
+    add(applied, "s004", after="s002", action="apply-review", from_review="s002", body=META_BODY)
+    code, out = cli("run", applied, "s004", responses_list=[APPLIED])
+    assert code == 0, out
+    noted = json.loads((tmp_path / attribution.RUNS_FILE).read_text())
+    assert noted[applied]["s003"] == "pulled" and "s004" not in noted[applied]
+
+
+def test_the_jobs_ran_steps_leave_out_what_its_pull_brought(applied, on, engine_env, monkeypatch):
+    from dockitchen.engine.config import doc_paths
+    root = engine_env
+    d = jobs.ensure_dir(root) / "j20261224-100000-0a0b0c"
+    d.mkdir()
+    (d / "job.json").write_text(json.dumps({"id": d.name, "tool": "run_step", "doc": applied, "status": "running",
+                                            "calls": [["run", applied, "s004"]]}))
+    build = doc_paths(applied).build
+
+    def fake_run(argv, **kw):
+        (build / "s003" / "latest").write_text("pulled")            # the call's pull
+        (d / attribution.RUNS_FILE).write_text(json.dumps({applied: attribution.latest_runs(applied)}))
+        (build / "s004" / "runs" / "001").mkdir(parents=True)        # the call's own run
+        (build / "s004" / "latest").write_text("001")
+
+        class P:
+            returncode, stdout = 0, "{}"
+        return P()
+    monkeypatch.setattr(jobs.subprocess, "run", fake_run)
+    with (d / "log.txt").open("w") as log, (d / "alive").open("w") as alive:
+        jobs._calls(d, root, [["run", applied, "s004"]], log, alive, applied)
+    assert jobs._load(d)["ran_steps"] == ["s004"]
+
+
+def _attribute_job(root, doc, step, status="queued"):
+    d = jobs.ensure_dir(root) / "j20261224-110000-0a0b0c"
+    d.mkdir(exist_ok=True)
+    (d / "job.json").write_text(json.dumps({"id": d.name, "tool": "attribute", "doc": None, "status": status,
+                                            "calls": [["attribute", doc, step, "--after-job"]]}))
+    return d
+
+
+def test_a_queued_matching_job_reads_as_queued_not_failed(applied, on, engine_env, monkeypatch):
+    monkeypatch.setattr(attribution, "STALE", -1)
+    st = changes._steps(applied)["s003"]
+    assert attribution.status(applied, st)["state"] == "failed"
+    d = _attribute_job(engine_env, applied, "s003")
+    assert attribution.status(applied, st) == {"state": "queued"}
+    assert attribution.live_job(applied, "s003") == d.name
+    assert attribution.live_job(applied, "s001") is None
+    jobs._update(d, status="done")
+    assert attribution.status(applied, st)["state"] == "failed"
+
+
+def test_each_write_of_a_match_has_its_own_temp_file(applied, on, monkeypatch):
+    import os
+    seen = []
+    real = os.replace
+    monkeypatch.setattr(attribution.os, "replace", lambda a, b: seen.append(str(a)) or real(a, b))
+    attribution.mark(applied, "s003")
+    attribution.mark(applied, "s003")
+    assert len(seen) == 2 and seen[0] != seen[1]
+    assert not any(s.endswith(f"{latest_run(applied, 's003').name}.tmp") for s in seen)
+
+
+def test_on_a_server_the_admins_model_wins(engine_env, monkeypatch, tmp_path):
+    set_attribution(engine_env, {"on": True, "model": "cheap-model"})
+    assert attribution.model() == "cheap-model"                 # single-user: the workspace's own choice
+    cfg = tmp_path / "server-config.yaml"
+    cfg.write_text("models:\n  reviewer: admin-model\n")
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    monkeypatch.setenv("DOCKITCHEN_USER_CONFIG", str(cfg))
+    assert attribution.model() == "admin-model"
+
+
+def test_a_none_answer_stores_no_refs_and_only_leading_labels_count():
+    cands = [("P1", "editor 1", ""), ("P2", "editor 2", ""), ("K1", "comment c1", "")]
+    got = attribution.parse("C1: none (P2 is close)\nC2: P1, K1 because P2 says so\nC3: P2 and P1\n"
+                            "C4: None of them; P1 maybe\n", 4, cands)
+    assert got == [[], ["editor 1", "comment c1"], ["editor 2", "editor 1"], []]
+
+
+def test_a_mapping_without_on_leaves_it_off(engine_env):
+    set_attribution(engine_env, {"model": "x"})
+    assert attribution.config() == {"on": False, "model": "x"}
+    assert not attribution.enabled() and not attribution.on_in(engine_env)
+    set_attribution(engine_env, {"on": True})
+    assert attribution.enabled() and attribution.on_in(engine_env)

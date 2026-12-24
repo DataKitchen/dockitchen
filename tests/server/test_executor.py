@@ -907,7 +907,8 @@ def test_matching_after_a_job_is_queued_as_a_job_under_the_budgets(mk, ws, clock
     after = [r for r in rows(ex).values() if r.tool == "attribute"]
     assert len(after) == 1
     row = after[0]
-    assert row.doc is None and row.status == "queued" and row.estimate_calls == 1     # counted in the daily budget
+    # its call is counted once, in the daily budget, by the estimate of the job it follows (`matching_calls`): not again
+    assert row.doc is None and row.status == "queued" and row.estimate_calls == 0
     assert row.requester_id == rows(ex)[first].requester_id and row.backend == "claude-cli"
     assert jobs._load(ws.root / jobs.DIR / row.id)["calls"] == [["attribute", "alpha", "s900", "--after-job"]]
 
@@ -927,10 +928,14 @@ def test_a_budget_that_refuses_the_matching_at_submit_marks_it_failed(mk, ws, cl
     docs = _ran_apply(ws)
     ex = mk(budgets=Bu(daily_calls=1, api_monthly_usd=10.0))
     _settled_job(ex, ws, clock, "s900", n=1)         # the day's one call is spent
+    with Session(ex.engine) as s:                    # and more: the person went over it meanwhile
+        s.add(Job(id="direct", tool="draft", requester_id=ME.user_id, backend="claude-cli", estimate_calls=1,
+                  claimed=clock(), status="done"))
+        s.commit()
     ex._settle()
     assert not [r for r in rows(ex).values() if r.tool == "attribute"]
     got = _stored(docs, "s900")
-    assert got["state"] == "failed" and got["error"].startswith("budget reached: 1 of 1 model calls today")
+    assert got["state"] == "failed" and got["error"].startswith("budget reached: 2 of 1 model calls today")
     assert attribution.job_targets({"calls": [["attribute", "alpha", "s900", "--after-job"]]}) == ("alpha", ["s900"])
 
 

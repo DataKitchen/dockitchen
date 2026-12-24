@@ -299,8 +299,9 @@ class Executor:
     def _queue_attribution(self, job_id: str) -> None:
         """A job that ran apply or revise steps settled: when the workspace has attribution on, queue `attribute` on
         no document (outside the document's busy lock), asked by the same person on the same backend, one call per
-        step at most. `submit` checks the daily budget and the API cap like any job; one that refuses stores the
-        match `failed` with its reason (Retry). Never raised: the job it follows has ended."""
+        step at most. Its calls were counted once already, in the estimate of the job it follows, so it adds none
+        to the daily budget; `submit` and claim still check the budgets and the API cap like any job, and one that
+        refuses stores the match `failed` with its reason (Retry). Never raised: the job it follows has ended."""
         from dockitchen import attribution
         try:
             job = self._job_json(job_id) or {}
@@ -316,8 +317,9 @@ class Executor:
             with self._session() as s:
                 row = s.get(Job, job_id)
                 backend = row.backend if row is not None else None
+            # estimate 0: the job it follows already counted these calls in the daily budget (`matching_calls`)
             req = jobs.JobRequest(tool="attribute", doc=None, calls=[["attribute", doc, *steps, "--after-job"]],
-                                  files={}, requester=requester, backend=backend, estimate_calls=len(steps), stop_on=2)
+                                  files={}, requester=requester, backend=backend, estimate_calls=0, stop_on=2)
             try:
                 self.submit(req)
             except (BudgetExceeded, Busy) as e:

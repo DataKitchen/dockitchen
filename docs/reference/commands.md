@@ -350,14 +350,17 @@ MCP tool runs it (`paragraphs: true` adds `--paragraphs`).
 
 ### `dockitchen revert`
 
-`dockitchen revert <doc> <step> (--all | --paragraph ID ...) [--after STEP]` (0.6.1) takes back changes `<step>`
+`dockitchen revert <doc> <step> (--all | --paragraph ID ... [--expect ID ...]) [--after STEP]` (0.6.1) takes back changes `<step>`
 made, as one new `revert` step with no model call. A changed paragraph gets its old text back, an added one comes
 out, a deleted one goes back in its place with a new id, and a moved one moves back. `--all` takes back every change
 (the app's Revert whole step); `--paragraph`, repeatable, names the changes to take back (their ids come from
 `diff --paragraphs`). Give one or the other. A change made for a review point takes back every paragraph that point
 changed. Only the document's current version can be reverted: `<step>` must be its `main` step and your current step
 too, and it cannot be a review or the first draft. `--after STEP` names the version the caller read; when it is not
-the current one the command refuses ("the draft changed"). A refusal exits 2 and adds no step.
+the current one the command refuses ("the draft changed"). `--expect`, repeatable (0.6.2), names the paragraphs the
+caller showed would go back with `--paragraph`; when the changes it would take back now differ (the paid matching
+finished, or grouped them anew, after the page was drawn) it refuses with "look again". The app's Revert paragraph
+sends them. A refusal exits 2 and adds no step.
 
 The points it takes back are settled: `review-points` shows them `settled`, and a Rebuild or a replay leaves them out.
 The comments whose changes it takes back get `outcome: declined`. To undo a revert, revert the revert step with
@@ -373,20 +376,25 @@ point or comment that asked for it, in one model call per step: paid attribution
 `defaults.attribution` ([the workspace file](workspace-file.md#defaults)); while it is off the command refuses. A
 step gets matching when it is an `apply-review` step, or a `revise` or `rewrite` that applied comments. Only changes
 no free cause explains are sent (see `diff --paragraphs`), so a step whose every change has a free cause makes no
-call. The model is `defaults.attribution.model`, else the workspace's review model.
+call. The model is `defaults.attribution.model`, else the workspace's review model; on a server, the review model
+its admin configured (the workspace's `model` is ignored there). A reply of `none` stores no point, and only the
+leading list of labels counts (`C1: none (P2 is close)` matches nothing).
 
 DocKitchen runs it on its own after such a step commits, never while the document is busy. On a server, when a job
 that ran such steps ends, the server queues `attribute ... --after-job` as a job of its own on no document, asked by
 the same person: the daily budget and the API spend cap check it at submit and at claim like any job, its calls count
 in that person's usage and its cost in the spend, and when one refuses it the match is marked failed with the reason
-(Retry). Without a server a job's worker runs it after the job, and a step command at a terminal after its commit.
+(Retry). Its calls were already counted in the daily budget by the estimate of the job it follows, so it adds none
+again. Only the steps the job itself ran are matched, never ones its auto-sync pull brought in; the same goes for a
+step command at a terminal. Without a server a job's worker runs it after the job, and a step command at a terminal after its commit.
 With it on, the estimates of a draft, a review that applies, apply points and a Rebuild count one more call per apply
 or comment revise, as a maximum. Replay, loop and branch plans count its calls (`replay` adds them to its total; `loop` and `branch` say
 `matching changes to points: up to N model calls` and add them to the `ceiling:` line). Run it yourself to retry one
 that failed. The result is kept per run in `<doc>/.state/attribution/<step>/<run>.json`, which is never committed;
 `diff --paragraphs`, the MCP `diff` and the app's Changes in this step tab show what it found. The tab says
-"Matching..." while it runs, "Matching changes to points failed" with a Retry button when it failed (or did not finish
-within 15 minutes), and that it is off when it is. It prints `matched <step>: N changes to a point or comment, M that
+it is waiting while its job is queued, "Matching..." while it runs, "Matching changes to points failed" with a Retry
+button when it failed (or did not finish within 15 minutes and has no job queued or running), and that it is off when
+it is. Retry is refused while a matching job for the step is queued or running. It prints `matched <step>: N changes to a point or comment, M that
 nothing asked for (K model calls)`, or `matching <step> failed: <why>` and exits 2. `--after-job` skips steps that get
 no matching, does nothing when it is off, and exits 0. Under `--json` the object has `doc` and `attribution`, one
 result per step.

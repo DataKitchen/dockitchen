@@ -7,11 +7,11 @@ step that applied one point, or a revise whose every change sits on a commented 
 Settings: the workspace's `defaults.attribution`, off by default:
 
     defaults:
-      attribution: true                    # or a mapping:
+      attribution: true                    # or a mapping, off unless it says `on: true`:
       attribution: {on: true, model: anthropic:claude-haiku-4-5}
 
-The model: `attribution.model` (a cheaper one), else the workspace's review model (the `reviewer` role,
-backends.resolve_model).
+The model: on a server, the review model its admin configured (the `reviewer` role, backends.resolve_model); the
+workspace file never picks it there. Single-user: `attribution.model` (a cheaper one), else the review model.
 
 Which steps (`wants`): an `apply-review` step, and a `revise` or `rewrite` that applied comments. `calls` is what a
 plan counts for one: 1 when attribution is on, else 0. Replay, loop and branch plans add these to what they show
@@ -28,14 +28,16 @@ the job has let go of the document, and a step command at a terminal after its c
 
 Kept per run, never committed: `<doc>/.state/attribution/<step>/<run>.json`
 `{state: matching | done | failed, step, run, model, calls, error?, changes: [{para, kind, refs: [...]}]}`.
-`status` is what the canvas shows: off, matching, failed (with Retry) or done; a `matching` that has not finished
-within STALE seconds reads as failed, so Retry is offered.
+`status` is what the canvas shows: off, queued (its `attribute` job waits), matching, failed (with Retry) or done; a
+`matching` that has not finished within STALE seconds, with no job of its own queued or running, reads as failed, so
+Retry is offered. Retry is refused while such a job is queued or running.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import secrets
 import time
 from pathlib import Path
 from typing import Optional
@@ -65,7 +67,7 @@ def config() -> dict:
     if isinstance(raw, bool):
         return {"on": raw, "model": None}
     if isinstance(raw, dict):
-        return {"on": bool(raw.get("on", True)), "model": str(raw["model"]) if raw.get("model") else None}
+        return {"on": raw.get("on") is True, "model": str(raw["model"]) if raw.get("model") else None}
     return {"on": False, "model": None}
 
 
@@ -77,8 +79,12 @@ def enabled() -> bool:
 
 
 def model() -> str:
-    """The model of the matching call: `defaults.attribution.model`, else the review model."""
+    """The model of the matching call. On a server (DOCKITCHEN_SERVER) the review model its admin configured: the
+    workspace file anyone can change in git never picks the model the server pays for. Single-user:
+    `defaults.attribution.model`, else the review model."""
     from dockitchen.backends import configured_model, resolve_model
+    if os.environ.get("DOCKITCHEN_SERVER"):
+        return configured_model("reviewer") or resolve_model("reviewer")
     return config()["model"] or configured_model("reviewer") or resolve_model("reviewer")
 
 
@@ -106,7 +112,7 @@ def path(doc: str, step: str, run: str) -> Path:
 
 def _write(p: Path, data: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")    # two writers never share one
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, p)
 
@@ -146,6 +152,9 @@ def status(doc: str, st) -> Optional[dict]:
         return {"state": "off"}
     if not wants(doc, st):
         return None
+    live = _live_state(doc, st.id)
+    if live is not None:            # its job waits or runs: never failed (with Retry) meanwhile, however long
+        return {"state": live}
     if got is not None and got.get("state") == "failed":
         return {"state": "failed", "error": str(got.get("error") or "the matching call failed")}
     age = got["_age"] if got is not None else time.time() - _mtime(run)
@@ -153,6 +162,42 @@ def status(doc: str, st) -> Optional[dict]:
         return {"state": "failed", "error": "the matching did not finish" if got is not None
                 else "the matching did not run"}
     return {"state": "matching"}
+
+
+def _live(doc: str, step: str) -> Optional[tuple[str, str]]:
+    """(job id, its status: queued or running) of an `attribute` job that matches `step` of `doc` and has not
+    ended, or None."""
+    from dockitchen import jobs
+    try:
+        folder = jobs._root(None) / jobs.DIR
+        found = sorted(p for p in folder.iterdir() if p.is_dir() and jobs.ID_RE.fullmatch(p.name))
+    except Exception:  # noqa: BLE001 - no jobs folder (or no workspace): no job
+        return None
+    for d in found:
+        try:
+            job = jobs._load(d)
+        except jobs.JobError:
+            continue
+        if job.get("tool") != "attribute":
+            continue
+        target, steps = job_targets(job)
+        if target != doc or step not in steps:
+            continue
+        if job.get("status") == "queued" or (job.get("status") == "running" and jobs._alive(job, d)):
+            return d.name, str(job["status"])
+    return None
+
+
+def live_job(doc: str, step: str) -> Optional[str]:
+    """The id of a queued or running `attribute` job for `step` of `doc` (Retry is refused while there is one)."""
+    got = _live(doc, step)
+    return got[0] if got else None
+
+
+def _live_state(doc: str, step: str) -> Optional[str]:
+    """`queued` while the step's matching job waits, `matching` while it runs; None when there is no such job."""
+    got = _live(doc, step)
+    return None if got is None else ("queued" if got[1] == "queued" else "matching")
 
 
 def _mtime(run: Path) -> float:
@@ -255,6 +300,7 @@ def prompt(ch: dict, pending: list[dict], cands: list[tuple[str, str, str]]) -> 
 
 
 _LINE = re.compile(r"^\W*C(\d+)\W*[:=-]\s*(.*)$", re.I)
+_LEAD = re.compile(r"[PK]\d+\b(?:\s*(?:,|;|&|\+|/|\bAND\b)?\s*[PK]\d+\b)*")      # "P1, K1", "P2 and P1"
 
 
 def parse(text: str, n: int, cands: list[tuple[str, str, str]]) -> list[list[str]]:
@@ -266,7 +312,9 @@ def parse(text: str, n: int, cands: list[tuple[str, str, str]]) -> list[list[str
         if not m or not 1 <= int(m.group(1)) <= n:
             continue
         refs = []
-        for tok in re.findall(r"\b([PK]\d+)\b", m.group(2).upper()):
+        answer = re.sub(r"^\W+", "", m.group(2)).upper()       # "**P1**", "(none)"
+        lead = "" if answer.startswith("NONE") else (_LEAD.match(answer) or [""])[0]
+        for tok in re.findall(r"[PK]\d+", lead):      # only the leading list: a label in an aside is not an answer
             if tok in by_label and by_label[tok] not in refs:
                 refs.append(by_label[tok])
         out[int(m.group(1))] = refs
@@ -403,11 +451,22 @@ def latest_runs(doc: str) -> dict[str, str]:
     return out
 
 
+RUNS_FILE = "runs_after_pull.json"     # in a job's folder: the runs a call found after its pull (jobs._calls)
+
+
 def snapshot(docs: list[str]) -> Optional[dict]:
-    """Before a step command at a terminal: {doc: latest_runs}, or None when nothing will be matched after it (off,
-    inside a job, whose worker matches after the job, or in a check-replay copy)."""
+    """After auto-sync's pull and before a step command at a terminal writes: {doc: latest_runs}, or None when nothing
+    will be matched after it (off, inside a job, whose worker matches after the job, or in a check-replay copy).
+    Inside a job it notes them in the job's folder (RUNS_FILE), so the job's `ran_steps` leave out the steps the pull
+    brought: someone else's runs are never matched at this person's cost."""
     from dockitchen.jobs import JOB_DIR_ENV
-    if os.environ.get(JOB_DIR_ENV) or os.environ.get("DOCKITCHEN_CHECK_REPLAY") or not enabled():
+    job_dir = os.environ.get(JOB_DIR_ENV)
+    if job_dir and Path(job_dir).is_dir():
+        try:
+            _write(Path(job_dir) / RUNS_FILE, {d: latest_runs(d) for d in docs if d})
+        except Exception:  # noqa: BLE001 - the job then diffs from before the call, as it did
+            pass
+    if job_dir or os.environ.get("DOCKITCHEN_CHECK_REPLAY") or not enabled():
         return None
     try:
         return {d: latest_runs(d) for d in docs if d}
@@ -472,7 +531,7 @@ def on_in(root: Path) -> bool:
         raw = workspace.settings(Path(root)).defaults.get("attribution")
     except Exception:  # noqa: BLE001
         return False
-    return raw is True or (isinstance(raw, dict) and bool(raw.get("on", True)))
+    return raw is True or (isinstance(raw, dict) and raw.get("on") is True)
 
 
 def worker_should_match(root: Path, ran: list[str]) -> bool:

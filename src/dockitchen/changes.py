@@ -335,10 +335,13 @@ def _element_of(d):
     return element_of(d if isinstance(d, dict) else {})
 
 
-def revert(doc: str, step: str, paragraphs: Optional[list[str]] = None, after: Optional[str] = None) -> dict:
+def revert(doc: str, step: str, paragraphs: Optional[list[str]] = None, after: Optional[str] = None,
+           expect: Optional[list[str]] = None) -> dict:
     """Take back `step`'s changes (every one when `paragraphs` is None) as a new revert step on `main`, run it, and
     decline (or, for an Undo, put back) the comments it covers. {step, reverted, settled, unsettled, declined,
-    reopened}. BadInput for anything it cannot do, with nothing written."""
+    reopened}. `expect`: the paragraphs the caller showed would go back (the app's group of a point); refused, with
+    "look again", when the changes it would take back now differ (the paid matching finished, or grouped them anew,
+    after the page was drawn). BadInput for anything it cannot do, with nothing written."""
     from dockitchen import comments
     from dockitchen.engine import heads
     from dockitchen.engine import cli as ecli
@@ -362,6 +365,12 @@ def revert(doc: str, step: str, paragraphs: Optional[list[str]] = None, after: O
         raise _bad(f"{step} has no draft to compare")
     if ch["first"]:
         raise _bad(f"{step} is the first draft: there is no draft before it to go back to")
+    if expect is not None and paragraphs is not None:
+        now = {e["para"] for e in _selected(ch, paragraphs)}
+        if now != set(expect):
+            raise _bad(f"the changes of {step} were updated since you looked: the revert would now take back "
+                       f"{', '.join(sorted(now))}, not {', '.join(sorted(set(expect))) or 'nothing'}; look again and "
+                       f"revert from there")
     p = plan(doc, ch, paragraphs)
     if not p["ops"]:
         raise _bad(f"nothing to revert: {step} changed no text")
@@ -403,7 +412,10 @@ def revert(doc: str, step: str, paragraphs: Optional[list[str]] = None, after: O
 def cmd_revert(args) -> int:
     if bool(args.all) == bool(args.paragraph):
         raise _bad("give --all or the paragraphs to revert (--paragraph P, repeatable), not both")
-    out = revert(args.doc, args.step, None if args.all else list(dict.fromkeys(args.paragraph)), args.after)
+    if args.expect and args.all:
+        raise _bad("--expect goes with --paragraph, not --all")
+    out = revert(args.doc, args.step, None if args.all else list(dict.fromkeys(args.paragraph)), args.after,
+                 list(dict.fromkeys(args.expect)) if args.expect else None)
     print(f"reverted {', '.join(out['reverted'])} of {args.step} as {out['step']} (no model call)")
     for p in out["settled"]:
         print(f"settled: {p['point']} of {p['review']} (it stays out)")
@@ -427,4 +439,6 @@ def add_parser(sub) -> None:
                    "whose review point changed other paragraphs takes them back too")
     p.add_argument("--all", action="store_true", help="every change of the step (Revert whole step)")
     p.add_argument("--after", help="the version (main step) the caller read; refused when it is no longer current")
+    p.add_argument("--expect", action="append", metavar="ID", help="with --paragraph: a paragraph the caller showed "
+                   "would go back (repeatable); refused when the changes it would take back now differ")
     p.set_defaults(fn=cmd_revert)
