@@ -293,3 +293,55 @@ def test_no_backend_is_stored_as_failed(applied, on):
     got = attribution.status(applied, changes._steps(applied)["s003"])
     assert got == {"state": "failed", "error": "no model backend"}
     assert attribution.match_steps(applied, ["s001", "s002"], broken, quiet=True) == []    # nothing wants it
+
+
+# -- budgets and usage (the server counts every call) ----------------------------------------------------------------
+
+def test_a_priced_matching_call_is_counted_in_the_jobs_spend_and_usage(applied, on, tmp_path, monkeypatch):
+    from dockitchen.backends import Completion
+    from dockitchen.engine import progress
+    said = []
+    monkeypatch.setattr(progress.os, "write", lambda fd, data: said.append((fd, data.decode())))
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    monkeypatch.setenv(jobs.JOB_DIR_ENV, str(job_dir))
+    monkeypatch.setenv("DOCKITCHEN_PROGRESS", "1")
+
+    class Priced:
+        name = "priced"
+
+        def complete(self, system, user, model, read_dirs=None):
+            return Completion(text=REPLY, model=model, input_tokens=10, output_tokens=5, duration_s=1.5,
+                              cost_usd=0.0125)
+    out = attribution.run(applied, "s003", Priced())
+    assert out["state"] == "done" and out["cost_usd"] == 0.0125
+    assert jobs._spend(tmp_path, None, 0, job_dir=job_dir) == pytest.approx(0.0125)     # the job's cost_usd, the cap
+    (tmp_path / "log.txt").write_text("".join(d for fd, d in said if fd == 2))
+    assert jobs.call_seconds(tmp_path / "log.txt") == [1.5]                          # the job's usage (job_spend)
+
+
+def test_a_server_job_leaves_the_matching_to_the_executor(engine_env, monkeypatch):
+    set_attribution(engine_env, True)
+    assert attribution.worker_should_match(engine_env, ["s001"])
+    monkeypatch.setenv("DOCKITCHEN_SERVER_JOB", "1")
+    assert not attribution.worker_should_match(engine_env, ["s001"])
+
+
+# -- estimates: with it on, a writing job counts its matching call as a maximum ---------------------------------------
+
+def test_estimates_add_the_matching_call(applied, engine_env, monkeypatch):
+    monkeypatch.setenv("WRITER_AUTO_REVIEW", "1")       # the draft's review round runs, and applies
+    root = engine_env
+    before = (jobs.draft_calls(applied, root), jobs.review_calls(applied, root),
+              jobs.estimate_calls("apply_points", {"doc": applied}, root),
+              jobs.estimate_calls("rebuild", {"doc": applied}, root))
+    assert jobs.matching_calls(root) == 0
+    set_attribution(engine_env, True)
+    assert jobs.matching_calls(root) == 1
+    after = (jobs.draft_calls(applied, root), jobs.review_calls(applied, root),
+             jobs.estimate_calls("apply_points", {"doc": applied}, root),
+             jobs.estimate_calls("rebuild", {"doc": applied}, root))
+    assert after == tuple(n + 1 for n in before)
+    assert jobs.draft_calls(applied, root, review=False) == 1       # no review round, no apply: nothing to match
+    from dockitchen.app import docstate
+    assert docstate._matching_calls() == 1

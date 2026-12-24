@@ -375,9 +375,13 @@ step gets matching when it is an `apply-review` step, or a `revise` or `rewrite`
 no free cause explains are sent (see `diff --paragraphs`), so a step whose every change has a free cause makes no
 call. The model is `defaults.attribution.model`, else the workspace's review model.
 
-DocKitchen runs it on its own after such a step commits: a step command at a terminal runs it after its commit, and a
-job's worker runs it (`--after-job`) after the job has finished and let go of the document, so the document is never
-busy with it. Replay, loop and branch plans count its calls (`replay` adds them to its total; `loop` and `branch` say
+DocKitchen runs it on its own after such a step commits, never while the document is busy. On a server, when a job
+that ran such steps ends, the server queues `attribute ... --after-job` as a job of its own on no document, asked by
+the same person: the daily budget and the API spend cap check it at submit and at claim like any job, its calls count
+in that person's usage and its cost in the spend, and when one refuses it the match is marked failed with the reason
+(Retry). Without a server a job's worker runs it after the job, and a step command at a terminal after its commit.
+With it on, the estimates of a draft, a review that applies, apply points and a Rebuild count one more call per apply
+or comment revise, as a maximum. Replay, loop and branch plans count its calls (`replay` adds them to its total; `loop` and `branch` say
 `matching changes to points: up to N model calls` and add them to the `ceiling:` line). Run it yourself to retry one
 that failed. The result is kept per run in `<doc>/.state/attribution/<step>/<run>.json`, which is never committed;
 `diff --paragraphs`, the MCP `diff` and the app's Changes in this step tab show what it found. The tab says

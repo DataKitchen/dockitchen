@@ -858,3 +858,101 @@ def test_cancel_of_a_running_job_tells_the_page_after_job_json(mk, hooked, monke
     blocked(hooked, 1)
     ex.cancel(j, ME)
     assert seen == [("cancelled", "cancelled")]
+
+
+# ---------- paid attribution (0.6.2): the matching after a job is a job of its own, under the budgets ----------
+
+def _attribution_on(ws):
+    import yaml
+    from dockitchen import workspace
+    wf = ws.root / "dockitchen.workspace.yaml"
+    data = yaml.safe_load(wf.read_text()) or {}
+    data.setdefault("defaults", {})["attribution"] = True
+    wf.write_text(yaml.safe_dump(data, sort_keys=False))
+    workspace._load.cache_clear()
+
+
+def _ran_apply(ws, step="s900", run="001"):
+    """A finished apply-review step of alpha, as a job's worker leaves it (step file, build/<step>/latest)."""
+    docs = jobs._docs_dir(ws.root)
+    steps = docs / "alpha" / "recipe" / "steps"
+    (steps / f"{step}-apply.md").write_text(f"---\nid: {step}\nafter: s001\naction: apply-review\n"
+                                            f"from_review: s001\n---\nDo it.\n")
+    (docs / "alpha" / "build" / step / "runs" / run).mkdir(parents=True)
+    (docs / "alpha" / "build" / step / "latest").write_text(run)
+    return docs
+
+
+def _settled_job(ex, ws, clock, step, n=1):
+    """A job on alpha that ran `step`, claimed now and finished (job.json), not yet settled."""
+    out = ex.submit(_req(ws, doc="alpha", n=n))
+    with Session(ex.engine) as s:
+        s.get(Job, out["job"]).status, s.get(Job, out["job"]).claimed = "running", clock()
+        s.commit()
+    jobs._update(ws.root / jobs.DIR / out["job"], status="done", ran_steps=[step])
+    return out["job"]
+
+
+def _stored(docs, step, run="001"):
+    return json.loads((docs / "alpha" / ".state" / "attribution" / step / f"{run}.json").read_text())
+
+
+def test_matching_after_a_job_is_queued_as_a_job_under_the_budgets(mk, ws, clock):
+    from dockitchen.server.config import Budgets as Bu
+    _attribution_on(ws)
+    _ran_apply(ws)
+    ex = mk(budgets=Bu(daily_calls=10, api_monthly_usd=10.0))
+    first = _settled_job(ex, ws, clock, "s900")
+    ex._settle()
+    after = [r for r in rows(ex).values() if r.tool == "attribute"]
+    assert len(after) == 1
+    row = after[0]
+    assert row.doc is None and row.status == "queued" and row.estimate_calls == 1     # counted in the daily budget
+    assert row.requester_id == rows(ex)[first].requester_id and row.backend == "claude-cli"
+    assert jobs._load(ws.root / jobs.DIR / row.id)["calls"] == [["attribute", "alpha", "s900", "--after-job"]]
+
+
+def test_matching_off_queues_nothing(mk, ws, clock):
+    _ran_apply(ws)
+    ex = mk()
+    _settled_job(ex, ws, clock, "s900")
+    ex._settle()
+    assert not [r for r in rows(ex).values() if r.tool == "attribute"]
+
+
+def test_a_budget_that_refuses_the_matching_at_submit_marks_it_failed(mk, ws, clock):
+    from dockitchen import attribution
+    from dockitchen.server.config import Budgets as Bu
+    _attribution_on(ws)
+    docs = _ran_apply(ws)
+    ex = mk(budgets=Bu(daily_calls=1, api_monthly_usd=10.0))
+    _settled_job(ex, ws, clock, "s900", n=1)         # the day's one call is spent
+    ex._settle()
+    assert not [r for r in rows(ex).values() if r.tool == "attribute"]
+    got = _stored(docs, "s900")
+    assert got["state"] == "failed" and got["error"].startswith("budget reached: 1 of 1 model calls today")
+    assert attribution.job_targets({"calls": [["attribute", "alpha", "s900", "--after-job"]]}) == ("alpha", ["s900"])
+
+
+def test_a_budget_that_refuses_the_matching_at_claim_ends_it_failed(mk, ws, clock):
+    from dockitchen.server.config import Budgets as Bu
+    _attribution_on(ws)
+    docs = _ran_apply(ws)
+    ex = mk(budgets=Bu(daily_calls=3, api_monthly_usd=10.0))
+    out = ex.submit(jobs.JobRequest(tool="attribute", doc=None, calls=[["attribute", "alpha", "s900", "--after-job"]],
+                                    files={}, requester=ME, backend="claude-cli", estimate_calls=1))
+    with Session(ex.engine) as s:          # meanwhile the person spent the day's calls
+        s.add(Job(id="direct", tool="draft", requester_id=ME.user_id, backend="claude-cli", estimate_calls=3,
+                  claimed=clock(), status="done"))
+        s.commit()
+    ex._claim()
+    row = rows(ex)[out["job"]]
+    assert row.status == "failed" and row.error.startswith("budget reached")
+    assert jobs._load(ws.root / jobs.DIR / out["job"])["status"] == "failed"
+    got = _stored(docs, "s900")
+    assert got["state"] == "failed" and got["error"].startswith("budget reached")
+
+
+def test_a_draft_job_over_budget_at_claim_still_waits(mk, ws, clock):
+    """Only the matching job ends at a refused claim; any other job stays queued, as before."""
+    test_executor_leaves_row_queued_when_claim_is_over_budget(mk, ws, clock)

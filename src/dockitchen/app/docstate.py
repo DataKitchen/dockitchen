@@ -94,6 +94,12 @@ class DocState:
     job: dict | None = None
     problem: str | None = None
     image_maker: dict | None = None     # {name, max_calls}: the plugin the Make image button runs; None hides the button
+    matching_calls: int = 0             # paid attribution (0.6.2): 1 when on, the most an apply or revise adds after it
+
+
+def _matching_calls() -> int:
+    from dockitchen import attribution
+    return 1 if attribution.enabled() else 0
 
 
 def as_json(s: DocState) -> dict:
@@ -486,4 +492,5 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
     return DocState(doc=doc, title=str(data.get("title") or doc), template=template, key=key, word=word, tone=tone,
                     guide=guide, action=action, last_step=last_step, words=words, published=published,
                     changed_by=changed_by, changed_at=changed_at, saved_with=saved_with, read_only=read_only,
-                    versions=versions, open_on=open_on, job=job, problem=None, image_maker=image_maker)
+                    versions=versions, open_on=open_on, job=job, problem=None, image_maker=image_maker,
+                    matching_calls=_matching_calls())

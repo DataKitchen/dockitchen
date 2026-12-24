@@ -18,10 +18,13 @@ plan counts for one: 1 when attribution is on, else 0. Replay, loop and branch p
 (`replay.plan_*`, `loops.plan_loop`, `branches.plan_branch`: `attribution_calls`); a call is skipped when the free
 causes explain every change, so a plan's count is the most it makes.
 
-When: after the step commits, outside the busy lock. A job's worker (jobs.run) marks its job finished, lets go of the
-document, then runs `dockitchen attribute <doc> <steps> --after-job`; a step command run at a terminal does the same
-after its commit (engine/cli.main). Retry: `dockitchen attribute <doc> <step>`, or the app's
-`POST /api/docs/<doc>/attribution` (a job on no document, so it never makes the document busy).
+When: after the step commits, outside the busy lock. On a server, when a job that ran such steps settles, the
+executor queues an `attribute` job on no document (`dockitchen attribute <doc> <steps> --after-job`), asked by the
+same person on the same backend: it passes the daily budget and the monthly API cap at submit and at claim like every
+job, its calls count in the person's usage and its cost in the job's `cost_usd`. A budget or the cap that refuses it
+stores `failed` with the reason, so the canvas offers Retry. Without a server, a job's worker (jobs.run) runs it after
+the job has let go of the document, and a step command at a terminal after its commit (engine/cli.main). Retry:
+`dockitchen attribute <doc> <step>`, or the app's `POST /api/docs/<doc>/attribution` (the same kind of job).
 
 Kept per run, never committed: `<doc>/.state/attribution/<step>/<run>.json`
 `{state: matching | done | failed, step, run, model, calls, error?, changes: [{para, kind, refs: [...]}]}`.
@@ -302,6 +305,7 @@ def run(doc: str, step: str, backend) -> dict:
     _write(p, {**base, "state": "matching", "started_at": time.time()})
     try:
         c = backend.complete(SYSTEM, prompt(ch, pending, cands), use)
+        _count(c)
         refs = parse(c.text, len(pending), cands)
     except Exception as e:  # noqa: BLE001 - any failure is stored and shown with Retry
         out = {**base, "state": "failed", "calls": 1, "error": " ".join(str(e).split())[:300] or type(e).__name__}
@@ -313,6 +317,76 @@ def run(doc: str, step: str, backend) -> dict:
            "changes": [{"key": _key(e), "refs": refs[i]} for i, e in enumerate(pending)]}
     _write(p, out)
     return out
+
+
+def _count(c) -> None:
+    """Count the call where every model call is counted: a progress line on stderr (a job's usage, `job_spend`) and,
+    when the backend priced it, a `cost:` line in the job's call.md (the job's `cost_usd`, the monthly API cap)."""
+    from dockitchen.engine import progress
+    from dockitchen.jobs import JOB_DIR_ENV
+    progress.model_call_done(getattr(c, "duration_s", 0) or 0)
+    cost = getattr(c, "cost_usd", None)
+    job_dir = os.environ.get(JOB_DIR_ENV)
+    if cost is None or not job_dir or not Path(job_dir).is_dir():
+        return
+    from dockitchen.engine.runner import cost_line
+    with (Path(job_dir) / "call.md").open("a", encoding="utf-8") as f:
+        f.write(f"attribution: {getattr(c, 'model', '')}\n{cost_line(c)}\n")
+
+
+# -- the server's way: a job of its own, under the budgets (executor) ----------------------------------------------
+
+def _latest_direct(docs: Path, doc: str, step: str) -> Optional[str]:
+    try:
+        name = (Path(docs) / doc / "build" / step / "latest").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return name or None
+
+
+def server_steps(docs: Path, doc: str, ran: list[str]) -> list[str]:
+    """The steps of `ran` that may get a matching call, read straight from the document's step files (the server
+    process has no engine state): apply-review, revise and rewrite steps that have a run. A revise that applied no
+    comment is let through here; its job skips it with no call (`--after-job`)."""
+    from dockitchen.engine.steps import load_step
+    out = []
+    folder = Path(docs) / doc / "recipe" / "steps"
+    try:
+        files = list(folder.glob("s*.md"))
+    except OSError:
+        return []
+    actions = {}
+    for f in files:
+        try:
+            st = load_step(f)
+        except Exception:  # noqa: BLE001 - a step file that does not read gets no matching
+            continue
+        actions[st.id] = st.action
+    for s in dict.fromkeys(ran):
+        if actions.get(s) in ACTIONS and _latest_direct(docs, doc, s):
+            out.append(s)
+    return out
+
+
+def fail_direct(docs: Path, doc: str, steps: list[str], error: str) -> None:
+    """Store `failed` with `error` for each step's latest run (Retry is then offered), from the server process: a
+    budget or the spend cap refused the matching job."""
+    for s in steps:
+        run = _latest_direct(docs, doc, s)
+        if run is None:
+            continue
+        _write(Path(docs) / doc / ".state" / "attribution" / s / f"{run}.json",
+               {"state": "failed", "step": s, "run": run, "calls": 0,
+                "error": " ".join(str(error).split())[:300] or "refused"})
+
+
+def job_targets(job: dict) -> tuple[Optional[str], list[str]]:
+    """(doc, steps) an `attribute` job matches, from its first call."""
+    calls = job.get("calls") or []
+    call = calls[0] if calls and isinstance(calls[0], list) else []
+    if len(call) < 3 or call[0] != "attribute":
+        return None, []
+    return str(call[1]), [str(a) for a in call[2:] if not str(a).startswith("-")]
 
 
 # -- after a command or a job -------------------------------------------------------------------------------------
@@ -391,16 +465,22 @@ def match_steps(doc: str, steps: list[str], backend_factory, quiet: bool = False
     return out
 
 
-def worker_should_match(root: Path, ran: list[str]) -> bool:
-    """A job's worker: is there anything to match after the job (steps ran, and the workspace has it on)?"""
-    if not ran:
-        return False
+def on_in(root: Path) -> bool:
+    """Is attribution on in the workspace at `root` (read from its file, for the server and the job worker)?"""
     try:
         from dockitchen import workspace
         raw = workspace.settings(Path(root)).defaults.get("attribution")
     except Exception:  # noqa: BLE001
         return False
     return raw is True or (isinstance(raw, dict) and bool(raw.get("on", True)))
+
+
+def worker_should_match(root: Path, ran: list[str]) -> bool:
+    """A job's worker (no server): is there anything to match after the job (steps ran, and the workspace has it on)?
+    A server's job never matches in its worker: the executor queues a job of its own for it, under the budgets."""
+    if not ran or os.environ.get("DOCKITCHEN_SERVER_JOB") == "1":
+        return False
+    return on_in(root)
 
 
 # -- the command --------------------------------------------------------------------------------------------------
