@@ -42,6 +42,6 @@ def unpublish(req: Request) -> dict:
             out = serve_publish.unpublish_now(session, executor, doc, target, requester, head=head)
     else:
         from dockitchen.server.publish import unpublish_call
-        out = bridge.start_job("unpublish", doc, [unpublish_call(doc, target, head)], {})
+        out = bridge.start_job("unpublish", doc, [unpublish_call(doc, target, head)], {}, person=True)
     events.publish("jobs")
     return {**out, "target": target, "head": head}

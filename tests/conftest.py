@@ -4,6 +4,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+# 0.6.2: agents never publish live (dockitchen/live_gate.py), and a command with no terminal counts as an agent. The
+# suite's publishes stand for a person's (the app's button sets this for its jobs); the tests of the agent's path take
+# it away (tests/test_agents_never_publish_live.py). Set at import, so session fixtures that publish see it too.
+os.environ.setdefault("DOCKITCHEN_PERSON_ASKED", "1")
+
 # The Welcome screen (Task 48d) opens over the first page a new account loads, which would cover every browser test's
 # page, so the test servers are configured `welcome: false` (tests/server/harness.py, tests/app/browser.py,
 # tests/serve_proc.py); the welcome's own tests start theirs with `welcome=True`.

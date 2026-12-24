@@ -195,7 +195,8 @@ def test_publish_process_new_ids(doc, tmp_path, monkeypatch):
     write_step(doc, "s015", after="s014")
     req = doc_paths(doc).root / "publish_requests" / "20261211-142233-blog.yaml"
     req.parent.mkdir()
-    req.write_text(yaml.safe_dump({"doc": doc, "target": "blog", "settings": {}, "status": "pending"}))
+    req.write_text(yaml.safe_dump({"doc": doc, "target": "blog", "settings": {}, "asked_by_person": True,
+                                   "status": "pending"}))
     monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
     monkeypatch.setattr(pq, "resolve", lambda *a, **k: {"publisher": "fake-publisher", "settings": {"slug": doc}})
     monkeypatch.setattr(pq, "_root", lambda: tmp_path)
@@ -306,7 +307,8 @@ def test_publish_process_passes_each_requests_requested_by(doc, tmp_path, monkey
     reqs.mkdir()
     for n, who in (("1", "Gil Benghiat"), ("2", "Chris Bergh"), ("3", "")):
         (reqs / f"2026121{n}-000000-blog.yaml").write_text(yaml.safe_dump(
-            {"doc": doc, "target": "blog", "settings": {}, "status": "pending", "requested_by": who}))
+            {"doc": doc, "target": "blog", "settings": {}, "status": "pending", "requested_by": who,
+             "asked_by_person": True}))
     monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
     monkeypatch.setattr(pq, "resolve", lambda *a, **k: {"publisher": "fake-publisher", "settings": {"slug": doc}})
     monkeypatch.setattr(pq, "_root", lambda: tmp_path)

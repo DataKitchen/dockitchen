@@ -64,7 +64,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-from dockitchen import jsonout, portable
+from dockitchen import jsonout, live_gate, portable
 from dockitchen.engine.progress import ENV as PROGRESS_ENV
 from dockitchen.engine.progress import PHASE
 from dockitchen.engine.progress import PREFIX as PROGRESS
@@ -286,10 +286,11 @@ def _spawn(root: Path, d: Path, job: dict, env: dict) -> None:
 
 
 def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
-          estimate_calls: int | None = None, stop_on: int = 2, requester=None) -> dict:
+          estimate_calls: int | None = None, stop_on: int = 2, requester=None, person: bool = False) -> dict:
     """Write a job and start its worker (`stop_on`: the exit code from which the job runs no further call, 1 or 2):
     `{job, status, doc, estimate_calls}`. JobError when a live job already has
-    `doc`, or the calls or file names are malformed."""
+    `doc`, or the calls or file names are malformed. `person`: a person asked for this publish or unpublish (the
+    app's button; live_gate.py), so its worker has the person marker; never for a job MCP asked for."""
     root = Path(root).resolve()
     calls = _check_calls(calls)
     files = _check_files(files)
@@ -302,6 +303,8 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
         job_id, d, job = _new_job(root, jobs_dir, tool, doc, calls, files, estimate_calls, stop_on, requester, "running")
         from dockitchen.backends import default_backend_name, env as backend_env
         env = backend_env.worker_env(default_backend_name(), requester, root, extra=backend_env.tuning())
+        if person and tool in live_gate.PERSON_TOOLS:
+            env.update(live_gate.person_env())
         _spawn(root, d, job, env)
     return {"job": job_id, "status": "running", "doc": doc, "estimate_calls": estimate_calls}
 

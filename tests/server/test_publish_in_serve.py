@@ -75,13 +75,17 @@ def test_publish_from_app_publishes_at_once(served):
     assert not list((s["cfg"].workspace / DOC).glob("publish_requests/*"))      # no request file: not the git queue
 
 
-def test_publish_from_mcp_publishes_at_once(served):
+def test_publish_from_mcp_publishes_a_draft_at_once(served):
+    """0.6.2: MCP publishes drafts only (tests/server/test_agents_never_publish_live.py), to a destination that can
+    hold one."""
+    from .test_agents_never_publish_live import with_website
     s = served()
+    with_website(s)
     raw = Raw(s["url"], token_for(s))
     try:
         raw.initialize()
         main = version_of(signed_in(s))
-        args = {"doc": DOC, "target": "page", "settings": {"slug": "from-mcp"}}
+        args = {"doc": DOC, "target": "web", "settings": {"slug": "from-mcp"}}
         if "version" in mcp_tools.TOOLS["request_publish"].input_schema["properties"]:
             args["version"] = main
         res = raw.tool("request_publish", **args)
@@ -90,7 +94,7 @@ def test_publish_from_mcp_publishes_at_once(served):
         assert out["job"] and out["instance"] == "default" and out["status"] == "queued"
     finally:
         raw.close()
-    wait_file(s["cfg"].workspace / "out" / "from-mcp.md")
+    assert "\ndraft: true\n" in wait_file(s["cfg"].workspace / "site" / "pages" / "from-mcp.md")
     row = wait_done(s)
     assert (row.tool, row.status, row.requester_id, row.via) == ("publish", "done", "owner", "mcp")
 

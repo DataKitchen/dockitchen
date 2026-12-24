@@ -135,7 +135,8 @@ SRC = PKG.parent
 # 0.6.2: flow_canvas.html: a data refresh keeps the open tab instead of going back to the first.
 ASSET_SHA256 = {
     "flow_canvas.html": "f3ae10c481ff8fcb8e31afbe0272e94c4406edb966a70c2459cb0b214097c804",
-    "instructions.html": "5c2e9eaae09b796a26300944d603fe3fafb35795c4e8c93a7e81d133e45f5117",
+    # 2026-12-23 (0.6.2): "publish it" makes a draft; only a person publishes live
+    "instructions.html": "bb4db3c046d50c31f8f1778eec8c0c4aef7e73dfd1df8b7c0abba0b13f1ae555",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",

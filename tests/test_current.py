@@ -182,7 +182,8 @@ def test_publish_dry_run_same_after_delete(two, monkeypatch):
     monkeypatch.setattr(pq, "targets", lambda: {"blog": ("fake-publisher", {})})
     req = doc_paths(D).root / "publish_requests" / "20261211-142233-blog.yaml"
     req.parent.mkdir()
-    req.write_text(yaml.safe_dump({"doc": D, "target": "blog", "settings": {}, "status": "pending"}))
+    req.write_text(yaml.safe_dump({"doc": D, "target": "blog", "settings": {}, "asked_by_person": True,
+                                   "status": "pending"}))
     before = dry_run(req)
     assert before["status"] == "would-publish"
     assert before["settings"]["description"].startswith("Version two of the text")

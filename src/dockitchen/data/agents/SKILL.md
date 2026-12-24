@@ -93,8 +93,8 @@ text show them.
 | "rerun from sN" | `replay` (below) |
 | "the brief changed, redo it" / "move this to the blog template" | send the user to the document's **Notes** view (below) |
 | "add this picture" / "make a hero image" / "take that image out" | `add_image` / `make_image` / `remove_image` (below) |
-| "publish it" | `request_publish` (below) |
-| "unpublish it", "take it down" | `unpublish` (below) |
+| "publish it" | `request_publish` (below): a draft; a person publishes it live from the app |
+| "unpublish it", "take it down" | `unpublish` (below): a draft only; a live post is a person's to take down |
 | "cancel that" | `job_cancel` |
 
 Some things are done in the web app, not through the tools: starting from notes with the **New document** page
@@ -188,14 +188,21 @@ Pass `step`, the draft you looked at, to any of them: if the document moved on, 
 
 ## Publish
 
-`request_publish` publishes the current version to the template's destination (or `target`), with `settings` such as
-`slug`, `description` and `tags`. Before you call it, confirm with the user where it goes and the settings. On the
-server it runs at once as a job; the result says where it went. A document that changed after the request is refused.
-A website destination writes the page into the workspace's site folder; a person pushes the website.
+You never publish live. `request_publish` makes a draft only: the current version goes to the template's destination
+(or `target`) with `draft: true`, with `settings` such as `slug`, `description` and `tags`. Before you call it, confirm
+with the user where it goes and the settings. On the server it runs at once as a job; the result says where the draft
+went. A document that changed after the request is refused. A website destination writes the page into the workspace's
+site folder with `draft: true`, so the site leaves it out.
 
-`unpublish` takes a published document off a destination (`target`, the destination it went to): a website page gets
-`draft: true` and leaves the site, and its file is kept. Only a destination that can unpublish takes it; others are
-refused. Confirm with the user first; it runs as a job. Publishing again brings the page back.
+Publishing live, and taking a live post down, need a person: the Publish box in the web app (or the publish command in
+their own terminal, where they answer a prompt). There is no setting that lets you do it. The server refuses, and records
+in its audit log, a request for `draft: false`, a destination that cannot hold a draft (a file, a webhook, a command), a
+publish that would change a post that is live, and an `unpublish` of a live post. When it refuses, tell the user what
+it said and give them the document's link (`open_document`) to publish it from the app. Never try another way round.
+
+`unpublish` takes a draft you published off a destination (`target`, the destination it went to): a website page keeps
+`draft: true` and its file is kept. Only a destination that can unpublish takes it; others are refused. Confirm with
+the user first; it runs as a job.
 
 A destination that runs code the server has not approved yet fails with "unapproved code". Approval is a person's
 decision in the web app (**Run it**): tell the user, and never try to get around it.

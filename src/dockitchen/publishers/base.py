@@ -10,6 +10,9 @@ document's published.json entry (`path`, `slug`, ...), `doc` the document that w
 gone). It returns a PublishResult whose record names the file it changed as `path`. A destination that can unpublish
 only with some settings (a command needs its `unpublish` argv) also has `can_unpublish(settings) -> bool`.
 `set_draft` is the website destinations' way: the page stays, with `draft: true` in its front matter.
+
+`drafts` (0.6.2): True when the destination reads a `draft: true` setting and keeps the post off the live site; only
+such a destination takes an agent's publish (live_gate.py). A `publishers:` file says so with `DRAFTS = True`.
 """
 from __future__ import annotations
 
@@ -42,9 +45,10 @@ class LegacyFunction:
     """Adapts a publisher function `fn(doc, settings) -> PublishResult` to the interface (publish, and `unpublish` when
     the publisher's file defines `unpublish(doc, settings, record)` beside it)."""
 
-    def __init__(self, fn: Callable, name: str | None = None, unpublish: Callable | None = None):
+    def __init__(self, fn: Callable, name: str | None = None, unpublish: Callable | None = None, drafts: bool = False):
         self.fn = fn
         self.name = name or getattr(fn, "__name__", "publisher")
+        self.drafts = drafts is True        # its file says `DRAFTS = True`: it reads `draft: true` (live_gate.py)
         if callable(unpublish):
             self.unpublish = unpublish
 

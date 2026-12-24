@@ -33,6 +33,24 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   gives it room. Not on a laptop server, which has no sign-in.
 - Changed: on **Documents**, **New document** sits at the top right, on the heading's line. When the line has no
   room, it moves under the heading.
+- Changed: agents never publish live, and no workspace setting changes that. A publish no person asked for (MCP's
+  `request_publish`, `dockitchen publish` or `publish-queue request` run with no terminal, a publish step run the same
+  way) goes up as a draft: `draft: true` for the destination, a website page written with `draft: true` in its front
+  matter (the site leaves it out), `published.json` and the server's `publish` audit row saying `draft: true`, and the
+  result saying a person must publish it live from the Publish box in the web app.
+- Changed: publishing live, and taking a live post down, need a person: the web app's Publish box and Unpublish (their
+  jobs carry the person), or a yes at the prompt `dockitchen publish` and `dockitchen unpublish` show at a terminal. A
+  queued request a person made records `asked_by_person: true` and publishes live when the queue runs; a request
+  queued before 0.6.2 has no such mark, so it publishes as a draft (or is refused): request it again to publish live.
+- Changed: an agent's request is refused, with that message, when it asks for `draft: false`, when its destination
+  cannot hold a draft (`file`, `command`, `webhook`, and a workspace or pack publisher unless it says `DRAFTS = True`
+  / `drafts = True`), or when the document is live on that destination; MCP's `unpublish` of a live post is refused
+  too (a draft an agent made it may still take down). On a server each refusal is written to the audit log
+  (`publish_refused`, `unpublish_refused`) before any job starts.
+- Changed: the `website` and `local-site` destinations write a page as a draft when `draft` is `true`; a `local-site`
+  draft records no address.
+- Changed: the skill, AGENTS.md, the MCP tool descriptions, the Instructions panel and the docs say that Claude
+  publishes drafts and a person publishes live.
 
 ## 0.6.1 (2026-12-23)
 

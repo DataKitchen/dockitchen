@@ -19,6 +19,10 @@ not marked (`live`): the document shows as not published, and the website lock o
 applies. A publish again replaces the entry, and with it the mark; the publish writes the page without the draft
 flag, so it is live again. The Publish box's history shows the publish and the unpublish.
 
+Agents never take a live post down (0.6.2, live_gate.py): an entry that is live, and not a draft an agent published,
+is unpublished only when a person asked (the app's Unpublish, or a yes at the terminal's prompt); anything else is
+Refused with live_gate.UNPUBLISH_REFUSED.
+
 Which destination an entry belongs to: an entry is keyed `<publisher>[:<site or audience>][@<version>]` (engine/cli
 ._publish_step), so a destination matches an entry when its publisher and its `site` (or `audience`) setting give the
 same key; a command destination's entry (`kind: command`) is keyed by the destination's own name; an entry that
@@ -253,6 +257,7 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
         heads = ", ".join(str(r.get("head") or "(none)") for _, r in found)
         raise Refused(f"{doc} is published to {label} more than once (versions {heads}); name one with --head")
     key, rec = found[0]
+    _person_for_a_live_post(doc, label, [r for _, r in found])
     out = {"doc": doc, "target": target, "label": label, "path": rec.get("path"),
            "url": page_address(rec) or sitepush.page_url(rec, settings, target)}     # the destination's page_url too
     settings = {**settings, "doc_root": str(doc_paths(doc).root)}
@@ -295,6 +300,16 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
         return {**out, "status": "failed", "error": msg, "page_down": True, "record_not_updated": True, **landed}
     return {**out, "status": "done", "path": r.get("path") or rec.get("path"), **landed,
             **({"also_marked": twins} if twins else {})}
+
+
+def _person_for_a_live_post(doc: str, label: str, recs: list[dict]) -> None:
+    """Agents never take a live post down (live_gate.py, 0.6.2): Refused unless a person asked (the app's button, or a
+    yes at the terminal's prompt). A draft (an agent's own publish) may be taken down by anyone."""
+    from dockitchen import live_gate
+    if all(r.get("draft") is True for r in recs):
+        return
+    if not live_gate.person(f"Take {doc} off {label}? It is live there."):
+        raise Refused(live_gate.UNPUBLISH_REFUSED)
 
 
 def line(r: dict) -> str:
@@ -358,7 +373,7 @@ def live_links(recs, loopback: bool | None = None) -> list[dict]:
     """URL display (0.5.2): [{target, url}] for each live entry (not unpublished) that recorded a page address
     (`is_page_url`: https, or a loopback one on a laptop server), newest first; one per destination. A Google Doc is
     not a page: an entry keyed `gdoc...` or whose host is docs.google.com is left out, and so is a command's entry
-    (`kind: command`) unless its destination said `website: true`."""
+    (`kind: command`) unless its destination said `website: true`, and so is a draft (`draft: true`, 0.6.2)."""
     if not isinstance(recs, dict):
         return []
     rows = sorted(((str(k), v) for k, v in live(recs).items() if isinstance(v, dict)),
@@ -371,6 +386,8 @@ def live_links(recs, loopback: bool | None = None) -> list[dict]:
         if _host(url) == "docs.google.com":
             continue
         if rec.get("kind") == "command" and rec.get("website") is not True:
+            continue
+        if rec.get("draft") is True:            # an agent's draft (0.6.2) is not on the live site
             continue
         seen.add(url)
         out.append({"target": target, "url": url})

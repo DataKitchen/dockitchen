@@ -3,7 +3,8 @@ Chromium) and over MCP (OAuth and a personal token); an anonymous MCP client is 
 two venvs of one built wheel run side by side without seeing each other.
 
 `dockitchen app` being gone is Task 25b's `test_app_command_gone`; it is cited, not repeated. Every publish here goes to
-a file destination inside the test's own workspace (`out/<slug>.md`), never to a site repo."""
+a destination inside the test's own workspace (`out/<slug>.md`, or over MCP, which publishes drafts only since 0.6.2,
+the website destination's `site/pages/<slug>.md`), never to a site repo."""
 from __future__ import annotations
 
 import json
@@ -70,7 +71,10 @@ def responses(s: dict, *texts: str) -> None:
 
 
 def _flow_over_mcp(s: dict, token: str, doc: str, slug: str) -> None:
-    """New document, draft, review, pick points and apply them, publish to the `page` file destination."""
+    """New document, draft, review, pick points and apply them, publish a draft to the website destination (0.6.2:
+    MCP publishes drafts only; a person publishes live from the app)."""
+    from .test_agents_never_publish_live import with_website
+    with_website(s)
     raw = VersionedRaw(s["url"], token)
     try:
         raw.initialize()
@@ -91,16 +95,16 @@ def _flow_over_mcp(s: dict, token: str, doc: str, slug: str) -> None:
         assert applied["status"] == "done", applied
         main = raw.tool("status", doc=doc)["structuredContent"]["main"]
         assert main == applied["step"], (main, applied)
-        r = raw.tool("request_publish", doc=doc, target="page", settings={"slug": slug})
+        r = raw.tool("request_publish", doc=doc, target="web", settings={"slug": slug})
         assert not r["isError"], r
         assert raw.wait(r["structuredContent"]["job"])["status"] == "done"
     finally:
         raw.close()
-    out = s["cfg"].workspace / "out" / f"{slug}.md"
+    out = s["cfg"].workspace / "site" / "pages" / f"{slug}.md"
     end = time.monotonic() + 60
     while not out.is_file() and time.monotonic() < end:
         time.sleep(0.1)
-    assert "Tightened." in out.read_text()
+    assert "Tightened." in out.read_text() and "\ndraft: true\n" in out.read_text()
 
 
 def test_draft_to_publish_over_mcp_oauth(served):

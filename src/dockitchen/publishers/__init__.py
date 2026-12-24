@@ -102,7 +102,8 @@ def get_publisher(name: str) -> Destination:
         fn = getattr(mod, name, None)
         if not callable(fn):
             raise ValueError(f"publisher {name}: {known[name]} defines no function {name}")
-        return LegacyFunction(fn, name, unpublish=getattr(mod, "unpublish", None))
+        return LegacyFunction(fn, name, unpublish=getattr(mod, "unpublish", None),
+                              drafts=getattr(mod, "DRAFTS", False) is True)
     try:
         return _from_plugin(registry.find("destination", name))
     except registry.PluginError as e:

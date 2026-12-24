@@ -147,8 +147,9 @@ def run_cli(argv: list[str], files: dict[str, str | bytes] | None = None, raise_
 
 
 def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str] | None = None,
-              estimate_calls: int | None = None, stop_on: int = 2) -> dict:
-    """Start a background job (`stop_on=1`: no call runs after one that stops, exit 1):
+              estimate_calls: int | None = None, stop_on: int = 2, person: bool = False) -> dict:
+    """Start a background job (`stop_on=1`: no call runs after one that stops, exit 1; `person`: the app's Publish box
+    or Unpublish, a person's publish, live_gate.py):
     `{job, status, doc, estimate_calls}`. A live job on `doc` → ApiError 409
     `{"error": "job <id> is still running on <doc>", "job": "<id>"}`."""
     files = dict(files or {})
@@ -173,7 +174,8 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
     if served is not None:
         return _submit_job(*served, tool, doc, calls, files, estimate_calls, stop_on)
     try:
-        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on, current_requester.get())
+        return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on, current_requester.get(),
+                          person=person)
     except jobs.JobError as e:
         m = _STILL_RUNNING.match(str(e))
         if m:

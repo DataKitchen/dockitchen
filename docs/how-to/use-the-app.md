@@ -211,6 +211,10 @@ its own when it can.
 as the slug, and press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the
 text as it will look. The server publishes it at once, as a job, and the result shows when it is done.
 
+Only a person publishes live. What Claude publishes from chat (`request_publish`) is a draft: a website page with
+`draft: true`, which the site leaves out. To put it live, open **Publish…** and publish it here. Taking a live page down
+is yours too (**Unpublish…**); Claude may take down only a draft it made.
+
 A destination that runs a program (`how: command`), such as a social calendar or a Google Doc, publishes like any other: the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing. Such a destination must also list `files:`, the code it runs (workspace paths); approving it covers exactly those files, so list everything the command runs, including what its scripts import. See [Publishing and CI](../server/publishing.md).
 
 Each destination shows what it checked. When a destination needs sections the draft lacks, such as a blog's

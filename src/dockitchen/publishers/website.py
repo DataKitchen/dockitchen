@@ -13,7 +13,9 @@ out) or missing refuses the publish. A URL is left as it is. The record is `{pat
 copied files, when there are any), with paths relative to the workspace root. `dockitchen site build` turns the
 folder into a web site; `dockitchen site check` says whether the pages still match what their documents published.
 `unpublish` (0.5.2) hides the page and keeps the file: it sets `draft: true` in the page's front matter, which
-`site build` leaves out; a publish again writes the page without it. Never runs git."""
+`site build` leaves out; a publish again writes the page without it. `draft: true` (0.6.2: what every publish an agent
+makes carries, live_gate.py) writes the page with `draft: true` in its front matter from the start, so it never shows
+on the site, and the record says `draft: true`. Never runs git."""
 from __future__ import annotations
 
 import dataclasses
@@ -77,6 +79,7 @@ class Page:
 
 class WebsiteDestination:
     name = "website"
+    drafts = True           # it can hold a draft (live_gate.can_draft): `draft: true` keeps the page off the site
     CONTRACT_SETTINGS = {"section": "pages"}
 
     def validate(self, settings: dict) -> list[str]:
@@ -183,6 +186,8 @@ class WebsiteDestination:
                  "description": str(settings.get("description") or describe(doc))}
         if doc_name(settings):
             front["doc"] = doc_name(settings)
+        if _flag(settings.get("draft")) is True:
+            front["draft"] = True
         body = Document([e for e in elements if e.kind != "title"]).render(markers=False).strip("\n")
         text = "---\n" + yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=10**6) + f"---\n\n{body}\n"
         return Page(Path(), text, images)
@@ -241,7 +246,8 @@ class WebsiteDestination:
             copied.append((folder / name).relative_to(root).as_posix())
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(page.text.encode("utf-8"))      # LF on every OS: the same bytes everywhere
-        return PublishResult(target="website", record={"path": rel, "slug": slug, **({"images": copied} if copied else {})})
+        return PublishResult(target="website", record={"path": rel, "slug": slug, **({"images": copied} if copied else {}),
+                                                       **({"draft": True} if _flag(settings.get("draft")) else {})})
 
     def unpublish(self, doc, settings: dict, record: dict) -> PublishResult:
         """Hide the page `record` names and keep the file: `draft: true` in its front matter (base.set_draft)."""

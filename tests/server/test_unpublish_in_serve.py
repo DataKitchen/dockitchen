@@ -73,12 +73,18 @@ def test_unpublish_from_the_documents_table(served):
 
 
 def test_unpublish_from_mcp(served):
+    """0.6.2: MCP takes down a draft it published; a live post is a person's (test_agents_never_publish_live.py)."""
     s = served()
     app = signed_in(s)
-    published_to_web(s, app)
+    with_website(s)
     raw = Raw(s["url"], token_for(s))
     try:
         raw.initialize()
+        pub = {"doc": DOC, "target": "web", "settings": {"slug": "a-draft"}}
+        if "version" in mcp_tools.TOOLS["request_publish"].input_schema["properties"]:
+            pub["version"] = version_of(app)
+        assert not raw.tool("request_publish", **pub).get("isError")
+        assert wait_done(s).status == "done"
         args = {"doc": DOC, "target": "web"}
         if "version" in mcp_tools.TOOLS["unpublish"].input_schema["properties"]:
             args["version"] = version_of(app)
