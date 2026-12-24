@@ -149,6 +149,15 @@ def _own_slug(doc: str, head: str, slug) -> None:
                          f"{h.get('slug') or doc} (leave slug out, or name one of its own)")
 
 
+def _main_slug(doc: str, slug) -> None:
+    """The main trail never publishes under a version's slug: its page is that version's."""
+    from dockitchen.engine import branches
+    owner = branches.slug_owner(doc, "", str(slug or ""))
+    if owner and owner != "the document":
+        raise SystemExit(f"the slug {slug} is {owner}'s; the main trail publishes as {doc} "
+                         f"(leave slug out, or name one no version uses)")
+
+
 def _direct(target: str) -> tuple[str, dict] | None:
     """(publisher, settings) of a destination this machine publishes by hand (`runs: local`: `publish --to`, the app's
     Publish box) when its `how` names a publisher that loads here; None for anything else. The destination file is
@@ -193,6 +202,7 @@ def resolve(doc: str, target: str, request_settings: dict | None = None, head: s
         _own_slug(doc, head, (request_settings or {}).get("slug"))
         settings = _defaults(doc, {"slug": h.get("slug") or doc, **(request_settings or {})}, step=step or h["step"])
         return {"publisher": publisher, "settings": {**base, **settings, "head": head}}
+    _main_slug(doc, (request_settings or {}).get("slug"))
     return {"publisher": publisher, "settings": {**base, **_defaults(doc, request_settings or {})}}
 
 
@@ -228,6 +238,8 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
             raise SystemExit(f"step {step} is not on version {head!r} (its steps: {', '.join(sorted(on))}); "
                              f"name one of them or leave --step out")
         step = step or str(h["step"])
+    elif (docs_root() / doc / "recipe" / "seed.md").exists():
+        _main_slug(doc, (settings or {}).get("slug"))
     if target not in tg:
         raise SystemExit(f"target must be one of {', '.join(tg)} (Google Docs need an interactive session)")
     _refused(settings)

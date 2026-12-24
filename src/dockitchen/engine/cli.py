@@ -1995,7 +1995,7 @@ def _publish_step(args) -> int:
             print(f"dry run: {st.id} with {st.publisher}")
             print(dest.preview(parent, settings))
             return OK
-        _agents_publish_drafts(doc, st, dest, settings)
+        _agents_publish_drafts(doc, st, dest, settings, parent)
         if st.publisher == "command":
             _refuse_command_key_clash(doc, st, settings)
         from dockitchen import sitepush        # on a server with `publish.push` set: commit and push the site clone
@@ -2046,7 +2046,7 @@ def _publish_step(args) -> int:
     return OK
 
 
-def _agents_publish_drafts(doc: str, st, dest, settings: dict) -> None:
+def _agents_publish_drafts(doc: str, st, dest, settings: dict, document=None) -> None:
     """The backstop of live_gate.py (0.6.2): a publish no person asked for (no app button behind it, no yes at the
     terminal's prompt) is a draft, whatever path reached this step and whatever its settings say. ValueError (the
     publish is refused) when the destination cannot hold a draft, or when this document is live there: a draft would
@@ -2055,7 +2055,7 @@ def _agents_publish_drafts(doc: str, st, dest, settings: dict) -> None:
     target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
     try:
         person = live_gate.check(doc, target, target, st.publisher, None, settings,
-                                 f"Publish {doc} ({st.id}) live to {target}?")
+                                 f"Publish {doc} ({st.id}) live to {target}?", document)
     except live_gate.Refused as e:
         raise ValueError(str(e)) from None
     if not person:
