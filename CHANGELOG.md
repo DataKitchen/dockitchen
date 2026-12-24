@@ -2,7 +2,16 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.6.3 (2026-12-24)
+
+- Fixed: **Windows** (still a preview until the Windows checklist passes on a real machine). Both Windows CI jobs now
+  pass. Real bugs fixed on the way: the app's document cache missed folders and rebuilt on every look (a Windows
+  folder listing has no inode and stale times); a brief saved with Windows line endings always showed "Brief
+  edited"; an npm-installed `claude` (`claude.cmd`) cut the system prompt at its first line break, so it now goes
+  in a file; Ctrl-C during `dockitchen start` killed the launcher before the server stopped, and killing the
+  launcher left the server running (the UTF-8 rerun now runs in a job object that ends with it); **Run it** in the
+  code-approval dialog never restarted the waiting job; reading a job's status while it was being written, and
+  swapping the local site folder while a preview was open, could fail; `--set-file` kept a stray carriage return.
 
 - Fixed: **Changes in this step**, after a design review. On the latest draft the line above the tab said "Read only."
   while the Revert buttons worked: it now says "Revert a change to take it back: a new step, with no model call." On
