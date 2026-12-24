@@ -384,6 +384,7 @@ def test_org_pack_file_change_shows(tmp_workspace, monkeypatch):
 def test_zz_probe_two_builds_same(ws, monkeypatch):
     """TEMPORARY (W3 diagnosis, removed before merge): what changes between two canvas builds on Windows."""
     monkeypatch.setattr(docstate, "RACY_NS", 3600 * 10**9)
+    sig0 = docstate._signature(ws[0], None, None)
     a = docstate.canvas_json(ws[0])
     sig1 = docstate._signature(ws[0], None, None)
     b = docstate.canvas_json(ws[0])
@@ -396,7 +397,9 @@ def test_zz_probe_two_builds_same(ws, monkeypatch):
             out.update({(folder, e[0]): e[1:] for e in entries})
         out[("env", "")] = ws_part[2]
         return out
-    f1, f2 = flat(sig1), flat(sig2)
+    f0, f1, f2 = flat(sig0), flat(sig1), flat(sig2)
+    first = {k: (f0.get(k), f1.get(k)) for k in set(f0) | set(f1) if f0.get(k) != f1.get(k)}
+    assert not first and sig0[2] == sig1[2], ("the first build changed", first, sig0[2], sig1[2])
     changed = {k: (f1.get(k), f2.get(k)) for k in set(f1) | set(f2) if f1.get(k) != f2.get(k)}
     assert not changed and sig1[2] == sig2[2], (changed, sig1[2], sig2[2])
     ja, jb = json.loads(a), json.loads(b)
