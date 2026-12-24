@@ -159,7 +159,8 @@ def cmd_show(args) -> int:
         print(f"- {d['name']} ({d['label']}): runs {d['runs']} via {d['how']}; settings {json.dumps(d['settings'])}"
               + (f"; requires {', '.join(d['requires'])}" if d["requires"] else ""))
     head("Voice", "voice")
-    print(t.get("voice", ""))
+    print(t.get("voice", "") + (" (locked: every document uses this voice)" if t.get("voice_locked") and t.get("voice")
+                                else ""))
     return OK
 
 

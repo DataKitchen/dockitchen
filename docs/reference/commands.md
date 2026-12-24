@@ -385,6 +385,17 @@ document with no draft, a
 target not in the current draft, and an `--after STEP` that is not the current one ("the draft changed"). The app's
 Make image route and the `make_image` MCP tool run it, then `run`.
 
+### The voice: `new --voice` and `add draft --voice`
+
+`dockitchen new <doc> --template NAME ... --voice writers/<name>` starts a document in that voice, and `dockitchen
+add <doc> draft --voice writers/<name>` picks it when drafting; either records it in the document's `state.yaml`
+(`voice`, `voice_from: document`), and every writing step after uses it. Without `--voice`, `new` records the
+requester's favorite voice (a server job's account, **Your voice** in Settings) as `voice_from: favorite`. A writing
+step's voice is, in order: its template's voice when the template says `voice_locked: true`; the document's recorded
+voice; the template's `voice`; the workspace's `defaults.voice`. The step records it (`persona`) and where it came from
+(`voice_from`: `locked`, `document`, `favorite`, `template` or `workspace`). A voice that does not exist, and any voice
+but its own on a template that locks its voice, is refused (exit 2).
+
 ### `dockitchen set-inputs`
 
 `dockitchen set-inputs <doc> --inputs-file FILE` changes a document's template inputs (its working title and notes)

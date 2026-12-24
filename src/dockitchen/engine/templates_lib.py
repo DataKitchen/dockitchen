@@ -284,8 +284,8 @@ def sources(name: str) -> dict:
     in_pack = bool(parent) and not (templates_root() / parent / "template.yaml").is_file()
     label = f"{parent} (pack)" if in_pack else parent
     out = {}
-    keys = ["label", "description", "kind", "inputs", "brief", "include", "rules", "voice", "shape", "steps",
-            "review.panel", "review.meta", "images", "destinations", "examples"]
+    keys = ["label", "description", "kind", "inputs", "brief", "include", "rules", "voice", "voice_locked", "shape",
+            "steps", "review.panel", "review.meta", "images", "destinations", "examples"]
     for k in keys:
         mine, theirs = _get(raw, k) is not None, _get(praw, k) is not None
         if k in ("inputs", "include", "rules", "destinations", "review.meta") and mine and theirs:
@@ -571,6 +571,8 @@ def validate(t: dict) -> list[str]:
         errs.append(f"meta-review persona {meta['persona']!r} not found under writing/personas/")
     if t.get("voice") and not writer_skill(t["voice"]).is_file():
         errs.append(f"voice {t['voice']!r} not found under personas/{t['voice']}/ or skills/ (beside personas/)")
+    if t.get("voice_locked") and not t.get("voice"):
+        errs.append("voice_locked: true needs a voice to lock")
     if t.get("image_maker"):        # a name, or {plugin, params} (0.2.11): engine/image_maker.py
         from dockitchen.engine import image_maker as im
         from dockitchen.plugins import registry
@@ -988,6 +990,11 @@ class Snapshot:
     def voice(self) -> str:
         return self.template.get("voice") or ""
 
+    @property
+    def voice_locked(self) -> bool:
+        """The template keeps its voice (0.6.2): no voice picked for the document and no person's favorite replaces it."""
+        return bool(self.template.get("voice_locked")) and bool(self.voice)
+
     def part(self, rel: Optional[str]) -> str:
         return self.files.get(rel, "") if rel else ""
 
@@ -1023,7 +1030,8 @@ def snapshot_vs_today(snap: Snapshot) -> dict:
     # examples: the list of example documents, not their text (a published post keeps changing; that is no new version)
     if list(snap.template.get("examples") or []) != list(today.get("examples") or []):
         changed.append("examples")
-    for k in ("label", "description", "inputs", "rules", "voice", "image_maker", "shape", "steps", "review", "images", "kind"):
+    for k in ("label", "description", "inputs", "rules", "voice", "voice_locked", "image_maker", "shape", "steps",
+              "review", "images", "kind"):
         if snap.template.get(k) != today.get(k):
             changed.append(k)
     if snap.destinations != resolve_destinations(today):

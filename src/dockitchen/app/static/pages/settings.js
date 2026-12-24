@@ -34,6 +34,9 @@
       if (ticket !== Q.n) return;
       holder.replaceChildren();
       draw(holder, s);
+      DK.api('/api/me/voice').then(function (v) {       // a signed-in account: its favorite voice (0.6.2)
+        if (ticket === Q.n && v.account && v.voices.length) holder.prepend(yourVoice(v));
+      }, function () { /* no account here: no favorite */ });
       DK.api('/api/account').then(function (a) {        // a server account that signs in with a password
         if (ticket === Q.n && a.can_enrol) section(holder, 'Authenticator app', [authenticatorRow(a)]);
       }, function () { /* no server account here: no section */ });
@@ -117,6 +120,32 @@
       srow('Models', 'Used by every template unless it names its own', models.nodes),
       srow('Model access', null, [access])
     ], models.foot);
+  }
+
+  // ---- Your voice (0.6.2): the signed-in person's favorite voice. A document they start without picking a voice is
+  // written in it, unless its template locks its voice. Saved on change; "The template's voice" clears it. ----
+  function yourVoice(v) {
+    var p = el('section', 'panel yv');
+    p.append(el('h2', null, 'Your voice'));
+    var sel = el('select', 'yv-pick'), none = el('option', null, "The template's voice");
+    sel.id = 'yv-pick'; none.value = ''; sel.append(none);
+    v.voices.forEach(function (x) {
+      var o = el('option', null, x.label); o.value = x.name;
+      if (x.name === v.voice) o.selected = true;
+      sel.append(o);
+    });
+    var lab = el('label', null, 'Your favorite voice'); lab.htmlFor = sel.id;
+    var msg = el('span', 'sub yv-msg', ''); msg.setAttribute('role', 'status');
+    sel.onchange = function () {
+      msg.textContent = 'Saving…';
+      DK.api('/api/me/voice', { method: 'POST', body: { voice: sel.value || null } }).then(function () {
+        msg.textContent = 'Saved at ' + clock() + '.';
+      }, function (e) { msg.textContent = (e && e.error) || 'Not saved. Try again.'; });
+    };
+    var r = srow('', null, [sel, msg]);
+    r.firstChild.replaceChildren(lab, el('small', null, 'New documents you start are written in it, unless you pick another voice for one or its template locks its voice.'));
+    p.append(r);
+    return p;
   }
 
   // ---- AI model (0.5.3 Task 9, a laptop-mode server only): the provider the server writes with, and Change, which

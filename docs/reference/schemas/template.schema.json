@@ -120,6 +120,10 @@
       "type": "string",
       "description": "Writer persona under personas/ (writers/<name>): the workspace's or the org pack's personas/."
     },
+    "voice_locked": {
+      "type": "boolean",
+      "description": "true: documents made from this template always use its voice. A voice picked for the document and the person's favorite voice are not used (house content where one voice matters). Needs voice."
+    },
     "image_maker": {
       "description": "The step plugin the app's Make image button runs for documents made from this template (the workspace's or pack's plugins:, an installed entry point, or bundled); wins over the workspace's defaults.image_maker, whole (params are never merged). Either the plugin's name, or {plugin: <name>, params: {...}}: each param (a lowercase word mapped to a text, number or true/false; never `where`, which is Make image's own) is passed to the maker's step as --set key=value and reaches the maker in ctx.params.",
       "oneOf": [

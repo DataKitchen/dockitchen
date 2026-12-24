@@ -146,7 +146,7 @@ def requester_for(account) -> Requester:
         raise ApiError(403, "this account cannot work here: its user id has no letter or digit; ask an admin to fix it")
     try:
         return Requester(user_id=short, name=account.name or account.user_id, email=account.email, via="app",
-                         account=account.user_id)
+                         account=account.user_id, voice=getattr(account, "voice", None) or "")
     except ValueError as e:
         LOG.warning("account %s cannot work here: %s", account.user_id, e)
         raise ApiError(403, "this account cannot work here: ask an admin to fix its name or email") from None

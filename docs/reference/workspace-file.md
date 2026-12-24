@@ -130,8 +130,10 @@ Default: none (the message ends after the installed version).
 
 Workspace defaults for the engine, as a map. Default: `{}`.
 
-- `voice: writers/<name>`: the writer persona a writing step uses when neither the step nor the document's template
-  names one. Unset, such a step stops with `set defaults.voice in dockitchen.workspace.yaml (or give the template a
+- `voice: writers/<name>`: the writer persona a writing step uses when the step names none, no voice was picked for
+  the document (`new --voice`, the person's favorite) and the document's template names none. The full order: a
+  template with `voice_locked: true` keeps its voice; else the voice picked for the document; else the starting
+  person's favorite; else the template's `voice`; else this. Unset, such a step stops with `set defaults.voice in dockitchen.workspace.yaml (or give the template a
   voice)`.
 - `meta_review: {persona, model, priorities, max_picks, auto}`: the meta-review settings before a template's
   `review.meta`. Unset keys keep the engine's defaults (`judges/meta-reviewer`, the engine's judge model, no

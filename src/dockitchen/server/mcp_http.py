@@ -242,7 +242,7 @@ def requester_for(who: CallingAccount | None) -> Requester:
         raise MCPUserError("this account cannot run jobs: its user id has no letter or digit; ask an admin to fix it")
     try:
         return Requester(user_id=short, name=who.name or who.user_id, email=who.email, via="mcp",
-                         account=who.user_id)
+                         account=who.user_id, voice=who.voice)
     except ValueError as e:
         LOG.warning("account %s cannot run jobs: %s", who.user_id, e)
         raise MCPUserError("this account cannot run jobs: ask an admin to fix its name or email") from None

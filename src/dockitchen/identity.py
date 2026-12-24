@@ -93,6 +93,8 @@ def git_env(root, args: tuple[str, ...] | list[str]) -> dict[str, str] | None:
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+VOICE_RE = re.compile(r"writers/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+FAVORITE_VOICE_ENV = "DOCKITCHEN_FAVORITE_VOICE"     # a job's requester's favorite voice: `dockitchen new` reads it
 
 
 @dataclass(frozen=True)
@@ -106,11 +108,14 @@ class Requester:
     email: str
     via: Literal["app", "mcp"]
     account: str = ""       # the server account's unique id (budgets and job rows key on it); "" outside a server
+    voice: str = ""         # the account's favorite voice (writers/<name>, 0.6.2); "" for none
 
     def __post_init__(self) -> None:
         for label, v in (("name", self.name), ("email", self.email), ("account", self.account)):
             if _CONTROL.search(v):
                 raise ValueError(f"requester {label} holds a control character")
+        if self.voice and not VOICE_RE.fullmatch(self.voice):
+            raise ValueError("requester voice is not writers/<name>")
         if self.email.count("@") != 1:
             raise ValueError("requester email needs exactly one @")
         if normalize(self.user_id) != self.user_id:
@@ -120,7 +125,8 @@ class Requester:
         return {"DOCKITCHEN_USER": self.user_id,
                 "GIT_AUTHOR_NAME": self.name,
                 "GIT_AUTHOR_EMAIL": self.email,
-                "DOCKITCHEN_REQUESTED_BY": f"{self.name} <{self.email}> ({self.via})"}
+                "DOCKITCHEN_REQUESTED_BY": f"{self.name} <{self.email}> ({self.via})",
+                **({FAVORITE_VOICE_ENV: self.voice} if self.voice else {})}
 
     @property
     def key(self) -> str:
@@ -132,4 +138,6 @@ class Requester:
         out = {"user_id": self.user_id, "name": self.name, "email": self.email, "via": self.via}
         if self.account:
             out["account"] = self.account
+        if self.voice:
+            out["voice"] = self.voice
         return out

@@ -64,6 +64,18 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   draft records no address.
 - Changed: the skill, AGENTS.md, the MCP tool descriptions, the Instructions panel and the docs say that Claude
   publishes drafts and a person publishes live.
+- Added: your own voice. **Settings** has **Your voice**: each person picks a favorite voice (`GET`/`POST
+  /api/me/voice`; the database gets `account.voice`, `0012_voice.sql`). The New document page has a **Voice** picker,
+  and MCP `new_document` and `draft` take `voice` (`writers/<name>`); the CLI has `new --voice` and `add draft
+  --voice`. A writing step's voice is the voice picked for the document, else the starting person's favorite, else
+  the template's, else the workspace's `defaults.voice`. The document's `state.yaml` records a picked voice or the
+  favorite (`voice`, `voice_from`) when it starts, so later steps keep it whoever runs them.
+- Added: a template can lock its voice with `voice_locked: true` (it needs `voice`), for house content where one voice
+  matters. A locked template's documents always use its voice; another voice picked for one is refused, the person's
+  favorite is passed over, and the New document picker shows only that voice and says why. `template show` says
+  "locked"; `/api/templates` gives each template `voice` and `voice_locked`.
+- Added: each new writing step records where its voice came from: `voice_from` (`document`, `favorite`, `template`,
+  `locked` or `workspace`) beside its `persona`.
 
 ## 0.6.1 (2026-12-23)
 

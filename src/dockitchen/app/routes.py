@@ -30,7 +30,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 MARKER = "<!--DK:PAGES-->"
 
 PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DOC, "job": mcp_tools.JOB,
-          "comment": mcp_tools.COMMENT, "version": mcp_tools.VERSION, "target": mcp_tools.DOC,
+          "comment": mcp_tools.COMMENT, "version": mcp_tools.VERSION, "target": mcp_tools.DOC, "voice": mcp_tools.VOICE,
           "token_id": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "account": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}

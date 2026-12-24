@@ -59,7 +59,7 @@ def meta_apply(doc: str, review: Step, backend, extra: dict,
     are; StepInvalid and run errors come after on_picks. `persona` writes the apply step (a branch version's
     voice); without it, the document's writer."""
     from dockitchen import meta_review
-    from dockitchen.engine.cli import writer_for
+    from dockitchen.engine.cli import writer_choice
     picks, decision = meta_review.pick(doc, review.id, backend=backend)
     if on_picks:
         on_picks(picks, decision)
@@ -71,7 +71,10 @@ def meta_apply(doc: str, review: Step, backend, extra: dict,
     st = Step(id=step_id, after=review.id, action="apply-review", scope="document", target=None, model=_model(doc),
               reviewers=[], from_review=review.id, run=None, position=None, publisher=None, body=body,
               extra=dict(extra), reproducible=True, path=new_step_path(doc, step_id, "apply-review-meta"))
-    st.persona = persona or writer_for(doc)
+    if persona:
+        st.persona = persona
+    else:
+        st.persona, st.extra["voice_from"] = writer_choice(doc)
     errs = validate(st)
     if errs:
         raise StepInvalid(errs)
