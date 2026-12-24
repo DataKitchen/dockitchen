@@ -1081,7 +1081,7 @@ def _template_loop(doc: str, spec: dict, last: Step, backend, version: Optional[
         return BAD, last
     where = f" in version {version['name']}" if version else ""
     print(f"template step {spec['id']}: loop from {last.id}{where} ({spec.get('label', 'loop')}), until "
-          f"{plan.until}, up to {plan.max_rounds} rounds, at most {_calls(plan.ceiling)}")
+          f"{plan.until}, up to {plan.max_rounds} rounds, at most {_calls(plan.total)}")
     out = loops.run_loop(doc, plan, backend, _version_extra(spec, version),
                          persona=(version or {}).get("voice") or None)
     _refresh(doc)
@@ -1117,7 +1117,7 @@ def _template_branch(doc: str, snap, spec: dict, rest: list, last: Step, made: d
         print(f"template step {spec['id']}: --no-review: the versions run without their "
               f"{branches._then(spec.get('then'))['action']} (then none)")
     print(f"template step {spec['id']}: {'finishing the ' if resume else ''}branch from {last.id} "
-          f"({spec.get('label', 'branch')}): {', '.join(v.name for v in plan.versions)}, at most {_calls(plan.ceiling)}")
+          f"({spec.get('label', 'branch')}): {', '.join(v.name for v in plan.versions)}, at most {_calls(plan.total)}")
     res = branches.run_branch(doc, plan, backend, extra={"template_step": spec["id"]}, resume=resume)
     _refresh(doc)
     for name, sid in res["versions"].items():
@@ -1369,6 +1369,7 @@ def _meta_and_apply(doc: str, review: Step, backend=None) -> int:
 
 
 def cmd_replay(args) -> int:
+    from dockitchen import attribution
     g = _graph(args.doc)
     planner = rp.plan_stale if args.stale_only else rp.plan_replay
     try:
@@ -1381,8 +1382,11 @@ def cmd_replay(args) -> int:
         for sid in plan.steps:
             s = g.steps[sid]
             what = " ".join(x for x in (s.action, s.scope, s.target) if x)
-            print(f"{sid}  {what}  ({_calls(rp.model_calls(s))})")
-        print(_calls(plan.model_calls))
+            match = attribution.calls(args.doc, s) if plan.attribution_calls else 0
+            print(f"{sid}  {what}  ({_calls(rp.model_calls(s))}" + (", then 1 to match its changes" if match else "")
+                  + ")")
+        print(_calls(plan.model_calls) + (f" ({plan.attribution_calls} of them matching changes to points)"
+                                          if plan.attribution_calls else ""))
         jsonout.put(steps=list(plan.steps))
         print("nothing run; rerun with --yes to run it")
         return OK
@@ -1527,10 +1531,13 @@ def _paragraph_diff(args) -> int:
 
 
 def _cause_line(c: dict) -> str:
+    paid = " (matched)" if c.get("paid") else ""
+    if c.get("kind") == "none":
+        return "no point or comment asked for this"
     if c.get("kind") == "comment":
-        return f"comment {c.get('id')}"
+        return f"comment {c.get('id')}{paid}"
     if c.get("kind") == "point":
-        return f"{c.get('point')} of {c.get('review')}"
+        return f"{c.get('point')} of {c.get('review')}{paid}"
     if c.get("kind") == "edit":
         return f"hand edit by {c.get('by') or 'someone'}"
     if c.get("kind") == "revert":
@@ -2182,6 +2189,14 @@ def _loop_round_line(r: dict, kind: str) -> str:
     return f"round {r['round']}: {r.get('review') or 'no review'} -> {apply}, {measure}"
 
 
+def _print_ceiling(plan, tail: str = "") -> None:
+    """A loop's or branch's plan line `ceiling: N model calls`, the matching calls after its apply steps in it (paid
+    attribution, 0.6.2), said on a line before it. The app reads N as the job's estimate."""
+    if plan.attribution_calls:
+        print(f"matching changes to points: up to {_calls(plan.attribution_calls)}, after the apply steps")
+    print(f"ceiling: {plan.total} model calls{tail}")
+
+
 def cmd_loop(args) -> int:
     from dockitchen.engine.loops import plan_loop, run_loop
     doc = args.doc
@@ -2196,7 +2211,7 @@ def cmd_loop(args) -> int:
         print(f"target: {plan.until}")
         print(f"max rounds: {plan.max_rounds}")
         print(f"panel: {', '.join(plan.panel)}")
-        print(f"ceiling: {plan.ceiling} model calls")
+        _print_ceiling(plan)
         if plan.sapling_calls:
             print(f"Sapling calls: {plan.sapling_calls}")
         for w in plan.warnings:
@@ -2353,7 +2368,7 @@ def _cmd_branch_resume_template(args) -> int:
             return OK
         print(f"branch {doc} from {start.id} (template step {spec['id']}) would be finished: what did not run, then "
               f"the steps after the branch in every version")
-        print(f"ceiling: {plan.ceiling} model calls for the whole branch, what already ran counted")
+        _print_ceiling(plan, " for the whole branch, what already ran counted")
         print("nothing run; rerun with --yes")
         return OK
     try:
@@ -2388,7 +2403,7 @@ def cmd_branch(args) -> int:
         print("then: " + ("none" if th is None else th["action"] if th["action"] == "review"
                           else f"loop until {th['until']} (max {th['max_rounds']} rounds)"))
         print(f"pick: {plan.pick or 'none'}")
-        print(f"ceiling: {plan.ceiling} model calls")
+        _print_ceiling(plan)
         print("nothing run; rerun with --yes")
         return OK
     backend = _LazyBackend().ensure()
@@ -2684,6 +2699,8 @@ def _parser() -> argparse.ArgumentParser:
     comments.add_parser(sub)
     from dockitchen import changes
     changes.add_parser(sub)
+    from dockitchen import attribution
+    attribution.add_parser(sub)
     claims.add_parser(sub)
     return ap
 
@@ -2719,6 +2736,10 @@ def _main(argv: Optional[list[str]]) -> int:
     try:
         name = stepcmd.command_name(args)
         stepping = name in stepcmd.STEP_MAKING
+        matching = None             # paid attribution (0.6.2): what to match after the outermost command commits
+        if stepping and stepcmd._depth == 0:
+            from dockitchen import attribution
+            matching = attribution.snapshot(stepcmd.STEP_MAKING[name](args))
         if stepping:
             stepcmd.before(name, args)          # the claims check: before anything is written
         code = BAD
@@ -2733,6 +2754,11 @@ def _main(argv: Optional[list[str]]) -> int:
             if stepping:
                 try:
                     stepcmd.after(name, args, code)
+                    if matching and code in (OK, STOPPED):      # after the commit; its file is never committed
+                        try:
+                            attribution.after_command(matching, lambda: _LazyBackend().ensure())
+                        except Exception as e:  # noqa: BLE001 - a step that ran stays; the canvas offers Retry
+                            print(f"warning: changes not matched to points: {e}", file=sys.stderr)
                 finally:
                     stepcmd.finish(name, args, code)
     except BadInput as e:

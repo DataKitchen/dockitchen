@@ -455,6 +455,24 @@ def test_revert_route(ws, app):
     assert undo["reverts"] == out["step"]
 
 
+# ---------- paid attribution's Retry (0.6.2) ----------
+
+def test_attribution_retry_route(ws, app, started, monkeypatch):
+    """Retry the matching: a job on no document (never busy), one model call; 409 while it is off."""
+    from dockitchen import attribution
+    doc = "applied"
+    apply_step = _js(ws, "status", doc)["current"]
+    r = post(app, f"/api/docs/{doc}/attribution", {"step": apply_step})
+    assert r.status == 409 and "off" in r.json()["error"]
+    assert post(app, f"/api/docs/{doc}/attribution", {"step": "--all"}).status == 400
+    monkeypatch.setattr(attribution, "enabled", lambda: True)
+    assert post(app, f"/api/docs/{doc}/attribution", {"step": "s001"}).status == 409      # a draft: nothing to match
+    out = _ok(post(app, f"/api/docs/{doc}/attribution", {"step": apply_step}))
+    assert out["doc"] == doc and out["job"]
+    assert started.jobs[-1] == {"tool": "attribute", "doc": None, "calls": [["attribute", doc, apply_step]],
+                                "files": {}, "estimate": 1}
+
+
 # ---------- refusals ----------
 
 def test_second_job_refused_409(ws, app):

@@ -74,6 +74,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `make-image` | `make-image.json` | `doc`, `step`, `path`, `url`, `commit`, `pushed` |
 | `remove-image` | `remove-image.json` | `doc`, `step`, `path`, `url`, `removed` (the image's id), `commit`, `pushed` |
 | `revert` | `revert.json` | `doc`, `step` (the revert step), `path`, `url`, `reverts`, `reverted` (the paragraphs), `settled`, `unsettled`, `declined`, `reopened`, `commit`, `pushed` |
+| `attribute` | `attribute.json` | `doc`, `attribution`: per step `step`, `run`, `model`, `state` (`done`, `failed`), `calls`, `error`, `changes` (`key`, `refs`) |
 | `remove-slot` | `remove-slot.json` | `doc`, `step`, `path`, `url`, `removed` (the paragraph's id), `taken` (the sentences taken out), `text` (its new text), `commit`, `pushed` |
 | `again` | `again.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `audit` | `audit.json` | `workspace`, `runs_code`, `hosts`, `notes` |

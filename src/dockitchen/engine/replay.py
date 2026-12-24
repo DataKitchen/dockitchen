@@ -28,7 +28,8 @@ from dockitchen.engine import memo
 @dataclass
 class ReplayPlan:
     steps: list[str]
-    model_calls: int
+    model_calls: int            # with attribution_calls in it
+    attribution_calls: int = 0  # paid attribution (0.6.2): at most one matching call per writing step after it runs
 
 
 def _graph(doc: str) -> Graph:
@@ -74,9 +75,18 @@ def _recorded_run(step: Step):
     return run if run.is_dir() else None
 
 
-def _plan(graph: Graph, ids: list[str]) -> ReplayPlan:
+def _plan(graph: Graph, ids: list[str], doc: Optional[str] = None) -> ReplayPlan:
     steps = [i for i in ids if graph.steps[i].action != "publish"]
-    return ReplayPlan(steps, sum(model_calls(graph.steps[i]) for i in steps))
+    matching = attribution_calls(doc, [graph.steps[i] for i in steps]) if doc else 0
+    return ReplayPlan(steps, sum(model_calls(graph.steps[i]) for i in steps) + matching, matching)
+
+
+def attribution_calls(doc: str, steps: list[Step]) -> int:
+    """The paid attribution calls (attribution.py) after these steps run: one per writing step that gets matching."""
+    from dockitchen import attribution
+    if not attribution.enabled():
+        return 0
+    return sum(attribution.calls(doc, s) for s in steps)
 
 
 def _subtree(graph: Graph, from_step: str) -> list[str]:
@@ -90,7 +100,7 @@ def _subtree(graph: Graph, from_step: str) -> list[str]:
 def plan_replay(doc: str, from_step: str) -> ReplayPlan:
     """The step plus every descendant in graph order (all steps for `seed`); publish excluded."""
     g = _graph(doc)
-    return _plan(g, _subtree(g, from_step))
+    return _plan(g, _subtree(g, from_step), doc)
 
 
 def plan_stale(doc: str, from_step: str) -> ReplayPlan:
@@ -98,7 +108,7 @@ def plan_stale(doc: str, from_step: str) -> ReplayPlan:
     g = _graph(doc)
     current = {i: step_inputs(doc, i) for i in g.order() if g.steps[i].action != "publish"}
     stale = stale_steps(doc, g, current)
-    return _plan(g, [i for i in _subtree(g, from_step) if i in stale])
+    return _plan(g, [i for i in _subtree(g, from_step) if i in stale], doc)
 
 
 def _recorded_inputs(doc: str, step_id: str) -> Optional[dict]:

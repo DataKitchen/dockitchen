@@ -290,7 +290,54 @@ class Executor:
                 self._site_sync_alert(job_id, ended[1], ended[4])     # a site push that worked clears the alert
                 if ended[3] == "unpublish":
                     self._unpublished_alert(job_id, ended[1], ended[4])
+            if ended[0] in ("done", "failed") and ended[3] != "attribute":
+                self._queue_attribution(job_id)
         return gone
+
+    # --- paid attribution (0.6.2): the matching after a job is a job of its own, under the budgets ---
+
+    def _queue_attribution(self, job_id: str) -> None:
+        """A job that ran apply or revise steps settled: when the workspace has attribution on, queue `attribute` on
+        no document (outside the document's busy lock), asked by the same person on the same backend, one call per
+        step at most. `submit` checks the daily budget and the API cap like any job; one that refuses stores the
+        match `failed` with its reason (Retry). Never raised: the job it follows has ended."""
+        from dockitchen import attribution
+        try:
+            job = self._job_json(job_id) or {}
+            doc, ran = job.get("doc"), [x for x in job.get("ran_steps") or [] if isinstance(x, str)]
+            if not doc or not ran or not attribution.on_in(self.root):
+                return
+            docs = jobs._docs_dir(self.root)
+            steps = attribution.server_steps(docs, doc, ran)
+            if not steps:
+                return
+            rec = job.get("requester")
+            requester = Requester(**rec) if isinstance(rec, dict) else None
+            with self._session() as s:
+                row = s.get(Job, job_id)
+                backend = row.backend if row is not None else None
+            req = jobs.JobRequest(tool="attribute", doc=None, calls=[["attribute", doc, *steps, "--after-job"]],
+                                  files={}, requester=requester, backend=backend, estimate_calls=len(steps), stop_on=2)
+            try:
+                self.submit(req)
+            except (BudgetExceeded, Busy) as e:
+                attribution.fail_direct(docs, doc, steps, str(e.result.get("line") or e))
+        except Exception:       # noqa: BLE001 - the queue goes on
+            LOG.exception("could not queue the matching after %s", job_id)
+
+    def _attribution_refused(self, row: Job, reason: str) -> None:
+        """An `attribute` job a budget or the cap refused at claim: it ends failed now (it would otherwise wait in the
+        queue past the point anyone looks), and its matches say why, with Retry."""
+        from dockitchen import attribution
+        try:
+            doc, steps = attribution.job_targets(self._job_json(row.id) or {})
+            if doc:
+                attribution.fail_direct(jobs._docs_dir(self.root), doc, steps, reason)
+            with jobs._lock(self.root):
+                d = self._folder(row.id)
+                jobs._write(d / "job.json", {**jobs._load(d), "status": "failed", "finished_at": jobs._now()})
+        except Exception:       # noqa: BLE001
+            LOG.exception("could not mark the matching job %s refused", row.id)
 
     def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
         """Settle `row` from its job.json `state`; (status, doc, job, tool, requester's name) for the event."""
@@ -655,7 +702,11 @@ class Executor:
                         budgets.check(s, row.requester_id or "", kind, row.estimate_calls or 0, now, self.cfg.budgets,
                                       at="claim", exclude_job=row.id, kind_of=self.backend_kind,
                                       inflight=self._inflight)
-                    except BudgetExceeded:      # stays queued; asked again each tick (a new UTC day lifts the daily one)
+                    except BudgetExceeded as e:     # stays queued; asked again each tick (a new UTC day lifts the daily one)
+                        if row.tool == "attribute":     # paid attribution: refused now, the match says why (Retry)
+                            reason = str(e.result.get("line") or e)
+                            row.status, row.finished, row.error = "failed", now, reason
+                            self._attribution_refused(row, reason)
                         continue
                     row.status, row.claimed = JobStatus.RUNNING.value, now
                     total += 1

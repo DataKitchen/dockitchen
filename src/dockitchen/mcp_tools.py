@@ -1094,9 +1094,13 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
             break
     if name == "new_document" and "error" not in obj:
         n = jobs.draft_calls(doc, root)
+        m = jobs.matching_calls(root)       # paid attribution (0.6.2): in draft_calls, a maximum
         obj = {**obj, "draft_calls": n,
                "draft_note": f"draft on this document makes about {n} model call{'s' if n != 1 else ''}: the draft "
-                             "and the template's automatic reviews. Say so before you call draft."}
+                             "and the template's automatic reviews"
+                             + (f", with at most {m} to match the applied changes to their points" if m else "")
+                             + ". Say so before you call draft.",
+               **({"matching_calls": m} if m else {})}
     return result(obj)
 
 

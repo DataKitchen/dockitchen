@@ -3,7 +3,7 @@
 Registers the watcher's scanners (`watch.register`). Each scan is a cheap signature of names, sizes and mtimes: it
 never opens a file. What changed becomes an event on `GET /api/events`:
 
-    <docs>/*/ state.yaml, heads.yaml, published.json, recipe/, comments/, and
+    <docs>/*/ state.yaml, heads.yaml, published.json, recipe/, comments/, .state/attribution/, and
     .claims/<doc>.yaml                              -> `doc {doc}` per changed document, `docs` when the set changes
     <docs>/*/build/*/ and build/*/runs/* (every 3 s)  -> `doc {doc}`
     templates/ and the org pack's templates/        -> `templates`
@@ -30,7 +30,7 @@ from dockitchen.app import bridge, events, site, watch
 from dockitchen.engine.config import OLD_STATE, STATE, is_doc
 
 DOC_FILES = (STATE, OLD_STATE, "heads.yaml", "published.json")
-DOC_TREES = ("recipe", "comments")
+DOC_TREES = ("recipe", "comments", ".state/attribution")     # the last: paid attribution's results (0.6.2)
 EVERY = 1.0         # seconds between scans (Design call 6)
 RUNS_EVERY = 3.0    # seconds between scans of build/*/runs (larger, and a run's end also changes state files)
 

@@ -128,12 +128,19 @@
   DK.docConfirmCancel = function () { if (pending) pending(); };   // publish.js: opening the Publish box cancels it
   DK.docJobStarted = started;
 
+  // paid attribution (0.6.2): with it on, each apply or revise may make one more call after the job, to match its
+  // changes to their points and comments; said as a maximum, like the loop and branch plans
+  function matching(ctx, steps) {
+    var m = ctx.state && ctx.state.matching_calls ? ctx.state.matching_calls * steps : 0;
+    return m ? ', and at most ' + DK.plural(m, 'more call') + ' to match the changes to their points' : '';
+  }
+
   // ---- draft: the top bar's "Write the first draft" ----
   DK.hostAction('draft', function (p, ctx) {
     return data(ctx.doc).then(function (d) {
       var call = nodes(d).filter(function (n) { return n.id === 'first-call'; })[0];
       var model = call && /\swrites$/.test(call.title || '') ? call.title.replace(/\swrites$/, '') : 'The writer model';
-      return confirmBox({ title: 'Write the first draft?', items: [model + ' writes a draft from the brief.'], cost: 'About 1 model call.',
+      return confirmBox({ title: 'Write the first draft?', items: [model + ' writes a draft from the brief.'], cost: 'About 1 model call' + matching(ctx, 1) + '.',
         note: 'The draft shows here when it is done. Progress is in Jobs.', go: 'Write it now' });
     }).then(function (ok) {
       if (!ok) return { cancelled: true };
@@ -168,7 +175,7 @@
     if (!p.edits.length && !calls) return Promise.reject({ error: 'Edit the text, comment or switch a point first.' });
     return data(ctx.doc).then(function (d) {
       return confirmBox({ title: 'Rebuild with these changes?', items: rebuildItems(p, ctx, d),
-        cost: calls ? 'About ' + DK.plural(calls, 'model call') + '.' : 'No model calls: your hand edits become edit steps.',
+        cost: calls ? 'About ' + DK.plural(calls, 'model call') + matching(ctx, calls) + '.' : 'No model calls: your hand edits become edit steps.',
         note: NOTE, go: 'Rebuild now' });
     }).then(function (ok) {
       if (!ok) return { cancelled: true };
@@ -307,6 +314,15 @@
     return post(ctx.doc, 'revert', body).then(function (r) {
       refreshDoc(ctx.doc);
       return { step: r.step, reverts: r.reverts, reverted: r.reverted, settled: r.settled, declined: r.declined };
+    }, failed(ctx.doc));
+  });
+
+  // attribute (0.6.2): {step}; Retry of the paid matching after a writing step: a job on no document (it never makes
+  // the document busy), one model call; the Changes tab refreshes when its result is in.
+  DK.hostAction('attribute', function (p, ctx) {
+    return post(ctx.doc, 'attribution', { step: p.step }).then(function (r) {
+      started(ctx.doc, r);
+      return { message: 'Matching the changes to their points' + upTo(r.estimate_calls) + '.' };
     }, failed(ctx.doc));
   });
 

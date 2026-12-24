@@ -269,6 +269,7 @@ CASES.update({
     "remove-image": _remove_image_case,
     "remove-slot": _remove_slot_case,
     "revert": _revert_case,
+    "attribute": lambda f: ["attribute", DOC, "s001", "--after-job", "--json"],     # off: nothing to match
     "new": lambda f: ["new", "beta", "--template", "post", "--input", "title=Beta", "--json"],
     "add": lambda f: ["add", DOC, "revise", "--body", "Shorter.", "--json"],
     "run": _run_case,

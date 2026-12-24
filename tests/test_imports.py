@@ -133,8 +133,10 @@ SRC = PKG.parent
 # 0.6.1: the repo is public: instructions.html and library.html no longer say to run `gh auth setup-git` first (page
 # text only).
 # 0.6.2: flow_canvas.html: a data refresh keeps the open tab instead of going back to the first.
+# 2026-12-23 (0.6.2): flow_canvas.html: Changes in this step shows the paid matching (matched causes, "No point or
+# comment asked for this", matching / failed · Retry / off).
 ASSET_SHA256 = {
-    "flow_canvas.html": "f3ae10c481ff8fcb8e31afbe0272e94c4406edb966a70c2459cb0b214097c804",
+    "flow_canvas.html": "b85b255f14d6e084febb39c5add9a6ad5751456a8548136f547db0666be132b9",
     # 2026-12-23 (0.6.2): "publish it" makes a draft; only a person publishes live
     "instructions.html": "bb4db3c046d50c31f8f1778eec8c0c4aef7e73dfd1df8b7c0abba0b13f1ae555",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",

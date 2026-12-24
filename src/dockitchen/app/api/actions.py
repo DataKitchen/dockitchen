@@ -25,6 +25,7 @@
                                                                                     -> {step, path, removed, taken}
     POST /api/docs/{doc}/revert                revert <step> --all | --paragraph P ... [--after V] (0.6.1)
                                                                 -> {step, reverted, settled, declined, ...}
+    POST /api/docs/{doc}/attribution      job  attribute <doc> <step>, a job on no document (0.6.2)        1
     POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
@@ -350,7 +351,10 @@ def rebuild(req: Request) -> dict:
         model_steps += 1
     if not calls:       # every edit was taken or made a comment: nothing to run
         return {"job": None, "status": "done", "doc": doc, "estimate_calls": 0, "taken": taken, "comments": added}
-    out = _job("rebuild", doc, calls, files, model_steps)
+    from dockitchen import jobs
+    # paid attribution (0.6.2): each apply, and the revise of comments, may get one matching call after the job
+    matched = (1 if ids else 0) + (1 if picks is not None else 0)
+    out = _job("rebuild", doc, calls, files, model_steps + matched * jobs.matching_calls(bridge.root()))
     return {**out, **({"taken": taken} if taken else {}), **({"comments": added} if added else {})}
 
 
@@ -747,6 +751,32 @@ def revert(req: Request) -> dict:
         raise ApiError(409 if conflict or out.get("code") == 1 else 400, err)
     return {k: out.get(k) for k in ("step", "path", "reverts", "reverted", "settled", "unsettled", "declined",
                                     "reopened")}
+
+
+@route("POST", "/api/docs/{doc}/attribution")
+def attribution_retry(req: Request) -> dict:
+    """`{step}` -> `{job, status, doc, estimate_calls}` (0.6.2): match `step`'s changes to their points and comments
+    again (`dockitchen attribute`), one model call. A job on no document, so it runs outside the document's busy
+    lock, as the matching after a job does, under the same budgets (429 when one refuses it; the match then says
+    why). 409 when attribution is off in the workspace or the step gets none."""
+    from dockitchen import attribution
+    doc, b = _doc(req), _body(req)
+    step = _ident("step", b.get("step"))
+    with bridge.reads():
+        if not attribution.enabled():
+            raise ApiError(409, "Matching changes to points is off in this workspace (defaults.attribution).")
+        from dockitchen import changes
+        st = changes._steps(doc).get(step)
+        if st is None or not attribution.wants(doc, st):
+            raise ApiError(409, f"{step} applied no review points or comments: there is nothing to match.")
+    try:
+        job = bridge.start_job("attribute", None, [["attribute", doc, step]], {}, 1, stop_on=1)
+    except ApiError as e:
+        if e.status == 429:         # the daily budget or the API cap: the match says why, and Retry stays
+            from dockitchen import jobs
+            attribution.fail_direct(jobs._docs_dir(bridge.root()), doc, [step], str(e.message))
+        raise
+    return {"job": job["job"], "status": job["status"], "doc": doc, "estimate_calls": job["estimate_calls"]}
 
 
 @route("POST", "/api/docs/{doc}/image.make")

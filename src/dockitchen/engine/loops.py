@@ -98,6 +98,12 @@ class LoopPlan:
     sapling_calls: int
     warnings: list[str] = field(default_factory=list)
     until: str = ""
+    attribution_calls: int = 0      # paid attribution (0.6.2): one matching call per round's apply step, after it
+
+    @property
+    def total(self) -> int:
+        """The most model calls the loop makes: its ceiling and the matching calls after its apply steps."""
+        return self.ceiling + self.attribution_calls
 
 
 @dataclass
@@ -131,6 +137,13 @@ def loop_ceiling(model_reviewers: int, max_rounds: int, kind: str) -> int:
             + (model_reviewers if kind == "no_high_points" else 0))
 
 
+def attribution_calls(max_rounds: int) -> int:
+    """Paid attribution (attribution.py): a loop's apply steps, one a round, each get one matching call when it is
+    on. They run after the loop's job, outside its ceiling, so they are counted beside it."""
+    from dockitchen import attribution
+    return max_rounds if attribution.enabled() else 0
+
+
 def plan_loop(doc: str, start: str, until: str, max_rounds: int = 3,
               panel: Optional[list[str]] = None) -> LoopPlan:
     target = parse_until(until)
@@ -157,6 +170,7 @@ def plan_loop(doc: str, start: str, until: str, max_rounds: int = 3,
     plan = LoopPlan(start=start, target=target, max_rounds=max_rounds, panel=revs, ceiling=0, sapling_calls=0,
                     until=until.strip())
     plan.ceiling = loop_ceiling(_model_reviewers(revs), max_rounds, target.kind)
+    plan.attribution_calls = attribution_calls(max_rounds)
     if target.kind == "ai_score":
         plan.sapling_calls = max_rounds + 1        # the start, then each new version (reviews reuse the answer)
     elif "sapling" in revs:

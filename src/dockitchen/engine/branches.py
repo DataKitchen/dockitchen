@@ -75,6 +75,12 @@ class BranchPlan:
     pick: Optional[str]
     ceiling: int
     slugs: dict = field(default_factory=dict)      # version name -> its slug (the first takes the doc's, if free)
+    attribution_calls: int = 0      # paid attribution (0.6.2): matching calls after the branch, beside its ceiling
+
+    @property
+    def total(self) -> int:
+        """The most model calls the branch makes: its ceiling and the matching calls after it."""
+        return self.ceiling + self.attribution_calls
 
 
 # ---- heads ---------------------------------------------------------------------------------------------------
@@ -397,7 +403,19 @@ def plan_branch(doc: str, start: str, versions: list[Version], then=None, pick: 
     th = _then(then)
     plan = BranchPlan(start=start, versions=resolved, then=th, pick=pick, ceiling=0, slugs=slugs)
     plan.ceiling = sum(_version_cost(doc, plan, v) for v in resolved) + _judge_cost(plan)
+    plan.attribution_calls = _attribution_calls(plan)
     return plan
+
+
+def _attribution_calls(plan: BranchPlan) -> int:
+    """Paid attribution (attribution.py) after the branch: one matching call per apply step its `then` makes (a
+    review's, or each loop round's). A version's own revise applies no point or comment, so it gets none."""
+    from dockitchen import attribution
+    th = plan.then
+    if not attribution.enabled() or not th:
+        return 0
+    per = 1 if th["action"] == "review" else int(th.get("max_rounds") or 0) if th["action"] == "loop" else 0
+    return per * len(plan.versions)
 
 
 def _version_cost(doc: str, plan: BranchPlan, v: Version) -> int:

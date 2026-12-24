@@ -65,6 +65,25 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Changed: the skill, AGENTS.md, the MCP tool descriptions, the Instructions panel and the docs say that Claude
   publishes drafts and a person publishes live.
 
+- Added: paid attribution, off by default. With `defaults.attribution: true` (or `{on: true, model: <cheaper model>}`)
+  in the workspace file, one model call after an apply step, or a revise that applied comments, matches each change
+  no free cause explains to its review point or comment, or marks it "No point or comment asked for this". It runs on
+  the workspace's review model unless `model` names another, after the step commits and outside the busy lock (a
+  server queues it as a job of its own on no document after the job ends, asked by the same person: it passes the
+  daily budget and the API spend cap at submit and at claim, its calls count in the person's usage and its cost in
+  the job's spend, and a refusal marks the match failed with the reason and Retry), and is kept per run in
+  `<doc>/.state/attribution/`, never committed. **Changes in this step** shows the matched causes ("Matched by the
+  model") and the state: matching, failed with **Retry** (a job on no document), or off. A point matched to several
+  paragraphs reverts them together, as a free one does. `dockitchen attribute <doc> <step>` runs or retries it
+  (`POST /api/docs/<doc>/attribution` in the app); `diff --paragraphs` marks matched causes `(matched)`.
+- Changed: with attribution on, the estimates of a draft (its review round's apply), a review that applies, apply
+  points and Rebuild count one matching call per apply or comment revise, as a maximum: MCP's `draft_calls` and
+  `estimate_calls`, the app's job estimates, and its confirm boxes ("and at most 1 more call to match the changes to
+  their points").
+- Changed: replay, loop and branch plans count the matching calls when attribution is on: `replay` adds them to its
+  total, and `loop` and `branch` show `matching changes to points: up to N model calls` and add them to the
+  `ceiling:` line the app shows before it runs.
+
 ## 0.6.1 (2026-12-23)
 
 - Added: **Changes in this step** shows what a step changed, paragraph by paragraph (changed, added, deleted, moved;
