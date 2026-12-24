@@ -89,6 +89,10 @@ def test_the_tab_lists_each_change_with_its_cause_then_reverts_it_and_undoes(pag
     settled(page)
     open_tab(f, out["step"])
     f.wait_for_selector("#insp .chgnav button:has-text('Undo this revert')", timeout=60000)
+    # a refresh can still land here: the revert's own doc event may come after settled() saw none in flight. On
+    # 0.6.1 it put the box back on its first tab and took this button away (the flake on CI); the tab now stays.
+    f.evaluate("() => { const h = window.__DK_HOST__; return h.data().then((d) => h._data.forEach((cb) => cb(d))); }")
+    f.wait_for_selector("#insp .chgnav button:has-text('Undo this revert')", timeout=5000)
     v = view(f)
     assert v["head"].startswith("What step 3 took back in ") and v["side"][0].startswith("Revert of step 2"), v
     with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/api/docs/{doc}/revert")) as resp:
