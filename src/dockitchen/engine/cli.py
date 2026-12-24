@@ -499,10 +499,11 @@ def cmd_add(args) -> int:
         raise BadInput(f"--after {after}: no such step")
     if args.plugin and args.action != "plugin":
         raise BadInput("--plugin is only for the plugin action")
-    if getattr(args, "voice", None):
+    picked = getattr(args, "voice", None)
+    if picked:
         if args.action != "draft" or args.persona:
             raise BadInput("--voice picks the document's voice when it is drafted: only with add draft, without --persona")
-        _pick_voice(doc, args.voice)
+        _check_pick(picked, _template_of(doc))      # recorded in state.yaml only once the step is saved
     extra = _settings(args.set)
     if args.action == "plugin":
         if args.plugin:
@@ -521,7 +522,12 @@ def cmd_add(args) -> int:
               reproducible=not args.unreproducible,
               path=new_step_path(doc, step_id, slug))
     if args.persona:
+        locked = _locked_voice(_template_of(doc))
+        if locked and args.persona != locked and st.action in WRITING and not _is_image_making(st):
+            _check_pick(args.persona, _template_of(doc))        # says the template locks its voice
         st.persona = args.persona
+    elif picked:
+        st.persona, st.extra["voice_from"] = picked, "document"
     elif st.action in WRITING and not _is_image_making(st):
         _set_writer(st, doc)
     if st.action in ("edit", "revert", "python", "publish", "plugin") and not args.model:
@@ -545,6 +551,8 @@ def cmd_add(args) -> int:
         except FileNotFoundError as e:
             raise BadInput(f"persona {ref}: {e}")
     save_step(st)
+    if picked:
+        _record_voice(doc, picked)
     set_current(doc, step_id)
     _refresh(doc)
     print(st.path)
@@ -1004,10 +1012,13 @@ def _favorite_voice(tmpl: dict | None) -> str:
     return ref
 
 
-def _pick_voice(doc: str, ref: str) -> None:
-    """Record `ref` as the voice picked for the document (state.yaml), checked against its template's lock."""
+def _template_of(doc: str) -> dict | None:
+    """The document's template (its snapshot), None for a legacy document or one with none."""
     snap = _snapshot(doc)
-    _check_pick(ref, snap.template if snap is not None and not snap.legacy else None)
+    return snap.template if snap is not None and not snap.legacy else None
+
+
+def _record_voice(doc: str, ref: str) -> None:
     sf = doc_paths(doc).state_file
     st = _state(doc)
     st.update(voice=ref, voice_from="document")
