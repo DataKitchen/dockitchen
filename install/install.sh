@@ -8,7 +8,7 @@
 
 set -eu
 
-DOCKITCHEN_VERSION="0.6.1"
+DOCKITCHEN_VERSION="0.6.2"
 
 dk_git_floor_ok() {
     # $1 is `git --version` output ("git version 2.39.5 (Apple Git-154)"): is it 2.30 or newer?

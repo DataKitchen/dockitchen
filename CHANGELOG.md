@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## 0.6.2 (unreleased)
+## 0.6.2 (2026-12-24)
 
 - New: **Try again…** on a resolved comment in the web app. When the change a comment asked for came out wrong, type a
   hint (what to do differently) and the comment opens again with it; the next **Rebuild** makes the change again with

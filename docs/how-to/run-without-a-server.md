@@ -15,7 +15,7 @@ ones (`...` stands for a path, a time or an id that differs on your machine). No
 ## Install the command
 
 ```
-uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.1
+uv tool install git+https://github.com/DataKitchen/dockitchen@v0.6.2
 ```
 
 The same release is on PyPI, so `uv tool install dockitchen` works too. Check it with `dockitchen --version`. To
