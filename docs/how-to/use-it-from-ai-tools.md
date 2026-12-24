@@ -70,7 +70,7 @@ or revokes your tokens, the tools stop at once.
 
 ## What Claude can do
 
-The server has 36 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
+The server has 37 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
 
 | You ask | Claude calls |
 | --- | --- |
@@ -80,7 +80,7 @@ The server has 36 tools, listed with every argument in the [MCP tools reference]
 | change a paragraph yourself, or have comments made into changes | `edit`, `rebuild` |
 | what changed, paragraph by paragraph and why; take a change back | `diff` (`paragraphs: true`), `revert` |
 | try versions, loop until a target, rerun from a step, pick a version | `branch`, `loop`, `replay`, `pick_version` |
-| pictures | `add_image`, `make_image`, `remove_image` |
+| pictures | `image_upload`, `add_image`, `make_image`, `remove_image` |
 | publish a draft, take a draft off the site again | `request_publish`, `unpublish` |
 | comments and claims | `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `comment_reopen`, `claim`, `unclaim`, `claims` |
 | follow a job | `job_status`, `job_result`, `job_cancel` |
@@ -123,10 +123,13 @@ Results about a document carry a `url` too.
 
 ## Images
 
-`add_image` puts in an image you have, as an https `url` or as base64 `data` (PNG, JPEG, WebP or GIF), with its `alt`
-text, at the `target` (a paragraph such as `p3`, or an image or placeholder such as `img:hero`), at once. Through the
-MCP a request is at most 1 MB, so base64 `data` takes an image of about 750 KB at most; for a bigger one, give a URL,
-or use **Image** in the web app (up to 10 MB). `make_image` has the document's image maker draw one from a
+`add_image` puts in an image you have (PNG, JPEG, WebP or GIF, up to 10 MB), with its `alt` text, at the `target` (a
+paragraph such as `p3`, or an image or placeholder such as `img:hero`), at once. For a picture on your machine,
+Claude first calls `image_upload`: it answers a link that lasts 10 minutes and sends one file, and the curl command
+that sends it. Claude runs that command, so the picture goes straight to the server, never through the model, then
+calls `add_image` with `upload`. The link works only for you and that document. A picture on the web goes in by its
+https `url`. Base64 `data` is for very small images only (a request to the MCP is at most 1 MB). A chat-only client,
+which cannot run a command, uses a URL or **Image** in the web app. `make_image` has the document's image maker draw one from a
 `description`: a job, like a draft, of up to the maker's `max_calls` model calls, so Claude asks first. `remove_image`
 takes an image or a placeholder out (no model call; its file stays under `images/`).
 

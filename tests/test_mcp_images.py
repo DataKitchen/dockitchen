@@ -81,7 +81,9 @@ def test_both_tools_are_listed_with_their_schemas():
     assert add["annotations"]["readOnlyHint"] is False and make["annotations"]["readOnlyHint"] is False
     a = add["inputSchema"]
     assert set(a["required"]) == {"doc", "target", "alt"} and a["additionalProperties"] is False
-    assert set(a["properties"]) == {"doc", "target", "alt", "caption", "where", "step", "url", "data", "filename", "version"}
+    assert set(a["properties"]) == {"doc", "target", "alt", "caption", "where", "step", "url", "data", "upload",
+                                    "filename", "version"}
+    assert "very small images only" in a["properties"]["data"]["description"]
     assert a["properties"]["target"]["pattern"] == mcp_tools.ELEMENT
     assert a["properties"]["where"]["enum"] == ["after", "replace"]
     assert a["properties"]["step"]["pattern"] == mcp_tools.STEP
@@ -300,3 +302,104 @@ def test_comment_resolve_outcome(ws):
     assert r["isError"] is False, r
     assert r["structuredContent"]["comment"]["outcome"] == "declined"
     assert r["structuredContent"]["comment"]["status"] == "resolved"
+
+
+# ---------- image_upload (0.6.2, H): a link for the bytes, so they never pass through the model ----------
+
+PUBLIC = "https://dk.example.com"
+
+
+def _who(name="Ann", account="acct-ann"):
+    from dockitchen.identity import Requester
+    return Requester(user_id=name.lower(), name=name, email=f"{name.lower()}@example.com", via="mcp", account=account)
+
+
+def _upload_call(ws, name, requester=None, **arguments) -> dict:
+    return mcp_tools.call(name, arguments, ws.root, requester=requester or _who(), public_url=PUBLIC)
+
+
+def _link(ws, doc=DOC, requester=None) -> dict:
+    r = _upload_call(ws, "image_upload", requester, doc=doc)
+    assert r["isError"] is False, r
+    return r["structuredContent"]
+
+
+def test_image_upload_is_listed():
+    t = {t["name"]: t for t in mcp_tools.listing(versioned=True)}["image_upload"]
+    assert t["inputSchema"]["required"] == ["doc"] and set(t["inputSchema"]["properties"]) == {"doc"}
+    assert "curl" in t["description"]
+
+
+def test_image_upload_answers_a_curl_command(ws):
+    import shlex
+    from dockitchen import uploads
+    out = _link(ws)
+    assert out["upload"].startswith("u") and out["expires_in_s"] == 600
+    url = f"{PUBLIC}/mcp/upload/{out['upload']}"
+    assert out["url"] == url
+    argv = shlex.split(out["curl"])
+    assert argv[0] == "curl" and argv[-1] == url and "--data-binary" in argv and "@FILE" in argv
+    tokens = [a for a in argv if a.startswith(uploads.TOKEN_HEADER + ": ")]
+    assert len(tokens) == 1 and tokens[0].split(": ", 1)[1] not in url      # the token is in a header, not the URL
+    assert argv[argv.index("-X") + 1] == "PUT"
+
+
+def test_image_upload_needs_an_account_and_a_document(ws):
+    r = mcp_tools.call("image_upload", {"doc": DOC}, ws.root, public_url=PUBLIC)
+    assert r["isError"] and "signed-in" in r["structuredContent"]["error"]
+    r = _upload_call(ws, "image_upload", doc="nosuchdoc")
+    assert r["isError"] and "no document" in r["structuredContent"]["error"]
+
+
+def _send(ws, out, data=PNG):
+    from dockitchen import uploads
+    token = out["curl"].split(uploads.TOKEN_HEADER + ": ", 1)[1].split("'", 1)[0]
+    return uploads.receive(ws.root, out["upload"], token, data)
+
+
+def test_add_image_from_an_upload(ws):
+    out = _link(ws)
+    _send(ws, out)
+    r = _upload_call(ws, "add_image", doc=DOC, target="p1", alt="A dot", upload=out["upload"])
+    assert r["isError"] is False, r
+    assert (ws.docs / DOC / r["structuredContent"]["image"]).read_bytes() == PNG
+    again = _upload_call(ws, "add_image", doc=DOC, target="p1", alt="A dot", upload=out["upload"])
+    assert again["isError"] and "no upload" in again["structuredContent"]["error"]      # one use
+
+
+def test_add_image_upload_wrong_document_and_wrong_person(ws):
+    out = _link(ws)
+    _send(ws, out)
+    steps = _steps("made")
+    r = _upload_call(ws, "add_image", doc="made", target="p1", alt="X", upload=out["upload"])
+    assert r["isError"] and "another document" in r["structuredContent"]["error"]
+    r = _upload_call(ws, "add_image", _who("Bob", "acct-bob"), doc=DOC, target="p1", alt="X", upload=out["upload"])
+    assert r["isError"] and "no upload" in r["structuredContent"]["error"]
+    assert _steps("made") == steps
+    # neither used it up
+    r = _upload_call(ws, "add_image", doc=DOC, target="p1", alt="X", upload=out["upload"])
+    assert r["isError"] is False, r
+
+
+def test_add_image_upload_kept_when_the_add_fails(ws):
+    out = _link(ws)
+    _send(ws, out)
+    r = _upload_call(ws, "add_image", doc=DOC, target="p999", alt="X", upload=out["upload"])
+    assert r["isError"], r
+    r = _upload_call(ws, "add_image", doc=DOC, target="p1", alt="X", upload=out["upload"])
+    assert r["isError"] is False, r
+
+
+def test_add_image_upload_before_anything_was_sent(ws):
+    out = _link(ws)
+    r = _upload_call(ws, "add_image", doc=DOC, target="p1", alt="X", upload=out["upload"])
+    assert r["isError"] and "nothing was sent" in r["structuredContent"]["error"]
+
+
+def test_add_image_takes_one_source(ws):
+    for extra in ({"data": _b64(PNG), "upload": "u" + "a" * 16}, {"url": "https://example.com/a.png",
+                                                                 "upload": "u" + "a" * 16}):
+        r = _upload_call(ws, "add_image", doc=DOC, target="p1", alt="X", **extra)
+        assert r["isError"] and "upload" in r["structuredContent"]["error"], r
+    r = _upload_call(ws, "add_image", doc=DOC, target="p1", alt="X", upload="../../etc")
+    assert r["isError"] and r["structuredContent"]["error"].startswith("arguments.upload")

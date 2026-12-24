@@ -16,6 +16,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 MAX_BODY = 1024 * 1024          # bytes in a request body
 IMAGE_ADD_BODY = 14_000_000     # bytes in an image.add body: 10 MB of image as base64 (4/3) plus the JSON
 _IMAGE_ADD = re.compile(r"/api/docs/[a-z0-9][a-z0-9-]*/image\.add")    # a document name, as mcp_tools.DOC
+UPLOAD_BODY = 10_000_000        # bytes in an image upload (`PUT /mcp/upload/<id>`): the raw image, images_store's limit
+_UPLOAD = re.compile(r"/mcp/upload/u[A-Za-z0-9_-]{16}")     # an upload id, as uploads.ID_RE
 
 CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
@@ -52,8 +54,11 @@ OWNED = {b"content-security-policy", b"strict-transport-security", *(k for k, _ 
 
 
 def body_limit(path: str) -> int:
-    """The most bytes a request body to `path` may have: `IMAGE_ADD_BODY` only for exactly `/api/docs/<doc>/image.add`."""
-    return IMAGE_ADD_BODY if _IMAGE_ADD.fullmatch(path) else MAX_BODY
+    """The most bytes a request body to `path` may have: `IMAGE_ADD_BODY` only for exactly `/api/docs/<doc>/image.add`,
+    `UPLOAD_BODY` only for exactly `/mcp/upload/<id>`."""
+    if _IMAGE_ADD.fullmatch(path):
+        return IMAGE_ADD_BODY
+    return UPLOAD_BODY if _UPLOAD.fullmatch(path) else MAX_BODY
 
 
 def is_preview(path: str) -> bool:

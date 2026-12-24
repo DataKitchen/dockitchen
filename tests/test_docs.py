@@ -294,9 +294,9 @@ def test_mcp_docs_match_listing():
     build = _build_mcp_docs()
     page = (DOCS / "reference" / "mcp-tools.md").read_text(encoding="utf-8")
     assert build.generated_block(page) == build.render(mcp_tools.listing(versioned=True))
-    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 36
+    assert f"It has {len(mcp_tools.TOOLS)} tools" in page and len(mcp_tools.TOOLS) == 37
     assert build.admin_block(page) == build.admin_rendered()
-    assert "an admin sees 40 tools" in page
+    assert "an admin sees 41 tools" in page
     assert build.updated(page) == page
     assert "dockitchen mcp`" not in page and "stdin and stdout" not in page
 
@@ -341,7 +341,7 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     `--respect-claims` entry went with it: the HTTP server has no per-client flags.)"""
     from dockitchen import mcp_tools
     text = (HOWTO / "use-it-from-ai-tools.md").read_text()
-    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 36
+    assert f"{len(mcp_tools.TOOLS)} tools" in text and len(mcp_tools.TOOLS) == 37
     assert "${user_config.server_url}/mcp" in text and "DOCKITCHEN_URL" not in text
     for line in ("/plugin marketplace add DataKitchen/dockitchen", "/plugin install dockitchen@dockitchen",
                  "/plugin configure dockitchen@dockitchen", "--config server_url="):

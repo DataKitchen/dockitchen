@@ -148,6 +148,14 @@ def test_body_limit_only_for_image_add():
         assert security.body_limit(path) == security.MAX_BODY, path
 
 
+def test_body_limit_for_an_image_upload_link():
+    """0.6.2: `PUT /mcp/upload/<id>` takes the raw image, up to images_store's 10 MB; nothing else near it does."""
+    assert security.body_limit("/mcp/upload/u" + "a" * 16) == 10_000_000
+    for path in ("/mcp/upload/u" + "a" * 15, "/mcp/upload/u" + "a" * 16 + "/x", "/mcp/upload/", "/mcp",
+                 "/mcp/upload/x" + "a" * 16, "/api/mcp/upload/u" + "a" * 16):
+        assert security.body_limit(path) == security.MAX_BODY, path
+
+
 def test_other_routes_keep_one_mib(app):
     h = write_headers(app, **{"Content-Length": str(security.MAX_BODY + 1)})
     assert request(app.port, "POST", "/api/docs/pics/image.make", h, "{}").status == 413

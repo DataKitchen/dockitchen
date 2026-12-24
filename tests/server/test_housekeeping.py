@@ -100,6 +100,19 @@ def test_jobs_listed(eng):
     assert housekeeping.delete_expired_codes in housekeeping.JOBS
     assert housekeeping.delete_dead_tokens in housekeeping.JOBS
     assert housekeeping.prune_sessions in housekeeping.JOBS
+    assert housekeeping.delete_stale_uploads in housekeeping.JOBS
+
+
+def test_stale_uploads_deleted(tmp_path):
+    """0.6.2: an image upload link nobody used is gone once its ten minutes are over."""
+    from types import SimpleNamespace
+    from dockitchen import uploads
+    made = uploads.create(tmp_path, "alpha", "acct", now=1_000.0)
+    later = dt.datetime.fromtimestamp(1_000.0 + uploads.TTL_S + 1, UTC)
+    housekeeping.delete_stale_uploads(None, later, SimpleNamespace(workspace=tmp_path))
+    assert not (tmp_path / uploads.DIR / f"{made['id']}.json").exists()
+    housekeeping.delete_stale_uploads(None, later, SimpleNamespace(workspace=tmp_path / "none"))
+    assert not (tmp_path / "none").exists()
 
 
 def test_a_failing_job_does_not_stop_the_others(eng, cfg, monkeypatch, caplog):

@@ -299,7 +299,8 @@
       ]);
       s.append(P('A write on an existing document names the `version` you read (the `main` step `status` reports); see `docs/reference/mcp-tools.md`, Document versions.'));
       group('Images', [
-        ['`add_image`', 'Put in a picture you have, as base64 `data` or an https `url`. No model call.', '`doc`, `target`, `alt`, `version`, then optional `caption`, `where`, `step`, `filename`; one of `url` or `data`'],
+        ['`image_upload`', 'Get a 10-minute, single-use link and the curl command that sends a picture on your machine to the server, so its bytes never pass through the model. No model call.', '`doc`'],
+        ['`add_image`', 'Put in a picture you have: an `upload` id from `image_upload`, an https `url`, or base64 `data` (very small images only). No model call.', '`doc`, `target`, `alt`, `version`, then optional `caption`, `where`, `step`, `filename`; one of `upload`, `url` or `data`'],
         ['`make_image`', 'Have the document\'s image maker draw one, up to its `max_calls` model calls. Starts a job.', '`doc`, `target`, `description`, `version`, then optional `where`, `step`'],
         ['`remove_image`', 'Take a picture or a placeholder out. No model call; its file stays.', '`doc`, `target`, `step` (optional), `version`'],
         ['`revert`', 'Take back changes of the current version\'s step as one new step, no model call; Undo is a revert of the revert.', '`doc`, `step`, `paragraphs` or `all`, `version`']
