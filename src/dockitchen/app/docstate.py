@@ -295,22 +295,20 @@ def _entries(top: Path) -> tuple[tuple, int]:
                 continue
             try:
                 st = e.stat(follow_symlinks=True)
+                folder = e.is_dir(follow_symlinks=True)
+                if folder and not st.st_ino:
+                    # Windows: a listing's stat has no inode (0 for every folder), and NTFS updates the copy of a
+                    # folder's times its parent's listing holds only now and then, so the listing still shows the
+                    # old mtime after a file was added in it. Ask the folder itself.
+                    st = os.stat(e.path)
             except OSError:
                 continue
             name = rel + e.name
             out.append((name, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
             newest = max(newest, st.st_mtime_ns, st.st_ctime_ns)
-            if e.is_dir(follow_symlinks=True):
-                key = (st.st_dev, st.st_ino)
-                if not st.st_ino:       # Windows: a listing's stat has no inode (0 for every folder); ask the folder
-                    try:
-                        real = os.stat(e.path)
-                    except OSError:
-                        continue
-                    key = (real.st_dev, real.st_ino)
-                if key not in seen:
-                    seen.add(key)
-                    stack.append((e.path, name + "/"))
+            if folder and (st.st_dev, st.st_ino) not in seen:
+                seen.add((st.st_dev, st.st_ino))
+                stack.append((e.path, name + "/"))
     out.sort()
     return tuple(out), newest
 

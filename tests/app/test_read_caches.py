@@ -7,7 +7,6 @@ rewritten in the same clock tick with the same size, and the parsed-YAML cache n
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
 import threading
@@ -311,8 +310,9 @@ def test_skipped_folders_are_not_signed(tmp_path):
 
 
 def test_every_folder_is_signed_when_a_listing_has_no_inodes(tmp_path, monkeypatch):
-    """Windows: os.scandir's stat gives st_ino 0 (and st_dev 0) for every entry. Each folder is still walked, not only
-    the first one met: a change under any of them shows."""
+    """Windows: os.scandir's stat gives st_ino 0 (and st_dev 0) for every entry, and a folder's times as its parent's
+    listing last copied them (NTFS updates that copy only now and then). Each folder is still walked, not only the
+    first one met, and signed with its own times: a change under any of them shows, and a stale copy changes nothing."""
     import contextlib
     from types import SimpleNamespace
     for d in ("a", "b", "c/d"):
@@ -329,7 +329,8 @@ def test_every_folder_is_signed_when_a_listing_has_no_inodes(tmp_path, monkeypat
 
         def stat(self, **kw):
             st = self._e.stat(**kw)
-            return SimpleNamespace(st_size=st.st_size, st_mtime_ns=st.st_mtime_ns, st_ctime_ns=st.st_ctime_ns,
+            stale = 1 if self._e.is_dir() else st.st_mtime_ns          # the listing's old copy of a folder's mtime
+            return SimpleNamespace(st_size=st.st_size, st_mtime_ns=stale, st_ctime_ns=st.st_ctime_ns,
                                    st_ino=0, st_dev=0)
 
     @contextlib.contextmanager
@@ -337,8 +338,9 @@ def test_every_folder_is_signed_when_a_listing_has_no_inodes(tmp_path, monkeypat
         with real(d) as it:
             yield [Entry(e) for e in it]
     monkeypatch.setattr(docstate.os, "scandir", scandir)
-    names = {e[0] for e in docstate._entries(tmp_path)[0]}
-    assert {"a/f.md", "b/f.md", "c/d/f.md"} <= names
+    entries = {e[0]: e for e in docstate._entries(tmp_path)[0]}
+    assert {"a/f.md", "b/f.md", "c/d/f.md"} <= set(entries)
+    assert entries["c/d"][2] == os.stat(tmp_path / "c" / "d").st_mtime_ns
 
 
 def test_org_pack_file_change_shows(tmp_workspace, monkeypatch):
@@ -379,37 +381,3 @@ def test_org_pack_file_change_shows(tmp_workspace, monkeypatch):
     docstate.canvas_json("brief")
     assert calls == {"state": 2, "build": 2}        # the pack changed: both again
 
-
-
-def test_zz_probe_two_builds_same(ws, monkeypatch):
-    """TEMPORARY (W3 diagnosis, removed before merge): what changes between two canvas builds on Windows."""
-    monkeypatch.setattr(docstate, "RACY_NS", 3600 * 10**9)
-    sig0 = docstate._signature(ws[0], None, None)
-    a = docstate.canvas_json(ws[0])
-    sig1 = docstate._signature(ws[0], None, None)
-    b = docstate.canvas_json(ws[0])
-    sig2 = docstate._signature(ws[0], None, None)
-
-    def flat(sig):
-        ws_part, files = sig[1]
-        out = {("doc", e[0]): e[1:] for e in files}
-        for folder, entries in ws_part[1]:
-            out.update({(folder, e[0]): e[1:] for e in entries})
-        out[("env", "")] = ws_part[2]
-        return out
-    f0, f1, f2 = flat(sig0), flat(sig1), flat(sig2)
-    first = {k: (f0.get(k), f1.get(k)) for k in set(f0) | set(f1) if f0.get(k) != f1.get(k)}
-    assert not first and sig0[2] == sig1[2], ("the first build changed", first, sig0[2], sig1[2])
-    changed = {k: (f1.get(k), f2.get(k)) for k in set(f1) | set(f2) if f1.get(k) != f2.get(k)}
-    assert not changed and sig1[2] == sig2[2], (changed, sig1[2], sig2[2])
-    ja, jb = json.loads(a), json.loads(b)
-    assert ja == jb, [k for k in set(ja) | set(jb) if ja.get(k) != jb.get(k)]
-    import time
-    now = time.time_ns()
-    top = sorted(((max(v[1], v[2]), k) for k, v in f1.items() if k[0] != "env" and isinstance(v, tuple) and len(v) >= 3),
-                 reverse=True)[:5]
-    assert sig1[2] < now + 10**9, ("newest", sig1[2], "now", now, top)
-    if a != b:
-        da, db = a.decode(), b.decode()
-        i = next(i for i in range(min(len(da), len(db))) if da[i] != db[i])
-        raise AssertionError(("bytes differ at", i, da[max(0, i - 300):i + 300], db[max(0, i - 300):i + 300]))
