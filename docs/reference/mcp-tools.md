@@ -13,7 +13,7 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 35 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 36 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ It has 35 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `comment_list` | List comments: open ones by default. | `doc` (optional), `all` (optional), `resolved` (optional), `assigned_to` (optional), `requests` (optional) | yes | at once |
 | `comment_reply` | Reply to a comment. | `doc`, `id`, `body`, `version` (optional) | no | at once |
 | `comment_resolve` | Mark a comment resolved. | `doc`, `id`, `note` (optional), `outcome` (optional), `version` (optional) | no | at once |
+| `comment_reopen` | Try a resolved comment again (the app's "Try again…"): open it again with a hint, what to do differently this time. | `doc`, `id`, `hint`, `version` | no | at once |
 | `claim` | Claim a document: tell others you are working on it. | `doc`, `note` (optional), `hours` (optional), `force` (optional), `version` (optional) | no | at once |
 | `unclaim` | Remove a claim on a document. | `doc`, `force` (optional), `version` (optional) | no | at once |
 | `claims` | Every claim in the workspace. | none | yes | at once |
@@ -96,7 +97,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 39 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 40 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -120,7 +121,8 @@ A write on an existing document names the document's **version**: its `main` ste
 take none. A write whose version is not the current one is refused, changing nothing: `this document changed since
 your last read (<name>'s <action> at <time>); read it again`. `pick_version` already has a `version` (what to pick), so
 it names the document's version as `document_version`. `claim`, `unclaim`, `comment_reply` and `comment_resolve`
-change no text and never need one; they take it, and check it when given.
+change no text and never need one; they take it, and check it when given. `comment_reopen` changes no text either,
+but needs it: its hint is about the change the person read.
 
 `edit` is checked per paragraph. `version` is the step the paragraph was read at. When that paragraph is the same in
 the current draft, the edit applies to the current draft even though other paragraphs have changed since. When it
@@ -159,8 +161,8 @@ A client may pass any text, so the server treats every argument as data:
 - A name (a document, template, step, version, comment id, target or reviewer) must match its pattern. None of them
   can start with `-`, so none can be taken for an option. A document and a template are lowercase letters, digits
   and dashes; a step is an id such as `s001` or `s202612121530-ab12`, or `seed`.
-- Free text (an instruction, review points, a comment body, template inputs, a branch version's instruction) goes
-  to the command through a file, never through a shell.
+- Free text (an instruction, review points, a comment body, a `comment_reopen` hint, template inputs, a branch
+  version's instruction) goes to the command through a file, never through a shell.
 - A note, a quote or a publish setting may not hold `{step}` or `{file:`, which a job replaces in its commands.
 - A refused argument is an `isError` result that names the field, such as `arguments.doc: '--yes' does not match
   ^[a-z0-9][a-z0-9-]*$`. Nothing has run.

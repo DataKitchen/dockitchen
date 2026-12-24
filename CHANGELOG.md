@@ -4,6 +4,12 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## 0.6.2 (unreleased)
 
+- New: **Try again…** on a resolved comment in the web app. When the change a comment asked for came out wrong, type a
+  hint (what to do differently) and the comment opens again with it; the next **Rebuild** makes the change again with
+  the comment and the hint. The comment file records `hint`, `reopened_by` and `reopened_at`, committed in the
+  person's name. The same from chat is the MCP tool `comment_reopen` (`doc`, `id`, `hint`, `version`; the hint goes
+  through a file), and from the command line `dockitchen comment reopen <doc> <id> --hint|--hint-file`. The server
+  now has 36 tools.
 - Fixed: a data refresh (a document event, a job ending) no longer sends the open box back to its first tab; the tab
   you were on (such as **Changes in this step**) stays open.
 - Fixed: a reviewer with `web: true` could answer from memory without one search. Its prompt now tells it to look up

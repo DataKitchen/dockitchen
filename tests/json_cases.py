@@ -467,7 +467,15 @@ CASES.update({
     "comment list": _comment_list_case,
     "comment resolve": lambda f: ["comment", "resolve", DOC, add_comment(f), "--note", "Done.", "--json"],
     "comment reply": lambda f: ["comment", "reply", DOC, add_comment(f), "--body", "Agreed.", "--json"],
+    "comment reopen": lambda f: _comment_reopen_case(f),
 })
+
+
+def _comment_reopen_case(f: Fixture) -> list[str]:
+    """0.6.2: "Try again…" on a resolved comment."""
+    cid = add_comment(f)
+    _json(["comment", "resolve", DOC, cid], f)
+    return ["comment", "reopen", DOC, cid, "--hint", "Keep the first sentence.", "--json"]
 
 def _claims_case(f: Fixture) -> list[str]:
     _json(["claim", DOC, "--note", "Rewriting the intro."], f)

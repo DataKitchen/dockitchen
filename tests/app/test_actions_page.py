@@ -40,7 +40,7 @@ def _picks(f, doc: str) -> str:
 def bws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("actionspage"))
     for doc in ("edit-me", "review-me", "branch-me", "comment-me", "claim-me", "hostile", "comment-shot", "comment-act", "handpicked",
-                "banner-me", "confirm-away", "diff-view"):
+                "banner-me", "confirm-away", "diff-view", "retry-me"):
         _drafted(f, doc)
     st = f.docs / "handpicked" / "state.yaml"          # its meta-reviewer picks; the person applies
     st.write_text(yaml.safe_dump({**(yaml.safe_load(st.read_text()) or {}), "auto_meta": False}))
@@ -49,6 +49,8 @@ def bws(tmp_path_factory):
     _js(f, "comment", "add", "hostile", "--body", HOSTILE, "--step", "s001")
     _js(f, "comment", "add", "comment-shot", "--body", "Say who this is for.", "--step", "s001")
     _js(f, "comment", "add", "comment-act", "--body", "Name the reader.", "--step", "s001")
+    retry = _js(f, "comment", "add", "retry-me", "--body", "Say who this is for.", "--step", "s001")["comment"]["id"]
+    _js(f, "comment", "resolve", "retry-me", retry)
     _js(f, "new", "brief-cm", "--template", "post", "--input", "title=Brief with a comment")
     _js(f, "comment", "add", "brief-cm", "--body", "Say which release this is for.")       # on the brief, no paragraph
     f.responses.write_text("[]")
@@ -459,6 +461,30 @@ def test_comment_add_reply_resolve_in_panel(page, bproc, bws):
     listed = page.evaluate("(d) => DK.api('/api/docs/' + d + '/comment.list', { method: 'POST', body: {} })", doc)["comments"]
     top = next(c for c in listed if not c.get("thread_parent"))
     assert top["status"] == "resolved" and any(c.get("thread_parent") == top["id"] for c in listed)
+
+
+def test_try_again_on_a_resolved_comment(page, bproc, bws):
+    """0.6.2 D: a resolved comment's thread has Try again…; the hint opens it again, shown under it, and the next Rebuild
+    counts it as a change."""
+    doc = "retry-me"
+    f = open_settled(page, bproc, f"/docs/{doc}")
+    f.wait_for_selector(".dkthreads .dkthread.done")
+    settled(page)
+    assert [t.strip() for t in f.locator(".dkthread.done .dkacts button").all_text_contents()] == ["Try again…"]
+    f.click(".dkthread button:has-text('Try again…')")
+    f.click(".dkrform button:has-text('Cancel')")
+    assert f.locator(".dkrform").count() == 0
+    f.click(".dkthread button:has-text('Try again…')")
+    f.fill(".dkrform textarea", "Developers <b>new</b> to it.")
+    f.click(".dkrform button[type=submit]")
+    f.wait_for_selector(".dkthread:not(.done) .dkhint")
+    settled(page)
+    assert f.text_content(".dkthread .dkhint") == "Try again: Developers <b>new</b> to it."
+    assert [t.strip() for t in f.locator(".dkthread .dkacts button").all_text_contents()][:2] == ["Reply", "Resolve"]
+    page.wait_for_function("() => document.querySelector('#c-rb').textContent === 'Rebuild (1 change)'")
+    listed = page.evaluate("(d) => DK.api('/api/docs/' + d + '/comment.list', { method: 'POST', body: {} })", doc)["comments"]
+    (top,) = listed
+    assert top["status"] == "open" and top["hint"] == "Developers <b>new</b> to it."
 
 
 def test_comment_action_button_only_on_the_inline_note(page, bproc, bws):

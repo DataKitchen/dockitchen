@@ -3,10 +3,12 @@
    panel-top:      "<who> is working on this until HH:MM" with Unclaim (your own claim), or Claim when no one is.
    panel-comments: the threads on the open box's step. The canvas's own inline note is the comment (its author, time
                    and body, and its DKCanvas.commentActions buttons); a thread here shows only what it is on
-                   ("On p3 · author"), the replies, then Reply and Resolve. A comment the canvas draws nowhere in
+                   ("On p3 · author"), the replies, then Reply and Resolve; a resolved comment has "Try again…"
+                   (0.6.2): a hint, what to do differently, opens it again for the next Rebuild. A comment the canvas draws nowhere in
                    this box (on the whole brief, on another box of the step) shows its body and its comment actions
                    in its thread instead.
-   Everything goes through the host (window.__DK_HOST__.act: claims, claim, unclaim, comment.reply, comment.resolve);
+   Everything goes through the host (window.__DK_HOST__.act: claims, claim, unclaim, comment.reply, comment.resolve,
+   comment.reopen);
    the comments are the list the canvas last asked the host for (the app's `comments` event). Workspace text only ever
    goes in through textContent. This file runs before host.js, so the host is read when it is needed. */
 (function () {
@@ -21,6 +23,7 @@
   var list = null;           // the document's comments (CLI objects), the last list
   var claimRow;              // this document's claim, null when none; undefined until the first answer
   var replying = null;       // the comment id whose reply form is open
+  var retrying = null;       // the comment id whose "Try again…" form is open
 
   function host() { return window.__DK_HOST__ || null; }
   function can(name) { var h = host(); return !!(h && h.can && h.can(name)); }
@@ -123,6 +126,7 @@
     d.setAttribute('aria-label', 'Comment by ' + who(c.author) + ', ' + when(c.created_at));
     d.append(el('div', 'who', 'On ' + (c.target || 'the whole text') + ' · ' + who(c.author) + (inline ? '' : ' · ' + when(c.created_at)) + (done ? ' · resolved' : '')));
     if (!inline) d.append(el('p', 'dkbody', String(c.body || '')));
+    if (c.hint) d.append(el('p', 'dkhint', 'Try again: ' + String(c.hint)));
     list.filter(function (r) { return r.thread_parent === c.id; })
       .sort(function (a, b) { return String(a.created_at || '').localeCompare(String(b.created_at || '')); })
       .forEach(function (r) {
@@ -139,11 +143,16 @@
       });
       sb.dataset.k = 'resolve-' + c.id; acts.append(sb);
     }
+    if (done && can('comment.reopen')) {
+      var tb = btn('Try again…', '', function () { retrying = c.id; replying = null; draw(); });
+      tb.dataset.k = 'retry-' + c.id; acts.append(tb);
+    }
     if (!done && !inline) ACTS.forEach(function (a) {
       acts.append(btn(a.label, '', function () { try { a.run(c); } catch (e) { if (window.console) console.error(e); } }));
     });
     if (acts.childNodes.length) d.append(acts);
     if (replying === c.id && !done) d.append(replyForm(c));
+    if (retrying === c.id && done) d.append(retryForm(c));
     return d;
   }
 
@@ -171,10 +180,30 @@
     return f;
   }
 
+  // "Try again…" (0.6.2): the hint goes with the comment, which is open again; the next Rebuild applies both
+  function retryForm(c) {
+    var f = el('form', 'cform dkrform'), ta = el('textarea');
+    ta.rows = 3; ta.setAttribute('aria-label', 'What to do differently this time'); ta.placeholder = 'What to do differently this time';
+    var row = el('div', 'row'), msg = el('span', null, '');
+    var no = btn('Cancel', '', function () { retrying = null; draw(); });
+    var go = el('button', 'btn sm pri', 'Try again'); go.type = 'submit';
+    row.append(msg, no, go); f.append(ta, row);
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var text = ta.value.trim(); if (!text) return;
+      go.disabled = true; go.textContent = 'Saving…';
+      act('comment.reopen', { id: c.id, hint: text }).then(function () { retrying = null; return cv.refresh(); }, function (err) {
+        go.disabled = false; go.textContent = 'Try again'; msg.textContent = 'Not saved: ' + ((err && err.error) || 'try again.');
+      });
+    });
+    setTimeout(function () { if (ta.isConnected) ta.focus(); }, 0);
+    return f;
+  }
+
   // the canvas redraws the open box after a new comment list: each thread follows whether its comment is drawn inline
   function follow() {
     var slot = cv.slot('panel-comments');
-    if (!slot || !list || replying) return;
+    if (!slot || !list || replying || retrying) return;
     var stale = [].some.call(slot.querySelectorAll('.dkthread'), function (t) { return (t.dataset.inline === '1') !== drawnInline(t.dataset.id); });
     if (stale) draw();
   }
@@ -185,16 +214,16 @@
   cv.on('panel-open', function (e) {
     var moved = !open || open.step !== e.step;
     open = { node: e.node, step: e.step };
-    if (moved) replying = null;
+    if (moved) { replying = null; retrying = null; }
     draw();
     if (claimRow === undefined) loadClaim(); else drawClaim();
   });
-  cv.on('panel-close', function () { open = null; replying = null; });
+  cv.on('panel-close', function () { open = null; replying = null; retrying = null; });
   cv.on('data', function () { loadClaim(); });
   function onComments(d) {
     if (!d || d.doc !== docName()) return;
     list = (d.comments || []).filter(function (c) { return c && typeof c === 'object'; });
-    if (!replying) draw();
+    if (!replying && !retrying) draw();
   }
   P.on('comments', onComments);
   window.addEventListener('pagehide', function () { P.off('comments', onComments); });

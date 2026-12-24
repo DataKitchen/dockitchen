@@ -341,6 +341,10 @@
   DK.hostAction('comment.resolve', function (p, ctx) {
     return post(ctx.doc, 'comment.resolve', { id: p.id }).catch(failed(ctx.doc));
   });
+  // comment.reopen (0.6.2): "Try again…" on a resolved comment, {id, hint}
+  DK.hostAction('comment.reopen', function (p, ctx) {
+    return post(ctx.doc, 'comment.reopen', { id: p.id, hint: p.hint }).catch(failed(ctx.doc));
+  });
   // only the newest list reaches the threads: an older answer that lands after it is dropped (requests overlap: a
   // refresh asks while a reply or a resolve asks again). DK.commentLists() is how many are in flight (the tests wait on 0).
   var listSeq = 0, listing = 0;
