@@ -75,7 +75,8 @@ def test_then_review_runs_per_version(doc, picks):
     steps = by_id()
     for name in ("acme", "health"):
         ap = steps[out["versions"][name]]
-        assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": name, "placeholders": True}
+        assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": name, "placeholders": True,
+                                                     "voice_from": "workspace"}     # 0.6.2: where its voice came from
         rv = steps[ap.after]
         assert rv.action == "review" and rv.reviewers == REVIEWERS
         assert rv.extra == {"branch": "s001", "version": name}
@@ -427,7 +428,8 @@ def test_resume_finishes_a_versions_review_round_that_stopped(doc, picks):
     assert again["error"] is None, again
     steps = by_id()
     ap = steps[again["versions"]["health"]]
-    assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": "health", "placeholders": True}
+    assert ap.action == "apply-review" and ap.extra == {"branch": "s001", "version": "health", "placeholders": True,
+                                                 "voice_from": "workspace"}
     rv = steps[ap.after]
     assert rv.action == "review" and rv.after == root and latest_document(D, ap.id) is not None
     assert len([s for s in steps.values() if s.action == "review" and s.extra.get("version") == "health"]) == 1

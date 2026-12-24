@@ -53,6 +53,7 @@ COMMENT = r"^c[0-9]{8}-[0-9]{6}-[a-z0-9]{1,16}(-[0-9]+)?$"
 NAME = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"          # a reviewer, a person
 JOB = r"^j[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$"
 KEY = r"^[a-z][a-z0-9_]{0,63}$"
+VOICE = r"^writers/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"     # a writer voice (identity.VOICE_RE)
 ELEMENT = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"     # an element id such as p3 (comments.TARGET_RE)
 DATE = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 UNTIL = r"^[A-Za-z0-9_][A-Za-z0-9_<>=.:]{0,63}$"     # ai_score<0.3, score>=8:rubric, no_high_points
@@ -112,6 +113,8 @@ A_STEP = _s(STEP, "a step id such as s001 or s202612121530-ab12, or seed")
 A_VERSION = _s(STEP, "the document's version: the `main` step that `status` reports, or the `version` of the last "
                "result you got. A write is refused, changing nothing, when the document has moved on since (read it "
                "again); `edit` takes the step you read the paragraph at")
+A_VOICE = _s(VOICE, "writers/<name>: the voice to write this document in (default: the person's favorite voice, "
+             "else the template's). A template that locks its voice refuses any other")
 A_YES = _bool("false: only show the plan (what would run, how many model calls); true: run it as a background job")
 
 
@@ -136,7 +139,7 @@ def _then_run(doc: str) -> list[str]:
 
 def _new(a: dict) -> list[list[str]]:
     return [["new", a["doc"], f"--template={a['template']}",
-             *(["--inputs-file={file:inputs.yaml}"] if a.get("inputs") else [])]]
+             *(["--inputs-file={file:inputs.yaml}"] if a.get("inputs") else []), *_opt("voice", a.get("voice"))]]
 
 
 def _new_files(a: dict) -> dict[str, str]:
@@ -567,17 +570,20 @@ _TOOLS = [
          lambda a: [["review-points", a["doc"], a["step"]]], job=False, read_only=True),
     Tool("new_document", "Start a new document from a template, with the template's inputs. The answer's "
          "`draft_calls` is how many model calls `draft` will make on it: the draft and the template's automatic "
-         "reviews.",
+         "reviews. `voice` picks the voice it is written in; without it, the person's favorite voice (Settings), "
+         "else the template's. A template with a locked voice (show_template) refuses any other.",
          _obj({"doc": A_DOC, "template": _s(DOC, "the template's name (list_templates)"),
                "inputs": {"type": "object", "description": "the template's inputs: key -> value (show_template)",
-                          "additionalProperties": True}}, ("doc", "template")),
+                          "additionalProperties": True}, "voice": A_VOICE}, ("doc", "template")),
          _new, job=False, read_only=False, files=_new_files, in_files=("inputs",)),
     Tool("draft", "Draft the whole document from an instruction: adds a draft step and runs it as a background job "
          "(returns a job id; poll job_status, then read job_result). The run goes on with the template's steps and "
          "its automatic review round (reviewers, meta-review, apply), so it makes more than one model call: "
-         "new_document's `draft_calls` and this answer's `estimate_calls` give the total.",
-         _obj({"doc": A_DOC, "instruction": _text("what to write")}, ("doc", "instruction")),
-         lambda a: [["add", a["doc"], "draft", "--scope=document", "--body-file={file:body.md}"], _then_run(a["doc"])],
+         "new_document's `draft_calls` and this answer's `estimate_calls` give the total. `voice` picks the "
+         "document's voice from now on (a template with a locked voice refuses any other).",
+         _obj({"doc": A_DOC, "instruction": _text("what to write"), "voice": A_VOICE}, ("doc", "instruction")),
+         lambda a: [["add", a["doc"], "draft", "--scope=document", "--body-file={file:body.md}",
+                     *_opt("voice", a.get("voice"))], _then_run(a["doc"])],
          job=True, read_only=False, files=_body("instruction"), in_files=("instruction",)),
     Tool("run_step", "Run (or re-run) one step as a background job.",
          _obj({"doc": A_DOC, "step": A_STEP, "no_review": _bool("after a document draft, skip the review round")},

@@ -3,12 +3,12 @@
     GET  /api/templates                          {templates: [summary], subscription: bool, subscription_backend}
     GET  /api/templates/{template}               summary + {rules, shape, steps, plugins, inputs, versions, documents, comments}
     GET  /api/templates/{template}/like/{target} {doc, template, inputs}: the inputs document `target` was made with
-    POST /api/templates/{template}/start         {inputs: {key: text}, title?, notes?, draft: bool, reviews: bool}
-                                                 -> {doc, job?, estimate_calls?}
+    POST /api/templates/{template}/start         {inputs: {key: text}, title?, notes?, voice?, draft: bool,
+                                                 reviews: bool} -> {doc, job?, estimate_calls?}
 
 A summary is `{name, label, version, description, category, destinations: [label], reviewers: [label], meta_line,
 calls (the first draft's model calls), calls_text, calls_draft (the same without the review round), extends, sample,
-used: {count, last_by}, title_key, notes_key, links_key, estimate_usd}`; a template that does not load has `error` (and the same
+used: {count, last_by}, title_key, notes_key, links_key, estimate_usd, voice, voice_locked}`; a template that does not load has `error` (and the same
 keys, empty). `title_key` and `notes_key` are the inputs the New document page's title and notes go to
 (`notes_inputs.title_and_notes_keys`; `notes_key` null when the template has no input for notes), `links_key` the
 input a link added there goes to (an input keyed `links`, else null). `estimate_usd` (0.5.3): the first draft's
@@ -20,7 +20,9 @@ subscription (`subscription: true`; `subscription_backend` names it, claude-cli 
 Starting: `title` and `notes` (the New document page, Step 2.6 plan B17) fill the title and notes inputs over
 `inputs`, unless `inputs` names the title input itself: then `title` only names the document (the first page sends
 the whole prompt as the topic and its first sentence as the title); a template with no notes input is a 400. `reviews: false` runs the first draft with `--no-review` and
-estimates the draft-only calls. Reading writes nothing. Starting a document runs `dockitchen new` as a child
+estimates the draft-only calls. `voice` (writers/<name>, 0.6.2) is the voice picked for the document (`new --voice`);
+without it the person's favorite applies, else the template's; a template with `voice_locked` refuses another (400).
+Reading writes nothing. Starting a document runs `dockitchen new` as a child
 process with the inputs in a file (`--inputs-file={file:inputs.yaml}`), never in argv, then, with `draft`, a background
 job: `add <doc> draft --scope=document --body-file={file:body.md}` and `run <doc> {step}`. A command error is a 400
 with the command's own text (Design call 16f: the form shows it).
@@ -162,12 +164,13 @@ def _summary(name: str, made: dict[str, list[dict]], models: dict[str, str] | No
                 "meta_line": _meta_line(t), "calls": calls, "calls_text": _calls_text(calls),
                 "calls_draft": calls_draft, "estimate_usd": _estimate(models, counted),
                 "extends": t.get("extends") or "", "sample": _sample(t, docs), "used": used,
-                "title_key": title_key, "notes_key": notes_key, "links_key": _links_key(t)}, t
+                "title_key": title_key, "notes_key": notes_key, "links_key": _links_key(t),
+                "voice": t.get("voice") or None, "voice_locked": bool(t.get("voice_locked") and t.get("voice"))}, t
     except tl.TemplateError as e:
         return {"name": name, "label": name, "version": None, "description": "", "category": "", "destinations": [],
                 "reviewers": [], "meta_line": "", "calls": 0, "calls_text": "", "calls_draft": 0, "extends": "",
                 "sample": "", "used": used, "title_key": None, "notes_key": None, "links_key": None,
-                "estimate_usd": None, "error": str(e)}, None
+                "estimate_usd": None, "voice": None, "voice_locked": False, "error": str(e)}, None
 
 
 def _billing(req: Request | None) -> tuple[dict[str, str] | None, str | None]:
@@ -371,6 +374,9 @@ def start(req: Request) -> dict:
     title, notes = body.get("title"), body.get("notes")
     if any(v is not None and not isinstance(v, str) for v in (title, notes)):
         raise ApiError(400, "title and notes must be text")
+    voice = body.get("voice") or None
+    if voice is not None:
+        bridge.check("voice", voice)
     if draft:
         bridge.require_model()
     with bridge.reads():
@@ -394,7 +400,8 @@ def start(req: Request) -> dict:
         calls = tl.call_count(t if reviews else tl.draft_only(t))["total"]
     bridge.check("doc", doc)
     inputs_text = yaml.safe_dump(dict(given), sort_keys=False, allow_unicode=True)
-    bridge.run_cli(["new", doc, f"--template={name}", "--inputs-file={file:inputs.yaml}"], {"inputs.yaml": inputs_text})
+    bridge.run_cli(["new", doc, f"--template={name}", "--inputs-file={file:inputs.yaml}",
+                    *([f"--voice={voice}"] if voice else [])], {"inputs.yaml": inputs_text})
     out: dict = {"doc": doc}
     if draft:
         from dockitchen.engine.batch import DRAFT_BODY

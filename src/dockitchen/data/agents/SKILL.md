@@ -117,6 +117,10 @@ and `inputs`. It writes the brief and makes no model call. Its answer's `draft_c
 the template's automatic reviews included; quote that, never a number from memory, and call `draft` only after the
 user says go. The `draft` job's answer gives the same total as `estimate_calls`.
 
+The document is written in the person's favorite voice (their Settings), else the template's. When they name a voice
+("in my voice", "use the plain voice"), pass `voice` (`writers/<name>`) to `new_document` or `draft`. A template that
+locks its voice refuses another one: say so, and use its voice.
+
 A first draft is followed by a review round on its own: the template's steps after the draft (images, checks), the
 document's reviewers, then the meta-reviewer, which picks the points worth applying and makes a new version from them.
 That is all in the cost the answer gives.

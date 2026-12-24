@@ -57,7 +57,10 @@ tabs.
 4. **Examples** (optional): how other documents started, sorted by **Longest**, **Newest** or **Most published**. For
    each you see its brief, the outline it became and what happened to it. **Full view** shows it larger, with
    **Copy prompt**, **Copy outline** and **Start my notes like this**.
-5. At the bottom, **Include reviewers when I draft it** (on by default) runs the review round after the first draft.
+5. At the bottom, **Voice** picks the voice the document is written in. Its first choice says whose voice that is:
+   your favorite (set in **Settings**, **Your voice**), else the template's. A template that locks its voice (house
+   content, where one voice matters) shows only that voice and says so.
+6. Below it, **Include reviewers when I draft it** (on by default) runs the review round after the first draft.
    The line beside it says about how many model calls that is. **Draft it** shows the cost and asks before anything
    runs; **Save notes, draft later** keeps the notes and writes nothing yet.
 
@@ -241,6 +244,11 @@ voices, reviewers and image styles from the org pack, and the git state. Press *
 style to change its text in place, then **Save**: the file is checked and committed, and templates use the new text
 from their next step. If someone saved the same file since you opened it, the save is refused: close it, open it
 again and redo your change. **Authenticator app** turns sign-in codes on or replaces your app.
+
+**Your voice**, at the top of **Settings**, is your favorite voice. A document you start (here or from chat) is
+written in it when you pick no other voice, unless its template locks its voice. **The template's voice** turns it
+off. Each writing step records the voice it used and why (`voice_from`: the voice picked for the document, your
+favorite, the template's, a locked template's, or the workspace default).
 
 **Tokens** (`/settings/tokens`) makes a personal access token for a tool that cannot sign in through the browser.
 

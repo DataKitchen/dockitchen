@@ -442,3 +442,51 @@ def test_new_page_think_shows_drain_note(page, new_proc, ws, monkeypatch):
     note = page.locator(".nd-wait")
     note.wait_for(timeout=30000)
     assert note.inner_text() == "The server is finishing its work before an upgrade. This starts when it is back."
+
+
+def test_new_page_voice_pick_and_locked_voice(page, new_proc):
+    """0.6.2 G: the foot's Voice picker. Its default names whose voice it is (the template's here: this server has no
+    account, so no favorite); a picked voice goes with the start; a template that locks its voice shows only that
+    voice, disabled, and says why, and the start sends no voice."""
+    bodies = []
+
+    def capture(route):
+        bodies.append(json.loads(route.request.post_data))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "stop here"}))
+    page.route("**/api/templates/*/start", capture)
+    open_app(page, new_proc, "/new")
+    page.wait_for_selector("#main[data-new-drawn]")
+    page.locator(".nd-tlist [role=option]", has_text="Post").click()
+    page.locator(".nd-tlist [role=option]", has_text="Essay").click()
+    sel = page.locator("#nd-voice")
+    sel.wait_for()
+    page.wait_for_function("() => document.querySelectorAll('#nd-voice option').length > 1")
+    assert sel.locator("option").first.inner_text() == "House (the template's)"
+    sel.select_option("writers/house")
+    page.fill("#nd-title", "Voice pick")
+    page.fill("#nd-notes", "Notes.")
+    page.locator(".nd-foot .nd-link", has_text="Save notes, draft later").click()
+    page.wait_for_selector(".nd-foot .nd-err")
+    assert bodies[-1]["voice"] == "writers/house"
+
+    def locked(route):
+        r = route.fetch()
+        data = r.json()
+        for t in data["templates"]:
+            if t["name"] == "essay":
+                t.update(voice="writers/house", voice_locked=True)
+        route.fulfill(response=r, body=json.dumps(data))
+    page.route("**/api/templates", locked)
+    open_app(page, new_proc, "/new")
+    page.wait_for_selector("#main[data-new-drawn]")
+    page.locator(".nd-tlist [role=option]", has_text="Essay").click()
+    page.wait_for_selector(".nd-vlock")
+    assert page.locator("#nd-voice").is_disabled()
+    assert page.locator("#nd-voice option").count() == 1
+    assert "locks its voice" in page.locator(".nd-vlock").inner_text()
+    page.locator(".nd-foot .nd-link", has_text="Save notes, draft later").click()
+    for _ in range(100):
+        if len(bodies) == 2:
+            break
+        page.wait_for_timeout(50)
+    assert len(bodies) == 2 and bodies[-1]["voice"] is None

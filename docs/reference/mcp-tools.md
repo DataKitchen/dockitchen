@@ -25,8 +25,8 @@ It has 37 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `show_template` | A template's inputs, steps and review panel. | `template` | yes | at once |
 | `diff` | The change a step made (against the step before it), or the difference between two steps. | `doc`, `a`, `b` (optional), `paragraphs` (optional) | yes | at once |
 | `review_points` | A review step's numbered points: for each, who made it, its number, severity, its text, whether the meta-reviewer picked it, and settled: true when a revert on the current version took it back (it stays out: do not apply it again unless the person asks). | `doc`, `step` | yes | at once |
-| `new_document` | Start a new document from a template, with the template's inputs. | `doc`, `template`, `inputs` (optional) | no | at once |
-| `draft` | Draft the whole document from an instruction: adds a draft step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `instruction`, `version` | no | starts a job |
+| `new_document` | Start a new document from a template, with the template's inputs. | `doc`, `template`, `inputs` (optional), `voice` (optional) | no | at once |
+| `draft` | Draft the whole document from an instruction: adds a draft step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `instruction`, `voice` (optional), `version` | no | starts a job |
 | `run_step` | Run (or re-run) one step as a background job. | `doc`, `step`, `no_review` (optional), `version` | no | starts a job |
 | `review` | Have the review panel read the whole document: adds a review step and runs it as a background job. | `doc`, `after` (optional), `reviewers` (optional), `version` | no | starts a job |
 | `apply_points` | Apply chosen review points: adds an apply-review step from a review step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `review_step`, `points`, `version` | no | starts a job |
@@ -61,6 +61,11 @@ Arguments in more detail:
 - `apply_points` `points` is the text of the chosen points, one per line: the `text` of what `review_points` answers for
   `review_step`.
 - `new_document` `inputs` is an object of the template's inputs (`show_template` lists them).
+- `new_document` and `draft` `voice` is a writer voice, `writers/<name>`: the voice the document is written in from
+  then on. Without it, `new_document` uses the person's favorite voice (Settings, **Your voice**), else the template's,
+  else the workspace's default. A template with `voice_locked: true` refuses any other voice (`show_template` says
+  "locked"). Each writing step records the voice it used (`persona`) and where it came from (`voice_from`: `document`,
+  `favorite`, `template`, `locked` or `workspace`).
 - `branch` `versions` is a list of `{name, instruction}`; `then` is `review` (the default), `none` or
   `loop:<until>[:<rounds>]`; `pick` is `human` or `judge`.
 - `loop` `until` is `ai_score<X`, `score>=N[:rubric]` or `no_high_points`.

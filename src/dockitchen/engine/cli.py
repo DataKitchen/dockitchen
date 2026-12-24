@@ -32,6 +32,7 @@ from dockitchen.engine import current, heads, lockfile, migrate, stepcmd, store
 from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen import jsonout
+from dockitchen.identity import FAVORITE_VOICE_ENV      # the requester's favorite voice (Requester.worker_env)
 from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
 from dockitchen.engine import memo
@@ -376,8 +377,14 @@ def cmd_new(args) -> int:
     elif templates_required():
         raise BadInput("pick a template first (2026-12-04): dockitchen new <doc> --template <name> --input key=value ...; "
                        "templates: " + ", ".join(tl.list_templates()) + " (dockitchen template show <name> for its inputs)")
+    picked = getattr(args, "voice", None)       # `template again` calls this with a namespace of its own
+    if picked:
+        _check_pick(picked, tmpl)
     from dockitchen.backends import resolve_model
     models = {"default_model": resolve_model("writer"), "judge_model": resolve_model("meta-review")}
+    voice = (picked, "document") if picked else (_favorite_voice(tmpl), "favorite")
+    if voice[0]:
+        models.update(voice=voice[0], voice_from=voice[1])
     p.steps_dir.mkdir(parents=True)
     p.code_dir.mkdir(parents=True)
     p.seed.write_text(seed_text)
@@ -492,6 +499,10 @@ def cmd_add(args) -> int:
         raise BadInput(f"--after {after}: no such step")
     if args.plugin and args.action != "plugin":
         raise BadInput("--plugin is only for the plugin action")
+    if getattr(args, "voice", None):
+        if args.action != "draft" or args.persona:
+            raise BadInput("--voice picks the document's voice when it is drafted: only with add draft, without --persona")
+        _pick_voice(doc, args.voice)
     extra = _settings(args.set)
     if args.action == "plugin":
         if args.plugin:
@@ -512,7 +523,7 @@ def cmd_add(args) -> int:
     if args.persona:
         st.persona = args.persona
     elif st.action in WRITING and not _is_image_making(st):
-        st.persona = writer_for(doc)
+        _set_writer(st, doc)
     if st.action in ("edit", "revert", "python", "publish", "plugin") and not args.model:
         st.model = None  # no model call
     if st.action == "edit" and st.target:
@@ -934,10 +945,73 @@ def review_panel(doc: str) -> list[str]:
 
 
 def writer_for(doc: str) -> str:
-    """The writer persona for new writing steps: the template's voice, else the workspace's defaults.voice (legacy
-    documents keep it)."""
+    """The writer persona for new writing steps (writer_choice's voice)."""
+    return writer_choice(doc)[0]
+
+
+def writer_choice(doc: str) -> tuple[str, str]:
+    """(voice, where it came from) for new writing steps (0.6.2): a template with `voice_locked` keeps its voice
+    ("locked"); else the voice recorded for the document when it started or a draft picked one (state.yaml `voice`,
+    "document" or "favorite": the starting person's favorite); else the template's voice ("template"; legacy
+    documents keep the workspace's); else the workspace's defaults.voice ("workspace")."""
     snap = _snapshot(doc)
-    return (snap.voice if snap is not None and snap.voice and not snap.legacy else "") or default_writer()
+    tmpl = snap.voice if snap is not None and snap.voice and not snap.legacy else ""
+    if tmpl and snap.voice_locked:
+        return tmpl, "locked"
+    st = _state(doc)
+    own = str(st.get("voice") or "")
+    if own:
+        return own, "favorite" if st.get("voice_from") == "favorite" else "document"
+    if tmpl:
+        return tmpl, "template"
+    return default_writer(), "workspace"
+
+
+def _set_writer(st: Step, doc: str) -> None:
+    """A new writing step's persona from writer_choice, and the step records where it came from (`voice_from`)."""
+    st.persona, st.extra["voice_from"] = writer_choice(doc)
+
+
+def _known_voice(ref: str) -> None:
+    from dockitchen.engine.personas import writer_skill
+    if not re.fullmatch(r"writers/[A-Za-z0-9][A-Za-z0-9_.-]*", ref or "") or not writer_skill(ref).is_file():
+        raise BadInput(f"there is no voice {ref} (voices are writers/<name>: see Settings, or `template voices`)")
+
+
+def _locked_voice(tmpl: dict | None) -> str:
+    """The voice a template locks (`voice_locked: true` and a voice), else ""."""
+    return str(tmpl.get("voice") or "") if tmpl and tmpl.get("voice_locked") and tmpl.get("voice") else ""
+
+
+def _check_pick(ref: str, tmpl: dict | None) -> None:
+    """A voice picked for a document: it must exist, and a template that locks its voice takes only its own."""
+    locked = _locked_voice(tmpl)
+    if locked and ref != locked:
+        raise BadInput(f"the template {tmpl.get('label') or tmpl.get('name')} locks its voice ({locked}): its "
+                       "documents are house content written in that one voice, so another voice cannot be picked")
+    _known_voice(ref)
+
+
+def _favorite_voice(tmpl: dict | None) -> str:
+    """The requester's favorite voice when it applies: set, still a voice here, and the template does not lock."""
+    ref = (os.environ.get(FAVORITE_VOICE_ENV) or "").strip()
+    if not ref or _locked_voice(tmpl):
+        return ""
+    try:
+        _known_voice(ref)
+    except BadInput:
+        return ""       # a favorite that was removed or renamed: pass it over, the template's voice applies
+    return ref
+
+
+def _pick_voice(doc: str, ref: str) -> None:
+    """Record `ref` as the voice picked for the document (state.yaml), checked against its template's lock."""
+    snap = _snapshot(doc)
+    _check_pick(ref, snap.template if snap is not None and not snap.legacy else None)
+    sf = doc_paths(doc).state_file
+    st = _state(doc)
+    st.update(voice=ref, voice_from="document")
+    write_state(sf, yaml.safe_dump(st, sort_keys=False))
 
 
 def meta_settings(doc: str) -> dict:
@@ -1259,7 +1333,10 @@ def _template_step(doc: str, snap, spec: dict, last: Step, made: dict, backend,
               publisher=None, body=body, extra=extra, reproducible=True,
               path=new_step_path(doc, step_id, _slug(spec["id"])))
     if action in WRITING:
-        st.persona = (version or {}).get("voice") or writer_for(doc)
+        if (version or {}).get("voice"):
+            st.persona = version["voice"]
+        else:
+            _set_writer(st, doc)
     errs = validate(st)
     if errs:
         for e in errs:
@@ -2538,6 +2615,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--template", help="template name under writing/templates/")
     p.add_argument("--input", action="append", metavar="KEY=VALUE", help="a template input (repeatable)")
     p.add_argument("--inputs-file", help="YAML file of template inputs")
+    p.add_argument("--voice", help="writers/<name>: the voice picked for this document (default: the requester's "
+                                   "favorite, else the template's)")
 
     p = cmd("set-inputs", cmd_set_inputs, "change a document's template inputs and rebuild its seed (reruns nothing)",
             step=False)
@@ -2549,6 +2628,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--target")
     p.add_argument("--after")
     p.add_argument("--persona")
+    p.add_argument("--voice", help="add draft only: writers/<name>, the voice picked for this document from now on")
     p.add_argument("--model")
     p.add_argument("--reviewers", help="comma-separated reviewer names (a review's default: the document's panel)")
     p.add_argument("--from-review")

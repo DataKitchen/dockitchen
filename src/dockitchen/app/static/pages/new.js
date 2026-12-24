@@ -4,7 +4,7 @@
 
    Data: GET /api/templates (each with category, calls, calls_draft, title_key, notes_key, links_key), POST
    /api/new/think + GET /api/new/think/<job> (one model call each, a background job), GET /api/new/examples?sort=,
-   POST /api/templates/<t>/start {title, notes, inputs, draft, reviews}.
+   POST /api/templates/<t>/start {title, notes, inputs, draft, reviews, voice}, GET /api/me/voice (the voice picker).
 
    The parts are functions of one writer object `w` (DK.newdoc.mount(container, opts) makes it), so a document's own
    Notes view (notes.js, /docs/<doc>/notes) reuses the template bar, the tools panel, its tabs and the foot with an
@@ -67,7 +67,7 @@
       locked: !!(opts.readOnly || opts.lockFields),
       suggested: null, helper: 'angles', results: {}, busy: {}, errs: {}, angle: null,
       sort: 'longest', examples: {}, exIdx: 0, exErr: '',
-      source: null, footErr: '', starting: false, made: null,
+      source: null, footErr: '', starting: false, made: null, voice: '', voices: undefined, favorite: null,
       alive: true, ui: {}, opts: opts
     };
     w.tpl = function () { return w.templates.filter(function (t) { return t.name === w.template; })[0] || null; };
@@ -776,6 +776,7 @@
       cb.id = 'nd-reviews';
       cb.checked = w.reviews;
       cb.onchange = function () { w.reviews = cb.checked; w.redraw(); };
+      if (!w.doc) f.append(voicePick(w, t));
       var txt = el('span', null, 'Include reviewers when I draft it ');
       txt.append(el('span', 'nd-muted', '· ' + callsText(w.reviews ? t.calls : t.calls_draft)));
       lab.append(cb, txt);
@@ -796,6 +797,41 @@
     f.append(p);
     if (w.footErr) f.append(errLine(w.footErr));
     return f;
+  }
+
+  // the voice this document is written in (0.6.2): the default is the person's favorite (Settings), else the
+  // template's; a template that locks its voice shows it and says why. GET /api/me/voice, once per page.
+  function voicePick(w, t) {
+    var box = el('div', 'nd-voice');
+    if (w.voices === undefined) {
+      w.voices = null;
+      DK.api('/api/me/voice').then(function (v) {
+        w.voices = v.voices || []; w.favorite = v.voice || null;
+        w.redraw();
+      }, function () { w.voices = []; w.redraw(); });
+    }
+    var label = function (name) {
+      var x = (w.voices || []).filter(function (v) { return v.name === name; })[0];
+      return x ? x.label : (name || '').replace(/^writers\//, '');
+    };
+    var lab = el('label', 'nd-vlabel', 'Voice'), sel = el('select', 'nd-vpick');
+    lab.htmlFor = sel.id = 'nd-voice';
+    if (t.voice_locked) {
+      var only = el('option', null, label(t.voice)); only.value = t.voice;
+      sel.append(only); sel.disabled = true;
+      box.append(lab, sel, el('p', 'nd-small nd-vlock', t.label + ' locks its voice: its documents are house content, written in one voice.'));
+      return box;
+    }
+    var dflt = w.favorite ? label(w.favorite) + ' (your favorite)' : t.voice ? label(t.voice) + " (the template's)" : "The workspace's voice";
+    var first = el('option', null, dflt); first.value = ''; sel.append(first);
+    (w.voices || []).forEach(function (v) {
+      var o = el('option', null, v.label); o.value = v.name;
+      if (v.name === w.voice) o.selected = true;
+      sel.append(o);
+    });
+    sel.onchange = function () { w.voice = sel.value; };
+    box.append(lab, sel);
+    return box;
   }
 
   // the app's confirm (reuse.css's .ac-dlg box): o = {title, items: [text], cost, note, go}; resolves true or false.
@@ -880,7 +916,8 @@
       w.starting = true;
       w.redraw();
       DK.api('/api/templates/' + encodeURIComponent(t.name) + '/start', { method: 'POST',
-        body: { title: w.title, notes: w.notes, inputs: inputs, draft: draft, reviews: reviews } })
+        body: { title: w.title, notes: w.notes, inputs: inputs, draft: draft, reviews: reviews,
+                voice: (!t.voice_locked && w.voice) || null } })
         .then(function (r) {
           DK.store.set(STORE, '{}');
           if (DK.jobs && DK.jobs.refresh) DK.jobs.refresh().catch(function () {});

@@ -363,7 +363,7 @@ def test_no_remote_state(page, _chromium, tmp_path):
         assert visible_text(page, "#git-where") == "No remote · main · clean"
         assert page.locator("#git-pull").is_disabled() and page.locator("#git-push").is_disabled()
         assert "no git remote" in visible_text(page, "#git-msg")
-        assert page.locator(".sgrid .panel").count() == 4            # the rest of the page still draws
+        assert page.locator(".sgrid .panel:not(.yv)").count() == 4   # the rest of the page still draws (Your voice aside)
     finally:
         proc.stop()
     subprocess.run(["rm", "-rf", str(fx.root / ".git")], check=True)
@@ -416,9 +416,45 @@ def test_like_mockup_shots(page, proc, width):
     assert abs(box(page, "#set-writer")[3] - 34) <= 0.5 and abs(box(page, "#git-pull")[3] - 28) <= 0.5
     # the panels stack in the same order, the full width of the page
     names = lambda p: p.evaluate("() => [...document.querySelectorAll('.sgrid .panel > h2')].map((h) => h.textContent)")  # noqa: E731
-    assert names(page) == names(mock) == ["Reviewers", "Voices", "Image styles", "Connections"]
+    # the signed-in owner's Your voice panel (0.6.2) comes first; the mockup predates it
+    assert names(page) == ["Your voice"] + names(mock) and names(mock) == ["Reviewers", "Voices", "Image styles", "Connections"]
     a, m = box(page, ".sgrid .panel"), box(mock, ".sgrid .panel")
     assert abs(a[2] - m[2]) <= 2 and abs(a[0] - m[0]) <= 2
     assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
     assert page.evaluate("() => !document.querySelector('.sgrid').matches(':empty')")
     mock.close()
+
+
+def test_settings_your_voice(page, own):
+    """0.6.2 G: a signed-in account's Your voice panel (first, above Reviewers) picks its favorite voice and saves it on
+    change; "The template's voice" clears it. With no account (`account: false`) there is no panel."""
+    fx, p = own
+    posts, account = [], [False]
+
+    def me_voice(route):
+        if route.request.method == "POST":
+            posts.append(json.loads(route.request.post_data))
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(posts[-1]))
+        else:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({
+                "voice": "writers/house", "account": account[0],
+                "voices": [{"name": "writers/house", "label": "House"}, {"name": "writers/mine", "label": "Mine"}]}))
+    page.route("**/api/me/voice", me_voice)
+    open_app(page, p, "/settings")
+    page.wait_for_selector("#set-save")
+    page.wait_for_timeout(300)
+    assert page.locator(".yv").count() == 0
+    account[0] = True
+    open_app(page, p, "/settings")
+    page.wait_for_selector(".yv #yv-pick")
+    names = page.evaluate("() => [...document.querySelectorAll('.sgrid .panel > h2')].map((h) => h.textContent)")
+    assert names[0] == "Your voice"
+    assert page.locator("#yv-pick").input_value() == "writers/house"
+    page.select_option("#yv-pick", "writers/mine")
+    page.wait_for_function("() => /Saved/.test(document.querySelector('.yv-msg').textContent)")
+    page.select_option("#yv-pick", "")
+    for _ in range(100):
+        if len(posts) == 2:
+            break
+        page.wait_for_timeout(50)
+    assert posts == [{"voice": "writers/mine"}, {"voice": None}]

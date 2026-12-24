@@ -39,11 +39,12 @@ class CallingAccount:
     name: str
     email: str
     role: str
+    voice: str = ""         # the account's favorite voice (0.6.2), "" for none
 
     @classmethod
     def of(cls, account) -> CallingAccount:
         return cls(id=str(account.id), user_id=account.user_id, name=account.name or "", email=account.email,
-                   role=account.role)
+                   role=account.role, voice=getattr(account, "voice", None) or "")
 
 
 current_account: contextvars.ContextVar[CallingAccount | None] = contextvars.ContextVar("dk_mcp_account", default=None)
