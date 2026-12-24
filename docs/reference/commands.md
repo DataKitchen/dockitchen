@@ -761,6 +761,9 @@ draft: it goes to the destination with `draft: true`, and a website page is writ
 matter, so `site build` (and Hugo, and most site builders) leave it out. `published.json` records `draft: true`, and the
 command says `Published as a draft: only a person can publish it live, from the Publish box in the web app.`
 
+This is enforced for MCP and for the jobs a server runs. On a laptop or in CI it is not: an agent that runs commands in
+your own shell or CI job acts as you, so it can set the marks below (or answer the prompt) and publish live.
+
 A person is:
 
 - the web app's Publish box and Unpublish (their jobs run as the person who clicked);

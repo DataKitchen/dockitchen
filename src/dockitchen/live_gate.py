@@ -6,7 +6,7 @@ Who is a person:
 - the web app's Publish box and Unpublish (a signed-in browser session): the server's executor gives those jobs
   `ENV` (and only those: a job MCP asked for never has it, whatever the server's own environment holds);
 - a yes at the terminal's prompt (`person`): only when standard input and standard error are both a terminal, and
-  never inside a server or a job it runs, so a command an agent runs (its input is a pipe) cannot answer;
+  never inside a server or a job it runs;
 - a queued request (`publish-queue request`) that a person made records `asked_by_person: true`, and the queue
   publishes it live when it runs.
 
@@ -22,6 +22,9 @@ queued. For an agent, a publish:
 
 An unpublish of a live post by an agent is refused (`UNPUBLISH_REFUSED`); a draft an agent made it may take down.
 On a server, a refusal of an MCP request is written to the audit log (`publish_refused`, `unpublish_refused`).
+
+The gate is enforced for MCP and for the jobs a server runs. On a laptop or in CI it is not: an agent running commands
+in a person's own shell acts as that person, and can set `ENV`, write `asked_by_person`, or fake a terminal.
 
 The backstop is the publish step itself (engine/cli._publish_step): whatever path reached it, a publish with no person
 behind it is a draft, so a request that slips past an earlier check still never goes live.

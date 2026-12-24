@@ -52,6 +52,17 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   worker has ended before it decides the document is busy.
 - Fixed: after someone cancelled a job, a document page could keep showing it as running, with Rebuild off. The
   page was told before the job's record said cancelled, and nothing told it again. It is now told after.
+- Fixed: **Run it** in the trust dialog, on an agent's `request_publish` job, published live: the server took the
+  person who pressed it for the person who asked. A job now records whether a person asked for it (only the Publish
+  box and Unpublish set that), and a rerun keeps what the first job recorded.
+- Fixed: an agent's main-trail draft could overwrite a version's live page by naming that version's slug. The main
+  trail now refuses a version's slug, and an agent's publish is refused when its page is already there and live.
+- Fixed: `PUT /mcp/upload/<id>` read the whole body before it checked the upload token, so anyone could make the
+  server hold 10 MB per request. It now checks the id, the token and the expiry first and answers 403 at once, stops
+  reading past 10 MB, and limits refused tokens per address (429).
+- Fixed: a version's voice in a branch, and `dockitchen add --persona`, ignored a template's `voice_locked`. Both now
+  refuse another voice. `add draft --voice` records the voice only once the step is saved.
+- Fixed: resolving a comment clears its Try again hint, so declining it and then undoing that brings no old hint back.
 - Added: **Sign out** in the web app. The top bar shows the signed-in person's name after **Jobs** and the theme
   button; its menu has **Sign out**, which ends the session and opens the sign-in page. On a phone the workspace label
   gives it room. Not on a laptop server, which has no sign-in.
@@ -66,6 +77,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   jobs carry the person), or a yes at the prompt `dockitchen publish` and `dockitchen unpublish` show at a terminal. A
   queued request a person made records `asked_by_person: true` and publishes live when the queue runs; a request
   queued before 0.6.2 has no such mark, so it publishes as a draft (or is refused): request it again to publish live.
+  This is enforced for MCP and for the server's jobs. An agent that runs commands in your own shell or CI acts as
+  you, so on a laptop or in CI it can publish live.
 - Changed: an agent's request is refused, with that message, when it asks for `draft: false`, when its destination
   cannot hold a draft (`file`, `command`, `webhook`, and a workspace or pack publisher unless it says `DRAFTS = True`
   / `drafts = True`), or when the document is live on that destination; MCP's `unpublish` of a live post is refused
