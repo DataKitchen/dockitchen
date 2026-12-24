@@ -282,7 +282,27 @@ def utf8_rerun(argv: list[str]) -> int | None:
     code; None when no rerun is needed (not Windows, already UTF-8, or PYTHONUTF8=0 asks for the legacy code page)."""
     if not WINDOWS or _utf8_mode() or os.environ.get("PYTHONUTF8") == "0":
         return None
-    return subprocess.run(dockitchen_cmd(*argv), env=dockitchen_env({**os.environ, "PYTHONUTF8": "1"})).returncode
+    with _stop_signals_left_to_child():
+        return subprocess.run(dockitchen_cmd(*argv), env=dockitchen_env({**os.environ, "PYTHONUTF8": "1"})).returncode
+
+
+@contextlib.contextmanager
+def _stop_signals_left_to_child():
+    """While the rerun runs: Ctrl-C and Ctrl-Break reach it too (one console), and it decides how to stop (`dockitchen
+    start` stops its server, then exits 0). This process waits for its exit code instead of dying of the same event
+    (exit 0xC000013A) or a KeyboardInterrupt in the middle of that stop."""
+    old = {}
+    for name in ("SIGINT", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            with contextlib.suppress(OSError, ValueError):      # ValueError: not the main thread
+                old[sig] = signal.signal(sig, lambda *_: None)
+    try:
+        yield
+    finally:
+        for sig, h in old.items():
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                signal.signal(sig, h)
 
 
 _STILL_ACTIVE = 259     # GetExitCodeProcess's code for a process that has not exited

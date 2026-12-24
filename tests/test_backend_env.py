@@ -4,14 +4,15 @@ import sys
 
 import pytest
 
+from fakecli import make_cli
+
 from dockitchen import images_store, jobs, mcp_tools, portable
 from dockitchen.backends import env, get_backend
 
 _REAL_TUNING = env.tuning     # captured before conftest's test-hook wrapper replaces it
 
-SHIM = f'''#!{sys.executable}
-import json, os, sys
-d = {{k: v for k, v in os.environ.items()}}
+SHIM = '''import json, os, sys
+d = {k: v for k, v in os.environ.items()}
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dump.json"), "w").write(json.dumps(d))
 a = sys.argv
 if "--output-last-message" in a:
@@ -19,7 +20,7 @@ if "--output-last-message" in a:
     sys.stdin.read()
 else:
     sys.stdin.read()
-    print(json.dumps({{"result": "ok", "usage": {{}}}}))
+    print(json.dumps({"result": "ok", "usage": {}}))
 '''
 
 SECRETS = {"DOCKITCHEN_SERVER_SESSION_KEY": "sk", "ANTHROPIC_API_KEY": "ak", "SLACK_WEBHOOK_URL": "https://h",
@@ -31,8 +32,7 @@ def shims(tmp_path, monkeypatch):
     b = tmp_path / "bin"
     b.mkdir()
     for n in ("claude", "codex"):
-        (b / n).write_text(SHIM)
-        (b / n).chmod(0o755)
+        make_cli(b, n, SHIM)
     monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
     for k, v in SECRETS.items():
         monkeypatch.setenv(k, v)

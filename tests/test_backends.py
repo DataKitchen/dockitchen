@@ -6,6 +6,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
+from dockitchen import portable
 from dockitchen.backends import BackendError, get_backend
 from dockitchen.backends.claude_cli import ClaudeCLI
 from dockitchen.backends.fake import FakeBackend
@@ -17,6 +18,8 @@ def _patch(monkeypatch, result):
 
     def fake_run(cmd, input, capture_output, text, timeout, cwd=None, env=None):
         seen.update(cmd=cmd, input=input, timeout=timeout, cwd=cwd, env=env)
+        if "--system-prompt-file" in cmd:       # Windows (claude.cmd): read it before its folder goes
+            seen["system_file"] = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
         if isinstance(result, Exception):
             raise result
         return result(cmd)
@@ -32,7 +35,10 @@ def test_claude_cli_builds_command_and_parses_json(monkeypatch):
     seen = _patch(monkeypatch, lambda cmd: CompletedProcess(cmd, 0, json.dumps(body), ""))
     c = ClaudeCLI().complete("SYS", "USER", "claude-sonnet-5-5")
     assert Path(seen["cmd"][0]).stem == "claude" and seen["cmd"][1] == "-p" and "--no-session-persistence" in seen["cmd"]
-    assert seen["cmd"][seen["cmd"].index("--system-prompt") + 1] == "SYS"
+    if portable.WINDOWS:        # the fake claude is a .cmd there
+        assert seen["system_file"] == "SYS" and "--system-prompt" not in seen["cmd"]
+    else:
+        assert seen["cmd"][seen["cmd"].index("--system-prompt") + 1] == "SYS"
     assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "" and seen["input"] == "USER"
     assert "--strict-mcp-config" in seen["cmd"] and "--disable-slash-commands" in seen["cmd"]
     assert seen["cmd"][seen["cmd"].index("--setting-sources") + 1] == ""
@@ -40,7 +46,23 @@ def test_claude_cli_builds_command_and_parses_json(monkeypatch):
     assert seen["cwd"] and seen["cwd"] != os.getcwd()
     assert seen["timeout"] == 600
     assert (c.text, c.input_tokens, c.output_tokens) == ("hi", 18, 2)
-    assert c.model == "claude-sonnet-5-5" and c.duration_s == 1.2 and c.command[0] == "claude" and c.command[1:] == seen["cmd"][1:]
+    assert c.model == "claude-sonnet-5-5" and c.duration_s == 1.2 and c.command[0] == "claude"
+    assert c.command[c.command.index("--system-prompt") + 1] == "SYS"
+    if not portable.WINDOWS:
+        assert c.command[1:] == seen["cmd"][1:]
+
+
+def test_claude_cmd_on_windows_gets_its_system_prompt_in_a_file(monkeypatch, tmp_path):
+    """cmd.exe cuts a .cmd program's argument at its first line break: a many-line system prompt goes in a file."""
+    from dockitchen.backends import claude_cli
+    monkeypatch.setattr(portable, "WINDOWS", True)
+    monkeypatch.setattr(portable, "exe", lambda name: rf"C:\npm\{name}.CMD")
+    argv = claude_cli._argv(["claude", "-p", "--system-prompt", "one\ntwo % \"three\"", "--tools", ""], str(tmp_path))
+    assert argv[:2] == [r"C:\npm\claude.CMD", "-p"] and "--system-prompt" not in argv and argv[-2:] == ["--tools", ""]
+    f = Path(argv[argv.index("--system-prompt-file") + 1])
+    assert f.parent == tmp_path and f.read_text(encoding="utf-8") == "one\ntwo % \"three\""
+    monkeypatch.setattr(portable, "exe", lambda name: rf"C:\bin\{name}.exe")      # a real program gets it as is
+    assert claude_cli._argv(["claude", "--system-prompt", "a\nb"], str(tmp_path))[1:] == ["--system-prompt", "a\nb"]
 
 
 def test_claude_cli_nonzero_raises_with_stderr(monkeypatch):

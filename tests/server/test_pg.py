@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import signal
@@ -12,10 +13,10 @@ from sqlalchemy import create_engine, text
 from dockitchen.server import pg
 
 CHILD = """
-import sys, time
+import os, sys, time
 from pathlib import Path
 from dockitchen.server import pg
-print(pg.start(Path(sys.argv[1])), flush=True)
+print(os.getpid(), pg.start(Path(sys.argv[1])), flush=True)
 time.sleep(600)
 """
 
@@ -59,21 +60,29 @@ def test_killed_serve_postmaster_reused(tmp_path):
     d = tmp_path / "pgdata"
     child = subprocess.Popen([sys.executable, "-c", CHILD, str(d)], stdout=subprocess.PIPE, text=True)
     try:
-        uri = child.stdout.readline().strip()
+        # The pid the child itself sees: on Windows a venv's python.exe is a launcher that runs the interpreter as
+        # its own child, so child.pid is not the process that holds the handle.
+        pid, uri = child.stdout.readline().split()
+        pid = int(pid)
         assert uri
         _query(uri, "create table keep (x int)")
         _query(uri, "insert into keep values (42)")
         postmaster = _postmaster_pid(d)
         child.kill()
         child.wait()
-        assert child.pid in json.loads((d / ".handle_pids.json").read_text())
+        if pid != child.pid:        # the launcher's interpreter, if it outlived the launcher
+            with contextlib.suppress(psutil.NoSuchProcess):
+                inner = psutil.Process(pid)
+                inner.kill()
+                inner.wait(15)
+        assert pid in json.loads((d / ".handle_pids.json").read_text())
         assert psutil.pid_exists(postmaster)
         initdb_marker = (d / "PG_VERSION").stat().st_mtime_ns
         uri2 = pg.start(d)
         assert _postmaster_pid(d) == postmaster
         assert (d / "PG_VERSION").stat().st_mtime_ns == initdb_marker
         assert _query(uri2, "select x from keep") == 42
-        assert child.pid not in json.loads((d / ".handle_pids.json").read_text())
+        assert pid not in json.loads((d / ".handle_pids.json").read_text())
         pg.stop(d)
         # the dead pid was pruned, so ours was the last handle and the postmaster stopped
         end = time.monotonic() + 15

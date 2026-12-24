@@ -5,6 +5,7 @@ the workspace's out/ folder), never a real one."""
 from __future__ import annotations
 
 import json
+import sys
 import time
 
 import pytest
@@ -338,6 +339,8 @@ def test_set_file_means_set(ws, tmp_path):
     assert json.loads(b[1])["record"]["settings"]["description"] == f.read_text()
     from dockitchen.engine.cli import _file_settings, _settings
     assert _file_settings([f"tags={f}"]) == _settings([f"tags={f.read_text()}"])
+    f.write_bytes(b"one\r\ntwo\r\n")                      # saved on Windows: the value has no \r
+    assert _file_settings([f"description={f}"]) == {"description": "one\ntwo\n"}
     bad = jc.run_json(["publish", DOC, "--to", "local", "--dry-run", "--set-file", f"nope={tmp_path}/missing", "--json"], ws.env, ws.root)
     assert bad[0] == 2 and "cannot read" in bad[1] + bad[2]
 
@@ -394,6 +397,8 @@ def test_box_copy_as_markdown_and_bottom_bar(page, box_proc):
     box.get_by_role("button", name="Yes, publish").click()
     page.wait_for_selector(".pubconfirm:has-text('Copied to the clipboard.')")
     text = page.evaluate("() => navigator.clipboard.readText()")
+    if sys.platform == "win32":     # Chromium keeps text on the Windows clipboard with \r\n line ends
+        text = text.replace("\r\n", "\n")
     assert text.startswith("# Long\n\nParagraph 0") and "<!--" not in text
     box.get_by_role("button", name="Full screen").click()
     assert abs(box.bounding_box()["width"] - 1440) <= 1

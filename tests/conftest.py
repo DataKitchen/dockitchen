@@ -14,6 +14,29 @@ os.environ.setdefault("DOCKITCHEN_PERSON_ASKED", "1")
 # tests/serve_proc.py); the welcome's own tests start theirs with `welcome=True`.
 
 
+# CI on Windows sets PYTEST_HANG_DUMPS to a folder: a test still running after HANG_DUMP_AFTER_S has every thread's
+# stack written to <folder>/<xdist worker>.txt, before pytest-timeout ends the worker (its own dump is lost there).
+HANG_DUMP_AFTER_S = 240
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    folder = os.environ.get("PYTEST_HANG_DUMPS")
+    if not folder:
+        yield
+        return
+    import faulthandler
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    with (Path(folder) / f"{os.environ.get('PYTEST_XDIST_WORKER', 'main')}.txt").open("a", encoding="utf-8") as fh:
+        fh.write(f"=== {item.nodeid}\n")
+        fh.flush()
+        faulthandler.dump_traceback_later(HANG_DUMP_AFTER_S, file=fh)
+        try:
+            yield
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+
+
 @pytest.fixture(autouse=True)
 def _no_outside_workspace(monkeypatch):
     """A test never picks up a workspace or a documents folder from the shell that runs pytest."""

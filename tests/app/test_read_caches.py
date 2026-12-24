@@ -8,6 +8,7 @@ rewritten in the same clock tick with the same size, and the parsed-YAML cache n
 from __future__ import annotations
 
 import os
+import sys
 import threading
 
 import pytest
@@ -49,7 +50,10 @@ def ws(engine_env, monkeypatch, tmp_path):
     for name in names:
         _make_doc(name, STEPS)
     docstate.clear_cache()
-    monkeypatch.setattr(docstate, "RACY_NS", 0)     # files written just now may be kept (the racy window has its own test)
+    # Files written just now may be kept (the racy window has its own test). Not 0: Python 3.12's clock on Windows
+    # moves in ticks of about 15 ms and may read a little behind a file's mtime, so a file written just now can look
+    # newer than "now".
+    monkeypatch.setattr(docstate, "RACY_NS", -10**9)
     return names
 
 
@@ -111,6 +115,10 @@ def _state(doc: str) -> dict:
 
 def _same_tick(path, text: str) -> None:
     """Rewrite `path` with `text` (same size) and put its mtime back: a write the mtime cannot tell apart."""
+    if sys.platform == "win32":
+        # Windows has no change time (st_ctime is when the file was made) and a folder listing no inode: nothing a
+        # listing reads tells this write apart, so DocKitchen relies on the racy window (RACY_NS) there
+        pytest.skip("a same-size rewrite with its mtime put back is invisible to a listing on Windows")
     st = os.stat(path)
     path.write_text(text)
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
@@ -301,6 +309,37 @@ def test_skipped_folders_are_not_signed(tmp_path):
     assert not any(n.split("/")[0] in docstate.SKIP for n in names)
 
 
+def test_every_folder_is_signed_when_a_listing_has_no_inodes(tmp_path, monkeypatch):
+    """Windows: os.scandir's stat gives st_ino 0 (and st_dev 0) for every entry. Each folder is still walked, not only
+    the first one met: a change under any of them shows."""
+    import contextlib
+    from types import SimpleNamespace
+    for d in ("a", "b", "c/d"):
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "f.md").write_text("x")
+    real = os.scandir
+
+    class Entry:
+        def __init__(self, e):
+            self._e, self.name, self.path = e, e.name, e.path
+
+        def is_dir(self, **kw):
+            return self._e.is_dir(**kw)
+
+        def stat(self, **kw):
+            st = self._e.stat(**kw)
+            return SimpleNamespace(st_size=st.st_size, st_mtime_ns=st.st_mtime_ns, st_ctime_ns=st.st_ctime_ns,
+                                   st_ino=0, st_dev=0)
+
+    @contextlib.contextmanager
+    def scandir(d):
+        with real(d) as it:
+            yield [Entry(e) for e in it]
+    monkeypatch.setattr(docstate.os, "scandir", scandir)
+    names = {e[0] for e in docstate._entries(tmp_path)[0]}
+    assert {"a/f.md", "b/f.md", "c/d/f.md"} <= names
+
+
 def test_org_pack_file_change_shows(tmp_workspace, monkeypatch):
     """The pack's dockitchen.org.yaml (publish_labels, reviewer_labels, ...) is part of the signature: a same-size
     rewrite with its mtime put back still drops the kept state and canvas."""
@@ -315,7 +354,7 @@ def test_org_pack_file_change_shows(tmp_workspace, monkeypatch):
     (d / "recipe" / "seed.md").write_text("# Brief\n")
     (d / "state.yaml").write_text("default_model: claude-sonnet-5-5\n")
     workspace._load.cache_clear()
-    monkeypatch.setattr(docstate, "RACY_NS", 0)
+    monkeypatch.setattr(docstate, "RACY_NS", -10**9)         # as in `ws`
     docstate.clear_cache()
     calls = {"state": 0, "build": 0}
     real_state, real_build = docstate._state, flow_canvas.build

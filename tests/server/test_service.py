@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import plistlib
-import pwd
 from pathlib import Path
 
 import pytest
@@ -12,6 +11,8 @@ import yaml
 
 from dockitchen.server import cli as server_cli
 from dockitchen.server import service
+
+pwd = pytest.importorskip("pwd", reason="service units are systemd and launchd: POSIX only")
 
 
 def _venv(tmp_path: Path, name: str = "venv") -> Path:

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import pwd
 import socket
 import subprocess
 import sys
@@ -23,6 +22,8 @@ from dockitchen import __version__, portable
 from dockitchen.server import config as server_config
 
 from .conftest import free_port, start_uvicorn, stop_uvicorn
+
+pwd = pytest.importorskip("pwd", reason="POSIX server")
 
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX server")
 
