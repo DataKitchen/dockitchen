@@ -93,7 +93,7 @@ text show them.
 | "pick the warm version" / "go back to sN" | `pick_version` |
 | "rerun from sN" | `replay` (below) |
 | "the brief changed, redo it" / "move this to the blog template" | send the user to the document's **Notes** view (below) |
-| "add this picture" / "make a hero image" / "take that image out" | `add_image` / `make_image` / `remove_image` (below) |
+| "add this picture" / "make a hero image" / "take that image out" | `image_upload` + `add_image` / `make_image` / `remove_image` (below) |
 | "publish it" | `request_publish` (below): a draft; a person publishes it live from the app |
 | "unpublish it", "take it down" | `unpublish` (below): a draft only; a live post is a person's to take down |
 | "cancel that" | `job_cancel` |
@@ -178,9 +178,15 @@ failed. Show the stop as the result gives it, with the choices, and ask the user
 
 ## Images
 
-- `add_image` puts in a picture the user has: an https `url`, or base64 `data` (PNG, JPEG, WebP or GIF), with `alt`
-  text and a `target` (a paragraph such as `p3`, or `img:<name>`). No model call; it answers at once. Through the MCP
-  the base64 form takes an image of about 750 KB at most; for a bigger one ask for a URL.
+- `add_image` puts in a picture the user has (PNG, JPEG, WebP or GIF), with `alt` text and a `target` (a paragraph
+  such as `p3`, or `img:<name>`). No model call; it answers at once. Give it one of `upload`, `url` or `data`:
+  - a file on this machine: call `image_upload` with the `doc` first. It answers an upload id and the exact `curl`
+    command; run it with `FILE` replaced by the picture's path (keep the `@`), then call `add_image` with
+    `upload: <id>`. The link is yours, for that document only, lasts 10 minutes and sends one file of up to 10 MB.
+    Do not read the file or put it in base64 yourself, and do not show the command's token to anyone.
+  - a picture on the web: its https `url`.
+  - `data` (base64) is for very small images only. If you cannot run a command, ask for a URL or point to the app's
+    Image button.
 - `make_image` has the document's image maker draw one from a `description`: a job, and up to the maker's
   `max_calls` model calls, so ask first. `status` names the maker (`image_maker`); a document without one is refused.
 - `remove_image` takes an image or a placeholder out. No model call. Its file stays.

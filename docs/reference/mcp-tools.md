@@ -13,7 +13,7 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 36 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 37 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -36,7 +36,8 @@ It has 36 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `loop` | Review and revise from a step until a condition holds. | `doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`, `version` | no | job with `yes: true` |
 | `replay` | Re-run a step and everything after it. | `doc`, `step`, `stale_only` (optional), `yes`, `version` | no | job with `yes: true` |
 | `pick_version` | Make a step or a named version the document's current one. | `doc`, `version`, `document_version` | no | at once |
-| `add_image` | Put an image you have into the document at the target: give its bytes (data, base64) or an https url. | `doc`, `target`, `alt`, `caption` (optional), `where` (optional), `step` (optional), `url` (optional), `data` (optional), `filename` (optional), `version` | no | at once |
+| `image_upload` | Get a short-lived, single-use link to send a picture on this machine to the server with one curl command, so its bytes never pass through you: answers the upload id and the exact curl command (replace FILE with the picture's path, keep the @). | `doc` | no | at once |
+| `add_image` | Put an image you have into the document at the target: give an upload id from image_upload (a file on this machine), a public https url, or, for very small images only, its bytes (data, base64). | `doc`, `target`, `alt`, `caption` (optional), `where` (optional), `step` (optional), `url` (optional), `data` (optional), `upload` (optional), `filename` (optional), `version` | no | at once |
 | `make_image` | Have the document's image maker draw an image from a description and put it in the document at the target, as the app's Make image does: adds the maker's step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `target`, `description`, `where` (optional), `step` (optional), `version` | no | starts a job |
 | `remove_image` | Take an image (or a Missing image placeholder) out of the document, as the app's Remove image does: an edit step with no model call, at once (answers its step, path and removed). | `doc`, `target`, `step` (optional), `version` | no | at once |
 | `revert` | Take back changes a step made, as the app's Revert paragraph and Revert whole step do: one new revert step with no model call, at once (answers its step and what it reverted). | `doc`, `step`, `paragraphs` (optional), `all` (optional), `version` | no | at once |
@@ -72,13 +73,24 @@ Arguments in more detail:
   placeholder id such as `img:hero` (the image replaces it); `where` (`after` or `replace`) overrides that. `step` is
   the draft you looked at: when it is no longer the current one the tool is refused ("the draft changed") and nothing
   changes.
-- `add_image` takes exactly one of `url` (an https address, at most 2048 characters, that resolves only to public
-  addresses) and `data` (the image file as base64: a PNG, JPEG, WebP or GIF of at most 10 MB; SVG is refused). Line
-  breaks and a `data:image/...;base64,` prefix in `data` are fine. `filename` may be given and is ignored: the type
-  is sniffed from the bytes. Bad base64, an image over the limit, or both or neither of `url` and `data` is refused
-  naming the field. For a big picture `url` is the practical route: base64 makes the message a third larger. `alt` and
+- `add_image` takes exactly one of `upload` (the id `image_upload` answered, once its curl command has sent the file),
+  `url` (an https address, at most 2048 characters, that resolves only to public addresses) and `data` (the image
+  file as base64, for very small images only: a request to the MCP is at most 1 MB). The image is a PNG, JPEG, WebP or
+  GIF of at most 10 MB, by its bytes; SVG is refused. Line breaks and a `data:image/...;base64,` prefix in `data` are
+  fine. `filename` may be given and is ignored: the type is sniffed from the bytes. Bad base64, an image over the
+  limit, or more or none of `upload`, `url` and `data` is refused naming the field. `alt` and
   `caption` go to the command through files. It answers the edit step (`step`, `path`) and `image`, the stored file
   under `images/out/`.
+- `image_upload` is how a picture on the agent's machine reaches the server without passing through the model. It
+  answers `upload` (an id), `url` (`<public_url>/mcp/upload/<id>`), `expires_in_s` (600) and `curl`, the exact command
+  that sends a file there: replace `FILE` with the picture's path, keep the `@`. The command sends the single-use token
+  in the `X-DocKitchen-Upload-Token` header, never in the URL, so no access log records it; the upload route takes no
+  session and no MCP token, only that one. The link is tied to the signed-in person and that one document, lasts 10
+  minutes and sends one file; the server checks the bytes as `add_image` does (10 MB; PNG, JPEG, WebP or GIF; no SVG).
+  Then `add_image` with `upload: <id>` puts it in: someone else, or another document, is refused, and once the image
+  is in the upload is gone (a refused add keeps it for another try until it expires). Unused uploads are deleted. A
+  person has at most 5 links waiting. It needs an agent that can run a command; a chat-only client uses `url`, or the
+  web app's **Image** button.
 - `make_image` runs the document's image maker: the template's `image_maker`, else `defaults.image_maker` in the
   workspace file or org pack (`status` shows it as `image_maker`). A document with none fails the job with "this
   document has no image maker". One run may make up to the maker's `max_calls` model calls. A maker from the
@@ -97,7 +109,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 40 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 41 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |

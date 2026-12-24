@@ -102,9 +102,17 @@ def _check_model_credential(session, now: dt.datetime, cfg: ServerConfig) -> Non
     settings_models.check_model_credential(session, now, cfg)
 
 
+def delete_stale_uploads(session: Session, now: dt.datetime, cfg: ServerConfig) -> None:  # noqa: ARG001
+    """Image upload links past their ten minutes, sent or not (0.6.2): every upload call sweeps them too; this catches
+    the ones left when nobody called again."""
+    from dockitchen import uploads
+    uploads.sweep(cfg.workspace, now.timestamp())
+
+
 JOBS: list[Callable[[Session, dt.datetime, ServerConfig], None]] = [
     delete_unused_clients, delete_expired_codes, delete_dead_tokens, prune_sessions,
     warn_expiring_pats, audit.delete_old_audit, settings_models.warn_expiring_subscription, _check_model_credential, expire_join_requests,
+    delete_stale_uploads,
 ]
 
 

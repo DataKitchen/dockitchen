@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -36,7 +37,7 @@ from typing import Callable
 
 import yaml
 
-from dockitchen import images_store, jobs, portable
+from dockitchen import images_store, jobs, portable, uploads
 from dockitchen.engine.ids import STEP_RE
 from dockitchen.engine.templates_lib import check_schema
 
@@ -57,6 +58,7 @@ DATE = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 UNTIL = r"^[A-Za-z0-9_][A-Za-z0-9_<>=.:]{0,63}$"     # ai_score<0.3, score>=8:rubric, no_high_points
 THEN = r"^(?:review|none|loop:[A-Za-z0-9_<>=.:]{1,64})$"
 HTTPS = r"^https://[^\s\x00-\x1f\x7f]+$"         # an image's URL: https, one line (add-image checks the host)
+UPLOAD = r"^u[A-Za-z0-9_-]{16}$"                 # an upload id (uploads.ID_RE)
 URL_MAX = 2048
 ALT_MAX = 1000              # characters in an image's description (as the app's Add image)
 CAPTION_MAX = 2000
@@ -205,9 +207,9 @@ def _comment_list(a: dict) -> list[list[str]]:
 
 
 def _add_image(a: dict) -> list[list[str]]:
-    if ("url" in a) == ("data" in a):
-        raise ArgError("arguments: give the image as url or data, not both and not neither")
-    source = "--file={file:image.bin}" if "data" in a else f"--url={a['url']}"
+    if sum(k in a for k in ("url", "data", "upload")) != 1:
+        raise ArgError("arguments: give the image as one of url, data or upload, not more and not none")
+    source = f"--url={a['url']}" if "url" in a else "--file={file:image.bin}"   # an upload's bytes: `_call` adds them
     return [["add-image", a["doc"], f"--target={a['target']}", source, "--alt-file={file:alt.txt}",
              *(["--caption-file={file:caption.txt}"] if a.get("caption") else []), *_opt("where", a.get("where")),
              *_opt("after", a.get("step"))]]
@@ -658,17 +660,28 @@ _TOOLS = [
     Tool("pick_version", "Make a step or a named version the document's current one.",
          _obj({"doc": A_DOC, "version": _s(VERSION, "a step id or a version's name")}, ("doc", "version")),
          lambda a: [["checkout", a["doc"], a["version"]]], job=False, read_only=False),
-    Tool("add_image", "Put an image you have into the document at the target: give its bytes (data, base64) or an "
-         "https url. Like the app's Add image: no model call; the image is stored under images/out/ and an edit step "
+    Tool("image_upload", "Get a short-lived, single-use link to send a picture on this machine to the server with "
+         "one curl command, so its bytes never pass through you: answers the upload id and the exact curl command "
+         "(replace FILE with the picture's path, keep the @). Run it, then call add_image with upload: <id>. The link "
+         "is for you and this one document, lasts 10 minutes and sends one file: PNG, JPEG, WebP or GIF up to 10 MB "
+         "(SVG is refused). No model call. Without a way to run a command, use add_image's url, or the app.",
+         _obj({"doc": A_DOC}, ("doc",)), lambda a: [], job=False, read_only=False),
+    Tool("add_image", "Put an image you have into the document at the target: give an upload id from image_upload "
+         "(a file on this machine), a public https url, or, for very small images only, its bytes (data, base64). "
+         "Like the app's Add image: no model call; the image is stored under images/out/ and an edit step "
          "puts it in the current draft at once (answers its step, path and image). PNG, JPEG, WebP or GIF up to 10 MB; "
          "SVG is refused.",
          _obj({"doc": A_DOC, "target": A_TARGET, "alt": _text("what the image shows (its alt text)", ALT_MAX),
                "caption": _text("a caption under the image", CAPTION_MAX), "where": A_WHERE, "step": A_SHOWN,
                "url": {"type": "string", "pattern": HTTPS, "maxLength": URL_MAX,
-                       "description": "a public https address of the image (give url or data)"},
+                       "description": "a public https address of the image (give one of url, data or upload)"},
                "data": {"type": "string", "minLength": 1, "maxLength": DATA_MAX,
-                        "description": "the image file's bytes, base64 (give url or data; a data: URL prefix and "
-                                       "line breaks are fine). For a big picture, url is the practical route"},
+                        "description": "very small images only: the image file's bytes, base64 (a data: URL prefix "
+                                       "and line breaks are fine). For a file on this machine use upload; for one "
+                                       "on the web, url"},
+               "upload": {"type": "string", "pattern": UPLOAD,
+                          "description": "the id image_upload answered, once its curl command has sent the file "
+                                         "(give one of url, data or upload)"},
                "filename": {"type": "string", "maxLength": 255,
                             "description": "the file's name (optional, ignored: the type is sniffed from the bytes)"}},
               ("doc", "target", "alt")),
@@ -784,7 +797,7 @@ _TOOLS = [
 ]
 
 VERSION_OPTIONAL = ("claim", "unclaim", "comment_reply", "comment_resolve")     # change no text: a version is checked when given
-VERSION_FREE = ("new_document", "comment_add", "job_cancel", "unpublish")      # a write with no existing document to version (C11), a note, and taking a page down (it changes no text)
+VERSION_FREE = ("new_document", "comment_add", "job_cancel", "unpublish", "image_upload")      # a write with no existing document to version (C11), a note, taking a page down (it changes no text), and an upload link
 
 
 def _add_versions() -> None:
@@ -1020,6 +1033,8 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
         check(tool, arguments, versioned)
         if name == "open_document":
             return result(_open_document(arguments, root, public_url))
+        if name == "image_upload":
+            return result(_image_upload(arguments, root, requester, public_url))
         doc = arguments.get("doc")
         if table is not None and tool.job and arguments.get("yes", True) and doc is not None:
             # A document with a live job is busy: the executor says so (who, since when), which is more use than "changed
@@ -1067,6 +1082,8 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
         except jobs.JobError as e:
             return result(_error(str(e)))
         return result({**started, "next": "poll job_status until it is done or failed, then read job_result"})
+    if name == "add_image" and "upload" in arguments:
+        return result(_add_from_upload(arguments, root, requester, calls, files))
     obj: dict = {}
     for argv in calls:
         try:
@@ -1081,6 +1098,53 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
                "draft_note": f"draft on this document makes about {n} model call{'s' if n != 1 else ''}: the draft "
                              "and the template's automatic reviews. Say so before you call draft."}
     return result(obj)
+
+
+def _account(requester) -> str:
+    return requester.key if requester is not None else ""
+
+
+def _image_upload(arguments: dict, root: Path, requester, public_url: str) -> dict:
+    """`image_upload`: a new upload link for the caller on the document, and the curl command that sends a file to
+    it. The token travels in a header, never in the URL, so no access log records it."""
+    doc = arguments["doc"]
+    if requester is None or not _account(requester):
+        return _error("image_upload needs a signed-in account on a DocKitchen server")
+    if not public_url:
+        return _error("this instance has no public address to upload to")
+    if _main(_folder(root, doc)) is None:
+        return _error(f"no document {doc}")
+    try:
+        made = uploads.create(root, doc, _account(requester))
+    except uploads.UploadError as e:
+        return _error(str(e))
+    url = public_url.rstrip("/") + uploads.PATH + made["id"]
+    curl = " ".join(["curl", "-sS", "-X", "PUT", "-H", shlex.quote(f"{uploads.TOKEN_HEADER}: {made['token']}"),
+                     "-H", shlex.quote("Content-Type: application/octet-stream"), "--data-binary", "@FILE",
+                     shlex.quote(url)])
+    return {"code": 0, "upload": made["id"], "url": url, "expires_in_s": made["expires_in_s"], "curl": curl,
+            "next": f"run the curl command with FILE replaced by the picture's path (keep the @), then call add_image "
+                    f"with upload: {made['id']} within {made['expires_in_s'] // 60} minutes. The link sends one file."}
+
+
+def _add_from_upload(arguments: dict, root: Path, requester, calls: list[list[str]], files: dict) -> dict:
+    """`add_image` with `upload`: the bytes the caller sent to that link, for this document only, then the same
+    `add-image` command as `data`. The upload is used up once the image is in; a refused add leaves it for another
+    try until it expires."""
+    try:
+        with uploads.claimed(root, arguments["upload"], arguments["doc"], _account(requester)) as claim:
+            obj: dict = {}
+            for argv in calls:
+                try:
+                    obj = run_sync(argv, root, {**files, "image.bin": claim.data}, requester)
+                except (ArgError, OSError) as e:
+                    obj = _error(str(e))
+                if "error" in obj:
+                    claim.keep()
+                    break
+            return obj
+    except uploads.UploadError as e:
+        return _error(f"arguments.upload: {e}")
 
 
 def _job_tool(name: str, job: str, root: Path, requester, table) -> dict:

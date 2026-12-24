@@ -188,7 +188,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     from starlette.exceptions import HTTPException
 
     from dockitchen import __version__
-    from dockitchen.server import gate, google, mcp_http, middleware, ratelimit, signin, web
+    from dockitchen.server import gate, google, mcp_http, middleware, ratelimit, signin, uploads_http, web
     from dockitchen.server.oauth import metadata as oauth_metadata
     from dockitchen.server.oauth import routes as oauth_routes
     from dockitchen.server.oauth.server import AuthorizationServer
@@ -244,6 +244,7 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
     oauth_metadata.mount(app, cfg)
     oauth_routes.mount(app, cfg, oauth_server)
     web.mount_app_routes(app, cfg)       # the web app's API, pages and /static (Task 16)
+    uploads_http.mount(app, cfg.workspace)       # PUT /mcp/upload/<id>: image_upload's link (0.6.2)
     # The MCP at "", after every web route (and /static): the router's fallback, so it stays behind every
     # route whenever that route is added (a Mount at "" would shadow routes added after it).
     app.router.default = mcp_http.McpOnly(mcp_app, app.router.not_found)

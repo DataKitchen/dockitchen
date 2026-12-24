@@ -10,6 +10,13 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   person's name. The same from chat is the MCP tool `comment_reopen` (`doc`, `id`, `hint`, `version`; the hint goes
   through a file), and from the command line `dockitchen comment reopen <doc> <id> --hint|--hint-file`. The server
   now has 36 tools.
+- New: MCP `image_upload` sends a picture on the agent's machine to the server without passing its bytes through the
+  model. It answers an upload id and the exact curl command; the agent runs it, then calls `add_image` with
+  `upload: <id>` (beside `data` and `url`; `alt`, `caption`, `where`, the version check and the edit step are
+  unchanged). The link is tied to the signed-in person and that one document, lasts 10 minutes and sends one file:
+  PNG, JPEG, WebP or GIF up to 10 MB by its bytes, no SVG. The single-use token travels in a header, never in the URL,
+  so no access log records it; unused uploads are deleted. `data` is now described as for very small images only.
+  Agents that cannot run a command still use `url` or the web app. The server now has 37 tools.
 - Fixed: a data refresh (a document event, a job ending) no longer sends the open box back to its first tab; the tab
   you were on (such as **Changes in this step**) stays open.
 - Fixed: a reviewer with `web: true` could answer from memory without one search. Its prompt now tells it to look up
