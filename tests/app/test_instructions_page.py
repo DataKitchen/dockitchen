@@ -206,12 +206,14 @@ def test_workspace_section_is_last_and_text_only(page, own):
     data["instructions"] = "ws.html"
     (fx.root / FILE).write_text(yaml.safe_dump(data))
     guide(page, proc, "/instructions#workspace")
-    page.wait_for_selector(".iguide section#workspace h2.ws-instr")
-    assert page.locator(".itoc a").all_inner_texts() == NAV + ["In this workspace"]
-    assert page.evaluate("() => [...document.querySelectorAll('.iguide > section')].map((s) => s.id)") == TOPICS + ["workspace"]
-    sec = page.locator("section#workspace")
     # The test writes the workspace file just before loading the page, so the file watcher can redraw the page once
-    # more after it loads: wait for the section's text rather than read it once.
+    # more after it loads: wait for each part rather than read it once.
+    page.wait_for_selector(".iguide section#workspace h2.ws-instr")
+    page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll('.itoc a')].map((a) => a.textContent))"
+                           " === JSON.stringify(want)", arg=NAV + ["In this workspace"])
+    page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll('.iguide > section')].map((s) => s.id))"
+                           " === JSON.stringify(want)", arg=TOPICS + ["workspace"])
+    sec = page.locator("section#workspace")
     page.wait_for_function("() => [...document.querySelectorAll('section#workspace h3')].map((h) => h.textContent)"
                            ".join() === 'Our rules'")
     assert sec.locator("h3").all_inner_texts() == ["Our rules"]
