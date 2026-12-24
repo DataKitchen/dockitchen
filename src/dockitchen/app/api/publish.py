@@ -308,7 +308,7 @@ def _publish_in_serve(req: Request, executor, doc: str, target: str, step: str, 
         raise ApiError(403, "a publish needs the account that asks for it")
     with req.server.sessionmaker() as session:
         out = serve_publish.publish_now(session, executor, doc, bridge.check("step", version), target, requester,
-                                        step=step, head=head, settings=settings)
+                                        step=step, head=head, settings=settings, person=True)
     events.publish("jobs")
     return out
 

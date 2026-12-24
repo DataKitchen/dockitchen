@@ -342,7 +342,7 @@ def test_webhook_secret_outside_publish_prefix_refused(served, monkeypatch):
         step, sha = publish.pinned(DOC, None)
         calls, files = publish.calls_for(DOC, step, "leaky", {}, sha)
         ex.submit(jobs.JobRequest(tool="publish", doc=DOC, calls=calls, files=files, requester=me, backend="",
-                                  estimate_calls=0))
+                                  estimate_calls=0, person=True))      # the box's job: a person asked
         row = wait_done(s)
         assert row.status == "failed" and "PUBLISH_" in (row.error or ""), (row.status, row.error)
     finally:

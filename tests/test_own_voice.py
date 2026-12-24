@@ -137,3 +137,35 @@ def test_template_lock_in_snapshot_and_choices(ws, capsys):
     assert run(capsys, "new", "d11", "--template", "post", "--input", "title=T")[0] == 0
     assert tl.read_snapshot("d11").voice_locked is True
     assert "writers/mine" in tl.voice_choices()
+
+
+def test_add_persona_respects_the_lock(ws, capsys):
+    """0.6.2 review: `add --persona` on a writing step is the voice too, and a locked template refuses another."""
+    _lock(ws)
+    assert run(capsys, "new", "d12", "--template", "post", "--input", "title=T")[0] == 0
+    code, out = run(capsys, "add", "d12", "draft", "--scope=document", "--body", "x", "--persona", "writers/mine")
+    assert code == 2 and "locks its voice" in out
+    assert not [s for s in list_steps("d12") if s.action == "draft"]
+    st = _draft(capsys, "d12", "--persona", "writers/house")
+    assert st.persona == "writers/house"
+
+
+def test_a_version_voice_respects_the_lock(ws, capsys):
+    """0.6.2 review: a branch's version voice becomes its writer, so a locked template refuses another at plan time."""
+    from dockitchen.engine import branches
+    _lock(ws)
+    assert run(capsys, "new", "d13", "--template", "post", "--input", "title=T")[0] == 0
+    vs = [branches.Version("short", "", "Make it short.", voice="writers/mine"),
+          branches.Version("long", "", "Make it long.")]
+    with pytest.raises(ValueError, match="locks its voice"):
+        branches.plan_branch("d13", "seed", vs)
+    ok = [branches.Version("short", "", "Make it short.", voice="writers/house"), vs[1]]
+    assert branches.plan_branch("d13", "seed", ok).versions[0].voice == "writers/house"      # the lock's own voice
+
+
+def test_a_draft_that_does_not_save_records_no_voice(ws, capsys):
+    """0.6.2 review: `add draft --voice` writes the voice to state.yaml only once its step is saved."""
+    assert run(capsys, "new", "d14", "--template", "post", "--input", "title=T")[0] == 0
+    code, out = run(capsys, "add", "d14", "draft", "--scope=paragraph", "--body", "x", "--voice", "writers/mine")
+    assert code != 0, out
+    assert "voice" not in _state("d14")

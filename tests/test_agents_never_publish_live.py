@@ -250,3 +250,56 @@ def test_running_a_publish_step_as_a_model_step_is_refused(ws):
     code, _, text = run(ws, AGENT, "run", jc.DOC, added["step"])
     assert code == 2 and "publish step" in text, text
     assert not (ws.root / "site" / "pages" / f"{jc.DOC}.md").exists()
+
+
+# ---- a version's live page (0.6.2 review): the main trail's draft never lands on it, whatever slug it names
+
+def _live_version_page(f, slug: str) -> str:
+    """A version `short` publishing as `slug`, live on the site (its page has no `draft`)."""
+    hf = f.docs / jc.DOC / "heads.yaml"
+    data = yaml.safe_load(hf.read_text()) if hf.is_file() else {}
+    data.setdefault("heads", {})["short"] = {"step": "s009", "label": "Short", "slug": slug, "trail": ["s009"]}
+    hf.write_text(yaml.safe_dump(data))
+    p = f.root / "site" / "pages" / f"{slug}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    text = f"---\ntitle: Short\ndate: 2026-12-20\ndoc: {jc.DOC}\n---\n\nThe live short version.\n"
+    p.write_text(text)
+    return text
+
+
+def test_main_trail_publish_under_a_versions_slug_is_refused(ws):
+    live = _live_version_page(ws, "alpha-short")
+    code, _, text = run(ws, AGENT, "publish", jc.DOC, "--to", "web", "--set", "slug=alpha-short")
+    assert code != 0, text
+    assert "the Short version's" in text
+    assert (ws.root / "site" / "pages" / "alpha-short.md").read_text() == live
+
+
+def test_agent_draft_over_a_live_page_is_refused_by_the_gate(ws):
+    page_text = _live_version_page(ws, "alpha-short")
+    hf = ws.docs / jc.DOC / "heads.yaml"
+    data = yaml.safe_load(hf.read_text())
+    data["heads"].pop("short")                      # no version claims the slug: only the page shows it is live
+    hf.write_text(yaml.safe_dump(data))
+    code, _, text = run(ws, AGENT, "publish", jc.DOC, "--to", "web", "--set", "slug=alpha-short")
+    assert code == 2, text
+    assert "is live" in text and "Publish box" in text
+    assert (ws.root / "site" / "pages" / "alpha-short.md").read_text() == page_text
+
+
+def test_agent_may_replace_its_own_draft_page(ws):
+    assert run(ws, AGENT, "publish", jc.DOC, "--to", "web")[0] == 0
+    code, _, text = run(ws, AGENT, "publish", jc.DOC, "--to", "web")
+    assert code == 0, text
+    assert front(page(ws))["draft"] is True
+
+
+def test_the_gate_sees_a_live_page_before_queueing(ws, monkeypatch):
+    _live_version_page(ws, "alpha-short")
+    monkeypatch.chdir(ws.root)
+    for k, v in ws.env.items():
+        monkeypatch.setenv(k, v)
+    resolved = {"slug": "alpha-short", "date": "2026-12-20"}
+    assert live_gate.live_page("website", None, resolved) == "site/pages/alpha-short.md"
+    assert live_gate.agent_problem(jc.DOC, "web", "Web", "website", {}, resolved) == live_gate.live_post("Web")
+    assert live_gate.live_page("website", None, {"slug": "nothing-here"}) is None

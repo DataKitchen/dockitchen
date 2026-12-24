@@ -132,6 +132,34 @@ def create(root: Path, doc: str, account: str, now: float | None = None) -> dict
     return {"id": upload_id, "token": token, "expires_in_s": TTL_S}
 
 
+def _verify(d: Path, upload_id: str, token: str, now: float) -> dict:
+    """The upload's record when `token` is its token and it may still be sent to; the caller holds `_LOCK`.
+    UploadError 403 (no such upload, or the wrong token), 410 expired, 409 already used."""
+    if not isinstance(upload_id, str) or not ID_RE.fullmatch(upload_id):
+        raise UploadError("not a valid upload address or token", 403)
+    meta = _load(d, upload_id)
+    expected = meta.get("token_sha256") if meta else None
+    # always compare, so a missing upload and a wrong token take the same time
+    ok = hmac.compare_digest(_hash(token if isinstance(token, str) else ""),
+                             expected if isinstance(expected, str) else "0" * 64)
+    if meta is None or not ok:
+        raise UploadError("not a valid upload address or token", 403)
+    if float(meta.get("expires", 0)) <= now:
+        _remove(d, upload_id)
+        raise UploadError("this upload link has expired: ask image_upload for a new one", 410)
+    if meta.get("received"):
+        raise UploadError("this upload link was already used: ask image_upload for a new one", 409)
+    return meta
+
+
+def check(root: Path, upload_id: str, token: str, now: float | None = None) -> None:
+    """May `token` send to upload `upload_id` now? The route asks before it reads a byte of the body, so a request
+    with no valid token costs no memory. UploadError as `receive`'s (403, 410, 409)."""
+    now = time.time() if now is None else now
+    with _LOCK:
+        _verify(_dir(root), upload_id, token, now)
+
+
 def receive(root: Path, upload_id: str, token: str, data: bytes, now: float | None = None) -> dict:
     """Store the bytes sent to upload `upload_id` with `token`: `{id, type, bytes}`. UploadError (403 not a valid
     address or token, 410 expired, 409 already used, 413 too large, 415 not an accepted image). A refused image does
@@ -140,18 +168,7 @@ def receive(root: Path, upload_id: str, token: str, data: bytes, now: float | No
     now = time.time() if now is None else now
     with _LOCK:
         d = _dir(root)
-        meta = _load(d, upload_id)
-        expected = meta.get("token_sha256") if meta else None
-        # always compare, so a missing upload and a wrong token take the same time
-        ok = hmac.compare_digest(_hash(token if isinstance(token, str) else ""),
-                                 expected if isinstance(expected, str) else "0" * 64)
-        if meta is None or not ok:
-            raise UploadError("not a valid upload address or token", 403)
-        if float(meta.get("expires", 0)) <= now:
-            _remove(d, upload_id)
-            raise UploadError("this upload link has expired: ask image_upload for a new one", 410)
-        if meta.get("received"):
-            raise UploadError("this upload link was already used: ask image_upload for a new one", 409)
+        meta = _verify(d, upload_id, token, now)
         if len(data) > images_store.MAX_IMAGE_BYTES:
             raise UploadError(f"the image is larger than {images_store._mb(images_store.MAX_IMAGE_BYTES)}", 413)
         kind = images_store.sniff_type(data)

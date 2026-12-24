@@ -6,7 +6,7 @@ Who is a person:
 - the web app's Publish box and Unpublish (a signed-in browser session): the server's executor gives those jobs
   `ENV` (and only those: a job MCP asked for never has it, whatever the server's own environment holds);
 - a yes at the terminal's prompt (`person`): only when standard input and standard error are both a terminal, and
-  never inside a server or a job it runs, so a command an agent runs (its input is a pipe) cannot answer;
+  never inside a server or a job it runs;
 - a queued request (`publish-queue request`) that a person made records `asked_by_person: true`, and the queue
   publishes it live when it runs.
 
@@ -16,11 +16,15 @@ queued. For an agent, a publish:
 - asking for a live one (`draft: false` in the request) is refused (`LIVE_REFUSED`);
 - to a destination that cannot hold a draft (`can_draft`) is refused (`no_drafts`);
 - over a post that is live on that destination is refused (`live_post`): a draft would take it down or change it;
+  so is one whose page is already there and live (`live_page`), such as a version's page under the slug it names;
 - otherwise goes up with `draft: true`, which the website destinations write into the page's front matter (the site
   leaves it out) and published.json records, with `DRAFT_NOTE` in the result.
 
 An unpublish of a live post by an agent is refused (`UNPUBLISH_REFUSED`); a draft an agent made it may take down.
 On a server, a refusal of an MCP request is written to the audit log (`publish_refused`, `unpublish_refused`).
+
+The gate is enforced for MCP and for the jobs a server runs. On a laptop or in CI it is not: an agent running commands
+in a person's own shell acts as that person, and can set `ENV`, write `asked_by_person`, or fake a terminal.
 
 The backstop is the publish step itself (engine/cli._publish_step): whatever path reached it, a publish with no person
 behind it is a draft, so a request that slips past an earlier check still never goes live.
@@ -163,6 +167,24 @@ def live_record(doc: str, key: str) -> dict | None:
     return None
 
 
+def live_page(publisher: str, document, settings: dict) -> str | None:
+    """The page this publish would write, when it is already there and live (a bundled or installed destination that
+    says where it writes: `live_page`); else None. This catches a page another version made live under the slug a
+    publish names, which published.json's key for this publish does not show. A workspace's own publisher file is
+    never run to ask."""
+    from dockitchen.workspace import current
+    try:
+        s = current()
+        if s is not None and publisher in dict(s.publishers):
+            return None
+        from dockitchen.plugins import registry
+        obj = registry.find("destination", publisher).obj
+    except Exception:  # noqa: BLE001 - a destination that cannot be found writes nothing
+        return None
+    fn = getattr(obj, "live_page", None)
+    return fn(document, settings) if callable(fn) else None
+
+
 def record_key(publisher: str, target: str, settings: dict) -> str:
     """The published.json key a publish with these (resolved) settings records (engine/cli._publish_step)."""
     from dockitchen.unpublish import site_key
@@ -170,14 +192,22 @@ def record_key(publisher: str, target: str, settings: dict) -> str:
     return base + (f"@{settings['head']}" if settings.get("head") else "")
 
 
-def agent_problem(doc: str, target: str, label: str, publisher: str, asked: dict | None, resolved: dict) -> str | None:
+def _over_live(doc: str, target: str, publisher: str, resolved: dict, document=None) -> bool:
+    """Would this publish change something live: this document's live post there, or a live page in its place?"""
+    return (live_record(doc, record_key(publisher, target, resolved)) is not None
+            or live_page(publisher, document, resolved) is not None)
+
+
+def agent_problem(doc: str, target: str, label: str, publisher: str, asked: dict | None, resolved: dict,
+                  document=None) -> str | None:
     """Why an agent may not make this publish (`asked`: the request's own settings; `resolved`: with the
-    destination's and the template's), or None: it goes up as a draft."""
+    destination's and the template's; `document`: the text it publishes, when known), or None: it goes up as a
+    draft."""
     if asks_live(asked):
         return LIVE_REFUSED
     if not can_draft(publisher):
         return no_drafts(label)
-    if live_record(doc, record_key(publisher, target, resolved)) is not None:
+    if _over_live(doc, target, publisher, resolved, document):
         return live_post(label)
     return None
 
@@ -187,7 +217,7 @@ class Refused(Exception):
 
 
 def check(doc: str, target: str, label: str, publisher: str, asked: dict | None, resolved: dict,
-          question: str) -> bool:
+          question: str, document=None) -> bool:
     """Who is behind this publish of `doc` to `target` (`asked`: the request's own settings; `resolved`: with the
     destination's and the template's). True: a person (the app's button, or a yes to `question` at the terminal),
     so it publishes as its settings say. False: an agent's publish, which goes up as a draft (the caller sets
@@ -195,11 +225,11 @@ def check(doc: str, target: str, label: str, publisher: str, asked: dict | None,
     if person_asked():
         return True
     draft = is_draft(resolved)
-    over_live = live_record(doc, record_key(publisher, target, resolved)) is not None
+    over_live = _over_live(doc, target, publisher, resolved, document)
     if (not draft or over_live) and can_prompt():
         if ask(question if not draft else f"{doc} is live on {label}: put this draft in its place?"):
             return True
-    problem = agent_problem(doc, target, label, publisher, asked, resolved)
+    problem = agent_problem(doc, target, label, publisher, asked, resolved, document)
     if problem:
         raise Refused(problem)
     return False

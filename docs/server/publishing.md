@@ -33,6 +33,10 @@ A personal access token or an OAuth token reaches only `/mcp`; the web app's rou
 so a token cannot press Publish. A pack's own publisher that can make drafts says so with `DRAFTS = True` at the top of
 its file and writes the post as a draft when `draft` is `true`; until it does, agents cannot publish to it at all.
 
+Where this holds: the server enforces it for MCP and for the jobs it runs. On a laptop or in CI it does not. There, an
+agent that can run commands in your shell acts as you: it can set the marks a person's publish carries, or answer the
+terminal's prompt, so nothing stops it publishing live. Give an agent the MCP tools, not your shell, when it must not.
+
 ## Command destinations
 
 A destination with `how: command` runs a program with the document on its standard input:

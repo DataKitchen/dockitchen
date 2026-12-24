@@ -172,7 +172,7 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
                     raise ApiError(400, f"{m.group(0)} names a file this job was not given")
     served = executor()
     if served is not None:
-        return _submit_job(*served, tool, doc, calls, files, estimate_calls, stop_on)
+        return _submit_job(*served, tool, doc, calls, files, estimate_calls, stop_on, person)
     try:
         return jobs.start(root(), tool, doc, calls, files, estimate_calls, stop_on, current_requester.get(),
                           person=person)
@@ -184,7 +184,7 @@ def start_job(tool: str, doc: str | None, calls: list[list[str]], files: dict[st
 
 
 def _submit_job(ex, backend: str, tool: str, doc: str | None, calls: list[list[str]], files: dict[str, str],
-                estimate_calls: int | None, stop_on: int) -> dict:
+                estimate_calls: int | None, stop_on: int, person: bool = False) -> dict:
     """The server's way: a `JobRequest` for the resolved backend, asked by the signed-in account, to the executor.
     A busy document is 409 with the busy answer (`{"error": line, "busy": true, "by", "via", "action", "job", ...}`),
     a budget that does not allow it 429."""
@@ -200,7 +200,7 @@ def _submit_job(ex, backend: str, tool: str, doc: str | None, calls: list[list[s
                 raise ApiError(409, f"job {live} is still running on {doc}", job=live)
             raise ApiError(409, answer["line"], **{k: v for k, v in answer.items() if k != "line"})
     req = jobs.JobRequest(tool=tool, doc=doc, calls=calls, files=files, requester=requester, backend=backend,
-                          estimate_calls=estimate_calls or 0, stop_on=stop_on)
+                          estimate_calls=estimate_calls or 0, stop_on=stop_on, person=person)
     try:
         started = ex.submit(req)
     except Busy as e:

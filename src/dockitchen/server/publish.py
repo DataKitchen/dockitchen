@@ -85,11 +85,12 @@ def unpublish_call(doc: str, target: str, head: str | None = None) -> list[str]:
     return ["unpublish", doc, f"--from={target}", *([f"--head={head}"] if head else [])]
 
 
-def unpublish_now(session, executor, doc: str, target: str, requester: Requester, *, head: str | None = None) -> dict:
+def unpublish_now(session, executor, doc: str, target: str, requester: Requester, *, head: str | None = None,
+                  person: bool = False) -> dict:
     """Unpublish `doc` from `target` at once, as a job asked by `requester`, with its `unpublish` audit row:
     `{job, status, doc, position, target, head}`. A busy document is 409, a budget 429."""
     req = jobs.JobRequest(tool=UNPUBLISH, doc=doc, calls=[unpublish_call(doc, target, head)], files={},
-                          requester=requester, backend="", estimate_calls=0)
+                          requester=requester, backend="", estimate_calls=0, person=person)
     try:
         out = _submit(session, executor, req, {"doc": doc, "target": target, **({"head": head} if head else {})},
                       action="unpublish")
@@ -113,7 +114,8 @@ def check_version(doc: str, version: str) -> None:
 
 
 def publish_now(session, executor, doc: str, version: str | None, target: str, requester: Requester, *,
-                step: str | None = None, head: str | None = None, settings: dict | None = None) -> dict:
+                step: str | None = None, head: str | None = None, settings: dict | None = None,
+                person: bool = False) -> dict:
     """Publish `doc` to `target` at once, as a job asked by `requester`: `{queued: False, job, status, doc, position,
     target, step, head}`. `version` is the document version the caller read (`main`'s step): stale is a 409 that
     changes nothing. `step` is what the caller was shown (default `main`'s); a busy document is 409, a budget 429."""
@@ -122,7 +124,7 @@ def publish_now(session, executor, doc: str, version: str | None, target: str, r
     step, sha = pinned(doc, step)
     calls, files = calls_for(doc, step, target, settings or {}, sha)
     req = jobs.JobRequest(tool="publish", doc=doc, calls=calls, files=files, requester=requester, backend="",
-                          estimate_calls=0)
+                          estimate_calls=0, person=person)
     try:
         out = _submit(session, executor, req, {**_record(req, target, step), **({"head": head} if head else {})})
     except Busy as e:

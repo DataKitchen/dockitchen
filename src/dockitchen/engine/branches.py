@@ -353,6 +353,19 @@ def _stuck_steps(doc: str, start: str, names) -> dict:
             and s.extra["version"] not in hs and s.action == "revise"}
 
 
+def _check_voices(doc: str, versions: list[Version]) -> None:
+    """A template that locks its voice takes no other voice for a version either (0.6.2): ValueError naming it."""
+    from dockitchen.engine.cli import BadInput, _check_pick, _locked_voice, _template_of     # late: cli imports this
+    tmpl = _template_of(doc)
+    locked = _locked_voice(tmpl)
+    for v in versions:
+        if locked and v.voice and v.voice != locked:
+            try:
+                _check_pick(v.voice, tmpl)
+            except BadInput as e:
+                raise ValueError(f"version {v.name!r}: {e}") from None
+
+
 def plan_branch(doc: str, start: str, versions: list[Version], then=None, pick: Optional[str] = None,
                 resume: bool = False) -> BranchPlan:
     """`resume`: finish an earlier run of this same branch that stopped (its versions made so far keep their heads
@@ -388,6 +401,7 @@ def plan_branch(doc: str, start: str, versions: list[Version], then=None, pick: 
     pick = LEGACY_PICKS.get(pick, pick)
     if pick not in PICKS:
         raise ValueError(f"pick must be human or judge, got {pick!r}")
+    _check_voices(doc, versions)
     if latest_document(doc, start) is None:
         raise ValueError(f"step {start} has no document yet; run it first")
     from dockitchen.engine.templates_lib import TemplateError

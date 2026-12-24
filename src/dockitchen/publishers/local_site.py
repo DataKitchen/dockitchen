@@ -120,6 +120,9 @@ class LocalSiteDestination(WebsiteDestination):
     def preview(self, doc, settings: dict) -> str:
         return super().preview(doc, _with_defaults(settings))
 
+    def live_page(self, doc, settings: dict) -> str | None:
+        return super().live_page(doc, _with_defaults(settings))
+
     def page(self, doc, settings: dict):
         return super().page(doc, _with_defaults(settings))
 

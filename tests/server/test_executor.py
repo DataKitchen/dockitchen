@@ -961,3 +961,14 @@ def test_a_budget_that_refuses_the_matching_at_claim_ends_it_failed(mk, ws, cloc
 def test_a_draft_job_over_budget_at_claim_still_waits(mk, ws, clock):
     """Only the matching job ends at a refused claim; any other job stays queued, as before."""
     test_executor_leaves_row_queued_when_claim_is_over_budget(mk, ws, clock)
+
+
+def test_publish_env_marks_a_person_only_from_the_jobs_flag(mk):
+    """0.6.2 review: the app's account (`via: app`) is not a person's mark; job.json's `person` is (the Publish box)."""
+    from dockitchen import live_gate
+    ex = mk()
+    app = dataclasses.replace(ME, via="app")
+    assert live_gate.ENV not in ex._publish_env({"tool": "publish"}, app)          # a re-run of an agent's job
+    assert ex._publish_env({"tool": "publish", "person": True}, app)[live_gate.ENV] == "1"
+    assert ex._publish_env({"tool": "unpublish", "person": True}, ME)[live_gate.ENV] == "1"
+    assert live_gate.ENV not in ex._publish_env({"tool": "rebuild", "person": True}, app)

@@ -127,7 +127,9 @@ At a terminal, `publish-queue request` first asks `Publish notes live to Out whe
 and the request records `asked_by_person: true`, so the queue publishes it live, whoever runs the queue. Agents never
 publish live: a request made with no terminal (an agent running the command) publishes as a draft when the queue runs,
 and one that asks for `draft=false`, or goes to a destination that cannot hold a draft such as this `file` one, is
-refused (see [Who may publish live](../reference/commands.md#who-may-publish-live)).
+refused (see [Who may publish live](../reference/commands.md#who-may-publish-live)). This holds for an agent that
+plays by the rules. An agent that can run commands in your shell or CI acts as you, so it can mark a request as a
+person's; only the server's MCP tools enforce it.
 
 The last command finds nothing to do and prints nothing. `--no-push` keeps the commit local and `--no-pull` skips the
 pull. A checkout with no upstream (a detached `HEAD`, a branch that tracks nothing) stops with exit 2 before anything

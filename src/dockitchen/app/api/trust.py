@@ -150,8 +150,9 @@ def _restart(root: Path, job_id: str) -> str:
     for f in sorted((d / "files").iterdir()) if (d / "files").is_dir() else []:
         if f.is_file() and jobs._plain_name(f.name):
             files[f.name] = f.read_text(encoding="utf-8")
+    # a person's mark comes only from the stored job: an agent's publish stays an agent's, whoever presses the button
     return bridge.start_job(str(job.get("tool") or "app"), job.get("doc"), job.get("calls"), files,
-                            job.get("estimate_calls"))["job"]
+                            job.get("estimate_calls"), person=job.get("person") is True)["job"]
 
 
 @route("POST", "/api/trust/approve")

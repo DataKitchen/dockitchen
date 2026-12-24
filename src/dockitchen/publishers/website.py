@@ -209,6 +209,24 @@ class WebsiteDestination:
                                  f"never writes through one")
         return root, target, slug, page
 
+    def live_page(self, doc, settings: dict) -> str | None:
+        """The page a publish with `settings` would write (`doc`: the document, for a slug from its title; None when
+        only `slug` may say), as a workspace path, when it is there and live (its front matter has no `draft: true`);
+        else None. Agents may not change a live page (live_gate.py), whichever document or version put it there."""
+        try:
+            if not settings.get("slug") and doc is None:
+                return None
+            root, site = self._site(settings)
+            target = site / settings.get("section", "pages") / f"{slug_of(doc, settings)}.md"
+            if not target.is_file():
+                return None
+            from dockitchen.site_cli import split_front
+            rel = target.relative_to(root).as_posix()
+            front = split_front(target.read_bytes().decode("utf-8").replace("\r\n", "\n"), rel)[0]
+        except Exception:  # noqa: BLE001 - a page that cannot be read is treated as live: an agent leaves it alone
+            return "a page that cannot be read"
+        return None if _flag(front.get("draft")) is True else rel
+
     def preview(self, doc, settings: dict) -> str:
         root, target, _, _ = self._plan(doc, settings)
         if target.exists():

@@ -246,6 +246,7 @@ class JobRequest:
     backend: str
     estimate_calls: int
     stop_on: int = 2
+    person: bool = False    # a person asked for this publish or unpublish: set only by the app's Publish and Unpublish
 
 
 class Submit(Protocol):
@@ -253,7 +254,8 @@ class Submit(Protocol):
 
 
 def _new_job(root: Path, jobs_dir: Path, tool: str, doc: str | None, calls, files: dict[str, str],
-             estimate_calls: int | None, stop_on: int, requester, status: str) -> tuple[str, Path, dict]:
+             estimate_calls: int | None, stop_on: int, requester, status: str,
+             person: bool = False) -> tuple[str, Path, dict]:
     """Make the job's folder (files, log) and write its job.json with `status`; the caller holds the jobs lock."""
     job_id = new_id()
     while (jobs_dir / job_id).exists():
@@ -266,6 +268,7 @@ def _new_job(root: Path, jobs_dir: Path, tool: str, doc: str | None, calls, file
     job = {"id": job_id, "tool": tool, "doc": doc, "calls": calls, "status": status, "pid": None,
            "started_at": _now(), "workspace": str(root), "estimate_calls": estimate_calls,
            "start_head": _head(root, doc), **({"stop_on": 1} if stop_on == 1 else {}),
+           **({"person": True} if person and tool in live_gate.PERSON_TOOLS else {}),
            **({"requester": requester.record()} if requester is not None else {})}
     _write(d / "job.json", job)
     return job_id, d, job
@@ -300,7 +303,8 @@ def start(root: Path, tool: str, doc: str | None, calls: list[list[str]], files:
             live = _live_on(jobs_dir, doc)
             if live:
                 raise JobError(f"job {live} is still running on {doc}")
-        job_id, d, job = _new_job(root, jobs_dir, tool, doc, calls, files, estimate_calls, stop_on, requester, "running")
+        job_id, d, job = _new_job(root, jobs_dir, tool, doc, calls, files, estimate_calls, stop_on, requester, "running",
+                                  person=person)
         from dockitchen.backends import default_backend_name, env as backend_env
         env = backend_env.worker_env(default_backend_name(), requester, root, extra=backend_env.tuning())
         if person and tool in live_gate.PERSON_TOOLS:
@@ -325,7 +329,7 @@ def enqueue(root: Path, req: JobRequest) -> str:
     jobs_dir = ensure_dir(root)
     with _lock(root):
         job_id, _, _ = _new_job(root, jobs_dir, req.tool, req.doc, calls, files, req.estimate_calls, req.stop_on,
-                                req.requester, "queued")
+                                req.requester, "queued", person=req.person)
     return job_id
 
 
