@@ -260,6 +260,23 @@ def test_pending_never_names_an_old_job_whose_pid_was_reused(f):
         assert r.status == 400 and r.json()["error"] == "that job did not ask for this code"
 
 
+def test_pending_names_the_running_job_its_call_ran_in(f):
+    """The refused command runs as a job's call: its record names that job's folder, so the app names the job while
+    it is still ending, even when the job's pid is not the command's parent (on Windows a venv's python.exe starts
+    the interpreter as its own child, so neither the worker's nor the call's pid is the one recorded)."""
+    d = jobs.ensure_dir(f.root) / "j20261213-090000-0d0e0f"
+    (d / "files").mkdir(parents=True)
+    (d / "log.txt").write_text("")
+    (d / "job.json").write_text(json.dumps({"id": d.name, "tool": "draft", "doc": jc.DOC, "calls": [["status", jc.DOC]],
+                                            "status": "running", "pid": None, "workspace": str(f.root),
+                                            "started_at": "2020-01-01T09:00:00+00:00", "estimate_calls": 0}))
+    code, out, err = jc.run_json(["run", jc.DOC, "s002", "--json"], {**f.env, jobs.JOB_DIR_ENV: str(d)}, f.root)
+    assert code == 2 and "unapproved code: python-step" in out + err, out + err
+    with running(f.root) as app:
+        [item] = get(app, "/api/trust/pending").json()["pending"]
+        assert item["job"] == d.name
+
+
 def test_a_refused_draft_keeps_its_step_for_run_it(f):
     """A draft job refused on unapproved code keeps the step it added: Run it takes it back and starts the job again.
     (A draft that stops for any other reason takes its step back as it ends; doing that here would keep the job

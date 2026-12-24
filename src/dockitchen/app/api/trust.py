@@ -46,6 +46,8 @@ def _live_at(job: dict, asked: float | None) -> bool:
 def _job_for(root: Path, rec: dict, all_jobs: list[dict]) -> str | None:
     asked_t = jobs._parse_time(rec.get("asked_at"))
     for j in all_jobs:          # the job whose worker ran the refused command: still running while it ends
+        if rec.get("job") and j.get("id") == rec.get("job") and _live_at(j, asked_t):
+            return j["id"]
         if rec.get("ppid") and j.get("pid") == rec.get("ppid") and _live_at(j, asked_t):
             return j["id"]
     asked = str(rec.get("asked_at") or "")

@@ -3,6 +3,7 @@ section on screen, `#<topic>` deep links, two accessible diagrams, and the works
 The text's commands and button names are checked against the docs, the CLI and the app's code (no browser needed)."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -207,18 +208,20 @@ def test_workspace_section_is_last_and_text_only(page, own):
     (fx.root / FILE).write_text(yaml.safe_dump(data))
     guide(page, proc, "/instructions#workspace")
     # The test writes the workspace file just before loading the page, so the file watcher can redraw the page once
-    # more after it loads: wait for each part rather than read it once.
+    # more after it loads (the redraw adds the workspace section a moment later): check the whole page at one moment.
     page.wait_for_selector(".iguide section#workspace h2.ws-instr")
-    page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll('.itoc a')].map((a) => a.textContent))"
-                           " === JSON.stringify(want)", arg=NAV + ["In this workspace"])
-    page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll('.iguide > section')].map((s) => s.id))"
-                           " === JSON.stringify(want)", arg=TOPICS + ["workspace"])
-    sec = page.locator("section#workspace")
-    page.wait_for_function("() => [...document.querySelectorAll('section#workspace h3')].map((h) => h.textContent)"
-                           ".join() === 'Our rules'")
-    assert sec.locator("h3").all_inner_texts() == ["Our rules"]
-    assert sec.locator("p").all_inner_texts() == ["Keep it short."]           # the server keeps the text, drops tags
-    assert sec.locator("li").all_inner_texts() == ["One"]
+    seen = """() => {
+      const all = (sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent);
+      return JSON.stringify({toc: all('.itoc a'), ids: [...document.querySelectorAll('.iguide > section')].map((s) => s.id),
+                             h3: all('section#workspace h3'), p: all('section#workspace p'), li: all('section#workspace li')});
+    }"""
+    want = {"toc": NAV + ["In this workspace"], "ids": TOPICS + ["workspace"], "h3": ["Our rules"],
+            "p": ["Keep it short."], "li": ["One"]}                 # the server keeps the text, drops tags
+    try:
+        page.wait_for_function(f"(want) => ({seen})() === JSON.stringify(want)", arg=want, timeout=15000)
+    except Exception:
+        assert json.loads(page.evaluate(seen)) == want
+        raise
     assert page.evaluate("() => window.__pwned === undefined && document.querySelectorAll('#main img, #main script').length === 0")
     page.wait_for_function("() => document.querySelector('.itoc a[aria-current]').dataset.topic === 'workspace'")
 
