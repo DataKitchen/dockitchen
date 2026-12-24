@@ -112,3 +112,17 @@ def test_mcp_comment_reopen(ws):
     assert not (ws.root / "x").exists()
     r = mcp_tools.call("comment_reopen", {"doc": DOC, "id": "--note=x", "hint": "a"}, ws.root)
     assert r["isError"] and "arguments.id" in r["structuredContent"]["error"]
+
+
+def test_resolving_clears_the_hint(ws):
+    """0.6.2 review: a hint is for the next rebuild only. Resolving clears it, so declining and then undoing the
+    decline does not bring an old hint back."""
+    c = comments.add(DOC, "Cut the intro.", target="p1")
+    comments.resolve(DOC, c.id)
+    comments.reopen(DOC, c.id, "Keep the first sentence.")
+    assert comments.resolve(DOC, c.id, outcome="done").hint is None
+    comments.decline(DOC, c.id)
+    back = comments.undecline(DOC, c.id)
+    assert back.hint is None and comments.get(DOC, c.id).hint is None
+    data = yaml.safe_load((ws.docs / DOC / "comments" / f"{c.id}.yaml").read_text(encoding="utf-8"))
+    assert "hint" not in data

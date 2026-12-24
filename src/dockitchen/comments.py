@@ -438,7 +438,7 @@ def _resolve(doc: str, id: str, note: Optional[str] = None,
             c.outcome, c.note = outcome, note if note is not None else c.note
         else:
             c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
-            c.outcome = outcome
+            c.outcome, c.hint = outcome, None       # a hint is for the rebuild that resolves it, never brought back
         return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
 
 
