@@ -85,6 +85,9 @@ def render_systemd(cfg: config_mod.ServerConfig, venv: Path, config: Path, *, ac
         lines += [f"User={account}", f"EnvironmentFile={env_file(cfg.instance)}"]
     lines += [f"ExecStart={shlex.join(_exec_args(venv, config))}",
               "Restart=on-failure", "RestartSec=5",
+              # SIGTERM to serve alone: it stops its executor, then Postgres, itself; what is left after it exits
+              # gets SIGKILL. The default (control-group) stopped Postgres first, under a running executor (0.6.2).
+              "KillMode=mixed",
               f"RestartPreventExitStatus={EXIT_REFUSED}"]       # a refusal (no owner yet, port taken) is not retried
     if account:
         protect = "read-only" if _under_home(venv, config, cfg.state_dir, cfg.workspace, home) else "yes"

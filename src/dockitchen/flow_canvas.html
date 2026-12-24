@@ -1815,7 +1815,10 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     document.getElementById('inext').onclick = () => { if (di < drafts.length - 1) open(drafts[di + 1]); };
     const tabs = document.getElementById('itabs'); tabs.replaceChildren();
     (n.tabs || []).forEach((t, i) => { const b = el('button', null, t.label); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'ibody'); b.onclick = () => show(n, i); tabs.append(b); });
-    show(n, 0); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
+    // a refresh reopens the same box (open(n, true)): keep the tab it was on, by label, instead of the first (0.6.2)
+    const was = quiet && cur && cur.n.id === n.id ? ((cur.n.tabs || [])[cur.i] || {}).label : null;
+    const ti = was ? (n.tabs || []).findIndex((t) => t.label === was) : -1;
+    show(n, ti < 0 ? 0 : ti); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
     if (!quiet) document.getElementById('confirm').hidden = true;   // a box opened now cancels a Rebuild confirm still waiting
     cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null, quiet: !!quiet });
   }

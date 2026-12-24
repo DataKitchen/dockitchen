@@ -90,6 +90,17 @@ def align_samples(app, mock) -> None:
     mock.evaluate("""([n, s, c, cs]) => { document.querySelector('.ws b').textContent = n;
       document.querySelector('.ws small').textContent = s; document.querySelector('#jobcount').textContent = c;
       document.querySelector('#jobcount-s').textContent = cs; }""", label)
+    # the signed-in name (0.6.2) and the tabs past the mockup's four (an admin's Admin): the mockup draws a user
+    # called Pat, and on a crowded bar a wider name or one more tab takes room from the workspace label
+    extra = app.evaluate("""() => { const b = document.querySelector('#acctbtn');
+      return [b && !document.querySelector('#acct').hidden ? b.textContent : null,
+              [...document.querySelectorAll('#navtabs a')].slice(4).map((a) => [a.textContent, a.dataset.tab])]; }""")
+    mock.evaluate("""([name, tabs]) => { const box = document.querySelector('#acct');
+      if (name === null) box.hidden = true; else document.querySelector('#acctbtn').textContent = name;
+      const nav = document.querySelector('#navtabs');
+      nav.querySelectorAll('a[data-extra]').forEach((a) => a.remove());
+      tabs.forEach(([t, k]) => { const a = document.createElement('a'); a.textContent = t; a.href = '#' + k;
+        a.dataset.tab = k; a.dataset.extra = '1'; nav.append(a); }); }""", extra)
 
 
 def assert_chrome_like_mockup(app, mock, width: int) -> None:

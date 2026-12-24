@@ -322,7 +322,7 @@ def test_page_buttons_are_the_apps():
 def test_first_document_is_the_new_page():
     """A first document follows /new (Task 48b) and the three views with Redraft (Task 48c), not the old form."""
     text = _text()
-    for said in ("Press **New document** on [Documents](/documents).", "**Template** is required.",
+    for said in ("Press **New document** at the top right of [Documents](/documents).", "**Template** is required.",
                  "**Think** and **Examples** are optional.", "**Include reviewers when I draft it**",
                  "**Save notes, draft later**", "H3('Notes, Canvas and Read')", "**Edit notes**",
                  "**Redraft from these notes**", "**Switch**"):

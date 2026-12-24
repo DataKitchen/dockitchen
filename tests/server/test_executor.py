@@ -794,3 +794,67 @@ def test_code_approval_ask_refuses_unapproved_code(mk, ws, monkeypatch):
 def test_trust_variable_in_the_environment_wins_over_code_approval_off(mk, ws, monkeypatch):
     monkeypatch.setenv("DOCKITCHEN_TRUST", "refuse")
     assert mk(code_approval="off")._worker_env("fake", None)["DOCKITCHEN_TRUST"] == "refuse"
+
+
+def test_view_of_a_job_that_just_finished_says_done_before_the_next_tick(mk):
+    """0.6.2: MCP job_status read the jobs table, which only a tick settles, so the first poll after the worker wrote
+    `done` still said running (and a tick held up by housekeeping made that longer). view() settles an ended job."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    ex.tick()
+    assert status_of(ex, j) == "running"
+    end = time.monotonic() + 90
+    while jobs._load(ex._folder(j)).get("status") == "running" and time.monotonic() < end:   # no tick meanwhile
+        time.sleep(0.05)
+    assert jobs._load(ex._folder(j))["status"] == "done"
+    assert status_of(ex, j) == "running"        # the table has not caught up: no tick ran
+    v = ex.view(j)
+    assert v["status"] == "done", v
+    assert status_of(ex, j) == "done" and rows(ex)[j].finished
+
+
+def test_a_job_on_a_document_whose_last_job_just_ended_is_not_busy(mk):
+    """0.6.2 (test_make_image_with_an_unapproved_maker_asks_then_runs on macOS CI): Run it restarts the refused job as
+    soon as its job.json says it ended, but submit read the table, which the next tick settles: under a slow tick
+    the restart was refused (busy), the trust dialog closed anyway and no image came. submit settles it first."""
+    ex = mk()
+    j = ex.submit(quick("alpha"))["job"]
+    ex.tick()
+    end = time.monotonic() + 90
+    while jobs._load(ex._folder(j)).get("status") == "running" and time.monotonic() < end:   # no tick meanwhile
+        time.sleep(0.05)
+    assert status_of(ex, j) == "running"
+    k = ex.submit(quick("alpha"))
+    assert k["status"] == "queued" and status_of(ex, j) == "done"
+
+
+def _job_json_at_finished_event(ex, monkeypatch) -> list:
+    seen = []
+    real = ex._finished_event
+
+    def spy(status, doc, job_id, *rest):
+        seen.append((status, jobs.status(job_id, ex.root)["status"]))
+        return real(status, doc, job_id, *rest)
+    monkeypatch.setattr(ex, "_finished_event", spy)
+    return seen
+
+
+def test_cancel_tells_the_page_only_once_job_json_says_cancelled(mk, monkeypatch):
+    """0.6.2 (test_mcp_job_ui_buttons_disabled on macOS CI): the job_finished event went out before job.json said
+    cancelled. The page refreshed on it, read the job as still live (Rebuild off, "Wait") and nothing refreshed it
+    again. The event now follows job.json."""
+    ex = mk()
+    seen = _job_json_at_finished_event(ex, monkeypatch)
+    j = ex.submit(req("alpha"))["job"]
+    ex.cancel(j, ME)
+    assert seen == [("cancelled", "cancelled")]
+
+
+def test_cancel_of_a_running_job_tells_the_page_after_job_json(mk, hooked, monkeypatch):
+    ex = mk()
+    seen = _job_json_at_finished_event(ex, monkeypatch)
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    ex.cancel(j, ME)
+    assert seen == [("cancelled", "cancelled")]

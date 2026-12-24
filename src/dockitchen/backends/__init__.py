@@ -51,6 +51,7 @@ class Completion:
     duration_s: float
     command: list[str] = field(default_factory=list)
     cost_usd: float | None = None
+    turns: int | None = None        # model turns in the call, when the backend says (claude -p: num_turns); 1 = no tool used
 
 
 class BackendError(Exception):

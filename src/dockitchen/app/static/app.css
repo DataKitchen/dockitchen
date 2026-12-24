@@ -56,6 +56,12 @@ body.docmode main.ac { display: none; }
 .ac .tabs button:hover, .ac .tabs button[aria-expanded="true"] { color: var(--fg); }
 .jobsbtn { margin-left: auto; align-self: center; }
 .themebtn { align-self: center; }
+/* 0.6.2: the signed-in person, with Sign out in its menu (not on a laptop, which has no sign-in) */
+.acct { position: relative; align-self: center; flex: 0 0 auto; }    /* the workspace label gives way first */
+.themebtn, .jobsbtn { flex-shrink: 0; }
+.acctbtn { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.ac .acct .menu { min-width: 200px; }
+.ac .acct .menu .who { padding: 6px 10px 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .ac .btn.icon { width: 34px; padding: 0; }
 .ac .btn.icon svg { width: 18px; height: 18px; }
 .top .jprog { flex: 0 1 auto; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
@@ -68,6 +74,9 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
 .ac .ph h1 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; }
 .ac .ph p { margin: 2px 0 0; color: var(--muted); }
 .ac .ph .acts { margin: 12px 0 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.ac .ph > .phmain { flex: 1 1 100%; }
+.ac .ph .phrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.ac .ph .phrow .acts { margin: 0; }
 .ac .crumb { font-size: 13px; color: var(--muted); margin-bottom: 2px; }
 .ac .crumb a { color: var(--muted); }
 
@@ -212,6 +221,7 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
   .jobsbtn { padding: 0 10px !important; }
   .jobsbtn .n { display: none; }
   .jobsbtn .ns { display: inline; }
+  .acctbtn { max-width: 88px; padding: 0 10px !important; }
   .ac .hide-sm { display: none; }
   .ac .only-sm { display: block; }
   .ac .toolbar input[type=search] { width: 100%; }
@@ -222,6 +232,10 @@ main.ac { padding: 24px; max-width: 1360px; margin: 0 auto; }
   .ac td, .ac th { padding-left: 8px; padding-right: 8px; }
   .ac .srow { grid-template-columns: minmax(0, 1fr); }
   .ac .srow > .lab { padding-top: 0; }
+}
+@media (max-width: 480px) {      /* the name in the top bar (0.6.2) needs the room on a phone */
+  .top .in { gap: 6px; }
+  .acctbtn { max-width: 64px; }
 }
 @media (prefers-reduced-motion: reduce) { .ac * { transition: none !important; } }
 

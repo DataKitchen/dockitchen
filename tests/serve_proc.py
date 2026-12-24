@@ -37,6 +37,7 @@ class Served:
     cookies: str = ""
     csrf: str = ""
     output: list[str] = field(default_factory=list)      # the server's stdout and stderr lines, as they came
+    proc: subprocess.Popen | None = None                  # the `serve` process (a test may signal it itself)
 
     @property
     def url(self) -> str:
@@ -126,6 +127,7 @@ def running(base: Path, workspace: Path, env: dict | None = None, cwd: Path | No
     served = Served(port, cfg, output=[made.stdout, made.stderr])
     p = subprocess.Popen([*cmd, "--single-user"], env=full, cwd=cwd, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    served.proc = p
     ready = threading.Event()
     lines: list[str] = []
 

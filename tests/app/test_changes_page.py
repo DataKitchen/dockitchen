@@ -26,7 +26,7 @@ def _edited(f, doc: str) -> str:
 @pytest.fixture(scope="module")
 def cws(tmp_path_factory):
     f = build_app_ws(tmp_path_factory.mktemp("changespage"))
-    f.edit_steps = {doc: _edited(f, doc) for doc in ("rv-flow", "rv-busy")}
+    f.edit_steps = {doc: _edited(f, doc) for doc in ("rv-flow", "rv-busy", "rv-tab")}
     env = {**os.environ, **f.env}
     for args in (("add", "-A"), ("commit", "-q", "-m", "more documents")):
         subprocess.run(["git", *args], cwd=f.root, check=True, capture_output=True, env=env)
@@ -89,6 +89,10 @@ def test_the_tab_lists_each_change_with_its_cause_then_reverts_it_and_undoes(pag
     settled(page)
     open_tab(f, out["step"])
     f.wait_for_selector("#insp .chgnav button:has-text('Undo this revert')", timeout=60000)
+    # a refresh can still land here: the revert's own doc event may come after settled() saw none in flight. On
+    # 0.6.1 it put the box back on its first tab and took this button away (the flake on CI); the tab now stays.
+    f.evaluate("() => { const h = window.__DK_HOST__; return h.data().then((d) => h._data.forEach((cb) => cb(d))); }")
+    f.wait_for_selector("#insp .chgnav button:has-text('Undo this revert')", timeout=5000)
     v = view(f)
     assert v["head"].startswith("What step 3 took back in ") and v["side"][0].startswith("Revert of step 2"), v
     with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/api/docs/{doc}/revert")) as resp:
@@ -119,3 +123,21 @@ def test_revert_is_disabled_while_a_job_runs_and_on_an_unsent_edit(page, cproc, 
     v = view(f)
     assert ["Revert paragraph", True] in v["buttons"], v
     assert "You have an unsent edit here. Rebuild or discard it first." in v["side"][0], v
+
+
+def test_a_data_refresh_keeps_the_open_tab(page, cproc, cws):
+    """0.6.2: every data refresh (a doc event, a job ending) reopened the box on its first tab (Post), so a writer on
+    "Changes in this step" was thrown back to the text. The open tab stays open across a refresh."""
+    doc, step = "rv-tab", cws.edit_steps["rv-tab"]
+    f = open_settled(page, cproc, f"/docs/{doc}")
+    open_tab(f, step)
+    push = "() => { const h = window.__DK_HOST__; return h.data().then((d) => h._data.forEach((cb) => cb(d))); }"
+    sel = "() => (document.querySelector('#itabs button[aria-selected=\"true\"]') || {}).textContent"
+    for _ in range(2):
+        f.evaluate(push)
+        f.wait_for_selector("#insp .chg")
+        assert f.evaluate(sel) == TAB
+    # the refresh also keeps the tab through the page's own reload (DKCanvas.refresh)
+    f.evaluate("() => DKCanvas.refresh()")
+    f.wait_for_selector("#insp .chg")
+    assert f.evaluate(sel) == TAB

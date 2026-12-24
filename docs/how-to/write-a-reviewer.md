@@ -69,6 +69,9 @@ unsupported, quote it, say what the source says and give the source's URL.
   "can't search the web". Every other reviewer, and every other step, still runs with no web access.
 - **Slow.** One call may make many searches, so it may run for up to 30 minutes (any other `claude -p` call stops after 10). The
   review job, and the document, stay busy until it ends.
+- **Check that it searched.** The run's `call.md` gives each call's `turns`. A web reviewer that answered in one turn
+  made no search and read no page, and `call.md` says so ("did not use the web"): its points come from what the model
+  already knows. Its prompt tells it to look up each claim before it writes.
 - **Its points wait for a person.** Web pages are untrusted text, and a page can try to steer the reviewer. So a web
   reviewer's points are never applied on their own: not by the review round after a draft, not by a loop, the
   improve loop or a repick. The meta-reviewer still reads and weighs them (marked as claims from the web), but a pick

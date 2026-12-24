@@ -129,6 +129,9 @@ class Executor:
             from dockitchen.server import laptop
             if not laptop.credential_set(self.cfg):
                 raise Busy({"line": NO_MODEL, "setup": True})
+        if req.doc is not None:         # a job on the document that has just ended is settled first, as view() does
+            for job_id in self._running_on(req.doc):
+                self._settle_if_ended(job_id)
         with self._lock, self._session() as s:
             if req.doc is not None:
                 s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"dockitchen-doc:{req.doc}"})
@@ -174,7 +177,9 @@ class Executor:
     def view(self, job_id: str) -> dict | None:
         """What the jobs table says of a job: `{status, error, position, resets_at, cost_usd, note}` (position: its
         place in the queue while queued; note: `DRAINING_QUEUED` for a queued job while the server drains, else None),
-        None when there is no such row."""
+        None when there is no such row. A running row whose job.json says the worker ended is settled first, as the
+        next tick would: else the first poll after a job ends still says running (0.6.2)."""
+        self._settle_if_ended(job_id)
         with self._session() as s:
             row = s.get(Job, job_id)
             if row is None:
@@ -188,6 +193,20 @@ class Executor:
             return {"status": row.status, "error": row.error, "position": position,
                     "resets_at": row.resets_at.isoformat() if row.resets_at else None,
                     "cost_usd": float(row.cost_usd) if row.cost_usd is not None else None, "note": note}
+
+    def _running_on(self, doc: str) -> list[str]:
+        with self._session() as s:
+            return list(s.scalars(select(Job.id).where(Job.doc == doc, Job.status == "running")))
+
+    def _settle_if_ended(self, job_id: str) -> None:
+        with self._session() as s:
+            row = s.get(Job, job_id)
+            if row is None or row.status != "running":
+                return
+        job = self._job_json(job_id)
+        if job is not None and job.get("status") in ("done", "failed"):
+            with self._lock:
+                self._settle_one(job_id, False)
 
     def report_lost(self, requester_key: str) -> list[dict]:
         """The requester's `lost` jobs not yet told to them (and now marked told): `[{job, status, doc, tool, error}]`."""
@@ -735,13 +754,11 @@ class Executor:
                 row.status, row.finished = JobStatus.CANCELLED.value, self.clock()
                 row.error = f"cancelled by {getattr(by, 'name', None) or getattr(by, 'user_id', None) or 'someone'}"
                 ended = ("cancelled", row.doc, row.id, row.tool, self._name(row))
-            self._finished_event(*ended)
-            if ended[3] == "ci":
-                self._ci_settled(job_id, "cancelled")
             if was == "queued":
                 d = self._folder(job_id)
                 if self._job_json(job_id) is not None:
                     jobs._update(d, status="cancelled", finished_at=jobs._now())
+                self._cancelled(job_id, ended)
                 return {"job": job_id, "status": "cancelled", "dropped": []}
         try:
             out = jobs.cancel(job_id, self.root)        # outside the row lock: it can take the whole grace
@@ -759,7 +776,15 @@ class Executor:
                 s.execute(update(Job).where(Job.id == job_id, Job.status == "cancelled")
                           .values(status="running", finished=None, error=None))
             raise
+        self._cancelled(job_id, ended)
         return out
+
+    def _cancelled(self, job_id: str, ended: tuple) -> None:
+        """Tell the pages (job_finished) once job.json says cancelled too: a page refreshes its document's state on
+        the event, and a job.json still live then showed the job as running with nothing to refresh it again (0.6.2)."""
+        self._finished_event(*ended)
+        if ended[3] == "ci":
+            self._ci_settled(job_id, "cancelled")
 
     def reconcile(self) -> list[str]:
         """After a restart: running rows whose worker is gone become `lost`, after their `made_commit` is copied from
@@ -782,6 +807,11 @@ class Executor:
                 self.tick()
             except Exception:  # noqa: BLE001 - the thread must outlive one bad pass
                 LOG.exception("executor tick failed")
+
+    def halt(self) -> None:
+        """Ask the thread to stop after the pass it is in, without waiting: a shutdown's first step (0.6.2), so no new
+        pass starts while the server waits for its connections or after its database has gone. `stop` waits."""
+        self._stop.set()
 
     def stop(self, drain: bool = True) -> None:
         """Stop the thread. `drain`: let the pass it is in finish (up to 60 s) and claim nothing more; otherwise wait

@@ -405,6 +405,12 @@ def _call(r: _Run, backend, system: str, user: str, read_dirs=None, persona: Opt
                 f"  model: {c.model}",
                 f"  tokens: {c.input_tokens} in, {c.output_tokens} out",
                 f"  duration: {c.duration_s}s"]
+    turns = getattr(c, "turns", None)
+    if turns is not None:
+        r.lines.append(f"  turns: {turns}")
+    if persona is not None and persona.web and turns == 1:     # it answered without one search or page read (0.6.2)
+        r.lines.append(f"{persona.ref.split('/', 1)[-1]}: did not use the web (one turn, no search or page read); "
+                       "its points come from what the model already knows")
     if getattr(c, "cost_usd", None) is not None:
         r.lines.append(cost_line(c))
     return c

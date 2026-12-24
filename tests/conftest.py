@@ -356,3 +356,24 @@ def _no_model_credential_check(monkeypatch):
     check's own tests call settings_models.credential_problem with fakes."""
     from dockitchen.server import settings_models
     monkeypatch.setattr(settings_models, "check_model_credential", lambda *a, **k: None)
+
+
+# ---- 0.6.2: no test server outlives the run (tests/reaper.py) ----
+
+def pytest_sessionstart(session):
+    if os.name == "nt" or hasattr(session.config, "workerinput"):     # once per run, on the controller
+        return
+    import reaper
+    for line in reaper.reap_orphans():
+        print(f"\nstopped a server an earlier test run left: {line}")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if os.name == "nt":
+        return
+    import reaper
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    base = getattr(factory, "_basetemp", None) if factory is not None else None
+    left = reaper.reap_session(base)
+    if left:
+        print("\nstopped what the tests left running:\n  " + "\n  ".join(left))

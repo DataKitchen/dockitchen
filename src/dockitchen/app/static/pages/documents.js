@@ -420,10 +420,13 @@
 
   // ---------- page ----------
   function render(main) {
-    var ph = el('div', 'ph'), head = el('div'), acts = el('div', 'acts'), nu = el('a', 'btn pri', 'New document');
+    // the heading's row: "Documents" on the left, New document at the right (0.6.2); on a narrow window the button
+    // wraps under the heading
+    var ph = el('div', 'ph'), head = el('div', 'phmain'), row = el('div', 'phrow'), acts = el('div', 'acts'), nu = el('a', 'btn pri', 'New document');
     nu.href = '/new';
     acts.append(nu);
-    head.append(el('h1', null, 'Documents'), el('p', null, 'Every document in this workspace. Open one to see its flow and its latest text.'), acts);
+    row.append(el('h1', null, 'Documents'), acts);
+    head.append(row, el('p', null, 'Every document in this workspace. Open one to see its flow and its latest text.'));
     ph.append(head);
 
     var tb = el('div', 'toolbar');

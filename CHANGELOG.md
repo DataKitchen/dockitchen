@@ -2,6 +2,38 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## 0.6.2 (unreleased)
+
+- Fixed: a data refresh (a document event, a job ending) no longer sends the open box back to its first tab; the tab
+  you were on (such as **Changes in this step**) stays open.
+- Fixed: a reviewer with `web: true` could answer from memory without one search. Its prompt now tells it to look up
+  each claim before it writes. A run's `call.md` records each `claude -p` call's `turns`, and names a web reviewer
+  that answered in one turn ("did not use the web"). Its `claude -p` call already had WebSearch and WebFetch; a test
+  now runs the real claude-cli backend against a fake `claude` and fails if a web reviewer's call lacks them.
+- Fixed: MCP `job_status` said `running` on the first poll after a job finished, until the server's next pass over
+  the queue (longer when that pass was busy). A status read now settles a job whose worker has ended.
+- Fixed: two jobs on different documents in one clone could break each other's commit: the library page's
+  `git status` refreshed the index under `.git/index.lock` while the other job committed, so that commit failed and
+  the job's next call stopped with "... are not committed". The library's git reads now take no optional locks.
+- Fixed: on SIGTERM or Ctrl-C, `dockitchen serve` stops its job queue at once, before it waits for open connections
+  and before its Postgres stops. A 0.6.0 and 0.6.1 restart with an open live-updates stream logged an "executor tick
+  failed" traceback every half second for 10 seconds after systemd stopped Postgres. A stop is bounded: after 80
+  seconds serve stops Postgres and exits 1. `serve service install` writes `KillMode=mixed`, so systemd's SIGTERM
+  goes to serve alone; reinstall the unit to get it.
+- Fixed (tests): a test run no longer leaves `dockitchen serve` and Postgres processes behind. The browser tests' server
+  helpers stop the server when sign-in fails, and a safety net stops what a run's servers left at the end of the run,
+  and what a killed run left at the start of the next one.
+- Fixed: Run it in the trust dialog could fail to start the job again (busy) when the server had not yet noted that
+  the refused job ended; the dialog closed and nothing ran. A new job on a document now settles a job there whose
+  worker has ended before it decides the document is busy.
+- Fixed: after someone cancelled a job, a document page could keep showing it as running, with Rebuild off. The
+  page was told before the job's record said cancelled, and nothing told it again. It is now told after.
+- Added: **Sign out** in the web app. The top bar shows the signed-in person's name after **Jobs** and the theme
+  button; its menu has **Sign out**, which ends the session and opens the sign-in page. On a phone the workspace label
+  gives it room. Not on a laptop server, which has no sign-in.
+- Changed: on **Documents**, **New document** sits at the top right, on the heading's line. When the line has no
+  room, it moves under the heading.
+
 ## 0.6.1 (2026-12-23)
 
 - Added: **Changes in this step** shows what a step changed, paragraph by paragraph (changed, added, deleted, moved;

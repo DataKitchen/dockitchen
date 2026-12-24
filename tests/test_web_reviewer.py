@@ -1,6 +1,8 @@
 """A reviewer with a `web: true` line (0.6.0): the runner asks the backend for web access, and its points are never
 applied on their own (Chris, 2026-12-22): every automatic path (the review round after a draft, loops, the improve
 loop, repick, replay) leaves them for a person, who can still pick them explicitly."""
+import os
+
 import pytest
 
 from dockitchen import meta_review, review_points
@@ -210,3 +212,78 @@ def test_review_points_cli_json(checker, capsys):
     assert review_points.main([D, st.id]) == 0
     out = capsys.readouterr().out
     assert "fact-checker 1 [high] [web: needs a person]" in out and "never applied on their own" in out
+
+
+# 0.6.2: a fact checker with `web: true` answered a long essay in 53 s from memory. These go through the real claude-cli
+# backend, with a fake `claude` on PATH that records its arguments, so a web reviewer's call that lacks the web tools
+# (or a reviewer without the line that gets them) fails here, and call.md says how many turns each call took.
+FAKE_CLAUDE = r'''
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))      # the backend passes an allowlisted env: state sits beside us
+argv = sys.argv[1:]
+system = argv[argv.index("--system-prompt") + 1]
+tools = argv[argv.index("--tools") + 1]
+with open(os.path.join(here, "calls.jsonl"), "a") as f:
+    f.write(json.dumps({"system": system, "argv": argv}) + "\n")
+sys.stdin.read()
+head = next(ln for ln in system.splitlines() if ln.startswith("#"))
+if head.startswith("# Reviewer: fact checker"):
+    text = "<text>\n1. [high] \"CSV arrived broken\" is wrong (https://example.org/csv).\n</text>"
+elif head.startswith("# Reviewer:"):
+    text = "<text>\n1. [low] \"Setup\" could be sharper.\n</text>"
+else:
+    text = "## Apply\n\n1. [editor 1] \"Setup\": make it sharper.\n\n## Rejected\n"
+web_turns = os.path.join(here, "web-turns")
+turns = (int(open(web_turns).read()) if os.path.exists(web_turns) else 4) if "WebSearch" in tools else 1
+print(json.dumps({"type": "result", "is_error": False, "result": text, "num_turns": turns, "duration_ms": 10,
+                  "usage": {"input_tokens": 1, "output_tokens": 1}}))
+'''
+
+
+@pytest.fixture
+def claude_on_path(checker, tmp_path, monkeypatch):
+    from fakecli import make_cli
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    make_cli(bindir, "claude", FAKE_CLAUDE)
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+    return bindir / "calls.jsonl"
+
+
+def _calls(log):
+    import json
+    out = {}
+    for ln in log.read_text().splitlines():
+        c = json.loads(ln)
+        head = next(x for x in c["system"].splitlines() if x.startswith("#"))
+        a = c["argv"]
+        out[head] = {"tools": a[a.index("--tools") + 1],
+                     "allowed": a[a.index("--allowedTools") + 1] if "--allowedTools" in a else None}
+    return out
+
+
+def test_the_claude_cli_call_of_a_web_reviewer_has_the_web_tools(claude_on_path):
+    from dockitchen.backends.claude_cli import ClaudeCLI
+    st, res = review(ClaudeCLI())
+    calls = _calls(claude_on_path)
+    fact, editor = calls["# Reviewer: fact checker"], calls["# Reviewer: writing editor"]
+    assert set(fact["tools"].split(",")) == {"WebSearch", "WebFetch"} == set(fact["allowed"].split(",")), fact
+    assert editor == {"tools": "", "allowed": None}, editor
+    call_md = (res.run_dir / "call.md").read_text()
+    assert "turns: 4" in call_md and "did not use the web" not in call_md
+
+
+def test_a_web_reviewer_that_never_searched_is_named_in_call_md(claude_on_path):
+    """One turn means the model answered without a single search or page read: say so where a person looks."""
+    from dockitchen.backends.claude_cli import ClaudeCLI
+    (claude_on_path.parent / "web-turns").write_text("1")
+    st, res = review(ClaudeCLI())
+    call_md = (res.run_dir / "call.md").read_text()
+    assert "fact-checker: did not use the web (one turn, no search or page read)" in call_md, call_md
+
+
+def test_the_web_rule_asks_for_a_search_before_each_point(checker):
+    be = WebFake()
+    review(be)
+    fact_prompt = next(u for h, u, _ in be.calls if h == "# Reviewer: fact checker")
+    assert "Search the web before you write" in fact_prompt

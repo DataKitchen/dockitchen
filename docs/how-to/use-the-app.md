@@ -18,6 +18,8 @@ Open your server's address, for example `https://dockitchen.example.com`, and si
 
 An admin who signs in with a password is asked for a code from an authenticator app; anyone else can turn that on
 under **Settings > Authenticator app**. Every page needs you signed in, and the session lasts across server restarts.
+Your name is in the top bar, after **Jobs** and the theme button; its menu has **Sign out**, which ends the session on
+this browser and opens the sign-in page. A laptop server has no sign-in, so it shows neither.
 
 The first time you sign in, a **Welcome to DocKitchen** screen opens over the page: what DocKitchen is for, how a
 document goes from template to publish, and **Start my first document**. It opens again on each page you load until
@@ -40,7 +42,7 @@ The **⋯** menu at the end of each row has **Open**, **Make another like this**
 
 ## Start a document
 
-**New document** opens the writing page (`/new`). The left side is a page for your notes; the right side has three
+**New document**, at the top right of **Documents** on the heading's line, opens the writing page (`/new`). The left side is a page for your notes; the right side has three
 tabs.
 
 1. Write a working title and your notes on the left. The notes box grows as you write.

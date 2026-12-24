@@ -152,12 +152,13 @@
         UL(['**With Google**, when the server accepts your team\'s Google Workspace accounts. Your account is made the first time.',
             '**With a password**, when an admin made you an account or approved your request to join. To ask, use the request form on the sign-in page.']),
         P('An admin who signs in with a password also gives a code from an authenticator app. Anyone else can turn codes on in [Settings](/settings).'),
-        P('Your session lasts across server restarts. A tool that cannot sign in through a browser uses a personal access token from the **Tokens** page instead.')
+        P('Your session lasts across server restarts. A tool that cannot sign in through a browser uses a personal access token from the **Tokens** page instead.'),
+        P('To sign out, press your name at the right of the top bar, then **Sign out**.')
       );
     } },
     { id: 'first-document', nav: 'A first document', title: 'A first document', build: function (s) {
       s.append(
-        OL(['Press **New document** on [Documents](/documents). Write a working title and your notes on the left; the right side has three tabs.',
+        OL(['Press **New document** at the top right of [Documents](/documents). Write a working title and your notes on the left; the right side has three tabs.',
             '**Template** is required. Every document starts from one: it sets the reviewers, the voice, the shape and where it publishes. Pick it from the list, or press **Suggest from my notes** for two that fit (one model call). To look at a template first, open [Templates](/templates).',
             '**Think** and **Examples** are optional. The Think helpers, such as **Find angles**, make one model call each on your notes; an angle you pick goes into the notes. Examples show how other documents started: the prompt, the outline it became and what happened.',
             'Press **Draft it**. With **Include reviewers when I draft it** on (the default) the review round runs after the draft; the line beside it says how many model calls that is. The app asks once more before anything runs. To keep the notes and write nothing yet, press **Save notes, draft later**.',

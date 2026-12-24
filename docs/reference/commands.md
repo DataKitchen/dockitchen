@@ -866,7 +866,9 @@ to listen on any other address. Settings can also come from `DOCKITCHEN_SERVER_<
 On its first start it asks on the terminal for the owner account (email, name, password, typed twice); with no
 terminal, make it first with `dockitchen serve --config FILE admin add <email> --password-stdin`, or the server exits 2.
 It prints `ready <instance> <port>` once it listens; open `http://127.0.0.1:<port>` and sign in. Ctrl-C (or SIGTERM)
-stops it (exit 0); a job that is running goes on in its own process and its result shows in Jobs at the next start. A
+stops it (exit 0): it stops taking jobs from the queue at once, waits up to 10 seconds for open connections, then
+stops its Postgres. A stop that takes more than 80 seconds is cut off: Postgres is stopped and serve exits 1. A job
+that is running goes on in its own process and its result shows in Jobs at the next start. A
 second server on the same state folder, or on a port another instance holds, exits 2 naming it. It takes no `--json`.
 
 A server (single-user or team) builds the workspace's `site/` folder into a private folder in the system temp folder

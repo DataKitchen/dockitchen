@@ -143,9 +143,13 @@ def app_server(ws: Path, env: dict, new_session: bool = False, welcome: bool = F
             break
     out = AppProc(p, f"http://127.0.0.1:{port}", port, base=base, lines=lines)
     out.drain()
-    out.cookies, out.csrf = sign_in_raw(port)
-    site = get(out, "/api/documents").json().get("site_url")       # the preview's path on the app's own origin
-    out.site_url = out.url + site.rstrip("/") if site else None
+    try:
+        out.cookies, out.csrf = sign_in_raw(port)
+        site = get(out, "/api/documents").json().get("site_url")       # the preview's path on the app's own origin
+        out.site_url = out.url + site.rstrip("/") if site else None
+    except BaseException:       # never a server nobody will stop (0.6.2): the caller gets no AppProc to stop
+        out.stop()
+        raise
     return out
 
 
