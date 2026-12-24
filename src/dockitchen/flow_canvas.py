@@ -13,7 +13,6 @@ Reads only: writing/<doc>/recipe/, writing/<doc>/build/, writing/personas/. Writ
 """
 import copy
 import difflib
-import hashlib
 import json
 import re
 import sys
@@ -41,7 +40,9 @@ MARK = re.compile(r"^\s*<!--.*-->\s*$")
 
 
 def sha(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()[:12]
+    """The seed's hash as the runner records it (`inputs.yaml`): of its text, so a brief saved with Windows line
+    endings matches the run that read it."""
+    return store.sha(p.read_text(encoding="utf-8"))
 
 
 def front(text: str):

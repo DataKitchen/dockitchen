@@ -274,6 +274,7 @@ def test_backup_by_instance_name(solo, capsys, tmp_path, monkeypatch):
     (home / ".dockitchen").mkdir(parents=True)
     (home / ".dockitchen" / "solo").symlink_to(solo["state"])
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))        # Path.home() on Windows
     for k in ("DOCKITCHEN_SERVER_STATE_DIR", "DOCKITCHEN_SERVER_INSTANCE"):
         monkeypatch.delenv(k, raising=False)
     code, out, err = _run(capsys, "backup", "--instance", "solo", "--to", str(tmp_path / "out"))

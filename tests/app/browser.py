@@ -65,8 +65,10 @@ class AppProc:
 
     def stop(self) -> None:
         if self.proc.poll() is None:
-            if os.name == "nt":             # no SIGINT for a child on Windows (send_signal refuses it): end it
-                self.proc.terminate()
+            if os.name == "nt":
+                # No SIGINT for a child on Windows (send_signal refuses it): end the whole tree, which is the venv's
+                # python.exe launcher, the interpreter it runs, its UTF-8 rerun and that one's Postgres.
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True)
             else:
                 self.proc.send_signal(signal.SIGINT)
             try:
@@ -74,10 +76,13 @@ class AppProc:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
-        for t in self._readers:
+        readers = dict(self._readers)
+        for t in readers.values():
             t.join(timeout=5)
         for pipe in (self.proc.stdout, self.proc.stderr):
-            if pipe:
+            # A pipe a reader still reads stays open: closing it waits for that read (Windows), which ends only when
+            # the last process holding the pipe's other end does.
+            if pipe and not (pipe in readers and readers[pipe].is_alive()):
                 pipe.close()
         _stop_orphan_postgres(self.base / "state" / "pgdata")
         shutil.rmtree(self.base, ignore_errors=True)
@@ -87,21 +92,22 @@ class AppProc:
         for pipe, sink in ((self.proc.stdout, self.lines), (self.proc.stderr, self.stderr)):
             t = threading.Thread(target=lambda p=pipe, k=sink: k.extend(iter(p.readline, "")), daemon=True)
             t.start()
-            self._readers.append(t)
+            self._readers.append((pipe, t))
 
 
 def _stop_orphan_postgres(pgdata: Path) -> None:
-    """A server killed with SIGKILL leaves its embedded Postgres running: stop it (fast shutdown) by its pid file."""
+    """A server killed with SIGKILL leaves its embedded Postgres running: stop it (fast shutdown) by its pid file.
+    Windows: os.kill ends it (TerminateProcess). Never `os.kill(pid, 0)` to probe: on Windows 0 is CTRL_C_EVENT."""
     import time
+
+    import psutil
     try:
         pid = int((pgdata / "postmaster.pid").read_text().splitlines()[0])
         os.kill(pid, signal.SIGINT)
     except (OSError, ValueError, IndexError):
         return
     for _ in range(100):
-        try:
-            os.kill(pid, 0)
-        except OSError:
+        if not psutil.pid_exists(pid):
             return
         time.sleep(0.1)
 

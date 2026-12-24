@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import json_cases
+from fakecli import make_cli
 from dockitchen import jobs
 from dockitchen.backends import BackendError, limits
 from dockitchen.engine.steps import list_steps
@@ -61,12 +61,11 @@ def test_detect_none_for_other_errors():
         assert limits.detect(backend, msg, now) is None
 
 
-CLAUDE_SHIM = '''#!%s
-import json, sys
+CLAUDE_SHIM = '''import json, sys
 sys.stdin.read()
 print(json.dumps({"type": "result", "is_error": True, "result": "5-hour limit reached \u2219 resets 3pm"}))
 sys.exit(1)
-''' % sys.executable
+'''
 
 
 @pytest.fixture
@@ -84,8 +83,7 @@ def test_job_exit_75_kept(ws, tmp_path, monkeypatch):
     assert jobs.USAGE_LIMIT_EXIT == limits.USAGE_LIMIT_EXIT
     b = tmp_path / "bin"
     b.mkdir()
-    (b / "claude").write_text(CLAUDE_SHIM)
-    (b / "claude").chmod(0o755)
+    make_cli(b, "claude", CLAUDE_SHIM)
     monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("WRITER_BACKEND", "claude-cli")
     before = [s.id for s in list_steps("alpha")]
@@ -106,9 +104,7 @@ def test_codex_backend_raises_usage_limit(tmp_path, monkeypatch):
     from dockitchen.backends import get_backend
     b = tmp_path / "bin"
     b.mkdir()
-    (b / "codex").write_text("#!%s\nimport sys\nsys.stdin.read()\nsys.stderr.write(%r)\nsys.exit(1)\n"
-                             % (sys.executable, text("codex.txt")))
-    (b / "codex").chmod(0o755)
+    make_cli(b, "codex", "import sys\nsys.stdin.read()\nsys.stderr.write(%r)\nsys.exit(1)\n" % (text("codex.txt"),))
     monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
     with pytest.raises(limits.UsageLimitError) as e:
         get_backend("codex-cli").complete("s", "u", "m")
@@ -126,9 +122,7 @@ def test_codex_prompt_text_is_not_a_limit(tmp_path, monkeypatch):
     assert limits.detect("codex-cli", noise, NOW) is None
     b = tmp_path / "bin"
     b.mkdir()
-    (b / "codex").write_text("#!%s\nimport sys\nsys.stdin.read()\nsys.stderr.write(%r)\nsys.exit(1)\n"
-                             % (sys.executable, noise))
-    (b / "codex").chmod(0o755)
+    make_cli(b, "codex", "import sys\nsys.stdin.read()\nsys.stderr.write(%r)\nsys.exit(1)\n" % (noise,))
     monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
     with pytest.raises(BackendError) as e:
         get_backend("codex-cli").complete("s", "u", "m")
@@ -192,8 +186,7 @@ def test_successful_claude_result_with_limit_words_is_not_a_limit(tmp_path, monk
     b.mkdir()
     ok = json.dumps({"result": "The 5-hour limit reached message says resets 3pm; usage limit reached.",
                      "is_error": False, "usage": {}})
-    (b / "claude").write_text("#!%s\nimport sys\nsys.stdin.read()\nprint(%r)\n" % (sys.executable, ok))
-    (b / "claude").chmod(0o755)
+    make_cli(b, "claude", "import sys\nsys.stdin.read()\nprint(%r)\n" % (ok,))
     monkeypatch.setenv("PATH", f"{b}{os.pathsep}{os.environ['PATH']}")
     c = get_backend("claude-cli").complete("s", "u", "m")
     assert "5-hour limit reached" in c.text

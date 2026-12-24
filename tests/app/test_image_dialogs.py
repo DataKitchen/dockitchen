@@ -108,7 +108,7 @@ def shown(f, sel: str) -> bool:
 def wait_image(f, alt: str) -> dict:
     """The open draft shows an image with alt text `alt` that loaded; what comes right before its figure."""
     f.wait_for_function("(a) => [...document.querySelectorAll('#insp figure.fig img')].some((i) => i.alt === a && i.complete && i.naturalWidth > 0)",
-                        arg=alt, timeout=60000)
+                        arg=alt, timeout=120000)      # a job that runs a plugin: slow on Windows runners
     return f.evaluate("""(a) => { const i = [...document.querySelectorAll('#insp figure.fig img')].find((x) => x.alt === a);
       const fig = i.closest('figure'); let p = fig.previousElementSibling; while (p && !p.classList.contains('blk')) p = p.previousElementSibling;
       return { before: p && p.dataset.pid, src: i.getAttribute('src'), w: i.naturalWidth }; }""", alt)

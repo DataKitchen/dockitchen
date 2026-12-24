@@ -84,10 +84,14 @@ def test_utf8_rerun_only_on_windows_without_utf8_mode(monkeypatch):
     monkeypatch.delenv("PYTHONUTF8")
     seen = {}
 
-    def fake_run(argv, env=None, **kw):
-        seen["argv"], seen["env"] = argv, env
-        return subprocess.CompletedProcess(argv, 7)
-    monkeypatch.setattr(portable.subprocess, "run", fake_run)
+    class FakePopen:
+        def __init__(self, argv, env=None, **kw):
+            seen["argv"], seen["env"] = argv, env
+
+        def wait(self):
+            return 7
+    monkeypatch.setattr(portable.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(portable, "_job_for", lambda proc, **kw: None)
     assert portable.utf8_rerun(["doctor", "--x"]) == 7
     assert seen["argv"] == [sys.executable, "-c", portable.LAUNCHER, "doctor", "--x"]     # never -m: see LAUNCHER
     assert seen["env"]["PYTHONUTF8"] == "1"
@@ -222,13 +226,14 @@ def test_utf8_rerun_runs_the_real_command_when_the_console_is_not_utf8(monkeypat
     monkeypatch.delenv("WRITER_DOCS", raising=False)
     monkeypatch.setattr(portable, "WINDOWS", True)
     monkeypatch.setattr(portable, "_utf8_mode", lambda: False)
-    real_run = subprocess.run
+    real_popen = subprocess.Popen
     envs = []
 
     def spy(argv, env=None, **kw):
         envs.append(env)
-        return real_run(argv, env=env, **kw)
-    monkeypatch.setattr(portable.subprocess, "run", spy)
+        return real_popen(argv, env=env, **kw)
+    monkeypatch.setattr(portable.subprocess, "Popen", spy)
+    monkeypatch.setattr(portable, "_job_for", lambda proc, **kw: None)      # no job objects off Windows
     monkeypatch.setattr(cli, "_main", lambda argv: (_ for _ in ()).throw(AssertionError("ran in the parent")))
     assert cli.main(["new", "notes"]) == 0
     assert cli.main(["add", "notes", "draft", "--body", "Say it — plainly."]) == 0

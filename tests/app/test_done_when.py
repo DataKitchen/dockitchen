@@ -131,15 +131,17 @@ def _trusted_run(page, doc: str, job: str) -> str:
     page.wait_for_selector("dialog.trustdlg[open]", timeout=60000)
     assert page.inner_text("#trust-h").startswith("This document runs code from ")
     assert "check.py" in page.inner_text("dialog.trustdlg")
-    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/trust/approve"), timeout=30000):
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/trust/approve"),
+                              timeout=30000) as approved:
         page.click("#trust-go")
+    answer = (approved.value.status, approved.value.text())         # in the failure message below
     end = time.time() + 90
     while True:                         # the job started again: the newest job on the document
         rows = [r for r in page.evaluate("() => DK.api('/api/jobs').then((r) => r.jobs)") if r.get("doc") == doc]
         newer = [r for r in rows if r["job"] != job]
         if newer:
             return newer[0]["job"]
-        assert time.time() < end, rows
+        assert time.time() < end, (answer, rows)
         time.sleep(0.3)
 
 

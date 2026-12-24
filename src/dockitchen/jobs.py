@@ -125,7 +125,16 @@ def _folder(job_id: str, root: Path | None) -> Path:
 
 
 def _read(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    """`path`'s JSON. On Windows an open in the moment `_write` replaces the file is refused (PermissionError): it is
+    tried up to 10 times, 50 ms apart, as `_write` does."""
+    for attempt in range(10):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if not portable.WINDOWS or attempt == 9:
+                raise
+            time.sleep(0.05)
+    raise AssertionError("unreachable")
 
 
 def _load(d: Path) -> dict:

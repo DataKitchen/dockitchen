@@ -246,7 +246,8 @@ def test_publish_done_and_failed_notify(ws, hook):
     odd = json.loads(out)["step"]
     (ws.root / "out" / "a-title-dir.md").mkdir(parents=True)      # a folder where the file goes: an OSError
     code, out, err = run(ws, "publish", DOC, odd, env=env)
-    assert code == 2 and "IsADirectoryError" in out + err, out + err
+    # Windows refuses to open a folder for writing with "permission denied", not "is a directory"
+    assert code == 2 and ("PermissionError" if sys.platform == "win32" else "IsADirectoryError") in out + err, out + err
     body = hook.bodies()[-1]
     assert body["event"] == "publish_failed" and body["step"] == odd and body["publish"]["target"] == "file"
     # a dry run sends nothing

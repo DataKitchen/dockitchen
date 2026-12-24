@@ -70,6 +70,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             export PATH="$PWD/.venv/Scripts:$PATH"      # as `uv run` would: the venv's dockitchen and python first
             py=.venv/Scripts/python.exe     # the project's interpreter by path: a bare `python` is another one
+            export PYTEST_HANG_DUMPS="$RUNNER_TEMP/hang-dumps"     # the stacks of a test that hangs (tests/conftest.py)
             # shellcheck disable=SC2086 # matrix.paths is several words on purpose
             "$py" -X utf8 -m pytest --dist load --tx "4*popen//python=$py -X utf8" "${args[@]}" ${{ matrix.paths }}
           else
@@ -85,7 +86,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: pytest-report-${{ matrix.os }}${{ matrix.part && format('-{0}', matrix.part) || '' }}
-          path: ${{ runner.temp }}/pytest-report.jsonl
+          path: |
+            ${{ runner.temp }}/pytest-report.jsonl
+            ${{ runner.temp }}/hang-dumps
           retention-days: 7
 
   # gitleaks over the commits this push or pull request adds (the history before them was scanned in full on

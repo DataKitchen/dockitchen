@@ -258,14 +258,15 @@ def _settings(pairs: list[str]) -> dict:
 
 def _file_settings(pairs: list[str]) -> dict:
     """`--set-file KEY=FILE`: the same as `--set KEY=VALUE` with the value read from the file as UTF-8 (a job passes
-    free text this way: never in a command's arguments)."""
+    free text this way: never in a command's arguments). Its line ends are read as `\n`, also a file saved with
+    Windows' `\r\n`."""
     out = {}
     for pair in pairs or []:
         if "=" not in pair:
             raise BadInput(f"--set-file needs key=file, got {pair!r}")
         k, path = pair.split("=", 1)
         try:
-            text = Path(path).read_bytes().decode("utf-8")
+            text = Path(path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
             raise BadInput(f"--set-file {k.strip()}: cannot read {path}: {e}") from None
         out[k.strip()] = _setting_value(k.strip(), text)

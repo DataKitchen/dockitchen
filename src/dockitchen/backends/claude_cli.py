@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 from datetime import datetime
+from pathlib import Path
 
 from dockitchen import portable
 from dockitchen.backends import env as _env
@@ -82,7 +83,7 @@ class ClaudeCLI:
         try:
             # Fresh empty cwd: no CLAUDE.md, project memory or skills get loaded.
             with tempfile.TemporaryDirectory(prefix="writer-claude-") as cwd:
-                proc = subprocess.run([portable.exe(cmd[0]), *cmd[1:]], input=user, capture_output=True, text=True,
+                proc = subprocess.run(_argv(cmd, cwd), input=user, capture_output=True, text=True,
                                       timeout=timeout, cwd=cwd, env=_env.backend_env(self.name))
         except subprocess.TimeoutExpired as e:
             raise BackendError(f"claude -p timed out after {timeout}s") from e
@@ -117,6 +118,20 @@ class ClaudeCLI:
             command=cmd,
             turns=data.get("num_turns") if isinstance(data.get("num_turns"), int) else None,
         )
+
+
+def _argv(cmd: list[str], cwd: str) -> list[str]:
+    """`cmd` to run, its program by full path. On Windows an npm install's `claude` is `claude.cmd`, which cmd.exe
+    runs: it cuts an argument at its first line break and reads `%`, `^` and quotes in it, so a system prompt (many
+    lines) goes in a file in `cwd` (`--system-prompt-file`) instead."""
+    prog = portable.exe(cmd[0])
+    args = list(cmd[1:])
+    if portable.WINDOWS and prog.lower().endswith((".cmd", ".bat")) and "--system-prompt" in args:
+        i = args.index("--system-prompt")
+        f = Path(cwd) / "system-prompt.md"
+        f.write_text(args[i + 1], encoding="utf-8")
+        args[i:i + 2] = ["--system-prompt-file", str(f)]
+    return [prog, *args]
 
 
 def _why(stdout: str, stderr: str) -> str:

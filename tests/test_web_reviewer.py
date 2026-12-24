@@ -221,7 +221,10 @@ FAKE_CLAUDE = r'''
 import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))      # the backend passes an allowlisted env: state sits beside us
 argv = sys.argv[1:]
-system = argv[argv.index("--system-prompt") + 1]
+if "--system-prompt-file" in argv:      # Windows: the backend hands a .cmd program its system prompt in a file
+    system = open(argv[argv.index("--system-prompt-file") + 1], encoding="utf-8").read()
+else:
+    system = argv[argv.index("--system-prompt") + 1]
 tools = argv[argv.index("--tools") + 1]
 with open(os.path.join(here, "calls.jsonl"), "a") as f:
     f.write(json.dumps({"system": system, "argv": argv}) + "\n")

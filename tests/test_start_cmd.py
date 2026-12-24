@@ -6,6 +6,7 @@ model CLIs from conftest, and stop it the way a person does (Ctrl-C, which is SI
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -126,7 +127,12 @@ def serve_procs(config_file: Path) -> list[psutil.Process]:
         cmd = proc.info.get("cmdline") or []
         if "serve" in cmd and str(config_file) in cmd:
             out.append(proc)
-    return out
+    # Windows: a venv's python.exe is a launcher running the interpreter as its child, with the same command line
+    pids = set()
+    for proc in out:
+        with contextlib.suppress(psutil.Error):
+            pids.add(proc.ppid())
+    return [proc for proc in out if proc.pid not in pids]
 
 
 def postgres_of(state: Path) -> list[psutil.Process]:

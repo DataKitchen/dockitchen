@@ -595,8 +595,12 @@ def _write_pending(items: list[CodeItem], argv: dict[str, list[str]] | None = No
     ignore = d.parent / ".gitignore"
     if not ignore.is_file() or ignore.read_text(encoding="utf-8") != "*\n":
         ignore.write_text("*\n", encoding="utf-8")
+    from dockitchen.jobs import JOB_DIR_ENV
+    # The job whose call asks: its folder's name, as the worker set it for the call. The parent's pid alone does not
+    # name it on Windows, where a venv's python.exe starts the interpreter as a child of its own.
+    job_dir = os.environ.get(JOB_DIR_ENV)
     for i in items:
-        record = {**asdict(i), "asked_at": _now(), "ppid": os.getppid()}
+        record = {**asdict(i), "asked_at": _now(), "ppid": os.getppid(), **({"job": Path(job_dir).name} if job_dir else {})}
         if i.kind == "command-destination" and argv and i.sha256 in argv:
             record["argv"] = argv[i.sha256]
         if i.kind == "command-destination" and i.sha256 in BINDS:

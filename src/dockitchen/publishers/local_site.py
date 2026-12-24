@@ -37,8 +37,11 @@ def site_out(root: Path) -> Path:
     return Path(env) if env else Path(root) / ".dockitchen" / "site-build"
 
 
-RENAME_TRIES = 5            # a rename refused with PermissionError (Windows: a file in the folder is open) is tried
-RENAME_WAIT_S = 0.25       # again this many times, this far apart (about a second in all)
+# A rename refused with PermissionError (Windows: a file in the folder is open, if only for a moment by a preview
+# request) is tried again this many times, this far apart (about two seconds in all): often and soon, so it lands in
+# the gaps between readers' short opens.
+RENAME_TRIES = 40
+RENAME_WAIT_S = 0.05
 
 
 def _rename(src: Path, dst: Path) -> None:

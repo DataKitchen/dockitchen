@@ -109,6 +109,7 @@ def _kernel32():
 
 
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+_JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x1000      # the job holds only the process put in it, not its children
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9      # JOBOBJECTINFOCLASS
 
 
@@ -147,17 +148,19 @@ def job_kills_on_close(proc: subprocess.Popen) -> bool:
     return bool(ok) and bool(info.BasicLimitInformation.LimitFlags & _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
 
 
-def _job_for(proc: subprocess.Popen, kill_on_close: bool = False):
-    """A Windows job object holding `proc` (its children join it), or None when the OS refuses one."""
+def _job_for(proc: subprocess.Popen, kill_on_close: bool = False, children: bool = True):
+    """A Windows job object holding `proc` (its children join it unless `children` is False), or None when the OS
+    refuses one."""
     try:
         k32 = _kernel32()
         job = k32.CreateJobObjectW(None, None)
         if not job:
             return None
-        if kill_on_close:
+        if kill_on_close or not children:
             import ctypes
             info = _job_limit_struct()()
-            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            info.BasicLimitInformation.LimitFlags = ((_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE if kill_on_close else 0)
+                                                     | (0 if children else _JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK))
             if not k32.SetInformationJobObject(job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info),
                                                ctypes.sizeof(info)):
                 k32.CloseHandle(job)
@@ -282,7 +285,37 @@ def utf8_rerun(argv: list[str]) -> int | None:
     code; None when no rerun is needed (not Windows, already UTF-8, or PYTHONUTF8=0 asks for the legacy code page)."""
     if not WINDOWS or _utf8_mode() or os.environ.get("PYTHONUTF8") == "0":
         return None
-    return subprocess.run(dockitchen_cmd(*argv), env=dockitchen_env({**os.environ, "PYTHONUTF8": "1"})).returncode
+    with _stop_signals_left_to_child():
+        proc = subprocess.Popen(dockitchen_cmd(*argv), env=dockitchen_env({**os.environ, "PYTHONUTF8": "1"}))
+        # The rerun dies with this process, however it ends (a venv's python.exe launcher ends its interpreter the same
+        # way): a parent killed from outside never leaves a `dockitchen serve` running on its own. Only the rerun is
+        # held: what it starts on purpose (a server, a job's worker) is its own business, as on POSIX.
+        job = _job_for(proc, kill_on_close=True, children=False)
+        try:
+            return proc.wait()
+        finally:
+            if job:
+                with contextlib.suppress(Exception):
+                    _kernel32().CloseHandle(job)
+
+
+@contextlib.contextmanager
+def _stop_signals_left_to_child():
+    """While the rerun runs: Ctrl-C and Ctrl-Break reach it too (one console), and it decides how to stop (`dockitchen
+    start` stops its server, then exits 0). This process waits for its exit code instead of dying of the same event
+    (exit 0xC000013A) or a KeyboardInterrupt in the middle of that stop."""
+    old = {}
+    for name in ("SIGINT", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            with contextlib.suppress(OSError, ValueError):      # ValueError: not the main thread
+                old[sig] = signal.signal(sig, lambda *_: None)
+    try:
+        yield
+    finally:
+        for sig, h in old.items():
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                signal.signal(sig, h)
 
 
 _STILL_ACTIVE = 259     # GetExitCodeProcess's code for a process that has not exited
