@@ -401,3 +401,12 @@ def test_zz_probe_two_builds_same(ws, monkeypatch):
     assert not changed and sig1[2] == sig2[2], (changed, sig1[2], sig2[2])
     ja, jb = json.loads(a), json.loads(b)
     assert ja == jb, [k for k in set(ja) | set(jb) if ja.get(k) != jb.get(k)]
+    import time
+    now = time.time_ns()
+    top = sorted(((max(v[1], v[2]), k) for k, v in f1.items() if k[0] != "env" and isinstance(v, tuple) and len(v) >= 3),
+                 reverse=True)[:5]
+    assert sig1[2] < now + 10**9, ("newest", sig1[2], "now", now, top)
+    if a != b:
+        da, db = a.decode(), b.decode()
+        i = next(i for i in range(min(len(da), len(db))) if da[i] != db[i])
+        raise AssertionError(("bytes differ at", i, da[max(0, i - 300):i + 300], db[max(0, i - 300):i + 300]))
