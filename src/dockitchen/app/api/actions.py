@@ -13,6 +13,7 @@
     POST /api/docs/{doc}/comment.add           comment add --body-file [--step] [--target] [--quote]
     POST /api/docs/{doc}/comment.reply         comment reply <id> --body-file
     POST /api/docs/{doc}/comment.resolve       comment resolve <id>
+    POST /api/docs/{doc}/comment.reopen        comment reopen <id> --hint-file ("Try again…", 0.6.2)
     POST /api/docs/{doc}/comment.list          comment list <doc> --all                -> {comments}
     POST /api/docs/{doc}/claim                 claim [--hours]
     POST /api/docs/{doc}/unclaim               unclaim
@@ -27,7 +28,7 @@
     POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
 
 Every identifier in a request is checked against its pattern before anything runs (none can start with `-`). Free
-text (a comment, a reply, a hand edit, the points, the versions' instructions) goes to the command in a file; the one
+text (a comment, a reply, a hint, a hand edit, the points, the versions' instructions) goes to the command in a file; the one
 text passed as an option value is a comment's quote (at most 500 characters), on a synchronous call whose argv travels
 on stdin (`bridge.run_cli`). A job's `tool` names the action, so `docstate` words it. A document saved with a newer
 dockitchen takes no change (409); its comments and claims still list.
@@ -206,7 +207,7 @@ def _comments_text(doc: str, ids: list[str]) -> str:
             where = f"On {c.target}" if c.target else "On the whole text"
             if c.anchor_quote:
                 where += f' ("{_flat(c.anchor_quote)}")'
-            body = c.body.strip().replace("\n", "\n   ")
+            body = comments.instruction(c.body, c.hint).replace("\n", "\n   ")     # with its hint (0.6.2)
             out.append(f"{n}. {where}: {body}")
     return "\n".join(out) + "\n"
 
@@ -548,6 +549,17 @@ def comment_resolve(req: Request) -> dict:
     """`{id}`."""
     doc, b = _doc(req), _body(req)
     out = bridge.run_cli(["comment", "resolve", doc, _ident("comment", b.get("id"))])
+    return {"comment": out.get("comment")}
+
+
+@route("POST", "/api/docs/{doc}/comment.reopen")
+def comment_reopen(req: Request) -> dict:
+    """`{id, hint}`: "Try again…" on a resolved comment (0.6.2). It is open again with the hint; the next Rebuild
+    applies it with the hint."""
+    doc, b = _doc(req), _body(req)
+    cid = _ident("comment", b.get("id"))
+    out = bridge.run_cli(["comment", "reopen", doc, cid, "--hint-file={file:hint.md}"],
+                         {"hint.md": _text("the hint", b.get("hint"), 20000)})
     return {"comment": out.get("comment")}
 
 

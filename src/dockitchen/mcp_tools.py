@@ -463,13 +463,15 @@ def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
 
 
 def _comments_text(comments: list[dict]) -> str:
-    """The comments a rebuild applies, each with the part it is about, as a revise step's instruction."""
+    """The comments a rebuild applies, each with the part it is about (and its hint when it was tried again, 0.6.2), as
+    a revise step's instruction."""
+    from dockitchen.comments import instruction
     out = ["Make the changes these comments ask for. Each names the part of the text it is about.", ""]
     for n, c in enumerate(comments, 1):
         where = f"On {c['target']}" if c.get("target") else "On the whole text"
         if c.get("anchor_quote"):
             where += f' ("{" ".join(str(c["anchor_quote"]).split())}")'
-        out.append(f"{n}. {where}: {str(c.get('body') or '').strip()}".replace("\n", "\n   "))
+        out.append(f"{n}. {where}: {instruction(c.get('body'), c.get('hint'))}".replace("\n", "\n   "))
     return "\n".join(out) + "\n"
 
 
@@ -752,6 +754,12 @@ _TOOLS = [
          lambda a: [["comment", "resolve", a["doc"], a["id"], *_opt("note", a.get("note")),
                      *_opt("outcome", a.get("outcome"))]], job=False,
          read_only=False),
+    Tool("comment_reopen", "Try a resolved comment again (the app's \"Try again…\"): open it again with a hint, what "
+         "to do differently this time. The next rebuild applies it with the hint. Changes no text itself.",
+         _obj({"doc": A_DOC, "id": _s(COMMENT, "the resolved comment's id"),
+               "hint": _text("what to do differently this time", 20000)}, ("doc", "id", "hint")),
+         lambda a: [["comment", "reopen", a["doc"], a["id"], "--hint-file={file:hint.md}"]], job=False,
+         read_only=False, files=_body("hint", "hint.md"), in_files=("hint",)),
     Tool("claim", "Claim a document: tell others you are working on it.",
          _obj({"doc": A_DOC, "note": {"type": "string", "maxLength": 500, "description": "what you are doing"},
                "hours": {"type": "integer", "minimum": 1, "maximum": 720, "description": "how long (default 24)"},

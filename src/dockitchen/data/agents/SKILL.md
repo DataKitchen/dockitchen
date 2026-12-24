@@ -86,6 +86,7 @@ text show them.
 | "ask Ana to check this" | `comment_add` with `request: true`, `assign: [ana]` (`due` for a date) |
 | "what comments are open?" / "what does Ana need to do?" | `comment_list` (`assigned_to`, `requests`; `all` adds resolved ones) |
 | "reply to that" / "resolve it" | `comment_reply` / `comment_resolve` (`outcome: declined` when the user kept the old text) |
+| "that's not it, try again: ..." on a resolved comment | `comment_reopen` (`hint`: what to do differently), then `rebuild` when the user says go |
 | "I'm working on X" / "I'm done with X" | `claim` / `unclaim`; `claims` lists them. Someone else's claim needs the user's OK and `force: true` |
 | "try a shorter version and a warmer one" | `branch` (below) |
 | "loop this until the AI score is under 0.3" | `loop` (below) |

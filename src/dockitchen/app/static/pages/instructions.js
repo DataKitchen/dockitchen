@@ -319,6 +319,7 @@
         ['`comment_list`', 'List comments, open ones by default.', '`doc`, `all`, `resolved`, `assigned_to`, `requests` (all optional)'],
         ['`comment_reply`', 'Reply to a comment.', '`doc`, `id`, `body`'],
         ['`comment_resolve`', 'Mark a comment resolved; `outcome: declined` when the old text was kept.', '`doc`, `id`, `note` (optional), `outcome` (optional)'],
+        ['`comment_reopen`', 'Try a resolved comment again with a hint; the next `rebuild` uses it.', '`doc`, `id`, `hint`'],
         ['`claim`', 'Tell others you are working on a document.', '`doc`, then optional `note`, `hours`, `force`'],
         ['`unclaim`', 'Remove a claim.', '`doc`, `force` (optional)'],
         ['`claims`', 'Every claim in the workspace.', 'none']

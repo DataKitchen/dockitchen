@@ -93,6 +93,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `comment list` | `comment-list.json` | `comments` |
 | `comment reply` | `comment-reply.json` | `comment`, `commit`, `pushed` |
 | `comment resolve` | `comment-resolve.json` | `comment`, `commit`, `pushed` |
+| `comment reopen` | `comment-reopen.json` | `comment`, `commit`, `pushed` |
 | `commit` | `commit.json` | `sha`, `commit` (the same as `sha`), `pushed` |
 | `connect git` | `connect-git.json` | `root`, `name` |
 | `connect model` | `connect-model.json` | (none) |
@@ -171,7 +172,7 @@ The `commit` key says "no commit" in three ways, kept as they are so existing sc
 
 - Left out: the step-making commands (`new`, `add`, `run`, `publish`, `batch`, `delete` and the rest) and
   `publish-queue request` have `commit` only when `git.sync` is `auto` and they made one.
-- `null`: `comment add|reply|resolve`, `claim`, `unclaim` and `commit` (also `sha`) when the workspace is not in a git
+- `null`: `comment add|reply|resolve|reopen`, `claim`, `unclaim` and `commit` (also `sha`) when the workspace is not in a git
   repo or nothing changed.
 - `""` (empty): `save-template`, `example add|remove`, `template apply-edit` and `template rule` when they did not
   commit; their `commit` is a short sha when they did.

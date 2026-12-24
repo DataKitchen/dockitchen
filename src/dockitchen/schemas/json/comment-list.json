@@ -107,6 +107,17 @@
        "declined"
       ],
       "description": "a resolved comment's outcome (0.6.1): declined when the person kept the old text instead"
+     },
+     "hint": {
+      "type": "string",
+      "description": "what to do differently, from \"Try again…\" (0.6.2): the next rebuild reads it with the body"
+     },
+     "reopened_by": {
+      "type": "string",
+      "description": "who tried it again (0.6.2)"
+     },
+     "reopened_at": {
+      "type": "string"
      }
     },
     "required": [

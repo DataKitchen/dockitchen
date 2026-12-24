@@ -466,8 +466,16 @@ is `<id>`) and commits it.
 person kept the old text instead; a comment already resolved takes it too and keeps its resolution. `--outcome done`
 says it was made as asked. A revert of a comment's change declines the comment on its own.
 
+### `dockitchen comment reopen`
+
+`dockitchen comment reopen <doc> <id> (--hint TEXT | --hint-file FILE)` (0.6.2) is the web app's **Try again…**: it
+opens a resolved comment again with a hint, what to do differently this time, and commits it. Its file gets `hint`,
+`reopened_by` and `reopened_at`, and loses its resolution (still in git's history). The next rebuild applies the
+comment with the hint: its revise step reads the body, then `This was tried before and was not right. This time:
+<hint>`. An open comment or a reply is refused. `--json` puts `comment` and `commit`.
+
 Comment commands always commit their one file, in both `git.sync` modes. Under `auto` they pull first and push after.
-A comment is never read into a prompt, a template snapshot or a step's inputs.
+A comment is never read into a prompt, a template snapshot or a step's inputs, except by the rebuild that applies it.
 
 ### `dockitchen claim`
 
@@ -1101,7 +1109,7 @@ account with no full name, say), DocKitchen fills in only what is missing: `$DOC
 With `auto`, every command that makes steps (`new`, `add`, `run`, `replay`, `improve`, `loop`, `branch`, `checkout`,
 `drop`, `keep-edit`, `retarget`, `edit-to-revise`, `prune`, `delete`, `again`, `batch`, `set-inputs`,
 `template adopt` without `--plan`, `publish <doc> <step>`,
-`publish <doc> --to <destination>`), `publish-queue request`, `comment add|reply|resolve` and `claim|unclaim` commit and push
+`publish <doc> --to <destination>`), `publish-queue request`, `comment add|reply|resolve|reopen` and `claim|unclaim` commit and push
 themselves (a comment or a claim commits in both modes; under `manual` it does not push):
 
 - Before the command runs: when its document's folder already has uncommitted files it stops with `<files> are not

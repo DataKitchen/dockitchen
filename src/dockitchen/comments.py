@@ -4,7 +4,9 @@ One file per comment, `<docs>/<doc>/comments/<id>.yaml`, keys in this order: `ki
 `step`, `target`, `anchor_quote`, `status` (open|resolved), `assignees`, `mentions`, `thread_parent`, `due`,
 `created_at`, `body`, then `resolved_by`, `resolved_at`, `note` once resolved, and `outcome` (0.6.1): `declined` when
 the person kept the old text instead (a revert of the change it asked for, or `comment resolve --outcome declined`), or
-`done`. A key whose value is None is left out.
+`done`. Then `hint`, `reopened_by`, `reopened_at` (0.6.2) once someone asked to try a resolved comment again
+(`comment reopen`, the app's "Try again…"): the comment is open again, and the next rebuild reads the hint, what to do
+differently, with its body. A key whose value is None is left out.
 A request is a comment with at least one assignee (the spec's `from` is `author`, its `to` is `assignees`).
 
 The id is `c<YYYYmmdd-HHMMSS>-<user>` in UTC, with `-2`, `-3`, ... when that id is taken in the workspace: the author
@@ -65,6 +67,9 @@ class Comment:
     resolved_at: Optional[str] = None
     note: Optional[str] = None
     outcome: Optional[str] = None
+    hint: Optional[str] = None
+    reopened_by: Optional[str] = None
+    reopened_at: Optional[str] = None
 
     def to_dict(self) -> dict:
         """The file's keys in Design call 6's order; None values left out."""
@@ -74,7 +79,8 @@ class Comment:
     def from_dict(cls, data: dict) -> "Comment":
         known = {f.name for f in fields(cls)}
         kw = {k: v for k, v in data.items() if k in known}
-        for k in ("target", "anchor_quote", "thread_parent", "due", "resolved_by", "resolved_at", "note", "outcome"):
+        for k in ("target", "anchor_quote", "thread_parent", "due", "resolved_by", "resolved_at", "note", "outcome",
+                  "hint", "reopened_by", "reopened_at"):
             kw.setdefault(k, None)
         for k, v in kw.items():
             if k in ("assignees", "mentions"):
@@ -292,7 +298,10 @@ def _build(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = 
 
 
 def message(doc: str, c: Comment, action: str) -> str:
-    """The commit message: `add` (a comment or a request), `reply` or `resolve`."""
+    """The commit message: `add` (a comment or a request), `reply`, `resolve`, `reopen` (an Undo of a decline) or
+    `try-again` (reopened with a hint, 0.6.2)."""
+    if action == "try-again":
+        return f"Try {c.id} again on {doc}"
     if action == "resolve":
         return f"{'Decline' if c.outcome == 'declined' else 'Resolve'} {c.id} on {doc}"
     if action == "reopen":
@@ -461,6 +470,42 @@ def undecline(doc: str, id: str) -> Optional[Comment]:
         return c
 
 
+def _reopen(doc: str, id: str, hint: str) -> tuple[Comment, Optional[str]]:
+    _require_doc(doc)
+    _check_id(id)
+    if not isinstance(hint, str) or not hint.strip():
+        raise _bad("the hint is empty: say what to do differently this time")
+    if len(hint) > MAX_BODY:
+        raise _bad(f"the hint has {len(hint)} characters; at most {MAX_BODY}")
+    with _locked(doc):
+        _pull(doc)
+        c = get(doc, id)
+        if c.thread_parent:
+            raise _bad(f"{id} on {doc} is a reply; try its comment {c.thread_parent} again instead")
+        if c.status != "resolved":
+            raise _bad(f"{id} on {doc} is open: a rebuild applies it as it is (add a reply to say more)")
+        c.status, c.resolved_by, c.resolved_at, c.note, c.outcome = "open", None, None, None, None
+        c.hint, c.reopened_by, c.reopened_at = hint, identity.user(), _now().isoformat()
+        return c, save(doc, c, message(doc, c, "try-again"), pulled=True)
+
+
+def reopen(doc: str, id: str, hint: str) -> Comment:
+    """"Try again…" (0.6.2): open the resolved comment `id` again with `hint`, what to do differently, recording who and
+    when, and commit it. The next rebuild applies it with the hint. Its earlier resolution stays in git's history."""
+    return _reopen(doc, id, hint)[0]
+
+
+TRY_AGAIN = "This was tried before and was not right. This time: "
+
+
+def instruction(body: str, hint: Optional[str]) -> str:
+    """A comment's request as a rebuild's revise step reads it: its body, then its hint when it was tried again."""
+    text = str(body or "").strip()
+    if hint and str(hint).strip():
+        text += "\n" + TRY_AGAIN + str(hint).strip()
+    return text
+
+
 # -- command line ---------------------------------------------------------------------------------------------------
 
 def line(doc: str, c: Comment) -> str:
@@ -502,6 +547,19 @@ def cmd_resolve(args) -> int:
     return _done(args.doc, c, sha)
 
 
+def cmd_reopen(args) -> int:
+    if (args.hint is None) == (args.hint_file is None):
+        raise _bad("give the hint with --hint or --hint-file (one of them)")
+    hint = args.hint
+    if hint is None:
+        try:
+            hint = Path(args.hint_file).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise _bad(f"cannot read --hint-file {args.hint_file}: {e}") from None
+    c, sha = _reopen(args.doc, args.id, hint)
+    return _done(args.doc, c, sha)
+
+
 def cmd_list(args) -> int:
     status = "all" if args.all else "resolved" if args.resolved else "open"
     if args.doc:
@@ -521,7 +579,7 @@ def cmd_list(args) -> int:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("comment", help="comments and requests on a document, kept as files: add | list | resolve | "
-                                       "reply")
+                                       "reply | reopen")
     cs = p.add_subparsers(dest="ccmd", required=True)
 
     def body_args(q):
@@ -562,3 +620,9 @@ def add_parser(sub) -> None:
     body_args(q)
     q.set_defaults(fn=cmd_reply)
 
+    q = cs.add_parser("reopen", help="try a resolved comment again, with a hint: what to do differently")
+    q.add_argument("doc")
+    q.add_argument("id")
+    q.add_argument("--hint", help="what to do differently this time")
+    q.add_argument("--hint-file", metavar="F", help="read the hint from this file")
+    q.set_defaults(fn=cmd_reopen)

@@ -405,6 +405,27 @@ def test_comment_add_reply_resolve_list(ws, app):
     assert listed[c["id"]]["status"] == "resolved" and listed[r["id"]]["thread_parent"] == c["id"]
 
 
+def test_comment_reopen_try_again(ws, app, started, cli):
+    """0.6.2 D: "Try again…" opens a resolved comment again with the hint (in a file, never in argv); the next rebuild
+    sends the comment with its hint."""
+    doc = ws.docs_by_state["draft-ready"]
+    c = _ok(post(app, f"/api/docs/{doc}/comment.add", {"body": "Name the reader.", "step": "s001", "target": "p1"}))["comment"]
+    r = post(app, f"/api/docs/{doc}/comment.reopen", {"id": c["id"], "hint": "Developers."})
+    assert r.status in (400, 409) and "is open" in r.json()["error"], r.text
+    _ok(post(app, f"/api/docs/{doc}/comment.resolve", {"id": c["id"]}))
+    assert post(app, f"/api/docs/{doc}/comment.reopen", {"id": c["id"], "hint": "  "}).status == 400
+    hint = "Developers --yes {step}, not managers."
+    got = _ok(post(app, f"/api/docs/{doc}/comment.reopen", {"id": c["id"], "hint": hint}))["comment"]
+    assert got["status"] == "open" and got["hint"] == hint and got["reopened_by"]
+    assert ["comment", "reopen", doc, c["id"], "--hint-file={file:hint.md}"] in cli
+    assert not any(hint in " ".join(argv) for argv in cli)
+    _ok(post(app, f"/api/docs/{doc}/rebuild", {"comments": [c["id"]]}))
+    (job,) = started.jobs
+    assert "1. On p1: Name the reader.\n   This was tried before and was not right. This time: " + hint in \
+        job["files"]["comments.md"]
+    _ok(post(app, f"/api/docs/{doc}/comment.resolve", {"id": c["id"]}))
+
+
 def test_claim_claims_unclaim(ws, app):
     doc = ws.docs_by_state["draft-ready"]
     _ok(post(app, f"/api/docs/{doc}/claim", {"hours": 2}))
@@ -468,6 +489,7 @@ def test_second_job_refused_409(ws, app):
     ("pick", {"version": "a b"}),
     ("comment.reply", {"id": "--all", "body": "x"}),
     ("comment.resolve", {"id": "c1; rm"}),
+    ("comment.reopen", {"id": "--all", "hint": "x"}),
     ("comment.add", {"body": "x", "step": "--yes"}),
     ("comment.add", {"body": "x", "target": "-p1"}),
     ("rebuild", {"edits": [{"step": "s001", "target": "--yes", "text": "x"}]}),

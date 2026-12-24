@@ -11,7 +11,7 @@ A document is a folder in the workspace's `docs` folder. From DocKitchen 0.0.6 i
 | `recipe/locks.yaml` | the facts a revision must keep (below) | `locks seed`, or by hand |
 | `build/<step>/runs/<run>/` | every run of every step: the document, the call, the input hashes | `run`, `replay` |
 | `state.yaml` | the document's settings: `default_model`, `judge_model`, `auto_review`, `auto_meta` | `new`, or by hand |
-| `comments/<id>.yaml` | one comment or request (below) | `comment add`, `reply`, `resolve` |
+| `comments/<id>.yaml` | one comment or request (below) | `comment add`, `reply`, `resolve`, `reopen` |
 | `publish_requests/<id>.yaml` | one pinned publish request (below) | `publish-queue request`, `publish --pending` |
 | `heads.yaml` | the shared version `main` and the named versions (`heads`); below | every command that adds or runs a step, `checkout <version>`, `branch`, `prune`, `drop` |
 | `.state/<user>.yaml` | one person's own pointer: the step they checked out (`current`) and the hash of their `current.md`; never shared | `checkout`, and every command that writes `current.md` |
@@ -121,13 +121,21 @@ resolved_by: ana           # the next three only once resolved
 resolved_at: '2026-12-13T15:27:16+00:00'
 note: Linux and macOS
 outcome: declined          # optional (0.6.1): declined (the old text was kept) or done
+hint: Keep the first sentence.   # the next three once tried again (0.6.2)
+reopened_by: bob
+reopened_at: '2026-12-14T09:02:11+00:00'
 ```
+
+`hint` is what to do differently, from **Try again…** in the web app (`comment reopen`, the MCP's `comment_reopen`).
+It opens a resolved comment again: the resolution keys go (they stay in git's history) and the next rebuild reads the
+hint with the body.
 
 `outcome: declined` says the person kept the old text instead of the change the comment asked for. A revert of that
 change sets it, and so does `comment resolve --outcome declined`; an Undo of the revert takes it off again.
 
-No step reads a comment: it is never part of a prompt, a template snapshot or a step's inputs, so adding, replying to
-or resolving one never makes a step stale. A `comment` command commits its one file.
+No step reads a comment but the rebuild's revise step that applies it (its body, and its hint, are that step's
+instruction): it is never part of a template snapshot or another step's inputs, so adding, replying to, resolving or
+reopening one never makes a step stale. A `comment` command commits its one file.
 
 ## `.claims/<doc>.yaml`
 
