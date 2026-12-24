@@ -706,6 +706,8 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
             break
         before = step_ids(root, doc)
         runs_before = _latest_runs(root, doc)
+        from dockitchen.attribution import RUNS_FILE
+        (d / RUNS_FILE).unlink(missing_ok=True)
         if _update(d, steps_before_call=before, call_started_at=time.time()).get("status") != "running":
             obj, code = {"error": "the job was cancelled", "code": 2}, 2
             break
@@ -723,6 +725,7 @@ def _calls(d: Path, root: Path, calls: list[list[str]], log, alive, doc: str | N
         added += [s for s in step_ids(root, doc) if s not in before and s not in added]
         if isinstance(obj.get("hero_placeholder"), str) and obj["hero_placeholder"] not in placeholders:
             placeholders.append(obj["hero_placeholder"])      # a hero's place the job made (an image.make's first call)
+        runs_before = _after_pull(d, doc, runs_before)     # what the call's own pull brought is not its run
         ran += [s for s, run in _latest_runs(root, doc).items() if runs_before.get(s) != run and s not in ran]
         log.write(f"--- call {n} exit {code}\n")
         log.flush()
@@ -755,6 +758,19 @@ def step_ids(root: Path, doc: str | None) -> list[str]:
         return sorted({load_step(p).id for p in d.glob("s*.md")}) if d.is_dir() else []
     except Exception:  # noqa: BLE001 - a step file that does not read: the job goes on, nothing is noted
         return []
+
+
+def _after_pull(d: Path, doc: str | None, runs_before: dict[str, str]) -> dict[str, str]:
+    """The runs the call found after its auto-sync pull (attribution.RUNS_FILE, written by a step command), else
+    `runs_before`: a step whose run the pull brought counts as no run of this job (paid attribution matches only
+    what the job ran)."""
+    from dockitchen.attribution import RUNS_FILE
+    try:
+        noted = _read(d / RUNS_FILE)
+    except (OSError, ValueError):
+        return runs_before
+    got = noted.get(doc) if isinstance(noted, dict) else None
+    return {str(k): str(v) for k, v in got.items()} if isinstance(got, dict) else runs_before
 
 
 def _latest_runs(root: Path, doc: str | None) -> dict[str, str]:

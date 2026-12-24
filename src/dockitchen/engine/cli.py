@@ -2817,11 +2817,12 @@ def _main(argv: Optional[list[str]]) -> int:
         name = stepcmd.command_name(args)
         stepping = name in stepcmd.STEP_MAKING
         matching = None             # paid attribution (0.6.2): what to match after the outermost command commits
-        if stepping and stepcmd._depth == 0:
-            from dockitchen import attribution
-            matching = attribution.snapshot(stepcmd.STEP_MAKING[name](args))
+        outer = stepping and stepcmd._depth == 0
         if stepping:
             stepcmd.before(name, args)          # the claims check: before anything is written
+        if outer:                   # after before()'s pull: steps the pull brought are someone else's, never matched
+            from dockitchen import attribution
+            matching = attribution.snapshot(stepcmd.STEP_MAKING[name](args))
         code = BAD
         try:
             if args.cmd != "new" and getattr(args, "doc", None) and not getattr(args, "no_doc_check", False):

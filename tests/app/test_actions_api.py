@@ -453,6 +453,11 @@ def test_revert_route(ws, app):
     assert post(app, f"/api/docs/{doc}/revert", {"step": step, "all": True}).status == 409     # read only now
     undo = _ok(post(app, f"/api/docs/{doc}/revert", {"step": out["step"], "all": True}))
     assert undo["reverts"] == out["step"]
+    assert post(app, f"/api/docs/{doc}/revert", {"step": undo["step"], "paragraphs": ["p1"],
+                                                 "expect": "p1"}).status == 400
+    # the page showed other paragraphs than the revert would take back now: look again
+    r = post(app, f"/api/docs/{doc}/revert", {"step": undo["step"], "paragraphs": ["p1"], "expect": ["p1", "p2"]})
+    assert r.status == 409 and "look again" in r.json()["error"]
 
 
 # ---------- paid attribution's Retry (0.6.2) ----------
@@ -471,6 +476,18 @@ def test_attribution_retry_route(ws, app, started, monkeypatch):
     assert out["doc"] == doc and out["job"]
     assert started.jobs[-1] == {"tool": "attribute", "doc": None, "calls": [["attribute", doc, apply_step]],
                                 "files": {}, "estimate": 1}
+    # a matching job already queued or running for the step: no second paid run
+    d = jobs.ensure_dir(ws.root) / "j20261224-120000-0a0b0c"
+    d.mkdir()
+    (d / "job.json").write_text(json.dumps({"id": d.name, "tool": "attribute", "doc": None, "status": "queued",
+                                            "calls": [["attribute", doc, apply_step, "--after-job"]]}))
+    try:
+        n = len(started.jobs)
+        r = post(app, f"/api/docs/{doc}/attribution", {"step": apply_step})
+        assert r.status == 409 and d.name in r.json()["error"] and len(started.jobs) == n
+    finally:
+        import shutil
+        shutil.rmtree(d)
 
 
 # ---------- refusals ----------

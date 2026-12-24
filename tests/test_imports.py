@@ -136,7 +136,8 @@ SRC = PKG.parent
 # 2026-12-23 (0.6.2): flow_canvas.html: Changes in this step shows the paid matching (matched causes, "No point or
 # comment asked for this", matching / failed · Retry / off).
 ASSET_SHA256 = {
-    "flow_canvas.html": "b85b255f14d6e084febb39c5add9a6ad5751456a8548136f547db0666be132b9",
+    # 2026-12-24 (0.6.2): the revert sends the paragraphs it showed; a queued matching reads as queued
+    "flow_canvas.html": "7ba2d7b882288c0500fa80750bdf5b2364d45a8407857a2b6cc43ece1b34e491",
     # 2026-12-23 (0.6.2): "publish it" makes a draft; only a person publishes live
     "instructions.html": "bb4db3c046d50c31f8f1778eec8c0c4aef7e73dfd1df8b7c0abba0b13f1ae555",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",

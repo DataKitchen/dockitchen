@@ -23,7 +23,7 @@
     POST /api/docs/{doc}/image.remove          remove-image --target [--after]          -> {step, path, removed}
     POST /api/docs/{doc}/slot.remove           remove-slot --target [--after] | remove-image (a placeholder)
                                                                                     -> {step, path, removed, taken}
-    POST /api/docs/{doc}/revert                revert <step> --all | --paragraph P ... [--after V] (0.6.1)
+    POST /api/docs/{doc}/revert                revert <step> --all | --paragraph P ... [--expect P ...] [--after V] (0.6.1)
                                                                 -> {step, reverted, settled, declined, ...}
     POST /api/docs/{doc}/attribution      job  attribute <doc> <step>, a job on no document (0.6.2)        1
     POST /api/docs/{doc}/image.make       job  make-image --target [--where] [--after] --body-file, run   the maker's max_calls
@@ -725,10 +725,12 @@ def slot_remove(req: Request) -> dict:
 
 @route("POST", "/api/docs/{doc}/revert")
 def revert(req: Request) -> dict:
-    """`{step, paragraphs?: [id], all?: true, version?}` -> `{step, reverted, settled, unsettled, declined,
-    reopened}` (0.6.1): take back changes of `step` as one revert step, no model call (`dockitchen revert`). Only on
-    the current version: `step` must be it (409 otherwise, and when `version`, the version the canvas read, is no
-    longer current); 409 while a job runs on the document."""
+    """`{step, paragraphs?: [id], all?: true, version?, expect?: [id]}` -> `{step, reverted, settled, unsettled,
+    declined, reopened}` (0.6.1): take back changes of `step` as one revert step, no model call (`dockitchen revert`).
+    Only on the current version: `step` must be it (409 otherwise, and when `version`, the version the canvas read, is
+    no longer current); 409 while a job runs on the document. `expect` (0.6.2): the paragraphs the canvas showed would
+    go back with `paragraphs`; 409 "look again" when the revert would now take back others (the paid matching grouped
+    them after the page was drawn)."""
     doc, b = _doc(req), _body(req)
     step = _ident("step", b.get("step"))
     every, paras = b.get("all"), b.get("paragraphs")
@@ -740,14 +742,18 @@ def revert(req: Request) -> dict:
     if bool(every) == bool(paras):
         raise ApiError(400, "Give the paragraphs to revert, or all: true.")
     shown = None if b.get("version") is None else _ident("step", b.get("version"))
+    expect = b.get("expect")        # the paragraphs the page showed would go back: refused (409) when that changed
+    if expect is not None and (every or not isinstance(expect, list) or len(expect) > MAX_EDITS):
+        raise ApiError(400, f"expect must be a list of at most {MAX_EDITS} paragraph ids, with paragraphs")
+    expect = list(dict.fromkeys(_ident("paragraph", p, ELEMENT) for p in expect or []))
     argv = ["revert", doc, step, *(["--all"] if every else [f"--paragraph={p}" for p in paras]),
-            *([f"--after={shown}"] if shown else [])]
+            *[f"--expect={p}" for p in expect], *([f"--after={shown}"] if shown else [])]
     _no_live_job(doc)                   # the revert step would go on top of steps a running job is changing
     out = bridge.run_cli(argv, raise_on_error=False)
     if "error" in out:
         err = str(out["error"])
         conflict = re.search(r"not the current version|the draft changed|checked out|is not in the document|"
-                             r"changed since", err)
+                             r"changed since|look again", err, re.I)
         raise ApiError(409 if conflict or out.get("code") == 1 else 400, err)
     return {k: out.get(k) for k in ("step", "path", "reverts", "reverted", "settled", "unsettled", "declined",
                                     "reopened")}
@@ -758,7 +764,8 @@ def attribution_retry(req: Request) -> dict:
     """`{step}` -> `{job, status, doc, estimate_calls}` (0.6.2): match `step`'s changes to their points and comments
     again (`dockitchen attribute`), one model call. A job on no document, so it runs outside the document's busy
     lock, as the matching after a job does, under the same budgets (429 when one refuses it; the match then says
-    why). 409 when attribution is off in the workspace or the step gets none."""
+    why). 409 when attribution is off in the workspace or the step gets none, and while a matching job for the step
+    is queued or running."""
     from dockitchen import attribution
     doc, b = _doc(req), _body(req)
     step = _ident("step", b.get("step"))
@@ -769,6 +776,9 @@ def attribution_retry(req: Request) -> dict:
         st = changes._steps(doc).get(step)
         if st is None or not attribution.wants(doc, st):
             raise ApiError(409, f"{step} applied no review points or comments: there is nothing to match.")
+        live = attribution.live_job(doc, step)
+        if live:                    # one paid run at a time: the queued or running job will store the match
+            raise ApiError(409, f"the matching of {step} is already waiting or running (job {live}).", job=live)
     try:
         job = bridge.start_job("attribute", None, [["attribute", doc, step]], {}, 1, stop_on=1)
     except ApiError as e:

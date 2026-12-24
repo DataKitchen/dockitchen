@@ -2013,11 +2013,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     else if (c.kind === 'revert') side.append(el('span', 'who', 'Revert of ' + ((labels || {})[c.step] || c.step || 'a step').toLowerCase()));
   }
   // Paid attribution (0.6.2): one model call after the step matches each change to its point or comment. Its state:
-  // matching, failed (with Retry: a job on no document, so it never makes the document busy), or off.
+  // queued (its job waits), matching, failed (with Retry: a job on no document, so it never makes the document busy), or off.
   function chgAttribution(ch, changed) {
     const a = ch.attribution; if (!a || !changed.length) return null;
     const p = el('p', 'chgnote chgatt');
     if (a.state === 'matching') p.textContent = 'Matching each change to its point or comment…';
+    else if (a.state === 'queued') p.textContent = 'Matching each change to its point or comment: waiting for its turn…';
     else if (a.state === 'failed') {
       p.classList.add('warn'); p.append('Matching changes to points failed' + (a.error ? ': ' + a.error : '') + '.');
       if (APP && hostCan('attribute') && !HOST.readOnly) {
@@ -2129,7 +2130,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         b.setAttribute('aria-label', label + (pts.length ? ': ' + pts.map((c) => c.point).join(' and ') : ''));
         const unsent = group.filter((x) => unsentOn(x.para));
         b.disabled = blocked === 'busy' || !!unsent.length;
-        b.onclick = () => doRevert(ch, { paragraphs: [e.para] }, group.length > 1 ? plural(group.length, 'paragraph') + ' (' + pts.map((c) => c.point).join(', ') + ')' : pidLabel(e.para), b);
+        b.onclick = () => doRevert(ch, { paragraphs: [e.para], expect: group.map((x) => x.para) }, group.length > 1 ? plural(group.length, 'paragraph') + ' (' + pts.map((c) => c.point).join(', ') + ')' : pidLabel(e.para), b);
         side.append(b);
         if (unsent.length) side.append(el('span', 'why', 'You have an unsent edit ' + (unsent[0].para === e.para ? 'here' : 'on ' + pidLabel(unsent[0].para)) + '. Rebuild or discard it first.'));
         else if (group.length > 1) side.append(el('span', null, 'The same point changed ' + plural(group.length, 'paragraph') + '; they revert together.'));

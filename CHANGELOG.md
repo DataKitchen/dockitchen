@@ -17,6 +17,17 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   PNG, JPEG, WebP or GIF up to 10 MB by its bytes, no SVG. The single-use token travels in a header, never in the URL,
   so no access log records it; unused uploads are deleted. `data` is now described as for very small images only.
   Agents that cannot run a command still use `url` or the web app. The server now has 37 tools.
+- Fixed: paid attribution, after review. A revert could take back more paragraphs than the page showed when the
+  matching finished, or grouped them anew, after the page was drawn: the app's Revert paragraph now sends the
+  paragraphs it showed (`expect`, `dockitchen revert --expect`) and the revert refuses with "look again" when they
+  differ. Runs a step command's or a job's auto-sync pull brought in were counted as run and matched at the caller's
+  cost; only steps the command or job ran are matched now. The daily budget counted each matching call twice (the
+  job's estimate and the matching job's); the matching job now adds none. A match whose job was still queued showed
+  failed with Retry after 15 minutes, and Retry started a second paid run: it now shows queued (matching while it
+  runs), Retry is refused while that job is queued or running, and each write of a match uses its own temp file. On a
+  server the admin's review model is used; the workspace's `attribution.model` applies only single-user. A reply like
+  `C1: none (P2 is close)` stored P2: `none` now stores nothing, and only the leading list of labels counts. A mapping
+  without `on` (`attribution: {model: x}`) turned attribution on: it is off unless it says `on: true`.
 - Fixed: a data refresh (a document event, a job ending) no longer sends the open box back to its first tab; the tab
   you were on (such as **Changes in this step**) stays open.
 - Fixed: a reviewer with `web: true` could answer from memory without one search. Its prompt now tells it to look up
