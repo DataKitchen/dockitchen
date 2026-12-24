@@ -350,7 +350,7 @@ svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .blk.ed:hover { background: transparent; box-shadow: 0 0 0 1px var(--line); }
 .blk.ed.hascm:hover { background: color-mix(in srgb, var(--amber) 7%, transparent); }
 .blk.ed:focus { background: var(--surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent); }
-mark.ed-ins { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+mark.ed-ins { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }   /* the underline: added, without relying on colour */
 ::highlight(ed-live) { color: #b42318; background-color: color-mix(in srgb, #d24a3c 10%, transparent); }
 :root[data-theme="dark"]::highlight(ed-live) { color: #ff8f80; }
 del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thickness: 1.5px; }
@@ -404,7 +404,7 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 @media (max-width: 700px) { .insp .read.post { padding-right: 0; } }
 .read.wide { max-width: none; font-size: 14px; line-height: 1.55; }
 /* Changes in this step (0.6.1): one row per change, a margin note with its cause and the revert, unchanged runs folded */
-.chg { display: grid; gap: 12px; font-size: 15px; line-height: 1.65; }
+.chg { display: grid; gap: 12px; font-size: 15px; line-height: 1.65; container-type: inline-size; }
 .chghead { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .chghead p { margin: 0; }
 .chgmeta { font: 12px/1.4 var(--mono); color: var(--muted); }
@@ -418,8 +418,8 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .chgnav .chgall { margin-left: auto; }
 .chgnote { font-size: 12.5px; color: var(--muted); }
 .chgnote.warn { color: var(--amber); }
-.chgrow { display: grid; grid-template-columns: 3px minmax(0, 1fr) minmax(180px, 250px); gap: 16px; border-radius: 6px; scroll-margin: 24px; }
-.chgrow.same { grid-template-columns: 3px minmax(0, 1fr); }
+.chgrow { display: grid; grid-template-columns: 3px minmax(0, 1fr) minmax(160px, min(250px, 34%)); gap: 16px; border-radius: 6px; scroll-margin: 24px; }
+.chgrow.same, .chg.noside .chgrow { grid-template-columns: 3px minmax(0, 1fr); }
 .chgrow .chgbar { width: 3px; border-radius: 2px; background: var(--accent); }
 .chgrow.same .chgbar { background: transparent; }
 .chgrow.cur { outline: 2px solid var(--accent); outline-offset: 6px; }
@@ -430,6 +430,11 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .chgblk { border-radius: 6px; padding: 4px 8px; margin: 0 0 6px; }
 .chgblk.old { background: color-mix(in srgb, #b42318 7%, transparent); text-decoration: line-through; text-decoration-thickness: 1.5px; opacity: .8; }
 .chgblk.old img { opacity: .5; }
+.chgblk .blklab { display: inline-block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }   /* inline-block: the old block's strike does not reach it */
+.chgblk.old .blklab { color: #b42318; }
+.chgblk.new .blklab { color: var(--accent); }
+:root[data-theme="dark"] .chgblk.old .blklab { color: #ff8f80; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chgblk.old .blklab { color: #ff8f80; } }
 .chgblk.new { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .chgblk .tblwrap, .chgblk pre, .chgblk figure { margin: 0; }
 .chgside { font-size: 12.5px; color: var(--muted); border-left: 1px solid var(--line); padding-left: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
@@ -440,7 +445,7 @@ del.ed-del { color: #b42318; text-decoration: line-through; text-decoration-thic
 .chgside .paid { font-size: 11.5px; font-style: italic; }
 .chgatt .btn { font-size: 12.5px; min-height: 30px; margin-left: 2px; }
 .chgfold { justify-self: start; margin-left: 19px; border: 1px dashed var(--line); background: transparent; color: var(--muted); border-radius: 6px; padding: 6px 12px; font: 13px var(--body); cursor: pointer; }
-@media (max-width: 760px) { .chgrow { grid-template-columns: 3px minmax(0, 1fr); } .chgrow .chgside { grid-column: 2; border-left: 0; padding-left: 0; } }
+@container (max-width: 520px) { .chgrow { grid-template-columns: 3px minmax(0, 1fr); } .chgrow .chgside { grid-column: 2; border-left: 0; padding-left: 0; } }   /* the panel's width, not the window's */
 .read h1 { font-size: 30px; } .read h2 { font-size: 22px; margin-top: 1.4em; } .read h3 { font-size: 18px; }
 .blk { position: relative; border-radius: 6px; transition: background .12s; }
 .blk:hover, .blk.hascm { background: color-mix(in srgb, var(--amber) 7%, transparent); }
@@ -1882,14 +1887,14 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       : n.kind === 'publish' ? 'Pick where the latest draft goes. Claude does the publish and records it below.'
       : n.stale ? 'This box was made with the earlier brief. Read only.'
       : isMeta ? 'Switch points on or off in Your picks, then press Rebuild. Its apply step reruns from the review with exactly your list.'
-      : t && t.changes ? (chgBlocked(t.changes, n) ? 'Read only. The changes this step made, paragraph by paragraph.' : 'Revert a change to take it back: a new step, with no model call.')
+      : t && t.changes ? (chgBlocked(t.changes, n) ? 'The changes this step made, paragraph by paragraph.' : 'Revert a change to take it back: a new step, with no model call.')   // read only: the tab says why
       : !edit ? 'Read only. To change it, comment on the box it came from.'
       : edit === 'revise' ? (canEdit ? 'Click the text to edit · Comment beside any paragraph · Rebuild makes a new version.'
         : 'Press Comment beside a paragraph to comment. On Rebuild your comments become a revise step on this post.')
       : edit === 'pick' ? (n.reviewer_key ? 'Switch points on or off for the next version (the meta-reviewer\'s picks start on). Add a comment to say how, then press Rebuild.' : 'Press Apply on the points you want in the next draft. Add a comment to say how.')
       : 'Comments here change ' + editWhat(edit) + '. That makes the later steps run again.';
     const cs = document.getElementById('cstate');
-    cs.textContent = APP ? appStateLine(n, edit, canEdit, open, what) : !DB ? 'Comments are not available in this view.' : (open ? open + ' open on this box. ' : '') + what;
+    cs.textContent = APP ? appStateLine(n, edit, canEdit, open, what, !!(t && t.changes)) : !DB ? 'Comments are not available in this view.' : (open ? open + ' open on this box. ' : '') + what;
     if (edc) {   // "3 paragraphs edited · Discard edits"
       cs.append(' ', el('span', 'edc', edc + (edc > 1 ? ' paragraphs' : ' paragraph') + ' edited'), ' · ');
       const x = el('button', null, 'Discard edits'); x.type = 'button';
@@ -1982,7 +1987,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   }
   const headText = (t) => String(t || '').replace(/^#{1,6}\s+/, '');
   function chgBlock(cls, text, block) {   // a table, a code block or an image, whole: old struck through, then new
-    const d = el('div', 'chgblk ' + cls); d.append(el('span', 'sr', cls === 'old' ? 'removed: ' : 'added: '), md(text, 0, false)); return d;
+    // the visible "Removed" / "Added" (2026-12-24): a struck image or a dimmed table alone hardly looked removed, in dark mode least
+    const lab = el('span', 'blklab', cls === 'old' ? 'Removed' : 'Added'); lab.setAttribute('aria-hidden', 'true');
+    const d = el('div', 'chgblk ' + cls); d.append(el('span', 'sr', cls === 'old' ? 'removed: ' : 'added: '), lab, md(text, 0, false)); return d;
   }
   function chgText(e) {
     const box = el('div', 'txt'), whole = WHOLE[e.block];
@@ -2029,7 +2036,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
         p.append(' · ', b);
       }
     } else if (a.state === 'off') {
-      if (!changed.some((e) => !(e.causes || []).length)) return null;
+      // only where it explains missing notes (2026-12-24): several changes with no cause, from several points or comments
+      const asked = (ch.points || []).length + (ch.comments || []).length;
+      if (asked < 2 || changed.filter((e) => !(e.causes || []).length).length < 2) return null;
       p.textContent = 'Matching each change to its point or comment is off for this workspace.';
     } else return null;
     return p;
@@ -2137,6 +2146,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       }
       row.append(side); return row;
     }
+    // no changed row has a note or a button (attribution off, no free cause, no revert here): no side column, the text takes the width
+    if (!rows.some((r) => r.querySelector('.chgside').childElementCount)) { box.classList.add('noside'); rows.forEach((r) => r.querySelector('.chgside').remove()); }
     box.append(list);
     const go = (i) => {
       if (!rows.length) return; st.pos = Math.max(0, Math.min(rows.length - 1, i));
@@ -3405,11 +3416,11 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (c.status !== 'done') for (const a of CACTIONS) { const x = el('button', null, a.label); x.type = 'button'; x.onclick = () => { try { a.run(c.host || c); } catch (e) { console.error(e); } }; who.append(x); }
     d.append(who, el('p', null, c.text)); return d;
   }
-  function appStateLine(n, edit, canEdit, open, what) {
+  function appStateLine(n, edit, canEdit, open, what, chg) {   // chg: the Changes tab is open; its line (what) is right as it is
     if (HOST.readOnly) return 'Read only: ' + (HOST.readOnlyText || 'this document was saved with a newer dockitchen.');
     if (jobRuns()) return (open ? open + ' open on this box. ' : '') + HOST.wait + '. You can edit and comment; Rebuild waits until it finishes.';
     const cm = hostCan('comment.add'), can = (edit === 'revise' && canEdit) || (edit === 'pick' && writable()) || (cm && !n.stale && edit !== undefined && edit !== null)
-      || (n.kind === 'publish' && hostCan('publish')) || (/-pick$/.test(n.id) && writable());
+      || (n.kind === 'publish' && hostCan('publish')) || (/-pick$/.test(n.id) && writable()) || chg;
     return (open ? open + ' open on this box. ' : '') + (lockedNode(n) || n.stale || can ? what : 'Read only.');
   }
   function appPublishPanel(n) {   // the app's Publish box is the host's (act publish); here: what it publishes

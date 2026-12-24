@@ -2,6 +2,17 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Fixed: **Changes in this step**, after a design review. On the latest draft the line above the tab said "Read only."
+  while the Revert buttons worked: it now says "Revert a change to take it back: a new step, with no model call." On
+  an older step the tab's own sentence says why it is read only, and the line above no longer repeats "Read only.".
+  When no changed paragraph has a note or a button, the rows drop the empty side column and the text takes the whole
+  width; the notes go below the text when the panel (not the window) is narrow. A table, code block or image changed
+  whole is labelled **Removed** and **Added**, visible in light and dark. Added words are underlined as well as
+  marked. "Matching each change to its point or comment is off for this workspace." shows only on a step that applied
+  several points or comments and left two or more changes without a cause, not on every step.
+
 ## 0.6.2 (2026-12-24)
 
 - New: **Try again…** on a resolved comment in the web app. When the change a comment asked for came out wrong, type a

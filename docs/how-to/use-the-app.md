@@ -133,11 +133,14 @@ A draft made by a step (not the first draft, not a review) has a **Changes in th
 in the draft before it, one paragraph at a time. Unchanged paragraphs fold away (**Show N unchanged paragraphs**, or
 **Whole document** to see them all, and **Changed paragraphs** to fold them again); **‹** and **›** step through the
 changes, and the bar says **Change N of M**. Removed words are struck through and
-added ones marked; a table, a code block or an image shows whole, the old one struck through, then the new one.
+added ones marked and underlined; a table, a code block or an image shows whole, the old one labelled **Removed** and
+struck through, then the new one labelled **Added**.
 
 The note beside each change says what caused it, when that is known without a model call: the comment on that
 paragraph, the review point (when the step applied one change), a hand edit, or a revert. A change with no known cause
-has no note.
+has no note; when no change has a note or a button, the text takes the whole width. When the panel is narrow, the
+notes go below each change. With matching changes to points off, the tab says so only on a step that applied several
+points or comments and left changes without a note.
 
 On the latest draft (the document's current version) each change has **Revert paragraph**, **Remove added
 paragraph**, **Put back deleted paragraph** or **Move it back**, and the tab has **Revert whole step**. A revert is a
@@ -145,7 +148,8 @@ new step with no model call; the step it reverted stays in the history. **Undo**
 the revert, as does **Undo this revert** on the revert step's own tab. A paragraph put back gets a new id. A
 review point that changed several paragraphs reverts them all together. Reverting a point's change settles it: it
 shows "you removed it" in Your picks and stays out of the next Rebuild and of a replay. Reverting a comment's change
-marks the comment declined. An older step or another version is read only. Revert waits while a job runs on the
+marks the comment declined. The line above the tab says **Revert a change to take it back** on the latest draft. An
+older step or another version is read only, and the tab says why. Revert waits while a job runs on the
 document, and is off on a paragraph with an edit you have not sent yet.
 
 ## Comments and claims
