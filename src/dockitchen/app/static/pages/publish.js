@@ -130,7 +130,7 @@
     if (!rows.length) { box.append(el('p', 'swhelp', 'Not published yet.')); return box; }
     rows.forEach(function (h) {
       var r = el('div', 'pubrow ' + (h.pending ? 'wait' : h.failed ? 'fail' : 'done'));
-      if (h.failed) {          // a publish job that stopped: when, where, and why in plain words (0.5.4)
+      if (h.failed) {          // a publish job that stopped: when, where, and why in plain words
         r.append(el('b', null, 'Did not publish'), ' ' + when(h.at) + ' to ' + h.label + ': ' + h.error);
       } else if (h.pending) {
         r.textContent = 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server';

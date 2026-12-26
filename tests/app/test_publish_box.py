@@ -184,8 +184,8 @@ def test_a_failed_publish_shows_in_the_history_with_its_reason(app, ws):
     assert r.status == 200, r.text
     st = wait_done(app, r.json()["job"])
     assert st["status"] in ("failed", "done") and st.get("code") != 0
-    first = rows(app)["history"][0]
-    assert first["failed"] is True and first["label"] == "Broken" and first["at"]
+    first = next(h for h in rows(app)["history"] if h.get("failed"))
+    assert first["target"] == "broken" and first["label"] == "Broken" and first["at"]
     assert first["error"] and "DOCKITCHEN_TRUST" not in first["error"] and len(first["error"]) <= 300
 
 
@@ -206,6 +206,31 @@ def test_direct_destination_publishes_as_job_then_status_updates(app, ws):
     info = rows(app)
     assert info["history"][0]["pending"] is False and info["history"][0]["label"]
     assert dest(info, "local")["published_at"]                       # "Published before (<date>): this replaces it."
+
+
+def test_a_publish_that_works_clears_the_failed_row(app, ws):
+    """The failed row stays until a publish to that destination succeeds; rows sort by the moment, though
+    published.json writes local time and the jobs UTC."""
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "broken", "version": rows(app)["version"]})
+    wait_done(app, r.json()["job"])
+    assert [h["target"] for h in rows(app)["history"] if h.get("failed")] == ["broken"]
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "local", "notes": "slug: after-the-failure",
+                                               "version": rows(app)["version"]})
+    assert wait_done(app, r.json()["job"])["status"] == "done"
+    hist = rows(app)["history"]
+    assert hist[0]["path"] == "out/local-after-the-failure.md"        # newer than the failure, though in local time
+    assert [h["target"] for h in hist if h.get("failed")] == ["broken"]  # another destination's publish leaves it
+    blocker = ws.root / "out" / "blocker"
+    blocker.unlink()                                                    # the destination works again
+    try:
+        r = post(app, f"/api/docs/{DOC}/publish", {"target": "broken", "notes": "slug: fixed",
+                                                   "version": rows(app)["version"]})
+        assert wait_done(app, r.json()["job"])["status"] == "done"
+        assert not any(h.get("failed") for h in rows(app)["history"])
+    finally:
+        import shutil
+        shutil.rmtree(blocker, ignore_errors=True)
+        blocker.write_text("a file where the folder would go\n")
 
 
 # ---------- the panel in Chromium ----------
