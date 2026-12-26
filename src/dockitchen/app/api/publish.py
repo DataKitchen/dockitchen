@@ -3,8 +3,9 @@
     GET  /api/docs/{doc}/publish[?head=<version>]
          {step, head, label, picked, summary, destinations: [{name, label, help, template_choice, queue, checks:
           [{ok, text}], would?, preview?, published_at?, fix?, slots?: [{id, kind, text, removes}]}], history: [{target, label, at, url, path, pending,
-          unpublished?, by?}]}  An unpublished entry (0.5.2) is two rows: its publish, and the unpublish
-          (`unpublished: true`, `by`, `at` the time it was taken off).
+          unpublished?, by?, failed?, error?}]}  An unpublished entry (0.5.2) is two rows: its publish, and the unpublish
+          (`unpublished: true`, `by`, `at` the time it was taken off). A publish job that stopped is a row with
+          `failed: true` and `error` (the reason in plain words), until a publish to that destination succeeds.
          What a publish would send: `main`'s shown step, or the named version's step. Each destination's checks are the
          problems of `dockitchen publish <doc> <step> --to <destination> --dry-run --json` (nothing is written), or one
          "Ready" check. `preview` (a destination with `preview: linkedin`) is publishers/preview.linkedin of the text.
@@ -28,6 +29,7 @@ from __future__ import annotations
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 
 from dockitchen import live_gate
 from dockitchen.app import bridge, docstate, events
@@ -153,6 +155,8 @@ def _check(doc: str, step: str, dest: str) -> dict:
 
 
 _NEEDS = re.compile(r"^\w+ needs (\w+): (.*)$")
+_SETTING = re.compile(r"\bneeds setting: (\w+)")
+_NOISE = re.compile(r"^(warning: DOCKITCHEN_TRUST=all.*|step s\S+: .*)$")    # lines that are not the reason
 
 
 def plain(problem: str, label: str) -> str:
@@ -160,6 +164,9 @@ def plain(problem: str, label: str) -> str:
     problem = " ".join(str(problem).split())
     if problem.startswith("target must be one of"):
         return f"{label} cannot be published from here. Ask whoever set up this workspace."
+    m = _SETTING.search(problem)
+    if m:           # a publisher's own refusal at publish time ("page_draft needs setting: topic")
+        return f'{label} needs a {m.group(1)} setting: add "{m.group(1)}: ..." in Notes and publish again.'
     m = _NEEDS.match(problem)
     if m:
         return f"{label} is missing a setting: {m.group(1)} ({m.group(2)}). Add it to the destination's file."
@@ -204,11 +211,112 @@ def _history(doc: str) -> list[dict]:
             rows.insert(0, {"target": str(req.get("target")), "label": publish_label(str(req.get("target"))),
                             "at": req.get("requested_at"), "url": None, "path": None, "head": req.get("head"),
                             "pending": True})
-    return rows
+    return _merge_failed(rows, _failed(doc))
+
+
+def _reason(result: dict) -> str:
+    """A failed publish job's reason: the record's error (else the result's), without the trust warning and the
+    step line, its last `error:` line first, at most 300 characters."""
+    rec = result.get("record") if isinstance(result.get("record"), dict) else {}
+    text = str(rec.get("error") or result.get("error") or "\n".join(str(x) for x in result.get("lines") or []))
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not _NOISE.match(ln.strip())]
+    errs = [ln for ln in lines if ln.startswith("error:")]
+    out = (errs[-1][len("error:"):].strip() if errs else (lines[0] if lines else "it stopped without saying why"))
+    out = re.sub(r"^(failed \S+ -> \S+: )", "", out)
+    return out if len(out) <= 300 else out[:299] + "…"
+
+
+def _failed(doc: str) -> list[dict]:
+    """Publish jobs on `doc` that ended without publishing, newest first, each only if no publish job to the same
+    destination succeeded after it: {target, label, at, failed: True, error}. published.json cannot say: it is kept
+    by publisher, and two destinations share one."""
+    from dockitchen import jobs
+    from dockitchen.library import publish_label
+    folder = bridge.root() / jobs.DIR
+    if not folder.is_dir():
+        return []
+    ended = []
+    for d in (p for p in folder.iterdir() if p.is_dir() and jobs.ID_RE.fullmatch(p.name)):
+        try:
+            job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(job, dict) and job.get("doc") == doc and job.get("tool") == "publish" \
+                and job.get("status") not in jobs.LIVE:
+            ended.append((d, job))
+    low = datetime.min.replace(tzinfo=timezone.utc)
+    # newest first by when it ended (two jobs in one second: the id's random tail would not say which)
+    ended.sort(key=lambda dj: (_moment(dj[1].get("finished_at") or dj[1].get("started_at")) or low, dj[0].name),
+               reverse=True)
+    out, seen = [], set()
+    for d, job in ended:
+        try:
+            result = json.loads((d / "result.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result = {}
+        target = _job_target(job, result)
+        if job.get("status") == "done" and job.get("code") == 0:
+            seen.add(target)        # it published since: an older failure to it no longer shows
+            continue
+        at = job.get("finished_at") or job.get("started_at")
+        if not target or target in seen:
+            continue
+        seen.add(target)
+        label = publish_label(target)
+        out.append({"target": target, "label": label, "at": at, "url": None, "path": None, "head": None,
+                    "pending": False, "failed": True, "error": plain(_reason(result), label)})
+    return out
+
+
+def _job_target(job: dict, result: dict) -> str:
+    """The destination a publish job went to: its result's `target`, else the record's, else its call's --to."""
+    rec = result.get("record") if isinstance(result.get("record"), dict) else {}
+    target = result.get("target") or rec.get("target")
+    if not target:
+        for call in job.get("calls") or []:
+            args = [str(a) for a in call] if isinstance(call, list) else []
+            for n, a in enumerate(args):
+                if a.startswith("--to="):
+                    target = a[len("--to="):]
+                elif a == "--to" and n + 1 < len(args):
+                    target = args[n + 1]
+    return str(target or "")
+
+
+def _moment(at) -> datetime | None:
+    """A history time as an aware datetime (published.json writes local time with its offset, jobs write UTC), so
+    rows compare by the moment, not the text; None when it does not read."""
+    try:
+        t = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _merge_failed(rows: list[dict], failed: list[dict]) -> list[dict]:
+    """The failed rows among the others by time, newest first; pending requests stay on top. The others keep their
+    order (an unpublish after its publish): the two newest-first lists are merged, by the minute (published.json
+    keeps no seconds), a publish first within the same minute."""
+    if not failed:
+        return rows
+    low = datetime.min.replace(tzinfo=timezone.utc)
+
+    def minute(r):
+        t = _moment(r["at"])
+        return t.replace(second=0, microsecond=0) if t else low
+    pending = [r for r in rows if r.get("pending")]
+    rest = [r for r in rows if not r.get("pending")]
+    failed = sorted(failed, key=lambda r: _moment(r["at"]) or low, reverse=True)
+    out = []
+    while rest and failed:
+        out.append(failed.pop(0) if minute(failed[0]) > minute(rest[0]) else rest.pop(0))
+    return pending + out + rest + failed
 
 
 def _published_at(history: list[dict], how: str, head: str | None) -> str | None:
     for r in history:       # newest first: an entry unpublished since has its unpublish row first
+        if r.get("failed"):  # a publish that stopped is not the destination's last publish
+            continue
         if not r["pending"] and r["target"].split(":", 1)[0] == how and (r.get("head") or None) == head:
             return None if r.get("unpublished") or r.get("draft") else r["at"]     # a draft is not live (0.6.2)
     return None

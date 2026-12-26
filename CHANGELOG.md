@@ -2,6 +2,14 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- New: **a publish that stopped shows why.** When a publish job fails, the Publish box's history shows "Did not
+  publish <when> to <destination>: <reason>", with the reason in plain words (a publisher's missing setting reads
+  "<destination> needs a topic setting: add "topic: ..." in Notes and publish again."). Before, the box still said
+  "Not published yet." and the page only "Publish failed". The row stays until a publish to that destination
+  succeeds, and a failed publish never counts as the destination's last publish.
+
 ## 0.6.3 (2026-12-24)
 
 - Fixed: **Windows** (still a preview until the Windows checklist passes on a real machine). Both Windows CI jobs now

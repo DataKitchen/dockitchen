@@ -216,7 +216,9 @@ its own when it can.
 
 **Publish…** opens the Publish box. Pick where the current version goes, add **Notes (optional)** and settings such
 as the slug, and press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the
-text as it will look. The server publishes it at once, as a job, and the result shows when it is done.
+text as it will look. The server publishes it at once, as a job, and the result shows when it is done. A publish
+that stops shows in the box's history as "Did not publish <when> to <destination>: <reason>", the reason in plain
+words (a missing setting says which one to add in Notes), until a publish to that destination succeeds.
 
 Only a person publishes live. What Claude publishes from chat (`request_publish`) is a draft: a website page with
 `draft: true`, which the site leaves out. To put it live, open **Publish…** and publish it here. Taking a live page down

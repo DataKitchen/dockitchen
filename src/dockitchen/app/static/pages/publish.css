@@ -53,3 +53,5 @@
 .pubpanel .pubfix { justify-self: start; margin-top: 4px; }
 .pubpanel .pubslot { display: grid; gap: 2px; justify-items: start; margin-top: 4px; }
 .pubpanel .pubslot .takes { font-size: 12px; color: var(--muted); }
+.pubpanel .publist .pubrow.fail { border-left-color: var(--danger); }
+.pubpanel .publist .pubrow.fail b { color: var(--danger); }
