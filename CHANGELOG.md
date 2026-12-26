@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.6.4 (2026-12-26)
 
 - New: **a publish that stopped shows why.** When a publish job fails, the Publish box's history shows "Did not
   publish <when> to <destination>: <reason>", with the reason in plain words (a publisher's missing setting reads
