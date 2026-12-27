@@ -1,0 +1,16 @@
+# An example pack entry. Copy it to entries/<name>.yaml and change every value.
+kind: pack
+name: seo
+summary: An SEO reviewer, a plain search-friendly voice and a post template.
+licence: CC-BY-4.0
+maintainer: your-handle
+contact: you@example.com
+tags: [seo, marketing, reviewer]
+repo: https://github.com/your-handle/dockitchen-seo
+# Optional: what each reviewer or voice made of DocKitchen's built-in sample text. Make them with
+#   python -m dockitchen.packs.index_ci sample <your pack folder> --entry entries/seo.yaml --yes
+samples:
+  reviewers/seo-editor: |-
+    The title doesn't say what a searcher would type. "Release notes in one place" is closer to the query.
+sample_model: anthropic:claude-sonnet-5-5
+sample_tag: v1.0.0

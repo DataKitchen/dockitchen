@@ -16,6 +16,16 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   files a document uses are copied into it (`recipe/packs/`), so a replay works after the pack is removed or
   updated, and a pack reviewer's points are marked `untrusted: true, source: pack:<name>`. `pack add`, `update`,
   `remove` and `list` follow. See [the pack file](docs/reference/pack-file.md).
+- New: **find packs and plugins** (0.7). `dockitchen search <words>` and the web app's **Settings, Packs, Browse**
+  page search the public index (DataKitchen/dockitchen-index) and any private index the workspace file or org pack
+  lists (`indexes:`), for packs and plugins together. Each result shows its summary, licence, maintainer, the index
+  it came from, a pack's newest release tag (asked of the pack's own repo, so an author's new tag needs no index
+  change) and the author's sample of each reviewer or voice on a short built-in text; Browse previews a pack's files
+  before Add. Indexes are fetched like packs (plain files, no checkout), cached for a day, and used from the last copy
+  offline. An index entry (`index_version: 1`) names a maintainer and lists a pack by repo or a plugin by its PyPI
+  name; schema in `docs/reference/schemas/index-entry.schema.json`. The index repo's starting files (contributor
+  README, example entries, the CI that checks each entry, the 90-day unmaintained rule and the weekly plugin check)
+  are under `index/`. See [the pack index](docs/reference/pack-index.md).
 
 ## 0.6.4 (2026-12-26)
 

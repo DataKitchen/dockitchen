@@ -52,6 +52,7 @@ def _no_real_user_config(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("USERPROFILE", str(home))         # Path.home() and ~ on Windows
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("DOCKITCHEN_CACHE", str(home / ".cache" / "dockitchen"))   # org packs: never the real cache
+    monkeypatch.setenv("DOCKITCHEN_PUBLIC_INDEX", "off")      # 0.7 (P12): search never reaches the real index
 
 
 @pytest.fixture(autouse=True)

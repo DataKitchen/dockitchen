@@ -1,0 +1,24 @@
+/* Settings, Packs, Browse: the search form, the result cards, samples and the preview (everything else is app.css's). */
+.ac .pb-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.ac .pb-form input, .ac .pb-form select { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.ac .pb-form #pb-q { flex: 1 1 280px; min-width: 0; }
+.ac .pb-notes .pb-warn { margin: 4px 0; color: var(--warn, inherit); }
+.ac .pb-results { display: grid; gap: 12px; }
+.ac .pb-card { padding: 14px 16px; }
+.ac .pb-top { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.ac .pb-top h2 { margin: 0; padding: 0; }
+.ac .pb-kind, .ac .pb-status { font-size: 12px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; }
+.ac .pb-status { text-transform: capitalize; }
+.ac .pb-sum { margin: 6px 0 8px; }
+.ac .pb-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; font-size: 13px; }
+.ac .pb-meta dt { color: var(--muted, inherit); }
+.ac .pb-meta dd { margin: 0; overflow-wrap: anywhere; }
+.ac .pb-samples, .ac .pb-src { margin: 6px 0; }
+.ac .pb-samples summary, .ac .pb-src summary { cursor: pointer; }
+.ac .pb-sample h3 { margin: 10px 0 4px; font-size: 13px; }
+.ac .pb-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 13.5px; line-height: 1.5; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; max-width: 880px; }
+.ac .pb-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.ac .pb-cmd { font-size: 12.5px; overflow-wrap: anywhere; }
+.ac .pb-acts a[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.ac .pb-preview { margin-top: 10px; }
+.ac .pb-files { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }

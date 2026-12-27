@@ -139,6 +139,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `retarget` | `retarget.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `run` | `run.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `save-template` | `save-template.json` | `template`, `version`, `commit`, `pushed` |
+| `search` | `search.json` | `words`, `kind`, `results`, `indexes` |
 | `set-inputs` | `set-inputs.json` | `doc`, `step`, `path`, `seed_changed`, `stale` |
 | `site build` | `site-build.json` | `pages`, `out` |
 | `site check` | `site-check.json` | `ok`, `problems`, `unchecked` |

@@ -758,6 +758,17 @@ file-count limits. It prints every problem, one per line naming its file, and ex
 and exits 0. Nothing is fetched, run or changed. `--json` prints `{path, name, ok, problems}`. See
 [the pack file](pack-file.md).
 
+### `dockitchen search`
+
+`dockitchen search [<words>...] [--kind pack|plugin] [--all] [--refresh] [--no-tags]` finds packs and plugins in the
+public index and the private indexes the workspace file and org pack list (`indexes:`). Every word must appear in an
+entry's name, tags, summary, maintainer or package; name matches come first. Each line shows the kind, name, a pack's
+newest release tag (asked of the pack's repo, so an author's new tag shows with no index change), the index, the
+summary and the command that adds it. Withdrawn entries show only with `--all`. Indexes and tags are cached for a day;
+`--refresh` fetches them again, and offline the last copy is used with a warning. It exits 0 (also when nothing
+matches), or 1 when no index could be read. `--json` prints `{words, kind, results, indexes}`. Nothing is installed.
+See [the pack index](pack-index.md).
+
 ### `dockitchen publish`
 
 `dockitchen publish <doc> <step>` runs a publish step of a document (an id from `dockitchen status`; any other step is

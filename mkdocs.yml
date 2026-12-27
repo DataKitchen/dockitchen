@@ -67,6 +67,7 @@ nav:
       - Write a reviewer: how-to/write-a-reviewer.md
       - Write a step: how-to/write-a-step.md
       - Write a destination: how-to/write-a-destination.md
+      - Find packs and plugins: how-to/find-packs.md
       - Share settings across your organization: how-to/share-settings-across-your-organization.md
       - How organization packs work: explanation/organization-packs.md
       - Make many documents: how-to/make-many-documents.md
@@ -81,6 +82,7 @@ nav:
       - Workspace file: reference/workspace-file.md
       - Org pack file: reference/org-pack-file.md
       - Pack file: reference/pack-file.md
+      - Pack index: reference/pack-index.md
       - User config: reference/user-config.md
       - Document files: reference/document-files.md
       - Plugin API: reference/plugin-api.md

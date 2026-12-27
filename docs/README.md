@@ -39,6 +39,7 @@ can also be edited in the web app's **Settings**; templates cannot.
 - [Write a reviewer](how-to/write-a-reviewer.md)
 - [Write a step](how-to/write-a-step.md)
 - [Write a destination](how-to/write-a-destination.md)
+- [Find packs and plugins](how-to/find-packs.md) others shared, and [the pack index](reference/pack-index.md)
 - [Share settings across your organization](how-to/share-settings-across-your-organization.md), and
   [why org packs work as they do](explanation/organization-packs.md)
 - [Make many documents, and templates from the good ones](how-to/make-many-documents.md)
