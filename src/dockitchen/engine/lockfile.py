@@ -53,7 +53,8 @@ def _template(doc: str) -> dict | None:
 
 
 def _persona_refs(doc: str) -> set[str]:
-    """Every persona the document's steps use, plus the template snapshot's voice, panel and meta-review persona.
+    """Every persona the document's steps use, the voice picked for it, and the template snapshot's voice, panel and
+    meta-review persona.
     Steps are read in no particular order: every step counts, whatever its id (old `sNNN`, `seed`-adopted or new)."""
     from dockitchen.engine import runner
     from dockitchen.engine.steps import list_steps
@@ -64,6 +65,10 @@ def _persona_refs(doc: str) -> set[str]:
             refs.update(r for r in runner._persona_refs(st) if r)
         except WorkspaceError:          # a writing step with no persona and no workspace defaults.voice
             continue
+    sf = doc_paths(doc).state_file      # the voice picked for the document (0.7: a pack's is pinned in its snapshot)
+    picked = (memo.safe_load(sf.read_text()) or {}).get("voice") if sf.is_file() else None
+    if picked:
+        refs.add(str(picked))
     t = doc_paths(doc).root / SNAPSHOT / "template.yaml"
     tmpl = (memo.safe_load(t.read_text()) or {}) if t.is_file() else {}
     if tmpl.get("voice"):
