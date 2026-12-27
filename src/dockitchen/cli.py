@@ -64,7 +64,8 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("plugins", help="list the plugins of every kind (backend, step, destination, image_maker, notifier) "
                                    "and where each came from ([--json])")
     from dockitchen.plugins.registry import KINDS as PLUGIN_KINDS
-    sub.add_parser("plugin", help=f"check a plugin against its contract: check <name> [--kind {'|'.join(PLUGIN_KINDS)}]")
+    sub.add_parser("plugin", help=f"plugin tools: check <name> [--kind {'|'.join(PLUGIN_KINDS)}] runs the contract "
+                                  f"checks; new <kind> <name> makes a starter package")
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
     sub.add_parser("hook", help="run a Claude Code hook: " + ", ".join(HOOKS) + " (exits 0; silent without a usable workspace)")
     return ap
@@ -330,7 +331,8 @@ def _defaults_maker_problems(name: str) -> list[str]:
 
 
 def _plugin(argv: list[str]) -> int:
-    """`dockitchen plugin check <name> [--kind K]`: run the contract checks; exit 1 and print each problem."""
+    """`dockitchen plugin check <name> [--kind K]`: run the contract checks; exit 1 and print each problem. `plugin new`
+    goes to plugin_kit.command."""
     from dockitchen.plugins import registry
     from dockitchen.testing import contract
     ap = argparse.ArgumentParser(prog="dockitchen plugin", description="Plugin tools.")
@@ -338,6 +340,11 @@ def _plugin(argv: list[str]) -> int:
     c = sp.add_parser("check", help="check a plugin against its contract (no model or network call)")
     c.add_argument("name")
     c.add_argument("--kind", choices=registry.KINDS, help="only this kind (default: every kind that has the name)")
+    sp.add_parser("new", help="make a starter package for a plugin: new <kind> <name> [--dir FOLDER] (0.7 P4)",
+                  add_help=False)
+    if argv and argv[0] == "new":
+        from dockitchen import plugin_kit
+        return plugin_kit.command(argv[1:])
     args = ap.parse_args(argv)
     problems = contract.check(args.name, args.kind) + _defaults_maker_problems(args.name)
     notes = contract.notes(args.name, args.kind)

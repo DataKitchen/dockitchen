@@ -1,0 +1,298 @@
+"""Recorded HTTP for testing a destination: replay saved request and response pairs, with no network and no account.
+
+    from dockitchen.testing import recorded
+
+    with recorded.replay("tests/tapes/publish.yaml") as tape:
+        result = MyDestination().publish(doc, settings)
+    assert tape.requests[0].json["title"] == "Hello"
+
+A tape is a YAML (or JSON) file, or the same list in Python: one entry per request the code is expected to send, in
+order. Each entry has a `request` the code's request must match and the `response` it gets back:
+
+    - request:
+        method: POST                                  # required
+        url: https://blog.example.com/api/posts?x=1   # required; the query may come in any order
+        headers: {Authorization: Bearer test-key}     # optional; these must be sent (names in any case), others may be
+        json: {title: Hello, draft: true}             # optional; the body, read as JSON, must equal this
+        body: "exact text"                            # optional; or the body must be exactly this text
+        body_contains: Hello                          # optional; or the body must contain this text
+      response:
+        status: 201                                   # default 200
+        headers: {Content-Type: application/json}     # optional
+        json: {id: "p1"}                              # a JSON body (Content-Type set for you), or
+        body: "plain text"                            # a text body
+
+Inside `replay`, every request made through Python's `http.client` (so `urllib.request`, and
+`dockitchen.publishers.net.request` where your DocKitchen has it) is answered from the tape, and nothing reaches the
+network: opening any internet socket or looking up a host name fails too, so a client that bypasses `http.client`
+(such as `requests`) fails loudly instead of going out.
+
+A request that does not match the next entry, a request after the tape ran out, or an entry left unused when the
+block ends raises `UnexpectedRequest` (an AssertionError) naming what was sent and what the tape expected. A request
+the code made but caught the error for is still reported when the block ends, so a destination that wraps every
+error in its own cannot hide it. `tape.requests` lists what was sent (`method`, `url`, `headers`, `body`, `text`,
+`json`), for asserting on what the code sent.
+
+One replay at a time per process (the patch is process-wide). Recording from a live service is not offered: write the
+tape by hand from the service's API docs, or copy an exchange from a local test server; never put a real key in one.
+"""
+from __future__ import annotations
+
+import contextlib
+import http.client
+import io
+import json
+import socket
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterator
+from urllib.parse import parse_qsl, urlsplit
+
+import yaml
+
+__all__ = ["replay", "Tape", "Sent", "UnexpectedRequest"]
+
+_LOCK = threading.Lock()
+_INHERITED = object()        # an attribute the class only inherits: deleted again, not set, when the replay ends
+_REQUEST_KEYS = {"method", "url", "headers", "json", "body", "body_contains"}
+_RESPONSE_KEYS = {"status", "headers", "json", "body"}
+
+
+class UnexpectedRequest(AssertionError):
+    """The code sent a request the tape did not expect, or did not send one it did."""
+
+
+@dataclass
+class Sent:
+    """One request the code sent during a replay."""
+    method: str
+    url: str
+    headers: dict[str, str] = field(default_factory=dict)       # names as sent
+    body: bytes = b""
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8", "replace")
+
+    @property
+    def json(self):
+        """The body read as JSON (ValueError when it is not JSON)."""
+        return json.loads(self.body or b"null")
+
+    def header(self, name: str) -> str | None:
+        """A header's value, its name matched in any case; None when it was not sent."""
+        return next((v for k, v in self.headers.items() if k.lower() == name.lower()), None)
+
+
+def _load(tape) -> list[dict]:
+    if isinstance(tape, (str, Path)):
+        path = Path(tape)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        where = str(path)
+    else:
+        data, where = tape, "the tape"
+    if data is None:
+        data = []
+    if not isinstance(data, list):
+        raise ValueError(f"{where}: a tape is a list of {{request, response}} entries")
+    for i, entry in enumerate(data, 1):
+        if not isinstance(entry, dict) or not isinstance(entry.get("request"), dict):
+            raise ValueError(f"{where}: entry {i} needs a request: mapping")
+        req, resp = entry["request"], entry.get("response") or {}
+        if not isinstance(resp, dict):
+            raise ValueError(f"{where}: entry {i}: response must be a mapping")
+        for key, allowed, part in ((set(req), _REQUEST_KEYS, "request"), (set(resp), _RESPONSE_KEYS, "response")):
+            if key - allowed:
+                raise ValueError(f"{where}: entry {i}: unknown {part} keys {', '.join(sorted(key - allowed))}; "
+                                 f"known: {', '.join(sorted(allowed))}")
+        if not req.get("method") or not req.get("url"):
+            raise ValueError(f"{where}: entry {i}: a request needs method and url")
+    return data
+
+
+def _same_url(sent: str, want: str) -> bool:
+    a, b = urlsplit(sent), urlsplit(want)
+    return ((a.scheme, a.hostname, a.port, a.path or "/") == (b.scheme, b.hostname, b.port, b.path or "/")
+            and sorted(parse_qsl(a.query, keep_blank_values=True)) == sorted(parse_qsl(b.query, keep_blank_values=True)))
+
+
+def _mismatch(sent: Sent, want: dict) -> str | None:
+    """Why `sent` does not match the tape's request `want`, or None when it does."""
+    if sent.method.upper() != str(want["method"]).upper() or not _same_url(sent.url, str(want["url"])):
+        return f"expected {str(want['method']).upper()} {want['url']}"
+    for name, value in (want.get("headers") or {}).items():
+        got = sent.header(str(name))
+        if got != str(value):
+            return f"header {name}: expected {value!r}, sent {got!r}" if got is not None else f"header {name} not sent"
+    if "json" in want:
+        try:
+            body = sent.json
+        except ValueError:
+            return f"expected a JSON body, sent {sent.text[:200]!r}"
+        if body != want["json"]:
+            return f"JSON body differs: expected {json.dumps(want['json'], sort_keys=True)[:300]}, sent " \
+                   f"{json.dumps(body, sort_keys=True)[:300]}"
+    if "body" in want and sent.text != str(want["body"]):
+        return f"body differs: expected {str(want['body'])[:200]!r}, sent {sent.text[:200]!r}"
+    if "body_contains" in want and str(want["body_contains"]) not in sent.text:
+        return f"body does not contain {want['body_contains']!r}: sent {sent.text[:200]!r}"
+    return None
+
+
+def _raw_response(resp: dict) -> bytes:
+    status = int(resp.get("status", 200))
+    headers = {str(k): str(v) for k, v in (resp.get("headers") or {}).items()}
+    if "json" in resp:
+        body = json.dumps(resp["json"]).encode()
+        if not any(k.lower() == "content-type" for k in headers):
+            headers["Content-Type"] = "application/json"
+    else:
+        body = str(resp.get("body", "")).encode()
+    headers = {k: v for k, v in headers.items() if k.lower() not in ("content-length", "transfer-encoding")}
+    headers["Content-Length"] = str(len(body))
+    reason = http.client.responses.get(status, "")
+    lines = [f"HTTP/1.1 {status} {reason}", *(f"{k}: {v}" for k, v in headers.items()), "", ""]
+    return "\r\n".join(lines).encode("latin-1") + body
+
+
+class _Sock:
+    """Enough of a socket for http.client.HTTPResponse to read a canned answer from."""
+
+    def __init__(self, raw: bytes):
+        self._raw = raw
+
+    def makefile(self, *args, **kw):
+        return io.BytesIO(self._raw)
+
+    def close(self):
+        pass
+
+
+def _body_bytes(body) -> bytes:
+    if body is None:
+        return b""
+    if isinstance(body, str):
+        return body.encode("utf-8")
+    if isinstance(body, (bytes, bytearray, memoryview)):
+        return bytes(body)
+    if hasattr(body, "read"):
+        data = body.read()
+        return data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    return b"".join(c.encode("utf-8") if isinstance(c, str) else bytes(c) for c in body)
+
+
+class Tape:
+    """A replay in progress: `requests` is what the code sent; `remaining` the entries not yet used."""
+
+    def __init__(self, entries: list[dict]):
+        self.entries = entries
+        self.requests: list[Sent] = []
+        self.failures: list[str] = []
+        self._next = 0
+
+    @property
+    def remaining(self) -> list[dict]:
+        return self.entries[self._next:]
+
+    def _fail(self, message: str) -> UnexpectedRequest:
+        self.failures.append(message)
+        return UnexpectedRequest(message)
+
+    def answer(self, sent: Sent) -> bytes:
+        self.requests.append(sent)
+        n = len(self.requests)
+        if self._next >= len(self.entries):
+            raise self._fail(f"unexpected request {n}: {sent.method} {sent.url}; the tape has only "
+                             f"{len(self.entries)} entr{'y' if len(self.entries) == 1 else 'ies'}")
+        want = self.entries[self._next]
+        why = _mismatch(sent, want["request"])
+        if why:
+            raise self._fail(f"unexpected request {n}: {sent.method} {sent.url} does not match tape entry "
+                             f"{self._next + 1}: {why}")
+        self._next += 1
+        return _raw_response(want.get("response") or {})
+
+    def check(self) -> None:
+        """Raise UnexpectedRequest for a failure the code swallowed, or for entries it never asked for."""
+        if self.failures:
+            raise UnexpectedRequest(self.failures[0] + (f" (and {len(self.failures) - 1} more)"
+                                                        if len(self.failures) > 1 else ""))
+        if self.remaining:
+            left = ", ".join(f"{str(e['request']['method']).upper()} {e['request']['url']}" for e in self.remaining)
+            raise UnexpectedRequest(f"{len(self.remaining)} tape entr{'y was' if len(self.remaining) == 1 else 'ies were'}"
+                                    f" never requested: {left}")
+
+
+def _url_of(conn: http.client.HTTPConnection, target: str) -> str:
+    if "://" in target:
+        return target
+    scheme = "https" if isinstance(conn, http.client.HTTPSConnection) else "http"
+    host = conn.host if ":" not in conn.host else f"[{conn.host}]"
+    default = 443 if scheme == "https" else 80
+    port = f":{conn.port}" if conn.port and conn.port != default else ""
+    return f"{scheme}://{host}{port}{target or '/'}"
+
+
+def _no_network(what: str):
+    def refuse(*args, **kw):
+        raise UnexpectedRequest(f"{what} during a recorded-HTTP replay: send requests through http.client "
+                                f"(urllib.request, dockitchen.publishers.net) so the tape can answer them")
+    return refuse
+
+
+@contextlib.contextmanager
+def replay(tape, *, check_unused: bool = True) -> Iterator[Tape]:
+    """Answer every HTTP request in the block from `tape` (a path to a YAML or JSON file, or a list of entries), in
+    order, with no network. `check_unused=False` allows entries the code never asked for. See the module docstring."""
+    t = Tape(_load(tape))
+    if not _LOCK.acquire(blocking=False):
+        raise RuntimeError("a recorded-HTTP replay is already running in this process; replays do not nest")
+    patched = [(http.client.HTTPConnection, "request"), (http.client.HTTPConnection, "getresponse"),
+               (http.client.HTTPConnection, "connect"), (socket.socket, "connect"), (socket.socket, "connect_ex"),
+               (socket, "getaddrinfo"), (socket, "create_connection")]
+    saved = {(owner, attr): vars(owner).get(attr, _INHERITED) for owner, attr in patched}
+
+    def request(conn, method, url, body=None, headers=None, **kw):
+        sent = Sent(str(method).upper(), _url_of(conn, url), {str(k): str(v) for k, v in (headers or {}).items()},
+                    _body_bytes(body))
+        conn._dk_answer = (sent.method, t.answer(sent))
+
+    def getresponse(conn):
+        method, raw = getattr(conn, "_dk_answer", (None, None))
+        if raw is None:
+            raise t._fail("getresponse() with no request sent through the replay")
+        conn._dk_answer = (None, None)
+        resp = http.client.HTTPResponse(_Sock(raw), method=method)
+        resp.begin()
+        return resp
+
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def guarded(real):
+        def connect(sock, address, *a, **kw):
+            if sock.family in (socket.AF_INET, socket.AF_INET6):
+                raise t._fail(f"a network connection to {address!r} during a recorded-HTTP replay: send requests "
+                              f"through http.client (urllib.request, dockitchen.publishers.net) so the tape can "
+                              f"answer them")
+            return real(sock, address, *a, **kw)
+        return connect
+
+    try:
+        http.client.HTTPConnection.request = request
+        http.client.HTTPConnection.getresponse = getresponse
+        http.client.HTTPConnection.connect = _no_network("an http.client connection outside request()")
+        socket.socket.connect = guarded(real_connect)
+        socket.socket.connect_ex = guarded(real_connect_ex)
+        socket.getaddrinfo = _no_network("a host name lookup")
+        socket.create_connection = _no_network("a network connection")
+        yield t
+    finally:
+        for (owner, attr), value in saved.items():
+            if value is _INHERITED:
+                delattr(owner, attr)
+            else:
+                setattr(owner, attr, value)
+        _LOCK.release()
+    if check_unused or t.failures:
+        t.check()

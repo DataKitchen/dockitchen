@@ -750,7 +750,22 @@ a plugin row has `kind`, `name`, `source`, `api_version` and `api` (the plugin A
 contract: no model or network call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A
 `note:` line says what could not be exercised (a destination with no contract settings cannot have its dry run
 checked; an installed image maker's `generate` is not run); a note is not a failure. Without `--kind` it checks every
-kind that has a plugin of that name.
+kind that has a plugin of that name. A destination's validate and dry run run with no network: one that sends a
+request fails. A destination that gives `CONTRACT_TAPE` also has one real publish run against that recorded-HTTP
+tape (see [the plugin API](plugin-api.md#recorded-http)).
+
+### `dockitchen plugin new`
+
+`dockitchen plugin new <kind> <name> [--dir FOLDER]` makes a starter package for a plugin of any kind (`backend`,
+`step`, `destination`, `image_maker`, `notifier`): the package `dockitchen-<name>` (import name `dockitchen_<name>`,
+hyphens as underscores) in `./dockitchen-<name>`, or in `FOLDER`, which must not exist or must be empty. `<name>` is
+lowercase letters, digits and single hyphens, starting with a letter. The package has a `pyproject.toml` with the
+`dockitchen.plugins` entry point, `src/dockitchen_<name>/plugin.py` with a small working plugin, a `plugin.yaml`
+manifest for a step or a destination, `tests/test_plugin.py` (the contract check and a test of what it does; a
+destination's runs against a recorded-HTTP tape), a README, a `.gitignore` and `.github/workflows/ci.yml`, which tests
+every push and publishes a `v*` tag to PyPI with trusted publishing. After `pip install -e ".[test]"` it passes its
+own tests and `dockitchen plugin check <name>`. It prints the next steps and exits 0, or exits 2 for a bad name or a
+folder in use, writing nothing. See [Write and share a plugin](../how-to/write-and-share-a-plugin.md).
 
 ### `dockitchen publish`
 

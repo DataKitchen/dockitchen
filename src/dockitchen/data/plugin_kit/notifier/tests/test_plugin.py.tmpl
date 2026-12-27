@@ -1,0 +1,12 @@
+from dockitchen.testing import contract
+
+from {{package}}.plugin import NAME, NOTIFIER
+
+
+def test_contract():
+    assert contract.check_notifier(NAME) == []
+
+
+def test_body():
+    out = NOTIFIER().body("mention", {"event": "mention", "doc": "launch-post", "text": "You were mentioned."})
+    assert out == {"title": "DocKitchen: mention on launch-post", "text": "You were mentioned."}

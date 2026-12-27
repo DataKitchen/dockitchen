@@ -1,0 +1,8 @@
+# The {{name}} destination's manifest, for a workspace that uses this folder without installing it:
+#   plugins: {{{name}}: path/to/plugin.yaml}
+# Installed with pip, the entry point in pyproject.toml is used instead.
+name: {{name}}
+kind: destination
+api: ">=1,<2"
+description: Send a finished document to a web service as JSON.
+module: plugin.py

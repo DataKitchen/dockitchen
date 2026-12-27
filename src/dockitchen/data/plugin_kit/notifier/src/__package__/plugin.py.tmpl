@@ -1,0 +1,20 @@
+"""The {{name}} notifier: shapes the message a `notify:` rule with `kind: {{name}}` sends.
+
+DocKitchen does the sending (to the URL in the rule's secret); body() only builds the JSON object."""
+from __future__ import annotations
+
+KIND = "notifier"
+NAME = "{{name}}"
+API = ">=1,<2"          # the DocKitchen plugin API versions this plugin supports
+
+
+class {{class_name}}Notifier:
+    name = NAME
+
+    def body(self, event: str, payload: dict) -> dict:
+        """The JSON object to send. payload is {event, doc, step, by, text} plus comment or publish."""
+        title = f"DocKitchen: {event.replace('_', ' ')}" + (f" on {payload['doc']}" if payload.get("doc") else "")
+        return {"title": title, "text": payload.get("text") or ""}
+
+
+NOTIFIER = {{class_name}}Notifier

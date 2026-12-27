@@ -1,0 +1,59 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "plugin new",
+ "description": "`dockitchen plugin new <kind> <name> --json`: make a starter package for a plugin (0.7 P4).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0: made"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "path": {
+   "type": "string",
+   "description": "the folder it made"
+  },
+  "kind": {
+   "enum": [
+    "backend",
+    "step",
+    "destination",
+    "image_maker",
+    "notifier"
+   ]
+  },
+  "name": {
+   "type": "string"
+  },
+  "files": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the files it wrote, relative to path"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "path",
+  "kind",
+  "name",
+  "files"
+ ]
+}
