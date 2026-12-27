@@ -63,19 +63,21 @@ def is_source(spec: str) -> bool:
 
 
 def resolve(spec: str) -> tuple[str, str | None]:
-    """(source, the index's name for it or None). A bare pack name is looked up in the index (P12's
-    `dockitchen.packs.index.lookup`, when it is there); anything else must be a repo."""
+    """(source, the index's name for it or None). A bare pack name is looked up in the indexes (P12's
+    `dockitchen.packs.index.lookup`): its entry's `repo`, or PackError for a withdrawn entry, with the entry's reason.
+    Anything else must be a repo."""
     s = str(spec).strip()
     if is_source(s):
         return s, None
     if names.NAME_RE.match(s):
-        try:
-            from . import index         # type: ignore[attr-defined]  # the index (P12); absent until it lands
-            found = index.lookup(s)
-        except (ImportError, AttributeError):
-            found = None
-        if found:
-            return str(getattr(found, "source", found)), s
+        from . import index             # the index (P12): the public one, then the workspace's and the org pack's
+        found = index.lookup(s)
+        if found and found.get("status") == "withdrawn":
+            raise PackError(f"{s!r} is withdrawn from the {found.get('index') or 'pack'} index"
+                            + (f": {found['reason']}" if found.get("reason") else "")
+                            + "; it is not added. Add it by its git URL only if you know why it was withdrawn")
+        if found and found.get("repo"):
+            return str(found["repo"]), s
         raise PackError(f"{s!r}: not in an index this DocKitchen can read; add the pack by its git URL "
                         "(https://... or git@host:owner/repo.git) or a local folder's full path")
     raise PackError(f"{s!r}: give a pack's git URL (https:// or ssh), a local folder's full path, or its index name")

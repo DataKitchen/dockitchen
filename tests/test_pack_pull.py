@@ -306,3 +306,24 @@ def test_mcp_request_pack_only_asks(ws, tmp_path):
     assert client_name(fake) == "claude-codex 2.1"
     with pytest.raises(ValueError):
         Requester(user_id="pat", name="P", email="p@example.com", via="mcp", agent="a\nb")
+
+
+def test_add_by_index_name_uses_p12_lookup_and_refuses_a_withdrawn_entry(ws, tmp_path, capsys, monkeypatch):
+    """`pack add <name>` resolves the name with P12's real dockitchen.packs.index.lookup: the entry's repo is fetched,
+    and a withdrawn entry is refused with the entry's reason, before anything is fetched."""
+    from dockitchen.packs import index
+    from test_pack_index import LEGAL_ENTRY, PACK_ENTRY, index_repo
+    repo = bare_repo(tmp_path, pack_files(), tag="v1.0.0", name="seo")
+    _, idx = index_repo(tmp_path, [dict(PACK_ENTRY, repo=repo.as_uri()), LEGAL_ENTRY])
+    monkeypatch.setenv(index.PUBLIC_ENV, str(idx))
+    assert pull.resolve("seo") == (repo.as_uri(), "seo")
+    with pytest.raises(packs.PackError, match="withdrawn .*: the author asked"):
+        pull.resolve("legal")
+    code, out = run(capsys, "add", "legal", "--yes")
+    assert code == 2 and "withdrawn" in out and "the author asked" in out, out
+    assert packs.installed() == {}
+    code, out = run(capsys, "add", "seo", "--yes")
+    assert code == 0, out
+    assert "not from an index" not in out
+    e = packs.installed()["seo"]
+    assert e.tag == "v1.0.0" and e.source == repo.as_uri()
