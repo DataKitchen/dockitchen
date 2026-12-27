@@ -44,6 +44,7 @@ _TAG = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]{0,99}\Z")
 _SEMVER = re.compile(r"\Av(\d+)\.(\d+)\.(\d+)\Z")
 _SCP = re.compile(r"\A(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):(?!//)([^\s]+?)(?:\.git)?/?\Z")   # git@host:owner/repo
 _REPO = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}\Z")              # owner/repo
+_CONTACT = re.compile(r"\A(https://\S+|[^@\s]+@[^@\s]+\.[^@\s]+)\Z")     # the index entry schema's `contact`
 
 
 @dataclass
@@ -318,14 +319,36 @@ def _rmtree(d: Path) -> None:
 
 # -- the index --------------------------------------------------------------------------------------------------------
 
+def default_contact(repo: str) -> str:
+    """The repo's issues page when it has an https address, else "" (a local folder or a host with no web address)."""
+    url = https_url(repo or "")
+    return f"{url}/issues" if url.startswith("https://") else ""
+
+
+def contact_problem(contact: str) -> str | None:
+    """Why `contact` cannot go in an index entry (the index asks for one: an email address or an https URL), or None."""
+    c = (contact or "").strip()
+    if not c:
+        return ("the index entry needs a contact: give --contact with an email address or an https URL (the repo has "
+                "no https issues page to use)")
+    if len(c) > 200 or not _CONTACT.match(c):
+        return f"--contact must be an email address or an https URL, not {c!r}"
+    return None
+
+
 def index_entry(data: dict, repo: str, contact: str = "") -> dict:
-    """The pack's entry for the public index: `entries/<name>.yaml` (index_version 1; the index's CI checks it)."""
+    """The pack's entry for the public index: `entries/<name>.yaml` (index_version 1; the index's CI checks it).
+    `contact` defaults to the repo's issues page; PackError when there is none, since the index requires one."""
     url = https_url(repo)
     entry = {"kind": "pack", "name": data["name"], "repo": url, "licence": data.get("licence", ""),
              "summary": data.get("summary", ""), "maintainer": data.get("maintainer", "")}
     if data.get("tags"):
         entry["tags"] = list(data["tags"])
-    entry["contact"] = contact or (f"{url}/issues" if url.startswith("https://") else "")
+    contact = (contact or "").strip() or default_contact(repo)
+    problem = contact_problem(contact)
+    if problem:
+        raise PackError(problem)
+    entry["contact"] = contact
     return entry
 
 

@@ -391,7 +391,8 @@ def _pack_share_case(f: Fixture) -> list[str]:
            "--words-file", _no_words(f)], f.env, f.root)
     bare = f.root.parent / "cases-pack.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
-    return ["pack", "share", "cases-pack", "--repo", str(bare), "--list", "--words-file", _no_words(f), "--json"]
+    return ["pack", "share", "cases-pack", "--repo", str(bare), "--list", "--contact", "https://example.com/test-person",
+            "--words-file", _no_words(f), "--json"]
 
 
 def _search_case(f: Fixture) -> list[str]:

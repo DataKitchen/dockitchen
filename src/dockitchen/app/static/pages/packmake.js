@@ -154,12 +154,19 @@
       var tag = textInput('', 'The next minor version');
       var lst = el('input'); lst.type = 'checkbox';
       var pr = el('input'); pr.type = 'checkbox'; pr.disabled = true;
-      lst.onchange = function () { pr.disabled = !lst.checked; if (!lst.checked) pr.checked = false; };
+      var contact = textInput('', 'you@example.com or https://...');
+      var contactField = field('Contact', contact, 'How people reach you: the index needs an email address or an https ' +
+        'URL. Leave it empty to use the repo\'s issues page (a repo with an https address only).');
+      contactField.style.display = 'none';
+      lst.onchange = function () {
+        pr.disabled = !lst.checked; if (!lst.checked) pr.checked = false;
+        contactField.style.display = lst.checked ? '' : 'none';
+      };
       var l1 = el('label', 'pk-pick'), l2 = el('label', 'pk-pick');
       l1.append(lst, ' Prepare its entry for the public index');
       l2.append(pr, ' and open the index pull request (needs gh, signed in)');
       body.append(field('Repo', repo, shared ? 'Last shared as ' + shared.tag + '.' : 'An empty repo is fine. Make it on your git host first.'),
-        field('Tag', tag, 'Leave it empty for the next version.'), l1, l2);
+        field('Tag', tag, 'Leave it empty for the next version.'), l1, contactField, l2);
       var row = el('div', 'row'), cancel = el('button', 'btn', 'Close'), go = el('button', 'btn pri', 'Share pack');
       cancel.type = go.type = 'button';
       row.append(cancel, go); body.append(row);
@@ -167,7 +174,7 @@
       go.onclick = function () {
         err.hidden = true; go.disabled = true; out.replaceChildren(el('p', 'sub', 'Sharing…'));
         DK.api('/api/packs/share', { method: 'POST', body: { name: packName, repo: repo.value.trim(), tag: tag.value.trim(),
-          list: lst.checked, pr: pr.checked } }).then(function (s) {
+          list: lst.checked, contact: lst.checked ? contact.value.trim() : '', pr: pr.checked } }).then(function (s) {
           go.disabled = false; out.replaceChildren();
           if (s.problems && s.problems.length) { out.append(list('Not shared: fix these first', s.problems, 'pk-bad')); return; }
           out.append(el('p', 'pk-ok', 'Shared ' + s.tag + ' to ' + s.repo + '.'));

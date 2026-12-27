@@ -295,6 +295,26 @@ def test_list_writes_the_entry_and_asks_before_a_pr(ws, tmp_path, capsys):
     assert pack_main(["share", "mine", "--pr"]) == 2
 
 
+def test_list_needs_a_contact_when_the_repo_has_no_https_address(ws, tmp_path, capsys):
+    """P12's entry schema requires `contact`: with no https issues page to default to, --list needs --contact (asked
+    on a terminal), checked before anything is pushed."""
+    made(ws)
+    remote = bare(tmp_path)
+    assert pack_main(["share", "mine", "--repo", str(remote), "--list"]) == 2
+    assert "needs a contact" in capsys.readouterr().err
+    assert git(remote, "for-each-ref") == ""                                   # nothing was pushed
+    assert pack_main(["share", "mine", "--repo", str(remote), "--list", "--contact", "me"]) == 2
+    assert "email address or an https URL" in capsys.readouterr().err
+    assert git(remote, "for-each-ref") == ""
+    assert pack_main(["share", "mine", "--repo", str(remote), "--list", "--contact", "me@example.com"]) == 0
+    entry = yaml.safe_load((ws / "packs/mine/.index-entry.yaml").read_text())
+    assert entry["contact"] == "me@example.com"
+    from dockitchen.packs import index
+    assert index.entry_problems({**entry, "repo": remote.as_uri()}, "entries/mine.yaml") == []
+    with pytest.raises(PackError, match="needs a contact"):
+        share.index_entry(manifest.read(ws / "packs/mine"), str(remote))
+
+
 @pytest.fixture
 def fake_gh(tmp_path, monkeypatch):
     """A `gh` first on PATH that maps the index and the fork to local bare repos and records every call."""
@@ -420,6 +440,11 @@ def test_app_save_as_pack_and_share(tmp_path, monkeypatch):
         assert r.status == 200 and r.json()["saved"] and r.json()["commit"]
         assert manifest.read(fx.root / "packs/cases-pack")["summary"] == "An editor and a post."
         r = post(app, "/api/packs/share", {"name": "cases-pack", "repo": str(remote), "list": True})
+        assert r.status == 400 and "needs a contact" in r.text            # a local repo: no issues page to use
+        r = post(app, "/api/packs/share", {"name": "cases-pack", "repo": str(remote), "list": True, "contact": "me"})
+        assert r.status == 400 and "email address or an https URL" in r.text
+        r = post(app, "/api/packs/share", {"name": "cases-pack", "repo": str(remote), "list": True,
+                                           "contact": "https://example.com/me"})
         assert r.status == 200, r.text
         s = r.json()
         assert s["tag"] == "v1.0.0" and "kind: pack" in s["entry"] and s["pr"] == ""

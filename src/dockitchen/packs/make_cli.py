@@ -44,7 +44,8 @@ def add_parsers(sp) -> None:
     s.add_argument("--branch", help="the branch to push (default: the repo's default branch, or main)")
     s.add_argument("--list", action="store_true", help="prepare the pack's entry for the public index")
     s.add_argument("--pr", action="store_true", help="with --list: open the index pull request with gh, no question")
-    s.add_argument("--contact", default="", help="with --list: how people reach you (default: the repo's issues page)")
+    s.add_argument("--contact", default="", help="with --list: how people reach you, an email address or an https URL (default: the repo's issues "
+                        "page; needed, or asked on a terminal, when the repo has no https address)")
     s.add_argument("--index", default=None, help="with --list: the index repo as owner/repo (default: "
                                                  "DataKitchen/dockitchen-index)")
     s.add_argument("--words-file", help="leak words, one regex per line (default: $DOCKITCHEN_LEAK_WORDS)")
@@ -109,6 +110,13 @@ def _share(a) -> int:
         if repo and not share.https_url(repo).startswith("https://"):
             raise PackError(f"the index lists packs by their https address, and {repo} has none: share the pack to "
                             "a repo on a git host to list it")
+    if a.list:                  # the index requires a contact: settle it before anything is pushed
+        repo = a.repo or str(share.record(folder).get("repo") or "")
+        a.contact = (a.contact or "").strip() or share.default_contact(repo) or _ask_text(
+            "How do people reach you about this pack (an email address or an https URL)? ")
+        problem = share.contact_problem(a.contact)
+        if problem:
+            raise PackError(problem + "; nothing was pushed")
     if problems:
         for p in problems:
             print(f"problem: {p}")
@@ -138,6 +146,16 @@ def _share(a) -> int:
         print(f"note: {n}")
     jsonout.put(**out.as_json(), problems=[])
     return 0
+
+
+def _ask_text(question: str) -> str:
+    """An answer typed on a terminal; "" without one."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        return ""
+    try:
+        return input(question).strip()
+    except EOFError:
+        return ""
 
 
 def _ask(question: str) -> bool:

@@ -5,7 +5,7 @@
                             shared: {repo, tag, shared_at} | null}), and whether this server can share
     POST /api/packs/new     {name, from: [item...], summary?, licence?, save?: bool, force?: bool}: `pack new`, a dry
                             run unless `save` (the page shows the files, what was taken out and any problem first)
-    POST /api/packs/share   {name, repo?, tag?, list?: bool, pr?: bool}: `pack share`; with `list`, the index entry;
+    POST /api/packs/share   {name, repo?, tag?, list?: bool, contact?, pr?: bool}: `pack share`; with `list`, the index entry;
                             with `pr` too, the index pull request (gh)
 
 Both writes are the CLI in a child process (bridge.run_cli), like every other write. Sharing pushes with the git login
@@ -145,6 +145,12 @@ def pack_share(req: Request) -> dict:
         argv.append(f"--tag={tag.strip()}")
     if body.get("list"):
         argv.append("--list")
+        contact = body.get("contact")
+        if isinstance(contact, str) and contact.strip():     # the index needs one; the repo's issues page by default
+            from dockitchen.packs.share import contact_problem
+            if why := contact_problem(contact.strip()):
+                raise ApiError(400, why)
+            argv.append(f"--contact={contact.strip()}")
         if body.get("pr"):
             argv.append("--pr")
     out = bridge.run_cli(argv, extra_env=_git_login_env())

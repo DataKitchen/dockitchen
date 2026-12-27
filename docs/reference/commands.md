@@ -829,9 +829,10 @@ a new tag. The branch and the tag are pushed together. `packs/<name>/.share.yaml
 commit, who and when, and is committed; dot files are never part of the shared pack.
 
 `--list` prepares the pack's entry for the public index, `entries/<name>.yaml` in `DataKitchen/dockitchen-index`
-(kind, name, repo as an https address, licence, summary, maintainer, tags, contact; `--contact` defaults to the repo's
-issues page), prints it and keeps it in `packs/<name>/.index-entry.yaml`. On a terminal it then asks whether to open
-the pull request; `--pr` opens it without asking. The pull request is opened with `gh`: it forks the index, pushes a
+(kind, name, repo as an https address, licence, summary, maintainer, tags, contact), prints it and keeps it in
+`packs/<name>/.index-entry.yaml`. The index needs a contact, an email address or an https URL: `--contact` gives it,
+and defaults to the repo's issues page. When the repo has no https address, a terminal asks for one; otherwise the
+share stops (exit 2) before anything is pushed. On a terminal it then asks whether to open the pull request; `--pr` opens it without asking. The pull request is opened with `gh`: it forks the index, pushes a
 branch that adds the entry to your fork, and runs `gh pr create`. People who add the pack get your later tags as
 updates, with no change to the index. `--json` prints `{name, repo, branch, tag, commit, changed, record_commit,
 entry, entry_path, pr, notes, problems}`. In the app, **Share pack…** does the same on a laptop or a single-user
