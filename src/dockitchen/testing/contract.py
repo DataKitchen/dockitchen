@@ -12,8 +12,9 @@ network call:
   inside `dockitchen.backends.contract_mode()` (an in-process flag only this module sets), which makes them return a
   canned Completion without a network call or a CLI.
 - step: runs through the step host with a one-paragraph document, empty params and a model callback that returns a
-  canned string; expects a `result` (or an `error` line the step wrote itself, such as "needs params.x"; junk on
-  stdout, no result, a non-zero exit without one, or a timeout fail), and that nothing the step sent contains a canary `ANTHROPIC_API_KEY` set in this
+  canned string; expects a `result` (or an `error` line the step wrote itself, such as "needs params.x", which
+  step_api writes for `step_api.Refused`; a crash, which step_api marks `crash: true` (any other exception, or a
+  return value that is not the text), junk on stdout, no result, a non-zero exit without one, or a timeout fail), and that nothing the step sent contains a canary `ANTHROPIC_API_KEY` set in this
   process's environment (a step sees only the secrets its manifest declares).
 - destination: `validate({})` returns a list of strings. A destination that supplies contract settings (a
   `CONTRACT_SETTINGS` dict on its class or object, or a `contract_settings` key in its manifest) is also checked
@@ -25,7 +26,9 @@ network call:
   empty recorded-HTTP replay (`dockitchen.testing.recorded`), so a dry run that sends a request fails. A destination
   that also gives `CONTRACT_TAPE` (a tape: a path or a list) has one real publish of the contract document run
   against it, with no network: every request must match, the tape must be used up, and the record must be JSON with
-  no secret in it.
+  no secret in it (the canary key, an auth header value the tape's requests carried, or either in base64, such as
+  Basic auth's `user:canary`). Loading the destination and `validate({})` run inside an empty replay too, and so does
+  a backend's whole check: no check reaches the network.
 - image_maker: it builds and has `generate(prompt, start_image, out_path)` that takes those three arguments. A bundled
   maker is also run once, into a temporary folder: it must return an ImageResult whose file exists, or raise
   NoImageBackend. Any other maker may call a paid service, so its `generate` is not run; `notes()` says so.
@@ -34,10 +37,13 @@ network call:
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import inspect
 import json
 import os
+import re
 import secrets
 import tempfile
 from pathlib import Path
@@ -74,10 +80,26 @@ def _tree(root: Path) -> dict[str, bytes | None]:
     return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else None) for p in sorted(root.rglob("*"))}
 
 
+def _offline(kind: str, name: str, fn) -> list[str]:
+    """Run one contract check inside an empty recorded-HTTP replay: a check makes no network call, and a request (or a
+    socket connection, or a host name lookup) the plugin made, even one it caught, is a problem."""
+    try:
+        with recorded.replay([]):
+            return fn()
+    except recorded.UnexpectedRequest as e:
+        return [f"{kind} {name}: it tried to reach the network during the contract check ({e}); a check sends "
+                f"nothing"]
+
+
 def check_backend(name: str) -> list[str]:
     plugin, problems = _find("backend", name)
     if plugin is None:
         return problems
+    found = _offline("backend", name, lambda: _check_backend(name, plugin, problems))
+    return found if found is problems else problems + found        # a network attempt keeps what was found before
+
+
+def _check_backend(name: str, plugin, problems: list[str]) -> list[str]:
     if plugin.api_version != registry.API_VERSION:
         problems.append(f"backend {name}: api_version is {plugin.api_version!r}, expected {registry.API_VERSION}")
     from dockitchen.backends import Completion
@@ -150,7 +172,10 @@ def check_step(name: str) -> list[str]:
         declared = {str(s) for s in manifest.get("secrets") or []}
         with _env(ANTHROPIC_API_KEY=canary):
             res = step_host.run_plugin_step(manifest, job, model_cb=model_cb, timeout=manifest.get("timeout"))
-    if res.error is not None and not _clean_refusal(res.error):
+    if res.error is not None and res.crashed:
+        problems.append(f"step {name}: crashed: {res.error} (a step that refuses on purpose raises step_api.Refused)"
+                        + (f" (stderr: {res.stderr_tail[-1]})" if res.stderr_tail else ""))
+    elif res.error is not None and not _clean_refusal(res.error):
         problems.append(f"step {name}: did not return a result: {res.error}"
                         + (f" (stderr: {res.stderr_tail[-1]})" if res.stderr_tail else ""))
     seen = [res.document or "", res.error or "", *res.logs, *res.stderr_tail, *res.assets,
@@ -201,17 +226,25 @@ def check_destination(name: str) -> list[str]:
     from dockitchen import workspace
     from dockitchen.engine.document import Document
     from dockitchen.publishers import _from_plugin
-    try:
-        dest = _from_plugin(plugin)
-    except Exception as e:  # noqa: BLE001
-        return [f"destination {name}: could not be loaded: {e}"]
-    try:
-        found = dest.validate({})
-    except Exception as e:  # noqa: BLE001
-        problems.append(f"destination {name}: validate({{}}) raised {type(e).__name__}: {e}")
-    else:
+    loaded: list = []
+
+    def load_and_validate() -> list[str]:
+        try:
+            loaded.append(_from_plugin(plugin))
+        except Exception as e:  # noqa: BLE001
+            return [f"destination {name}: could not be loaded: {e}"]
+        try:
+            found = loaded[0].validate({})
+        except Exception as e:  # noqa: BLE001
+            return [f"destination {name}: validate({{}}) raised {type(e).__name__}: {e}"]
         if not isinstance(found, list) or not all(isinstance(x, str) for x in found):
-            problems.append(f"destination {name}: validate({{}}) must return a list of strings, got {found!r}")
+            return [f"destination {name}: validate({{}}) must return a list of strings, got {found!r}"]
+        return []
+
+    problems += _offline("destination", name, load_and_validate)       # 0.7 review: offline from the start
+    if not loaded:
+        return problems
+    dest = loaded[0]
     given = _contract_settings(plugin, dest)
     if given is None:
         return problems
@@ -270,8 +303,10 @@ def _replayed_publish(name: str, dest, settings: dict, tape, cwd: Path) -> list[
     env = {key: value} if isinstance(key, str) and key else {}
     old = os.getcwd()
     os.chdir(cwd)
+    sent: list = []
     try:
-        with _env(**env), recorded.replay(tape):
+        with _env(**env), recorded.replay(tape) as t:
+            sent = t.requests
             res = dest.publish(Document.parse(DOCUMENT), settings)
     except recorded.UnexpectedRequest as e:
         return [f"destination {name}: publish against CONTRACT_TAPE: {e}"]
@@ -285,9 +320,41 @@ def _replayed_publish(name: str, dest, settings: dict, tape, cwd: Path) -> list[
         shown = json.dumps(res.record) + str(res.target)
     except (TypeError, ValueError) as e:
         return [f"destination {name}: its publish record is not JSON: {e}"]
-    if canary in shown or value in shown:
+    if _holds_secret(shown, canary, value, sent):
         return [f"destination {name}: the secret's value is in its publish record or target; never record a secret"]
     return []
+
+
+_B64ISH = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
+
+
+def _holds_secret(text: str, canary: str, value: str, sent: list) -> bool:
+    """Does `text` (a publish record and target) hold the secret: the canary, the key built around it, an auth-like
+    header value a request of the tape carried (whole, or its credential after the scheme), or any of those in base64
+    (`user:canary` for Basic auth among them: every base64-looking run is decoded and searched)?"""
+    needles = {canary, value}
+    for req in sent:
+        for k, v in req.headers.items():
+            if recorded.secret_header(k) and (canary in v or value in v or _b64_holds(v, canary)):
+                needles.add(v)
+                needles.update(p for p in v.split()[1:] if len(p) >= 8)
+    if any(n and n in text for n in needles):
+        return True
+    return _b64_holds(text, canary)
+
+
+def _b64_holds(text: str, canary: str) -> bool:
+    for run in _B64ISH.findall(text):
+        for start in range(4):            # a run may start mid-group; try each alignment
+            chunk = run[start:].rstrip("=")
+            chunk += "=" * (-len(chunk) % 4)
+            for decode in (base64.b64decode, base64.urlsafe_b64decode):
+                try:
+                    if canary.encode() in decode(chunk):
+                        return True
+                except (ValueError, binascii.Error):
+                    pass
+    return False
 
 
 def _built(kind: str, name: str, plugin) -> tuple[object, list[str]]:

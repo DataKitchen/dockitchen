@@ -90,9 +90,20 @@ def _from_plugin(plugin) -> Destination:
 
 
 def _builtin(name: str) -> bool:
+    """Is `name` a built-in destination? Decided without reading entry points (nothing installed is imported)."""
     from dockitchen.plugins import registry
-    registry.all_plugins("destination")          # registers the bundled ones
-    return ("destination", name) in registry._bundled
+    return name in NAMES or ("destination", name) in registry._bundled
+
+
+def map_entry(name: str) -> Path | None:
+    """The file the workspace's (or its org pack's) `publishers:` map names for `name`, or None: no entry, no
+    workspace, or an entry named like a built-in destination, which is never used (0.7, decision B). Every place that
+    reads the map asks here, so a built-in wins the same way when publishing, unpublishing, drafting, checking approval
+    and pushing the site."""
+    from dockitchen.workspace import current
+    s = current()
+    path = s.publishers.get(name) if s is not None else None
+    return None if path is None or _builtin(name) else Path(path)
 
 
 def map_clashes() -> list:
@@ -117,16 +128,16 @@ def get_publisher(name: str) -> Destination:
     from dockitchen.plugins import registry
     from dockitchen.workspace import current
     s = current()
-    known = dict(s.publishers) if s is not None else {}
-    if name in known and _builtin(name):
+    known = {n: p for n, p in (s.publishers if s is not None else {}).items() if map_entry(n) is not None}
+    if s is not None and name in s.publishers and name not in known:
         why = next((e.reason for e in map_clashes() if e.name == name), "")
         print(f"warning: publishers: {name}: {why}", file=sys.stderr)
-        known.pop(name)
-    if name in known:
-        mod = _load(known[name])
+    path = map_entry(name)
+    if path is not None:
+        mod = _load(path)
         fn = getattr(mod, name, None)
         if not callable(fn):
-            raise ValueError(f"publisher {name}: {known[name]} defines no function {name}")
+            raise ValueError(f"publisher {name}: {path} defines no function {name}")
         return LegacyFunction(fn, name, unpublish=getattr(mod, "unpublish", None),
                               drafts=getattr(mod, "DRAFTS", False) is True)
     try:

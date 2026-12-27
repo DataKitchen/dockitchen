@@ -135,12 +135,11 @@ def capable(publisher: str, settings: dict) -> bool:
     """Can destination `publisher` unpublish with these settings? Decided without loading a workspace's or pack's code
     (a publisher file is read as text)."""
     from dockitchen.publishers.base import can_unpublish
-    from dockitchen.workspace import current
+    from dockitchen.publishers import map_entry
     try:
-        s = current()
-        known = dict(s.publishers) if s is not None else {}
-        if publisher in known:
-            return _defines(Path(known[publisher]), anywhere=False)
+        path = map_entry(publisher)          # a map entry named like a built-in is never used (decision B)
+        if path is not None:
+            return _defines(path, anywhere=False)
         from dockitchen.plugins import registry
         obj = registry.find("destination", publisher).obj
         if isinstance(obj, dict):           # a `plugins:` manifest: its module, as text

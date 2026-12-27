@@ -63,6 +63,7 @@ class ModelError(Exception):
 class StepResult:
     document: Optional[str] = None             # the result's document; None when the step failed
     error: Optional[str] = None                # why it failed (an `error` message, a protocol error, exit, timeout)
+    crashed: bool = False                      # its `error` line said `crash: true` (step_api: not a refusal)
     logs: list[str] = field(default_factory=list)
     assets: list[str] = field(default_factory=list)         # relative to run_dir
     reviews: list[dict] = field(default_factory=list)       # findings contract objects, in order
@@ -288,6 +289,7 @@ def run_plugin_step(manifest: dict, job: dict, *, model_cb: ModelCallback,
                 close_stdin()
             elif kind == "error":
                 res.error, done = msg["message"], True
+                res.crashed = msg.get("crash") is True
                 close_stdin()
         if res.error is None or done:
             try:

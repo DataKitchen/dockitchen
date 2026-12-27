@@ -215,7 +215,8 @@ def test_notify_bare_on_loads(tmp_path):
 
 
 @pytest.mark.parametrize("rules, msg", [
-    ("  - on: [job_failed]\n    kind: email\n    secret: X\n", "kind must be slack or webhook"),
+    ("  - on: [job_failed]\n    kind: email\n    secret: X\n", "kind 'email' is not a notifier this server runs"),
+    ("  - on: [job_failed]\n    kind: e mail\n    secret: X\n", "kind must be a notifier's name"),
     ("  - on: [deploy]\n    kind: slack\n    secret: X\n", "unknown event 'deploy'"),
     ("  - slack\n", "must be a mapping"),
     ("  - on: [job_failed]\n    kind: slack\n    url: https://hooks.example.test/x\n", "put the URL in a secret"),
