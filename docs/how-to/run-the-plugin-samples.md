@@ -54,6 +54,8 @@ the original is never written.
 | Destination | `website`, through the publish queue (`dockitchen publish --pending`), which commits the page and pushes to a bare git repo in the temp folder | GitHub Pages and other site repos |
 | Destination | `webhook`, posting to a local receiver that saves what it gets | Slack, Zapier, any webhook service |
 | Destination | `command`, running `samples/scripts/save_to_folder.py`, which writes the document to a folder | custom publish scripts |
+| Destination | `wordpress` (built in), sent to a local stand-in that answers from DocKitchen's recorded WordPress tapes (`tests/tapes/wordpress`) with their made-up application password; it makes a draft, uploads the picture, and keeps the post in `published.json` | a WordPress site |
+| Destination | `ghost`, the `dockitchen-ghost` plugin: pip-installed from `plugins/dockitchen-ghost` into a folder in the temp dir (never your environment), listed by `dockitchen plugins`, then sent to a stand-in that answers from the plugin's own tapes with a made-up Admin API key. Installing builds the package with hatchling, which needs the network the first time; when it can't be installed the sample is skipped and says why | a Ghost site |
 | Notification | a `slack` and a `webhook` rule in the workspace file, sent to the local receiver on every publish; the check fails if a message holds the receiver's address or its made-up token | Slack channels and webhooks |
 | Notification | a server's alert rules (`job_failed`, Slack and webhook) through the code the server sends them with; no server runs | admin alerts |
 

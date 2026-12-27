@@ -8,6 +8,7 @@ import io
 import json
 import shutil
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -44,12 +45,34 @@ def test_the_fake_model_samples_pass(samples):
     for kind in ("backend fake", "backend codex-cli", "step plugin sample-step", "image maker sample-image-maker",
                  "destination file", "destination file as HTML", "destination preview linkedin",
                  "destination local-site", "destination webhook", "destination command", "destination website",
+                 "destination wordpress", "destination ghost plugin",
                  "notification slack rule", "notification webhook rule", "notification server alert"):
         assert any(kind in n for n in names), (kind, names)
-    # litellm is an optional extra: a skip here, a pass in CI's samples job (--strict)
+    # litellm is an optional extra, and installing the Ghost plugin may need the network: a skip here (with its
+    # reason), a pass in CI's samples job (--strict)
     skipped = [r for r in report.results if r.status == "SKIP"]
-    assert all("litellm" in r.name for r in skipped), lines(report)
+    assert all("litellm" in r.name or ("ghost" in r.name and "dockitchen-ghost" in r.detail) for r in skipped), \
+        lines(report)
     assert "PASS  [fake] destination webhook" in out.getvalue()
+
+
+def test_the_tape_stand_in_answers_from_the_tapes(samples):
+    """The WordPress stand-in answers by method and path from the recorded tapes, with its own address, and refuses
+    a request without the tapes' key."""
+    import base64
+    good = "Basic " + base64.b64encode(f"editor:{samples.WP_PASSWORD}".encode()).decode()
+    tapes = [samples.WP_TAPES / f"{t}.yaml" for t in samples.WP_TAPE_NAMES]
+    with samples.TapeStandIn(tapes, "https://blog.example.com", auth=good.__eq__) as wp:
+        req = urllib.request.Request(wp.url + "/wp-json/wp/v2/posts", data=b"{}", method="POST",
+                                     headers={"Authorization": good, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = json.loads(r.read())
+        assert r.status == 201 and body["id"] == 41 and body["link"].startswith(wp.url)
+        bad = urllib.request.Request(wp.url + "/wp-json/wp/v2/posts", data=b"{}", method="POST")
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(bad, timeout=10)
+        assert e.value.code == 401
+    assert [s["method"] for s in wp.seen] == ["POST", "POST"]
 
 
 def test_the_openai_stand_in_answers_like_the_api(samples):

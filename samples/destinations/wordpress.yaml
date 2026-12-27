@@ -1,0 +1,8 @@
+# The built-in WordPress destination (0.7). The samples command points it at a local stand-in that answers from
+# DocKitchen's recorded WordPress tapes (tests/tapes/wordpress), in the temp copy only, and sets the made-up
+# application password that the tapes use.
+name: wordpress
+label: WordPress (local stand-in)
+runs: local
+how: wordpress
+settings: {url: "http://127.0.0.1:9/", user: editor, secret: PUBLISH_SAMPLES_WORDPRESS}
