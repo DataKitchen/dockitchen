@@ -10,7 +10,7 @@
 
 Hand five people the same AI and you get five voices. DocKitchen gives your team one.
 
-![A DocKitchen document: the draft on the left; on the right, three AI reviewers' points, the three the meta-reviewer picked switched on, and one more the writer added before pressing Rebuild](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/hero-review.png)
+![The DocKitchen web app: on the left, the canvas draws the document's whole flow, from its inputs to the draft, three AI reviewers, the meta-reviewer's picks and publish; on the right, the draft reads as the finished post](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/hero-canvas.png)
 
 Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
 That's what DocKitchen is for. The AI does the reading. A person makes the call.
@@ -99,14 +99,6 @@ from your computer or server, guided by the document's text. See [SECURITY.md](h
 Content a team publishes over and over, that AI engines read first and people still read: answer pages,
 comparison pages, integration pages, glossaries, docs and how-tos, release notes and case studies.
 
-## How a document is made
-
-You start from a template and a few lines of notes. An AI drafts it in your voice. Reviewers read the draft, the
-meta-reviewer picks points, you choose which go in, and the next draft is built from exactly that list. Round after
-round, the canvas draws every step:
-
-![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
-
 ## Work the way you like
 
 Some people want to work entirely from Claude. DocKitchen's MCP server has a tool for everything the web app's
@@ -118,6 +110,14 @@ beside any paragraph, add an image, and press Rebuild for a new version.
 And some of you want to see what happened underneath. The canvas draws every step that built a document as a graph:
 each model call, its prompt, each review and the version it made. Don't like where it went? Branch from any step and
 try another version.
+
+## How a document is made
+
+You start from a template and a few lines of notes. An AI drafts it in your voice. Reviewers read the draft, the
+meta-reviewer picks points, you choose which go in, and the next draft is built from exactly that list. Round after
+round, the canvas draws every step:
+
+![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
 
 ## Links
 
