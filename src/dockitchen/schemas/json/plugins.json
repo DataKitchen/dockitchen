@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "plugins",
- "description": "`dockitchen plugins --json`: the plugins that won, what they shadowed, the refused ones.",
+ "description": "`dockitchen plugins --json`: the plugins that won (each allowed, and why), what they shadowed, the installed plugins the server's allowlist blocked, the refused ones.",
  "type": "object",
  "properties": {
   "plugins": {
@@ -30,6 +30,14 @@
      "api": {
       "type": "string",
       "description": "what the plugin declared: its api range, else its api_version; empty for built-in code"
+     },
+     "allowed": {
+      "type": "boolean",
+      "description": "always true for a plugin that won: a blocked one is in blocked"
+     },
+     "why": {
+      "type": "string",
+      "description": "why it may run: built in, named in plugins.allow, installed with no allowlist, or workspace code under code_approval"
      }
     },
     "required": [
@@ -123,6 +131,39 @@
   },
   "refused": {
    "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "source": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "kind",
+     "source",
+     "reason"
+    ]
+   }
+  },
+  "blocked": {
+   "type": "array",
+   "description": "installed plugins the server's plugins: allow: does not let run; never imported, so kind is null",
    "items": {
     "type": "object",
     "properties": {

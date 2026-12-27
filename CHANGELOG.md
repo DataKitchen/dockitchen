@@ -21,6 +21,15 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   loads, and a plugin outside its range is refused with a message naming it and both versions. `dockitchen plugins`
   (and `--json`, with a new `api` field) lists all five kinds, and `dockitchen plugin check` has contract checks for
   the two new ones.
+- New: **a server runs only the plugins its config allows** (0.7 P2). Installing a package into a server's
+  virtualenv is no longer enough: an installed plugin runs only when the server config's `plugins: allow:` names it
+  (with an optional version range, `"ghost>=0.2,<1"`), and one it leaves out is never imported. A team server with no
+  `plugins:` key runs no installed plugin, so add any you use before upgrading; laptop mode still runs every installed
+  plugin. A bad list stops the server at start. A workspace's own `plugins:` code follows `code_approval`, as before.
+  `dockitchen plugins` says why each plugin may run, lists blocked ones with the reason, and takes `--config` to judge
+  by a server config; `--json` gains `allowed`, `why` and `blocked`. Changed: **a built-in always wins a name clash.**
+  A workspace, org pack or installed plugin named like a built-in of its kind (for example a destination called
+  `file`) used to replace it; it is now refused, with the reason under `refused:`. Rename such a plugin.
 
 ## 0.6.5 (2026-12-27)
 

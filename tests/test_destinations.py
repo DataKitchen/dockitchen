@@ -83,7 +83,7 @@ def test_legacy_function_dry_run_does_not_call_it():
     assert r == PublishResult(target="(dry run)", record={})
 
 
-def test_destination_plugin_from_manifest_beats_bundled(engine_env):
+def _mine_plugin(engine_env, name):
     (engine_env / "plug").mkdir()
     (engine_env / "plug" / "plugin.yaml").write_text(
         "api_version: 1\nkind: destination\nmodule: mine.py\n")
@@ -94,11 +94,25 @@ def test_destination_plugin_from_manifest_beats_bundled(engine_env):
         "    def publish(self, doc, settings, dry_run=False): return PublishResult('mine', {})\n\n\n"
         "DESTINATION = Mine\n")
     ws = yaml.safe_load((engine_env / workspace.FILE).read_text())
-    ws["plugins"] = {"file": "plug/plugin.yaml"}
+    ws["plugins"] = {name: "plug/plugin.yaml"}
     (engine_env / workspace.FILE).write_text(yaml.safe_dump(ws))
     workspace._load.cache_clear()
-    assert get_publisher("file").preview(None, {}) == "mine"
-    assert registry.find("destination", "file").source.startswith("workspace:")
+
+
+def test_destination_plugin_from_manifest_is_used(engine_env):
+    _mine_plugin(engine_env, "mine")
+    assert get_publisher("mine").preview(None, {}) == "mine"
+    assert registry.find("destination", "mine").source.startswith("workspace:")
+
+
+def test_destination_plugin_named_like_a_builtin_is_refused(engine_env):
+    """0.7 P2: a built-in always wins a name clash (before, a workspace manifest named `file` replaced the built-in)."""
+    _mine_plugin(engine_env, "file")
+    assert registry.find("destination", "file").source == "bundled"
+    assert type(get_publisher("file")).__name__ == "FileDestination"
+    [clash] = [e for e in registry.refused() if e.name == "file"]
+    assert clash.kind == "destination" and clash.source.startswith("workspace:")
+    assert "built-in destination named file" in clash.reason and "rename it" in clash.reason
 
 
 def test_manifest_without_module_is_refused(engine_env):

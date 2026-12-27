@@ -61,8 +61,8 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_parser(choice.dest, help=choice.help)
     for name, (_, help) in {**FORWARDING, **SETUP}.items():
         sub.add_parser(name, help=help)
-    sub.add_parser("plugins", help="list the plugins of every kind (backend, step, destination, image_maker, notifier) "
-                                   "and where each came from ([--json])")
+    sub.add_parser("plugins", help="list the plugins of every kind (backend, step, destination, image_maker, notifier), "
+                                   "where each came from and whether it may run ([--config FILE] [--json])")
     from dockitchen.plugins.registry import KINDS as PLUGIN_KINDS
     sub.add_parser("plugin", help=f"check a plugin against its contract: check <name> [--kind {'|'.join(PLUGIN_KINDS)}]")
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
@@ -284,29 +284,51 @@ def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:
 
 
 def _plugins(argv: list[str]) -> int:
-    """`dockitchen plugins [--json]`: one `kind name source` line per plugin that won (a `publishers:` map entry wins
-    over a destination plugin of its name), then what it shadowed."""
+    """`dockitchen plugins [--config FILE] [--json]`: one `kind name source  (allowed: why)` line per plugin that won (a
+    `publishers:` map entry wins over a destination plugin of its name), then what it shadowed, what the server's
+    allowlist blocked and what was refused. `--config` judges installed plugins by that server config's allowlist."""
     import json
-    from dockitchen.plugins import registry
-    ap = argparse.ArgumentParser(prog="dockitchen plugins", description="List the plugins and where each came from.")
+    import os
+    from dockitchen.plugins import allow, registry
+    ap = argparse.ArgumentParser(prog="dockitchen plugins",
+                                 description="List the plugins, where each came from and whether it may run.")
+    ap.add_argument("--config", metavar="FILE", help="a server config: show what that server's plugins: allow: lets run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+    if args.config:
+        from dockitchen.server import config as server_config
+        try:
+            cfg = server_config.load(argparse.Namespace(config=args.config))
+        except (OSError, ValueError) as e:
+            print(f"dockitchen plugins: {args.config}: {e}", file=sys.stderr)
+            return 2
+        value = allow.env_value(server_config.plugins_allow(cfg))
+        os.environ.pop(allow.ENV, None)
+        if value is not None:
+            os.environ[allow.ENV] = value
+        registry._reset()
     won, lost = _with_publishers_map(registry.all_plugins(), registry.shadowed())
-    bad = registry.refused()
+    bad = [e for e in registry.refused() if not isinstance(e, registry.PluginBlocked)]
+    blocked = [e for e in registry.refused() if isinstance(e, registry.PluginBlocked)]
     if args.json:
         row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version,  # noqa: E731
                          "api": p.api}
-        print(json.dumps({"plugins": [row(p) for p in won],
+        err = lambda e: {"name": e.name, "kind": e.kind, "source": e.source, "reason": e.reason}  # noqa: E731
+        print(json.dumps({"plugins": [{**row(p), "allowed": True, "why": allow.why(p.source)} for p in won],
                           "shadowed": [{**row(w), "shadows": row(l)} for w, l in lost],
-                          "refused": [{"name": e.name, "kind": e.kind, "source": e.source, "reason": e.reason}
-                                  for e in bad]}, indent=2))
+                          "blocked": [err(e) for e in blocked],
+                          "refused": [err(e) for e in bad]}, indent=2))
         return 0
     for p in won:
-        print(f"{p.kind} {p.name} {p.source}")
+        print(f"{p.kind} {p.name} {p.source}  (allowed: {allow.why(p.source)})")
     if lost:
         print("shadowed:")
         for w, l in lost:
             print(f"  {l.kind} {l.name} {l.source} (shadowed by {w.source})")
+    if blocked:
+        print("blocked:")
+        for e in blocked:
+            print(f"  {e.kind or '?'} {e.name} {e.source or '?'}: {e.reason}")
     if bad:
         print("refused:")
         for e in bad:

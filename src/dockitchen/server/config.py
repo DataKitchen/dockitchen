@@ -104,6 +104,7 @@ class ServerConfig:
     laptop: bool = False                # `dockitchen start`'s server: one person on this computer (server/laptop.py)
     config_path: Path | None = None     # the config file this was loaded from (None: no file)
     welcome: bool = True        # `welcome: false` hides the Welcome screen for everyone
+    plugins: tuple[str, ...] | None = None      # `plugins: allow:` as written; None: no `plugins:` key (plugins_allow)
 
     @property
     def session_cookie(self) -> str:
@@ -187,6 +188,23 @@ def trust_env(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> dic
     if cfg.code_approval == "off" and not environ.get(trust.ENV):
         return {trust.ENV: "all"}
     return {}
+
+
+def plugins_allow(cfg: ServerConfig) -> tuple[str, ...] | None:
+    """The installed plugins this server runs (plugins/allow.py): its `plugins: allow:` list; with no `plugins:` key,
+    none on a server, and every one in laptop mode (one person on their own computer, as `pip` already asked them).
+    None means no allowlist."""
+    if cfg.plugins is not None:
+        return cfg.plugins
+    return None if cfg.laptop else ()
+
+
+def plugins_env(cfg: ServerConfig) -> dict[str, str]:
+    """What the server puts in its own environment for itself and its workers: DOCKITCHEN_PLUGINS_ALLOW, or {} when
+    there is no allowlist (the caller then takes the variable out, so a value left in the shell cannot loosen it)."""
+    from dockitchen.plugins import allow
+    value = allow.env_value(plugins_allow(cfg))
+    return {} if value is None else {allow.ENV: value}
 
 
 def _models(raw: Any) -> ModelSetting:
@@ -383,6 +401,8 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     if not public_url and single_user and is_loopback(host) and not proxy and not proxies:
         public_url = f"http://127.0.0.1:{port}"
     notify = _notify(data.get("notify"), str(path or "the server config"))
+    from dockitchen.plugins import allow
+    plugins = allow.from_config(data.get("plugins")) if "plugins" in data else None
     return ServerConfig(
         instance=instance, state_dir=state_dir, workspace=workspace, host=host, port=port,
         single_user=single_user, public_url=public_url, database_url=data.get("database_url") or None,
@@ -395,6 +415,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         laptop=_bool(data.get("laptop", False)),
         config_path=Path(path).expanduser().resolve() if path else None,
         welcome=_bool(data.get("welcome", True)),
+        plugins=plugins,
     )
 
 

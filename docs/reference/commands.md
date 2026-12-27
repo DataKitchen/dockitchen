@@ -735,14 +735,18 @@ the environment, and nothing prints an environment value.
 
 ### `dockitchen plugins`
 
-`dockitchen plugins [--json]` lists the plugins of every kind (backend, step, destination, image_maker, notifier) that
-won, one `<kind> <name> <source>` line each (`bundled`, `entry-point:<package>`, `pack:<path>` or `workspace:<path>`).
-A `shadowed:` block lists plugins that lost to a higher one of the same kind and name, and a `refused:` block lists
-plugins that failed to load, with the reason. Precedence: workspace, then pack, then entry point, then bundled. A
-destination named in the older `publishers:` map wins over all of them and is listed with the source
-`publishers:<path>`; the plugin it beats is listed under `shadowed:`. `--json` prints `{plugins, shadowed, refused}`;
-a plugin row has `kind`, `name`, `source`, `api_version` and `api` (the plugin API range it declared). See
-[the plugin API](plugin-api.md).
+`dockitchen plugins [--config FILE] [--json]` lists the plugins of every kind (backend, step, destination,
+image_maker, notifier) that won, one `<kind> <name> <source>  (allowed: <why>)` line each (`bundled`,
+`entry-point:<package>`, `pack:<path>` or `workspace:<path>`; why it may run: built in, named in the server's
+`plugins.allow`, installed with no allowlist, or workspace code under `code_approval`). A `shadowed:` block lists
+plugins that lost to a higher one of the same kind and name, a `blocked:` block lists installed plugins the server's
+allowlist stops (never imported), and a `refused:` block lists plugins that failed to load or clashed with a built-in,
+with the reason. A built-in always wins a name clash; among the rest, workspace, then pack, then entry point. A
+destination named in the older `publishers:` map wins at publish time and is listed with the source
+`publishers:<path>`; the registry plugin it beats is listed under `shadowed:`. `--config` judges installed plugins by
+that server config's `plugins: allow:` (exit 2 when the config is bad). `--json` prints
+`{plugins, shadowed, blocked, refused}`; a plugin row has `kind`, `name`, `source`, `api_version`, `api` (the plugin
+API range it declared), `allowed` and `why`. See [the plugin API](plugin-api.md).
 
 ### `dockitchen plugin check`
 

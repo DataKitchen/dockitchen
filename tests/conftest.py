@@ -66,6 +66,14 @@ def _server_flag_does_not_leak():
         os.environ["DOCKITCHEN_SERVER"] = before
 
 
+@pytest.fixture(autouse=True)
+def _no_plugin_allowlist(monkeypatch):
+    """`server.prepare()` puts the server's plugin allowlist in the process environment (DOCKITCHEN_PLUGINS_ALLOW); a
+    server a module or session fixture started leaves it there, and it would block every later test's installed
+    plugins. Each test starts without it (a test that wants one sets it), and gets the old value back after."""
+    monkeypatch.delenv("DOCKITCHEN_PLUGINS_ALLOW", raising=False)
+
+
 @pytest.fixture
 def tmp_workspace(monkeypatch, tmp_path):
     """make(**keys) writes dockitchen.workspace.yaml with these keys in a fresh folder, points

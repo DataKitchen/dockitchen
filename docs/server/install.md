@@ -157,6 +157,7 @@ Every key, with its default:
 | `publish.allow_private_hosts` | none | Host names, addresses and CIDR networks a destination may reach although they are not public (a team server otherwise publishes only to public addresses). Never a cloud metadata address. See [Publishing](publishing.md#where-a-destination-may-send). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
 | `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. Write `ask` or `off`; YAML reads a bare `off`, `no` or `false` as false, which counts as `off`, and a bare `on`, `yes` or `true` is refused. See [Publishing](publishing.md#turning-code-approval-off). |
+| `plugins.allow` | none | The installed plugins the server runs, such as `[ghost, "wordpress>=1,<2"]`. Installed plugins it does not name are blocked and never imported. See [Which plugins the server runs](#which-plugins-the-server-runs). |
 | `welcome` | `true` | `false` hides the Welcome screen for everyone. Without it each person sees it until they tick "Don't show this again". |
 
 The top-level single values (`instance`, `state_dir`, `workspace`, `bind`, `port`, `public_url`, `database_url`,
@@ -164,6 +165,38 @@ The top-level single values (`instance`, `state_dir`, `workspace`, `bind`, `port
 also come from a `DOCKITCHEN_SERVER_<KEY>` variable, such as `DOCKITCHEN_SERVER_PORT=8081`; the variable wins over the
 file. A list there is comma-separated. `single_user: true` is for one person on their own computer, not for a team server (see
 [Running without a server](../how-to/run-without-a-server.md)).
+
+### Which plugins the server runs
+
+Built-in plugins always run. An installed plugin (a pip package with an entry point in the `dockitchen.plugins` group,
+such as `dockitchen-ghost`) runs only when `plugins: allow:` names it; installing it into the server's virtualenv is not
+enough. An entry is the plugin's name, and can carry a range on its package's version:
+
+```yaml
+plugins:
+  allow:
+    - ghost
+    - "wordpress>=1.2,<2"
+```
+
+With no `plugins:` key a team server runs no installed plugin. An installed plugin the list leaves out, or whose
+version is outside its range, is blocked: the server never imports it, logs `plugin <name> blocked: <reason>` when it
+starts, and `dockitchen plugins` lists it under `blocked:` with the reason. A range is clauses joined by commas, each
+an operator (`>=`, `<=`, `==`, `!=`, `>`, `<`; none means `==`) and a release number; a pre-release such as `1.3rc1`
+counts as `1.3`. The server refuses to start, and `DOCKITCHEN_SERVE_CHECK_ONLY=1` fails, when the list is not a list of
+names, names a plugin twice, or has a bad range.
+
+To add a plugin: install it into the server's virtualenv, add it to `plugins: allow:`, and restart (the same drain,
+install, restart as an upgrade). Check what the server would run before the restart, as the service account:
+
+```sh
+dockitchen plugins --config /opt/dockitchen/team/config.yaml
+```
+
+A workspace's or org pack's own plugins (a `plugin.yaml` in `plugins:`) are workspace code, not installed packages: the
+allowlist does not cover them. They follow `code_approval`, like other workspace code. In laptop mode (`laptop: true`)
+every installed plugin runs, as on any computer where a person ran `pip install`, unless the config has its own
+`plugins:` key.
 
 `laptop: true` is what `dockitchen start` writes for one person on their own computer: it needs `single_user: true`
 and a loopback host, makes the owner from the computer's login without asking, signs in with a one-time link instead

@@ -30,7 +30,8 @@ TUNING = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DOCKITCHEN_CACHE", "DOCKITCHEN_T
           "DOCKITCHEN_SITE_REPO", "DOCKITCHEN_SITE_PUSH",      # the config's publish: (sitepush.py)
           "DOCKITCHEN_AGENTS_LIVE",                            # the config's publish.agents_live (live_gate.py)
           "DOCKITCHEN_PUBLISH_SECRET_HOSTS", "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE",      # publish.secrets, allow_private_hosts (net.py)
-          "DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP")  # laptop mode's demo site (local_site.py)
+          "DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP",  # laptop mode's demo site (local_site.py)
+          "DOCKITCHEN_PLUGINS_ALLOW")       # the config's plugins: allow: (plugins/allow.py)
 
 
 def tuning(environ: Mapping[str, str] = os.environ) -> dict[str, str]:

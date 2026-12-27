@@ -1,8 +1,11 @@
 """The plugin registry: one model for the five kinds (backend, step, destination, image_maker, notifier), from four
 places.
 
-Precedence, first wins: the workspace's `plugins:` map, the org pack's `plugins:` map, an installed entry point (group
-`dockitchen.plugins`), the bundled code. `shadowed()` lists what lost, `dockitchen plugins` shows both.
+A built-in always wins a name clash (0.7 P2): a workspace, pack or installed plugin of a bundled plugin's kind and name
+is refused, never used. Among the others, first wins: the workspace's `plugins:` map, the org pack's `plugins:` map,
+an installed entry point (group `dockitchen.plugins`). `shadowed()` lists what lost, `dockitchen plugins` shows both.
+On a server an installed plugin also needs the config's allowlist (plugins/allow.py); one it does not name is refused
+as `PluginBlocked` before its entry point is imported.
 
 Versions: `API_VERSION` is the plugin API this dockitchen runs (the one constant; `step_api` holds it because a step's
 copy of that file must stand alone). A plugin declares the versions it supports as a range, `api: ">=1,<2"`, or the
@@ -16,7 +19,7 @@ path added as `_path`. Only a step or a destination comes as a `plugins:` manife
 are code the dockitchen process imports, so they come only as an installed package or bundled. What a kind does with
 `obj` is that kind's business, not the registry's.
 
-Seams: `_admit(plugin)` is the one place a found candidate is accepted (a server allowlist can refuse there), and
+Seams: `_admit(plugin)` is the one place a found candidate is accepted (the server allowlist refuses there), and
 `register_bundled` is how a built-in joins.
 """
 import importlib.metadata
@@ -28,6 +31,7 @@ from typing import Literal, Optional
 
 import yaml
 
+from dockitchen.plugins import allow
 from dockitchen.step_api import API_VERSION
 
 GROUP = "dockitchen.plugins"
@@ -46,6 +50,10 @@ class PluginError(Exception):
         self.name, self.reason = name, reason
         self.kind, self.source = kind, source           # set for a refused candidate when known; None: unknown
         super().__init__(f"plugin {name!r}: {reason}")
+
+
+class PluginBlocked(PluginError):
+    """An installed plugin the server's allowlist does not let run (never imported)."""
 
 
 @dataclass
@@ -115,10 +123,19 @@ def _check_version(name: str, value, api=None) -> str:
     return api.strip() if api is not None else str(value)
 
 
-def _admit(plugin: Plugin) -> Plugin:
-    """Every found candidate passes here before it can win (a seam: a server's allowlist refuses here with a
-    PluginError). Today it admits all."""
+def _admit(plugin: Plugin, version: str | None = None) -> Plugin:
+    """Every found candidate passes here before it can win. An installed one (its package at `version`) must be on the
+    server's allowlist under the NAME its module declares (its entry-point name was checked before the import)."""
+    if plugin.source.startswith("entry-point:"):
+        reason = allow.refusal(plugin.name, version)
+        if reason:
+            raise PluginBlocked(plugin.name, reason, plugin.kind, plugin.source)
     return plugin
+
+
+def _clash(p: Plugin) -> PluginError:
+    return PluginError(p.name, f"a built-in {p.kind} named {p.name} ships with DocKitchen and a built-in always wins "
+                               f"a name clash; this one is not used: rename it", p.kind, p.source)
 
 
 def _entry_points() -> tuple[list[Plugin], list[PluginError]]:
@@ -128,6 +145,12 @@ def _entry_points() -> tuple[list[Plugin], list[PluginError]]:
     found, bad = [], []
     for ep in importlib.metadata.entry_points(group=GROUP):
         name = getattr(ep, "name", "?")
+        dist_meta = getattr(ep, "dist", None)
+        version = getattr(dist_meta, "version", None)
+        blocked = allow.refusal(name, version)
+        if blocked:                 # not on the server's allowlist: never imported
+            bad.append(PluginBlocked(name, blocked, source=f"entry-point:{getattr(dist_meta, 'name', None) or 'unknown'}"))
+            continue
         try:
             mod = ep.load()
             name = getattr(mod, "NAME", name)
@@ -140,7 +163,7 @@ def _entry_points() -> tuple[list[Plugin], list[PluginError]]:
                 declared = _check_version(name, getattr(mod, "API_VERSION", None), getattr(mod, "API", None))
                 if not hasattr(mod, ATTR[kind]):
                     raise PluginError(name, f"a {kind} plugin must expose {ATTR[kind]}")
-                found.append(_admit(Plugin(name, kind, API_VERSION, src, getattr(mod, ATTR[kind]), declared)))
+                found.append(_admit(Plugin(name, kind, API_VERSION, src, getattr(mod, ATTR[kind]), declared), version))
             except PluginError as e:
                 e.kind, e.source = kind, src
                 raise
@@ -235,8 +258,9 @@ def _workspace_plugins() -> tuple[list[Plugin], list[PluginError]]:
 
 def _register_bundled() -> None:
     """Every built-in joins the registry (each register() is idempotent; a test may clear the registry)."""
-    from dockitchen import notify, publishers, steps_bundled
+    from dockitchen import backends, notify, publishers, steps_bundled
     from dockitchen.backends import images
+    backends._register()                      # the bundled backends
     publishers.register()                     # the bundled destinations
     steps_bundled.register()                  # the bundled steps
     images.register()                         # the bundled image makers
@@ -247,9 +271,10 @@ def _candidates() -> tuple[list[Plugin], list[PluginError]]:
     _register_bundled()
     ws, ws_bad = _workspace_plugins()
     ep, ep_bad = _entry_points()
-    plugins = [*ws, *ep, *_bundled.values()]
+    clashes = [_clash(p) for p in [*ws, *ep] if (p.kind, p.name) in _bundled]    # a built-in always wins
+    plugins = [p for p in [*ws, *ep] if (p.kind, p.name) not in _bundled] + list(_bundled.values())
     plugins.sort(key=lambda p: (p.kind, p.name, _rank(p)))
-    return plugins, [*ws_bad, *ep_bad]
+    return plugins, [*ws_bad, *ep_bad, *clashes]
 
 
 def _groups() -> dict[tuple[str, str], list[Plugin]]:
@@ -290,5 +315,6 @@ def shadowed() -> list[tuple[Plugin, Plugin]]:
 
 
 def refused() -> list[PluginError]:
-    """The plugins that failed to load (bad manifest, a plugin API outside its range, broken import)."""
+    """The plugins that failed to load (bad manifest, a plugin API outside its range, broken import, a name a built-in
+    holds) or that the server's allowlist blocked (`PluginBlocked`)."""
     return _candidates()[1]
