@@ -66,7 +66,9 @@ DESTINATION = Wiki
   only that line). Return a `PublishResult` whose record has `path`, the file it changed. Without it, the destination
   has no Unpublish.
 - Secrets: take the name of a key in a setting (the `webhook` destination's `secret`) and read it with
-  `dockitchen.keys.get(name)`, never the key itself.
+  `dockitchen.keys.get_for(name, url)`, never the key itself, and send with `dockitchen.publishers.net.request(...)`.
+  On a server that keeps the secret to the host it is bound to, refuses redirects and refuses private addresses (see
+  [the Destination reference](../reference/plugin-api.md#destination)).
 
 ## Register it
 

@@ -29,6 +29,7 @@ TUNING = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DOCKITCHEN_CACHE", "DOCKITCHEN_T
           "SAPLING_API_KEY", "SAPLING_URL",
           "DOCKITCHEN_SITE_REPO", "DOCKITCHEN_SITE_PUSH",      # the config's publish: (sitepush.py)
           "DOCKITCHEN_AGENTS_LIVE",                            # the config's publish.agents_live (live_gate.py)
+          "DOCKITCHEN_PUBLISH_SECRET_HOSTS", "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE",      # publish.secrets, allow_private_hosts (net.py)
           "DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP")  # laptop mode's demo site (local_site.py)
 
 
