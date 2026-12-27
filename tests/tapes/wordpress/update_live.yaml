@@ -1,5 +1,11 @@
 # Publishing again, live this time, over post 41: the image did not change, so it is not uploaded again.
 - request:
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/posts/41?context=edit
+  response:
+    status: 200
+    json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}
+- request:
     method: POST
     url: https://blog.example.com/wp-json/wp/v2/posts/41
     json:

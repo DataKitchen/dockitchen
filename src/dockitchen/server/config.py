@@ -564,6 +564,16 @@ def publish_env(cfg: ServerConfig) -> dict[str, str]:
     return out
 
 
+def apply_publish_env(cfg: ServerConfig, environ=os.environ) -> None:
+    """Set `publish_env(cfg)` in the server's own environment (its workers inherit it), after clearing the outbound
+    rules' variables: a $DOCKITCHEN_PUBLISH_ALLOW_PRIVATE or $DOCKITCHEN_PUBLISH_SECRET_HOSTS left in the environment
+    that started the server never widens what its config's publish: section allows."""
+    from dockitchen.publishers import net
+    for k in (net.ENV_ALLOW_PRIVATE, net.ENV_SECRET_HOSTS):
+        environ.pop(k, None)
+    environ.update(publish_env(cfg))
+
+
 def validate_signin(cfg: ServerConfig, environ: Mapping[str, str] = os.environ) -> None:
     domain = cfg.signin.google_domain
     if domain is None:

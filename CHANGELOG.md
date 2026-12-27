@@ -112,6 +112,24 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `plugins: allow:` leaves out. `pack share --list` needs a contact for the index entry (`--contact`, the repo's
   issues page, or asked on a terminal) and stops before pushing without one. The destination base hides each half of
   an `<id>:<secret>` key too, and `pack add <name>` refuses a withdrawn index entry with its reason.
+- Upgrade note (0.7 publish network safety): **a server no longer sends destinations through an environment proxy**
+  (`HTTPS_PROXY`, `HTTP_PROXY`): it connects to the address it checked. `dockitchen publish` on your own computer
+  still uses them, as 0.6.5's webhook did. And **a webhook to a private or LAN address from a server now needs
+  `publish.allow_private_hosts`** in the server config (a laptop server still allows loopback); list the host, its
+  address or its network before upgrading.
+- Fixed (0.7 review, publishing): a `webhook` publish (or any destination with `drafts = False`) counted as a draft,
+  so a person at a terminal was not asked before it went out, or was refused with `agents_live: false`; it is live,
+  and they are asked. The gate, `publish --to`, the queue and MCP now use the destination's default (Ghost and
+  WordPress make a draft unless told `draft: false`): a person gets the right question, an MCP draft is audited as a
+  draft, and an agent's draft over a live post is refused early. WordPress reads a post's state before changing or
+  taking it down; a draft over a post live in WordPress is refused, and Ghost and WordPress treat a post live in the
+  service as live on Unpublish even when DocKitchen recorded a draft. A live republish keeps a scheduled post
+  scheduled (`publish_now: true` publishes it now). `doc_root` is always the document's folder, whatever the settings
+  say. On a server, IPv6 addresses that carry an IPv4 address (NAT64, IPv4-compatible, IPv4-translated) are judged by
+  it, and the server ignores the outbound rules' variables in the environment that starts it. A bound secret goes only
+  over https (except to loopback), and the destination base sends a secret only to the base URL's scheme, host and
+  port. An IPv6 literal URL works. Post ids from published.json are checked before they go into a path. Auth headers
+  are made for each request, so Ghost's 5-minute token never runs out partway through a publish.
 - Changed: **a person at a terminal is asked again before a live publish or takedown.** With `agents_live` on,
   `dockitchen publish` and `dockitchen unpublish` run at a terminal ask `Publish <doc> live to <label>?` or `Take <doc>
   off <label>? It is live there.` again (0.6.5 had stopped asking); a no stops with exit 2. `--yes` answers for a

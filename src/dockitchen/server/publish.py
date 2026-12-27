@@ -206,7 +206,9 @@ def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) 
     except SystemExit:
         r = None
     if live_gate.agents_live():
-        draft = live_gate.is_draft(asked) or (r is not None and live_gate.is_draft(r["settings"]))
+        # the destination's default counts (Ghost and WordPress make a draft unless told draft: false)
+        draft = (live_gate.is_draft(live_gate.with_default(r["publisher"], r["settings"])) if r is not None
+                 else live_gate.is_draft(asked))
         if draft and r is not None and live_gate._over_live(req.doc, target, r["publisher"], r["settings"]):
             # a draft over a live post takes it down: an agent does that with unpublish (unpublish_live_by_agent)
             raise _refused(session, req, "publish_refused", live_gate.draft_over_live(publish_queue._label(target)),

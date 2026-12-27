@@ -240,7 +240,8 @@ def test_each_half_of_an_id_secret_key_is_hidden(svc, doc_root, monkeypatch):
 
 def test_the_secret_goes_only_to_the_destinations_host(svc):
     c = Client("fakeblog", svc.url, {"Authorization": f"Bearer {TOKEN}"}, [TOKEN])
-    with pytest.raises(ValueError, match="the secret goes only to 127.0.0.1, not to elsewhere.example.com"):
+    with pytest.raises(ValueError, match=r"the secret goes only to http://127\.0\.0\.1:\d+/ \(its scheme, host and "
+                                         r"port\), not to https://elsewhere\.example\.com/x"):
         c.request("GET", "https://elsewhere.example.com/x")
     assert svc.seen == []
     with pytest.raises(NotFound):

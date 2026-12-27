@@ -1,5 +1,11 @@
 # Unpublish with the default (unpublish: trash): DELETE with no force moves the post to the trash.
 - request:
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/posts/41?context=edit
+  response:
+    status: 200
+    json: {id: 41, status: publish, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}
+- request:
     method: DELETE
     url: https://blog.example.com/wp-json/wp/v2/posts/41
   response:

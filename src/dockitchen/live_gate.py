@@ -220,6 +220,58 @@ def as_draft(settings: dict) -> dict:
     return {**settings, "draft": "true"}
 
 
+def effective_draft(publisher: str, settings: dict | None, dest=None) -> bool:
+    """Will this publish make a draft? The settings' own `draft` when they say yes or no; otherwise the destination's
+    default: a ServiceDestination (Ghost, WordPress) makes a draft unless told `draft: false`, one that holds no drafts
+    (a webhook) never does, and the rest (the website destinations, a `publishers:` function) publish live. `dest` is
+    the loaded destination when the caller has it; otherwise only a built-in or installed one is asked (a class
+    trusted by install): a workspace's own publisher file is never loaded or run to ask."""
+    settings = settings or {}
+    said = flag(settings.get("draft"))
+    if said is not None:
+        return said
+    if dest is None:
+        dest = _trusted_destination(publisher)
+    fn = getattr(dest, "is_draft", None)
+    if callable(fn):
+        try:
+            return fn(dict(settings)) is True
+        except Exception:  # noqa: BLE001 - a destination that cannot say: judge by the settings alone
+            return False
+    return False
+
+
+def with_default(publisher: str, settings: dict | None, dest=None) -> dict:
+    """`settings` with `draft: "true"` when this publish makes a draft by its destination's default
+    (`effective_draft`) and the settings do not say; else the settings as they are. For the gate's questions and
+    checks (`check`, the audit row's `draft`): what the destination will really do."""
+    settings = dict(settings or {})
+    if flag(settings.get("draft")) is None and effective_draft(publisher, settings, dest):
+        return as_draft(settings)
+    return settings
+
+
+def _trusted_destination(publisher: str):
+    """The destination object of a built-in or installed destination named `publisher`, or None (a `publishers:` map
+    entry that no built-in shadows, a `plugins:` manifest's file, or none at all: those are workspace code)."""
+    try:
+        from dockitchen import publishers
+        from dockitchen.plugins import registry
+        from dockitchen.workspace import current
+        s = current()
+        if s is not None and publisher in dict(s.publishers) and not publishers._builtin(publisher):
+            return None
+        obj = registry.find("destination", publisher).obj
+    except Exception:  # noqa: BLE001 - a destination that cannot be found has no default to give
+        return None
+    if isinstance(obj, dict):
+        return None
+    try:
+        return obj() if isinstance(obj, type) else obj
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def can_draft(publisher: str) -> bool:
     """Can destination `publisher` hold a draft (it reads `draft: true` and keeps the post off the live site)? The
     bundled `website` and `local-site` can; `file`, `command` and `webhook` cannot. A workspace's or pack's publisher
