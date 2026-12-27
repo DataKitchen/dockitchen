@@ -44,6 +44,9 @@ ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_
            # Packs (0.7, P13): an agent's request, and a person's add, update, remove or decline in the app. Each row
            # names the pack, its source, ref and commit; `requested_by` the agent when one asked.
            "pack_requested", "pack_added", "pack_updated", "pack_removed", "pack_declined",
+           # `pack_fetched`: the server fetched a packs.lock entry's commit for the first time (a fresh clone), with
+           # the entry's name, source, tag, commit and approved_by.
+           "pack_fetched",
            # Plugins (0.7, P2): an installed plugin the server config's `plugins: allow:` blocked, one row per plugin at
            # each start, with `plugin`, `package`, `version` and `reason`.
            "plugin_blocked")

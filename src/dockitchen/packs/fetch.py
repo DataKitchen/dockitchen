@@ -126,25 +126,77 @@ def _tail(p: subprocess.CompletedProcess) -> str:
     return " ".join(ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("hint:"))[-300:]
 
 
-def fetch(source: str, ref: str, name: str, expect: str | None = None) -> Fetched:
+def ref_problem(ref: str) -> str | None:
+    """Why `ref` can't be asked for at all, before the repo is read: only a tag or branch name (`v1.2.0`, `main`,
+    `refs/tags/v1`, `refs/heads/main`), `HEAD` or a full commit id. `pull/...`, `refs/pull/...` and every other
+    namespace are refused (0.7: a fork network's refs)."""
+    r = str(ref)
+    if not _REF.match(r) or ".." in r or r.endswith((".lock", "/")) or "//" in r:
+        return f"ref {ref!r}: a tag, branch or commit"
+    if r.startswith("refs/") and not r.startswith(("refs/tags/", "refs/heads/")):
+        return f"ref {ref!r}: only a tag (refs/tags/...) or a branch (refs/heads/...) of the repo"
+    if r.startswith(("pull/", "merge-requests/", "remotes/")):
+        return f"ref {ref!r}: only a tag or a branch of the repo, never a pull request's ref"
+    return None
+
+
+def wanted(ref: str, refs: dict[str, str]) -> str:
+    """What to fetch for `ref`, given the repo's advertised tags and heads (`pull.remote_refs`): the full name of the
+    tag or branch it names (a tag first), `HEAD`, or a commit id that one of those tags or heads points to. PackError
+    for anything else: a ref outside refs/tags and refs/heads, or a commit no tag or branch of the repo names (a fork's
+    commit reached through the same object store)."""
+    r = str(ref)
+    if why := ref_problem(r):
+        raise PackError(why)
+    if r == "HEAD":
+        if "HEAD" in refs:
+            return "HEAD"
+        raise PackError("the repo has no default branch (HEAD)")
+    if _SHA.match(r):
+        if r in refs.values():
+            return r
+        raise PackError(f"commit {r[:12]} is not what any tag or branch of the repo points to; ask for a tag or a "
+                        "branch, or a commit one of them names")
+    if r.startswith(("refs/tags/", "refs/heads/")):
+        if r[len("refs/"):] in refs:
+            return r
+        raise PackError(f"the repo has no {r}")
+    for kind in ("tags", "heads"):
+        if f"{kind}/{r}" in refs:
+            return f"refs/{kind}/{r}"
+    raise PackError(f"the repo has no tag or branch {r!r}")
+
+
+def fetch(source: str, ref: str, name: str, expect: str | None = None, *, pinned: bool = False) -> Fetched:
     """The pack `name` at `ref` (a tag, branch or full commit) of `source`, in the cache; PackError with every
     problem when it can't be fetched or any file is refused. `expect`: the commit `ref` must name (a lock's pin): a
-    tag that moved is refused. A commit already in the cache runs no git."""
+    tag that moved is refused. A commit already in the cache runs no git.
+
+    Before anything is fetched, the repo's tags and branches are listed (`git ls-remote`) and `ref` must be one of
+    them, or a commit one of them points to (`wanted`). `pinned`: `ref` is the commit a person already approved
+    (packs.lock's, when its tag moved or was deleted): fetched by its id, with no listing."""
     from . import names
     if why := names.problem(name):
         raise PackError(why)
-    if not _REF.match(str(ref)) or ".." in str(ref):
-        raise PackError(f"ref {ref!r}: a tag, branch or commit")
+    if why := ref_problem(ref):
+        raise PackError(why)
+    if pinned and not (_SHA.match(str(ref)) and ref == expect):
+        raise PackError("a pinned fetch names the approved commit itself")
     pin = expect or (ref if _SHA.match(ref) else None)
     if pin and (d := cached(name, pin)) is not None:
         return Fetched(name, source, ref, pin, d)
     proto, url = protocol(source)
+    if pinned:
+        want = ref
+    else:
+        from .pull import remote_refs
+        want = wanted(ref, remote_refs(source))
     base = cache_root() / name
     base.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=base, prefix=".fetch-"))
     try:
         try:
-            files, commit = _read(tmp, proto, url, ref, source)
+            files, commit = _read(tmp, proto, url, want, source)
         except subprocess.TimeoutExpired:
             raise PackError(f"{name}: git timed out fetching {ref} from {source}") from None
         if expect and commit != expect:

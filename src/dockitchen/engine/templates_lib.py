@@ -134,11 +134,55 @@ def check_schema(value, sch: dict, path: str = "", root: Optional[dict] = None) 
 # -- loading and merging ------------------------------------------------------------------------------------------------
 
 def list_templates() -> list[str]:
+    """The workspace's templates, then each installed pack's as `<pack>:<name>` (none without packs)."""
     root = templates_root()
-    if not root.is_dir():
+    own = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))
+                 and (p / "template.yaml").is_file()) if root.is_dir() else []
+    return own + pack_templates()
+
+
+def _pack_roots() -> list[tuple[str, Path]]:
+    """(pack, its folder) for each installed pack that can be read; [] without packs or outside a workspace."""
+    from dockitchen import packs
+    try:
+        names = list(packs.installed())
+    except packs.PackError:
         return []
-    return sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))
-                  and (p / "template.yaml").is_file())
+    out = []
+    for name in names:
+        r = packs.root(name)
+        if r is not None:
+            out.append((name, r))
+    return out
+
+
+def pack_templates() -> list[str]:
+    """`<pack>:<name>` for every template of the installed packs (templates/<name>/template.yaml, not _shared)."""
+    out = []
+    for pack, r in _pack_roots():
+        d = r / "templates"
+        out += [f"{pack}:{p.name}" for p in sorted(d.iterdir()) if p.is_dir() and not p.name.startswith(("_", "."))
+                and (p / "template.yaml").is_file()] if d.is_dir() else []
+    return out
+
+
+def pack_reviewers() -> dict[str, Path]:
+    """{`<pack>:<name>`: its file} for every reviewer of the installed packs."""
+    out = {}
+    for pack, r in _pack_roots():
+        d = r / "personas" / "reviewers"
+        out.update({f"{pack}:{f.stem}": f for f in sorted(d.glob("*.md")) if f.is_file()} if d.is_dir() else {})
+    return out
+
+
+def pack_voices() -> dict[str, Path]:
+    """{`<pack>:writers/<name>`: its SKILL.md} for every writer voice of the installed packs."""
+    out = {}
+    for pack, r in _pack_roots():
+        d = r / "personas" / "writers"
+        out.update({f"{pack}:writers/{f.parent.name}": f for f in sorted(d.glob("*/SKILL.md")) if f.is_file()}
+                   if d.is_dir() else {})
+    return out
 
 
 def _pack_split(name: str) -> tuple[Optional[str], str]:
@@ -175,9 +219,30 @@ def raw_template(name: str, *, parent: bool = False) -> dict:
         from dockitchen.packs.check import TEMPLATE_KEYS, allowlist_problems
         refused = [f"{k}: not allowed in a pack template" for k in data if k not in TEMPLATE_KEYS]
         refused += allowlist_problems(data, pack)
+        refused += _web_reviewer_problems(data)
         if refused:
             raise TemplateError(f"{name}: refused: " + "; ".join(refused))
     return data
+
+
+def _web_reviewer_problems(t: dict) -> list[str]:
+    """A pack template may name the workspace's or built-in reviewers by their bare names, but never one that reads
+    the web (`web: true`): someone else's template would turn on the workspace's web access."""
+    from dockitchen.packs.check import _refs
+    from dockitchen.packs.names import split
+    from dockitchen.engine.personas import load_persona, qualify
+    out = []
+    for where, ref, group in _refs(t):
+        if group != "reviewers" or split(ref)[0] is not None:
+            continue
+        try:
+            web = load_persona(qualify(ref, "reviewers")).web
+        except FileNotFoundError:
+            continue                    # a missing reviewer is reported where the template is checked
+        if web:
+            out.append(f"{where}: {ref!r} reads the web (web: true); a pack template can't enlist a workspace "
+                       "reviewer that reads the web")
+    return out
 
 
 def _get(d: dict, dotted: str):
@@ -1101,21 +1166,22 @@ def snapshot_viewer_data(snap: Snapshot) -> dict:
 
 
 def reviewer_choices() -> list[str]:
-    return [p.stem for p in listing("personas", "reviewers/*.md")]
+    """The workspace's and built-in reviewers, then the installed packs' as `<pack>:<name>`."""
+    return [p.stem for p in listing("personas", "reviewers/*.md")] + list(pack_reviewers())
 
 
 def reviewer_info() -> dict[str, str]:
     """{reviewer: one line saying who it is}, from the persona file's first heading ("# Reviewer: a skeptical
-    insider") or its first sentence."""
+    insider") or its first sentence. A pack's reviewer is keyed `<pack>:<name>`."""
     out = {}
-    for p in listing("personas", "reviewers/*.md"):
+    for key, p in [(p.stem, p) for p in listing("personas", "reviewers/*.md")] + list(pack_reviewers().items()):
         lines = [ln.strip() for ln in p.read_text().splitlines() if ln.strip() and not ln.lower().startswith(("sees-images", "web:"))]
         head = next((ln.lstrip("# ").strip() for ln in lines if ln.startswith("#")), "")
         head = head.split(":", 1)[1].strip() if ":" in head else head
         body = next((ln for ln in lines if not ln.startswith("#")), "")
         first = body.split(". ")[0].rstrip(".") + "." if body else ""
         line = head[:1].upper() + head[1:] + (": " if head and first else "") + first
-        out[p.stem] = line if len(line) <= 130 else head[:1].upper() + head[1:]
+        out[key] = line if len(line) <= 130 else head[:1].upper() + head[1:]
     return out
 
 
@@ -1135,7 +1201,8 @@ def reviewer_texts() -> dict[str, dict]:
 
 def voice_choices() -> dict[str, dict]:
     """{"writers/<name>": {label, description, words, sha, text, users}}: every writer persona (a skill folder under
-    personas/writers/ or skills/), for the voice dropdown and the voice editor. `text` is SKILL.md, the part a page may
+    personas/writers/ or skills/), for the voice dropdown and the voice editor, then each installed pack's voice as
+    `<pack>:writers/<name>` (with `pack` and `read_only: true`: a page never edits it). `text` is SKILL.md, the part a page may
     edit; references/ and check.py are copied by a save as new, never edited from a page."""
     users: dict[str, list[str]] = {}
     for t in list_templates():
@@ -1146,7 +1213,8 @@ def voice_choices() -> dict[str, dict]:
         except TemplateError:
             continue
     out = {}
-    for ref, f in writer_skills().items():
+    packs = pack_voices()
+    for ref, f in [*writer_skills().items(), *packs.items()]:
         text = f.read_text()
         m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
         meta = (memo.safe_load(m.group(1)) or {}) if m else {}
@@ -1155,7 +1223,8 @@ def voice_choices() -> dict[str, dict]:
         out[ref] = {"label": head.group(1).strip() if head else f.parent.name.replace("-", " ").capitalize(),
                     "description": (desc.split(". ")[0].rstrip(".") + ".") if desc else "",
                     "words": len(text.split()), "sha": sha(text), "text": text,
-                    "has_check": (f.parent / "check.py").is_file(), "users": users.get(ref, [])}
+                    "has_check": (f.parent / "check.py").is_file(), "users": users.get(ref, []),
+                    **({"pack": ref.split(":", 1)[0], "read_only": True} if ref in packs else {})}
     return out
 
 

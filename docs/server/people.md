@@ -111,5 +111,6 @@ The actions:
 | `settings_changed` | an admin changed the models on the Settings page |
 | `pack_requested` | an agent asked for a pack to be added, updated or removed (`request_pack`); names the agent |
 | `pack_added`, `pack_updated`, `pack_removed`, `pack_declined` | a person's change on the Packs page, or their answer to an agent's request (with `requested_by`) |
+| `pack_fetched` | the server fetched a `packs.lock` entry's commit for the first time (a fresh clone of the workspace), with its source, tag, commit and `approved_by` |
 | `plugin_blocked` | at each start, an installed plugin the config's `plugins: allow:` left out (with `plugin`, `package`, `version` and `reason`); it was never imported |
 | `job_spend` | what a finished job spent |

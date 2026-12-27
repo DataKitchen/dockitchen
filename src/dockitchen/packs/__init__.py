@@ -49,9 +49,22 @@ def _root_of_workspace() -> Path | None:
         return None
 
 
+FAILED_FOR = 300.0         # seconds a failed fetch of a lock entry is not tried again in this process
+_FAILED: dict[tuple[str, str], float] = {}
+AUDIT_DIR = ".audit"       # <cache>/packs/.audit/: lock entries a team server fetched for the first time
+
+
 def root(name: str) -> Path | None:
     """The installed pack's folder: packs.lock's commit in the cache, fetched again from its source when the cache
-    lacks it (a fresh clone of the workspace). None when the workspace doesn't use the pack or it can't be fetched."""
+    lacks it (a fresh clone of the workspace). None when the workspace doesn't use the pack or it can't be fetched.
+
+    A fetch from a lock entry follows the same rules as an add: on a team server its source must pass decision C
+    (`pull.require_trusted`: a trusted index or the admin's allow_urls; a local folder only when trusted), and each
+    first fetch of an entry is an audit row (`pack_fetched`). When the entry's tag moved or was deleted, the pinned
+    commit is fetched by its id: the commit fixes the content a person approved. A failed fetch is not tried again
+    in this process for FAILED_FOR seconds, so a page that lists packs doesn't wait on git each time."""
+    import time
+
     from . import fetch, lock
     ws = _root_of_workspace()
     if ws is None:
@@ -65,10 +78,95 @@ def root(name: str) -> Path | None:
     d = fetch.cached(name, e.commit)
     if d is not None:
         return d
-    try:
-        return fetch.fetch(e.source, e.tag or e.commit, name, expect=e.commit).root
-    except PackError:
+    key = (name, e.commit)
+    if time.monotonic() - _FAILED.get(key, float("-inf")) < FAILED_FOR:
         return None
+    try:
+        got = _fetch_entry(e)
+    except PackError:
+        _FAILED[key] = time.monotonic()
+        return None
+    _FAILED.pop(key, None)
+    _note_fetch(e)
+    return got
+
+
+def _fetch_entry(e) -> Path:
+    """Fetch a lock entry's commit (see root): decision C on a team server, then its tag, then its commit by id."""
+    from . import fetch, pull
+    fetch.protocol(e.source)                # an unknown protocol is refused before anything else
+    if pull.team_server():
+        pull.require_trusted(e.source)      # a file:// or local source too: only when a trusted index lists it
+    ref = e.tag or e.commit
+    try:
+        return fetch.fetch(e.source, ref, e.name, expect=e.commit).root
+    except fetch.NameMismatch:
+        raise
+    except PackError:
+        if ref == e.commit:
+            raise
+    return fetch.fetch(e.source, e.commit, e.name, expect=e.commit, pinned=True).root
+
+
+def _note_fetch(e) -> None:
+    """On a team server, a `pack_fetched` audit row for a lock entry fetched for the first time (its commit was not in
+    the cache). A worker has no database: it leaves the row in <cache>/packs/.audit/, and the server writes it when
+    the job ends (`audit_fetches`). Never raises."""
+    from . import pull
+    if not pull.team_server():
+        return
+    import json
+    import os
+    from . import fetch
+    try:
+        d = fetch.cache_root() / AUDIT_DIR
+        d.mkdir(parents=True, exist_ok=True)
+        rec = {"name": e.name, "source": e.source, "tag": e.tag, "commit": e.commit, "approved_by": e.approved_by,
+               "requested_by": pull.requester() or ""}
+        tmp = d / f".{e.name}-{e.commit[:12]}-{os.getpid()}.tmp"
+        tmp.write_text(json.dumps(rec), encoding="utf-8")
+        os.replace(tmp, d / f"{e.name}-{e.commit}.json")
+    except OSError:
+        return
+    audit_fetches()
+
+
+def audit_fetches(session=None) -> int:
+    """Write the waiting `pack_fetched` rows (see _note_fetch) to the server's audit log and drop them: with
+    `session`, on its engine; else when this process has a database (the server itself). The number written; never
+    raises."""
+    import json
+    from . import fetch
+    d = fetch.cache_root() / AUDIT_DIR
+    files = sorted(d.glob("*.json")) if d.is_dir() else []
+    if not files:
+        return 0
+    try:
+        from dockitchen.server import audit, db
+        if session is None and getattr(db, "_sessionmaker", None) is None:
+            return 0
+    except Exception:  # noqa: BLE001 - no server here: the rows wait for one
+        return 0
+    n = 0
+    for f in files:
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+            f.unlink()
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        fields = {k: str(rec.get(k) or "") for k in ("name", "source", "tag", "commit", "approved_by", "requested_by")}
+        try:
+            if session is not None:
+                audit.record(session, "pack_fetched", None, **fields)
+            else:
+                with db.session() as s:
+                    audit.record(s, "pack_fetched", None, **fields)
+            n += 1
+        except Exception:  # noqa: BLE001 - audit.record never raises; a broken database loses this row only
+            continue
+    return n
 
 
 def file(kind: str, ref: str) -> Path:

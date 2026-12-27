@@ -1269,10 +1269,18 @@ def _template_branch_at(doc: str, start_id: str) -> Optional[tuple]:
     return snap, specs[at], specs[at + 1:], steps[start_id], made
 
 
+def _pack_body(snap) -> Optional[str]:
+    """`pack:<name>` when the document's template came from a pack: its steps' instructions are that pack's text."""
+    from dockitchen.packs.names import split
+    pack = split(str(getattr(snap, "name", "") or ""))[0]
+    return f"pack:{pack}" if pack else None
+
+
 def _template_branch_plan(doc: str, snap, spec: dict, start: Step, resume: bool, no_review: bool):
     from dockitchen.engine import branches
     vs = [branches.Version(name=v["name"], label=v.get("label") or v["name"], body=snap.part(v.get("body")),
-                           voice=v.get("voice"), panel=v.get("panel"), destination=v.get("destination"))
+                           voice=v.get("voice"), panel=v.get("panel"), destination=v.get("destination"),
+                           body_from=_pack_body(snap) if v.get("body") else None)
           for v in spec.get("versions") or []]
     then = "none" if no_review else spec.get("then")
     return branches.plan_branch(doc, start.id, vs, then=then, pick=spec.get("pick"), resume=resume)
@@ -1349,6 +1357,8 @@ def _template_step(doc: str, snap, spec: dict, last: Step, made: dict, backend,
         extra["params"] = {**extra["params"],
                            "style_spec": load_image_style(style, snap.part(image_style_path(style)))}
     body = snap.part(spec.get("body")) if spec.get("body") else (spec.get("label", "") + "\n")
+    if spec.get("body") and (mark := _pack_body(snap)):
+        extra["body_from"] = mark      # a pack template's instructions: someone else's text, marked in the prompt
     st = Step(id=step_id, after=last.id, action=action, scope=spec.get("scope") or "document",
               target=spec.get("target"), plugin=spec.get("plugin"), model=None if action in ("python", "plugin") else
               str(_state(doc).get("default_model") or DEFAULT_MODEL),
