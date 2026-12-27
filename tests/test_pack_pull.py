@@ -41,6 +41,7 @@ def ws(tmp_path, gitcfg, monkeypatch):  # noqa: F811
     monkeypatch.chdir(root)
     for v in ("DOCKITCHEN_REQUESTED_BY", "DOCKITCHEN_AGENT", "DOCKITCHEN_SERVER", "DOCKITCHEN_SERVER_JOB"):
         monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv(pull.CI_ENV, "1")      # pytest has no terminal: its --yes is a CI job's (0.7 review fix)
     from dockitchen import workspace
     workspace._load.cache_clear()
     return root
@@ -219,6 +220,7 @@ def test_list_json(ws, tmp_path, capsys):
 def test_a_document_moves_to_a_new_version_only_on_purpose(seo_ws, capsys, monkeypatch):  # noqa: F811
     from dockitchen.engine.config import doc_paths
     from dockitchen.engine.steps import list_steps
+    monkeypatch.setenv(pull.CI_ENV, "1")      # pytest has no terminal: its --yes is a CI job's
     ws = seo_ws
     for argv in (["new", "demo", "--template", "seo:seo-post", "--input", "title=A title"],
                  ["add", "demo", "draft", "--body", "Draft it."]):

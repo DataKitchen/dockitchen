@@ -90,6 +90,10 @@ unmaintained entry is shown with a mark; anyone may take it over with a pull req
 2. The `indexes:` list of the workspace file, then the org pack's. Each item is a git URL or `{name, url}`. The name
    defaults to the URL's last part; `public` is reserved.
 
+`pack add <name>` looks a bare name up in the private indexes (the workspace's, then the org pack's) before the public
+one. When more than one index lists a pack by that name it is refused, with the choices: name the index, as
+`<index>:<name>` (`dockitchen pack add team:seo`, `public:seo`).
+
 ```yaml
 # dockitchen.workspace.yaml or dockitchen.org.yaml
 indexes:

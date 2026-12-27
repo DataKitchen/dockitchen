@@ -558,11 +558,23 @@ def find(name: str, refresh: bool = False) -> list[dict]:
 
 
 def lookup(name: str, refresh: bool = False) -> dict | None:
-    """The pack entry `pack add <name>` (P13) adds: the first index's entry named `name` with kind pack (the public
-    index first, then the workspace's and the org pack's), plus `index` (where it was found). None when no index lists
-    a pack by that name. A withdrawn entry is returned too, with `status: withdrawn` and `reason`, so the caller can
+    """The pack entry `pack add <name>` (P13) adds, plus `index` (where it was found). `<index>:<name>` names the
+    index. A bare name searches the private indexes first (the workspace's, then the org pack's) and the public one
+    last; when more than one index lists a pack by that name, PackError asks for `<index>:<name>`, so a public entry
+    can never stand in for a team's own pack (or the other way round) by its name alone. None when no index lists a
+    pack by that name. A withdrawn entry is returned too, with `status: withdrawn` and `reason`, so the caller can
     refuse it and say why."""
-    for e in find(name, refresh=refresh):
-        if e.get("kind") == "pack":
-            return e
-    return None
+    from . import PackError
+    idx, _, bare = str(name).rpartition(":")
+    srcs = sources()
+    if idx:
+        srcs = [s for s in srcs if s.name == idx]
+        if not srcs:
+            raise PackError(f"no index named {idx!r} (the indexes: {', '.join(s.name for s in sources()) or 'none'})")
+    srcs = [s for s in srcs if not s.public] + [s for s in srcs if s.public]       # private first, public last
+    found = [dict(e) for s in srcs for e in load(s, refresh=refresh).entries
+             if e.get("name") == bare and e.get("kind") == "pack"]
+    if len({e.get("index") for e in found}) > 1:
+        where = ", ".join(f"{e.get('index')}:{bare}" for e in found)
+        raise PackError(f"more than one index lists a pack named {bare!r}: name the one you mean ({where})")
+    return found[0] if found else None

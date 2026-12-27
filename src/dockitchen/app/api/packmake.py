@@ -114,6 +114,8 @@ def pack_new(req: Request) -> dict:
             raise ApiError(400, "The licence is an SPDX id, such as CC-BY-4.0.")
         argv += ["--licence", licence.strip()]
     if body.get("force"):
+        if body.get("save"):
+            _may_overwrite(req, name)
         argv.append("--force")
     if not body.get("save"):
         argv.append("--dry-run")
@@ -121,6 +123,37 @@ def pack_new(req: Request) -> dict:
     if out.get("saved"):
         events.publish("settings")
     return _clean(out)
+
+
+def maker(name: str) -> str:
+    """The email of the account that first saved the pack `name` (the `Requested-by:` of the commit that added its
+    dockitchen.pack.yaml), lowercased; "" when it can't be told."""
+    from dockitchen import gitsync
+    from dockitchen.packs import make, manifest
+    root = bridge.root()
+    folder = make.folder_of(name, root)
+    p = gitsync._run(root, "log", "--diff-filter=A", "--format=%B%x00", "--", (folder / manifest.FILE).as_posix())
+    bodies = [b for b in (p.stdout or "").split("\0") if b.strip()] if p.returncode == 0 else []
+    if not bodies:
+        return ""
+    m = re.search(r"^Requested-by:.*<([^<>\s]+@[^<>\s]+)>", bodies[-1], re.M)
+    return m.group(1).lower() if m else ""
+
+
+def _may_overwrite(req: Request, name: str) -> None:
+    """On a team server, saving over a pack that exists (`force`) is for an admin or the account that made it."""
+    if can_share(req) or req.account is None:
+        return                      # a laptop or a single-user server: the one person's own packs
+    from dockitchen.packs import make
+    with bridge.reads():
+        exists = make.folder_of(name, bridge.root()).exists()
+        made_by = maker(name) if exists else ""
+    if not exists or getattr(req.account, "role", "") == "admin":
+        return
+    if made_by and made_by == str(getattr(req.account, "email", "") or "").lower():
+        return
+    raise ApiError(403, f"The pack {name} was made by someone else: only they or an admin can save over it. "
+                        "Save yours under another name.")
 
 
 @route("POST", "/api/packs/share")

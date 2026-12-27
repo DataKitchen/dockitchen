@@ -173,7 +173,19 @@ def words(text: str) -> int:
 
 def _engine_of(name: str) -> str:
     from dockitchen.engine.personas import engine_of
-    return engine_of(name)
+    return engine_of(_reviewer_ref(name))
+
+
+def _reviewer_ref(name: str) -> str:
+    """A reviewer's name as a review's files give it (`seo.seo-editor` for a pack's) as a reviewer list names it
+    (`seo:seo-editor`); any other name as it is."""
+    from dockitchen.packs.names import NAME_RE, RESERVED
+    pack, dot, rest = name.partition(".")
+    if not (dot and rest and NAME_RE.match(pack) and pack not in RESERVED):
+        return name
+    if find("personas", f"reviewers/{name}.md").is_file():
+        return name                     # a workspace reviewer whose name holds a dot
+    return f"{pack}:{rest}"
 
 
 def review_summary(text: str) -> str:
@@ -380,8 +392,10 @@ def picks_box(nodes: list, pick: str | None, lane_picks: list, lanes: list, curr
 
 
 def build(docname: str):
-    """The canvas's data (data.json). Reads only: one read-only scope, so each step file is read once (engine/memo.py)."""
-    with memo.scope():
+    """The canvas's data (data.json). Reads only: one read-only scope, so each step file is read once (engine/memo.py).
+    A pack persona is read from the document's snapshot first (packs.reading)."""
+    from dockitchen import packs
+    with memo.scope(), packs.reading(docname):
         return _build(docname)
 
 
@@ -389,7 +403,8 @@ def light(docname: str) -> dict:
     """What a document's state reads of its canvas (app/docstate.py), without the parts it never reads (the template
     viewer, the prune plans, the out-of-date check, the Publish ovals): {doc, title, labels, timeline, nodes,
     current}, each the same as build's."""
-    with memo.scope():
+    from dockitchen import packs
+    with memo.scope(), packs.reading(docname):
         return _build(docname, light=True)
 
 
@@ -449,7 +464,7 @@ def _build(docname: str, light: bool = False):
             from dockitchen.engine import sapling as _sap
             from dockitchen.engine.personas import engine_of
             ai = _sap.score_of(run) if "sapling" in names else None
-            n_model = sum(1 for nm in names if not engine_of(nm))
+            n_model = sum(1 for nm in names if not engine_of(_reviewer_ref(nm)))
             sid = node(id=f"{st['id']}-step", kind="file", x=x(col), y=h / 2 - 110, h=220, title=f"{step_no(st['id'])}: Review",
                        sub=f"recipe/steps/{step_file.name}", summary=f"{len(names)} reviewers" + (f" · AI score {ai:.2f}" if ai is not None else ""), **runtag,
                        tabs=[{"label": "Instruction", "text": (st["body"] or "Review the whole post.") + "\n\nReviewers:\n" +
@@ -459,7 +474,7 @@ def _build(docname: str, light: bool = False):
                 sysp, userp = revs.get(name, ("", ""))
                 y = i * 300
                 persona_file = find("personas", f"reviewers/{name}.md")
-                eng = engine_of(name)
+                eng = engine_of(_reviewer_ref(name))
                 cid = node(id=f"{st['id']}-{name}-call", kind="model", x=x(col + 1), y=y, h=230, **runtag,
                            title=name.replace("-", " ").capitalize(),
                            sub=(f"No model call · {eng} AI detector" if eng else f"Review call · {model}"),

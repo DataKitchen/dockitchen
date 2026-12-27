@@ -137,8 +137,14 @@ def qualify(name: str, group: str = "reviewers") -> str:
     return q(name, group)
 
 
-def engine_of(name: str) -> str:
-    """The engine of a reviewer by name ("" for a model reviewer or an unknown name)."""
+def engine_of(name: str, doc: str | None = None) -> str:
+    """The engine of a reviewer by name ("" for a model reviewer or an unknown name). `doc`: a pack reviewer is read
+    from that document's snapshot first (packs.reading), so a cost or a replay check never depends on the installed
+    pack."""
+    if doc is not None:
+        from dockitchen import packs
+        with packs.reading(doc):
+            return engine_of(name)
     try:
         return load_persona(qualify(name, "reviewers")).engine
     except FileNotFoundError:

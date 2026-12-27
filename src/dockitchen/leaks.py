@@ -22,13 +22,21 @@ TAG_FIELDS = ("tagger", "tagger-email", "message")
 _EXAMPLE = r"(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|localhost)\b"
 BUILTIN = (
     ("email", re.compile(r"\b(?!git@)[A-Za-z0-9._%+-]+@(?!" + _EXAMPLE + r")[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")),
-    ("internal host", re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|corp|intranet|lan)\b", re.I)),
+    ("internal host", re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|corp|intranet|lan|local|home\.arpa)\b",
+                                 re.I)),
     ("private address", re.compile(r"\b(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])"
-                                   r"(?:\.\d{1,3}){2})\b")),
+                                   r"(?:\.\d{1,3}){2}|127(?:\.\d{1,3}){3}|169\.254(?:\.\d{1,3}){2})\b")),
+    # IPv6 unique-local (fc00::/7) and link-local (fe80::/10) addresses
+    ("private address", re.compile(r"(?<![0-9A-Za-z:])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):(?:[0-9a-f]{0,4}:){1,6}"
+                                   r"[0-9a-f]{0,4}(?![0-9A-Za-z:])", re.I)),
     ("key", re.compile(r"(?:\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}"
                        r"|\bAKIA[0-9A-Z]{16}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}"
-                       r"|\bglpat-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")),
+                       r"|\bglpat-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+                       r"|\b[rs]k_live_[A-Za-z0-9]{10,}"                                    # Stripe live keys
+                       r"|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"     # a JWT
+                       r"|https://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{8,})")),
 )
+WORDS_FILE = ".leaks-words"      # a workspace's own leak words, one regex per line, beside .leaks-allow
 
 
 class LeaksError(Exception):
@@ -143,14 +151,17 @@ def scan_path(folder: Path, words: re.Pattern | None, allow: list[re.Pattern],
     return hits, binary, scanned
 
 
-def words_from(words_file: str | None = None) -> re.Pattern | None:
-    """The leak words as one regex: `words_file`'s lines, else $DOCKITCHEN_LEAK_WORDS'; None when there are none.
-    LeaksError for an unreadable file, a bad regex or words that match everything."""
+def words_from(words_file: str | None = None, workspace: Path | None = None) -> re.Pattern | None:
+    """The leak words as one regex: `words_file`'s lines, else $DOCKITCHEN_LEAK_WORDS' plus, with `workspace`, its
+    `.leaks-words` file's (so the app and a team server's workers use the workspace's words); None when there are
+    none. LeaksError for an unreadable file, a bad regex or words that match everything."""
     if words_file:
         lines = _lines(Path(words_file))
     else:
         lines = [(i, ln.strip()) for i, ln in enumerate(os.environ.get("DOCKITCHEN_LEAK_WORDS", "").split("\n"), 1)
                  if ln.strip() and not ln.strip().startswith("#")]
+        if workspace is not None and (Path(workspace) / WORDS_FILE).is_file():
+            lines += _lines(Path(workspace) / WORDS_FILE)
     if not lines:
         return None
     words = _compile("|".join(f"(?:{ln})" for _, ln in lines), "a words line")

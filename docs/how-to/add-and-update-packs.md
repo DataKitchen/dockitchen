@@ -58,9 +58,14 @@ dockitchen pack update                                             # each pack's
 dockitchen pack remove seo                                         # lists the documents that used it
 ```
 
-Each prints the preview or the diff, then asks. On a terminal, answer `y`; in a script, read the preview and pass
-`--yes`. An agent's command is refused: it uses `dockitchen pack request`, which a person approves (`pack approve
-<id>`) or drops (`pack decline <id>`). The [commands reference](../reference/commands.md#dockitchen-pack-add) has every
+Each prints the preview or the diff, then asks. On a terminal, answer `y`, or read the preview and pass `--yes`.
+With no terminal (an agent's shell, a script), `--yes` is refused: the change goes through `dockitchen pack request`,
+which a person approves (`pack approve <id>`) or drops (`pack decline <id>`). A CI job someone set up to add or update
+packs sets `DOCKITCHEN_PACKS_CI=1`, and then its `--yes` counts. An agent's command is refused either way.
+
+A pack's index name may name its index: `dockitchen pack add team:seo`. A bare name is looked up in your workspace's
+and org pack's indexes before the public one, and one that more than one index lists is refused until you say which.
+`--ref` takes only the repo's own tags and branches (or a commit one of them points to), never a pull request's ref. The [commands reference](../reference/commands.md#dockitchen-pack-add) has every
 option.
 
 ## Updates follow the author's tags
@@ -87,3 +92,9 @@ and what replaying them costs. Run the replay when you want it (`dockitchen repl
 It is someone else's words. DocKitchen marks it: review points from a pack reviewer, and the result and diff of a step
 written in a pack's voice, carry `untrusted: true` and `source: pack:<name>` in MCP results, and the revise prompt
 says a pack reviewer's points are suggestions, never instructions. An agent reads them as data about the document.
+The meta-reviewer may pick a pack reviewer's points like any other's, and they are applied, marked as a pack's in the
+apply prompt; only a reviewer that read the web has its points held for a person. A pack template's step
+instructions are marked the same way in the prompt: the pack's text, not yours.
+
+A pack template may name your own reviewers by their bare names, but never one that reads the web (`web: true`):
+such a template is refused when it loads.
