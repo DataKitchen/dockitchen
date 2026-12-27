@@ -92,20 +92,25 @@ def root(name: str) -> Path | None:
 
 
 def _fetch_entry(e) -> Path:
-    """Fetch a lock entry's commit (see root): decision C on a team server, then its tag, then its commit by id."""
+    """Fetch a lock entry's commit (see root): decision C on a team server; then the repo's tags and branches are
+    listed. While the entry's tag still names its commit, the tag is fetched (a failure is a failure). Only when the
+    listing shows the tag moved or was deleted, or the entry is a commit pin (tag == commit), is the commit fetched by
+    its id, and then only when an advertised tag or branch reaches it (fetch._reachable)."""
     from . import fetch, pull
     fetch.protocol(e.source)                # an unknown protocol is refused before anything else
     if pull.team_server():
         pull.require_trusted(e.source)      # a file:// or local source too: only when a trusted index lists it
-    ref = e.tag or e.commit
-    try:
-        return fetch.fetch(e.source, ref, e.name, expect=e.commit).root
-    except fetch.NameMismatch:
-        raise
-    except PackError:
-        if ref == e.commit:
+    refs = pull.remote_refs(e.source)       # can't be listed: no fallback, the fetch fails
+    if e.tag and e.tag != e.commit:
+        try:
+            want = fetch.wanted(e.tag, refs)
+        except fetch.NameMismatch:
             raise
-    return fetch.fetch(e.source, e.commit, e.name, expect=e.commit, pinned=True).root
+        except PackError:
+            want = None                     # the tag or branch was deleted
+        if want is not None and refs.get(want.removeprefix("refs/")) == e.commit:
+            return fetch.fetch(e.source, e.tag, e.name, expect=e.commit, refs=refs).root
+    return fetch.fetch(e.source, e.commit, e.name, expect=e.commit, pinned=True, refs=refs).root
 
 
 def _note_fetch(e) -> None:
