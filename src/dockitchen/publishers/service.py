@@ -3,7 +3,8 @@
 Destinations are two layers (the packs spec's Review 2). The **publisher** is code: a built-in, or a class in an
 installed package (`dockitchen-ghost`), that knows one service's API. The **destination file** is workspace content:
 `destinations/<name>.yaml` names the publisher (`how: ghost`) and holds the settings (the site's `url`, the name of
-the `secret`, a `site:` to tell two of them apart). A pack names destination files, never publishers.
+the `secret`). Each destination file keeps its own post of a document (`key`), so two of them on one publisher need
+no `site:` to tell them apart. A pack names destination files, never publishers.
 
 A publisher subclasses `ServiceDestination` and writes only what is particular to its service:
 
@@ -55,6 +56,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from dockitchen.keys import PUBLISH_PREFIX
+
+from dockitchen.unpublish import Refused
 
 from . import net
 from .base import PublishResult, html_of, markdown_of, slug_of, title_of
@@ -312,6 +315,7 @@ class ServiceDestination:
     name = "service"
     service = "the service"         # what messages and the record call it ("Ghost", "WordPress")
     drafts = True                   # it holds drafts (live_gate.py): a post is a draft unless `draft: false`
+    refuses_draft_over_live = False     # True: `change` always refuses a draft over a live post, so nobody is asked
     secret_required = False         # True: `secret` must be set
     secret_help = "the name of the key that holds the service's token"
     local_images: str | None = None   # "upload" (the default when upload_image is written), "keep" or "refuse"
@@ -493,6 +497,9 @@ class ServiceDestination:
             raise
         except NotImplementedError as e:
             raise ValueError(f"{self.name}: {e or 'a hook is not written'}") from None
+        except Refused as e:            # a takedown refused (live_takedown): kept a Refused, so the command exits 2
+            e.args = (redact(str(e)),)
+            raise
         except ValueError as e:
             raise ValueError(redact(str(e))) from None
         except Exception as e:  # noqa: BLE001 - a hook's failure is a failed publish, never a traceback with a secret
@@ -535,19 +542,22 @@ class ServiceDestination:
         when it may not be taken down here. The engine's own gate (unpublish.py) judged the post by its record: one
         recorded live was asked about there (a person at a terminal) or refused (an agent, with `publish: agents_live:
         false`). This covers a post recorded as a draft that is live in the service (someone published it there): an
-        agent is refused with the switch off, and a person at a terminal is asked; `--yes` answers for a script."""
+        agent is refused with the switch off, and a person at a terminal is asked; `--yes` answers for a script. A
+        refusal, or a no, is unpublish.Refused (the command exits 2; on a server an agent's is `unpublish_refused`).
+        One that goes on is noted (`live_in_service` in the record), so a server audits an agent's takedown as live."""
         if record.get("draft") is not True:
             return
         from dockitchen import live_gate
+        self._live_seen = status
         if live_gate.person_asked():
             return
         question = f"The post is {status} on {self.service}, though it was published as a draft: take it off the site?"
         if live_gate.agents_live():
             if live_gate.at_terminal() and not live_gate.confirm(question):
-                raise ValueError(live_gate.DECLINED_TAKEDOWN)
+                raise Refused(live_gate.DECLINED_TAKEDOWN)
             return
         if not live_gate.person(question):
-            raise ValueError(f"{self.name}: the post is {status} on {self.service}. {live_gate.UNPUBLISH_REFUSED}")
+            raise Refused(f"{self.name}: the post is {status} on {self.service}. {live_gate.UNPUBLISH_REFUSED}")
 
     def unpublish(self, doc, settings: dict, record: dict) -> PublishResult:
         """Take the post `record` names off the live site through `take_down`. A post already gone (404) counts as
@@ -558,6 +568,7 @@ class ServiceDestination:
         if not record.get("id"):
             raise ValueError(f"{self.name}: the publish record has no post id, so there is nothing to take down")
         client = self.client(settings)
+        self._live_seen = None
         try:
             remote = self._guard(client, lambda: self.take_down(client, dict(record), settings))
         except NotFound:
@@ -568,6 +579,8 @@ class ServiceDestination:
                **remote.extra}
         if remote.draft_url:
             rec["draft_url"] = remote.draft_url
+        if self._live_seen:             # recorded as a draft, but it was live in the service (live_takedown)
+            rec["live_in_service"] = self._live_seen
         return PublishResult(target=self.name, record=_scrub(rec, client.redact))
 
 
@@ -589,12 +602,42 @@ def is_post(record: dict) -> bool:
     return isinstance(record, dict) and bool(record.get("service")) and bool(record.get("id"))
 
 
-def previous(doc: str, key: str) -> dict | None:
+def key(publisher: str, target: str, settings: dict) -> str:
+    """The published.json key of the post destination `target` keeps (0.7 review): `<publisher>:<destination>`, so two
+    WordPress or Ghost destinations never share one record, whatever their `site`; plain `<publisher>` for a publish
+    that names no destination. `@<version>` for a version's publish."""
+    name = target if target and target != publisher else ""
+    return f"{publisher}:{name}".rstrip(":") + (f"@{settings['head']}" if settings.get("head") else "")
+
+
+def _old_key(publisher: str, settings: dict) -> str:
+    """The key a 0.7 pre-release kept a post under (`<publisher>[:<site>]`, shared by every destination without
+    `site`)."""
+    from dockitchen.unpublish import site_key
+    return site_key(publisher, settings) + (f"@{settings['head']}" if settings.get("head") else "")
+
+
+def _mine(rec, target: str) -> bool:
+    return is_post(rec) and (rec.get("target") or target) == target
+
+
+def find(doc: str, publisher: str, target: str, settings: dict, recs: dict | None = None) -> tuple[str, dict] | None:
+    """(key, entry) of the post destination `target` keeps for `doc` (live, a draft, or taken down), or None. Its own
+    key first (`key`), then the old one, which serves only the destination its entry names (`target`)."""
+    from dockitchen.unpublish import _read
+    recs = _read(doc) if recs is None else recs
+    for k in dict.fromkeys((key(publisher, target, settings), _old_key(publisher, settings))):
+        if _mine(recs.get(k), target):
+            return k, dict(recs[k])
+    return None
+
+
+def previous(doc: str, key: str, target: str | None = None) -> dict | None:
     """The published.json entry `key` of `doc` when it names a post in a service (live, a draft, or taken down: the
-    post may still be there to change), else None."""
+    post may still be there to change) and, with `target`, one that destination published; else None."""
     from dockitchen.unpublish import _read
     rec = _read(doc).get(key)
-    return dict(rec) if is_post(rec) else None
+    return dict(rec) if is_post(rec) and (target is None or _mine(rec, target)) else None
 
 
 class _Updating:
@@ -610,19 +653,20 @@ class _Updating:
         return self._dest.update(doc, settings, self._record, dry_run=dry_run)
 
 
-def runner(dest, doc: str, key: str):
-    """What to publish with: `dest`, or, when it can `update` and published.json holds its post under `key`, `dest`
+def runner(dest, prior: dict | None):
+    """What to publish with: `dest`, or, when it can `update` and `prior` is its post's entry (`find`), `dest`
     updating that post."""
     if not callable(getattr(dest, "update", None)):
         return dest
-    prior = previous(doc, key)
     return _Updating(dest, prior) if prior else dest
 
 
-def record(doc: str, key: str, step: str, target: str, settings: dict, rec: dict, **extra) -> None:
+def record(doc: str, key: str, step: str, target: str, settings: dict, rec: dict, replaces: str | None = None,
+           **extra) -> None:
     """Keep a post's record in published.json under `key`: `kind: service`, the destination (`target`), the step, the
     service, its id, URLs, status and draft, plus `extra` (an agent's publish: `agent`, live_gate.agent_record). A
-    republish replaces it (and clears an unpublished mark). One atomic write."""
+    republish replaces it (and clears an unpublished mark); `replaces` is the old key it was found under (`find`),
+    which goes in the same atomic write."""
     import datetime as dt
     import os
 
@@ -635,6 +679,8 @@ def record(doc: str, key: str, step: str, target: str, settings: dict, rec: dict
     entry.update(extra)
     entry["at"] = dt.datetime.now().astimezone().isoformat(timespec="minutes")
     data = _read(doc)
+    if replaces and replaces != key and _mine(data.get(replaces), target):
+        del data[replaces]
     data[key] = entry
     f = _file(doc)
     tmp = f.with_name(f.name + ".tmp")

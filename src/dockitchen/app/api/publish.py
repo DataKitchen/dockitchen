@@ -202,7 +202,9 @@ def _history(doc: str) -> list[dict]:
         if not isinstance(rec, dict):
             continue
         base = str(key).split("@", 1)[0]
-        rows.append({"target": base, "label": publish_label(base), "at": rec.get("at"), "url": page_address(rec),
+        dest = {"destination": rec["target"]} if rec.get("kind") == "service" and rec.get("target") else {}
+        rows.append({"target": base, "label": publish_label(rec.get("target") if dest else base), **dest,
+                     "at": rec.get("at"), "url": page_address(rec),
                      "path": rec.get("path"), "head": rec.get("head"), "pending": False,
                      "commit": rec.get("site_commit"),          # a server's push of the website clone (sitepush.py)
                      "draft": rec.get("draft") is True,         # an agent's publish (0.6.2): not on the live site
@@ -210,7 +212,8 @@ def _history(doc: str) -> list[dict]:
                      "link": page_address(rec) if is_page_url(page_address(rec)) else None, **_who(rec)})
         off = rec.get("unpublished")
         if isinstance(off, dict):       # unpublished (0.5.2): the page left the site, the file is kept
-            rows.append({"target": base, "label": publish_label(base), "at": off.get("at"), "url": page_address(rec),
+            rows.append({"target": base, "label": publish_label(rec.get("target") if dest else base), **dest,
+                         "at": off.get("at"), "url": page_address(rec),
                          "path": rec.get("path"), "head": rec.get("head"), "pending": False, "unpublished": True,
                          "by": off.get("by"), "commit": off.get("site_commit"), **_who(off)})
     rows.sort(key=lambda r: (str(r["at"] or ""), bool(r.get("unpublished"))), reverse=True)    # an unpublish after its publish
@@ -325,9 +328,11 @@ def _merge_failed(rows: list[dict], failed: list[dict]) -> list[dict]:
     return pending + out + rest + failed
 
 
-def _published_at(history: list[dict], how: str, head: str | None) -> str | None:
+def _published_at(history: list[dict], how: str, head: str | None, name: str | None = None) -> str | None:
     for r in history:       # newest first: an entry unpublished since has its unpublish row first
         if r.get("failed"):  # a publish that stopped is not the destination's last publish
+            continue
+        if name and r.get("destination") and r["destination"] != name:     # another destination's post (0.7)
             continue
         if not r["pending"] and r["target"].split(":", 1)[0] == how and (r.get("head") or None) == head:
             return None if r.get("unpublished") or r.get("draft") else r["at"]     # a draft is not live (0.6.2)
@@ -404,7 +409,7 @@ def info(req: Request) -> dict:
             row["slots"] = slots    # 0.6: the box offers Remove the slot (no model call) for each
         if r["preview"] == "linkedin" and step and not r["broken"]:
             row["preview"] = previews.linkedin(text)
-        at = _published_at(history, r["how"], head)
+        at = _published_at(history, r["how"], head, r["name"])
         if at:
             row["published_at"] = at
         out.append(row)

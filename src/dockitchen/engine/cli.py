@@ -2058,9 +2058,11 @@ def _publish_step(args) -> int:
         from dockitchen import live_gate, sitepush  # on a server with `publish.push` set: commit and push the site clone
         from dockitchen.publishers import service   # a post already in a service is updated, not made again (0.7 P3)
         target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
-        key = live_gate.record_key(st.publisher, target, settings)
-        result = sitepush.publish(service.runner(dest, doc, key), parent, settings, publisher=st.publisher,
-                                  doc_name=doc, target=target)
+        key, found = live_gate.record_key(st.publisher, target, settings), None
+        if isinstance(dest, service.ServiceDestination):    # its post is kept per destination (0.7 review)
+            key, found = service.key(st.publisher, target, settings), service.find(doc, st.publisher, target, settings)
+        result = sitepush.publish(service.runner(dest, found[1] if found else None), parent, settings,
+                                  publisher=st.publisher, doc_name=doc, target=target)
     except Exception as e:  # noqa: BLE001 - every failed publish notifies; the error itself goes on as before
         if not getattr(args, "dry_run", False):
             from dockitchen import identity, notify
@@ -2090,7 +2092,7 @@ def _publish_step(args) -> int:
     elif st.publisher == "command":
         _record_command_publish(doc, st, settings, result.record)
     elif service.is_post(result.record):        # a post in a service: its id, URLs and draft state (0.7 P3)
-        service.record(doc, key, st.id, target, settings, result.record,
+        service.record(doc, key, st.id, target, settings, result.record, replaces=found[0] if found else None,
                        **live_gate.agent_record(st.id))      # an agent's: who (0.6.5)
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
