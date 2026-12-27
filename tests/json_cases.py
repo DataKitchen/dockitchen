@@ -40,7 +40,8 @@ def environment(root: Path, home: Path, responses: Path) -> dict:
             "DOCKITCHEN_CACHE": str(home / ".cache" / "dockitchen"), "DOCKITCHEN_WORKSPACE": str(root),
             "WRITER_BACKEND": "fake", "WRITER_FAKE_RESPONSES": str(responses),
             "DOCKITCHEN_USER": "pat", "WRITER_AUTO_REVIEW": "0", "WRITER_REQUIRE_TEMPLATE": "0",
-            "WRITER_TEMPLATE_STEPS": "0"}
+            "WRITER_TEMPLATE_STEPS": "0",
+            "DOCKITCHEN_PACKS_CI": "1"}     # no terminal here: a pack command's --yes is a CI job's (0.7)
 
 
 UNSET = ("DOCKITCHEN_REQUESTED_BY", "GIT_DIR", "DOCKITCHEN_SYNC", "DOCKITCHEN_NOTIFY", "DOCKITCHEN_RESPECT_CLAIMS")
