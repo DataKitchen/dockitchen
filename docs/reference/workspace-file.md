@@ -279,9 +279,10 @@ root, or the org pack's root). Default: `{}`.
 ### `plugins`
 
 A map from a plugin name to its `plugin.yaml` manifest, relative to the file that names it (the workspace root, or the
-org pack's root). The manifest declares `api_version` (the integer `1`) and `kind`. A workspace entry beats a pack
-entry of the same name, which beats an installed entry point, which beats the bundled plugin. `dockitchen plugins`
-shows which one won. Default: `{}`.
+org pack's root). The manifest declares `api_version` (the integer `1`) and `kind`. A built-in plugin of the same kind
+and name always wins: the entry is refused, and `dockitchen plugins` says so. Otherwise a workspace entry beats a pack
+entry of the same name, which beats an installed entry point. `dockitchen plugins` shows which one won. On a server
+this code runs once a person approves it, or without approval under `code_approval: off`. Default: `{}`.
 
 ## Org pack
 

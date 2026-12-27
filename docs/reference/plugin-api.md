@@ -28,12 +28,17 @@ plugin API >=2,<3; this dockitchen runs plugin API 1`. No stability promise befo
 
 ## The registry
 
-A plugin comes from one of four places. When two plugins have the same kind and name, the first of these wins:
+A plugin comes from one of four places:
 
-1. the workspace's `plugins:` map (source `workspace:<path>`)
-2. the org pack's `plugins:` map (`pack:<path>`)
-3. an installed package, through the `dockitchen.plugins` entry-point group (`entry-point:<package>`)
-4. the code that ships with DocKitchen (`bundled`)
+1. the code that ships with DocKitchen (`bundled`)
+2. the workspace's `plugins:` map (source `workspace:<path>`)
+3. the org pack's `plugins:` map (`pack:<path>`)
+4. an installed package, through the `dockitchen.plugins` entry-point group (`entry-point:<package>`)
+
+A built-in always wins a name clash: a workspace, pack or installed plugin with the kind and name of a built-in one is
+refused, listed under `refused:` with the reason, and never used. Rename it. Among the other three, when two plugins
+have the same kind and name, the workspace's wins over the pack's, which wins over an installed one, and the losers
+are listed under `shadowed:`.
 
 A `plugins:` map takes only step and destination manifests. A backend, an image maker or a notifier is code the
 DocKitchen process imports, so it comes only as an installed package or built in; a `plugins:` manifest of one of
@@ -46,12 +51,29 @@ A plugin that fails to load (a bad manifest, a plugin API outside its range, an 
 of the same name further down: the lower one is used and the broken one is listed under `refused:`. If nothing valid
 is left, the error names each refused candidate.
 
-`dockitchen plugins` prints one line per winning plugin of every kind (`<kind> <name> <source>`), then `shadowed:` (what
-lost, and to whom) and `refused:` (what failed, and why). `--json` prints `{plugins, shadowed, refused}`; each plugin
-row has `kind`, `name`, `source`, `api_version` (the version it runs under) and `api` (what it declared: its range,
-else its `api_version`; empty for built-in code).
+## Which plugins a server runs
 
-Python: `dockitchen.plugins.registry` has `API_VERSION`, `KINDS`, `find(kind, name)` (raises `PluginError`),
+On a laptop every installed plugin runs, as any pip package does. On a server, installing a package is not enough: the
+server runs only the installed plugins its config names in `plugins: allow:` (see
+[the server configuration](../server/install.md#which-plugins-the-server-runs)). An installed plugin it does not name
+is blocked: its entry point is never imported, and `dockitchen plugins` lists it under `blocked:` with the reason. The
+name checked is the entry point's name, and once the module is imported, the `NAME` it declares; a package therefore
+names its entry point after its plugin. An entry can carry a range on the package's version (`ghost>=0.2,<1`).
+
+Built-ins always run. A workspace's or org pack's own `plugins:` code is not on the allowlist: it follows the server's
+`code_approval` setting, like other workspace code (see [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md)).
+
+`dockitchen plugins` prints one line per winning plugin of every kind, with why it may run
+(`<kind> <name> <source>  (allowed: <why>)`: `built in`, `named in plugins.allow`, installed with no allowlist, or
+workspace code and what `code_approval` does with it), then `shadowed:` (what lost, and to whom), `blocked:` (what the
+server's allowlist stops, and why) and `refused:` (what failed or clashed with a built-in, and why).
+`dockitchen plugins --config <server config>` judges installed plugins by that config's allowlist. `--json` prints
+`{plugins, shadowed, blocked, refused}`; each plugin row has `kind`, `name`, `source`, `api_version` (the version it
+runs under), `api` (what it declared: its range, else its `api_version`; empty for built-in code), `allowed` and
+`why`. A blocked row has `name`, `kind` (`null`: the module was never imported), `source` and `reason`.
+
+Python: `dockitchen.plugins.registry` has `API_VERSION`, `KINDS`, `find(kind, name)` (raises `PluginError`, or its
+subclass `PluginBlocked` for a plugin the allowlist stops),
 `all_plugins(kind=None)`, `shadowed()`, `refused()`, `register_bundled(kind, name, obj)`, `api_problem(text)` and
 `api_accepts(text)`. `Plugin` has `name`, `kind`, `api_version`, `source`, `obj` and `api`.
 

@@ -150,14 +150,17 @@ def test_plugins_command_lists_every_kind(monkeypatch, capsys):
     _entry_points(monkeypatch, _EP(_module("image_maker", "painter", Painter, API=">=1,<2")))
     assert cli.main(["plugins"]) == 0
     out = capsys.readouterr().out.splitlines()
-    for line in ("image_maker none bundled", "image_maker painter entry-point:acme-plugins", "notifier slack bundled",
-                 "notifier webhook bundled"):
+    for line in ("image_maker none bundled  (allowed: built in)",
+                 "image_maker painter entry-point:acme-plugins  (allowed: installed; no server allowlist here, so "
+                 "every installed plugin runs)",
+                 "notifier slack bundled  (allowed: built in)", "notifier webhook bundled  (allowed: built in)"):
         assert line in out
     assert cli.main(["plugins", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)["plugins"]
     assert {r["kind"] for r in rows} == set(registry.KINDS)
     assert {"kind": "image_maker", "name": "painter", "source": "entry-point:acme-plugins", "api_version": 1,
-            "api": ">=1,<2"} in rows
+            "api": ">=1,<2", "allowed": True,
+            "why": "installed; no server allowlist here, so every installed plugin runs"} in rows
 
 
 # -- image makers -------------------------------------------------------------------------------------------------

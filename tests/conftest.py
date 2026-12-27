@@ -57,13 +57,16 @@ def _no_real_user_config(monkeypatch, tmp_path_factory):
 @pytest.fixture(autouse=True)
 def _server_flag_does_not_leak():
     """`server.prepare()` sets DOCKITCHEN_SERVER=1 for the process; under it the backends ignore a person's user config,
-    so a test that called it must not change the next test's backend resolution on the same worker."""
-    before = os.environ.get("DOCKITCHEN_SERVER")
+    so a test that called it must not change the next test's backend resolution on the same worker. The same for the
+    plugin allowlist it sets (DOCKITCHEN_PLUGINS_ALLOW), which would block the next test's installed plugins."""
+    names = ("DOCKITCHEN_SERVER", "DOCKITCHEN_PLUGINS_ALLOW")
+    before = {n: os.environ.get(n) for n in names}
     yield
-    if before is None:
-        os.environ.pop("DOCKITCHEN_SERVER", None)
-    else:
-        os.environ["DOCKITCHEN_SERVER"] = before
+    for n, v in before.items():
+        if v is None:
+            os.environ.pop(n, None)
+        else:
+            os.environ[n] = v
 
 
 @pytest.fixture

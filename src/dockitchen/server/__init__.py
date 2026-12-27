@@ -111,6 +111,21 @@ def _set_laptop_env(cfg: config_mod.ServerConfig) -> None:
     os.environ.update(laptop_env(cfg))
 
 
+def _set_plugins_env(cfg: config_mod.ServerConfig) -> None:
+    """The installed plugins this server and its workers run (plugins/allow.py): DOCKITCHEN_PLUGINS_ALLOW, taken out
+    first so a value in the shell cannot loosen the config. Each installed plugin it blocks is logged (never
+    imported)."""
+    import importlib.metadata
+    from dockitchen.plugins import allow, registry
+    os.environ.pop(allow.ENV, None)
+    os.environ.update(config_mod.plugins_env(cfg))
+    registry._reset()           # entry points read before this are read again, under the allowlist
+    for ep in importlib.metadata.entry_points(group="dockitchen.plugins"):
+        reason = allow.refusal(ep.name, getattr(getattr(ep, "dist", None), "version", None))
+        if reason:
+            LOG.warning("instance %s: plugin %s blocked: %s", cfg.instance, ep.name, reason)
+
+
 def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     """Validate, lock the state dir, claim the port, load the keys, start Postgres, upgrade, build the executor.
     Raises ValueError, AlreadyRunning or PortTaken before anything is left running. The result is appended to `held`
@@ -118,6 +133,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     caller something to close (closing twice is safe)."""
     from dockitchen.server import db, dbupgrade, pg, statedir
     os.environ["DOCKITCHEN_SERVER"] = "1"
+    _set_plugins_env(cfg)       # before anything reads the registry: a blocked plugin is never imported
     config_mod.validate(cfg)
     if cfg.code_approval == "off":      # the server's own trust gate, and every worker through env.tuning()
         os.environ.update(config_mod.trust_env(cfg))
@@ -397,6 +413,7 @@ def run(cfg: config_mod.ServerConfig) -> int:
     if _check_only():
         # The refusals only: lock and port, nothing started.
         os.environ["DOCKITCHEN_SERVER"] = "1"
+        _set_plugins_env(cfg)
         try:
             config_mod.validate(cfg)
             gate.trusted_proxies(cfg)
