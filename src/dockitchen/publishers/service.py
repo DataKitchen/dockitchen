@@ -29,8 +29,9 @@ The base gives it the destination interface (`validate`, `preview`, `publish`, `
   updates that post (`update`) and Unpublish takes it down (`unpublish`);
 - **rate limits**: a 429 answer (or a 503 with Retry-After) is retried after the wait the service asks for, up to
   `RETRIES` times, when that wait is at most `MAX_WAIT` seconds; otherwise the publish fails and says when to try;
-- **redacted errors**: every message the base raises, and every error a hook raises, has the secret, the
-  Authorization header's value and the URL's user part and query replaced by `***`; a record never holds them either.
+- **redacted errors**: every message the base raises, and every error a hook raises, has the secret (and each half of
+  an `<id>:<secret>` key, such as Ghost's), the Authorization header's value and the URL's user part and query
+  replaced by `***`; a record never holds them either.
 
 Draft by default: a publish makes a draft unless its settings say `draft: false`. Since 0.6.5 an agent's publish goes
 up as its settings say too, unless `publish: agents_live: false` holds agents to drafts, and an agent may not publish
@@ -105,6 +106,18 @@ class Remote:
     draft_url: str = ""         # where a person opens it in the service's editor
     status: str = ""            # the service's word for its state: draft, published, scheduled, deleted, ...
     extra: dict = field(default_factory=dict)      # more for the record (never a secret)
+
+
+PART_MIN = 8      # the shortest half of an `id:secret` key that is hidden on its own (shorter would hide common words)
+
+
+def key_parts(value: str) -> list[str]:
+    """Each half of an `<id>:<secret>` key (Ghost's Admin API key, say), so a message or record that shows only one
+    half hides it too; [] for a key with no colon. A half shorter than PART_MIN is left to the whole key's redaction."""
+    left, sep, right = str(value or "").partition(":")
+    if not sep:
+        return []
+    return [p for p in (left.strip(), right.strip()) if len(p) >= PART_MIN]
 
 
 def _redactor(values: list[str]):
@@ -353,6 +366,7 @@ class ServiceDestination:
             if not value:
                 raise ValueError(f"{self.name} secret {name} is not set (environment variable or keychain entry)")
             values.append(value)
+            values.extend(key_parts(value))
             headers = dict(self.auth_headers(value, settings) or {})
         return Client(self.name, url, headers, values)
 

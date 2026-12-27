@@ -219,6 +219,25 @@ def test_errors_never_show_the_secret(svc, doc_root):
     assert Echo().publish(make_doc(image=None), settings(svc, doc_root)).record["token"] == "***"
 
 
+def test_each_half_of_an_id_secret_key_is_hidden(svc, doc_root, monkeypatch):
+    """Ghost's shape, `<id>:<secret>`: a message or record that shows only one half hides it too."""
+    kid, part = "64f0c0ffee0123456789abcd", "0123456789abcdef0123456789abcdef"
+    monkeypatch.setenv("PUBLISH_FAKEBLOG", f"{kid}:{part}")
+    assert service.key_parts(f"{kid}:{part}") == [kid, part]
+    assert service.key_parts("no-colon-here") == [] and service.key_parts("ab:0123456789") == ["0123456789"]
+    echo = json.dumps({"errors": [{"message": f"key id {kid} has no secret {part}"}]}).encode()
+    svc.script = [(401, {}, echo)]
+    with pytest.raises(ServiceError) as e:
+        FakeBlog().publish(make_doc(image=None), settings(svc, doc_root))
+    assert "key id *** has no secret ***" in str(e.value) and kid not in str(e.value) and part not in str(e.value)
+
+    class Echo(FakeBlog):
+        def create(self, client, post, settings):
+            return Remote(id="1", status="draft", extra={"kid": kid, "note": f"signed with {part}"})
+    rec = Echo().publish(make_doc(image=None), settings(svc, doc_root)).record
+    assert rec["kid"] == "***" and rec["note"] == "signed with ***"
+
+
 def test_the_secret_goes_only_to_the_destinations_host(svc):
     c = Client("fakeblog", svc.url, {"Authorization": f"Bearer {TOKEN}"}, [TOKEN])
     with pytest.raises(ValueError, match="the secret goes only to 127.0.0.1, not to elsewhere.example.com"):

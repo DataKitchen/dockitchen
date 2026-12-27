@@ -18,7 +18,8 @@ What it sends, all through DocKitchen's destination base (dockitchen.publishers.
 
 Auth: a short-lived token (HS256 JWT, 5 minutes, audience /admin/) signed with the Admin API key's secret, made with
 the standard library, sent as `Authorization: Ghost <token>`. The key is read through dockitchen.keys.get_for (bound to
-the site's host on a server) and is redacted, with the token, from every message and record.
+the site's host on a server). The destination base redacts the key, each half of it and the token from every
+message and record.
 
 The record: service Ghost, the post's id, status, slug, its editor URL (draft_url) and its live URL once published.
 
@@ -130,17 +131,6 @@ class GhostDestination(ServiceDestination):
 
     def auth_headers(self, secret: str, settings: dict) -> dict[str, str]:
         return {"Authorization": f"Ghost {admin_token(secret)}"}
-
-    def client(self, settings: dict) -> Client:
-        """The base's Client, whose messages also hide the key's secret part on its own (the base hides the whole
-        `<id>:<secret>` and the token)."""
-        client = super().client(settings)
-        from dockitchen import keys
-        part = str(keys.get_for(settings["secret"], settings["url"]) or "").partition(":")[2].strip()
-        if len(part) >= 8:
-            whole = client.redact
-            client.redact = lambda text: whole(text).replace(part, "***")
-        return client
 
     def describe(self, post: Post, settings: dict) -> str:
         how = "a draft" if post.draft else "a live post (no email to members)"
