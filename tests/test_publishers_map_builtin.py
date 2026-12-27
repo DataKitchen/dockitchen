@@ -61,3 +61,19 @@ def test_unapproved(clash):
 def test_site_publishers(clash):
     from dockitchen.engine import cli
     assert cli._site_publishers() == {"website", "local-site", "mine"}      # pubs/file.py does not make file a site one
+
+
+def test_a_clash_with_a_builtin_is_warned_once_at_load(tmp_workspace, capsys):
+    """0.7 review: a publishers: or plugins: entry named like a built-in is named in a warning when the workspace
+    loads, once, not only when something publishes or runs it."""
+    root = tmp_workspace(publishers={"wordpress": "pubs/wordpress.py", "mine": "pubs/mine.py"},
+                         plugins={"link-check": "lc/plugin.yaml", "own-step": "own/plugin.yaml"})
+    for folder, name in (("lc", "link-check"), ("own", "own-step")):
+        (root / folder).mkdir()
+        (root / folder / "plugin.yaml").write_text(f"name: {name}\napi_version: 1\nkind: step\ncommand: [x]\n")
+    workspace._load.cache_clear()
+    workspace.settings()
+    workspace.settings()
+    err = capsys.readouterr().err
+    assert err.count("publishers: wordpress") == 1 and err.count("plugins: link-check") == 1, err
+    assert "mine" not in err and "own-step" not in err and "rename it" in err

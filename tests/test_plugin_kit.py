@@ -88,6 +88,10 @@ def test_the_files_of_each_kind(kind):
     assert f"dockitchen plugin check {name} --kind {kind}" in ci
     assert "id-token: write" in ci and "pypa/gh-action-pypi-publish" in ci        # trusted publishing
     assert "${{ matrix.python }}" in ci
+    uses = re.findall(r"uses: (\S+)(.*)", ci)          # 0.7 review: every action pinned by commit, version in a comment
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) and re.fullmatch(r"\s+# v\d+(\.\d+)*", c)
+                        for u, c in uses), uses
+    assert '"${GITHUB_REF_NAME}" != "v${version}"' in ci        # a release tag must match the pyproject version
 
 
 def test_the_destination_uses_p0_and_a_destination_file_names_it_in_how():
@@ -302,3 +306,14 @@ def test_the_canary_search_covers_auth_headers_and_base64(monkeypatch, record):
     _destination(monkeypatch, Basic)
     (problem,) = contract.check_destination("acme")
     assert "never record a secret" in problem
+
+
+@pytest.mark.parametrize("kind, name", [("destination", "wordpress"), ("step", "link-check"), ("notifier", "slack"),
+                                        ("image_maker", "none"), ("backend", "fake")])
+def test_plugin_new_refuses_a_builtin_name_of_that_kind(kind, name, tmp_path, capsys):
+    """0.7 review: a built-in always wins a name clash, so a starter package under a built-in's name would never run."""
+    with pytest.raises(plugin_kit.KitError, match=f"a built-in {kind} named {name}"):
+        plugin_kit.files(kind, name)
+    assert cli.main(["plugin", "new", kind, name, "--dir", str(tmp_path / "x")]) == 2
+    assert "built-in" in capsys.readouterr().err and not (tmp_path / "x").exists()
+    assert plugin_kit.files("notifier", "wordpress")          # another kind's built-in name is fine

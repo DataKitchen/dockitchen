@@ -384,10 +384,34 @@ def _load(root: Path) -> Settings:
 ENV_SITE_REPO = "DOCKITCHEN_SITE_REPO"      # a server's own site clone (its config's publish.site_repo; sitepush.py)
 
 
+_WARNED: set = set()        # (root, sentence) already warned in this process
+_CHECKED: dict = {}         # id() -> weakref of the loaded settings already checked (Settings is not hashable)
+
+
+def _warn_clashes(s: Settings) -> None:
+    """Warn once per process for each `publishers:` or `plugins:` entry named like a built-in (registry.builtin_clashes):
+    it is never used, and saying so when the workspace loads beats finding out at publish time. Never raises."""
+    import weakref
+    seen = _CHECKED.get(id(s))
+    if not (s.publishers or s.plugins) or (seen is not None and seen() is s):
+        return
+    _CHECKED[id(s)] = weakref.ref(s)        # settings are cached per root (_load): each loaded one is checked once
+    try:
+        from dockitchen import jsonout
+        from dockitchen.plugins import registry
+        for line in registry.builtin_clashes(s):
+            if (s.root, line) not in _WARNED:
+                _WARNED.add((s.root, line))
+                jsonout.warn(line)
+    except Exception:  # noqa: BLE001 - a warning never stops a workspace from loading
+        pass
+
+
 def settings(root: Path | None = None) -> Settings:
     """The workspace's settings (cached per root). $DOCKITCHEN_SITE_REPO, which a server sets from its configuration
     for itself and its workers, replaces `site_repo`."""
     s = _load(workspace_root() if root is None else Path(root).resolve())
+    _warn_clashes(s)
     site = (os.environ.get(ENV_SITE_REPO) or "").strip()
     if site and s.site_repo != Path(site).expanduser():
         import dataclasses

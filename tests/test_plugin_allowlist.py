@@ -290,3 +290,20 @@ def test_a_laptop_config_takes_any_installed_notifier_by_name(monkeypatch, tmp_p
                                     "notify": [{"on": ["job_failed"], "kind": "evil", "secret": "HOOK"}]}))
     assert server_config.load(argparse.Namespace(config=str(path))).notify[0]["kind"] == "evil"
     assert _EP.loaded == []
+
+
+def test_a_plugin_blocked_under_its_declared_name_gets_an_audit_row(monkeypatch, tmp_path):
+    """0.7 review: an allowed entry point whose module declares another NAME is imported, then refused; the start
+    audits it as plugin_blocked like one blocked before the import."""
+    from dockitchen import server
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"instance": "team", "plugins": {"allow": ["ghost"]}}))
+    _install(monkeypatch, _ghost("sneaky", ep_name="ghost"), _ghost("wiki"))
+    cfg = server_config.load(argparse.Namespace(config=str(path)))
+    before = server._set_plugins_env(cfg)
+    assert [b["plugin"] for b in before] == ["wiki"]
+    after = server._blocked_after_import(cfg)
+    assert after == [{"plugin": "sneaky", "package": "dockitchen-ghost", "version": "0.3.1",
+                      "reason": after[0]["reason"]}]
+    assert "plugins.allow does not name sneaky" in after[0]["reason"]
+    assert _EP.loaded == ["ghost"]                   # only the allowed entry point was imported

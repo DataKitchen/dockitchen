@@ -134,6 +134,26 @@ def _set_plugins_env(cfg: config_mod.ServerConfig) -> list[dict]:
     return blocked
 
 
+def _blocked_after_import(cfg: config_mod.ServerConfig) -> list[dict]:
+    """The installed plugins refused after their import ({plugin, package, version, reason}): an entry point the
+    allowlist names whose module declares another NAME that it does not (registry._admit). Reading the entry points
+    imports the allowed ones, so this runs only once the allowlist is in force (after _set_plugins_env). Each is
+    logged, and audited as `plugin_blocked` like one blocked before its import."""
+    from dockitchen.plugins import registry
+    out = []
+    try:
+        _, bad = registry._entry_points()
+    except Exception:  # noqa: BLE001 - a broken install is refused per plugin, never stops the start here
+        return out
+    for e in bad:
+        if isinstance(e, registry.PluginBlocked) and e.kind is not None:     # kind is known only after the import
+            LOG.warning("instance %s: plugin %s blocked: %s", cfg.instance, e.name, e.reason)
+            package = (e.source or "").split(":", 1)[1] if ":" in (e.source or "") else ""
+            out.append({"plugin": e.name, "package": package, "version": str(getattr(e, "version", "") or ""),
+                        "reason": e.reason})
+    return out
+
+
 def _audit_blocked_plugins(engine, blocked: list[dict]) -> None:
     """One `plugin_blocked` audit row for each installed plugin the allowlist blocked at this start (P2: the startup
     log line alone scrolls away). Never raises: audit.record logs a failed write."""
@@ -184,7 +204,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
         engine = db.init_engine(uri)
         undo.callback(engine.dispose)
         dbupgrade.upgrade(engine)
-        _audit_blocked_plugins(engine, blocked)     # the database is up: the plugins blocked above, in the audit log
+        _audit_blocked_plugins(engine, blocked + _blocked_after_import(cfg))    # the database is up: audit them
         from dockitchen.server import drain
         if drain.clear_mark(engine):        # an upgrade ends with a restart: the drain it began is over
             LOG.warning("instance %s: cleared the drain mark left from before this start; jobs are claimed again",
