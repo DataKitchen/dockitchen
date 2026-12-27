@@ -95,7 +95,9 @@
       "name": "wordpress",
       "source": "bundled",
       "api_version": 1,
-      "api": ""
+      "api": "",
+      "allowed": true,
+      "why": "built in"
     },
     {
       "kind": "image_maker",
