@@ -1761,9 +1761,10 @@ def cmd_delete(args) -> int:
 def _site_publishers() -> set:
     """The publishers that put a page on a site: the bundled `website` and `local-site` and the ones the workspace or
     its org pack defines (`publishers:`). A Google Doc export is not a publish step, so it never counts."""
+    from dockitchen.publishers import map_entry
     from dockitchen.workspace import current
     s = current()
-    return {"website", "local-site"} | (set(s.publishers) if s is not None else set())
+    return {"website", "local-site"} | {n for n in (s.publishers if s is not None else {}) if map_entry(n) is not None}
 
 
 def prune_plan(doc: str, step: str) -> dict:

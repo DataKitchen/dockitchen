@@ -171,7 +171,7 @@ Step to engine, on stdout:
 | `review` | `findings` | findings in the [findings contract](schemas/findings.schema.json) |
 | `variant` | `name`, `document` | another version, kept as `variants/<name>.md`; `name` is lowercase letters, digits, `_` and `-` |
 | `result` | `document` | the new document text; exactly one `result` or `error` ends the step |
-| `error` | `message` | the step refuses or fails; the step stops with the message |
+| `error` | `message`, optional `crash` | the step refuses or fails; the step stops with the message. `crash: true` says it crashed (an uncaught exception, or no text returned) rather than refused on purpose |
 
 Anything else on stdout, a message that does not fit its schema, no `result` or `error`, a non-zero exit, a hang past
 the timeout, or any output after the last line stops the step. The engine names the plugin and shows the last 40
@@ -184,8 +184,11 @@ The findings contract is `{reviewer, verdict, findings: [{target, severity, quot
 `dockitchen.step_api` is the Python helper for the protocol. It uses only the standard library, so a plugin may copy
 the file.
 
-- `run(fn)` reads the job, calls `fn(document_text, ctx)` and sends the result. An exception becomes an `error` and
-  exit 1. `print()` inside `fn` goes to stderr.
+- `run(fn)` reads the job, calls `fn(document_text, ctx)` and sends the result. `print()` inside `fn` goes to stderr.
+- To refuse a job on purpose (it needs a target, a param or a source the job lacks), raise `step_api.Refused(message)`
+  (a `ValueError`): the step stops with that message as its `error`. Any other exception, or returning anything but a
+  string, is a crash: the `error` line says `crash: true` and the step exits 1. `dockitchen plugin check` passes a
+  refusal and fails a crash.
 - `StepContext` attributes: `params` (dict), `sources` (name to path), `target`, `note`, `run_dir`, `doc_root`.
 - `ctx.log(message)`
 - `ctx.secret(name)`: a declared secret's value; `KeyError` for one the manifest does not declare, or one that is not set
@@ -298,8 +301,11 @@ DocKitchen does the rest, whoever wrote the notifier: it reads the URL from the 
 without following redirects, and keeps every part of the URL out of messages. The notifier never sees the URL. A
 notifier that raises, or returns anything but a JSON object, makes that rule's send fail with a warning, like any
 failed send. The built-in `slack` sends `{"text": ...}` with Slack's `<...>` markup escaped; `webhook` sends the
-payload. A rule's `kind` may name a built-in or an installed notifier; anything else is refused when the workspace
-file (or a server's config) loads.
+payload. A rule's `kind` may name a built-in or an installed notifier. Kinds are checked by name only, and nothing
+is imported to check them. A workspace file loads with any well-formed name. A rule whose notifier is unknown or
+blocked sends nothing: each send warns, and `dockitchen doctor` and `dockitchen plugins` name the rule. In a server's
+own config, the kind must be a built-in or an installed plugin that the config's `plugins: allow:` names, or the
+config does not load.
 
 ## Backend
 
@@ -339,18 +345,23 @@ assert contract.check_notifier("teams") == []
 ```
 
 - **backend**: it loads and builds; `check()` returns `(status, reason)`; a bundled backend's `complete()` is also run
-  with canned answers. A `skipped` or `failed` status is the machine's state, not a defect.
+  with canned answers. A `skipped` or `failed` status is the machine's state, not a defect. The whole check runs
+  inside an empty [recorded-HTTP](#recorded-http) replay, so a `check()` that reaches the network fails.
 - **step**: it runs once through the step host with a one-paragraph document, no params and a canned model answer. It
-  passes with a `result`, or with an `error` line the step wrote itself (for example "needs params.x"). Junk on stdout,
-  no result, a non-zero exit without a result, or a timeout fail, and so does a step that reads a canary
-  `ANTHROPIC_API_KEY` its manifest does not declare.
+  passes with a `result`, or with an `error` line the step wrote itself (for example "needs params.x", which
+  `step_api.Refused` writes). A crash (an `error` line with `crash: true`, which `step_api` writes for any other
+  exception or a return value that is not the text), junk on stdout, no result, a non-zero exit without a result, or
+  a timeout fail, and so does a step that reads a canary `ANTHROPIC_API_KEY` its manifest does not declare.
 - **destination**: `validate({})` returns a list of strings. With contract settings (a `CONTRACT_SETTINGS` attribute, or
   `contract_settings` in the manifest), `validate` must accept them and `publish(doc, settings, dry_run=True)` must leave
   a temporary workspace and working folder unchanged, and send nothing (they run inside an empty
   [recorded-HTTP](#recorded-http) replay). Without them the dry run is not exercised, and `contract.notes(name)` says
   so; that is not a failure. With `CONTRACT_TAPE` too, one real `publish(doc, settings)` runs against that tape with
   the key the `secret` setting names set to a canary: every request must match, the tape must be used up, and the
-  record must be JSON without the canary (or the key `CONTRACT_KEY` built from it) in it.
+  record must be JSON without the canary (or the key `CONTRACT_KEY` built from it) in it. The search also covers the
+  credential-like header values the tape's requests carried, and base64 of any of them, such as Basic auth's
+  `user:canary`. Loading the destination and `validate({})` run inside an empty replay too: no part of the check
+  reaches the network.
 - **image_maker**: it builds and has a `generate` that takes `(prompt, start_image, out_path)`. A built-in maker is also
   run once into a temporary folder: it must return an `ImageResult` whose file exists, or raise `NoImageBackend`. An
   installed maker may call a paid service, so its `generate` is not run, and `contract.notes(name)` says so.
@@ -389,9 +400,15 @@ A tape is a YAML or JSON list, one entry per request the code is expected to sen
 ```
 
 - Inside `replay(tape, check_unused=True)`, every request made through Python's `http.client` (so `urllib.request`,
-  and `dockitchen.publishers.net.request` where DocKitchen has it) is answered from the tape. Opening an internet
-  socket or looking up a host name fails too, so a client that goes around `http.client` (such as `requests`) fails
-  instead of reaching the network.
+  and `dockitchen.publishers.net.request` where DocKitchen has it) is answered from the tape. Connecting or sending
+  (`connect`, `connect_ex`, `sendto`) on an internet socket made with `socket.socket`, and looking up a host name, fail
+  too, so a client that goes around `http.client` (such as `requests`) fails instead of reaching the network. Each
+  such attempt is recorded: one the code caught and hid still fails the replay when the block ends.
+- One limit: CPython does not let the C socket type `_socket.socket` be patched, so code that builds a
+  `_socket.socket` itself, below the `socket` module, and connects it by address is not stopped. Ordinary clients go
+  through `socket.socket` and are stopped.
+- Messages show a URL without its query (`?***`), and never show the value of a credential-like header (one whose
+  name has auth, cookie, token, key, secret, signature, password or session in it).
 - `recorded.UnexpectedRequest` (an `AssertionError`) is raised for a request that does not match the next entry (it
   says what was sent and what the entry expected), a request after the last entry, and, when the block ends, an entry
   never requested (unless `check_unused=False`). A mismatch the code caught and hid is still raised when the block
@@ -399,7 +416,7 @@ A tape is a YAML or JSON list, one entry per request the code is expected to sen
 - `tape.requests` lists what was sent: `Sent` objects with `method`, `url`, `headers`, `body` (bytes), `text`,
   `json` and `header(name)`.
 - One replay at a time per process: the patch is process-wide, and replays do not nest (so call
-  `contract.check_destination`, which uses one, outside your own).
+  the contract checks, which use them, outside your own).
 - There is no recording mode: write a tape by hand from the service's API documentation, and never put a real key in
   one.
 

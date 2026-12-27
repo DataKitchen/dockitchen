@@ -102,3 +102,48 @@ def test_net_request_is_answered_when_dockitchen_has_it():
     with recorded.replay([{"request": {"method": "GET", "url": "https://h.example/a"}, "response": {"body": "ok"}}]):
         resp = net.request("GET", "https://h.example/a")
     assert (resp.status, resp.body) == (200, b"ok")
+
+
+# -- 0.7 review ---------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("attempt, why", [
+    (lambda: socket.getaddrinfo("example.com", 80), "host name lookup"),
+    (lambda: socket.create_connection(("192.0.2.1", 80), timeout=1), "network connection"),
+])
+def test_a_swallowed_network_attempt_still_fails_the_replay(attempt, why):
+    with pytest.raises(recorded.UnexpectedRequest, match=why):
+        with recorded.replay([]):
+            try:
+                attempt()
+            except Exception:  # noqa: BLE001 - code that wraps every error
+                pass
+
+
+def test_sendto_is_blocked_and_restored():
+    with pytest.raises(recorded.UnexpectedRequest, match="network connection to"):
+        with recorded.replay([]):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                try:
+                    s.sendto(b"x", ("192.0.2.1", 53))
+                except Exception:  # noqa: BLE001
+                    pass
+    assert "sendto" not in vars(socket.socket)
+
+
+def test_messages_hide_the_query_and_credential_headers():
+    tape = [{"request": {"method": "POST", "url": "https://blog.example.com/api/posts?key=tape-secret-1",
+                         "headers": {"X-Api-Key": "tape-secret-2"}}}]
+    with pytest.raises(recorded.UnexpectedRequest) as e:
+        with recorded.replay(tape):
+            _post("https://blog.example.com/api/posts?key=tape-secret-1", {}, {"X-Api-Key": "sent-secret-3"})
+    assert "header X-Api-Key" in str(e.value)
+    with pytest.raises(recorded.UnexpectedRequest) as e2:
+        with recorded.replay([]):
+            _post("https://blog.example.com/api/posts?token=sent-secret-4", {})
+    with pytest.raises(recorded.UnexpectedRequest) as e3:
+        with recorded.replay(tape):
+            pass
+    shown = str(e.value) + str(e2.value) + str(e3.value)
+    assert "https://blog.example.com/api/posts?***" in shown
+    for secret in ("tape-secret-1", "tape-secret-2", "sent-secret-3", "sent-secret-4"):
+        assert secret not in shown

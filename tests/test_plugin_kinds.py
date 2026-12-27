@@ -206,10 +206,31 @@ def test_installed_notifier_is_a_rule_kind(monkeypatch):
     assert sent == [("https://hooks.example.com/abc", {"message": p["text"].upper(), "event": "publish"})]
 
 
-def test_unknown_rule_kind_still_refused_at_load(monkeypatch):
+def test_an_unknown_rule_kind_loads_and_is_reported_per_rule(monkeypatch, tmp_workspace, capsys):
+    """0.7 review: an unknown notifier kind no longer breaks the whole workspace. Any well-formed name loads; sending
+    warns for that rule, and `doctor` and `dockitchen plugins` name it. A malformed kind is still refused."""
     _entry_points(monkeypatch, _EP(_module("notifier", "shout", Shout)))
-    with pytest.raises(workspace.WorkspaceError, match="kind must be slack or webhook or shout"):
-        notify.rules_from([{"on": ["publish"], "kind": "email", "secret": "HOOK"}])
+    tmp_workspace(notify=[{"on": ["publish"], "kind": "teams", "secret": "HOOK"},
+                          {"on": ["publish"], "kind": "slack", "secret": "HOOK"}])
+    s = workspace.settings()
+    assert [r.kind for r in s.notify] == ["teams", "slack"]
+    sent = _sent(monkeypatch)
+    out = notify.send("publish", notify.payload("publish", "alpha", "s002", "ann", publish={"target": "file"}))
+    assert len(sent) == 1 and len(out) == 1 and out[0].startswith("notification teams (secret HOOK) failed: no notifier")
+    assert notify.rule_problems(s.notify) == [
+        "notify entry 1 in the workspace file (secret HOOK): no notifier teams: no notifier plugin of that name; "
+        "known: shout, slack, webhook; its notifications are not sent"]
+    capsys.readouterr()
+    assert cli.main(["plugins", "--json"]) == 0
+    refused = json.loads(capsys.readouterr().out)["refused"]
+    assert [(r["name"], r["kind"], r["source"]) for r in refused] == [("teams", "notifier", "notify:entry 1")]
+    from dockitchen import setup_cli
+    monkeypatch.setattr(setup_cli, "_doctor_backends", lambda checks: True)
+    assert setup_cli.doctor_cmd([]) == 1
+    assert "notify entry 1 in the workspace file (secret HOOK): no notifier teams" in capsys.readouterr().out
+    for bad in ("e mail", "", 3, "-x", "a/b"):
+        with pytest.raises(workspace.WorkspaceError, match="kind must be a notifier's name"):
+            notify.rules_from([{"on": ["publish"], "kind": bad, "secret": "HOOK"}])
 
 
 def test_a_notifier_that_fails_is_a_warning_without_the_url(monkeypatch):

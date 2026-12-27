@@ -158,6 +158,26 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `pack update` and `pack request` (and their approval) refuse a pack by plain git URL that neither the public index
   nor the workspace's `indexes:` list lists. A new server config setting, `packs: allow_urls: [...]` (https or SSH
   git URLs, checked at load), lets named repos through. On a laptop a pack by URL still only warns.
+- Fixed (0.7 review, plugins): reading a server config no longer imports installed plugins. A `notify:` rule's kind
+  is checked by name from package metadata, against that config's own `plugins: allow:`, so a rule such as `kind:
+  teams` cannot run a package's import-time code before the allowlist is in force (`dockitchen plugins --config`
+  too). A workspace file now loads with any well-formed notifier kind; a rule whose notifier is unknown or blocked
+  sends nothing, warns at each send, and `dockitchen doctor` and `dockitchen plugins` name it.
+- Fixed (0.7 review): a `publishers:` entry named like a built-in is ignored everywhere, not only at publish time:
+  site pushes, drafts, the live-page check, unpublish and the approval check now use the built-in too
+  (`publishers.map_entry`). A workspace whose `publishers:` or `plugins:` entry clashes with a built-in warns once
+  when it loads, naming the entry.
+- Fixed (0.7 review): `dockitchen plugin check` fails a step that crashes. `step_api` marks an uncaught exception or a
+  return value that is not the text with `crash: true` on its `error` line; a step refuses on purpose with
+  `raise step_api.Refused("needs ...")`, which still passes. The bundled steps refuse that way.
+- Fixed (0.7 review): recorded HTTP fails the replay for a host lookup or connection the code caught and hid, also
+  guards `sendto`, and its messages hide the URL query and credential-like header values (the C socket type cannot be
+  patched; plugin-api.md says so). The whole contract check runs offline: a destination's `validate({})` and a
+  backend's `check()` too. The tape publish's secret search also covers the auth header values sent and base64
+  (Basic auth's `user:key`).
+- Changed (0.7 review): `dockitchen plugin new` refuses a name a built-in of that kind holds. A plugin blocked under
+  the `NAME` its module declares gets a `plugin_blocked` audit row too. The kit's CI file pins each action by commit
+  and checks that a release tag matches the pyproject version.
 
 ## 0.6.5 (2026-12-27)
 

@@ -171,7 +171,8 @@ file. A list there is comma-separated. `single_user: true` is for one person on 
 
 Built-in plugins always run. An installed plugin (a pip package with an entry point in the `dockitchen.plugins` group,
 such as `dockitchen-ghost`) runs only when `plugins: allow:` names it; installing it into the server's virtualenv is not
-enough. An entry is the plugin's name, and can carry a range on its package's version:
+enough. An entry is the plugin's name, and can carry a range on its package's version. The list matches plugin names
+(the entry point's name, and the `NAME` its module declares), not package names: write `ghost`, not `dockitchen-ghost`.
 
 ```yaml
 plugins:

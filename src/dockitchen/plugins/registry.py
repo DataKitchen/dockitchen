@@ -129,7 +129,9 @@ def _admit(plugin: Plugin, version: str | None = None) -> Plugin:
     if plugin.source.startswith("entry-point:"):
         reason = allow.refusal(plugin.name, version)
         if reason:
-            raise PluginBlocked(plugin.name, reason, plugin.kind, plugin.source)
+            e = PluginBlocked(plugin.name, reason, plugin.kind, plugin.source)
+            e.version = version             # for the server's plugin_blocked audit row
+            raise e
     return plugin
 
 
@@ -265,6 +267,26 @@ def _register_bundled() -> None:
     steps_bundled.register()                  # the bundled steps
     images.register()                         # the bundled image makers
     notify.register()                         # the bundled notifiers (slack, webhook)
+
+
+def builtin_clashes(settings) -> list[str]:
+    """The workspace's (or its org pack's) `publishers:` and `plugins:` entries named like a built-in of their kind,
+    each as a sentence: the built-in always wins, so the entry is never used. Read without running any code (a
+    manifest's `kind` is read as YAML); the workspace loader warns with these once."""
+    from dockitchen import publishers
+    out = [f"publishers: {n} is named like a built-in destination; a built-in always wins a name clash, so this entry "
+           f"is not used: rename it" for n in sorted(settings.publishers) if publishers._builtin(n)]
+    if settings.plugins:
+        _register_bundled()
+    for name, path in sorted(settings.plugins.items()):
+        try:
+            kind = (yaml.safe_load(Path(path).read_text()) or {}).get("kind")
+        except Exception:  # noqa: BLE001 - a manifest that cannot be read is refused, with its reason, when it loads
+            continue
+        if (kind, name) in _bundled:
+            out.append(f"plugins: {name} is named like a built-in {kind}; a built-in always wins a name clash, so "
+                       f"this entry is not used: rename it")
+    return out
 
 
 def _candidates() -> tuple[list[Plugin], list[PluginError]]:

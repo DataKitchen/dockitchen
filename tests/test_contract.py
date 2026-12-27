@@ -77,7 +77,26 @@ def test_a_step_never_sees_the_api_key_the_host_strips(tmp_path, monkeypatch):
 
 
 def test_a_step_that_reports_its_own_error_passes(tmp_path, monkeypatch):
-    body = "from dockitchen import step_api\ndef fn(d, c):\n    raise ValueError('needs params.x')\nstep_api.run(fn)\n"
+    body = "from dockitchen import step_api\ndef fn(d, c):\n    raise step_api.Refused('needs params.x')\nstep_api.run(fn)\n"
+    name = _step(tmp_path, monkeypatch, body)
+    assert contract.check_step(name) == []
+
+
+@pytest.mark.parametrize("fn, why", [
+    ("def fn(d, c):\n    return d.nope\n", "AttributeError"),                       # an uncaught exception
+    ("def fn(d, c):\n    raise ValueError('oops')\n", "ValueError: oops"),         # not a deliberate refusal either
+    ("def fn(d, c):\n    d.upper()\n", "the step returned NoneType"),              # forgot to return the text
+])
+def test_a_step_that_crashes_fails(tmp_path, monkeypatch, fn, why):
+    """0.7 review: step_api marks a crash (`crash: true` on its error line), so plugin check fails it; only a step that
+    raises step_api.Refused, or writes its own error line, refuses on purpose."""
+    name = _step(tmp_path, monkeypatch, f"from dockitchen import step_api\n{fn}step_api.run(fn)\n")
+    problems = contract.check_step(name)
+    assert len(problems) == 1 and "crashed" in problems[0] and why in problems[0], problems
+
+
+def test_a_step_that_writes_its_own_error_line_passes(tmp_path, monkeypatch):
+    body = 'import json, sys\nsys.stdin.readline()\nprint(json.dumps({"type": "error", "message": "needs a target"}))\n'
     name = _step(tmp_path, monkeypatch, body)
     assert contract.check_step(name) == []
 

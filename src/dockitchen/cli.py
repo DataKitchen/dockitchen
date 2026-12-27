@@ -289,6 +289,25 @@ def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:
     return out, [*extra, *lost]
 
 
+def _notify_refusals(cfg) -> list:
+    """A `notify:` rule (the workspace's, and with --config that server config's) whose kind names no notifier that
+    may run here, as registry.PluginError rows: the workspace loads with any well-formed kind (0.7 review), so this
+    and `doctor` say which rules send nothing."""
+    from dockitchen import notify
+    from dockitchen.plugins import registry
+    from dockitchen.workspace import current
+    s = current()
+    sets = [("notify:", s.notify if s is not None else ())]
+    if cfg is not None:
+        try:
+            sets.append((f"notify:{cfg.config_path} ", notify.rules_from(list(cfg.notify))))
+        except Exception:  # noqa: BLE001 - the config loaded, so its rules are good
+            pass
+    return [registry.PluginError(r.kind, f"no notifier {r.kind} (secret {r.secret}): {why}; its notifications are "
+                                         f"not sent", "notifier", f"{head}entry {n}")
+            for head, rules in sets for n, r, why in notify.rule_refusals(rules)]
+
+
 def _plugins(argv: list[str]) -> int:
     """`dockitchen plugins [--config FILE] [--json]`: one `kind name source  (allowed: why)` line per plugin that won (a
     `publishers:` map entry wins over a destination plugin of its name), then what it shadowed, what the server's
@@ -301,6 +320,7 @@ def _plugins(argv: list[str]) -> int:
     ap.add_argument("--config", metavar="FILE", help="a server config: show what that server's plugins: allow: lets run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+    cfg = None
     if args.config:
         from dockitchen.server import config as server_config
         try:
@@ -315,7 +335,8 @@ def _plugins(argv: list[str]) -> int:
         registry._reset()
     won, lost = _with_publishers_map(registry.all_plugins(), registry.shadowed())
     from dockitchen import publishers
-    bad = [e for e in registry.refused() if not isinstance(e, registry.PluginBlocked)] + publishers.map_clashes()
+    bad = [e for e in registry.refused() if not isinstance(e, registry.PluginBlocked)] + publishers.map_clashes() \
+        + _notify_refusals(cfg if args.config else None)
     blocked = [e for e in registry.refused() if isinstance(e, registry.PluginBlocked)]
     if args.json:
         row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version,  # noqa: E731

@@ -45,11 +45,21 @@ def check_name(name: str) -> None:
                        f"letter (for example wiki or team-chat)")
 
 
+def check_not_builtin(kind: str, name: str) -> None:
+    """A built-in always wins a name clash (0.7 P2), so a plugin named like a built-in of its kind would never run."""
+    from dockitchen.plugins import registry
+    registry._register_bundled()
+    if (kind, name) in registry._bundled:
+        raise KitError(f"a built-in {kind} named {name} ships with DocKitchen, and a built-in always wins a name "
+                       f"clash, so this plugin would never run; pick another name")
+
+
 def fields(kind: str, name: str) -> dict[str, str]:
     """The values the templates' `{{key}}` placeholders take."""
     if kind not in KINDS:
         raise KitError(f"kind {kind!r}: one of {', '.join(KINDS)}")
     check_name(name)
+    check_not_builtin(kind, name)
     major, minor = dockitchen.__version__.split(".")[:2]
     under = name.replace("-", "_")
     values = {

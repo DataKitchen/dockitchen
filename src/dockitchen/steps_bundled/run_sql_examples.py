@@ -76,10 +76,10 @@ def connect(path) -> sqlite3.Connection:
 def step(text: str, ctx: step_api.StepContext) -> str:
     name = ctx.params.get("database")
     if not name:
-        raise ValueError("run-sql-examples needs params.database (a file under the document's sources/)")
+        raise step_api.Refused("run-sql-examples needs params.database (a file under the document's sources/)")
     path = ctx.sources.get(str(name))
     if path is None:
-        raise ValueError(f"params.database {name!r} is not a file under the document's sources/")
+        raise step_api.Refused(f"params.database {name!r} is not a file under the document's sources/")
     max_rows = int(ctx.params.get("max_rows", 10))
     lines = text.split("\n")
     out: list[str] = []

@@ -14,7 +14,7 @@ MANIFEST = {
 
 def step(text: str, ctx: step_api.StepContext) -> str:
     if not ctx.target:
-        raise ValueError("remove-element needs a target")
+        raise step_api.Refused("remove-element needs a target")
     doc = Document.parse(text)
     el = doc.get(ctx.target)                    # KeyError names the id when it is gone
     doc.elements = [e for e in doc.elements if e.id != ctx.target]

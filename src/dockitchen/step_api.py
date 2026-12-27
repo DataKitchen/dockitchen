@@ -29,6 +29,12 @@ from typing import Callable, Optional, TextIO
 API_VERSION = 1
 
 
+class Refused(ValueError):
+    """Raise it from a step to refuse the job on purpose (it needs a target, a param or a source the job lacks): the
+    engine shows the message as the step's error. Any other exception, or returning anything but the text, is a crash:
+    its error line says `crash: true`, so `dockitchen plugin check` fails it."""
+
+
 class ModelCallError(RuntimeError):
     """The engine could not make a model call this step asked for (`model_error`)."""
 
@@ -115,13 +121,17 @@ def run(fn: Callable[[str, StepContext], str]) -> None:
     sys.stdout = sys.stderr          # a stray print() must not reach the protocol channel
     try:
         text = fn(job.get("document") or "", ctx)
-    except Exception as e:  # noqa: BLE001 - every failure is reported to the engine
+    except Refused as e:            # the step's own refusal: its message, no traceback
+        ctx._send({"type": "error", "message": str(e)})
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001 - every failure is reported to the engine, marked as a crash
         traceback.print_exc()
-        ctx._send({"type": "error", "message": f"{type(e).__name__}: {e}"})
+        ctx._send({"type": "error", "message": f"{type(e).__name__}: {e}", "crash": True})
         sys.exit(1)
     finally:
         sys.stdout = out
     if not isinstance(text, str):
-        ctx._send({"type": "error", "message": f"the step returned {type(text).__name__}, not the document's text"})
+        ctx._send({"type": "error", "message": f"the step returned {type(text).__name__}, not the document's text",
+                   "crash": True})
         sys.exit(1)
     ctx._send({"type": "result", "document": text})
