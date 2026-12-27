@@ -13,8 +13,12 @@ What it sends, all through DocKitchen's destination base (dockitchen.publishers.
   publish says draft: false. It never asks Ghost to email the post to members (no `newsletter`);
 - each local image once: POST /ghost/api/admin/images/upload/, and the post points at the URL Ghost gives back;
 - a republish changes the same post: GET it for its `updated_at` (Ghost refuses an update without the current one),
-  then PUT. A draft publish over a post that is live in Ghost is refused rather than taking the post down;
-- Unpublish: the post goes back to a draft (PUT status draft), so nothing is deleted.
+  then PUT. A draft publish over a post that is live in Ghost is refused rather than taking the post down, and a live
+  republish of a scheduled post keeps it scheduled unless the publish says `publish_now: true`;
+- Unpublish: the post goes back to a draft (PUT status draft), so nothing is deleted. A post live in Ghost that
+  DocKitchen recorded as a draft is taken down only as a live post would be (ServiceDestination.live_takedown).
+
+A post id from published.json goes into a path only when it is a Ghost id (24 hexadecimal characters).
 
 Auth: a short-lived token (HS256 JWT, 5 minutes, audience /admin/) signed with the Admin API key's secret, made with
 the standard library, sent as `Authorization: Ghost <token>`. The key is read through dockitchen.keys.get_for (bound to
@@ -30,6 +34,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -53,6 +58,7 @@ ACCEPT = {"Accept-Version": "v5.0"}
 TOKEN_SECONDS = 300     # Ghost accepts a token for at most 5 minutes
 LIVE = ("published", "scheduled", "sent")
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+_ID = re.compile(r"[0-9a-f]{24}")
 
 
 def _b64(data: bytes) -> str:
@@ -100,6 +106,19 @@ def _first(data, what: str) -> dict:
     if not isinstance(items, list) or not items or not isinstance(items[0], dict):
         raise ValueError(f"ghost: Ghost's answer has no {what}")
     return items[0]
+
+
+def _pid(record: dict) -> str:
+    """The record's post id, when it is a Ghost id (24 hexadecimal characters): it goes into a request's path."""
+    pid = str(record.get("id") or "")
+    if not _ID.fullmatch(pid):
+        raise ValueError(f"ghost: the publish record's post id {pid[:40]!r} is not a Ghost post id (24 hexadecimal "
+                         f"characters)")
+    return pid
+
+
+def _flag(value) -> bool:
+    return str(value).strip().lower() in ("true", "yes", "1") if value is not None else False
 
 
 class GhostDestination(ServiceDestination):
@@ -163,20 +182,24 @@ class GhostDestination(ServiceDestination):
         return self._remote(client, _first(data, "posts"))
 
     def change(self, client: Client, record: dict, post: Post, settings: dict) -> Remote:
-        pid = str(record["id"])
+        pid = _pid(record)
         now = self._current(client, pid)
         if post.draft and now.get("status") in LIVE:
             raise ValueError(f"ghost: the post is {now.get('status')} on Ghost, and a draft publish would take it off "
                              f"the site. Publish it live (draft: false) to change the live post, or Unpublish it first")
         fields = {**self._fields(post), "updated_at": now.get("updated_at")}
+        if now.get("status") == "scheduled" and not post.draft and not _flag(settings.get("publish_now")):
+            fields["status"] = "scheduled"          # still scheduled: publish_now: true publishes it now
         data = client.json("PUT", f"{POSTS}{pid}/?source=html", {"posts": [fields]}, headers=ACCEPT)
         return self._remote(client, _first(data, "posts"))
 
     def take_down(self, client: Client, record: dict, settings: dict) -> Remote:
-        pid = str(record["id"])
+        pid = _pid(record)
         now = self._current(client, pid)
         if now.get("status") == "draft":
             return Remote(id=pid, status="draft", draft_url=client.url(EDITOR + pid))
+        if now.get("status") in LIVE:
+            self.live_takedown(record, str(now["status"]))
         body = {"posts": [{"status": "draft", "updated_at": now.get("updated_at")}]}
         return self._remote(client, _first(client.json("PUT", f"{POSTS}{pid}/", body, headers=ACCEPT), "posts"))
 

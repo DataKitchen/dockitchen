@@ -33,10 +33,15 @@ What it sends:
   image's `source_url`;
 - a new post: `POST /wp/v2/posts` with `status: draft` (or `publish` when the publish says `draft: false`), `title`,
   `slug`, `content` (the document's HTML without its title), `excerpt`, `tags` and `categories`;
-- a republish: `POST /wp/v2/posts/<id>` with the same, over the post published.json names; a post deleted in
-  WordPress is made again;
-- Unpublish: `DELETE /wp/v2/posts/<id>` (to the trash), `DELETE ...?force=true` (deleted), or
-  `POST /wp/v2/posts/<id>` with `status: draft`.
+- a republish: `GET /wp/v2/posts/<id>?context=edit` for the post's state in WordPress, then `POST /wp/v2/posts/<id>`
+  with the same, over the post published.json names; a post deleted in WordPress is made again. A draft publish over
+  a post that is live in WordPress (`publish`, `future` or `private`) is refused rather than taking it off the site,
+  and a live republish of a scheduled post (`future`) keeps it scheduled unless the publish says `publish_now: true`;
+- Unpublish: the same GET, then `DELETE /wp/v2/posts/<id>` (to the trash), `DELETE ...?force=true` (deleted), or
+  `POST /wp/v2/posts/<id>` with `status: draft`. A post live in WordPress that DocKitchen recorded as a draft is taken
+  down only as a live post would be (ServiceDestination.live_takedown).
+
+A post id from published.json goes into a path only when it is all digits.
 
 The record names the post's id, its status, its editor URL (`wp-admin/post.php?post=<id>&action=edit`) as the
 draft URL, and its address once it is live.
@@ -47,6 +52,7 @@ from __future__ import annotations
 import base64
 import html
 import ipaddress
+import re
 from urllib.parse import quote, urlsplit
 
 from . import net
@@ -55,6 +61,8 @@ from .service import Client, NotFound, Post, Remote, ServiceDestination, Service
 __all__ = ["DESTINATION", "WordPressDestination"]
 
 UNPUBLISH = ("trash", "draft", "delete")
+LIVE = ("publish", "future", "private")      # WordPress's states of a post that is on the site, or will be
+_ID = re.compile(r"[0-9]{1,20}")
 
 # One real publish of the contract document (`dockitchen plugin check wordpress`, testing/contract.py): a draft, no
 # images, no tags. The Authorization header is not matched: the check sets the secret to a random canary.
@@ -86,6 +94,15 @@ def _names(value) -> list[str]:
     if isinstance(value, (list, tuple)):
         return [str(v).strip() for v in value if str(v).strip()]
     return [v.strip() for v in str(value or "").split(",") if v.strip()]
+
+
+def _pid(record: dict) -> str:
+    """The record's post id, when it is a WordPress post id (digits only): it goes into a request's path."""
+    pid = str(record.get("id") or "")
+    if not _ID.fullmatch(pid):
+        raise ValueError(f"wordpress: the publish record's post id {pid[:40]!r} is not a WordPress post id (digits "
+                         f"only)")
+    return pid
 
 
 class WordPressDestination(ServiceDestination):
@@ -246,26 +263,45 @@ class WordPressDestination(ServiceDestination):
             raise self._explain(e, settings, "make posts") from None
         return self._remote(client, data)
 
+    def _current(self, client: Client, pid: str, settings: dict) -> dict:
+        """The post as WordPress has it now; NotFound when it was deleted there."""
+        data = self._call(client, "GET", f"posts/{pid}", settings, query="context=edit", what="read posts")
+        if not isinstance(data, dict):
+            raise ServiceError("wordpress: the answer had no post", 0)
+        return data
+
     def change(self, client: Client, record: dict, post: Post, settings: dict) -> Remote:
+        pid = _pid(record)
+        state = str(self._current(client, pid, settings).get("status") or "")
+        if post.draft and state in LIVE:
+            raise ValueError(f"wordpress: the post is {state} on WordPress, and a draft publish would take it off the "
+                             f"site. Publish it live (draft: false) to change the live post, or Unpublish it first")
         body = self._body(client, post, settings)
-        return self._remote(client, self._call(client, "POST", f"posts/{record['id']}", settings, body,
-                                               what="change posts"))
+        if state == "future" and not post.draft and not _flag(settings.get("publish_now")):
+            body["status"] = "future"           # still scheduled: publish_now: true publishes it now
+        return self._remote(client, self._call(client, "POST", f"posts/{pid}", settings, body, what="change posts"))
 
     def take_down(self, client: Client, record: dict, settings: dict) -> Remote:
-        pid = record["id"]
+        pid = _pid(record)
         how = str(settings.get("unpublish") or "trash")
+        state = str(self._current(client, pid, settings).get("status") or "")
+        if state in LIVE:
+            self.live_takedown(record, state)
         if how == "draft":
+            if state == "draft":
+                return Remote(id=pid, status="draft", draft_url=self._edit_url(client, pid))
             data = self._call(client, "POST", f"posts/{pid}", settings, {"status": "draft"}, what="change posts")
-            return Remote(id=str(pid), status=str(data.get("status") or "draft"), draft_url=self._edit_url(client, pid))
+            return Remote(id=pid, status=str(data.get("status") or "draft"), draft_url=self._edit_url(client, pid))
         if how == "delete":
             self._call(client, "DELETE", f"posts/{pid}", settings, query="force=true", what="delete posts")
-            return Remote(id=str(pid), status="deleted", extra={"note": "deleted from WordPress for good"})
-        try:
-            self._call(client, "DELETE", f"posts/{pid}", settings, what="delete posts")
-        except ServiceError as e:
-            if e.status != 410:         # rest_already_trashed: it is in the trash already
-                raise
-        return Remote(id=str(pid), status="trash", draft_url=self._admin(client, "edit.php?post_status=trash"),
+            return Remote(id=pid, status="deleted", extra={"note": "deleted from WordPress for good"})
+        if state != "trash":
+            try:
+                self._call(client, "DELETE", f"posts/{pid}", settings, what="delete posts")
+            except ServiceError as e:
+                if e.status != 410:         # rest_already_trashed: it is in the trash already
+                    raise
+        return Remote(id=pid, status="trash", draft_url=self._admin(client, "edit.php?post_status=trash"),
                       extra={"note": "moved to WordPress's trash, where it can be restored for 30 days"})
 
 

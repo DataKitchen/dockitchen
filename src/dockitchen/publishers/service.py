@@ -20,7 +20,8 @@ The base gives it the destination interface (`validate`, `preview`, `publish`, `
 - **secrets** through `dockitchen.keys.get_for(name, url)`: the `secret` setting names a key, never holds one; on a
   server it must be a `PUBLISH_*` variable, and a secret bound to a host (`publish.secrets`) only goes there;
 - **HTTP** through `publishers.net.request`: no redirects, and on a server only public addresses. A `Client` sends
-  every request to the destination's own host; it refuses to put the secret on a request to any other host;
+  every request to the destination's own host; it refuses to put the secret on a request to any other scheme, host
+  or port;
 - **images**: each local image in the document is read from the document's folder (never outside it), uploaded once
   through `upload_image`, and its address in the HTML and Markdown replaced by the service's URL. A republish reuses
   an upload whose bytes did not change (`uploads` in the record);
@@ -175,21 +176,49 @@ class Client:
     """HTTP to one service for one publish: the destination's base URL, its secret (read once through
     `keys.get_for`), its auth headers, retries for rate limits, and redaction of every message.
 
-    `request(method, path)` joins `path` to the base URL (an absolute URL must be on the same host, or pass
-    `auth=False` to send it without the secret). It returns the `net.Response` of a 2xx answer, raises `NotFound`
-    for a 404 and `ServiceError` for any other failure, and ValueError for a refused or failed connection, every
-    message redacted."""
+    `request(method, path)` joins `path` to the base URL (an absolute URL must have the base URL's scheme, host and
+    port, or pass `auth=False` to send it without the secret). It returns the `net.Response` of a 2xx answer, raises
+    `NotFound` for a 404 and `ServiceError` for any other failure, and ValueError for a refused or failed connection,
+    every message redacted.
+
+    `auth` (a function with no arguments that returns the auth headers) is called again for every request, so a
+    short-lived token (Ghost's lasts 5 minutes) never runs out partway through a publish; each value it returns is
+    redacted too."""
 
     def __init__(self, name: str, base_url: str, headers: dict[str, str] | None = None,
-                 secrets: list[str] | None = None, timeout: float = net.TIMEOUT):
+                 secrets: list[str] | None = None, timeout: float = net.TIMEOUT, auth=None):
         self.name = name
         self.base_url = base_url
         self.host = net.host_of(base_url)
         self.headers = dict(headers or {})
+        self._auth = auth
         u = urlsplit(base_url)
-        self.redact = _redactor([*(secrets or []), *self.headers.values(), u.username or "", u.password or "",
-                                 u.query or "", u.fragment or ""])
+        self._hidden = [*(secrets or []), *self.headers.values(), u.username or "", u.password or "", u.query or "",
+                        u.fragment or ""]
         self.timeout = timeout
+
+    def redact(self, text: Any) -> str:
+        """`text` with every secret, every auth header value made so far and the URL's user part and query as ***."""
+        return _redactor(self._hidden)(text)
+
+    def auth_headers(self) -> dict[str, str]:
+        """The headers that carry the secret, made now (a fresh token for each request)."""
+        if self._auth is None:
+            return dict(self.headers)
+        fresh = dict(self._auth() or {})
+        self._hidden.extend(v for v in fresh.values() if v not in self._hidden)
+        return {**self.headers, **fresh}
+
+    @staticmethod
+    def _origin(url: str) -> tuple[str, str, int | None]:
+        """(scheme, host, port) of `url`, the port filled in from the scheme."""
+        u = urlsplit(url)
+        try:
+            port = u.port
+        except ValueError:
+            port = -1
+        default = {"https": 443, "http": 80}.get(u.scheme.lower())
+        return u.scheme.lower(), net.host_of(url), port if port is not None else default
 
     def url(self, path: str = "") -> str:
         """`path` on the base URL: '' is the base URL itself; an absolute http(s) URL is used as it is."""
@@ -203,10 +232,10 @@ class Client:
     def request(self, method: str, path: str = "", *, data: bytes | None = None, json: Any = None,
                 headers: dict[str, str] | None = None, auth: bool = True) -> net.Response:
         url = self.url(path)
-        if auth and net.host_of(url) != self.host:
-            raise ValueError(f"{self.name} refused: the secret goes only to {self.host}, not to "
-                             f"{net.host_of(url) or 'an address with no host'}")
-        sent = {**(self.headers if auth else {}), **(headers or {})}
+        if auth and self._origin(url) != self._origin(self.base_url):
+            raise ValueError(f"{self.name} refused: the secret goes only to {net.shown(self.base_url)} (its scheme, "
+                             f"host and port), not to {net.shown(url) or 'an address with no host'}")
+        sent = {**(self.auth_headers() if auth else {}), **(headers or {})}
         if json is not None:
             data = _json.dumps(json).encode()
             sent.setdefault("Content-Type", "application/json")
@@ -352,7 +381,10 @@ class ServiceDestination:
             raise ValueError("; ".join(problems))
 
     def is_draft(self, settings: dict) -> bool:
-        """Draft unless the settings say `draft: false`."""
+        """Draft unless the settings say `draft: false`. A destination that holds no drafts (`drafts = False`, a
+        webhook) never makes one: what it sends goes out live."""
+        if not self.drafts:
+            return False
         return _flag(settings.get("draft")) is not False
 
     def client(self, settings: dict) -> Client:
@@ -367,7 +399,8 @@ class ServiceDestination:
                 raise ValueError(f"{self.name} secret {name} is not set (environment variable or keychain entry)")
             values.append(value)
             values.extend(key_parts(value))
-            headers = dict(self.auth_headers(value, settings) or {})
+            headers = dict(self.auth_headers(value, settings) or {})     # made once now, so a bad key fails here
+            return Client(self.name, url, headers, values, auth=lambda: self.auth_headers(value, settings))
         return Client(self.name, url, headers, values)
 
     def _images(self, client: Client | None, doc, settings: dict, before: dict | None) -> tuple[dict, dict]:
@@ -496,6 +529,25 @@ class ServiceDestination:
 
     def can_unpublish(self, settings: dict) -> bool:
         return self._has("take_down")
+
+    def live_takedown(self, record: dict, status: str) -> None:
+        """For `take_down`, when the service says the post is live (`status`, the service's word for it): ValueError
+        when it may not be taken down here. The engine's own gate (unpublish.py) judged the post by its record: one
+        recorded live was asked about there (a person at a terminal) or refused (an agent, with `publish: agents_live:
+        false`). This covers a post recorded as a draft that is live in the service (someone published it there): an
+        agent is refused with the switch off, and a person at a terminal is asked; `--yes` answers for a script."""
+        if record.get("draft") is not True:
+            return
+        from dockitchen import live_gate
+        if live_gate.person_asked():
+            return
+        question = f"The post is {status} on {self.service}, though it was published as a draft: take it off the site?"
+        if live_gate.agents_live():
+            if live_gate.at_terminal() and not live_gate.confirm(question):
+                raise ValueError(live_gate.DECLINED_TAKEDOWN)
+            return
+        if not live_gate.person(question):
+            raise ValueError(f"{self.name}: the post is {status} on {self.service}. {live_gate.UNPUBLISH_REFUSED}")
 
     def unpublish(self, doc, settings: dict, record: dict) -> PublishResult:
         """Take the post `record` names off the live site through `take_down`. A post already gone (404) counts as
