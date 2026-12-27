@@ -89,10 +89,13 @@ def test_the_files_of_each_kind(kind):
     assert "${{ matrix.python }}" in ci
 
 
-def test_the_destination_uses_p0_when_there_and_says_so_when_not():
-    plugin = plugin_kit.files("destination", "kit-blog")["src/dockitchen_kit_blog/plugin.py"]
+def test_the_destination_uses_p0_and_a_destination_file_names_it_in_how():
+    made = plugin_kit.files("destination", "kit-blog")
+    plugin = made["src/dockitchen_kit_blog/plugin.py"]
     assert "from dockitchen.keys import get_for" in plugin and "from dockitchen.publishers.net import request" in plugin
-    assert "TODO(P0)" in plugin
+    assert "TODO" not in plugin and "except ImportError" not in plugin and "urllib.request" not in plugin
+    readme = made["README.md"]
+    assert "how: kit-blog" in readme and "\ndestination: kit-blog" not in readme
 
 
 def test_the_destination_manifest_works_in_a_workspace_too(tmp_path, tmp_workspace, monkeypatch):

@@ -6,12 +6,16 @@ document as JSON (`title`, `slug`, `markdown`, `html`, `draft`) to the `url` set
 setting names in `Authorization: Bearer ...`, and makes a draft unless the publish says `draft: false`. Change
 `_payload()` and `publish()` to speak your service's API.
 
-Settings, in the workspace's destination file:
+A destination file in the workspace (`destinations/{{name}}.yaml`) names it in `how:` and gives its settings:
 
 ```yaml
-destination: {{name}}
-url: https://{{name}}.example.com/api/posts
-secret: {{secret}}      # the NAME of the key (environment or keychain), never the key itself
+name: {{name}}
+label: {{class_name}}
+runs: server-queue
+how: {{name}}
+settings:
+  url: https://{{name}}.example.com/api/posts
+  secret: {{secret}}      # the NAME of the key (environment or keychain), never the key itself
 ```
 
 On a DocKitchen server the secret's name must start with `PUBLISH_`, and the admin can bind it to one host.

@@ -14,50 +14,13 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
+# DocKitchen 0.7: a key bound to one host (keys.get_for), and a send that refuses redirects and, on a server,
+# private addresses (publishers.net).
+from dockitchen.keys import get_for as _key_for
 from dockitchen.publishers import PublishResult
 from dockitchen.publishers.base import html_of, markdown_of, slug_of, title_of
-
-try:    # DocKitchen 0.7 (P0): a key bound to one host, and a send that refuses redirects and, on a server, private
-        # addresses. Use these whenever your DocKitchen has them.
-    from dockitchen.keys import get_for as _key_for
-    from dockitchen.publishers.net import request as _request
-    from dockitchen.publishers.net import safe_reason as _safe_reason
-except ImportError:     # TODO(P0): delete this fallback once you require a DocKitchen with keys.get_for and
-                        # publishers.net (0.7 P0); until then a plain urllib send that never follows a redirect.
-    import urllib.error
-    import urllib.request
-    from dataclasses import dataclass, field
-
-    from dockitchen import keys as _keys
-
-    @dataclass
-    class _Response:
-        status: int
-        reason: str = ""
-        headers: dict = field(default_factory=dict)
-        body: bytes = b""
-
-    class _NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *args, **kw):
-            return None
-
-    def _key_for(name: str, where: str) -> str | None:
-        return _keys.get(name)
-
-    def _request(method: str, url: str, *, data: bytes | None = None, headers: dict | None = None,
-                 timeout: float = 30) -> _Response:
-        req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}))
-        try:
-            with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as resp:
-                return _Response(resp.status, resp.reason, dict(resp.headers), resp.read())
-        except urllib.error.HTTPError as e:
-            if 300 <= e.code < 400:
-                raise ValueError(f"{_shown(url)} answered {e.code}, a redirect; a destination never follows one") \
-                    from None
-            return _Response(e.code, str(e.reason), dict(e.headers or {}), e.read())
-
-    def _safe_reason(err: BaseException, url: str) -> str:
-        return str(getattr(err, "reason", err)).replace(url, _shown(url))
+from dockitchen.publishers.net import request as _request
+from dockitchen.publishers.net import safe_reason as _safe_reason
 
 KIND = "destination"
 NAME = "{{name}}"

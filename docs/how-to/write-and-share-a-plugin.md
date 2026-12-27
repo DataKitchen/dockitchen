@@ -107,8 +107,7 @@ Never put a key in a file. A setting names the key (`secret: PUBLISH_WIKI_KEY`),
 `dockitchen.keys`: the environment first, then the keychain. In DocKitchen 0.7 a destination reads it with
 `keys.get_for(name, url)`, which refuses a key the server has bound to another host, and sends with
 `dockitchen.publishers.net.request`, which never follows a redirect and, on a server, refuses private addresses. The
-generated destination uses both when your DocKitchen has them, and a plain fallback (marked `TODO(P0)`) when it does
-not. On a server a destination's key must be an environment variable whose name starts with `PUBLISH_`. Keep keys
+generated destination uses both. On a server a destination's key must be an environment variable whose name starts with `PUBLISH_`. Keep keys
 out of errors, logs and the publish record.
 
 ## Share it
