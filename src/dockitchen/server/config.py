@@ -105,6 +105,7 @@ class ServerConfig:
     config_path: Path | None = None     # the config file this was loaded from (None: no file)
     welcome: bool = True        # `welcome: false` hides the Welcome screen for everyone
     plugins: tuple[str, ...] | None = None      # `plugins: allow:` as written; None: no `plugins:` key (plugins_allow)
+    pack_urls: tuple[str, ...] = ()     # `packs: allow_urls:` (0.7): pack repos a team server takes from outside an index
 
     @property
     def session_cookie(self) -> str:
@@ -205,6 +206,41 @@ def plugins_env(cfg: ServerConfig) -> dict[str, str]:
     from dockitchen.plugins import allow
     value = allow.env_value(plugins_allow(cfg))
     return {} if value is None else {allow.ENV: value}
+
+
+def _packs(raw: Any) -> tuple[str, ...]:
+    """`packs: {allow_urls: [...]}` (0.7, decision C): the pack repos a team server may add although no trusted index
+    lists them. Each an https:// or SSH git URL with no user name or token in it, checked when the config loads."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Mapping):
+        raise ValueError("packs: must be a mapping, such as packs: {allow_urls: [https://git.example.com/team/pack]}")
+    unknown = set(raw) - {"allow_urls"}
+    if unknown:
+        raise ValueError(f"packs: unknown keys {sorted(unknown)}")
+    urls = raw.get("allow_urls") or []
+    if isinstance(urls, str) or not isinstance(urls, (list, tuple)):
+        raise ValueError("packs.allow_urls must be a list of git URLs")
+    from dockitchen.packs.share import repo_problem
+    out = []
+    for u in urls:
+        if not isinstance(u, str) or not u.strip():
+            raise ValueError(f"packs.allow_urls: {u!r} is not a git URL")
+        u = u.strip()
+        low = u.lower()
+        why = repo_problem(u)
+        if why is None and not (low.startswith(("https://", "ssh://")) or re.match(r"\A[\w.-]+@[\w.-]+:", u)):
+            why = f"{u}: a pack repo on a git host (https:// or SSH), not a folder"
+        if why:
+            raise ValueError(f"packs.allow_urls: {why}")
+        out.append(u)
+    return tuple(out)
+
+
+def packs_env(cfg: ServerConfig) -> dict[str, str]:
+    """DOCKITCHEN_PACKS_ALLOW_URLS for the server and its workers (packs/pull.py require_trusted)."""
+    from dockitchen.packs import pull
+    return {pull.ALLOW_URLS_ENV: json.dumps(list(cfg.pack_urls))} if cfg.pack_urls else {}
 
 
 def _models(raw: Any) -> ModelSetting:
@@ -416,6 +452,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         config_path=Path(path).expanduser().resolve() if path else None,
         welcome=_bool(data.get("welcome", True)),
         plugins=plugins,
+        pack_urls=_packs(data.get("packs")),
     )
 
 

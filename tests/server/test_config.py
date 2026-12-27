@@ -368,3 +368,27 @@ def test_site_repo_setting_reaches_workers_and_the_workspace(tmp_path, monkeypat
     assert workspace.settings(tmp_path).site_repo == tmp_path / "server-site"
     assert backend_env.tuning()["DOCKITCHEN_SITE_REPO"] == str(tmp_path / "server-site")
     assert backend_env.tuning()["DOCKITCHEN_SITE_PUSH"] == "main"
+
+
+def test_packs_allow_urls_is_checked_when_the_config_loads(tmp_path):
+    """0.7 (decision C): `packs: allow_urls:` lists pack repos a team server takes from outside a trusted index."""
+    import argparse
+
+    import pytest
+    import yaml
+
+    from dockitchen.server import config as server_config
+
+    def load(packs):
+        p = tmp_path / "c.yaml"
+        p.write_text(yaml.safe_dump({"instance": "team", "packs": packs}))
+        return server_config.load(argparse.Namespace(config=str(p)))
+    cfg = load({"allow_urls": ["https://git.example.com/team/seo-pack", "git@git.example.com:team/legal.git"]})
+    assert cfg.pack_urls == ("https://git.example.com/team/seo-pack", "git@git.example.com:team/legal.git")
+    assert "DOCKITCHEN_PACKS_ALLOW_URLS" in server_config.packs_env(cfg)
+    for bad, msg in ((["http://git.example.com/x"], "https"), (["https://me:tok@git.example.com/x"], "token"),
+                     (["/srv/packs/x"], "not a folder"), ("https://x", "list"), ([""], "not a git URL")):
+        with pytest.raises(ValueError, match=msg):
+            load({"allow_urls": bad})
+    with pytest.raises(ValueError, match="unknown keys"):
+        load({"allow": []})

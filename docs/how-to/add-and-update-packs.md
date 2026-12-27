@@ -25,6 +25,22 @@ Open **Settings**, then **Packs** (`/settings/packs`).
 On a team server only an admin can add, update or remove packs. Each change is a row in the server's audit log
 (`pack_added`, `pack_updated`, `pack_removed`).
 
+**Where a team server takes packs from (0.7).** A team server (not laptop mode) adds, updates and accepts requests
+only for packs a trusted index lists: the public index and the indexes in the workspace's or org pack's `indexes:`.
+A plain git URL no trusted index lists is refused, and so is an update of a pack that came from one, unless the admin
+lets it through in the server config:
+
+```yaml
+packs:
+  allow_urls:
+    - https://git.example.com/team/dockitchen-house-style
+    - git@git.example.com:team/legal-pack.git
+```
+
+Each entry is an https or SSH git URL with no user name or token in it; the server checks the list when it starts.
+On your own computer (laptop mode, or the command line) a pack by URL is still allowed, with the warning that nobody
+reviewed it.
+
 ## From chat
 
 Claude can ask, never act: "add the seo pack", "update my packs", "remove the seo pack" each become `request_pack`.

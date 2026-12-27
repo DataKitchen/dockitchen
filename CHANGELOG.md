@@ -120,6 +120,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   built-in (`file`, `webhook`, `website`, ...) used to replace it at publish time; it is now refused, as a clashing
   plugin is: `dockitchen plugins` lists it under `refused:` with "rename it", and a publish to that name uses the
   built-in and warns. Rename such an entry and the destination file's `how:`.
+- Changed: **a team server takes packs only from trusted indexes.** On a team server (not laptop mode), `pack add`,
+  `pack update` and `pack request` (and their approval) refuse a pack by plain git URL that neither the public index
+  nor the workspace's `indexes:` list lists. A new server config setting, `packs: allow_urls: [...]` (https or SSH
+  git URLs, checked at load), lets named repos through. On a laptop a pack by URL still only warns.
 
 ## 0.6.5 (2026-12-27)
 

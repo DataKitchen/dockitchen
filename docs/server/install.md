@@ -157,6 +157,7 @@ Every key, with its default:
 | `publish.allow_private_hosts` | none | Host names, addresses and CIDR networks a destination may reach although they are not public (a team server otherwise publishes only to public addresses). Never a cloud metadata address. See [Publishing](publishing.md#where-a-destination-may-send). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
 | `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. Write `ask` or `off`; YAML reads a bare `off`, `no` or `false` as false, which counts as `off`, and a bare `on`, `yes` or `true` is refused. See [Publishing](publishing.md#turning-code-approval-off). |
+| `packs.allow_urls` | none | Pack repos (https or SSH git URLs) the server may add, update or accept requests for although no trusted index (the public index, the `indexes:` list) lists them. Without it a team server refuses a pack by plain URL. See [Add and update packs](../how-to/add-and-update-packs.md). |
 | `plugins.allow` | none | The installed plugins the server runs, such as `[ghost, "wordpress>=1,<2"]`. Installed plugins it does not name are blocked and never imported. See [Which plugins the server runs](#which-plugins-the-server-runs). |
 | `welcome` | `true` | `false` hides the Welcome screen for everyone. Without it each person sees it until they tick "Don't show this again". |
 

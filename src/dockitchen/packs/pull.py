@@ -83,6 +83,55 @@ def resolve(spec: str) -> tuple[str, str | None]:
     raise PackError(f"{s!r}: give a pack's git URL (https:// or ssh), a local folder's full path, or its index name")
 
 
+# ---- where a team server may take a pack from (0.7, decision C) ------------------------------------------------------
+
+ALLOW_URLS_ENV = "DOCKITCHEN_PACKS_ALLOW_URLS"     # the server config's `packs: allow_urls:` (a JSON list), for workers
+
+
+def team_server() -> bool:
+    """A team server or one of its workers (not laptop mode): packs come only from trusted indexes there."""
+    return os.environ.get("DOCKITCHEN_SERVER") == "1" and os.environ.get("DOCKITCHEN_LAPTOP") != "1"
+
+
+def _norm(url: str) -> str:
+    u = str(url or "").strip().rstrip("/")
+    u = re.sub(r"\.git\Z", "", u)
+    m = re.match(r"\A([A-Za-z][A-Za-z0-9+.-]*://)([^/]*)(.*)\Z", u)
+    return (m.group(1).lower() + m.group(2).lower() + m.group(3)) if m else u
+
+
+def allow_urls() -> list[str]:
+    try:
+        v = json.loads(os.environ.get(ALLOW_URLS_ENV) or "[]")
+    except ValueError:
+        return []           # a broken value lets nothing extra through
+    return [str(x) for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def trusted_repos() -> set[str]:
+    """The repos the trusted indexes list for packs (the public index and the `indexes:` list), withdrawn ones left
+    out, plus the admin's `packs: allow_urls:`; normalized."""
+    from . import index
+    out = {_norm(u) for u in allow_urls()}
+    for src in index.sources():
+        for e in index.load(src).entries:
+            if e.get("kind") == "pack" and e.get("repo") and e.get("status") != "withdrawn":
+                out.add(_norm(e["repo"]))
+    return out
+
+
+def require_trusted(source: str, listed: str | None = None) -> None:
+    """On a team server, refuse a pack whose source no trusted index lists and the admin did not let through (0.7,
+    decision C). `listed`: the index name it was found under (already a trusted index). A laptop only warns."""
+    if listed is not None or not team_server():
+        return
+    if _norm(source) in trusted_repos():
+        return
+    raise PackError(f"{source}: on a team server a pack comes from a trusted index (the public index or the "
+                    "workspace's indexes: list), or from a URL the admin lets through in the server config's "
+                    "packs: allow_urls:. Ask the admin, or add it by its index name")
+
+
 def guess_name(source: str) -> str:
     """A first guess at a pack's name from its repo (`.../dockitchen-seo.git` -> `seo`); the pack file decides."""
     base = re.split(r"[/:\\]", str(source).rstrip("/"))[-1]
@@ -272,6 +321,7 @@ def preview_add(spec: str, ref: str | None = None, name: str | None = None) -> P
     if name is not None and (why := names.problem(name)):
         raise PackError(why)
     source, listed = resolve(spec)
+    require_trusted(source, listed)         # a team server: trusted indexes and allow_urls only (0.7)
     warnings = []
     if ref is None:
         ref, warnings = default_ref(source)
@@ -294,6 +344,7 @@ def preview_update(name: str, ref: str | None = None) -> Preview | None:
     old = installed().get(name)
     if old is None:
         raise PackError(f"no pack {name!r} in this workspace (`dockitchen pack list` shows them)")
+    require_trusted(old.source)
     if ref is None:
         ref, _ = follow(old, remote_refs(old.source))
         if ref is None:
@@ -515,6 +566,8 @@ def request(action: str, *, spec: str = "", ref: str | None = None, name: str | 
 
 def request_preview(rec: dict) -> Preview | None:
     """The preview of a pending add or update, pinned to the commit the agent's request named (None for a remove)."""
+    if rec.get("action") in ("add", "update"):      # the rule as it is now, not when the agent asked
+        require_trusted(rec["source"])
     if rec.get("action") == "add":
         got = fetch.fetch(rec["source"], rec["ref"], rec["name"], expect=rec["commit"])
         files = tree(got.root)

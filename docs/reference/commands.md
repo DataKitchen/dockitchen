@@ -850,7 +850,9 @@ is the one the pack's `dockitchen.pack.yaml` gives (`--name` insists on one). Th
 off a terminal it needs `--yes`, after the preview has been read. The commit added is the one previewed (`--commit`
 insists on it: a tag that moved since is refused with "look again"). The change is one commit of `packs.lock` with
 `Approved-by:` the person (`git config user.name` and email; in the app, the signed-in account). A command an MCP agent
-caused is refused (exit 2): an agent uses `pack request`. Exit 1 when the person answers no. `--json` adds `preview`,
+caused is refused (exit 2): an agent uses `pack request`. On a team server (not laptop mode) a source no trusted
+index lists (the public index, the `indexes:` list) is refused unless the server config's `packs: allow_urls:` names
+it; `pack update` and `pack request` follow the same rule. Exit 1 when the person answers no. `--json` adds `preview`,
 `added` and `entry`. See [Add and update packs](../how-to/add-and-update-packs.md).
 
 ### `dockitchen pack update`

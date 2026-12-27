@@ -327,3 +327,33 @@ def test_add_by_index_name_uses_p12_lookup_and_refuses_a_withdrawn_entry(ws, tmp
     assert "not from an index" not in out
     e = packs.installed()["seo"]
     assert e.tag == "v1.0.0" and e.source == repo.as_uri()
+
+
+def test_a_team_server_takes_packs_only_from_trusted_indexes(ws, tmp_path, capsys, monkeypatch):
+    """0.7 (decision C): on a team server (not laptop mode) a pack by plain git URL is refused unless the server
+    config's packs: allow_urls: lets it through; an index name (a trusted index) works; a laptop only warns."""
+    from dockitchen.packs import index
+    from test_pack_index import PACK_ENTRY, index_repo
+    listed = bare_repo(tmp_path, pack_files(), tag="v1.0.0", name="seo")
+    other = bare_repo(tmp_path, pack_files(), tag="v1.0.0", name="other")
+    _, idx = index_repo(tmp_path, [dict(PACK_ENTRY, repo=listed.as_uri())])
+    monkeypatch.setenv(index.PUBLIC_ENV, str(idx))
+    monkeypatch.setenv("DOCKITCHEN_LAPTOP", "1")                  # a laptop: the warning, as before
+    assert "not from an index" in " ".join(pull.preview_add(str(other)).warnings)
+    monkeypatch.delenv("DOCKITCHEN_LAPTOP")
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")                  # a team server
+    monkeypatch.delenv(pull.ALLOW_URLS_ENV, raising=False)
+    with pytest.raises(packs.PackError, match="trusted index.*packs: allow_urls"):
+        pull.preview_add(str(other))
+    assert pull.preview_add("seo").name == "seo"                   # by its index name
+    assert pull.preview_add(listed.as_uri()).name == "seo"         # by the URL a trusted index lists
+    monkeypatch.setenv(pull.ALLOW_URLS_ENV, json.dumps([other.as_uri() + "/"]))
+    assert pull.preview_add(other.as_uri()).name == "seo"          # let through by the admin
+    monkeypatch.setenv(pull.ALLOW_URLS_ENV, "not json")
+    with pytest.raises(packs.PackError, match="trusted index"):
+        pull.require_trusted(other.as_uri())
+    monkeypatch.delenv(pull.ALLOW_URLS_ENV)                       # a pack added by URL earlier: no update now
+    monkeypatch.setattr(packs, "installed", lambda: {"other": lock.Entry("other", other.as_uri(), "v1.0.0", "a" * 40,
+                                                                          PERSON, "t")})
+    with pytest.raises(packs.PackError, match="trusted index"):
+        pull.preview_update("other")

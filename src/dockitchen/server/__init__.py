@@ -117,8 +117,11 @@ def _set_plugins_env(cfg: config_mod.ServerConfig) -> list[dict]:
     imported), and returned ({plugin, package, version, reason}) for the audit log once the database is up."""
     import importlib.metadata
     from dockitchen.plugins import allow, registry
+    from dockitchen.packs import pull
     os.environ.pop(allow.ENV, None)
     os.environ.update(config_mod.plugins_env(cfg))
+    os.environ.pop(pull.ALLOW_URLS_ENV, None)       # packs: allow_urls: (0.7), the same way: never from the shell
+    os.environ.update(config_mod.packs_env(cfg))
     registry._reset()           # entry points read before this are read again, under the allowlist
     blocked = []
     for ep in importlib.metadata.entry_points(group="dockitchen.plugins"):
