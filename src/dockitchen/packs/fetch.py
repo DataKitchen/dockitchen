@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,23 @@ class Fetched:
     ref: str
     commit: str
     root: Path
+
+
+def rmtree(d: str | Path) -> None:
+    """Remove a folder that may hold git's read-only object files (Windows refuses to delete those until they are
+    made writable again); never raises."""
+    import stat
+
+    def again(func, path, _exc):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(d, onexc=again)
+    else:
+        shutil.rmtree(d, onerror=again)
 
 
 def cache_root() -> Path:
@@ -136,7 +154,7 @@ def fetch(source: str, ref: str, name: str, expect: str | None = None) -> Fetche
             raise PackError(f"{name}: the pack at {source} names itself {declared.get('name')!r}")
         return Fetched(name, source, ref, commit, _write(name, commit, files, tmp))
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        rmtree(tmp)
 
 
 def _read(tmp: Path, proto: str, url: str, ref: str, source: str) -> tuple[dict[str, bytes], str]:
@@ -232,7 +250,7 @@ def _write(name: str, commit: str, files: dict[str, bytes], tmp: Path) -> Path:
     except OSError:
         if cached(name, commit) is None:          # not another process finishing first
             if d.exists():
-                shutil.rmtree(d, ignore_errors=True)
+                rmtree(d)
                 os.replace(stage, d)
             else:
                 raise

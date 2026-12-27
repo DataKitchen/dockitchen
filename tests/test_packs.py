@@ -4,7 +4,6 @@ is removed, and pack reviewers' points marked untrusted."""
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -182,7 +181,7 @@ def test_fetch_writes_checked_files_into_a_cache_by_commit(tmp_path, gitcfg):
     assert (got.root / "personas" / "reviewers" / "seo-editor.md").read_text() == REVIEWER
     assert not (got.root / ".github").exists() and not (got.root / ".git").exists()
     assert fetch.cached("seo", got.commit) == got.root
-    shutil.rmtree(repo)                      # a cached commit needs no git and no source
+    fetch.rmtree(repo)                      # a cached commit needs no git and no source
     again = fetch.fetch(str(repo), got.commit, "seo")
     assert again.root == got.root
     assert fetch.fetch("/nowhere", "v1", "seo", expect=got.commit).root == got.root
@@ -367,8 +366,8 @@ def test_snapshot_replay_after_remove_and_untrusted_points(seo_ws, capsys):
     # the pack goes away: out of packs.lock and out of the cache
     used = packs.remove("seo", by="Test Person")
     assert used == ["demo"] and "seo" not in packs.installed()
-    shutil.rmtree(fetch.cache_root() / "seo")
-    shutil.rmtree(ws["repo"])
+    fetch.rmtree(fetch.cache_root() / "seo")
+    fetch.rmtree(ws["repo"])
     assert runner.step_inputs("demo", review) == recorded          # not stale: the snapshot answers
     code, out = _call(capsys, ws, "run", "demo", review, responses=[f"<text>{point}</text>", "<text>No changes needed.</text>"])
     assert code == 0, out
