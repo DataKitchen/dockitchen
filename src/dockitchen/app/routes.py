@@ -35,7 +35,8 @@ PARAMS = {"doc": mcp_tools.DOC, "step": mcp_tools.STEP, "template": mcp_tools.DO
           "account": r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
           "path": r"^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,300}$"}
 
-PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/settings/packs/browse", "/instructions",
+PAGES = ("/", "/documents", "/templates", "/templates/{template}", "/settings", "/settings/tokens", "/settings/packs",
+         "/settings/packs/browse", "/instructions",
          "/admin", "/new", "/setup", "/docs/{doc}", "/docs/{doc}/notes",
          "/docs/{doc}/steps/{step}")
 LAPTOP_PAGES = ("/setup",)      # served only by a laptop-mode server (the key screen, 0.5.3); absent on every other one

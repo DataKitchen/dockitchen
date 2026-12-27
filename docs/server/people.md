@@ -109,4 +109,6 @@ The actions:
 | `denied` | a request refused for its role or its account's state |
 | `publish` | a document published |
 | `settings_changed` | an admin changed the models on the Settings page |
+| `pack_requested` | an agent asked for a pack to be added, updated or removed (`request_pack`); names the agent |
+| `pack_added`, `pack_updated`, `pack_removed`, `pack_declined` | a person's change on the Packs page, or their answer to an agent's request (with `requested_by`) |
 | `job_spend` | what a finished job spent |

@@ -93,6 +93,29 @@ def untrusted_reviewers(run) -> dict[str, str]:
     return out
 
 
+def mark(source: str) -> str:
+    """The words that mark an untrusted reviewer's text in a prompt: the web's, or a pack's."""
+    return UNTRUSTED if source == "web" else PACK_UNTRUSTED
+
+
+def pack_writer(doc: str, step_id: str) -> str | None:
+    """`pack:<name>` when a text step (a draft, revise, rewrite, apply-review...) was written in a pack's voice: its
+    text is someone else's words, marked untrusted in MCP results as a pack reviewer's points are. None otherwise."""
+    from dockitchen import packs
+    from dockitchen.packs.names import split
+    try:
+        from dockitchen.engine import runner
+        with packs.reading(doc):
+            st = runner._load(doc, step_id)
+            if st.action not in runner.WRITING:
+                return None
+            refs = runner._persona_refs(st)
+    except Exception:  # noqa: BLE001 - no such step, or no voice: nothing to mark
+        return None
+    pack = split(refs[0])[0] if refs else None
+    return f"pack:{pack}" if pack else None
+
+
 def web_reviewers(run) -> set[str]:
     """The reviewers of a review run (build/<step>/runs/<n>/) that read the web; empty for None or an older run."""
     from pathlib import Path

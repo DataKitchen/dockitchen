@@ -150,7 +150,7 @@ def test_every_tool_of_the_brief_is_there():
         "new_document", "draft", "run_step", "review", "apply_points", "branch", "loop", "replay", "pick_version",
         "request_publish", "unpublish", "comment_add", "comment_list", "comment_reply", "comment_resolve", "comment_reopen", "claim",
         "unclaim", "claims", "job_status", "job_result", "job_cancel", "image_upload", "add_image", "make_image", "remove_image", "edit", "rebuild",
-        "revert"}
+        "revert", "request_pack"}
 
 
 def test_ping(client):

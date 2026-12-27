@@ -1,0 +1,114 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack request",
+ "description": "`dockitchen pack request add|update|remove <pack> [--ref TAG] [--name NAME] --json`: an agent asks for a pack change; it waits for a person's yes in the app.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 asked"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "request": {
+   "type": "object",
+   "description": "a pending request an agent made",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^r[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$"
+    },
+    "action": {
+     "enum": [
+      "add",
+      "update",
+      "remove"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "source": {
+     "type": "string"
+    },
+    "ref": {
+     "type": "string"
+    },
+    "commit": {
+     "type": "string"
+    },
+    "from_ref": {
+     "type": "string"
+    },
+    "from_commit": {
+     "type": "string"
+    },
+    "adds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "used_by": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "asked_at": {
+     "type": "string"
+    },
+    "agent": {
+     "type": "string",
+     "description": "the MCP client that asked"
+    },
+    "person": {
+     "type": "string",
+     "description": "the account it asked for"
+    },
+    "requested_by": {
+     "type": "string",
+     "description": "the agent and the account, as packs.lock records it"
+    }
+   },
+   "required": [
+    "id",
+    "action",
+    "name",
+    "source",
+    "asked_at",
+    "agent",
+    "requested_by"
+   ]
+  },
+  "pending": {
+   "const": true
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "request",
+  "pending"
+ ]
+}

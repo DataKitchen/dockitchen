@@ -99,7 +99,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `connect git` | `connect-git.json` | `root`, `name` |
 | `connect model` | `connect-model.json` | (none) |
 | `delete` | `delete.json` | `doc`, `step`, `path`, `calls`, `stop`, `deleted`, `commit`, `pushed` |
-| `diff` | `diff.json` | `a`, `b`, `diff`; with `--paragraphs`, `paragraphs` (each `para`, `kind`, `old`, `new`, `causes`) |
+| `diff` | `diff.json` | `a`, `b`, `diff`; with `--paragraphs`, `paragraphs` (each `para`, `kind`, `old`, `new`, `causes`); `untrusted`, `source` (0.7) for one step written in a pack's voice |
 | `review-points` | `review-points.json` | `doc`, `step`, `points` (each with `settled`, among others), `picked`, `held` |
 | `docs` | `docs.json` | `documents`: a list of rows: `name`, `template`, `main`, `current`, `published`, `claimed_by` (a row that could not be read in full adds `error`) |
 | `doctor` | `doctor.json` | `checks` |
@@ -128,9 +128,17 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `org fetch` | `org-fetch.json` | `rev` |
 | `org status` | `org-status.json` | `name`, `repo`, `rev`, `path`, `root`, `override`, `head`, `warning`, `error`, `shadowed` |
 | `org update` | `org-update.json` | `rev` |
+| `pack add` | `pack-add.json` | `preview`, `added`, `entry` |
+| `pack approve` | `pack-approve.json` | `request`, `approved`, `approved_by`, `entry` |
 | `pack check` | `pack-check.json` | `path`, `name`, `ok`, `problems` |
 | `pack new` | `pack-new.json` | `name`, `folder`, `files`, `took_out`, `notes`, `leaks`, `problems`, `ok`, `saved`, `commit` |
 | `pack share` | `pack-share.json` | `name`, `repo`, `branch`, `tag`, `commit`, `changed`, `record_commit`, `entry`, `entry_path`, `pr`, `notes`, `problems` |
+| `pack decline` | `pack-decline.json` | `request`, `declined` |
+| `pack list` | `pack-list.json` | `packs`, `requests` |
+| `pack remove` | `pack-remove.json` | `name`, `used_by`, `removed`, `removed_by`, `entry` |
+| `pack request` | `pack-request.json` | `request`, `pending` |
+| `pack update` | `pack-update.json` | `packs`, `updated` |
+| `pack use` | `pack-use.json` | `doc`, `name`, `from_commit`, `to_commit`, `changed`, `moved`, `stale`, `model_calls`, `commit` |
 | `plugin check` | `plugin-check.json` | `name`, `problems`, `notes` |
 | `plugin new` | `plugin-new.json` | `path`, `kind`, `name`, `files` |
 | `plugins` | `plugins.json` | `plugins`, `shadowed`, `refused` |
@@ -140,7 +148,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `publish` | `publish.json` | `file`, `doc`, `target`, `status`, `step`, `path`, `calls`, `stop`, `record`, `commit`, `pushed` |
 | `replay` | `replay.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed`; the plan (no `--yes`) also `steps`, the steps it would run |
 | `retarget` | `retarget.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
-| `run` | `run.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
+| `run` | `run.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed`, and `untrusted`, `source` (0.7) for a step written in a pack's voice |
 | `save-template` | `save-template.json` | `template`, `version`, `commit`, `pushed` |
 | `search` | `search.json` | `words`, `kind`, `results`, `indexes` |
 | `set-inputs` | `set-inputs.json` | `doc`, `step`, `path`, `seed_changed`, `stale` |

@@ -314,6 +314,7 @@
       group('Publish', [
         ['`request_publish`', 'Publish a step to a destination, live unless its settings say `draft: true`; recorded as the agent\'s, for you, and a live one in the audit log. With `publish: agents_live: false` it makes a draft only, and is refused for `draft: false`, a destination that cannot hold a draft, or a post that is live. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`'],
         ['`unpublish`', 'Take the document off a destination that can unpublish, a live post too; its file is kept. With `publish: agents_live: false`, only a draft an agent published. A job.', '`doc`, `target`, then optional `head`'],
+        ['`request_pack`', 'Ask for a pack (reviewers, voices, templates) to be added, updated or removed. Nothing changes until a person approves it on the Packs page (Settings, Packs). At once.', '`action` (add, update or remove), `pack`, then optional `ref`, `name`'],
       ]);
       group('Comments and claims', [
         ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],

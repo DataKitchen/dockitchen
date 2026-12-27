@@ -37,6 +37,14 @@ _SCP = re.compile(r"\A[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+\Z")    # git@github.
 TIMEOUT = 120
 
 
+class NameMismatch(PackError):
+    """The pack at the source names itself `declared`, not the name asked for (`pack add` then uses its own name)."""
+
+    def __init__(self, message: str, declared):
+        super().__init__(message)
+        self.declared = declared
+
+
 @dataclass(frozen=True)
 class Fetched:
     name: str
@@ -151,7 +159,8 @@ def fetch(source: str, ref: str, name: str, expect: str | None = None) -> Fetche
         from . import manifest
         declared = manifest.parse(files[manifest.FILE].decode("utf-8"))[0] or {}
         if declared.get("name") != name:
-            raise PackError(f"{name}: the pack at {source} names itself {declared.get('name')!r}")
+            raise NameMismatch(f"{name}: the pack at {source} names itself {declared.get('name')!r}",
+                               declared.get("name"))
         return Fetched(name, source, ref, commit, _write(name, commit, files, tmp))
     finally:
         rmtree(tmp)

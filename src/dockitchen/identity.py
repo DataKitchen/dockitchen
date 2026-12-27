@@ -94,6 +94,7 @@ def git_env(root, args: tuple[str, ...] | list[str]) -> dict[str, str] | None:
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 VOICE_RE = re.compile(r"(?:[a-z][a-z0-9-]{0,38}[a-z0-9]:)?writers/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")    # seo:writers/x: a pack's
+AGENT_ENV = "DOCKITCHEN_AGENT"     # the MCP client of a call (a pack request records it as the agent that asked)
 FAVORITE_VOICE_ENV = "DOCKITCHEN_FAVORITE_VOICE"     # a job's requester's favorite voice: `dockitchen new` reads it
 
 
@@ -109,9 +110,11 @@ class Requester:
     via: Literal["app", "mcp"]
     account: str = ""       # the server account's unique id (budgets and job rows key on it); "" outside a server
     voice: str = ""         # the account's favorite voice (writers/<name>, 0.6.2); "" for none
+    agent: str = ""         # the MCP client that made the call (its own name for itself, 0.7); "" for none
 
     def __post_init__(self) -> None:
-        for label, v in (("name", self.name), ("email", self.email), ("account", self.account)):
+        for label, v in (("name", self.name), ("email", self.email), ("account", self.account),
+                         ("agent", self.agent)):
             if _CONTROL.search(v):
                 raise ValueError(f"requester {label} holds a control character")
         if self.voice and not VOICE_RE.fullmatch(self.voice):
@@ -126,7 +129,8 @@ class Requester:
                 "GIT_AUTHOR_NAME": self.name,
                 "GIT_AUTHOR_EMAIL": self.email,
                 "DOCKITCHEN_REQUESTED_BY": f"{self.name} <{self.email}> ({self.via})",
-                **({FAVORITE_VOICE_ENV: self.voice} if self.voice else {})}
+                **({FAVORITE_VOICE_ENV: self.voice} if self.voice else {}),
+                **({AGENT_ENV: self.agent} if self.agent else {})}
 
     @property
     def key(self) -> str:

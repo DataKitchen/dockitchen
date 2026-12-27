@@ -837,6 +837,71 @@ updates, with no change to the index. `--json` prints `{name, repo, branch, tag,
 entry, entry_path, pr, notes, problems}`. In the app, **Share pack…** does the same on a laptop or a single-user
 server; a team server's git login isn't yours, so there it shows the command to run on your own computer.
 
+### `dockitchen pack add`
+
+`dockitchen pack add <source> [--ref <tag>] [--name <name>] [--commit <sha>] [--yes]` fetches a pack and prints its
+preview: the source, ref and commit, its summary, licence and maintainer, every file with its size, the names it adds
+to the pickers (`seo:reviewers/seo-editor`) and any warning (`not from an index` for a pack added by URL). `<source>`
+is an `https://` or ssh git URL, a local folder's full path, or a pack's index name (when an index is there). Without
+`--ref` it takes the author's newest version tag (`v1.2.0`, `1.3`), or the default branch when there is none. The name
+is the one the pack's `dockitchen.pack.yaml` gives (`--name` insists on one). Then it asks `Add pack <name>? [y/N]`;
+off a terminal it needs `--yes`, after the preview has been read. The commit added is the one previewed (`--commit`
+insists on it: a tag that moved since is refused with "look again"). The change is one commit of `packs.lock` with
+`Approved-by:` the person (`git config user.name` and email; in the app, the signed-in account). A command an MCP agent
+caused is refused (exit 2): an agent uses `pack request`. Exit 1 when the person answers no. `--json` adds `preview`,
+`added` and `entry`. See [Add and update packs](../how-to/add-and-update-packs.md).
+
+### `dockitchen pack update`
+
+`dockitchen pack update [<name>...] [--ref <tag>] [--commit <sha>] [--check] [--yes]` follows each pack's author's tags
+(every pack without names): a pack added at a version tag is offered the newest version tag, one added at a branch that
+branch's newest commit, one pinned to a commit nothing. For each pack with something newer it prints `update <name>:
+<old> -> <new>`, the files added, removed and changed, and the unified diff, then asks (`--yes` off a terminal).
+`--check` only prints. `--ref` moves one pack to that tag, branch or commit. Documents that used the pack keep their
+copies (the line after the update says so); `pack use` moves one. `--json` prints `packs` (each with `preview` and,
+when updated, `entry`) and `updated`.
+
+### `dockitchen pack remove`
+
+`dockitchen pack remove <name> [--yes]` lists the documents that used the pack (they keep their copies, so they still
+read and replay), asks, then takes it out of `packs.lock` in one commit with `Removed-by:`. `--json` prints `name`,
+`used_by`, `removed` and `entry`.
+
+### `dockitchen pack list`
+
+`dockitchen pack list [--updates]` prints one line per pack: its tag and commit, source, who approved it and when, and
+the agent that asked, if one did; then each pending request (`pending <id>: <agent> asks to add seo at v1`).
+`--updates` asks each pack's repo for a newer version (`update available: v2`). `--json` prints `packs` (each with
+`used_by`, and with `--updates` `newest` and `update`) and `requests`.
+
+### `dockitchen pack use`
+
+`dockitchen pack use <doc> <name> [--yes]` moves one document from its copy of a pack to the version installed now: it
+prints the document's recorded commit, the installed one and the diff of its copy, asks, then takes the files again
+(and the template, when the document's template is the pack's: as `template upgrade`), rewrites its recipe lock,
+commits the document's folder and prints the steps now stale and what replaying them costs. Nothing is replayed.
+`--json` prints `doc`, `name`, `from_commit`, `to_commit`, `changed`, `moved`, `stale` and `model_calls`.
+
+### `dockitchen pack request`
+
+`dockitchen pack request add|update|remove <pack> [--ref <tag>] [--name <name>]` records an agent's ask (what MCP's
+`request_pack` runs): add and update fetch and check the pack now, remove lists the documents that used it. The request
+waits in `.dockitchen/packs/requests/` (never committed) with the agent (`DOCKITCHEN_AGENT`, the MCP client's name) and
+the account it acted for; a newer request for the same pack and action replaces it. Nothing is installed. `--json`
+prints `request`.
+
+### `dockitchen pack approve`
+
+`dockitchen pack approve <id> [--commit <sha>] [--yes]` is a person's yes to a pending request (the app's **Approve**
+runs it): it prints the request's preview, asks, then makes the change at the commit the request named and drops the
+request. packs.lock records `requested_by` (the agent and its account) and `approved_by` (the person); the commit
+message says `Agent:` and `Approved-by:`. An agent's own command is refused. `--json` prints `request`, `approved`,
+`approved_by` and `entry`.
+
+### `dockitchen pack decline`
+
+`dockitchen pack decline <id>` drops a pending request; nothing changes. `--json` prints `request`.
+
 ### `dockitchen search`
 
 `dockitchen search [<words>...] [--kind pack|plugin] [--all] [--refresh] [--no-tags]` finds packs and plugins in the

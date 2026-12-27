@@ -56,7 +56,10 @@
     var pb = el('a', null, 'Browse packs'); pb.href = '/settings/packs/browse';    // 0.7 (P12): find packs and plugins
     var find = el('p', null, 'Find reviewers, voices and templates others shared: ');
     find.append(pb, '.');
-    h.append(more, find);
+    var pk = el('a', null, 'Packs'); pk.href = '/settings/packs';       // 0.7: reviewers, voices and templates others share
+    var packs = el('p', null, 'Add, update or remove shared reviewers, voices and templates on the ');
+    packs.append(pk, ' page.');
+    h.append(more, packs, find);
     ph.append(h);
     return ph;
   }

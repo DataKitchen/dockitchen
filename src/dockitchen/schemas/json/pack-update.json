@@ -1,0 +1,217 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack update",
+ "description": "`dockitchen pack update [NAME ...] [--ref TAG] [--check] [--yes] --json`: each pack's newer version by the author's tags, its diff, and the update after a person's yes.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0
+   ],
+   "description": "0 done"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "packs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "tag": {
+      "type": "string",
+      "description": "the installed ref before the command"
+     },
+     "update": {
+      "type": "boolean",
+      "description": "a newer version is there"
+     },
+     "preview": {
+      "type": "object",
+      "description": "what the person read before saying yes",
+      "properties": {
+       "action": {
+        "enum": [
+         "add",
+         "update"
+        ]
+       },
+       "name": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string"
+       },
+       "ref": {
+        "type": "string"
+       },
+       "commit": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "licence": {
+        "type": "string"
+       },
+       "maintainer": {
+        "type": "string"
+       },
+       "files": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "path": {
+           "type": "string"
+          },
+          "size": {
+           "type": "integer",
+           "minimum": 0
+          }
+         },
+         "required": [
+          "path",
+          "size"
+         ]
+        },
+        "description": "every file of the pack"
+       },
+       "adds": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "the names it adds to the pickers (seo:reviewers/seo-editor)"
+       },
+       "warnings": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "from_ref": {
+        "type": "string"
+       },
+       "from_commit": {
+        "type": "string"
+       },
+       "added": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "removed": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "changed": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "diff": {
+        "type": "string",
+        "description": "an update's unified diff, cut at 200000 characters"
+       }
+      },
+      "required": [
+       "action",
+       "name",
+       "source",
+       "ref",
+       "commit",
+       "files",
+       "adds",
+       "warnings"
+      ]
+     },
+     "entry": {
+      "type": "object",
+      "description": "the pack's packs.lock entry",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string",
+        "description": "the repo it comes from"
+       },
+       "tag": {
+        "type": "string",
+        "description": "the ref asked for: a tag, branch, HEAD or commit"
+       },
+       "commit": {
+        "type": "string",
+        "description": "the commit that loads"
+       },
+       "approved_by": {
+        "type": "string",
+        "description": "the person who said yes"
+       },
+       "approved_at": {
+        "type": "string"
+       },
+       "requested_by": {
+        "type": "string",
+        "description": "the agent that asked, and for whom; empty when a person did it"
+       },
+       "used_by": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "the documents that used the pack (they keep their copies)"
+       }
+      },
+      "required": [
+       "name",
+       "source",
+       "tag",
+       "commit",
+       "approved_by",
+       "approved_at",
+       "requested_by"
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "tag",
+     "update"
+    ]
+   }
+  },
+  "updated": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the packs this command updated"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "packs",
+  "updated"
+ ]
+}
