@@ -160,7 +160,8 @@ DESTINATION = MyBlog
 - Without `upload_image`, a local image fails the publish with a clear message (put it at a public URL); set
   `local_images = "keep"` to send the paths as they are.
 - Without `change`, a republish makes a new post; without `take_down`, the destination has no Unpublish.
-- A publisher in a `plugins:` manifest says `drafts: true` in the manifest, so agents may publish drafts to it.
+- A publisher in a `plugins:` manifest says `drafts: true` in the manifest, so DocKitchen knows it can hold a draft
+  (with `publish: agents_live: false`, agents may publish only drafts, and only to a destination that holds them).
 
 The bundled `webhook` is built on the same base. A test can stand up a small fake service on `127.0.0.1` (not on a
 server, loopback is allowed): see `tests/fake_service.py` and `tests/test_destination_base.py` in the DocKitchen repo.
@@ -190,7 +191,7 @@ A package can ship a destination through the `dockitchen.plugins` entry-point gr
 defines `KIND = "destination"`, `NAME`, `API_VERSION = 1` and `DESTINATION`. The older `publishers: {name: file.py}`
 map still works (a function `name(doc, settings) -> PublishResult`); a name in that map wins over a `plugins:`
 manifest of the same name. Don't name a destination after a built-in (`file`, `command`, `webhook`, `website`,
-`local-site`): a built-in always wins, and the plugin is refused. On a server, an installed package runs only when the
+`local-site`, `wordpress`): a built-in always wins, and the plugin is refused. On a server, an installed package runs only when the
 server config's `plugins: allow:` names it.
 
 ## Check it
