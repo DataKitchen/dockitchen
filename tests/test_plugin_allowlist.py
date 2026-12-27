@@ -117,8 +117,10 @@ def test_the_server_sets_the_allowlist_for_itself_and_its_workers(tmp_path, monk
     path.write_text(yaml.safe_dump({"instance": "team", "plugins": {"allow": ["ghost"]}}))
     monkeypatch.setenv(allow.ENV, '["everything"]')          # a value left in the shell never loosens the config
     _install(monkeypatch, _ghost(), _ghost("wiki"))
-    server._set_plugins_env(server_config.load(argparse.Namespace(config=str(path))))
+    blocked = server._set_plugins_env(server_config.load(argparse.Namespace(config=str(path))))
     assert json.loads(backend_env.tuning()[allow.ENV]) == ["ghost"]          # workers inherit it through tuning
+    assert [(b["plugin"], b["package"], b["version"]) for b in blocked] == [("wiki", "dockitchen-ghost", "0.3.1")]
+    assert "not allowed on this server" in blocked[0]["reason"]             # for the audit log, once the db is up
     assert _EP.loaded == []                                                   # logging the blocked imports nothing
     laptop = tmp_path / "laptop.yaml"
     laptop.write_text(yaml.safe_dump({"instance": "me", "laptop": True, "single_user": True}))

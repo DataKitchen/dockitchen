@@ -43,7 +43,10 @@ ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_
            "totp_reset",
            # Packs (0.7, P13): an agent's request, and a person's add, update, remove or decline in the app. Each row
            # names the pack, its source, ref and commit; `requested_by` the agent when one asked.
-           "pack_requested", "pack_added", "pack_updated", "pack_removed", "pack_declined")
+           "pack_requested", "pack_added", "pack_updated", "pack_removed", "pack_declined",
+           # Plugins (0.7, P2): an installed plugin the server config's `plugins: allow:` blocked, one row per plugin at
+           # each start, with `plugin`, `package`, `version` and `reason`.
+           "plugin_blocked")
 # The OAuth server's own events (Task 18), kept as they were.
 OAUTH_ACTIONS = ("oauth_consent", "oauth_code_reuse", "oauth_refresh_reuse", "oauth_refresh_replayed",
                  "oauth_token_issued", "oauth_token_refreshed", "oauth_token_revoked")

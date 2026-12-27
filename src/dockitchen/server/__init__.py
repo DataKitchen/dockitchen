@@ -111,19 +111,37 @@ def _set_laptop_env(cfg: config_mod.ServerConfig) -> None:
     os.environ.update(laptop_env(cfg))
 
 
-def _set_plugins_env(cfg: config_mod.ServerConfig) -> None:
+def _set_plugins_env(cfg: config_mod.ServerConfig) -> list[dict]:
     """The installed plugins this server and its workers run (plugins/allow.py): DOCKITCHEN_PLUGINS_ALLOW, taken out
     first so a value in the shell cannot loosen the config. Each installed plugin it blocks is logged (never
-    imported)."""
+    imported), and returned ({plugin, package, version, reason}) for the audit log once the database is up."""
     import importlib.metadata
     from dockitchen.plugins import allow, registry
     os.environ.pop(allow.ENV, None)
     os.environ.update(config_mod.plugins_env(cfg))
     registry._reset()           # entry points read before this are read again, under the allowlist
+    blocked = []
     for ep in importlib.metadata.entry_points(group="dockitchen.plugins"):
-        reason = allow.refusal(ep.name, getattr(getattr(ep, "dist", None), "version", None))
+        dist = getattr(ep, "dist", None)
+        reason = allow.refusal(ep.name, getattr(dist, "version", None))
         if reason:
             LOG.warning("instance %s: plugin %s blocked: %s", cfg.instance, ep.name, reason)
+            blocked.append({"plugin": ep.name, "package": str(getattr(dist, "name", "") or ""),
+                            "version": str(getattr(dist, "version", "") or ""), "reason": reason})
+    return blocked
+
+
+def _audit_blocked_plugins(engine, blocked: list[dict]) -> None:
+    """One `plugin_blocked` audit row for each installed plugin the allowlist blocked at this start (P2: the startup
+    log line alone scrolls away). Never raises: audit.record logs a failed write."""
+    if not blocked:
+        return
+    from sqlalchemy.orm import Session
+
+    from dockitchen.server import audit
+    with Session(engine) as s:
+        for b in blocked:
+            audit.record(s, "plugin_blocked", None, **b)
 
 
 def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
@@ -133,7 +151,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
     caller something to close (closing twice is safe)."""
     from dockitchen.server import db, dbupgrade, pg, statedir
     os.environ["DOCKITCHEN_SERVER"] = "1"
-    _set_plugins_env(cfg)       # before anything reads the registry: a blocked plugin is never imported
+    blocked = _set_plugins_env(cfg)     # before anything reads the registry: a blocked plugin is never imported
     config_mod.validate(cfg)
     if cfg.code_approval == "off":      # the server's own trust gate, and every worker through env.tuning()
         os.environ.update(config_mod.trust_env(cfg))
@@ -163,6 +181,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
         engine = db.init_engine(uri)
         undo.callback(engine.dispose)
         dbupgrade.upgrade(engine)
+        _audit_blocked_plugins(engine, blocked)     # the database is up: the plugins blocked above, in the audit log
         from dockitchen.server import drain
         if drain.clear_mark(engine):        # an upgrade ends with a restart: the drain it began is over
             LOG.warning("instance %s: cleared the drain mark left from before this start; jobs are claimed again",
