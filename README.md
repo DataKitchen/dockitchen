@@ -8,17 +8,29 @@
 [![License](https://img.shields.io/github/license/DataKitchen/dockitchen)](https://github.com/DataKitchen/dockitchen/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DataKitchen/dockitchen/badge)](https://scorecard.dev/viewer/?uri=github.com/DataKitchen/dockitchen)
 
-Yes, this is an AI writing machine. Here's what keeps it from producing slop.
+Hand five people the same AI and you get five voices. DocKitchen gives your team one.
 
-DocKitchen is for teams that have to publish a lot, in one voice, and stand behind every piece. You start a
-document from a template. An AI drafts it in your voice. A panel of AI reviewers marks it up, a meta-reviewer
-proposes which points matter, and a person decides which ones get applied. Every prompt, draft and review is kept in
-Git, so you can see how any page was made, try another version, or replay the whole document.
+![The DocKitchen web app: on the left, the canvas draws the flow from the draft through three AI reviewers and the meta-reviewer's picks to the next draft; on the right, the draft reads as the finished post](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/hero-canvas.png)
+
+Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
+That's what DocKitchen is for. The AI does the reading. A person makes the call.
+
+- Your house style, a template for each kind of page and a panel of AI reviewers live in one workspace. Every draft
+  starts from the same rules, whoever asked for it.
+- A meta-reviewer proposes which review points matter. You switch points on or off and press Rebuild.
+- Every brief, prompt, draft and review is a commit in Git. Open any page and see how it was made, branch a new
+  version from any step, or replay the whole document.
+- It runs on your laptop or a team server, publishes to WordPress and Ghost, and works from Claude Code over MCP.
+- Plugins add steps, destinations and model backends. Packs share voices, reviewers and templates with other teams.
+
+It's for marketing and content teams, docs writers, and solo bloggers who want AI help without AI slop.
+
+DocKitchen is open source (Apache 2.0) and young. Try it and tell us what breaks: open an
+[issue](https://github.com/DataKitchen/dockitchen/issues), start a
+[discussion](https://github.com/DataKitchen/dockitchen/discussions), or write to dockitchen@datakitchen.io.
 
 [Why we built it](https://datakitchen.github.io/dockitchen/explanation/why-we-built-it/): one voice, one style and one
 set of checks for a whole team writing with AI.
-
-![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
 
 ## Try it in five minutes
 
@@ -111,6 +123,14 @@ beside any paragraph, add an image, and press Rebuild for a new version.
 And some of you want to see what happened underneath. The canvas draws every step that built a document as a graph:
 each model call, its prompt, each review and the version it made. Don't like where it went? Branch from any step and
 try another version.
+
+## How a document is made
+
+You start from a template and a few lines of notes. An AI drafts it in your voice. Reviewers read the draft, the
+meta-reviewer picks points, you choose which go in, and the next draft is built from exactly that list. Round after
+round, the canvas draws every step:
+
+![A document's flow in the DocKitchen web app: a draft, three reviewers, the meta-reviewer's picks, and the revised draft](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/flow.png)
 
 ## Links
 

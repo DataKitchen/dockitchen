@@ -185,8 +185,9 @@ def confirm(question: str) -> bool:
 
 
 def person(question: str) -> bool:
-    """A person asked: the app's button (ENV), or a yes at the terminal's prompt. False for everything else."""
-    return person_asked() or (can_prompt() and ask(question))
+    """A person asked: the app's button (ENV), or a yes at the terminal's prompt (or `--yes`, YES_ENV, given at a
+    terminal). False for everything else."""
+    return person_asked() or (can_prompt() and confirm(question))
 
 
 def person_env() -> dict[str, str]:
@@ -221,17 +222,20 @@ def as_draft(settings: dict) -> dict:
 
 
 def effective_draft(publisher: str, settings: dict | None, dest=None) -> bool:
-    """Will this publish make a draft? The settings' own `draft` when they say yes or no; otherwise the destination's
-    default: a ServiceDestination (Ghost, WordPress) makes a draft unless told `draft: false`, one that holds no drafts
-    (a webhook) never does, and the rest (the website destinations, a `publishers:` function) publish live. `dest` is
-    the loaded destination when the caller has it; otherwise only a built-in or installed one is asked (a class
-    trusted by install): a workspace's own publisher file is never loaded or run to ask."""
+    """Will this publish make a draft? Never for a destination known to hold no drafts (a webhook: what it sends goes
+    out live, whatever `draft` says); otherwise the settings' own `draft` when they say yes or no; otherwise the
+    destination's default: a ServiceDestination (Ghost, WordPress) or a `plugins:` manifest with `drafts: true` makes a
+    draft unless told `draft: false`, and the rest (the website destinations, a `publishers:` function) publish live.
+    `dest` is the loaded destination when the caller has it; otherwise only a built-in or installed one is asked (a
+    class trusted by install) or a manifest read: a workspace's own publisher file is never loaded or run to ask."""
     settings = settings or {}
+    if dest is None:
+        dest = _trusted_destination(publisher)
+    if dest is not None and getattr(dest, "drafts", False) is not True:
+        return False
     said = flag(settings.get("draft"))
     if said is not None:
         return said
-    if dest is None:
-        dest = _trusted_destination(publisher)
     fn = getattr(dest, "is_draft", None)
     if callable(fn):
         try:
@@ -243,17 +247,33 @@ def effective_draft(publisher: str, settings: dict | None, dest=None) -> bool:
 
 def with_default(publisher: str, settings: dict | None, dest=None) -> dict:
     """`settings` with `draft: "true"` when this publish makes a draft by its destination's default
-    (`effective_draft`) and the settings do not say; else the settings as they are. For the gate's questions and
-    checks (`check`, the audit row's `draft`): what the destination will really do."""
+    (`effective_draft`) and the settings do not say, and `draft: "false"` when they say a draft that the destination
+    cannot hold (a webhook); else the settings as they are. For the gate's questions and checks (`check`, the audit
+    row's `draft`): what the destination will really do."""
     settings = dict(settings or {})
-    if flag(settings.get("draft")) is None and effective_draft(publisher, settings, dest):
+    said, will = flag(settings.get("draft")), effective_draft(publisher, settings, dest)
+    if said is None and will:
         return as_draft(settings)
+    if said is True and not will:
+        return {**settings, "draft": "false"}
     return settings
 
 
+class _Manifest:
+    """What a `plugins:` manifest says of its destination, read as data (its module is never run to ask): `drafts:
+    true` means it holds drafts and, like a ServiceDestination, makes one unless told `draft: false`."""
+
+    def __init__(self, data: dict):
+        self.drafts = data.get("drafts") is True
+
+    def is_draft(self, settings: dict) -> bool:
+        return self.drafts and flag(settings.get("draft")) is not False
+
+
 def _trusted_destination(publisher: str):
-    """The destination object of a built-in or installed destination named `publisher`, or None (a `publishers:` map
-    entry that no built-in shadows, a `plugins:` manifest's file, or none at all: those are workspace code)."""
+    """The destination object of a built-in or installed destination named `publisher`, what a `plugins:` manifest
+    says (`_Manifest`), or None (a `publishers:` map entry that no built-in shadows, or none at all: workspace code is
+    never run to ask)."""
     try:
         from dockitchen.plugins import registry
         from dockitchen.publishers import map_entry
@@ -263,7 +283,7 @@ def _trusted_destination(publisher: str):
     except Exception:  # noqa: BLE001 - a destination that cannot be found has no default to give
         return None
     if isinstance(obj, dict):
-        return None
+        return _Manifest(obj)
     try:
         return obj() if isinstance(obj, type) else obj
     except Exception:  # noqa: BLE001
@@ -305,11 +325,13 @@ def _declares_drafts(path: Path) -> bool:
     return False
 
 
-def live_record(doc: str, key: str) -> dict | None:
-    """The published.json entry `key` of `doc` when it is a live post (not unpublished, not a draft), else None."""
+def live_record(doc: str, key: str, target: str | None = None) -> dict | None:
+    """The published.json entry `key` of `doc` when it is a live post (not unpublished, not a draft), else None; with
+    `target`, never an entry that records another destination (`target`: a post in a service, 0.7 review)."""
     from dockitchen.unpublish import _read, is_live
     rec = _read(doc).get(key)
-    if isinstance(rec, dict) and is_live(rec) and rec.get("draft") is not True:
+    if isinstance(rec, dict) and is_live(rec) and rec.get("draft") is not True \
+            and (target is None or (rec.get("target") or target) == target):
         return rec
     return None
 
@@ -339,9 +361,31 @@ def record_key(publisher: str, target: str, settings: dict) -> str:
 
 
 def _over_live(doc: str, target: str, publisher: str, resolved: dict, document=None) -> bool:
-    """Would this publish change something live: this document's live post there, or a live page in its place?"""
-    return (live_record(doc, record_key(publisher, target, resolved)) is not None
+    """Would this publish change something live: this document's live post there (a post in a service is kept per
+    destination, service.key; a 0.7 pre-release kept it under record_key), or a live page in its place?"""
+    from dockitchen.publishers import service
+    return (live_record(doc, record_key(publisher, target, resolved), target) is not None
+            or live_record(doc, service.key(publisher, target, resolved), target) is not None
             or live_page(publisher, document, resolved) is not None)
+
+
+def draft_refused(label: str) -> str:
+    """A draft over a live post on a destination whose `change` always refuses one (WordPress, Ghost): said at once,
+    with no question first (0.7 review)."""
+    return (f"This document is live on {label}, and a draft publish would take it off the site. Publish it live "
+            "(draft: false) to change the live post, or Unpublish it first.")
+
+
+def _refuses_draft_over_live(publisher: str) -> bool:
+    return getattr(_trusted_destination(publisher), "refuses_draft_over_live", False) is True
+
+
+def _draft_in_place(doc: str, label: str, publisher: str, question: str) -> bool:
+    """A person at a terminal asked to put a draft in a live post's place (`confirm`: `--yes` answers); Refused at
+    once where the destination would refuse it anyway."""
+    if _refuses_draft_over_live(publisher):
+        raise Refused(draft_refused(label))
+    return confirm(question)
 
 
 def draft_over_live(label: str) -> str:
@@ -381,7 +425,8 @@ def check(doc: str, target: str, label: str, publisher: str, asked: dict | None,
     if agents_live() and at_terminal():
         draft = is_draft(resolved)
         if not draft or _over_live(doc, target, publisher, resolved, document):
-            if not confirm(question if not draft else f"{doc} is live on {label}: put this draft in its place?"):
+            in_place = f"{doc} is live on {label}: put this draft in its place?"
+            if not (confirm(question) if not draft else _draft_in_place(doc, label, publisher, in_place)):
                 raise Refused(DECLINED)
         return True
     if agents_live():
@@ -391,8 +436,9 @@ def check(doc: str, target: str, label: str, publisher: str, asked: dict | None,
         return True
     draft = is_draft(resolved)
     over_live = _over_live(doc, target, publisher, resolved, document)
-    if (not draft or over_live) and can_prompt():
-        if ask(question if not draft else f"{doc} is live on {label}: put this draft in its place?"):
+    if (not draft or over_live) and can_prompt():      # a person at a terminal; `--yes` answers for a script
+        in_place = f"{doc} is live on {label}: put this draft in its place?"
+        if confirm(question) if not draft else _draft_in_place(doc, label, publisher, in_place):
             return True
     problem = agent_problem(doc, target, label, publisher, asked, resolved, document)
     if problem:

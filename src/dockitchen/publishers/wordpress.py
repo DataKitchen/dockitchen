@@ -36,7 +36,8 @@ What it sends:
 - a republish: `GET /wp/v2/posts/<id>?context=edit` for the post's state in WordPress, then `POST /wp/v2/posts/<id>`
   with the same, over the post published.json names; a post deleted in WordPress is made again. A draft publish over
   a post that is live in WordPress (`publish`, `future` or `private`) is refused rather than taking it off the site,
-  and a live republish of a scheduled post (`future`) keeps it scheduled unless the publish says `publish_now: true`;
+  and a live republish of a scheduled post (`future`) keeps it scheduled, and of a private one keeps it private, unless
+  the publish says `publish_now: true`;
 - Unpublish: the same GET, then `DELETE /wp/v2/posts/<id>` (to the trash), `DELETE ...?force=true` (deleted), or
   `POST /wp/v2/posts/<id>` with `status: draft`. A post live in WordPress that DocKitchen recorded as a draft is taken
   down only as a live post would be (ServiceDestination.live_takedown).
@@ -108,6 +109,7 @@ def _pid(record: dict) -> str:
 class WordPressDestination(ServiceDestination):
     name = "wordpress"
     service = "WordPress"
+    refuses_draft_over_live = True      # `change` refuses a draft over a live post: nobody is asked first
     secret_required = True
     secret_help = "the name of the key that holds the user's application password (on a server, a PUBLISH_* variable)"
     CONTRACT_SETTINGS = {"url": "https://blog.example.com/", "user": "dockitchen", "secret": "PUBLISH_WORDPRESS"}
@@ -277,8 +279,8 @@ class WordPressDestination(ServiceDestination):
             raise ValueError(f"wordpress: the post is {state} on WordPress, and a draft publish would take it off the "
                              f"site. Publish it live (draft: false) to change the live post, or Unpublish it first")
         body = self._body(client, post, settings)
-        if state == "future" and not post.draft and not _flag(settings.get("publish_now")):
-            body["status"] = "future"           # still scheduled: publish_now: true publishes it now
+        if state in ("future", "private") and not post.draft and not _flag(settings.get("publish_now")):
+            body["status"] = state      # still scheduled, still private: publish_now: true makes it public now
         return self._remote(client, self._call(client, "POST", f"posts/{pid}", settings, body, what="change posts"))
 
     def take_down(self, client: Client, record: dict, settings: dict) -> Remote:
