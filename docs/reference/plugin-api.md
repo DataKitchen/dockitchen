@@ -1,12 +1,30 @@
 # Plugin API
 
-DocKitchen has three kinds of plugin: a **backend** (where model calls go), a **step** (a program that works on a
-document) and a **destination** (where a finished document goes). No stability promise before 1.0: `api_version` is
-the integer `1` for every plugin in this release, and the loader refuses any other value with a message that names the
-plugin and both versions.
+DocKitchen has five kinds of plugin, and one registry, one entry-point group and one manifest schema cover them all:
+
+| Kind | What it is | Its object | Built in |
+| --- | --- | --- | --- |
+| `backend` | where model calls go | a backend class | `claude-cli`, `anthropic`, `litellm`, `codex-cli`, `fake` |
+| `step` | a program that works on a document | a step manifest | `word-count`, `remove-element`, `run-sql-examples`, `link-check`, `hero-placeholder` |
+| `destination` | where a finished document goes | a destination class or object | `file`, `command`, `webhook`, `website`, `local-site` |
+| `image_maker` | what draws the picture for an `image` step | an image maker class or object | `none` |
+| `notifier` | how a notification rule's message is shaped | a notifier class or object | `slack`, `webhook` |
 
 Plugins run with your full privileges, like `pip install`. See
 [SECURITY.md](https://github.com/DataKitchen/dockitchen/blob/main/SECURITY.md).
+
+## Versions
+
+This release runs plugin API version **1** (`dockitchen.plugins.registry.API_VERSION`). A plugin says which versions it
+supports in one of two ways:
+
+- `api`: a range, such as `">=1,<2"`. Clauses are joined by commas; each is an optional operator (`>=`, `<=`, `==`,
+  `!=`, `>`, `<`; none means `==`) and a whole number.
+- `api_version`: the older form, one exact version (`1`). It still loads.
+
+A plugin needs at least one; when it gives both, both must hold. The loader refuses a plugin whose versions leave out
+the one it runs, with a message that names the plugin and both versions, for example `plugin 'ghost': it supports
+plugin API >=2,<3; this dockitchen runs plugin API 1`. No stability promise before DocKitchen 1.0.
 
 ## The registry
 
@@ -17,19 +35,25 @@ A plugin comes from one of four places. When two plugins have the same kind and 
 3. an installed package, through the `dockitchen.plugins` entry-point group (`entry-point:<package>`)
 4. the code that ships with DocKitchen (`bundled`)
 
+A `plugins:` map takes only step and destination manifests. A backend, an image maker or a notifier is code the
+DocKitchen process imports, so it comes only as an installed package or built in; a `plugins:` manifest of one of
+those kinds is refused.
+
 For destinations, a name in the older `publishers:` map wins over the `plugins:` manifests; `dockitchen plugins` lists
 it as `destination <name> publishers:<path>` and the plugin it beats as shadowed.
 
-A plugin that fails to load (a bad manifest, the wrong `api_version`, an import error) never blocks a valid one of the
-same name further down: the lower one is used and the broken one is listed under `refused:`. If nothing valid is left,
-the error names each refused candidate.
+A plugin that fails to load (a bad manifest, a plugin API outside its range, an import error) never blocks a valid one
+of the same name further down: the lower one is used and the broken one is listed under `refused:`. If nothing valid
+is left, the error names each refused candidate.
 
-`dockitchen plugins` prints one line per winning plugin (`<kind> <name> <source>`), then `shadowed:` (what lost, and to
-whom) and `refused:` (what failed, and why). `--json` prints `{plugins, shadowed, refused}`.
+`dockitchen plugins` prints one line per winning plugin of every kind (`<kind> <name> <source>`), then `shadowed:` (what
+lost, and to whom) and `refused:` (what failed, and why). `--json` prints `{plugins, shadowed, refused}`; each plugin
+row has `kind`, `name`, `source`, `api_version` (the version it runs under) and `api` (what it declared: its range,
+else its `api_version`; empty for built-in code).
 
-Python: `dockitchen.plugins.registry` has `API_VERSION`, `find(kind, name)` (raises `PluginError`),
-`all_plugins(kind=None)`, `shadowed()`, `refused()` and `register_bundled(kind, name, obj)`. `Plugin` has `name`, `kind`,
-`api_version`, `source` and `obj`.
+Python: `dockitchen.plugins.registry` has `API_VERSION`, `KINDS`, `find(kind, name)` (raises `PluginError`),
+`all_plugins(kind=None)`, `shadowed()`, `refused()`, `register_bundled(kind, name, obj)`, `api_problem(text)` and
+`api_accepts(text)`. `Plugin` has `name`, `kind`, `api_version`, `source`, `obj` and `api`.
 
 ## Entry points
 
@@ -37,10 +61,11 @@ A package exposes a plugin in the group `dockitchen.plugins`. The entry point lo
 
 | Name | Value |
 | --- | --- |
-| `KIND` | `"backend"`, `"step"` or `"destination"` |
+| `KIND` | `"backend"`, `"step"`, `"destination"`, `"image_maker"` or `"notifier"` |
 | `NAME` | the plugin's name |
-| `API_VERSION` | `1` |
-| `BACKEND`, `STEP` or `DESTINATION` | a backend class, a step manifest dict, or a destination class or object |
+| `API` | the range of plugin API versions it supports, such as `">=1,<2"` |
+| `API_VERSION` | the older form: `1`. Give `API`, `API_VERSION` or both |
+| `BACKEND`, `STEP`, `DESTINATION`, `IMAGE_MAKER` or `NOTIFIER` | a backend class, a step manifest dict, or a destination, image maker or notifier class or object |
 
 ```toml
 [project.entry-points."dockitchen.plugins"]
@@ -50,15 +75,17 @@ wiki = "my_package.wiki_destination"
 ## Manifest
 
 A step or destination plugin in a workspace or pack is a `plugin.yaml` file named in `plugins:`. The fields are
-published as [manifest.schema.json](schemas/manifest.schema.json).
+published as [manifest.schema.json](schemas/manifest.schema.json), one schema for every kind (its `kind` takes all
+five, for a package that describes its plugin in a manifest; a `plugins:` map loads only a step or a destination).
 
 | Field | Kind | Meaning |
 | --- | --- | --- |
-| `api_version` | both | required; the integer `1` |
-| `kind` | both | required; `step` or `destination` |
-| `name` | both | the plugin's name (the `plugins:` key is the name that counts) |
-| `description` | both | one line |
-| `owner` | both | who maintains it |
+| `api` | all | the plugin API versions it supports, as a range such as `">=1,<2"` (see [Versions](#versions)) |
+| `api_version` | all | the older form: the integer `1`. Give `api`, `api_version` or both |
+| `kind` | all | required; `backend`, `step`, `destination`, `image_maker` or `notifier` |
+| `name` | all | the plugin's name (the `plugins:` key is the name that counts) |
+| `description` | all | one line |
+| `owner` | all | who maintains it |
 | `command` | step | required; the argv, a non-empty list. `"{python}"` is the interpreter running DocKitchen; an entry naming a file in the manifest's folder becomes its path |
 | `files` | step | files, relative to the manifest's folder, hashed with the manifest into the step's `code` input, so a change reruns the step |
 | `secrets` | step | the environment variable names of the only keys the step sees |
@@ -74,9 +101,10 @@ folder changes.
 
 Image assets: after a step, an image element whose path is one of the step's saved assets (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) is copied to `images/out/<doc>-<first 10 hex of the file's sha256>.<ext>` in the document's folder and repointed there, so the picture survives `build/` and is committed. Other assets stay in the run folder.
 
-### Image makers
+### The Make image setting
 
-The app's **Make image** runs the document's image maker: the step plugin named by the template's top-level
+The `image_maker:` setting is older than the `image_maker` plugin kind and works as it did: it names a **step**
+plugin. The app's **Make image** runs the document's image maker: the step plugin named by the template's top-level
 `image_maker:`, else by `defaults.image_maker` (workspace file or org pack), either as the plugin's name or as
 `{plugin: <name>, params: {...}}`. It adds a plugin step and runs it; the maker reads every param in `ctx.params`:
 
@@ -161,6 +189,37 @@ members (`dockitchen.publishers.Destination`):
 with `section: posts`, which also rebuilds the site that `dockitchen start` serves at `/site/`). See
 [write a destination](../how-to/write-a-destination.md).
 
+## Image maker
+
+An image maker draws the picture for an `image` step: the step's `backend: images/<name>` names it (`images/none`
+when unset). It is a class (built with no arguments) or an object (`dockitchen.backends.images`):
+
+| Member | Meaning |
+| --- | --- |
+| `name` | its name |
+| `generate(prompt, start_image, out_path) -> ImageResult` | writes the picture to `out_path` (a PNG path in the step's run folder) and returns `ImageResult(path, record)`; `record` is a dict kept in the run's log. `start_image` is the current picture to work from, or `None` |
+
+When it cannot make a picture it raises `NoImageBackend` with the reason; the step stops and the image stays a
+placeholder. `dockitchen check-replay` runs only `none`. The built-in `none` never makes one. Not to be confused with
+[the Make image setting](#the-make-image-setting), which names a step plugin.
+
+## Notifier
+
+A notifier shapes the message a [`notify:` rule](workspace-file.md#notify) sends: the rule's `kind` names it. It is
+a class (built with no arguments) or an object with:
+
+| Member | Meaning |
+| --- | --- |
+| `name` | its name |
+| `body(event, payload) -> dict` | the JSON object to send. `payload` is `{event, doc, step, by, text}` plus `comment` or `publish` |
+
+DocKitchen does the rest, whoever wrote the notifier: it reads the URL from the rule's `secret`, POSTs the body there
+without following redirects, and keeps every part of the URL out of messages. The notifier never sees the URL. A
+notifier that raises, or returns anything but a JSON object, makes that rule's send fail with a warning, like any
+failed send. The built-in `slack` sends `{"text": ...}` with Slack's `<...>` markup escaped; `webhook` sends the
+payload. A rule's `kind` may name a built-in or an installed notifier; anything else is refused when the workspace
+file (or a server's config) loads.
+
 ## Backend
 
 A backend is registered as a zero-argument callable that returns a backend: a class with a no-argument constructor
@@ -181,9 +240,9 @@ stops with the message. Keys: `dockitchen.keys.get(name)` (environment, then key
 
 ## Contract checks
 
-`dockitchen plugin check <name> [--kind backend|step|destination]` and `dockitchen.testing.contract` run a plugin
-against its contract. The checks make no model or network call, and each returns a list of problems (empty: it
-passes), so a third party can use them in its own tests:
+`dockitchen plugin check <name> [--kind backend|step|destination|image_maker|notifier]` and
+`dockitchen.testing.contract` run a plugin against its contract. The checks make no model or network call, and each
+returns a list of problems (empty: it passes), so a third party can use them in its own tests:
 
 ```python
 from dockitchen.testing import contract
@@ -191,6 +250,8 @@ from dockitchen.testing import contract
 assert contract.check_step("my-step") == []
 assert contract.check_destination("wiki") == []
 assert contract.check_backend("my-backend") == []
+assert contract.check_image_maker("my-painter") == []
+assert contract.check_notifier("teams") == []
 ```
 
 - **backend**: it loads and builds; `check()` returns `(status, reason)`; a bundled backend's `complete()` is also run
@@ -203,6 +264,11 @@ assert contract.check_backend("my-backend") == []
   `contract_settings` in the manifest), `validate` must accept them and `publish(doc, settings, dry_run=True)` must leave
   a temporary workspace and working folder unchanged. Without them the dry run is not exercised, and `contract.notes(name)`
   says so; that is not a failure.
+- **image_maker**: it builds and has a `generate` that takes `(prompt, start_image, out_path)`. A built-in maker is also
+  run once into a temporary folder: it must return an `ImageResult` whose file exists, or raise `NoImageBackend`. An
+  installed maker may call a paid service, so its `generate` is not run, and `contract.notes(name)` says so.
+- **notifier**: it builds and `body(event, payload)` returns a JSON object for a sample payload of every event. The
+  check sends nothing.
 
 ## Schemas
 

@@ -22,10 +22,17 @@ network call:
   under their common temporary parent exactly as it was. A destination with no contract settings cannot have its
   dry run exercised (real settings make it refuse before it writes anything); `notes()` says so, and it is not a
   failure. The check cannot see writes outside that temporary parent.
+- image_maker: it builds and has `generate(prompt, start_image, out_path)` that takes those three arguments. A bundled
+  maker is also run once, into a temporary folder: it must return an ImageResult whose file exists, or raise
+  NoImageBackend. Any other maker may call a paid service, so its `generate` is not run; `notes()` says so.
+- notifier: it builds and `body(event, payload)` returns a JSON object for a sample payload of every event (a pure
+  function: the check sends nothing).
 """
 from __future__ import annotations
 
 import contextlib
+import inspect
+import json
 import os
 import secrets
 import tempfile
@@ -158,9 +165,15 @@ def _contract_settings(plugin, dest) -> dict | None:
 
 
 def notes(name: str, kind: str | None = None) -> list[str]:
-    """What the checks could not exercise (not failures): a destination with no contract settings."""
+    """What the checks could not exercise (not failures): a destination with no contract settings, an image maker
+    that is not bundled (its generate is not run)."""
     out = []
     for k in [kind] if kind else registry.KINDS:
+        if k == "image_maker":
+            plugin, _ = _find("image_maker", name)
+            if plugin is not None and plugin.source != "bundled":
+                out.append(f"image_maker {name}: generate() not run (it may call a paid service); only its shape "
+                           f"was checked")
         if k == "destination":
             plugin, _ = _find("destination", name)
             if plugin is None:
@@ -226,7 +239,89 @@ def check_destination(name: str) -> list[str]:
     return problems
 
 
-CHECKS = {"backend": check_backend, "step": check_step, "destination": check_destination}
+def _built(kind: str, name: str, plugin) -> tuple[object, list[str]]:
+    try:
+        return (plugin.obj() if isinstance(plugin.obj, type) else plugin.obj), []
+    except Exception as e:  # noqa: BLE001
+        return None, [f"{kind} {name}: could not be built: {type(e).__name__}: {e}"]
+
+
+def _takes(fn, n: int) -> bool:
+    """Can `fn` be called with `n` positional arguments?"""
+    try:
+        inspect.signature(fn).bind(*range(n))
+    except TypeError:
+        return False
+    except ValueError:      # no signature to read (a builtin): give it the benefit of the doubt
+        return True
+    return True
+
+
+def check_image_maker(name: str) -> list[str]:
+    plugin, problems = _find("image_maker", name)
+    if plugin is None:
+        return problems
+    maker, problems = _built("image_maker", name, plugin)
+    if maker is None:
+        return problems
+    gen = getattr(maker, "generate", None)
+    if not callable(gen) or not _takes(gen, 3):
+        return [f"image_maker {name}: it has no generate(prompt, start_image, out_path)"]
+    if plugin.source != "bundled":
+        return problems
+    from dockitchen.backends.images import ImageResult, NoImageBackend
+    with tempfile.TemporaryDirectory(prefix="dockitchen-contract-") as tmp:
+        out = Path(tmp) / "img-contract.png"
+        try:
+            res = gen("A contract check picture.", None, out)
+        except NoImageBackend:
+            return problems
+        except Exception as e:  # noqa: BLE001
+            return [f"image_maker {name}: generate() raised {type(e).__name__}: {e} (only NoImageBackend may say it "
+                    f"cannot make one)"]
+        if not isinstance(res, ImageResult) or not isinstance(res.record, dict) or not Path(res.path).is_file():
+            problems.append(f"image_maker {name}: generate() must return an ImageResult(path, record) whose file "
+                            f"exists, got {res!r}")
+    return problems
+
+
+def _sample_payload(event: str) -> dict:
+    from dockitchen import notify
+    comment = {"id": "c1", "kind": "request" if event == "request" else "comment", "body": "Please look at p2.",
+               "assignees": ["reviewer"], "mentions": ["reviewer"]}
+    if event in ("request", "mention"):
+        return notify.payload(event, "contract-doc", "s002", "writer", comment=comment)
+    if event in ("publish", "publish_failed"):
+        return notify.payload(event, "contract-doc", "s002", "writer", publish={
+            "target": "file", "path": "out/contract-doc.md", "error": "answered 500" if event == "publish_failed" else None})
+    return {"event": event, "doc": None, "step": None, "by": None, "text": f"DocKitchen: a contract check {event}"}
+
+
+def check_notifier(name: str) -> list[str]:
+    plugin, problems = _find("notifier", name)
+    if plugin is None:
+        return problems
+    obj, problems = _built("notifier", name, plugin)
+    if obj is None:
+        return problems
+    body = getattr(obj, "body", None)
+    if not callable(body) or not _takes(body, 2):
+        return [f"notifier {name}: it has no body(event, payload)"]
+    from dockitchen import notify
+    for event in notify.EVENTS:
+        try:
+            out = body(event, _sample_payload(event))
+            json.dumps(out)
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"notifier {name}: body({event!r}, payload) failed or is not JSON: {type(e).__name__}: {e}")
+            continue
+        if not isinstance(out, dict):
+            problems.append(f"notifier {name}: body({event!r}, payload) must return a JSON object, got {out!r}")
+    return problems
+
+
+CHECKS = {"backend": check_backend, "step": check_step, "destination": check_destination,
+          "image_maker": check_image_maker, "notifier": check_notifier}
 
 
 def check(name: str, kind: str | None = None) -> list[str]:

@@ -14,9 +14,12 @@ from dockitchen.plugins.registry import API_VERSION, Plugin, PluginError
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    from dockitchen import publishers, steps_bundled
+    from dockitchen import notify, publishers, steps_bundled
+    from dockitchen.backends import images
     monkeypatch.setattr(steps_bundled, "register", lambda: None)      # these tests count plugins: no bundled steps
     monkeypatch.setattr(publishers, "register", lambda: None)         # ... and no bundled destinations
+    monkeypatch.setattr(images, "register", lambda: None)             # ... image makers
+    monkeypatch.setattr(notify, "register", lambda: None)             # ... or notifiers
     saved = dict(registry._bundled)
     registry._bundled.clear()
     registry._reset()
@@ -133,7 +136,7 @@ def test_plugins_command_shows_source_and_shadowed(monkeypatch, capsys):
     assert cli.main(["plugins", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert {"kind": "step", "name": "shout", "source": "entry-point:acme-plugins",
-            "api_version": 1} in data["plugins"]
+            "api_version": 1, "api": "1"} in data["plugins"]
     assert data["shadowed"][0]["name"] == "shout"
 
 
@@ -144,10 +147,12 @@ def test_manifest_schema_rejects_missing_api_version(tmp_workspace):
     registry._reset()
     with pytest.raises(PluginError) as e:
         registry.find("step", "shout")
-    assert "api_version" in str(e.value)
+    assert "api_version" in str(e.value) and "api (a range" in str(e.value)       # 0.7: either form, one required
     sch = json.loads((registry.SCHEMAS / "manifest.schema.json").read_text())
-    assert templates_lib.check_schema({"kind": "step"}, sch, "manifest") == ["manifest: missing api_version"]
+    assert templates_lib.check_schema({}, sch, "manifest") == ["manifest: missing kind"]
     assert templates_lib.check_schema({"api_version": 1, "kind": "step"}, sch, "manifest") == []
+    assert templates_lib.check_schema({"api": ">=1,<2", "kind": "notifier"}, sch, "manifest") == []
+    assert templates_lib.check_schema({"api": "one", "kind": "step"}, sch, "manifest") != []
     json.loads((registry.SCHEMAS / "findings.schema.json").read_text())
 
 
@@ -221,5 +226,6 @@ def test_plugins_command_shows_a_publishers_map_entry_winning(tmp_workspace, cap
     assert f"  destination file bundled (shadowed by {pub})" in out
     assert cli.main(["plugins", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert {"kind": "destination", "name": "file", "source": pub, "api_version": API_VERSION} in data["plugins"]
+    assert {"kind": "destination", "name": "file", "source": pub, "api_version": API_VERSION,
+            "api": ""} in data["plugins"]
     assert [(s["source"], s["shadows"]["source"]) for s in data["shadowed"]] == [(pub, "bundled")]

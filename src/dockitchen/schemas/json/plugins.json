@@ -13,7 +13,9 @@
       "enum": [
        "backend",
        "step",
-       "destination"
+       "destination",
+       "image_maker",
+       "notifier"
       ]
      },
      "name": {
@@ -24,6 +26,10 @@
      },
      "api_version": {
       "type": "integer"
+     },
+     "api": {
+      "type": "string",
+      "description": "what the plugin declared: its api range, else its api_version; empty for built-in code"
      }
     },
     "required": [
@@ -45,7 +51,9 @@
         "enum": [
          "backend",
          "step",
-         "destination"
+         "destination",
+         "image_maker",
+         "notifier"
         ]
        },
        "name": {
@@ -56,6 +64,10 @@
        },
        "api_version": {
         "type": "integer"
+       },
+       "api": {
+        "type": "string",
+        "description": "what the plugin declared: its api range, else its api_version; empty for built-in code"
        }
       },
       "required": [
@@ -75,7 +87,9 @@
           "enum": [
            "backend",
            "step",
-           "destination"
+           "destination",
+           "image_maker",
+           "notifier"
           ]
          },
          "name": {
@@ -86,6 +100,10 @@
          },
          "api_version": {
           "type": "integer"
+         },
+         "api": {
+          "type": "string",
+          "description": "what the plugin declared: its api range, else its api_version; empty for built-in code"
          }
         },
         "required": [

@@ -2,6 +2,18 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- New: **five plugin kinds, one registry, the api range** (0.7 P1). Image makers and notifiers are plugin kinds now,
+  next to backends, steps and destinations, in the same registry, `dockitchen.plugins` entry-point group and manifest
+  schema. The built-in `none` image maker and the `slack` and `webhook` notifiers are bundled plugins, so an installed
+  package can add an image maker (for an `image` step's `backend: images/<name>`) or a notifier (a `notify:` rule's
+  `kind`). Existing `image_maker:` settings and `kind: slack` rules work as before. A plugin can declare the plugin
+  API versions it supports as a range (`api: ">=1,<2"`, or `API` in an entry-point module); `api_version: 1` still
+  loads, and a plugin outside its range is refused with a message naming it and both versions. `dockitchen plugins`
+  (and `--json`, with a new `api` field) lists all five kinds, and `dockitchen plugin check` has contract checks for
+  the two new ones.
+
 ## 0.6.4 (2026-12-26)
 
 - New: **a publish that stopped shows why.** When a publish job fails, the Publish box's history shows "Did not

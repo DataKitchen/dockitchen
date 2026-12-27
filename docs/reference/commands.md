@@ -735,19 +735,22 @@ the environment, and nothing prints an environment value.
 
 ### `dockitchen plugins`
 
-`dockitchen plugins [--json]` lists the backend, step and destination plugins that won, one `<kind> <name> <source>`
-line each (`bundled`, `entry-point:<package>`, `pack:<path>` or `workspace:<path>`). A `shadowed:` block lists plugins
-that lost to a higher one of the same kind and name, and a `refused:` block lists plugins that failed to load, with the
-reason. Precedence: workspace, then pack, then entry point, then bundled. A destination named in the older
-`publishers:` map wins over all of them and is listed with the source `publishers:<path>`; the plugin it beats is
-listed under `shadowed:`. `--json` prints `{plugins, shadowed, refused}`. See [the plugin API](plugin-api.md).
+`dockitchen plugins [--json]` lists the plugins of every kind (backend, step, destination, image_maker, notifier) that
+won, one `<kind> <name> <source>` line each (`bundled`, `entry-point:<package>`, `pack:<path>` or `workspace:<path>`).
+A `shadowed:` block lists plugins that lost to a higher one of the same kind and name, and a `refused:` block lists
+plugins that failed to load, with the reason. Precedence: workspace, then pack, then entry point, then bundled. A
+destination named in the older `publishers:` map wins over all of them and is listed with the source
+`publishers:<path>`; the plugin it beats is listed under `shadowed:`. `--json` prints `{plugins, shadowed, refused}`;
+a plugin row has `kind`, `name`, `source`, `api_version` and `api` (the plugin API range it declared). See
+[the plugin API](plugin-api.md).
 
 ### `dockitchen plugin check`
 
-`dockitchen plugin check <name> [--kind backend|step|destination]` runs a plugin against its contract: no model or
-network call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A `note:` line says what
-could not be exercised (a destination with no contract settings cannot have its dry run checked); a note is not a
-failure. Without `--kind` it checks every kind that has a plugin of that name.
+`dockitchen plugin check <name> [--kind backend|step|destination|image_maker|notifier]` runs a plugin against its
+contract: no model or network call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A
+`note:` line says what could not be exercised (a destination with no contract settings cannot have its dry run
+checked; an installed image maker's `generate` is not run); a note is not a failure. Without `--kind` it checks every
+kind that has a plugin of that name.
 
 ### `dockitchen publish`
 
@@ -1085,15 +1088,16 @@ will talk to. It writes nothing and syncs nothing, and it never imports or runs 
 command, it first checks the workspace's `requires`, which loads the org pack: a pinned pack that is not on this
 machine yet is fetched into the cache then. Outside a workspace it exits 2.
 
-`runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the
-workspace's `steps/*.py`, its `actions` and `plugin_pythonpath` folders, every `.py` in the template folders, a
-writer voice's `check.py`, each document's recipe python steps and every `.py` in its recipe), `step-plugin`,
-`backend-plugin` and `destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and its org pack
-with every `.py` beside each manifest or publisher file, installed entry points and the bundled code),
-`command-destination` (a destination, a template's `set:`, a document's template snapshot or a publish step that
-runs an `argv`, with the argv the publish resolves) and `venv` (the workspace's `venvs`). The source is `workspace`, `pack:<name>`, `template:<name>`,
-`document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by install; everything
-else asks before it runs.
+`runs code:` has one line per item, `<kind>  <source>  <path>  <sha12>`. The kinds are `python-step` (the workspace's
+`steps/*.py`, its `actions` and `plugin_pythonpath` folders, every `.py` in the template folders, a writer voice's
+`check.py`, each document's recipe python steps and every `.py` in its recipe), `step-plugin`, `backend-plugin` and
+`destination-plugin` (the `plugins:` and `publishers:` maps of the workspace and its org pack with every `.py` beside
+each manifest or publisher file, installed entry points and the bundled code), `command-destination` (a destination, a
+template's `set:`, a document's template snapshot or a publish step that runs an `argv`, with the argv the publish
+resolves), `venv` (the workspace's `venvs`), and `image-maker-plugin` and `notifier-plugin` (installed entry points
+and the bundled code only: these kinds never come from a workspace). The source is `workspace`, `pack:<name>`,
+`template:<name>`, `document:<doc>`, `entry-point:<package>` or `bundled`. Installed and bundled code is trusted by
+install; everything else asks before it runs.
 
 `talks to:` has one line per host, `<host>  <why>  (<from>)`, where `why` is `model` (the provider host of each
 model named: the roles' configured models, a step's, a template step's or a reviewer's `model:`, a document's

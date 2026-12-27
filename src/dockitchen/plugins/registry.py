@@ -1,30 +1,44 @@
-"""The plugin registry: backends, steps and destinations, from four places.
+"""The plugin registry: one model for the five kinds (backend, step, destination, image_maker, notifier), from four
+places.
 
 Precedence, first wins: the workspace's `plugins:` map, the org pack's `plugins:` map, an installed entry point (group
 `dockitchen.plugins`), the bundled code. `shadowed()` lists what lost, `dockitchen plugins` shows both.
 
-No stability promise before 1.0: `API_VERSION` is the integer 1 and a plugin that declares any other value is refused.
-Plugins run with the user's full privileges, like any installed package.
+Versions: `API_VERSION` is the plugin API this dockitchen runs (the one constant; `step_api` holds it because a step's
+copy of that file must stand alone). A plugin declares the versions it supports as a range, `api: ">=1,<2"`, or the
+older `api_version: 1` (an exact version); the loader refuses one outside it, naming the plugin and both versions. No
+stability promise before 1.0. Plugins run with the user's full privileges, like any installed package.
 
-An entry point's module exposes `KIND`, `NAME`, `API_VERSION` and the kind's object: `BACKEND` (a class), `STEP` (a
-manifest dict) or `DESTINATION` (a class). A `plugins:` map entry names a `plugin.yaml` manifest file; its Plugin's
-`obj` is the manifest dict with the manifest's absolute path added as `_path`. What a kind does with `obj` is that
-kind's business, not the registry's.
+An entry point's module exposes `KIND`, `NAME`, `API` and/or `API_VERSION`, and the kind's object (`ATTR`): `BACKEND`
+(a class), `STEP` (a manifest dict), `DESTINATION`, `IMAGE_MAKER` or `NOTIFIER` (a class or an object). A `plugins:`
+map entry names a `plugin.yaml` manifest file; its Plugin's `obj` is the manifest dict with the manifest's absolute
+path added as `_path`. Only a step or a destination comes as a `plugins:` manifest (MANIFEST_KINDS); the other kinds
+are code the dockitchen process imports, so they come only as an installed package or bundled. What a kind does with
+`obj` is that kind's business, not the registry's.
+
+Seams: `_admit(plugin)` is the one place a found candidate is accepted (a server allowlist can refuse there), and
+`register_bundled` is how a built-in joins.
 """
 import importlib.metadata
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
 import yaml
 
-API_VERSION = 1
+from dockitchen.step_api import API_VERSION
+
 GROUP = "dockitchen.plugins"
-KINDS = ("backend", "step", "destination")
+KINDS = ("backend", "step", "destination", "image_maker", "notifier")
+ATTR = {"backend": "BACKEND", "step": "STEP", "destination": "DESTINATION", "image_maker": "IMAGE_MAKER",
+        "notifier": "NOTIFIER"}
+MANIFEST_KINDS = ("step", "destination")        # the kinds a workspace's or pack's `plugins:` manifest may be
 SCHEMAS = Path(__file__).parent / "schemas"
-_ATTR = {"backend": "BACKEND", "step": "STEP", "destination": "DESTINATION"}
 _RANK = {"workspace": 0, "pack": 1, "entry-point": 2, "bundled": 3}      # lower wins
+_CLAUSE = re.compile(r"^\s*(>=|<=|==|!=|>|<)?\s*(\d+)\s*$")
+_OPS = {">=": int.__ge__, "<=": int.__le__, "==": int.__eq__, "!=": int.__ne__, ">": int.__gt__, "<": int.__lt__}
 
 
 class PluginError(Exception):
@@ -37,10 +51,11 @@ class PluginError(Exception):
 @dataclass
 class Plugin:
     name: str
-    kind: Literal["backend", "step", "destination"]
-    api_version: int
+    kind: Literal["backend", "step", "destination", "image_maker", "notifier"]
+    api_version: int       # the plugin API it runs under here: always API_VERSION (a plugin outside is refused)
     source: str            # "bundled" | "entry-point:<dist>" | "pack:<path>" | "workspace:<path>"
     obj: object
+    api: str = ""          # what the plugin declared: its `api` range, else its `api_version`; "" for bundled code
 
 
 _bundled: dict[tuple[str, str], Plugin] = {}
@@ -48,6 +63,7 @@ _entry: Optional[tuple[list[Plugin], list[PluginError]]] = None       # read onc
 
 
 def register_bundled(kind: str, name: str, obj: object) -> None:
+    """A built-in joins the registry under `kind` and `name` (`obj` as an entry point's ATTR[kind] would be)."""
     if kind not in KINDS:
         raise PluginError(name, f"unknown kind {kind!r}; one of {', '.join(KINDS)}")
     _bundled[(kind, name)] = Plugin(name, kind, API_VERSION, "bundled", obj)
@@ -63,10 +79,46 @@ def _rank(p: Plugin) -> int:
     return _RANK[p.source.split(":", 1)[0]]
 
 
-def _check_version(name: str, value) -> None:
-    if value != API_VERSION or isinstance(value, bool):
+def api_problem(text) -> Optional[str]:
+    """What is wrong with an `api` range, or None when it is well formed. A range is clauses joined by commas, each an
+    optional operator (>=, <=, ==, !=, >, <; none means ==) and a whole number: ">=1,<2", "1"."""
+    if not isinstance(text, str) or not text.strip() or not all(_CLAUSE.match(c) for c in text.split(",")):
+        return f"api {text!r} is not a version range such as \">=1,<2\""
+    return None
+
+
+def api_accepts(text: str, version: int = API_VERSION) -> bool:
+    """Does the range `text` (api_problem says it is well formed) include `version`?"""
+    for clause in text.split(","):
+        op, n = _CLAUSE.match(clause).groups()
+        if not _OPS[op or "=="](version, int(n)):
+            return False
+    return True
+
+
+def _check_version(name: str, value, api=None) -> str:
+    """Refuse a plugin whose declared versions leave out API_VERSION; return what it declared (for Plugin.api). `api`
+    is the range, `value` the older exact `api_version`; at least one must be there, and each given must hold."""
+    if value is None and api is None:
+        raise PluginError(name, f"it declares no plugin API version: give api (a range such as \">=1,<2\") or "
+                                f"api_version: {API_VERSION}")
+    if api is not None:
+        bad = api_problem(api)
+        if bad:
+            raise PluginError(name, bad)
+        if not api_accepts(api):
+            raise PluginError(name, f"it supports plugin API {api.strip()}; this dockitchen runs plugin API "
+                                    f"{API_VERSION}")
+    if value is not None and (value != API_VERSION or isinstance(value, bool)):
         raise PluginError(name, f"api_version {value!r} is not supported; this dockitchen runs api_version "
                                 f"{API_VERSION}")
+    return api.strip() if api is not None else str(value)
+
+
+def _admit(plugin: Plugin) -> Plugin:
+    """Every found candidate passes here before it can win (a seam: a server's allowlist refuses here with a
+    PluginError). Today it admits all."""
+    return plugin
 
 
 def _entry_points() -> tuple[list[Plugin], list[PluginError]]:
@@ -85,13 +137,13 @@ def _entry_points() -> tuple[list[Plugin], list[PluginError]]:
             dist = getattr(getattr(ep, "dist", None), "name", None) or "unknown"
             src = f"entry-point:{dist}"
             try:
-                _check_version(name, getattr(mod, "API_VERSION", None))
-                if not hasattr(mod, _ATTR[kind]):
-                    raise PluginError(name, f"a {kind} plugin must expose {_ATTR[kind]}")
+                declared = _check_version(name, getattr(mod, "API_VERSION", None), getattr(mod, "API", None))
+                if not hasattr(mod, ATTR[kind]):
+                    raise PluginError(name, f"a {kind} plugin must expose {ATTR[kind]}")
+                found.append(_admit(Plugin(name, kind, API_VERSION, src, getattr(mod, ATTR[kind]), declared)))
             except PluginError as e:
                 e.kind, e.source = kind, src
                 raise
-            found.append(Plugin(name, kind, API_VERSION, f"entry-point:{dist}", getattr(mod, _ATTR[kind])))
         except PluginError as e:
             e.source = e.source or f"entry-point:{getattr(getattr(ep, 'dist', None), 'name', None) or 'unknown'}"
             bad.append(e)
@@ -138,19 +190,27 @@ def _load_manifest(name: str, path: Path, source: str) -> Plugin:
     if not isinstance(data, dict):
         raise PluginError(name, f"{path}: the manifest must be a mapping", source=f"{source}:{path}")
     kind = data.get("kind") if data.get("kind") in KINDS else None
+    where = f"{source}:{path}"
     errs = check_schema(data, _manifest_schema(), "manifest")
-    if not errs and data["kind"] == "step":
+    if not errs:            # the plugin API first: a manifest for another version is not judged on this one's fields
+        try:
+            declared = _check_version(name, data.get("api_version"), data.get("api"))
+        except PluginError as e:
+            raise PluginError(name, f"{path}: {e.reason}", kind, where) from None
+    if not errs and data["kind"] not in MANIFEST_KINDS:
+        errs = [f"a {data['kind']} plugin comes only as an installed package (an entry point in the {GROUP} group) "
+                f"or built in, not as a plugins: manifest; a manifest may be a {' or a '.join(MANIFEST_KINDS)}"]
+    elif not errs and data["kind"] == "step":
         errs = step_manifest_problems(data)
     elif not errs and data["kind"] == "destination":
         errs = destination_manifest_problems(data)
     if errs:
-        raise PluginError(name, f"{path}: " + "; ".join(errs), kind, f"{source}:{path}")
+        raise PluginError(name, f"{path}: " + "; ".join(errs), kind, where)
     try:
-        _check_version(name, data["api_version"])
+        return _admit(Plugin(name, data["kind"], API_VERSION, where, {**data, "_path": str(path)}, declared))
     except PluginError as e:
-        e.kind, e.source = kind, f"{source}:{path}"
+        e.kind, e.source = kind, where
         raise
-    return Plugin(name, data["kind"], API_VERSION, f"{source}:{path}", {**data, "_path": str(path)})
 
 
 def _workspace_plugins() -> tuple[list[Plugin], list[PluginError]]:
@@ -173,10 +233,18 @@ def _workspace_plugins() -> tuple[list[Plugin], list[PluginError]]:
     return found, bad
 
 
+def _register_bundled() -> None:
+    """Every built-in joins the registry (each register() is idempotent; a test may clear the registry)."""
+    from dockitchen import notify, publishers, steps_bundled
+    from dockitchen.backends import images
+    publishers.register()                     # the bundled destinations
+    steps_bundled.register()                  # the bundled steps
+    images.register()                         # the bundled image makers
+    notify.register()                         # the bundled notifiers (slack, webhook)
+
+
 def _candidates() -> tuple[list[Plugin], list[PluginError]]:
-    from dockitchen import publishers, steps_bundled
-    publishers.register()                     # the bundled destinations (idempotent)
-    steps_bundled.register()                  # the bundled steps (idempotent; a test may clear the registry)
+    _register_bundled()
     ws, ws_bad = _workspace_plugins()
     ep, ep_bad = _entry_points()
     plugins = [*ws, *ep, *_bundled.values()]
@@ -192,7 +260,7 @@ def _groups() -> dict[tuple[str, str], list[Plugin]]:
 
 
 def find(kind: str, name: str) -> Plugin:
-    """The winning plugin of this kind and name. A refused candidate (bad manifest, wrong api_version, broken import)
+    """The winning plugin of this kind and name. A refused candidate (bad manifest, wrong plugin API, broken import)
     never blocks a valid one: PluginError is raised only when no valid candidate of this kind wins, and then names the
     refused ones (a refused candidate whose kind is unknown counts for every kind), or lists the known names."""
     plugins, bad = _candidates()
@@ -222,5 +290,5 @@ def shadowed() -> list[tuple[Plugin, Plugin]]:
 
 
 def refused() -> list[PluginError]:
-    """The plugins that failed to load (bad manifest, wrong api_version, broken import)."""
+    """The plugins that failed to load (bad manifest, a plugin API outside its range, broken import)."""
     return _candidates()[1]
