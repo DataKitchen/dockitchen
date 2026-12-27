@@ -302,25 +302,25 @@ def test_publish_update_unpublish_through_the_engine(tmp_path, svc):
     assert code == 0, text
     assert obj["record"]["draft_url"] == f"{svc.url}edit/p1" and obj["record"]["draft"] is True
     assert obj["record"]["service"] == "Fake Blog" and TOKEN not in text
-    entry = _published(f)["fakeblog"]
+    entry = _published(f)["fakeblog:fake"]
     assert entry["kind"] == "service" and entry["service"] == "Fake Blog" and entry["target"] == "fake"
     assert entry["id"] == "p1" and entry["draft_url"] == f"{svc.url}edit/p1" and entry["step"] and entry["draft"]
 
     code, obj, text = _run(f, env, "publish", jc.DOC, "--to", "fake", "--set", "draft=false")      # a person, live
     assert code == 0, text
     assert [s["method"] for s in svc.seen] == ["POST", "PUT"] and svc.seen[-1]["path"] == "/api/posts/p1"
-    entry = _published(f)["fakeblog"]
+    entry = _published(f)["fakeblog:fake"]
     assert entry["status"] == "published" and entry["draft"] is False and entry["url"] == f"{svc.url}p/alpha/"
 
     code, obj, text = _run(f, env, "unpublish", jc.DOC, "--from", "fake")
     assert code == 0, text
     assert svc.seen[-1]["path"] == "/api/posts/p1/unpublish" and svc.posts["p1"]["status"] == "draft"
-    assert _published(f)["fakeblog"]["unpublished"]["by"]
+    assert _published(f)["fakeblog:fake"]["unpublished"]["by"]
 
     code, obj, text = _run(f, env, "publish", jc.DOC, "--to", "fake")          # again: the same post, not a new one
     assert code == 0, text
     assert svc.seen[-1]["method"] == "PUT" and list(svc.posts) == ["p1"]
-    assert "unpublished" not in _published(f)["fakeblog"]
+    assert "unpublished" not in _published(f)["fakeblog:fake"]
 
 
 def test_an_agent_publishes_live_and_cannot_draft_over_a_live_post(tmp_path, svc):
@@ -332,7 +332,7 @@ def test_an_agent_publishes_live_and_cannot_draft_over_a_live_post(tmp_path, svc
     assert code == 0 and svc.seen[-1]["body"]["status"] == "draft", text
     code, obj, text = _run(f, agent, "publish", jc.DOC, "--to", "fake", "--set", "draft=false")
     assert code == 0 and svc.seen[-1]["body"]["status"] == "published", text
-    entry = _published(f)["fakeblog"]
+    entry = _published(f)["fakeblog:fake"]
     assert entry["draft"] is False and entry["agent"]["name"] and entry["agent"]["step"]
     n = len(svc.seen)
     code, obj, text = _run(f, agent, "publish", jc.DOC, "--to", "fake")             # the default: a draft

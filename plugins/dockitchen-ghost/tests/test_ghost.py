@@ -196,6 +196,22 @@ def test_a_draft_republish_never_takes_a_live_post_down(key, root):
         DESTINATION().update(doc(), settings(root), first)
 
 
+def test_a_live_republish_keeps_an_email_only_post_off_the_site(key, root):
+    """A post sent by email only (`sent`) is not on the site: a live republish leaves its status alone, unless the
+    publish says publish_now: true (DocKitchen 0.7 review, as WordPress keeps a private post private)."""
+    tape = [{"request": {"method": "GET", "url": f"{POSTS}{POST_ID}/"}, "response": {"json": ghost_post("sent")}},
+            {"request": {"method": "PUT", "url": f"{POSTS}{POST_ID}/?source=html"},
+             "response": {"json": ghost_post("sent")}}]
+    rec = {"service": "Ghost", "id": POST_ID}
+    with recorded.replay(tape) as t:
+        DESTINATION().update(doc(image=False), settings(root, draft="false"), rec)
+    assert "status" not in t.requests[-1].json["posts"][0]
+    with recorded.replay(tape) as t:
+        DESTINATION().update(doc(image=False), settings(root, draft="false", publish_now="true"), rec)
+    assert t.requests[-1].json["posts"][0]["status"] == "published"
+    assert DESTINATION.refuses_draft_over_live is True
+
+
 def test_a_post_deleted_in_ghost_is_made_again_with_a_note(key, root):
     first = _first_record(root)
     tape = [{"request": {"method": "GET", "url": f"{POSTS}{POST_ID}/"},

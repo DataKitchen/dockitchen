@@ -48,7 +48,7 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `dockitchen plugins` says why each plugin may run, lists blocked ones with the reason, and takes `--config` to judge
   by a server config; `--json` gains `allowed`, `why` and `blocked`. Changed: **a built-in always wins a name clash.**
   A workspace, org pack or installed plugin named like a built-in of its kind (for example a destination called
-  `file`) used to replace it; it is now refused, with the reason under `refused:`. Rename such a plugin.
+  `file`, or now `wordpress`) used to replace it; it is now refused, with the reason under `refused:`. Rename such a plugin.
 - New: **a kit for plugin authors** (0.7 P4). `dockitchen plugin new <kind> <name>` makes a starter package for any
   of the five kinds: the `dockitchen.plugins` entry point, a manifest for a step or destination, a small working
   plugin, a test, a README and a GitHub Actions file that tests it and publishes tagged releases to PyPI with trusted
@@ -131,6 +131,22 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `plugins: allow:` leaves out. `pack share --list` needs a contact for the index entry (`--contact`, the repo's
   issues page, or asked on a terminal) and stops before pushing without one. The destination base hides each half of
   an `<id>:<secret>` key too, and `pack add <name>` refuses a withdrawn index entry with its reason.
+- Fixed (0.7 review 2, publishing): **a second WordPress or Ghost destination no longer changes the first one's
+  post.** A post in a service is now kept per destination in published.json (`wordpress:<destination>`), so a
+  publish to `blog-b` makes its own post instead of updating `blog-a`'s, and no longer replaces `blog-a`'s record;
+  `site:` is not needed to tell them apart. A record from a 0.7 pre-release, under the old `wordpress` or `ghost`
+  key, still serves the destination it names, and moves to the new key at its next publish. A destination that
+  holds no drafts (a webhook) is live even when the settings say `draft: true`, so a person at a terminal is asked
+  and MCP audits it as live. `--yes` answers the terminal's question with `publish: agents_live: false` too. A live
+  republish keeps a private WordPress post private, and a Ghost post sent by email only off the site, unless
+  `publish_now: true`. A `plugins:` manifest's `drafts: true` makes a draft by default, so MCP audits it as one. A
+  takedown refused by the live check, or a person's no, exits 2 (refused, not failed); on a server an MCP takedown
+  refused there is audited `unpublish_refused`, and one of a post recorded as a draft but live in the service
+  `unpublish_live_by_agent`. A draft over a live WordPress or Ghost post is refused at once, with no question first.
+- Upgrade note (0.7 built-in names): **`wordpress` is now a built-in destination name**, like `file`, `command`,
+  `webhook`, `website` and `local-site`. A workspace or pack `publishers: {wordpress: ...}` entry is now ignored,
+  with a warning when the workspace loads, and the built-in is used: rename the entry (the map key, its function
+  and the destination file's `how:`) to keep your own.
 - Upgrade note (0.7 publish network safety): **a server no longer sends destinations through an environment proxy**
   (`HTTPS_PROXY`, `HTTP_PROXY`): it connects to the address it checked. `dockitchen publish` on your own computer
   still uses them, as 0.6.5's webhook did. And **a webhook to a private or LAN address from a server now needs
