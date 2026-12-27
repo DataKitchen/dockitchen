@@ -202,6 +202,47 @@ hosts, never the value.
 with `section: posts`, which also rebuilds the site that `dockitchen start` serves at `/site/`). See
 [write a destination](../how-to/write-a-destination.md).
 
+### The destination base
+
+`dockitchen.publishers.service.ServiceDestination` (0.7) is the base for a destination that publishes to a web
+service. A publisher subclasses it and writes the service's calls; the base provides `validate`, `preview`, `publish`,
+`update`, `unpublish` and `can_unpublish`. The destination file names the publisher with `how:` and holds `url`,
+`secret` (a key's name) and the rest. See [write a destination](../how-to/write-a-destination.md#a-destination-for-a-web-service-build-on-the-base).
+
+| Member a publisher sets or writes | Meaning |
+| --- | --- |
+| `name`, `service` | the publisher's name (`how:`), and the service's name for messages and the record |
+| `secret_required`, `secret_help` | `secret` must be set; what `validate` says when it is not |
+| `create(client, post, settings) -> Remote` | required: make the post, a draft when `post.draft` |
+| `change(client, record, post, settings) -> Remote` | optional: change the post `record["id"]` names. Without it a republish makes a new post |
+| `take_down(client, record, settings) -> Remote` | optional: take the post off the live site. Without it there is no Unpublish |
+| `upload_image(client, path, data, content_type, settings) -> str` | optional: upload one image, return its URL. Without it a local image fails the publish (`local_images = "keep"` sends paths as they are) |
+| `auth_headers(secret, settings) -> dict` | the headers that carry the secret; default `Authorization: Bearer <secret>` |
+| `check(settings) -> list[str]` | more problems for `validate` |
+| `describe(post, settings) -> str` | the preview's line |
+
+| The base gives | Meaning |
+| --- | --- |
+| `Post` | `title`, `slug`, `html`, `body_html` (no title), `markdown`, `draft`, `excerpt`, `tags`, `date`, `author`, `images` ({path: URL}) |
+| `Remote(id, url, draft_url, status, extra)` | what a call returns. No `id`: nothing to keep (a webhook) |
+| `Client.json(method, path, body=None)` | a JSON request to the destination's `url` + `path`; the answer's JSON |
+| `Client.request(method, path, data=None, json=None, headers=None, auth=True)` | the raw `net.Response` of a 2xx answer. The secret goes only to the destination's host |
+| `Client.upload(path, filename, data, content_type, field_name="file", fields=None)` | a multipart file upload; the answer's JSON |
+| `ServiceError`, `NotFound` | a failed answer (`status`, `detail`: the service's own message, redacted); `NotFound` for a 404 |
+
+What the base does on every publish: reads the secret with `keys.get_for(secret, url)`; sends through `net.request`;
+uploads each local image under the document's folder once (files outside it are refused; at most 20 MiB each);
+makes a draft unless the settings say `draft: false`; retries a `429` (or a `503` with `Retry-After`) after the wait
+asked for, up to 3 times and 30 seconds a wait; replaces the secret, the auth header values and the URL's user part
+and query with `***` in every message and record; turns any other exception from a hook into a `ValueError`.
+
+The record a publish returns, and published.json keeps under the usual key (`<publisher>[:<site>][@<version>]`) with
+`kind: service`, the destination (`target`) and the publish `step`: `service`, `id`, `slug`, `status`, `draft`, `url`
+(live), `draft_url`, `uploads` ({path: {sha256, url}}) and `note`. A later publish of the document to that destination
+calls `update(doc, settings, record)` with it (also after an unpublish: the post may still be there as a draft), and
+Unpublish calls `unpublish(doc, settings, record)`. A destination outside the base may have `update` too: the engine
+calls it whenever published.json holds a record with `service` and `id` under the publish's key.
+
 ## Image maker
 
 An image maker draws the picture for an `image` step: the step's `backend: images/<name>` names it (`images/none`

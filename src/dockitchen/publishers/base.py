@@ -134,9 +134,10 @@ def markdown_of(doc) -> str:
     return doc.render(markers=False)
 
 
-def html_of(doc) -> str:
+def html_of(doc, image_src: dict | None = None) -> str:
     """A small, dependency-free HTML rendering of the document: headings, paragraphs, lists, code, tables, images.
-    Text and attribute values are escaped (see `markdown_html`)."""
+    Text and attribute values are escaped (see `markdown_html`). `image_src` maps an image's path in the document to
+    the address to show instead (the service's URL after an upload, publishers/service.py)."""
     out: list[str] = []
     for e in doc.elements:
         if e.kind in ("title", "heading"):
@@ -144,7 +145,7 @@ def html_of(doc) -> str:
             out.append(f"<h{n}>{inline(e.text)}</h{n}>\n")
         elif e.kind == "image":
             im = e.image
-            fig = f'<img src="{attr(im.path)}" alt="{attr(im.alt)}">'
+            fig = f'<img src="{attr((image_src or {}).get(im.path, im.path))}" alt="{attr(im.alt)}">'
             if im.caption:
                 fig += f"<figcaption>{inline(im.caption)}</figcaption>"
             out.append(f"<figure>{fig}</figure>\n")

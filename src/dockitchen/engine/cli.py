@@ -2010,9 +2010,12 @@ def _publish_step(args) -> int:
         _agents_publish_drafts(doc, st, dest, settings, parent)
         if st.publisher == "command":
             _refuse_command_key_clash(doc, st, settings)
-        from dockitchen import sitepush        # on a server with `publish.push` set: commit and push the site clone
-        result = sitepush.publish(dest, parent, settings, publisher=st.publisher, doc_name=doc,
-                                  target=os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings))
+        from dockitchen import live_gate, sitepush  # on a server with `publish.push` set: commit and push the site clone
+        from dockitchen.publishers import service   # a post already in a service is updated, not made again (0.7 P3)
+        target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
+        key = live_gate.record_key(st.publisher, target, settings)
+        result = sitepush.publish(service.runner(dest, doc, key), parent, settings, publisher=st.publisher,
+                                  doc_name=doc, target=target)
     except Exception as e:  # noqa: BLE001 - every failed publish notifies; the error itself goes on as before
         if not getattr(args, "dry_run", False):
             from dockitchen import identity, notify
@@ -2041,6 +2044,8 @@ def _publish_step(args) -> int:
                            **pushed, **draft)
     elif st.publisher == "command":
         _record_command_publish(doc, st, settings, result.record)
+    elif service.is_post(result.record):        # a post in a service: its id, URLs and draft state (0.7 P3)
+        service.record(doc, key, st.id, target, settings, result.record)
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
     from dockitchen import live_gate

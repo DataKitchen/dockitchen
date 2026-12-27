@@ -117,8 +117,9 @@ def _read_defines(path: Path, anywhere: bool) -> bool:
     except (OSError, SyntaxError, ValueError):
         return False
     nodes = list(ast.walk(tree) if anywhere else tree.body)
+    names = ("unpublish", "take_down") if anywhere else ("unpublish",)   # take_down: a ServiceDestination's (0.7 P3)
     for n in nodes:
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "unpublish":
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names:
             return True
         if isinstance(n, ast.ImportFrom) and any((a.asname or a.name) == "unpublish" for a in n.names):
             return True         # `from helpers import unpublish`: brought in, still the module's own
