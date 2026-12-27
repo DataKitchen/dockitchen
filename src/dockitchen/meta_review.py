@@ -23,12 +23,13 @@ from dockitchen.engine.config import doc_paths  # noqa: E402
 from dockitchen.engine.content import find  # noqa: E402
 
 
-def review_heading(reviewer: str, web: bool = False) -> str:
+def review_heading(reviewer: str, web: bool | str = False) -> str:
     """The heading of one reviewer's points in the prompt: its short label (workspace reviewer_labels), then its name;
-    a reviewer that read the web is marked untrusted."""
+    a reviewer that read the web (`web` True or "web") or came from a pack (`web` "pack:<name>") is marked untrusted."""
     from dockitchen.library import reviewer_label
-    from dockitchen.engine.reviews import UNTRUSTED
-    return f"## {reviewer_label(reviewer)} ({reviewer})" + (f" ({UNTRUSTED})" if web else "")
+    from dockitchen.engine.reviews import mark
+    source = "web" if web is True else str(web or "")
+    return f"## {reviewer_label(reviewer)} ({reviewer})" + (f" ({mark(source)})" if source else "")
 
 
 def _persona(ref: str = "judges/meta-reviewer") -> Path:
@@ -94,10 +95,10 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     document = (run / "document.md").read_text() if (run / "document.md").exists() else heads.main_text(doc)
     parts = ["# Brief (seed)\n", (doc_dir / "recipe/seed.md").read_text(),
              "\n\n# Document\n", document, "\n\n# Reviews\n"]
-    from dockitchen.engine.reviews import parse_points, web_reviewers
-    web = web_reviewers(run)
+    from dockitchen.engine.reviews import parse_points, untrusted_reviewers
+    web = untrusted_reviewers(run)          # the web's and (0.7) packs' reviewers
     for r in reviews:
-        parts.append(f"\n{review_heading(r.stem, r.stem in web)}\n\n{r.read_text().strip()}\n")
+        parts.append(f"\n{review_heading(r.stem, web.get(r.stem, False))}\n\n{r.read_text().strip()}\n")
     system, s = system_prompt(doc)
     model = model or s["model"]
     user = "".join(parts)

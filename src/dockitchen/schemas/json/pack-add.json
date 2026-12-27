@@ -1,0 +1,190 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack add",
+ "description": "`dockitchen pack add <git-url | folder | index-name> [--ref TAG] [--name NAME] [--yes] --json`: preview a pack, then add it with a person's yes.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done, 1 the person said no at the prompt (nothing changed)"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "preview": {
+   "type": "object",
+   "description": "what the person read before saying yes",
+   "properties": {
+    "action": {
+     "enum": [
+      "add",
+      "update"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "source": {
+     "type": "string"
+    },
+    "ref": {
+     "type": "string"
+    },
+    "commit": {
+     "type": "string"
+    },
+    "summary": {
+     "type": "string"
+    },
+    "licence": {
+     "type": "string"
+    },
+    "maintainer": {
+     "type": "string"
+    },
+    "files": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "size": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "path",
+       "size"
+      ]
+     },
+     "description": "every file of the pack"
+    },
+    "adds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the names it adds to the pickers (seo:reviewers/seo-editor)"
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "from_ref": {
+     "type": "string"
+    },
+    "from_commit": {
+     "type": "string"
+    },
+    "added": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "removed": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "changed": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "diff": {
+     "type": "string",
+     "description": "an update's unified diff, cut at 200000 characters"
+    }
+   },
+   "required": [
+    "action",
+    "name",
+    "source",
+    "ref",
+    "commit",
+    "files",
+    "adds",
+    "warnings"
+   ]
+  },
+  "added": {
+   "type": "boolean"
+  },
+  "entry": {
+   "type": "object",
+   "description": "the pack's packs.lock entry",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "source": {
+     "type": "string",
+     "description": "the repo it comes from"
+    },
+    "tag": {
+     "type": "string",
+     "description": "the ref asked for: a tag, branch, HEAD or commit"
+    },
+    "commit": {
+     "type": "string",
+     "description": "the commit that loads"
+    },
+    "approved_by": {
+     "type": "string",
+     "description": "the person who said yes"
+    },
+    "approved_at": {
+     "type": "string"
+    },
+    "requested_by": {
+     "type": "string",
+     "description": "the agent that asked, and for whom; empty when a person did it"
+    },
+    "used_by": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the documents that used the pack (they keep their copies)"
+    }
+   },
+   "required": [
+    "name",
+    "source",
+    "tag",
+    "commit",
+    "approved_by",
+    "approved_at",
+    "requested_by"
+   ]
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "preview",
+  "added"
+ ]
+}

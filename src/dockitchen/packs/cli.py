@@ -1,7 +1,7 @@
 """`dockitchen pack check <path>`: run a pack's rules (the allowlist, the pack file, its contents list, the limits) on
 a folder and report every problem. Exit 0 when it would load, 1 with each problem on its own line. Nothing is
-fetched, run or changed. (`pack add`, `update`, `remove` and `list` come with 0.7's pull work; they call
-dockitchen.packs.install and remove.)
+fetched, run or changed. `pack add`, `update`, `remove`, `list`, `use`, `request`, `approve` and `decline` are in
+pull_cli.py.
 """
 from __future__ import annotations
 
@@ -17,7 +17,11 @@ def main(argv: list[str] | None = None) -> int:
     sp = ap.add_subparsers(dest="action", required=True)
     c = sp.add_parser("check", help="check a pack folder against the pack rules and list every problem")
     c.add_argument("path", help="the pack's folder (holding dockitchen.pack.yaml)")
+    from . import pull_cli
+    pull_cli.add_parsers(sp)
     a = ap.parse_args(argv)
+    if a.action in pull_cli.ACTIONS:
+        return pull_cli.run(a)
     return _check(Path(a.path).expanduser())
 
 

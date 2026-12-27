@@ -1,0 +1,85 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack use",
+ "description": "`dockitchen pack use <doc> <name> [--yes] --json`: move one document from its snapshot of a pack to the installed version.",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 done, 1 the person said no at the prompt (nothing changed)"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "doc": {
+   "type": "string"
+  },
+  "name": {
+   "type": "string"
+  },
+  "from_commit": {
+   "type": "string",
+   "description": "the pack commit the document's recipe lock recorded"
+  },
+  "to_commit": {
+   "type": "string"
+  },
+  "changed": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "moved": {
+   "type": "boolean"
+  },
+  "stale": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the steps the move made stale"
+  },
+  "model_calls": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "what replaying the stale steps costs"
+  },
+  "commit": {
+   "type": "string"
+  },
+  "template": {
+   "type": "string"
+  },
+  "version": {
+   "type": "integer"
+  },
+  "upgraded": {
+   "type": "boolean"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "doc",
+  "name",
+  "from_commit",
+  "to_commit",
+  "changed",
+  "moved"
+ ]
+}

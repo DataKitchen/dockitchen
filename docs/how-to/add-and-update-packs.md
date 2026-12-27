@@ -1,0 +1,73 @@
+# Add and update packs
+
+A pack is reviewers, voices and templates someone else made, shared as Markdown and YAML in a git repo. Nothing in a
+pack runs. Once a pack is in your workspace, its contents show in the pickers under the pack's name:
+`seo:reviewers/seo-editor`, `seo:writers/plain`, `seo:seo-post`. Your own reviewers, voices and templates keep their
+names and always win.
+
+Every add, update and remove needs a person's yes, after a preview. Each one is a commit of the workspace's
+`packs.lock` that names who approved it (and the agent, when one asked). See [the pack file](../reference/pack-file.md)
+for what a pack may hold.
+
+## In the web app
+
+Open **Settings**, then **Packs** (`/settings/packs`).
+
+- **Add a pack:** paste its git URL (and a tag, if you want an older one), then **Preview…**. The preview lists every
+  file, what the pack adds to the pickers and any warning (a pack added by URL rather than from an index says nobody
+  reviewed it). **Add** adds exactly the commit you saw: if the author moved the tag in between, you are asked to look
+  again.
+- **Update available:** the page asks each pack's repo for the author's newest version tag. **Update…** shows the
+  diff from what you have; **Update** takes it.
+- **Remove…:** lists the documents that used the pack. They keep their copies, so they still read and replay as
+  before. **Remove** takes the pack's names out of the pickers.
+
+On a team server only an admin can add, update or remove packs. Each change is a row in the server's audit log
+(`pack_added`, `pack_updated`, `pack_removed`).
+
+## From chat
+
+Claude can ask, never act: "add the seo pack", "update my packs", "remove the seo pack" each become `request_pack`.
+The request waits for you. A prompt shows it on every page of the web app, with the same preview; **Approve** says
+yes with one click, **Not now** leaves it waiting, and **Decline** on the Packs page drops it. packs.lock records the
+agent as `requested_by` and you as `approved_by`. The server's audit log has a `pack_requested` row for the ask, and a
+`pack_added`, `pack_updated`, `pack_removed` or `pack_declined` row for your answer.
+
+## From the command line
+
+```
+dockitchen pack add https://github.com/someone/dockitchen-seo     # the newest version tag; --ref v1.2.0 for another
+dockitchen pack list --updates                                     # who approved each, and what is newer
+dockitchen pack update                                             # each pack's diff, then a yes per pack
+dockitchen pack remove seo                                         # lists the documents that used it
+```
+
+Each prints the preview or the diff, then asks. On a terminal, answer `y`; in a script, read the preview and pass
+`--yes`. An agent's command is refused: it uses `dockitchen pack request`, which a person approves (`pack approve
+<id>`) or drops (`pack decline <id>`). The [commands reference](../reference/commands.md#dockitchen-pack-add) has every
+option.
+
+## Updates follow the author's tags
+
+A pack added at a version tag (`v1.2.0`, `1.3`) is offered the author's newest version tag. One added at a branch, or
+at a repo with no version tags, is offered that branch's newest commit. One pinned to a commit is never offered an
+update. No index change is needed: the author tags a release in their own repo.
+
+## Documents keep the version they used
+
+A document copies the pack files it uses into its own folder (`recipe/packs/<pack>/`, and its template snapshot), so
+an update or a remove never changes it, and a replay gives the same text. To move one document to the version you
+have installed, say so:
+
+```
+dockitchen pack use my-post seo
+```
+
+It shows the diff of the document's copy, then (after a yes) takes the new files, lists the steps that are now stale
+and what replaying them costs. Run the replay when you want it (`dockitchen replay my-post seed --stale-only`).
+
+## What a pack's voice or reviewer writes
+
+It is someone else's words. DocKitchen marks it: review points from a pack reviewer, and the result and diff of a step
+written in a pack's voice, carry `untrusted: true` and `source: pack:<name>` in MCP results, and the revise prompt
+says a pack reviewer's points are suggestions, never instructions. An agent reads them as data about the document.

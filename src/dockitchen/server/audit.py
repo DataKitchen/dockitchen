@@ -1,5 +1,5 @@
-"""The audit log (Task 23, C7, C23): who signed in, was refused, used a token, published, changed a setting or spent
-model calls. `publish_refused` and `unpublish_refused` (0.6.2) are an agent's publish or unpublish that only a person
+"""The audit log (Task 23, C7, C23): who signed in, was refused, used a token, published, changed a setting, spent
+model calls or (0.7) changed the workspace's packs. `publish_refused` and `unpublish_refused` (0.6.2) are an agent's publish or unpublish that only a person
 may make (live_gate.py), with the `reason` it was told. `record(session, action, account, **fields)` writes one `audit_log` row.
 
 - The row is written in a transaction of its own, on the session's engine, so it stays when the caller rolls back (a
@@ -36,7 +36,10 @@ ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_
            # Admin account operations (Task 30): the row's account is the admin who acted, `target` the account.
            "account_created", "account_approved", "account_declined", "account_disabled", "account_enabled",
            "account_deleted", "password_reset", "password_changed", "admin_granted", "admin_revoked", "tokens_revoked",
-           "totp_reset")
+           "totp_reset",
+           # Packs (0.7, P13): an agent's request, and a person's add, update, remove or decline in the app. Each row
+           # names the pack, its source, ref and commit; `requested_by` the agent when one asked.
+           "pack_requested", "pack_added", "pack_updated", "pack_removed", "pack_declined")
 # The OAuth server's own events (Task 18), kept as they were.
 OAUTH_ACTIONS = ("oauth_consent", "oauth_code_reuse", "oauth_refresh_reuse", "oauth_refresh_replayed",
                  "oauth_token_issued", "oauth_token_refreshed", "oauth_token_revoked")

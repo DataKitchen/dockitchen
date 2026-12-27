@@ -70,7 +70,7 @@ or revokes your tokens, the tools stop at once.
 
 ## What Claude can do
 
-The server has 37 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
+The server has 38 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
 
 | You ask | Claude calls |
 | --- | --- |
@@ -82,6 +82,7 @@ The server has 37 tools, listed with every argument in the [MCP tools reference]
 | try versions, loop until a target, rerun from a step, pick a version | `branch`, `loop`, `replay`, `pick_version` |
 | pictures | `image_upload`, `add_image`, `make_image`, `remove_image` |
 | publish a draft, take a draft off the site again | `request_publish`, `unpublish` |
+| ask for a pack to be added, updated or removed (a person approves it in the app) | `request_pack` |
 | comments and claims | `comment_add`, `comment_list`, `comment_reply`, `comment_resolve`, `comment_reopen`, `claim`, `unclaim`, `claims` |
 | follow a job | `job_status`, `job_result`, `job_cancel` |
 | see the document | `open_document` |
@@ -92,6 +93,10 @@ the document's **Publish…** box and publish it live. Claude's request is refus
 asks for a live publish, goes to a destination that cannot hold a draft (a file, a webhook, a command), or would change
 a post that is already live; and `unpublish` of a live post is refused. The server writes each refusal to its audit
 log. See [Agents never publish live](../server/publishing.md#agents-never-publish-live).
+
+Claude never adds, updates or removes a pack either: `request_pack` only asks. The request waits on the web app's
+**Packs** page (Settings, Packs), where you read its preview and approve it with one click; packs.lock records Claude
+as the one who asked and you as the one who approved. See [Add and update packs](add-and-update-packs.md).
 
 Some things are done in the web app: the **New document** page's suggestions and helpers, editing voices, reviewers
 and image styles (**Settings**), changing a document's title and notes, **Redraft from these notes**, and moving it to

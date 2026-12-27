@@ -371,6 +371,45 @@ def _pack_check_case(f: Fixture) -> list[str]:
     return ["pack", "check", str(d), "--json"]
 
 
+def _pack_repo(f: Fixture, *tags: str) -> Path:
+    """0.7 (P13): a local bare repo holding the `seo` pack, one commit per tag (the reviewer's text changes)."""
+    work = f.root.parent / "seo-src"
+    (work / "personas" / "reviewers").mkdir(parents=True)
+    (work / "dockitchen.pack.yaml").write_text("format: 1\nname: seo\nsummary: An SEO reviewer.\nlicence: CC-BY-4.0\n"
+                                               "maintainer: test-person\nrequires: dockitchen >=0.6\n"
+                                               "contents:\n  reviewers: [seo-editor]\n")
+    env = {**os.environ, **f.env}
+    git = lambda *a, cwd=work: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, env=env)  # noqa: E731
+    git("init", "-q", "-b", "main")
+    for tag in tags or ("v1",):
+        (work / "personas" / "reviewers" / "seo-editor.md").write_text(f"You review for search ({tag}).\n")
+        git("add", "-A")
+        git("commit", "-qm", tag)
+        git("tag", tag)
+    bare = f.root.parent / "seo.git"
+    git("clone", "-q", "--bare", str(work), str(bare), cwd=f.root.parent)
+    return bare
+
+
+def _pack_added(f: Fixture, *tags: str) -> Path:
+    repo = _pack_repo(f, *tags)
+    _must(["pack", "add", str(repo), "--ref", "v1", "--yes"], f.env, f.root)
+    return repo
+
+
+def _pack_use_case(f: Fixture) -> list[str]:
+    """The case document holds an older copy of the pack's reviewer: `pack use` takes the installed one."""
+    _pack_added(f)
+    snap = f.docs / DOC / "recipe" / "packs" / "seo" / "personas" / "reviewers"
+    snap.mkdir(parents=True)
+    (snap / "seo-editor.md").write_text("an older copy\n")
+    return ["pack", "use", DOC, "seo", "--yes", "--json"]
+
+
+def _pack_request_id(f: Fixture) -> str:
+    return _json(["pack", "request", "add", str(_pack_repo(f))], f)["request"]["id"]
+
+
 def _check_writer_case(f: Fixture) -> list[str]:
     """Step 2.6, Task 35: the document is a team document and an unsigned commit changes its seed, so the range has
     one finding (warn-only: exit 0)."""
@@ -460,6 +499,14 @@ CASES.update({
     "workspace remove": lambda f: ["workspace", "remove", "cases", "--json"],
     "plugin check": lambda f: ["plugin", "check", "file", "--json"],
     "pack check": _pack_check_case,
+    "pack add": lambda f: ["pack", "add", str(_pack_repo(f)), "--yes", "--json"],
+    "pack update": lambda f: (_pack_added(f, "v1", "v2"), ["pack", "update", "--yes", "--json"])[1],
+    "pack remove": lambda f: (_pack_added(f), ["pack", "remove", "seo", "--yes", "--json"])[1],
+    "pack list": lambda f: (_pack_added(f), ["pack", "list", "--json"])[1],
+    "pack use": _pack_use_case,
+    "pack request": lambda f: ["pack", "request", "add", str(_pack_repo(f)), "--json"],
+    "pack approve": lambda f: ["pack", "approve", _pack_request_id(f), "--yes", "--json"],
+    "pack decline": lambda f: ["pack", "decline", _pack_request_id(f), "--json"],
     "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
 })
 

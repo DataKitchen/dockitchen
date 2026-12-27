@@ -33,7 +33,7 @@ from dockitchen.engine.prompts import (TEMPLATE_ACTIONS, TEMPLATE_DIR, OutputErr
                             build_score_prompt,
                             build_judge_prompt,
                             parse_output, validate_output, WEB_RULE)
-from dockitchen.engine.reviews import PACK_LIST, WEB_LIST, web_reviewers
+from dockitchen.engine.reviews import PACK_LIST, WEB_LIST, untrusted_reviewers
 from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
 from dockitchen.engine.steps import Step, list_steps
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
@@ -492,7 +492,7 @@ def _text_action(r: _Run, backend) -> Document:
         reviews = _review_texts(r.doc, st.from_review)
         if reviews is None:
             raise RuntimeError(f"review {st.from_review} has not run")
-        web = web_reviewers(latest_run(r.doc, st.from_review))
+        web = untrusted_reviewers(latest_run(r.doc, st.from_review))     # the web's and packs' (0.7)
     if st.action == "draft" and st.scope == "section" and st.target in r.parent.ids():
         raise _Stopped("output-error", f"section {st.target} already exists in the parent; "
                                        "use revise or rewrite")

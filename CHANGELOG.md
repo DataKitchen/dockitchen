@@ -16,6 +16,17 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   files a document uses are copied into it (`recipe/packs/`), so a replay works after the pack is removed or
   updated, and a pack reviewer's points are marked `untrusted: true, source: pack:<name>`. `pack add`, `update`,
   `remove` and `list` follow. See [the pack file](docs/reference/pack-file.md).
+- New: **pull and update packs** (0.7). `dockitchen pack add <git-url>` previews a pack (every file, what it adds to
+  the pickers, a warning for one not from an index) and adds the commit you saw after a person's yes; `pack update`
+  follows the author's tags and shows the diff first; `pack remove` lists the documents that used the pack (they keep
+  their copies); `pack list` shows who approved each. A document moves to a new pack version only on purpose (`pack
+  use <doc> <pack>`, which shows the stale steps and the replay cost). The web app's **Settings, Packs** page has
+  Add, **Update available** and Remove. An agent can only ask (`request_pack`): the request waits for a one-click
+  **Approve** in the app, and packs.lock records the agent (`requested_by`) and the person (`approved_by`). The server
+  audit log records `pack_requested`, `pack_added`, `pack_updated`, `pack_removed` and `pack_declined`. A step written
+  in a pack's voice is marked `untrusted: true, source: pack:<name>` in `run` and `diff`, and the revise and
+  meta-review prompts mark a pack reviewer's points as suggestions, never instructions. See
+  [Add and update packs](docs/how-to/add-and-update-packs.md).
 
 ## 0.6.4 (2026-12-26)
 

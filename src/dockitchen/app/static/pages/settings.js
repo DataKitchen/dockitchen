@@ -53,7 +53,10 @@
     var tk = el('a', null, 'personal access token'); tk.href = '/settings/tokens';     // a server account's own page
     var more = el('p', null, 'A tool that cannot sign in with a browser can call DocKitchen with a ');
     more.append(tk, '.');
-    h.append(more);
+    var pk = el('a', null, 'Packs'); pk.href = '/settings/packs';       // 0.7: reviewers, voices and templates others share
+    var packs = el('p', null, 'Add, update or remove shared reviewers, voices and templates on the ');
+    packs.append(pk, ' page.');
+    h.append(more, packs);
     ph.append(h);
     return ph;
   }

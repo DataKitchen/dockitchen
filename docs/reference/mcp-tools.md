@@ -13,7 +13,7 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 37 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 38 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -43,6 +43,7 @@ It has 37 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `revert` | Take back changes a step made, as the app's Revert paragraph and Revert whole step do: one new revert step with no model call, at once (answers its step and what it reverted). | `doc`, `step`, `paragraphs` (optional), `all` (optional), `version` | no | at once |
 | `request_publish` | Publish the document as a draft, at once: an agent never publishes live, and no setting changes that. | `doc`, `target` (optional), `step` (optional), `settings` (optional), `version` | no | starts a job |
 | `unpublish` | Take a draft an agent published off a destination; its file is kept (a website page keeps draft: true). | `doc`, `target`, `head` (optional) | no | starts a job |
+| `request_pack` | Ask for a content pack (reviewers, voices, templates as Markdown and YAML) to be added, updated or removed. | `action`, `pack`, `ref` (optional), `name` (optional) | no | at once |
 | `comment_add` | Comment on a document (or a request: someone is asked to act). | `doc`, `body`, `step` (optional), `target` (optional), `quote` (optional), `request` (optional), `assign` (optional), `due` (optional) | no | at once |
 | `comment_list` | List comments: open ones by default. | `doc` (optional), `all` (optional), `resolved` (optional), `assigned_to` (optional), `requests` (optional) | yes | at once |
 | `comment_reply` | Reply to a comment. | `doc`, `id`, `body`, `version` (optional) | no | at once |
@@ -114,7 +115,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 41 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 42 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |

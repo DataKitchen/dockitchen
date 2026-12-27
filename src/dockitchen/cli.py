@@ -27,7 +27,7 @@ FORWARDING = {
     "serve": ("server.cli", "run the DocKitchen server for one instance: --config FILE [--single-user] [--state-dir] [--bind]"),
     "check-writer": ("onlywriter", "warn about commits that changed a team document outside the server (--base, --head, --signers; warn-only)"),
     "audit": ("audit", "list everything in the workspace that can run code and every network host DocKitchen will talk to"),
-    "pack": ("packs.cli", "content packs (reviewers, voices, templates): check <path> runs the pack rules on a folder"),
+    "pack": ("packs.cli", "content packs (reviewers, voices, templates): add, update, remove, list, use; check <path> runs the pack rules on a folder"),
     "start": ("start_cmd", "open DocKitchen on this computer: makes ~/DocKitchen the first time, then starts it and opens your browser"),
 }
 

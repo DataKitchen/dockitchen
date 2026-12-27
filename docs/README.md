@@ -41,6 +41,7 @@ can also be edited in the web app's **Settings**; templates cannot.
 - [Write a destination](how-to/write-a-destination.md)
 - [Share settings across your organization](how-to/share-settings-across-your-organization.md), and
   [why org packs work as they do](explanation/organization-packs.md)
+- [Add and update packs](how-to/add-and-update-packs.md): reviewers, voices and templates others share
 - [Make many documents, and templates from the good ones](how-to/make-many-documents.md)
 - [Set up and share a workspace](how-to/workspaces.md)
 - [Connect a model](how-to/connect-a-model.md)
