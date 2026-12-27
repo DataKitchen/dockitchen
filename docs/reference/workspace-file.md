@@ -359,7 +359,11 @@ only, and publishing live, or taking a live post down, needs a person. A server'
 A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <name>}`. `on` names the events:
 `request` (a comment with assignees), `mention` (a comment naming someone with `@name`), `publish` and
 `publish_failed`. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
-payload. The URL comes only from the key `secret` names (an environment variable or keychain entry); a `url`,
-`webhook` or `webhook_url` key, or a URL as the secret's name, is refused. Messages name a rule by its secret and
-never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` or `publish`; `publish.target` is the publisher's name for a publish step run by hand and the destination's name for a queued publish. A failed send is a warning; `DOCKITCHEN_NOTIFY=off` turns sending off. `workspace --json` does not
-list the rules. See [Tell a channel about requests and publishes](../how-to/workspaces.md#tell-a-channel-about-requests-and-publishes).
+payload. `kind` names a notifier plugin: `slack` and `webhook` are built in, and an installed package can add one (see
+[the plugin API](plugin-api.md#notifier)). The URL comes only from the key `secret` names (an environment variable or
+keychain entry); a `url`, `webhook` or `webhook_url` key, or a URL as the secret's name, is refused. Messages name a
+rule by its secret and never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` or
+`publish`; `publish.target` is the publisher's name for a publish step run by hand and the destination's name for a
+queued publish. A failed send is a warning; `DOCKITCHEN_NOTIFY=off` turns sending off. `workspace --json` does not
+list the rules.
+See [Tell a channel about requests and publishes](../how-to/workspaces.md#tell-a-channel-about-requests-and-publishes).

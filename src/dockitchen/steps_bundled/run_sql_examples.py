@@ -18,7 +18,7 @@ from urllib.parse import quote
 from dockitchen import step_api
 
 MANIFEST = {
-    "name": "run-sql-examples", "api_version": 1, "kind": "step",
+    "name": "run-sql-examples", "api_version": step_api.API_VERSION, "kind": "step",
     "description": "Run each sql code block against params.database (a SQLite file in sources/) and show the result.",
     "command": ["{python}", "-m", "dockitchen.steps_bundled.run_sql_examples"],
     "files": ["run_sql_examples.py"], "timeout": 120, "reproducible": True, "_path": __file__,

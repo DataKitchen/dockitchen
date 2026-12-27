@@ -61,8 +61,10 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_parser(choice.dest, help=choice.help)
     for name, (_, help) in {**FORWARDING, **SETUP}.items():
         sub.add_parser(name, help=help)
-    sub.add_parser("plugins", help="list the backend, step and destination plugins and where each came from ([--json])")
-    sub.add_parser("plugin", help="check a plugin against its contract: check <name> [--kind backend|step|destination]")
+    sub.add_parser("plugins", help="list the plugins of every kind (backend, step, destination, image_maker, notifier) "
+                                   "and where each came from ([--json])")
+    from dockitchen.plugins.registry import KINDS as PLUGIN_KINDS
+    sub.add_parser("plugin", help=f"check a plugin against its contract: check <name> [--kind {'|'.join(PLUGIN_KINDS)}]")
     sub.add_parser("workspace", help="show the workspace and its paths ([--json]); list | add | use | remove")
     sub.add_parser("hook", help="run a Claude Code hook: " + ", ".join(HOOKS) + " (exits 0; silent without a usable workspace)")
     return ap
@@ -292,7 +294,8 @@ def _plugins(argv: list[str]) -> int:
     won, lost = _with_publishers_map(registry.all_plugins(), registry.shadowed())
     bad = registry.refused()
     if args.json:
-        row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version}  # noqa: E731
+        row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version,  # noqa: E731
+                         "api": p.api}
         print(json.dumps({"plugins": [row(p) for p in won],
                           "shadowed": [{**row(w), "shadows": row(l)} for w, l in lost],
                           "refused": [{"name": e.name, "kind": e.kind, "source": e.source, "reason": e.reason}

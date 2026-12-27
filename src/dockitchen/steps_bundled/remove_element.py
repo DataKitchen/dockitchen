@@ -5,7 +5,7 @@ from dockitchen import step_api
 from dockitchen.engine.document import Document
 
 MANIFEST = {
-    "name": "remove-element", "api_version": 1, "kind": "step",
+    "name": "remove-element", "api_version": step_api.API_VERSION, "kind": "step",
     "description": "Remove the target element (a paragraph, heading or image) from the document.",
     "command": ["{python}", "-m", "dockitchen.steps_bundled.remove_element"],
     "files": ["remove_element.py"], "timeout": 60, "reproducible": True, "_path": __file__,

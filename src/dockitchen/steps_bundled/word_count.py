@@ -6,7 +6,7 @@ from dockitchen import step_api
 from dockitchen.engine.document import Document
 
 MANIFEST = {
-    "name": "word-count", "api_version": 1, "kind": "step",
+    "name": "word-count", "api_version": step_api.API_VERSION, "kind": "step",
     "description": "Log the word count of the target's scope, or of the whole document. The text is unchanged.",
     "command": ["{python}", "-m", "dockitchen.steps_bundled.word_count"],
     "files": ["word_count.py"], "timeout": 60, "reproducible": True, "_path": __file__,

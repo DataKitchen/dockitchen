@@ -13,6 +13,11 @@ The workspace file lists the rules:
 The URL lives only in the named secret, never in the workspace file: a Slack webhook keeps its token in the URL's
 path. Messages name a rule by its secret's name and never show the URL or any part of it.
 
+A rule's `kind` names a notifier, the `notifier` plugin kind (0.7): `slack` and `webhook` are bundled, and an installed
+package adds more through the `dockitchen.plugins` entry-point group (`KIND = "notifier"`, `NOTIFIER`). A notifier
+only shapes the message: `body(event, payload) -> dict` is the JSON this module POSTs to the rule's URL. Reading the
+secret, refusing redirects and keeping the URL out of every message stay here, whoever wrote the notifier.
+
 The payload: `{event, doc, step, by, text, comment?: {id, kind, body, assignees, mentions}, publish?: {target, path,
 error}}`. Sending never raises, never runs inside a recorded step, and never changes a command's exit code or a
 request's recorded result: a failed send is a warning. `DOCKITCHEN_NOTIFY=off` turns sending off (publish --pending
@@ -42,7 +47,7 @@ EVENTS = ("request", "mention", "publish", "publish_failed",
           "git_sync_failed",
           # a server's job took a published document off its destination (0.5.2)
           "unpublished")
-KINDS = ("slack", "webhook")
+KINDS = ("slack", "webhook")       # the bundled notifiers; a rule may also name an installed one (kinds())
 TIMEOUT = 10
 ENV_OFF = "DOCKITCHEN_NOTIFY"
 URL_KEYS = ("url", "webhook", "webhook_url")
@@ -61,6 +66,65 @@ class Rule:
     on: tuple[str, ...]
     kind: str
     secret: str
+
+
+# -- notifiers (the `notifier` plugin kind) ---------------------------------------------------------------------------
+
+class SlackNotifier:
+    """A Slack incoming webhook: `{"text": ...}`, with Slack's `<...>` markup escaped."""
+    name = "slack"
+
+    def body(self, event: str, payload: dict) -> dict:
+        return {"text": _slack_text(payload["text"])}
+
+
+class WebhookNotifier:
+    """Any receiver: the payload itself."""
+    name = "webhook"
+
+    def body(self, event: str, payload: dict) -> dict:
+        return dict(payload)
+
+
+def register() -> None:
+    """Add the bundled notifiers to the plugin registry (idempotent; the registry calls it)."""
+    from dockitchen.plugins import registry
+    for cls in (SlackNotifier, WebhookNotifier):
+        if ("notifier", cls.name) not in registry._bundled:
+            registry.register_bundled("notifier", cls.name, cls)
+
+
+def kinds() -> tuple[str, ...]:
+    """The notifier names a rule may give: the bundled ones, then installed ones (entry points). A workspace's
+    `plugins:` map holds no notifiers (registry.MANIFEST_KINDS), so this never reads the workspace that is loading."""
+    try:
+        from dockitchen.plugins import registry
+        found, _ = registry._entry_points()
+    except Exception:  # noqa: BLE001 - a broken install leaves the bundled ones
+        return KINDS
+    return KINDS + tuple(sorted({p.name for p in found if p.kind == "notifier" and p.name not in KINDS}))
+
+
+def notifier(kind: str):
+    """The notifier a rule's `kind` names, built (a class is built with no arguments). _Refused (a ValueError) when
+    none is."""
+    from dockitchen.plugins import registry
+    try:
+        obj = registry.find("notifier", kind).obj
+    except registry.PluginError as e:
+        raise _Refused(f"no notifier {kind}: {e.reason}") from None
+    obj = obj() if isinstance(obj, type) else obj
+    if not callable(getattr(obj, "body", None)):
+        raise _Refused(f"notifier {kind} has no body(event, payload)")
+    return obj
+
+
+def _body(rule: Rule, event: str, payload: dict, text: str) -> dict:
+    """What `rule` POSTs: its notifier's body for the payload (its `text` filled in), which must be a JSON object."""
+    out = notifier(rule.kind).body(event, {**payload, "text": text})
+    if not isinstance(out, dict):
+        raise _Refused(f"notifier {rule.kind} returned no JSON object")
+    return out
 
 
 def _no_url(src: str) -> str:
@@ -117,8 +181,8 @@ def _rule(n: int, item, src: str = FILE) -> Rule:
     if bad:
         raise WorkspaceError(f"{where}: unknown event {_echo(bad[0])}; one of {', '.join(EVENTS)}")
     kind = item.get("kind")
-    if kind not in KINDS:
-        raise WorkspaceError(f"{where}: kind must be {' or '.join(KINDS)}")
+    if kind not in KINDS and (not isinstance(kind, str) or kind not in kinds()):
+        raise WorkspaceError(f"{where}: kind must be {' or '.join(kinds())}")
     secret = item.get("secret")
     if not isinstance(secret, str) or not secret.strip():
         raise WorkspaceError(f"{where} needs secret: the name of the key that holds the URL")
@@ -277,7 +341,7 @@ def send(event: str, payload: dict) -> list[str]:
             url = keys.get(r.secret)
             if not url:
                 raise LookupError(f"secret {r.secret} is not set (environment variable or keychain entry)")
-            _post(url, {"text": _slack_text(text)} if r.kind == "slack" else {**payload, "text": text})
+            _post(url, _body(r, event, payload, text))
         except Exception as e:  # noqa: BLE001 - a failed send is a warning, whatever it was
             why = str(e) if isinstance(e, LookupError) else _reason(e, url or "")
             msg = f"notification {r.kind} (secret {r.secret}) failed: {why}"
@@ -300,7 +364,7 @@ def send_to(rules, event: str, payload: dict) -> list[str]:
             url = keys.get(r.secret)
             if not url:
                 raise LookupError(f"secret {r.secret} is not set (environment variable or keychain entry)")
-            _post(url, {"text": _slack_text(text)} if r.kind == "slack" else {**payload, "text": text})
+            _post(url, _body(r, event, payload, text))
         except Exception as e:  # noqa: BLE001 - a failed send is a warning, whatever it was
             why = str(e) if isinstance(e, LookupError) else _reason(e, url or "")
             msg = f"notification {r.kind} (secret {r.secret}) failed: {why}"

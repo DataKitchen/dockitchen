@@ -195,11 +195,13 @@ def test_audit_lists_each_kind(tmp_path):
         assert items[real(key)]["sha256"] == _sha(ws[key])
     # bundled code is listed and trusted by install
     bundled = [i for i in report["runs_code"] if i["source"] == "bundled"]
-    assert {i["kind"] for i in bundled} == {"backend-plugin", "step-plugin", "destination-plugin"}
+    assert {i["kind"] for i in bundled} == {"backend-plugin", "step-plugin", "destination-plugin",
+                                            "image-maker-plugin", "notifier-plugin"}       # 0.7: five kinds
     assert all(i["trusted_by_install"] for i in bundled)
     # every kind of Design call 11 appears
     assert {i["kind"] for i in report["runs_code"]} == {"python-step", "step-plugin", "backend-plugin",
-                                                       "destination-plugin", "command-destination", "venv"}
+                                                       "destination-plugin", "command-destination", "venv",
+                                                       "image-maker-plugin", "notifier-plugin"}
     # the entry point was listed from its record and source text, never imported
     assert not ws["ep_canary"].exists()
     # the text output: `runs code:` then `<kind>  <source>  <path>  <sha12>`, then `talks to:`
