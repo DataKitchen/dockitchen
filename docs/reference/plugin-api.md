@@ -345,7 +345,8 @@ assert contract.check_notifier("teams") == []
 ```
 
 - **backend**: it loads and builds; `check()` returns `(status, reason)`; a bundled backend's `complete()` is also run
-  with canned answers. A `skipped` or `failed` status is the machine's state, not a defect.
+  with canned answers. A `skipped` or `failed` status is the machine's state, not a defect. The whole check runs
+  inside an empty [recorded-HTTP](#recorded-http) replay, so a `check()` that reaches the network fails.
 - **step**: it runs once through the step host with a one-paragraph document, no params and a canned model answer. It
   passes with a `result`, or with an `error` line the step wrote itself (for example "needs params.x", which
   `step_api.Refused` writes). A crash (an `error` line with `crash: true`, which `step_api` writes for any other
@@ -357,7 +358,10 @@ assert contract.check_notifier("teams") == []
   [recorded-HTTP](#recorded-http) replay). Without them the dry run is not exercised, and `contract.notes(name)` says
   so; that is not a failure. With `CONTRACT_TAPE` too, one real `publish(doc, settings)` runs against that tape with
   the key the `secret` setting names set to a canary: every request must match, the tape must be used up, and the
-  record must be JSON without the canary (or the key `CONTRACT_KEY` built from it) in it.
+  record must be JSON without the canary (or the key `CONTRACT_KEY` built from it) in it. The search also covers the
+  credential-like header values the tape's requests carried, and base64 of any of them, such as Basic auth's
+  `user:canary`. Loading the destination and `validate({})` run inside an empty replay too: no part of the check
+  reaches the network.
 - **image_maker**: it builds and has a `generate` that takes `(prompt, start_image, out_path)`. A built-in maker is also
   run once into a temporary folder: it must return an `ImageResult` whose file exists, or raise `NoImageBackend`. An
   installed maker may call a paid service, so its `generate` is not run, and `contract.notes(name)` says so.
@@ -396,9 +400,15 @@ A tape is a YAML or JSON list, one entry per request the code is expected to sen
 ```
 
 - Inside `replay(tape, check_unused=True)`, every request made through Python's `http.client` (so `urllib.request`,
-  and `dockitchen.publishers.net.request` where DocKitchen has it) is answered from the tape. Opening an internet
-  socket or looking up a host name fails too, so a client that goes around `http.client` (such as `requests`) fails
-  instead of reaching the network.
+  and `dockitchen.publishers.net.request` where DocKitchen has it) is answered from the tape. Connecting or sending
+  (`connect`, `connect_ex`, `sendto`) on an internet socket made with `socket.socket`, and looking up a host name, fail
+  too, so a client that goes around `http.client` (such as `requests`) fails instead of reaching the network. Each
+  such attempt is recorded: one the code caught and hid still fails the replay when the block ends.
+- One limit: CPython does not let the C socket type `_socket.socket` be patched, so code that builds a
+  `_socket.socket` itself, below the `socket` module, and connects it by address is not stopped. Ordinary clients go
+  through `socket.socket` and are stopped.
+- Messages show a URL without its query (`?***`), and never show the value of a credential-like header (one whose
+  name has auth, cookie, token, key, secret, signature, password or session in it).
 - `recorded.UnexpectedRequest` (an `AssertionError`) is raised for a request that does not match the next entry (it
   says what was sent and what the entry expected), a request after the last entry, and, when the block ends, an entry
   never requested (unless `check_unused=False`). A mismatch the code caught and hid is still raised when the block

@@ -1,5 +1,6 @@
 """0.7 P4: `dockitchen plugin new <kind> <name>` makes a starter package that passes its own tests and
 `dockitchen plugin check` as made, and the contract check of a destination runs a recorded-HTTP publish."""
+import base64
 import importlib.metadata
 import json
 import os
@@ -242,3 +243,62 @@ def test_contract_key_gives_the_tape_publish_a_key_of_the_services_shape(monkeyp
     (problem,) = contract.check_destination("acme")
     assert "never record a secret" in problem
     assert seen[-1].startswith("id1:") and "canary" not in seen[-1]
+
+
+# -- 0.7 review: the whole check offline, and a wider canary search -----------------------------------------------------
+
+def _lookup():
+    import socket
+    try:
+        socket.getaddrinfo("contract-check.invalid", 443)
+    except Exception:  # noqa: BLE001 - it hides the failure; the replay still reports it
+        pass
+
+
+def test_validate_with_no_settings_runs_offline(monkeypatch):
+    class Peeks(_Base):
+        def validate(self, settings):
+            if not settings:
+                _lookup()
+            return []
+    _destination(monkeypatch, Peeks)
+    (problem,) = contract.check_destination("acme")
+    assert "tried to reach the network" in problem and "host name lookup" in problem
+
+
+def test_a_backend_check_runs_offline(monkeypatch):
+    class Pinger:
+        def check(self):
+            _lookup()
+            return "ok", "reachable"
+
+        def complete(self, system, user, model, read_dirs=None):
+            raise AssertionError
+    mod = types.SimpleNamespace(KIND="backend", NAME="acme", API=">=1,<2", BACKEND=Pinger)
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda **kw: [_EP(mod)])
+    registry._reset()
+    (problem,) = contract.check_backend("acme")
+    assert problem.startswith("backend acme: it tried to reach the network")
+
+
+@pytest.mark.parametrize("record", [
+    lambda key, header: {"auth": header},                                            # the header as sent
+    lambda key, header: {"basic": header.split()[1]},                                # its credential
+    lambda key, header: {"blob": base64.b64encode(f"svc:{key}".encode()).decode()},  # base64 of *:canary
+])
+def test_the_canary_search_covers_auth_headers_and_base64(monkeypatch, record):
+    class Basic(_Base):
+        CONTRACT_TAPE = [{"request": {"method": "POST", "url": "https://acme.example.com/posts"}}]
+
+        def publish(self, doc, settings, dry_run=False):
+            import urllib.request
+            if dry_run:
+                return PublishResult("(dry run)", {})
+            key = os.environ[settings["secret"]]
+            header = "Basic " + base64.b64encode(f"admin:{key}".encode()).decode()
+            req = urllib.request.Request(settings["url"], data=b"{}", method="POST", headers={"Authorization": header})
+            with urllib.request.urlopen(req):
+                return PublishResult(settings["url"], record(key, header))
+    _destination(monkeypatch, Basic)
+    (problem,) = contract.check_destination("acme")
+    assert "never record a secret" in problem

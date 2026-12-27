@@ -24,11 +24,16 @@ order. Each entry has a `request` the code's request must match and the `respons
 
 Inside `replay`, every request made through Python's `http.client` (so `urllib.request`, and
 `dockitchen.publishers.net.request` where your DocKitchen has it) is answered from the tape, and nothing reaches the
-network: opening any internet socket or looking up a host name fails too, so a client that bypasses `http.client`
-(such as `requests`) fails loudly instead of going out.
+network: connecting or sending (`connect`, `connect_ex`, `sendto`) on any internet socket made with `socket.socket`,
+and looking up a host name, fail too, so a client that bypasses `http.client` (such as `requests`) fails loudly instead
+of going out. Every such attempt is recorded, so code that catches the error still fails when the block ends. One
+limit: the C socket type `_socket.socket` cannot be patched in CPython, so code that builds a `_socket.socket`
+directly, below the `socket` module, and connects it by address is not stopped.
 
 A request that does not match the next entry, a request after the tape ran out, or an entry left unused when the
-block ends raises `UnexpectedRequest` (an AssertionError) naming what was sent and what the tape expected. A request
+block ends raises `UnexpectedRequest` (an AssertionError) naming what was sent and what the tape expected. A message
+shows a URL without its query (`?***`) and never the value of a credential-like header (Authorization, Cookie, a name
+with key, token or secret in it). A request
 the code made but caught the error for is still reported when the block ends, so a destination that wraps every
 error in its own cannot hide it. `tape.requests` lists what was sent (`method`, `url`, `headers`, `body`, `text`,
 `json`), for asserting on what the code sent.
@@ -38,6 +43,7 @@ tape by hand from the service's API docs, or copy an exchange from a local test 
 """
 from __future__ import annotations
 
+import _socket
 import contextlib
 import http.client
 import io
@@ -56,6 +62,7 @@ __all__ = ["replay", "Tape", "Sent", "UnexpectedRequest"]
 _LOCK = threading.Lock()
 _INHERITED = object()        # an attribute the class only inherits: deleted again, not set, when the replay ends
 _REQUEST_KEYS = {"method", "url", "headers", "json", "body", "body_contains"}
+_SECRET_HEADER_WORDS = ("auth", "cookie", "token", "key", "secret", "signature", "password", "session")
 _RESPONSE_KEYS = {"status", "headers", "json", "body"}
 
 
@@ -111,6 +118,27 @@ def _load(tape) -> list[dict]:
     return data
 
 
+def secret_header(name: str) -> bool:
+    """Is a header of this name likely to carry a credential (Authorization, Cookie, X-Api-Key, ...)? Its value is
+    never shown in a message."""
+    low = str(name).lower()
+    return any(w in low for w in _SECRET_HEADER_WORDS)
+
+
+def shown(url: str) -> str:
+    """A URL as a message shows it (as `dockitchen.publishers.net.shown` does): scheme, host, port and path, never the
+    user part or the fragment, and the query as `?***`, where some services take their key."""
+    try:
+        u = urlsplit(str(url))
+        host = u.hostname or ""
+        port = u.port
+    except ValueError:
+        return "(a URL that cannot be read)"
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{u.scheme}://{host}{f':{port}' if port else ''}{u.path}{'?***' if u.query else ''}"
+
+
 def _same_url(sent: str, want: str) -> bool:
     a, b = urlsplit(sent), urlsplit(want)
     return ((a.scheme, a.hostname, a.port, a.path or "/") == (b.scheme, b.hostname, b.port, b.path or "/")
@@ -120,11 +148,15 @@ def _same_url(sent: str, want: str) -> bool:
 def _mismatch(sent: Sent, want: dict) -> str | None:
     """Why `sent` does not match the tape's request `want`, or None when it does."""
     if sent.method.upper() != str(want["method"]).upper() or not _same_url(sent.url, str(want["url"])):
-        return f"expected {str(want['method']).upper()} {want['url']}"
+        return f"expected {str(want['method']).upper()} {shown(want['url'])}"
     for name, value in (want.get("headers") or {}).items():
         got = sent.header(str(name))
         if got != str(value):
-            return f"header {name}: expected {value!r}, sent {got!r}" if got is not None else f"header {name} not sent"
+            if got is None:
+                return f"header {name} not sent"
+            if secret_header(str(name)):        # a credential's value is never shown, sent or expected
+                return f"header {name}: the value sent differs from the tape's (not shown)"
+            return f"header {name}: expected {value!r}, sent {got!r}"
     if "json" in want:
         try:
             body = sent.json
@@ -203,12 +235,12 @@ class Tape:
         self.requests.append(sent)
         n = len(self.requests)
         if self._next >= len(self.entries):
-            raise self._fail(f"unexpected request {n}: {sent.method} {sent.url}; the tape has only "
+            raise self._fail(f"unexpected request {n}: {sent.method} {shown(sent.url)}; the tape has only "
                              f"{len(self.entries)} entr{'y' if len(self.entries) == 1 else 'ies'}")
         want = self.entries[self._next]
         why = _mismatch(sent, want["request"])
         if why:
-            raise self._fail(f"unexpected request {n}: {sent.method} {sent.url} does not match tape entry "
+            raise self._fail(f"unexpected request {n}: {sent.method} {shown(sent.url)} does not match tape entry "
                              f"{self._next + 1}: {why}")
         self._next += 1
         return _raw_response(want.get("response") or {})
@@ -219,7 +251,8 @@ class Tape:
             raise UnexpectedRequest(self.failures[0] + (f" (and {len(self.failures) - 1} more)"
                                                         if len(self.failures) > 1 else ""))
         if self.remaining:
-            left = ", ".join(f"{str(e['request']['method']).upper()} {e['request']['url']}" for e in self.remaining)
+            left = ", ".join(f"{str(e['request']['method']).upper()} {shown(e['request']['url'])}"
+                             for e in self.remaining)
             raise UnexpectedRequest(f"{len(self.remaining)} tape entr{'y was' if len(self.remaining) == 1 else 'ies were'}"
                                     f" never requested: {left}")
 
@@ -234,11 +267,23 @@ def _url_of(conn: http.client.HTTPConnection, target: str) -> str:
     return f"{scheme}://{host}{port}{target or '/'}"
 
 
-def _no_network(what: str):
+def _no_network(t: Tape, what: str):
+    """A stand-in that refuses: the attempt is recorded on the tape (Tape._fail), so code that catches the error still
+    fails the replay when the block ends."""
     def refuse(*args, **kw):
-        raise UnexpectedRequest(f"{what} during a recorded-HTTP replay: send requests through http.client "
-                                f"(urllib.request, dockitchen.publishers.net) so the tape can answer them")
+        raise t._fail(f"{what} during a recorded-HTTP replay: send requests through http.client "
+                      f"(urllib.request, dockitchen.publishers.net) so the tape can answer them")
     return refuse
+
+
+def _patchable(owner, attr: str) -> bool:
+    """Can `owner.attr` be replaced? The C socket type (`_socket.socket`) is immutable in CPython, so code that builds a
+    `_socket.socket` itself, under the `socket` module, cannot be stopped; the module docstring says so."""
+    try:
+        setattr(owner, attr, getattr(owner, attr))
+    except (TypeError, AttributeError):
+        return False
+    return True
 
 
 @contextlib.contextmanager
@@ -250,7 +295,9 @@ def replay(tape, *, check_unused: bool = True) -> Iterator[Tape]:
         raise RuntimeError("a recorded-HTTP replay is already running in this process; replays do not nest")
     patched = [(http.client.HTTPConnection, "request"), (http.client.HTTPConnection, "getresponse"),
                (http.client.HTTPConnection, "connect"), (socket.socket, "connect"), (socket.socket, "connect_ex"),
-               (socket, "getaddrinfo"), (socket, "create_connection")]
+               (socket.socket, "sendto"), (socket, "getaddrinfo"), (socket, "create_connection")]
+    c_type = [(_socket.socket, a) for a in ("connect", "connect_ex", "sendto") if _patchable(_socket.socket, a)]
+    patched += c_type
     saved = {(owner, attr): vars(owner).get(attr, _INHERITED) for owner, attr in patched}
 
     def request(conn, method, url, body=None, headers=None, **kw):
@@ -267,25 +314,38 @@ def replay(tape, *, check_unused: bool = True) -> Iterator[Tape]:
         resp.begin()
         return resp
 
-    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+    def refuse_inet(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            raise t._fail(f"a network connection to {address!r} during a recorded-HTTP replay: send requests "
+                          f"through http.client (urllib.request, dockitchen.publishers.net) so the tape can "
+                          f"answer them")
 
     def guarded(real):
         def connect(sock, address, *a, **kw):
-            if sock.family in (socket.AF_INET, socket.AF_INET6):
-                raise t._fail(f"a network connection to {address!r} during a recorded-HTTP replay: send requests "
-                              f"through http.client (urllib.request, dockitchen.publishers.net) so the tape can "
-                              f"answer them")
+            refuse_inet(sock, address)
             return real(sock, address, *a, **kw)
         return connect
+
+    def guarded_sendto(real):
+        def sendto(sock, data, *rest):         # sendto(data, address) or sendto(data, flags, address)
+            if rest:
+                refuse_inet(sock, rest[-1])
+            return real(sock, data, *rest)
+        return sendto
+
+    reals = {(owner, attr): getattr(owner, attr) for owner, attr in patched}
 
     try:
         http.client.HTTPConnection.request = request
         http.client.HTTPConnection.getresponse = getresponse
-        http.client.HTTPConnection.connect = _no_network("an http.client connection outside request()")
-        socket.socket.connect = guarded(real_connect)
-        socket.socket.connect_ex = guarded(real_connect_ex)
-        socket.getaddrinfo = _no_network("a host name lookup")
-        socket.create_connection = _no_network("a network connection")
+        http.client.HTTPConnection.connect = _no_network(t, "an http.client connection outside request()")
+        for owner in (socket.socket, *{o for o, _ in c_type}):
+            for attr in ("connect", "connect_ex", "sendto"):
+                if (owner, attr) in reals:
+                    real = reals[(owner, attr)]
+                    setattr(owner, attr, guarded_sendto(real) if attr == "sendto" else guarded(real))
+        socket.getaddrinfo = _no_network(t, "a host name lookup")
+        socket.create_connection = _no_network(t, "a network connection")
         yield t
     finally:
         for (owner, attr), value in saved.items():
