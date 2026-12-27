@@ -1,0 +1,7 @@
+# Goes out through the publish queue (`dockitchen publish --pending`), which commits the page and pushes the
+# workspace to its upstream: in the samples, a bare git repo in the temp folder.
+name: website
+label: Website (a site repo)
+runs: server-queue
+how: website
+settings: {section: pages}

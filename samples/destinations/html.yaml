@@ -1,0 +1,5 @@
+name: html
+label: File (HTML, through the Markdown to HTML converter)
+runs: local
+how: file
+settings: {path: "out/{slug}.html", format: html}

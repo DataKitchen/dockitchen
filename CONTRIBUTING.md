@@ -89,7 +89,17 @@ Maintainers release from `main`:
    Claude plan (about six model calls) and no API key; it never runs in CI. When the draft leaves a
    `[story needed: ...]` slot, it deletes the slot by hand and says so in its output. Without
    `DOCKITCHEN_E2E_REAL=1` it skips. The same test on the fake model runs in CI on every push.
-4. Commit as `release: <version>`, then make a signed tag and push it:
+4. Run the plugin samples on all three models (the fake one, Claude Code and the Anthropic API):
+
+   ```sh
+   uv run --extra litellm --extra anthropic python scripts/samples.py --model all
+   ```
+
+   One working sample of each kind of plugin (model backends, destinations, a step plugin, an image maker,
+   notification rules), each sent to a stand-in on this machine: no new accounts. Every line must say `PASS`; the
+   anthropic lines say `SKIP` without a key. The fake-model run is CI's `samples` job. See
+   [Run the plugin samples](https://datakitchen.github.io/dockitchen/how-to/run-the-plugin-samples/).
+5. Commit as `release: <version>`, then make a signed tag and push it:
 
    ```sh
    git tag -s v<version> -m "DocKitchen <version>"

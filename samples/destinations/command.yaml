@@ -1,0 +1,9 @@
+# Runs scripts/save_to_folder.py with the document on stdin; it writes out/command/<slug>.md in the workspace.
+# A command runs in the document's folder, so the script and the folder are found from the repo's top.
+name: command
+label: Command (a script that writes to a folder)
+runs: local
+how: command
+settings:
+  argv: ["sh", "-c", "root=$(git rev-parse --show-toplevel) && exec \"$DOCKITCHEN_PYTHON\" \"$root/scripts/save_to_folder.py\" \"$root/out/command\""]
+  files: [scripts/save_to_folder.py]

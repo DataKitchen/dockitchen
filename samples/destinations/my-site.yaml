@@ -1,0 +1,4 @@
+name: my-site
+label: My site (the local demo site)
+runs: local
+how: local-site

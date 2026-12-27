@@ -2,6 +2,17 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- New: **plugin samples.** `scripts/samples.py` runs one working sample of each kind of plugin against stand-ins on
+  your computer, with no new accounts: the fake, Claude Code and Anthropic API backends (`--model`), litellm sent to a
+  local OpenAI-compatible stand-in, codex-cli with a fake `codex`, a step plugin, an image maker that draws a
+  placeholder, the file, HTML, LinkedIn preview, local-site, website (pushed to a bare git repo), webhook and command
+  destinations, and Slack and webhook notification rules. Each prints `PASS`, `FAIL` or `SKIP`. `--demo-blog PATH`
+  copies a workspace, removes its remotes and publishes one document to a local site, never writing the original.
+  The samples workspace is `samples/`; CI's new `samples` job runs the fake-model samples. See
+  [Run the plugin samples](docs/how-to/run-the-plugin-samples.md).
+
 ## 0.6.4 (2026-12-26)
 
 - New: **a publish that stopped shows why.** When a publish job fails, the Publish box's history shows "Did not

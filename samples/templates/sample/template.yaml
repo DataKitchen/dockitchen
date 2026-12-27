@@ -1,0 +1,10 @@
+name: sample
+label: Sample
+description: A short note for the plugin samples. No reviewers and no automatic steps, so a draft is one model call.
+version: 1
+voice: writers/plain
+inputs:
+  - {key: topic, label: Topic, required: true}
+brief: brief.md
+image_maker: sample-image-maker
+destinations: [file, html, linkedin, my-site, website, webhook, command]

@@ -46,6 +46,7 @@ can also be edited in the web app's **Settings**; templates cannot.
 - [Connect a model](how-to/connect-a-model.md)
 - [Run DocKitchen in CI](how-to/run-dockitchen-in-ci.md)
 - [Running without a server (advanced)](how-to/run-without-a-server.md)
+- [Run the plugin samples](how-to/run-the-plugin-samples.md): one working sample of each kind of plugin, no accounts
 
 ## Reference
 

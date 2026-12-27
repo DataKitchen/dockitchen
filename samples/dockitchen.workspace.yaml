@@ -1,0 +1,17 @@
+# The plugin samples workspace: one representative plugin of each kind (docs/how-to/run-the-plugin-samples.md).
+# `python scripts/samples.py` copies it to a temp folder and runs it there; it is never run in place.
+# Nothing here approves code: the samples command trusts the copy's code only inside its own temp folder.
+requires: dockitchen>=0.6.4
+git: {sync: manual}
+plugins:
+  sample-step: plugins/sample-step/plugin.yaml
+  sample-image-maker: plugins/sample-image-maker/plugin.yaml
+# Publish notifications: one Slack rule and one webhook rule. The URLs live only in these variables, which the
+# samples command points at its local receiver.
+notify:
+  - on: [publish, publish_failed]
+    kind: slack
+    secret: SAMPLES_SLACK_HOOK
+  - on: [publish, publish_failed]
+    kind: webhook
+    secret: SAMPLES_WEBHOOK_HOOK
