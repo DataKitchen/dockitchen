@@ -88,20 +88,22 @@ def test_the_effective_draft_state_counts_the_destination_default(clean):
     assert live_gate.with_default("webhook", {}) == {}
     assert live_gate.with_default("website", {}) == {}
     assert live_gate.effective_draft("wordpress", {}) is True
-    assert live_gate.effective_draft("webhook", {"draft": "true"}) is True      # what the settings say wins
+    assert live_gate.effective_draft("website", {"draft": "true"}) is True      # what the settings say wins
+    assert live_gate.effective_draft("webhook", {"draft": "true"}) is False     # unless it holds no drafts (review 2)
     assert live_gate.effective_draft("no-such-destination", {}) is False
 
 
 def test_publish_to_asks_a_person_about_a_draft_over_a_live_post(clean, monkeypatch):
-    """WordPress drafts by default: a person at a terminal is asked "put this draft in its place?", not about a live
-    publish, and nothing is asked when nothing is live."""
+    """WordPress drafts by default: a person at a terminal is not asked about a live publish; a draft over a live
+    post is refused at once (review 2: WordPress would refuse it), and nothing is asked when nothing is live."""
     from dockitchen import publish_queue
     monkeypatch.setattr(publish_queue, "_label", lambda t: "The blog")
     asked = terminal(monkeypatch, True)
     monkeypatch.setattr(live_gate, "_over_live", lambda *a, **k: True)
     r = {"publisher": "wordpress", "settings": {"url": SITE}}
-    assert publish_queue._person_or_draft("alpha", "blog", r, {}, "Publish alpha live to The blog?") is True
-    assert asked == ["alpha is live on The blog: put this draft in its place?"]
+    with pytest.raises(SystemExit, match="a draft publish would take it off the site"):
+        publish_queue._person_or_draft("alpha", "blog", r, {}, "Publish alpha live to The blog?")
+    assert asked == []
     asked.clear()
     monkeypatch.setattr(live_gate, "_over_live", lambda *a, **k: False)
     publish_queue._person_or_draft("alpha", "blog", r, {}, "Publish alpha live to The blog?")

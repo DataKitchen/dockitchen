@@ -26,8 +26,9 @@ anything else is Refused with live_gate.UNPUBLISH_REFUSED.
 
 Which destination an entry belongs to: an entry is keyed `<publisher>[:<site or audience>][@<version>]` (engine/cli
 ._publish_step), so a destination matches an entry when its publisher and its `site` (or `audience`) setting give the
-same key; a command destination's entry (`kind: command`) is keyed by the destination's own name; an entry that
-records its destination (`target`) must name this one.
+same key; a command destination's entry (`kind: command`) is keyed by the destination's own name; a post in a service
+(`kind: service`, 0.7) by `<publisher>:<destination>` (service.key; a 0.7 pre-release used the first form); an entry
+that records its destination (`target`) must name this one.
 """
 from __future__ import annotations
 
@@ -153,12 +154,16 @@ def capable(publisher: str, settings: dict) -> bool:
 def entries(doc: str, target: str, publisher: str, settings: dict, recs: dict | None = None) -> list[tuple[str, dict]]:
     """The live published.json entries of `doc` that destination `target` published, newest first."""
     want = site_key(publisher, settings)
+    post = f"{publisher}:{target}" if target != publisher else publisher    # a post in a service (service.key)
     out = []
     for key, rec in live(_read(doc) if recs is None else recs).items():
         if not isinstance(rec, dict):
             continue
         base = str(key).split("@", 1)[0]
-        mine = base == target if rec.get("kind") == "command" else base == want     # a command's is keyed by its name
+        if rec.get("kind") == "command":
+            mine = base == target       # a command's is keyed by its name
+        else:
+            mine = base == want or (rec.get("kind") == "service" and base == post)
         if not mine:
             continue
         named = rec.get("target") or rec.get("destination")
@@ -289,7 +294,8 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
     # Another live entry for the same destination that names the same post file (two versions published to one post)
     # is down too, so it is marked in the same write: leaving it live would show a page that is gone as Published.
     twins = [k for k, o in found_all if k != key and _same_file(o, rec)]
-    landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note", "local", "title") if k in r}
+    landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note", "local", "title", "live_in_service")
+              if k in r}      # live_in_service: recorded as a draft, live in the service (a server audits it live)
     from dockitchen import live_gate
     who = live_gate.agent()         # an agent's unpublish names it and its person (0.6.5)
     try:

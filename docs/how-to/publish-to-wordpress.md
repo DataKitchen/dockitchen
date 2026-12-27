@@ -70,7 +70,7 @@ Then list `blog` in a template's `destinations:`. Commit and push, as for any ch
 | `rest_route` | `true` for a site whose permalinks are set to Plain (see below) |
 | `tags` | tag names; a tag that does not exist yet is made |
 | `categories` | category names; each must exist in WordPress already |
-| `publish_now` | `true` to publish a post that is scheduled in WordPress now; otherwise a live republish keeps it scheduled |
+| `publish_now` | `true` to publish a post that is scheduled or private in WordPress now; otherwise a live republish keeps it scheduled, or private |
 
 The publish's own `title`, `slug`, `description` (sent as the excerpt) and `draft` work as for other destinations.
 
@@ -88,8 +88,11 @@ it checks the settings and says what it would send, and sends nothing.
   WordPress addresses. Publishing again uploads only an image that changed.
 - **Publishing again** changes the same post. If someone deleted it in WordPress, a new one is made and the result
   says so. DocKitchen reads the post's state in WordPress first: a draft publish over a post that is live there
-  (`publish`, `future` or `private`) is refused rather than taking it off the site, and a live publish over a
-  scheduled post keeps it scheduled unless the publish says `publish_now: true`.
+  (`publish`, `future` or `private`) is refused rather than taking it off the site (with no question first), and a
+  live publish over a scheduled or private post keeps it scheduled, or private, unless the publish says
+  `publish_now: true`.
+- **Two WordPress destinations** (two sites, or two accounts on one) each keep their own post of a document:
+  publishing to one never changes the other's post, and needs no `site:` setting to tell them apart.
 - **Unpublish** (the web app's **Unpublish…**, or `dockitchen unpublish <doc> --from blog`) moves the post to the
   trash, or does what `unpublish:` says. A post that DocKitchen published as a draft but someone made live in
   WordPress counts as live: with `publish: agents_live: false` an agent may not take it down, and a person at a
