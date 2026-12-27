@@ -22,6 +22,7 @@ are code the dockitchen process imports, so they come only as an installed packa
 Seams: `_admit(plugin)` is the one place a found candidate is accepted (the server allowlist refuses there), and
 `register_bundled` is how a built-in joins.
 """
+import contextlib
 import importlib.metadata
 import json
 import re
@@ -269,15 +270,33 @@ def _register_bundled() -> None:
     notify.register()                         # the bundled notifiers (slack, webhook)
 
 
+_CLASH_SCAN = {"registered": False, "skip": False}     # builtin_clashes: built-ins registered once; skip (hook)
+
+
+@contextlib.contextmanager
+def no_clash_scan():
+    """No clash scan inside the block: `dockitchen hook` loads the workspace on every tool call and must stay quick
+    and quiet."""
+    was = _CLASH_SCAN["skip"]
+    _CLASH_SCAN["skip"] = True
+    try:
+        yield
+    finally:
+        _CLASH_SCAN["skip"] = was
+
+
 def builtin_clashes(settings) -> list[str]:
     """The workspace's (or its org pack's) `publishers:` and `plugins:` entries named like a built-in of their kind,
     each as a sentence: the built-in always wins, so the entry is never used. Read without running any code (a
     manifest's `kind` is read as YAML); the workspace loader warns with these once."""
+    if _CLASH_SCAN["skip"]:
+        return []
     from dockitchen import publishers
     out = [f"publishers: {n} is named like a built-in destination; a built-in always wins a name clash, so this entry "
            f"is not used: rename it" for n in sorted(settings.publishers) if publishers._builtin(n)]
-    if settings.plugins:
+    if settings.plugins and not (_CLASH_SCAN["registered"] and _bundled):      # once per process (a test may clear)
         _register_bundled()
+        _CLASH_SCAN["registered"] = True
     for name, path in sorted(settings.plugins.items()):
         try:
             kind = (yaml.safe_load(Path(path).read_text()) or {}).get("kind")

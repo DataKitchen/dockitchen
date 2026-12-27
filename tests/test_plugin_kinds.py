@@ -325,3 +325,37 @@ def test_contract_image_maker_runs_offline(monkeypatch, where):
 def test_plugin_check_command_takes_the_new_kinds(capsys):
     assert cli.main(["plugin", "check", "slack", "--kind", "notifier"]) == 0
     assert "plugin slack: ok" in capsys.readouterr().out
+
+
+# -- 0.7 review: less repeated work ---------------------------------------------------------------------------------
+
+def test_plugins_command_reads_the_refusals_once(tmp_workspace, monkeypatch, capsys):
+    _ws_manifest(tmp_workspace, {"api": ">=2", "kind": "step", "command": ["shout"]})
+    real, calls = registry.refused, []
+    monkeypatch.setattr(registry, "refused", lambda *a, **kw: calls.append(1) or real(*a, **kw))
+    cli.main(["plugins"])
+    assert len(calls) == 1
+    assert "shout" in capsys.readouterr().out
+
+
+def test_clash_scan_registers_the_builtins_once_per_process(tmp_workspace, monkeypatch):
+    root = _ws_manifest(tmp_workspace, {"api": ">=1,<2", "kind": "step", "command": ["shout"]})
+    calls = []
+    monkeypatch.setattr(registry, "_register_bundled", lambda: calls.append(1))
+    monkeypatch.setattr(registry, "_CLASH_SCAN", {"registered": False, "skip": False})
+    s = workspace.settings(root)
+    registry.builtin_clashes(s)
+    registry.builtin_clashes(s)
+    assert len(calls) == 1
+
+
+def test_hook_skips_the_clash_scan(tmp_workspace, monkeypatch):
+    root = _ws_manifest(tmp_workspace, {"api": ">=1,<2", "kind": "step", "command": ["shout"]})
+    calls = []
+    monkeypatch.setattr(registry, "_register_bundled", lambda: calls.append(1))
+    monkeypatch.setattr(registry, "_CLASH_SCAN", {"registered": False, "skip": False})
+    monkeypatch.setitem(cli.HOOKS, "noop", ("library_hook", "test"))
+    import dockitchen.hooks.library_hook as hook
+    monkeypatch.setattr(hook, "main", lambda: None)
+    assert cli.main(["--workspace", str(root), "hook", "noop"]) == 0
+    assert calls == []

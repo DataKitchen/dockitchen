@@ -154,14 +154,16 @@ def _hook(argv: list[str]) -> int:
         print(f"dockitchen hook: unknown hook {name!r}; known: {', '.join(HOOKS)}", file=sys.stderr)
         return 2
     saved = os.environ.get(workspace.ENV)
+    from dockitchen.plugins import registry
     try:
         if flag is not None:
             os.environ[workspace.ENV] = str(workspace.resolve(flag))
-        s = workspace.settings()
-        if not workspace.requires_status(s, __version__)["ok"]:
-            return 0
-        module = importlib.import_module(f"dockitchen.hooks.{HOOKS[name][0]}")
-        module.main()
+        with registry.no_clash_scan():      # a hook runs on every tool call: no built-in name clash scan
+            s = workspace.settings()
+            if not workspace.requires_status(s, __version__)["ok"]:
+                return 0
+            module = importlib.import_module(f"dockitchen.hooks.{HOOKS[name][0]}")
+            module.main()
     except (Exception, SystemExit):     # no workspace, an unknown one, a broken file: a hook never fails the session
         pass
     finally:
@@ -335,9 +337,10 @@ def _plugins(argv: list[str]) -> int:
         registry._reset()
     won, lost = _with_publishers_map(registry.all_plugins(), registry.shadowed())
     from dockitchen import publishers
-    bad = [e for e in registry.refused() if not isinstance(e, registry.PluginBlocked)] + publishers.map_clashes() \
+    refused = registry.refused()
+    bad = [e for e in refused if not isinstance(e, registry.PluginBlocked)] + publishers.map_clashes() \
         + _notify_refusals(cfg if args.config else None)
-    blocked = [e for e in registry.refused() if isinstance(e, registry.PluginBlocked)]
+    blocked = [e for e in refused if isinstance(e, registry.PluginBlocked)]
     if args.json:
         row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version,  # noqa: E731
                          "api": p.api}
