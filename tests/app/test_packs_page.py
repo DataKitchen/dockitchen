@@ -27,7 +27,9 @@ def f(tmp_path, monkeypatch) -> jc.Fixture:
 
 @pytest.fixture
 def api(f):
-    with running(f.root) as app:
+    # A server that is not in laptop mode takes packs only from trusted indexes (0.7): the admin lets the local test
+    # repo through, as `packs: allow_urls:` would
+    with running(f.root, pack_urls=(str(f.root.parent / "seo.git"),)) as app:
         yield app
 
 
@@ -117,3 +119,11 @@ def test_an_agents_request_waits_for_a_person(api, f):
     [row] = audit_rows(api, "pack_declined")
     assert row["pack_action"] == "remove" and row["requested_by"] == rec["requested_by"]
     assert post(api, "/api/packs/approve", {"id": rec["id"]}).status == 409          # gone
+
+
+def test_a_server_refuses_a_pack_no_trusted_index_lists(f):
+    """0.7 (decision C): without packs: allow_urls:, a server (not laptop mode) refuses a pack by plain URL."""
+    repo = jc._pack_repo(f, "v1")
+    with running(f.root) as app:
+        r = post(app, "/api/packs/preview", {"source": str(repo), "ref": "v1"})
+    assert r.status == 400 and "trusted index" in r.text

@@ -172,12 +172,12 @@ def static_dir(base: Path) -> Path:
 
 
 @contextmanager
-def running(root: Path, with_site: bool = False):
+def running(root: Path, with_site: bool = False, **kw):
     """A `dockitchen serve` server in this process on workspace `root`, signed in as its owner. `with_site`: it also
     previews the workspace's `site/` build at `/preview/` (`.site_url`)."""
     def routes(app) -> None:
         app.state.web.with_site = with_site
 
-    with tempfile.TemporaryDirectory(prefix="dkweb-") as base, serving(Path(base), Path(root), routes=routes, owner_user_id="pat") as info:
+    with tempfile.TemporaryDirectory(prefix="dkweb-") as base, serving(Path(base), Path(root), routes=routes, owner_user_id="pat", **kw) as info:
         cookies, csrf = sign_in_raw(info["port"])
         yield Live(info["port"], cookies, csrf, Path(root), info["app"].state.web.site_out is not None, info)

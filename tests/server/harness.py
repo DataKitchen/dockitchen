@@ -75,12 +75,12 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
          owner_user_id: str | None = None, team: bool = False, tls: tuple[Path, Path] | None = None,
          signin=None, admins: tuple[str, ...] = (), log_level: str = "warning",
          trusted_proxies: tuple[str, ...] = (), welcome: bool = False,
-         agents_live: bool = True) -> tuple[dict, object]:
+         agents_live: bool = True, pack_urls: tuple[str, ...] = ()) -> tuple[dict, object]:
     """Start a server (fake backend) on a free port: `server.prepare`, the owner `run()` would have made,
     `create_app`, uvicorn. Single-user on http://127.0.0.1:<port> by default; `team=True` (with `tls`, a (cert, key)
     pair) is a team server on https://127.0.0.1:<port>. `signin` is the `config.SignIn`, `admins` the `admins:` list,
     `trusted_proxies` the proxies whose X-Forwarded-* count (a test sends them itself), `agents_live` the config's
-    `publish: agents_live`.
+    `publish: agents_live`, `pack_urls` its `packs: allow_urls:`.
     Returns ({cfg, url, port, server, owner, app}, prepared); the caller stops it with `stop_uvicorn(info["server"])`
     and then `prepared.close()`."""
     from dockitchen import server as server_mod
@@ -93,7 +93,7 @@ def boot(state_dir: Path, workspace: Path, instance: str = "default", routes=Non
                        public_url=f"{'https' if team else 'http'}://127.0.0.1:{port}",
                        models=ModelSetting(backend="fake"), signin=signin or SignIn(), admins=tuple(admins),
                        trusted_proxies=tuple(trusted_proxies), welcome=welcome,
-                       publish=PublishSetting(agents_live=agents_live), **extra)
+                       publish=PublishSetting(agents_live=agents_live), pack_urls=tuple(pack_urls), **extra)
     prepared = server_mod.prepare(cfg)
     try:
         from dockitchen.server import accounts, db
