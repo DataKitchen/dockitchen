@@ -1,63 +1,124 @@
 # dockitchen-ghost
 
-A DocKitchen publish destination: ghost. A plugin for [DocKitchen](https://github.com/DataKitchen/dockitchen), made with
-`dockitchen plugin new destination ghost`.
+A [DocKitchen](https://github.com/DataKitchen/dockitchen) publish destination for [Ghost](https://ghost.org). It
+sends a finished document to a Ghost site through the Ghost Admin API: as a **draft** unless told otherwise, with its
+images uploaded to Ghost, and it updates or unpublishes the same post later.
 
-## What it does
+It's a separate package, made with `dockitchen plugin new destination ghost`, to prove the way plugins are
+shared: anyone installs it with pip. It needs DocKitchen 0.7 or later.
 
-A **destination** is where a finished document goes: a workspace's destination file names `ghost` and its
-settings, and `dockitchen publish` (or the app's **Publish…** box) sends the document there. This starter POSTs the
-document as JSON (`title`, `slug`, `markdown`, `html`, `draft`) to the `url` setting, with the key that the `secret`
-setting names in `Authorization: Bearer ...`, and makes a draft unless the publish says `draft: false`. Change
-`_payload()` and `publish()` to speak your service's API.
+**How it was tested.** Against recorded Ghost Admin API answers (the tapes in `src/dockitchen_ghost/tapes/`, written
+from Ghost's API docs), and with a test against a local Ghost 5 in Docker that runs before each release. It hasn't
+been tried with a real Ghost account or Ghost(Pro) yet.
 
-Settings, in the workspace's destination file:
+## Install
 
-```yaml
-destination: ghost
-url: https://ghost.example.com/api/posts
-secret: PUBLISH_GHOST_KEY      # the NAME of the key (environment or keychain), never the key itself
-```
-
-On a DocKitchen server the secret's name must start with `PUBLISH_`, and the admin can bind it to one host.
-
-Its tests run against a recorded-HTTP tape (`src/dockitchen_ghost/tapes/publish.yaml`) with
-`dockitchen.testing.recorded`: no network, no account. `CONTRACT_TAPE` hands the same tape to
-`dockitchen plugin check`, which then runs one real publish against it as well as the dry run. `plugin.yaml` lets
-the same folder work without installing anything: name it in a workspace's `plugins:` map.
-
-## Try it
+It isn't on PyPI yet. Install it from the DocKitchen repo, into the same Python environment as DocKitchen:
 
 ```sh
-python -m pip install -e ".[test]"
-python -m pytest
-dockitchen plugin check ghost --kind destination
+pip install "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
 dockitchen plugins          # lists: destination ghost entry-point:dockitchen-ghost
 ```
 
-`dockitchen plugin check` runs DocKitchen's contract checks for a destination: the same checks
-`tests/test_plugin.py` runs with `dockitchen.testing.contract`. Neither makes a model or network call.
+If DocKitchen was installed with `uv tool install`, add it to that tool instead:
+`uv tool install --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost" dockitchen`.
 
-## What is here
+**On a server**, installing it isn't enough: the server runs only the plugins its config allows. Add it to the server
+config, then restart the service:
 
-| File | What it is |
+```yaml
+plugins:
+  allow: [dockitchen-ghost]
+```
+
+(The allowlist arrives with DocKitchen 0.7. On your own computer, an installed plugin runs as any pip package does.)
+
+## Set it up
+
+1. In Ghost, open **Settings > Integrations > Add custom integration**, name it DocKitchen, and copy the **Admin API
+   key** (it looks like `<24 hex characters>:<64 hex characters>`) and the **API URL**.
+2. Put the key in an environment variable, never in a file. On a server its name must start with `PUBLISH_`:
+   `PUBLISH_GHOST_KEY=<the Admin API key>`. On a laptop the keychain works too.
+3. On a server, bind the key to your Ghost's host, so no destination file can send it anywhere else:
+
+   ```yaml
+   publish:
+     secrets:
+       PUBLISH_GHOST_KEY: blog.example.com
+   ```
+
+4. Add a destination file to the workspace, `destinations/blog.yaml`:
+
+   ```yaml
+   name: blog
+   label: Company blog (Ghost)
+   runs: server-queue
+   how: ghost
+   settings:
+     url: https://blog.example.com     # the API URL from step 1: the site's address, not /ghost/api/...
+     secret: PUBLISH_GHOST_KEY         # the key's NAME
+     tags: product, news               # optional
+   ```
+
+Then publish from the web app's **Publish…** box, or with `dockitchen publish`.
+
+## Settings
+
+| Setting | Meaning |
 | --- | --- |
-| `pyproject.toml` | the package, and the `dockitchen.plugins` entry point that names `dockitchen_ghost.plugin` |
-| `src/dockitchen_ghost/plugin.py` | the plugin: `KIND`, `NAME`, `API` (the plugin API versions it supports) and the plugin itself |
-| `tests/test_plugin.py` | the contract check and a test of what the plugin does |
-| `.github/workflows/ci.yml` | tests every push; publishes a `v*` tag to PyPI with trusted publishing |
+| `url` | the Ghost site's address (`https://blog.example.com`, or `https://<site>.ghost.io`). https only, except for a Ghost on this computer (`http://localhost:2368`) |
+| `secret` | the name of the environment variable (or keychain entry) that holds the Admin API key |
+| `draft` | `false` publishes live. Anything else, or nothing, makes a draft |
+| `tags` | optional: a list, or names separated by commas |
+| `description` | optional: Ghost's custom excerpt |
+| `title`, `slug` | optional: else from the document |
 
-## Share it
+## What it does
 
-1. Add a licence (a `LICENSE` file and `license` in `pyproject.toml`) and fill in the description.
-2. Push it to a git repo you own. Anyone can install it from there: `pip install git+https://...`.
-3. To publish on PyPI: add the repo as a trusted publisher of `dockitchen-ghost` on PyPI (workflow `ci.yml`, environment
-   `pypi`), then push a tag such as `v0.1.0`. No token is stored.
-4. On a DocKitchen server, the admin installs it with pip and allows it in the server config; a laptop runs it as
-   soon as it is installed.
+| | The Ghost Admin API call |
+| --- | --- |
+| Publish | each local image once: `POST /ghost/api/admin/images/upload/`; then `POST /ghost/api/admin/posts/?source=html` with the document's HTML (its title goes in Ghost's title), `status: draft` unless `draft: false` |
+| Publish again | `GET` the post for its current `updated_at` (Ghost refuses a change without it), then `PUT` it. An image whose bytes didn't change isn't uploaded again. A post deleted in Ghost is made again, with a note |
+| Unpublish | `GET` the post, then `PUT` it back to `status: draft`. Nothing is deleted |
 
-Plugins run with your full privileges, like any package you install. Read secrets only through `dockitchen.keys`,
-never from files, and never put one in a message, a log or a record.
+- **The record** DocKitchen keeps for the publish (in the document's `published.json`) names the service, the post's
+  id, its status, its **editor URL** (`https://blog.example.com/ghost/#/editor/post/<id>`), and its live URL once
+  it's published.
+- **A draft publish never takes a live post down.** If the post is live in Ghost, a draft publish fails and says so.
+  Publish live to change the live post, or Unpublish it first.
+- **No email.** Publishing live never asks Ghost to email the post to members.
+- **Auth** is a short-lived token, made fresh for each publish: an HS256 JWT valid for 5 minutes, signed with the
+  Admin API key's secret, made with Python's standard library. The key and the token are replaced by `***` in every
+  error, and never go in a record.
+- **On a server**, DocKitchen's publish rules hold: no redirects, public addresses only, and a bound key goes only to
+  its host.
 
-See DocKitchen's [Write and share a plugin](https://github.com/DataKitchen/dockitchen/blob/main/docs/how-to/write-and-share-a-plugin.md)
-and the [plugin API](https://github.com/DataKitchen/dockitchen/blob/main/docs/reference/plugin-api.md).
+## Develop and test
+
+```sh
+pip install -e "plugins/dockitchen-ghost[test]"      # from a clone of the DocKitchen repo
+python -m pytest plugins/dockitchen-ghost/tests
+dockitchen plugin check ghost --kind destination
+```
+
+The tests replay recorded HTTP (`dockitchen.testing.recorded`): no network, no account. `CONTRACT_TAPE` hands
+`tapes/contract.yaml` to `dockitchen plugin check`, which runs one real publish against it. DocKitchen's CI runs both
+on every pull request (the `plugin-ghost` job).
+
+**Against a local Ghost in Docker.** `tests/test_ghost_docker.py` starts a Ghost 5 (`ghost:5`, a download of several hundred MB the
+first time) on `127.0.0.1`, sets up an owner and an integration through Ghost's own setup API, and publishes a draft with
+an image, updates it, publishes it live, and unpublishes it. It needs Docker running, and it's skipped unless you
+ask for it:
+
+```sh
+DOCKITCHEN_E2E_DOCKER=1 python -m pytest -m docker plugins/dockitchen-ghost/tests/test_ghost_docker.py
+```
+
+`DOCKITCHEN_GHOST_IMAGE` picks another image, `DOCKITCHEN_GHOST_PORT` a fixed port. The container is removed at the
+end. CI doesn't run it. It's part of the pre-release run.
+
+`plugin.yaml` lets a workspace use the folder without installing it: `plugins: {ghost: path/to/dockitchen_ghost/plugin.yaml}`.
+
+## Licence
+
+Apache-2.0, as DocKitchen.

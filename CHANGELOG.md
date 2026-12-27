@@ -37,6 +37,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   request it did not expect. `dockitchen plugin check` now runs a destination's dry run with no network, and a
   destination that gives `CONTRACT_TAPE` has a real publish checked against that tape. See
   [Write and share a plugin](docs/how-to/write-and-share-a-plugin.md).
+- New: **Ghost, as a separate pip package** (0.7 P6). `plugins/dockitchen-ghost` is the `ghost` destination,
+  made with `dockitchen plugin new` and built on the destination base: it publishes through the Ghost Admin API as a
+  draft unless told otherwise, uploads the document's images, signs a 5-minute token from the Admin API key (standard
+  library only), updates the same post (with Ghost's `updated_at`), unpublishes it back to a draft, and records the
+  post's editor URL. Install it with `pip install "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"`
+  (not on PyPI yet); a server also needs it in `plugins: allow:`. Tested against recorded Ghost answers; a test against a
+  local Ghost 5 in Docker is written for the pre-release run; not yet tried with a real Ghost account. A destination can now give `CONTRACT_KEY` so `dockitchen plugin check` uses a key
+  of its service's shape. See [Publish to Ghost](docs/how-to/publish-to-ghost.md).
 
 ## 0.6.4 (2026-12-26)
 

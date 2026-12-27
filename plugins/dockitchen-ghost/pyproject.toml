@@ -1,12 +1,18 @@
 [project]
 name = "dockitchen-ghost"
 version = "0.1.0"
-description = "A DocKitchen publish destination: ghost"
+description = "A DocKitchen publish destination for Ghost: drafts, images, update and unpublish through the Admin API"
 readme = "README.md"
 requires-python = ">=3.11"
-# Add a licence before you share it (the DocKitchen index asks for one), for example:
-# license = "Apache-2.0"
-dependencies = ["dockitchen>=0.6"]
+license = "Apache-2.0"
+authors = [{ name = "DocKitchen contributors" }]
+keywords = ["dockitchen", "ghost", "publishing"]
+# It needs DocKitchen 0.7 (the destination base, dockitchen.publishers.service, and the recorded-HTTP helper). The
+# floor says 0.6.4 only so it installs beside DocKitchen's own unreleased tree; raise it to 0.7 when 0.7.0 ships.
+dependencies = ["dockitchen>=0.6.4"]
+
+[project.urls]
+Source = "https://github.com/DataKitchen/dockitchen/tree/main/plugins/dockitchen-ghost"
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -24,3 +30,4 @@ packages = ["src/dockitchen_ghost"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["docker: runs Ghost 5 in Docker on this computer (needs DOCKITCHEN_E2E_DOCKER=1)"]

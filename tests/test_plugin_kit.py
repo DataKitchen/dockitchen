@@ -220,3 +220,22 @@ def test_contract_tape_catches_a_secret_in_the_record(monkeypatch):
     (problem,) = contract.check_destination("acme")
     assert "never record a secret" in problem
     assert os.environ["PUBLISH_ACME_KEY"] == "real-value"        # put back after the check
+
+
+def test_contract_key_gives_the_tape_publish_a_key_of_the_services_shape(monkeypatch):
+    """0.7 P6: a service whose keys have a shape (Ghost's <id>:<secret>) builds the check's key around the canary; a
+    record that holds that key is still caught."""
+    seen = []
+
+    class Shaped(_Base):
+        CONTRACT_TAPE = [{"request": {"method": "POST", "url": "https://acme.example.com/posts"}}]
+        CONTRACT_KEY = staticmethod(lambda canary: "id1:" + canary.encode().hex())
+
+        def publish(self, doc, settings, dry_run=False):
+            res = super().publish(doc, settings, dry_run)
+            seen.append(res.record.get("key"))
+            return res
+    _destination(monkeypatch, Shaped)
+    (problem,) = contract.check_destination("acme")
+    assert "never record a secret" in problem
+    assert seen[-1].startswith("id1:") and "canary" not in seen[-1]
