@@ -371,18 +371,26 @@ def _pack_check_case(f: Fixture) -> list[str]:
     return ["pack", "check", str(d), "--json"]
 
 
+def _no_words(f: Fixture) -> str:
+    """An empty leak-words file: the pack cases run only the built-in patterns, whatever $DOCKITCHEN_LEAK_WORDS holds."""
+    w = f.root.parent / "no-words.txt"
+    w.write_text("# none\n")
+    return str(w)
+
+
 def _pack_new_case(f: Fixture) -> list[str]:
     """0.7 (P11): a pack from the case workspace's voice, reviewer and template; a dry run (nothing saved)."""
     return ["pack", "new", "cases-pack", "--from", "voices/house", "reviewers/editor", "templates/post",
-            "--maintainer", "test-person", "--dry-run", "--json"]
+            "--maintainer", "test-person", "--words-file", _no_words(f), "--dry-run", "--json"]
 
 
 def _pack_share_case(f: Fixture) -> list[str]:
     """0.7 (P11): the pack made, then shared to a local bare repo (never a real host) with its index entry."""
-    _must(["pack", "new", "cases-pack", "--from", "reviewers/editor", "--maintainer", "test-person"], f.env, f.root)
+    _must(["pack", "new", "cases-pack", "--from", "reviewers/editor", "--maintainer", "test-person",
+           "--words-file", _no_words(f)], f.env, f.root)
     bare = f.root.parent / "cases-pack.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
-    return ["pack", "share", "cases-pack", "--repo", str(bare), "--list", "--json"]
+    return ["pack", "share", "cases-pack", "--repo", str(bare), "--list", "--words-file", _no_words(f), "--json"]
 
 
 def _check_writer_case(f: Fixture) -> list[str]:

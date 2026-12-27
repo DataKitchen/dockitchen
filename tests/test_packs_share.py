@@ -22,6 +22,12 @@ KEY = "sk-" + "a1B2c3D4" * 4                       # a key shape, built so no sc
 EMAIL = "jo" + "@" + "acme-mail.co"
 
 
+@pytest.fixture(autouse=True)
+def _no_leak_words(monkeypatch):
+    """CI sets $DOCKITCHEN_LEAK_WORDS for its own leak gate; these tests set the words they need themselves."""
+    monkeypatch.delenv("DOCKITCHEN_LEAK_WORDS", raising=False)
+
+
 def git(cwd, *args) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 

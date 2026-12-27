@@ -12,7 +12,7 @@ from .test_settings_page import git, own  # noqa: F401 - the fixture
 
 
 def test_save_as_pack_then_share(page, own, tmp_path):  # noqa: F811
-    fx, p = own
+    fx, p = own                     # (CI's $DOCKITCHEN_LEAK_WORDS reach the server too; nothing here holds one)
     reviewer = fx.root / git(fx.root, "ls-files", "*reviewers/editor.md").splitlines()[0]
     reviewer.write_text("model: some-model\n" + reviewer.read_text())
     git(fx.root, "commit", "-qam", "a reviewer with its own model", env=fx.env)
