@@ -4,6 +4,12 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Fixed: **plugin review fixes** (0.7). `dockitchen.testing.recorded` records the real URL behind a proxy
+  (`HTTPS_PROXY` or a system proxy), so destination tests and `CONTRACT_TAPE` checks pass behind one, and its mismatch
+  messages mask key, token, secret and password values in JSON and form bodies. The image maker and notifier contract
+  checks run offline like the others; the docs say a step's subprocess is not sandboxed. New tests keep the
+  docs' `@vX.Y.Z` pins, the Ghost plugin's floor and the plugin kit's floor in step with the version.
+
 - Fixed: **packs review fixes** (0.7). A meta-reviewer, a cost count, a replay check and the flow canvas read a pack
   persona from the document's snapshot, never only the installed pack. A pack reviewer's points are suggestions: the
   meta-reviewer's picks of them are applied (marked untrusted), only a web reviewer's are held. Installed packs'
