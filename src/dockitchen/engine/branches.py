@@ -176,7 +176,7 @@ def _side_step(step: Step) -> bool:
     """A step that measures or publishes a version and does not continue it: a judge, a score, a Sapling-only review
     (a loop's measure), a publish (so the head stays on its last text and a second publish pins the same step).
     It never moves a head, so re-saving one cannot pull a pinned head."""
-    return (step.action in ("judge", "score", "publish")
+    return (step.action in ("judge", "score", "publish", "human-review")
             or (step.action == "review" and list(step.reviewers) == ["sapling"]))
 
 

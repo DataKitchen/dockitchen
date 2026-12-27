@@ -141,10 +141,12 @@ def _destination_rows(doc: str, head: str | None) -> list[dict]:
     return rows
 
 
-def _check(doc: str, step: str, dest: str) -> dict:
-    """`publish <doc> <step> --to <dest> --dry-run --json`: {problems: [str], would: str|None}."""
+def _check(doc: str, step: str, dest: str, settings: dict | None = None) -> dict:
+    """`publish <doc> <step> --to <dest> --dry-run --json`: {problems: [str], would: str|None}. `settings`: the
+    publish's notes (the POST checks with them: a human review's yes covers the settings, 0.7)."""
     from dockitchen.publishers.command import server_secrets       # what the real publish job gets (executor)
-    obj = bridge.run_cli(["publish", doc, step, f"--to={dest}", "--dry-run"], raise_on_error=False,
+    args, files = _note_files(settings or {})
+    obj = bridge.run_cli(["publish", doc, step, f"--to={dest}", "--dry-run", *args], files, raise_on_error=False,
                          extra_env=server_secrets(dest))
     if obj.get("error"):
         return {"problems": [str(obj["error"]).strip()], "would": None}
@@ -453,7 +455,7 @@ def publish(req: Request) -> dict:
         raise ApiError(404, f"no destination {target}")
     if not step:
         raise ApiError(409, "There is no draft to publish yet.")
-    problems = [plain(p, str(dest.get("label") or target)) for p in _check(doc, step, target)["problems"]]
+    problems = [plain(p, str(dest.get("label") or target)) for p in _check(doc, step, target, settings)["problems"]]
     if problems:
         raise ApiError(409, f"{dest.get('label') or target} is not ready: {' '.join(problems)}", problems=problems)
     executor = getattr(req.server, "executor", None)

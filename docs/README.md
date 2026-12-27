@@ -20,6 +20,7 @@ Start here if your team has a DocKitchen server.
 - [Start, review and publish in the web app](how-to/use-the-app.md)
 - [Use it from Claude Code](how-to/use-it-from-ai-tools.md)
 - [Comment on a document and claim it](how-to/comment-and-claim.md)
+- [Ask for a human review before publishing](how-to/ask-for-a-human-review.md)
 - [Start from the example workspace](how-to/start-from-the-example.md)
 - [Set it up for a team](how-to/set-it-up-for-a-team.md)
 - [Connect a GitHub or GitLab repo](how-to/connect-a-repo.md)

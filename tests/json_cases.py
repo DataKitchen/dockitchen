@@ -586,6 +586,16 @@ def _comment_reopen_case(f: Fixture) -> list[str]:
     _json(["comment", "resolve", DOC, cid], f)
     return ["comment", "reopen", DOC, cid, "--hint", "Keep the first sentence.", "--json"]
 
+def _human_review_case(f: Fixture) -> list[str]:
+    """0.7: a review request for `site`, then its asker (pat) cancels it (no server needed for that)."""
+    cid = _json(["comment", "add", DOC, "--body", "Please read it.", "--request", "--assign", "sam", "--review",
+                 "--to", "site", "--set", "slug=alpha"], f)["comment"]["id"]
+    return ["human-review", DOC, cid, "cancel", "--json"]
+
+
+CASES["human-review"] = _human_review_case
+
+
 def _claims_case(f: Fixture) -> list[str]:
     _json(["claim", DOC, "--note", "Rewriting the intro."], f)
     return ["claims", "--json"]

@@ -118,6 +118,46 @@
      },
      "reopened_at": {
       "type": "string"
+     },
+     "review": {
+      "type": "object",
+      "description": "a review request's (0.7, human_review.py): the destination, the publish settings the yes covers, the reviewer's and asker's names to show; once answered, answer (accepted, changes, cancelled) and step (the human-review step)",
+      "properties": {
+       "to": {
+        "type": "string"
+       },
+       "settings": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "reviewer_name": {
+        "type": "string"
+       },
+       "asked_by_name": {
+        "type": "string"
+       },
+       "answer": {
+        "enum": [
+         "accepted",
+         "changes",
+         "cancelled"
+        ]
+       },
+       "step": {
+        "type": "string"
+       },
+       "moved_from": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "to"
+      ]
      }
     },
     "required": [

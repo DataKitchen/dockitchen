@@ -104,7 +104,8 @@ def change_diff(old: str, new: str, old_label: str, new_label: str) -> str:
 
 
 ACT = {"draft": "Draft", "review": "Review", "revise": "Revise", "rewrite": "Rewrite", "apply-review": "Apply review points",
-       "edit": "Hand edit", "revert": "Revert", "python": "Python step", "publish": "Publish"}
+       "edit": "Hand edit", "revert": "Revert", "python": "Python step", "publish": "Publish",
+       "human-review": "Human review"}
 NO_MODEL = ("python", "edit", "revert")
 
 
@@ -216,6 +217,12 @@ def story(steps, nodes, frames, labels: dict | None = None):
         sid, act = st["id"], st.get("action")
         no = _step_no(sid, labels)
         label = f"{no} · {ACT.get(act, act)}"
+        if act == "human-review":       # a person's answer to a review request (0.7): no text of its own
+            box = by_id.get(f"{sid}-review")
+            if box is not None:
+                rows.append({"step": sid, "label": label, "text": box["summary"], "delta": None,
+                             "frame": frame_of.get(no), "kind": "human"})
+            continue
         out = by_id.get(f"{sid}-out")
         if f"{sid}-pick" in by_id or any(k.startswith(f"{sid}-") and k.endswith("-out") and by_id[k]["kind"] == "review" for k in by_id):
             revs = [n for n in nodes if n["id"].startswith(f"{sid}-") and n["kind"] == "review"]
@@ -457,6 +464,11 @@ def _build(docname: str, light: bool = False):
         label = f"{step_no(st['id'])} · {ACT.get(act, act)}" + (" · made with the earlier brief" if stale else "")
         step_file = st["file"]
 
+        if act == "human-review":       # a person's answer to a review request (0.7): a box in line, no new draft
+            review_box(st, x(col), 300 + 30, runtag, label)
+            col += 1
+            return True
+
         if act == "review":
             revs = split_reviewers(read(run / "prompt.md"))
             names = list(revs) or [p.stem for p in sorted((run / "reviews").glob("*.md"))]
@@ -652,6 +664,29 @@ def _build(docname: str, light: bool = False):
         col += 2
         return True
 
+    def review_box(st, bx, by_, runtag, label):
+        """A human-review step's box (0.7), in the amber You decide style: Accepted by <name> or Changes asked for by
+        <name>, with the date and the note."""
+        ex = st if isinstance(st, dict) else {}
+        who = str(ex.get("reviewer_name") or ex.get("reviewer") or "the reviewer")
+        when = str(ex.get("at") or "")[:10]
+        accepted = ex.get("answer") == "accepted"
+        title = f"Accepted by {who}" if accepted else f"Changes asked for by {who}"
+        note = str(ex.get("note") or "")
+        summary = (f"{title} on {when}" if when else title) + ("" if accepted else f": {' '.join(note.split())[:120]}")
+        text = (f"{title}{' on ' + when if when else ''}, for {ex.get('to')}.\n\nThis is the version {who} read: "
+                f"a publish of exactly this text, its images, title and settings needs no other yes. A change after "
+                f"it needs a new review." if accepted else f"{title}{' on ' + when if when else ''}:\n\n{note}\n\n"
+                f"The note is a comment on the draft: Rebuild makes the change. Then ask for a review again.")
+        rid = node(id=f"{st['id']}-review", kind="human", x=bx, y=by_, h=220, title=title,
+                   sub=f"{label} · a person's answer", summary=summary, answer=ex.get("answer"), solid=True,
+                   tabs=[{"label": "Human review", "text": text, "edit": None}], **runtag)
+        if prev_out:
+            edge(prev_out, rid, "read by a person")
+        frames.append({"title": f"{label}  ·  no model call", "x": bx - 40, "y": by_ - 60, "w": COL + 80, "h": 330,
+                       "dashed": False})
+        return rid
+
     def walk(seq) -> bool:
         for st in seq:
             if not one(st):
@@ -786,13 +821,20 @@ def _build(docname: str, light: bool = False):
             if last is not None:
                 pub_id = f"publish-{name}"
                 dest = h.get("destination")
+                waits = _review_waiting(docname, str(h.get("step") or ""), dest, cur in ln.get("steps", []))
+                lx, doc_last = px, last
+                if waits is not None:       # this version's human review (0.7), between its latest draft and Publish
+                    rid = f"review-{name}"
+                    nodes.append(_review_node(rid, waits, lx, last["y"] + last.get("h", 230) / 2 - 110, lane=name))
+                    edges.append({"from": last["id"], "to": rid, "label": "", "dashed": True})
+                    last, lx = nodes[-1], px + COL + GAP
                 dests = sorted(kinfo["destinations"], key=lambda d: d.get("name") != dest) if dest else kinfo["destinations"]
-                nodes.append({"id": pub_id, "kind": "publish", "x": px, "y": last["y"] + last.get("h", 230) / 2 - 55, "w": 240, "h": 110,
+                nodes.append({"id": pub_id, "kind": "publish", "x": lx, "y": last["y"] + last.get("h", 230) / 2 - 55, "w": 240, "h": 110,
                               "title": "Published" if published else "Publish", "summary": "", "suggest": dest or kinfo["publish_target"],
-                              "destinations": dests, "head": name, "lane": name, "open_slots": _open_slots(docname, last), "heading_warnings": _heading_warnings(docname, last),
+                              "destinations": dests, "head": name, "lane": name, "open_slots": _open_slots(docname, doc_last), "heading_warnings": _heading_warnings(docname, doc_last),
                               "tabs": [{"label": "Publish", "text": "", "edit": None, "publish": True}]})
                 edges.append({"from": last["id"], "to": pub_id, "label": "", "dashed": True})
-                frames.append({"title": "Publish", "x": px - 40, "y": last["y"] + last.get("h", 230) / 2 - 105, "w": 320, "h": 210,
+                frames.append({"title": "Publish", "x": lx - 40, "y": last["y"] + last.get("h", 230) / 2 - 105, "w": 320, "h": 210,
                                "dashed": False, "lane": name})
             lane_rows.append({"name": name, "label": h.get("label") or name, "destination": h.get("destination"),
                               "slug": h.get("slug"), "step": str(h.get("step")), "steps": ln.get("steps", []),
@@ -801,14 +843,22 @@ def _build(docname: str, light: bool = False):
                               "from": ln["trunk"][-1] if ln.get("trunk") else None})
     # Publish (2026-12-01): the last box is always an oval with the publish targets; a choice is sent to Claude.
     if not lanes and docs_nodes and nodes:
-        last = docs_nodes[-1]
+        last = doc_last = docs_nodes[-1]
         px = max(n["x"] + n.get("w", COL) for n in nodes) + GAP
+        answered = [n for n in nodes if n["kind"] == "human" and n.get("solid") and n["x"] > last["x"]]
+        if answered:        # a human-review step after the latest draft (0.7): Publish follows the answer
+            last = max(answered, key=lambda n: n["x"])
         from dockitchen import doc_kind
         kinfo = doc_kind.for_doc(docname)     # the template's destinations (snapshot), else the seed's guess
         suggest = kinfo["publish_target"]
+        waits = _review_waiting(docname, None, None, True)
+        if waits is not None:       # the human review (0.7): a dashed box between the latest draft and Publish
+            nodes.append(_review_node("review-pending", waits, px, last["y"] + last.get("h", 230) / 2 - 110))
+            edges.append({"from": last["id"], "to": "review-pending", "label": "", "dashed": True})
+            last, px = nodes[-1], px + COL + GAP
         pub = {"id": "publish", "kind": "publish", "x": px, "y": last["y"] + last.get("h", 230) / 2 - 55, "w": 240, "h": 110,
                "title": "Publish", "summary": "", "suggest": suggest, "destinations": kinfo["destinations"],
-               "open_slots": _open_slots(docname, last), "heading_warnings": _heading_warnings(docname, last),
+               "open_slots": _open_slots(docname, doc_last), "heading_warnings": _heading_warnings(docname, doc_last),
                "tabs": [{"label": "Publish", "text": "", "edit": None, "publish": True}]}
         one_head = [(k, h or {}) for k, h in (cfg.get("heads") or {}).items() if _chain(all_steps, str((h or {}).get("step") or ""))]
         if len(one_head) == 1:      # one version left: this Publish publishes it (the request names its head)
@@ -863,6 +913,43 @@ def _build(docname: str, light: bool = False):
     groups = loop_groups(docname, drawn, lane_of)
     if groups:
         out["loops"] = groups
+    return out
+
+
+def _review_waiting(doc: str, step: str | None, target: str | None, current: bool) -> dict | None:
+    """The human review state to draw before a Publish oval (0.7, human_review.state): waiting (only on the version
+    that is current: a request reviews `main`) or needed; an answer is a step, drawn in line. With lanes (`step` given,
+    where a human-review step is never on the trail) an answer on the version's text is drawn here too."""
+    from dockitchen import human_review
+    st = human_review.state(doc, step, target)
+    if st is None or (st["kind"] == "waiting" and not current):
+        return None
+    if step is None and st["kind"] in ("accepted", "changes"):
+        return None
+    return st
+
+
+def _review_node(nid: str, st: dict, x: int, y: float, lane: str | None = None) -> dict:
+    """The box of a human review state: dashed while it waits or is needed, solid for an answer."""
+    kind = st["kind"]
+    if kind == "waiting":
+        sub = " · ".join(p for p in (f"due {st['due']}" if st.get("due") else "", f"asked by {st.get('asked_by')}") if p)
+        text = (f"{st.get('asked_by')} asked {st['by']} to review this post for {st.get('to')}"
+                + (f", due {st['due']}" if st.get("due") else "") + ".\n\n" + (st.get("note") or "") +
+                "\n\nThe post is not published live until they accept it or the request is cancelled. "
+                "They read the current version: an edit now is what they will read.")
+    elif kind == "needed":
+        sub, text = f"for {st.get('to')}", (f"{st.get('to')} needs a person's yes before this version goes live. Ask "
+                                           "for a review next to Publish.")
+    else:
+        sub, text = f"{st.get('at') or ''}", st["word"] + (f":\n\n{st.get('note')}" if st.get("note") else ".")
+    out = {"id": nid, "kind": "human", "kind_label": "Human review", "x": x, "y": y, "w": COL, "h": 220,
+           "title": st["word"], "sub": sub, "summary": " ".join(str(st.get("note") or "").split())[:120]
+           if kind in ("waiting", "changes") else "", "waiting": {"waiting": "waiting", "needed": "needed"}.get(kind),
+           "review": {k: v for k, v in st.items() if k in ("kind", "by", "at", "due", "request", "to", "reviewer")},
+           "tabs": [{"label": "Human review", "text": text, "edit": None}]}
+    if lane:
+        out["lane"] = lane
     return out
 
 

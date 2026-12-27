@@ -78,6 +78,7 @@ class AccountRow:
     requested_at: str | None
     totp: bool
     live_tokens: int
+    slack_id: str | None = None     # a Slack member ID, so a review request tags them (0.7)
 
     def record(self) -> dict:
         return asdict(self)
@@ -103,7 +104,7 @@ def _live(row: OAuth2Token, now: int) -> bool:
 def _row(acct: Account, live_tokens: int) -> AccountRow:
     return AccountRow(str(acct.id), acct.user_id, acct.email, acct.name or "", acct.method, acct.role, acct.state,
                       _iso(acct.created), acct.approved_by, _iso(acct.last_sign_in), acct.username, acct.join_reason,
-                      _iso(acct.requested_at), bool(acct.totp_secret), live_tokens)
+                      _iso(acct.requested_at), bool(acct.totp_secret), live_tokens, getattr(acct, "slack_id", None))
 
 
 def account_row(session: Session, acct: Account) -> AccountRow:

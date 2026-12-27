@@ -53,6 +53,7 @@ class Account(Base):
     google_sub: Mapped[str | None] = mapped_column(Text, unique=True)
     welcome_dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
     voice: Mapped[str | None] = mapped_column(Text)
+    slack_id: Mapped[str | None] = mapped_column(Text)     # a Slack member ID, so a review request tags them (0.7)
 
 
 class Job(Base):

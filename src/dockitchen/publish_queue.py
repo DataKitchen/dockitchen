@@ -630,6 +630,13 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
             raise SystemExit(f"no step {step} in {doc}; name one of its steps or leave it out")
     head, step = _infer_head(doc, step)
     step = step or _main_step(doc)
+    from dockitchen import human_review
+    if not settings:        # after a person's yes (0.7): the settings it covered, unless this publish names its own
+        settings = human_review.accepted_settings(doc, step, target)
+    note = human_review.laptop_note(target)
+    if note:                # a laptop or the CLI: requires_acceptance is a team server's, so say it and go on
+        from dockitchen import jsonout
+        jsonout.warn(note)
     r = resolve(doc, target, settings, head=head, step=step if head else None, direct=True)
     pinned = step if step and step != "seed" else None
     result = {"file": None, "doc": doc, "target": target}
@@ -641,6 +648,10 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
                or shape_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
         return {**result, "status": "failed", "error": problem}
+    from dockitchen import human_review      # a live publish waits for a person's yes (0.7, team server only)
+    held = human_review.problem(doc, pinned or _main_step(doc), target, r["publisher"], r["settings"])
+    if held and dry_run:
+        return {**result, "status": "failed", "error": held}
     if dry_run:
         problems, preview = _dry_check(doc, pinned or _main_step(doc), r["publisher"], r["settings"])
         return {**result, "status": "would-publish", "publisher": r["publisher"], "settings": r["settings"],
@@ -654,6 +665,10 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     person = _person_or_draft(doc, target, r, settings, f"Publish {doc} live to {_label(target)}?")
     from dockitchen import live_gate
     agent = None if person else live_gate.agent()
+    if held:        # asked again with the settings the gate left: an agent's publish it made a draft needs no yes
+        held = human_review.problem(doc, pinned or _main_step(doc), target, r["publisher"], r["settings"])
+        if held:
+            return {**result, "status": "failed", "error": held}
     out = _add_and_publish(doc, r["publisher"], r["settings"], pinned,
                            request_env({"asked_by_person": person, **({"asked_by_agent": agent} if agent else {})}),
                            result)

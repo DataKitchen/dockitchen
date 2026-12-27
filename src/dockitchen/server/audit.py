@@ -49,7 +49,12 @@ ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_
            "pack_fetched",
            # Plugins (0.7, P2): an installed plugin the server config's `plugins: allow:` blocked, one row per plugin at
            # each start, with `plugin`, `package`, `version` and `reason`.
-           "plugin_blocked")
+           "plugin_blocked",
+           # Human review before publishing (0.7, server/human_review.py): who asked whom for which destination, who
+           # accepted (with the step the yes is) or asked for changes, a cancel and a move; `publish_refused` carries a
+           # live publish the review held.
+           "review_requested", "review_accepted", "review_changes_asked", "review_cancelled", "review_moved",
+           "account_slack_set")
 # The OAuth server's own events (Task 18), kept as they were.
 OAUTH_ACTIONS = ("oauth_consent", "oauth_code_reuse", "oauth_refresh_reuse", "oauth_refresh_replayed",
                  "oauth_token_issued", "oauth_token_refreshed", "oauth_token_revoked")

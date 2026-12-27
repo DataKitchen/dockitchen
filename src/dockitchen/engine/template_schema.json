@@ -470,6 +470,10 @@
           "type": "boolean",
           "description": "true: a publish to this destination refuses unless a document review step with a run is on the published step's trail."
         },
+        "requires_acceptance": {
+          "type": "boolean",
+          "description": "true: on a team server, a live publish to this destination refuses until a person other than the one who asked has accepted that exact version in the web app (human review, 0.7). A draft needs no yes; a laptop publishes as before."
+        },
         "preview": {
           "enum": [
             "linkedin"

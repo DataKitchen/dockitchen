@@ -6,7 +6,9 @@ One file per comment, `<docs>/<doc>/comments/<id>.yaml`, keys in this order: `ki
 the person kept the old text instead (a revert of the change it asked for, or `comment resolve --outcome declined`), or
 `done`. Then `hint`, `reopened_by`, `reopened_at` (0.6.2) once someone asked to try a resolved comment again
 (`comment reopen`, the app's "Try again…"): the comment is open again, and the next rebuild reads the hint, what to do
-differently, with its body. A key whose value is None is left out.
+differently, with its body. Then `review` (0.7) on a review request: a request for a human review before
+publishing (human_review.py), `{to, settings?, reviewer_name?, answer?, step?, moved_from?}`. A key whose value is
+None is left out.
 A request is a comment with at least one assignee (the spec's `from` is `author`, its `to` is `assignees`).
 
 The id is `c<YYYYmmdd-HHMMSS>-<user>` in UTC, with `-2`, `-3`, ... when that id is taken in the workspace: the author
@@ -70,6 +72,7 @@ class Comment:
     hint: Optional[str] = None
     reopened_by: Optional[str] = None
     reopened_at: Optional[str] = None
+    review: Optional[dict] = None       # a review request's own keys (human_review.py, 0.7)
 
     def to_dict(self) -> dict:
         """The file's keys in Design call 6's order; None values left out."""
@@ -80,10 +83,12 @@ class Comment:
         known = {f.name for f in fields(cls)}
         kw = {k: v for k, v in data.items() if k in known}
         for k in ("target", "anchor_quote", "thread_parent", "due", "resolved_by", "resolved_at", "note", "outcome",
-                  "hint", "reopened_by", "reopened_at"):
+                  "hint", "reopened_by", "reopened_at", "review"):
             kw.setdefault(k, None)
         for k, v in kw.items():
-            if k in ("assignees", "mentions"):
+            if k == "review":
+                kw[k] = dict(v) if isinstance(v, dict) else None
+            elif k in ("assignees", "mentions"):
                 kw[k] = [str(x) for x in (v or [])]
             elif isinstance(v, (dt.date, dt.datetime)):     # a hand-edited file: an unquoted date or time
                 kw[k] = v.isoformat()
@@ -260,7 +265,7 @@ def _check_body(body: str) -> None:
 
 def _build(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = None, target: Optional[str] = None,
            quote: Optional[str] = None, assignees: Sequence[str] = (), due: Optional[str] = None,
-           parent: Optional[str] = None) -> Comment:
+           parent: Optional[str] = None, review: Optional[dict] = None) -> Comment:
     from dockitchen.engine import heads
     _require_doc(doc)
     if kind not in KINDS:
@@ -291,10 +296,15 @@ def _build(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = 
     if parent is not None:
         get(doc, parent)
     author = identity.user()
+    if review is not None:          # a request for a human review before publishing (human_review.py, 0.7)
+        from dockitchen import human_review
+        if kind != "request" or parent is not None:
+            raise _bad("--review is for a request (--request --assign NAME)")
+        review = human_review.check_ask(doc, author, who, review)
     now = _now()
     return Comment(kind=kind, id=new_id(author, now), author=author, step=step, target=target, anchor_quote=quote,
                    status="open", assignees=who, mentions=mentions(body), thread_parent=parent, due=due,
-                   created_at=now.isoformat(), body=body)
+                   created_at=now.isoformat(), body=body, review=review)
 
 
 def message(doc: str, c: Comment, action: str) -> str:
@@ -308,6 +318,8 @@ def message(doc: str, c: Comment, action: str) -> str:
         return f"Undo the decline of {c.id} on {doc}"
     if action == "reply":
         return f"Reply {c.id} to {c.thread_parent} on {doc}"
+    if c.kind == "request" and c.review:
+        return f"Ask {', '.join(c.assignees)} to review {doc} ({c.id})"
     if c.kind == "request":
         return f"Request {c.id} on {doc} for {', '.join(c.assignees)}"
     return f"Comment {c.id} on {doc}"
@@ -396,10 +408,11 @@ def _told(doc: str, c: Comment, sha: Optional[str]) -> tuple[Comment, Optional[s
 
 def add(doc: str, body: str, *, kind: str = "comment", step: Optional[str] = None, target: Optional[str] = None,
         quote: Optional[str] = None, assignees: Sequence[str] = (), due: Optional[str] = None,
-        parent: Optional[str] = None) -> Comment:
-    """Add a comment (or, with kind `request`, a request) to `doc`, write its file and commit it."""
+        parent: Optional[str] = None, review: Optional[dict] = None) -> Comment:
+    """Add a comment (or, with kind `request`, a request; with `review`, a review request) to `doc`, write its file and
+    commit it."""
     return _add(doc, body, kind=kind, step=step, target=target, quote=quote, assignees=assignees, due=due,
-                parent=parent)[0]
+                parent=parent, review=review)[0]
 
 
 def _reply(doc: str, parent_id: str, body: str) -> tuple[Comment, Optional[str]]:
@@ -431,6 +444,7 @@ def _resolve(doc: str, id: str, note: Optional[str] = None,
     with _locked(doc):
         _pull(doc)
         c = get(doc, id)
+        _not_review(doc, c)
         if c.status == "resolved":
             if outcome is None or outcome == c.outcome:
                 raise _bad(f"{id} on {doc} is already resolved (by {c.resolved_by} at {c.resolved_at})")
@@ -440,6 +454,13 @@ def _resolve(doc: str, id: str, note: Optional[str] = None,
             c.status, c.resolved_by, c.resolved_at, c.note = "resolved", identity.user(), _now().isoformat(), note
             c.outcome, c.hint = outcome, None       # a hint is for the rebuild that resolves it, never brought back
         return c, save(doc, c, message(doc, c, "resolve"), pulled=True)
+
+
+def _not_review(doc: str, c: Comment) -> None:
+    """A review request is answered (accept, changes) or cancelled with `human-review`, never resolved by hand."""
+    if c.review:
+        raise _bad(f"{c.id} on {doc} is a review request: answer it with dockitchen human-review {doc} {c.id} "
+                   f"accept|changes, or cancel it (human-review ... cancel)")
 
 
 def resolve(doc: str, id: str, note: Optional[str] = None, outcome: Optional[str] = None) -> Comment:
@@ -480,6 +501,7 @@ def _reopen(doc: str, id: str, hint: str) -> tuple[Comment, Optional[str]]:
     with _locked(doc):
         _pull(doc)
         c = get(doc, id)
+        _not_review(doc, c)
         if c.thread_parent:
             raise _bad(f"{id} on {doc} is a reply; try its comment {c.thread_parent} again instead")
         if c.status != "resolved":
@@ -529,11 +551,32 @@ def _done(doc: str, c: Comment, sha: Optional[str]) -> int:
     return 0
 
 
+def _review(args) -> Optional[dict]:
+    """`--review --to DEST [--set key=value ...] [--reviewer-name TEXT]`: a review request's mapping, else None."""
+    if not getattr(args, "review", False):
+        if args.to or args.set or args.reviewer_name:
+            raise _bad("--to, --set and --reviewer-name are for a review request: add --review")
+        return None
+    settings = {}
+    for kv in args.set or []:
+        key, sep, value = str(kv).partition("=")
+        if not sep or not key.strip():
+            raise _bad(f"--set wants key=value, got {kv!r}")
+        settings[key.strip()] = value
+    out = {"to": args.to}
+    if settings:
+        out["settings"] = settings
+    if args.reviewer_name:
+        out["reviewer_name"] = args.reviewer_name
+    return out
+
+
 def cmd_add(args) -> int:
     if args.assign and not args.request:
         raise _bad("--assign is for requests: add --request")
     c, sha = _add(args.doc, _body(args), kind="request" if args.request else "comment", step=args.step,
-                  target=args.target, quote=args.quote, assignees=args.assign or (), due=args.due)
+                  target=args.target, quote=args.quote, assignees=args.assign or (), due=args.due,
+                  review=_review(args))
     return _done(args.doc, c, sha)
 
 
@@ -564,8 +607,12 @@ def cmd_list(args) -> int:
     status = "all" if args.all else "resolved" if args.resolved else "open"
     if args.doc:
         _require_doc(args.doc)
+    if args.assigned_to == "me":        # the person running this (an agent's "what waits for me", 0.7)
+        args.assigned_to = identity.user()
     found = list_comments(args.doc, status=status, assigned_to=args.assigned_to,
-                          kind="request" if args.requests else None)
+                          kind="request" if args.requests or args.reviews else None)
+    if args.reviews:                # review requests only (human_review.py)
+        found = [c for c in found if c.review]
     rows = []
     for c in found:
         d = args.doc or doc_of(c) or "?"
@@ -595,6 +642,12 @@ def add_parser(sub) -> None:
     q.add_argument("--request", action="store_true", help="a request: someone is asked to act (needs --assign)")
     q.add_argument("--assign", action="append", metavar="NAME", help="who the request is for (repeatable)")
     q.add_argument("--due", metavar="YYYY-MM-DD", help="when a request is due")
+    q.add_argument("--review", action="store_true", help="a request for a human review before publishing: holds a live "
+                   "publish until the reviewer accepts it (needs --request, one --assign and --to)")
+    q.add_argument("--to", metavar="DESTINATION", help="a review request: the destination it is for")
+    q.add_argument("--set", action="append", metavar="KEY=VALUE", help="a review request: a publish setting the author "
+                   "means to publish with (slug, title, description, tags, ...; repeatable)")
+    q.add_argument("--reviewer-name", metavar="TEXT", help="a review request: the reviewer's name, to show")
     q.set_defaults(fn=cmd_add)
 
     q = cs.add_parser("list", help="list open comments (of one document, or every one)")
@@ -604,6 +657,7 @@ def add_parser(sub) -> None:
     which.add_argument("--resolved", action="store_true", help="resolved only")
     q.add_argument("--assigned-to", metavar="NAME", help="only requests for this person")
     q.add_argument("--requests", action="store_true", help="only requests")
+    q.add_argument("--reviews", action="store_true", help="only review requests (human review before publishing)")
     q.set_defaults(fn=cmd_list)
 
     q = cs.add_parser("resolve", help="mark a comment resolved")

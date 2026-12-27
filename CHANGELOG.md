@@ -4,6 +4,21 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- New: **human review before publishing** (0.7). On a team server, **Ask for a review…** in the Publish box (or MCP
+  `request_review`) asks one person to read a post before it goes live; until they accept or the asker cancels, nobody
+  publishes it live, from the app or MCP (a draft still goes). The reviewer finds it under **Waiting for you** on the
+  Documents page (with a count) and in a Slack message that tags them by the Slack member ID they set in Settings (an
+  admin can set it too), and answers **Accept**, **Accept and publish** or **Ask for changes** (the note becomes a
+  comment on the draft); anyone signed in may answer except the asker, only in the web app. The answer is a
+  `human-review` step on the canvas (a dashed box while it waits); a yes covers the version read, its images, title and
+  publish settings for one destination, and a later change, or a replay, needs a new one. A destination file may set
+  `requires_acceptance: true` to need a yes for every live publish. New `dockitchen human-review`, `comment add
+  --review`, `comment list --reviews`, MCP `reviews_waiting`, `review_cancel`, `review_move` (no accept over MCP), audit
+  rows `review_*` and `publish_refused`, and the `account.slack_id` column. Without a request or the setting, publishing
+  is unchanged.
+- Fixed: **Slack messages from a team server** (0.7). A request or mention made in the web app or over MCP now reaches
+  the workspace's `notify:` rules: the `comment` command's child gets those rules' secrets (it had none of the server's
+  variables, so nothing was sent).
 - Fixed: **packs review fixes** (0.7). A meta-reviewer, a cost count, a replay check and the flow canvas read a pack
   persona from the document's snapshot, never only the installed pack. A pack reviewer's points are suggestions: the
   meta-reviewer's picks of them are applied (marked untrusted), only a web reviewer's are held. Installed packs'

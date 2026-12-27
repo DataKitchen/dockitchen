@@ -306,6 +306,45 @@ class _Table:
         return self.admin
 
 
+REVIEW_TOOLS = ("request_review", "reviews_waiting", "review_cancel", "review_move")
+
+
+def _review_tool(cfg: ServerConfig, name: str, arguments: dict, who: CallingAccount, requester) -> dict:
+    """A human review tool on a team server (0.7): its arguments checked as every tool's, then server/human_review.py,
+    so the reviewer is an account here, the request is audited and Slack tags the reviewer. MCP never accepts."""
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from dockitchen.server import db, human_review as srv
+    from dockitchen.server.models import Account
+    tool = mcp_tools.TOOLS[name]
+    try:
+        mcp_tools.check(tool, arguments or {}, True)
+    except mcp_tools.ArgError as e:
+        return mcp_tools.result({"error": str(e), "code": 2})
+    a = arguments or {}
+    root = Path(cfg.workspace)
+    try:
+        if name == "reviews_waiting":
+            return mcp_tools.result({"code": 0, **srv.waiting(requester.user_id, root)})
+        with db.session() as session:
+            account = session.scalar(select(Account).where(Account.user_id == who.user_id))
+            if name == "request_review":
+                c = srv.ask(cfg, root, session, requester, account, a["doc"], a["reviewer"], a["to"], due=a.get("due"),
+                            note=a.get("note"), settings=a.get("settings") or {}, via="mcp")
+                out = {"code": 0, "comment": c, "held": True}
+            elif name == "review_cancel":
+                out = {"code": 0, **srv.cancel(cfg, root, session, requester, account, a["doc"], a["id"], via="mcp")}
+            else:
+                out = {"code": 0, **srv.move(cfg, root, session, requester, account, a["doc"], a["id"], a["reviewer"],
+                                             via="mcp")}
+            session.commit()
+        return mcp_tools.result(out)
+    except srv.ReviewError as e:
+        return mcp_tools.result({"error": e.message, "code": 2})
+
+
 def build_server(cfg: ServerConfig, executor) -> Server:
     """The low-level MCP `Server` for one instance: `list_tools` and `call_tool` over `mcp_tools`."""
     server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg))
@@ -328,6 +367,8 @@ def build_server(cfg: ServerConfig, executor) -> Server:
         token = current_account.set(who)
         try:
             requester = requester_for(who, agent)
+            if name in REVIEW_TOOLS and not cfg.laptop:     # 0.7: through server/human_review.py (accounts, audit, Slack)
+                return _review_tool(cfg, name, arguments, who, requester)
             try:
                 out = mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,
                                      instance=cfg.instance, backend=resolved_backend(getattr(executor, "cfg", cfg)),

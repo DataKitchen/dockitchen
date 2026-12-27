@@ -498,18 +498,33 @@ its label (shown on the canvas) without a `--version-set`; a plain string still 
 ### `dockitchen comment add`
 
 `dockitchen comment add <doc> (--body TEXT | --body-file FILE) [--step ID] [--target ID] [--quote TEXT] [--request
---assign NAME ... [--due YYYY-MM-DD]]` leaves a comment on a document and commits its file,
+--assign NAME ... [--due YYYY-MM-DD] [--review --to DEST [--set key=value]... [--reviewer-name TEXT]]]` leaves a comment on a document and commits its file,
 `<docs>/<doc>/comments/<id>.yaml`. `--step` defaults to the step `main` shows; `--target` is an element id such as
 `p3`; `--quote` (at most 500 characters) is the words it is about. With `--request` the comment asks someone to act
-(`--assign`, repeatable, is then required). `@name` in the body mentions a person. It prints
+(`--assign`, repeatable, is then required). With `--review` too (0.7) it asks one person, not the author, to review the
+document before it is published live to `--to` (with the publish settings `--set`, which the yes covers): on a team
+server nothing is published live until they accept it or the author cancels; one review request may be open per
+document. See [Ask for a human review](../how-to/ask-for-a-human-review.md). `@name` in the body mentions a person. It prints
 `comment <id> on <doc> (<step>)`; `--json` puts `comment` (the file's keys) and `commit`. See
 [comment and claim](../how-to/comment-and-claim.md).
 
 ### `dockitchen comment list`
 
-`dockitchen comment list [<doc>] [--all | --resolved] [--assigned-to NAME] [--requests] [--json]` prints one line per
+`dockitchen comment list [<doc>] [--all | --resolved] [--assigned-to NAME|me] [--requests] [--reviews] [--json]` (`--reviews`: review requests only; `me`: the person running it) prints one line per
 comment: `<id>  <doc>  <step>  <kind>  <status>  <author>: <first 60 characters of the text>`. Open comments only, unless `--all` or
 `--resolved`. `no open comments` when there are none. `--json` puts `comments`.
+
+### `dockitchen human-review`
+
+`dockitchen human-review <doc> <id> accept|changes|cancel|move [--version STEP] [--note TEXT | --note-file FILE]
+[--reviewer NAME [--reviewer-name TEXT]]` (0.7) answers a review request (`comment add --review`). `accept` and
+`changes` need `--version`, the document's `main` step the reviewer read (a document that moved on since is refused):
+they add a `human-review` step after `main`, holding the answer and what the yes covers (the text, its image files,
+the title and publish settings, the destination), move `main` to it and resolve the request. `changes` needs a note,
+which also becomes an open comment on the draft. The author of the request can't accept or ask for changes; on a team
+server only a person in the web app can (MCP never). `cancel` and `move` (ask `--reviewer` instead) are for the author
+only. A `human-review` step is never added with `add`, run with `run`, replayed or counted stale. `--json` puts
+`comment`, `answer` and, for accept and changes, `step` (and `change_comment`).
 
 ### `dockitchen comment reply`
 
