@@ -2,56 +2,26 @@
 
 Settings: `url` (http or https), `secret` (the name of an environment or keychain key; its value goes in
 `Authorization: Bearer ...` and is never printed), `slug`. The body is `{slug, title, markdown, html}`. A 2xx answer
-is success and the record is `{status}`; anything else fails with the reason."""
+is success and the record is `{status}`; anything else fails with the reason. It sends through publishers/net.py
+(0.7 P0): a redirect is refused; on a server the secret must be one the config's `publish.secrets` lets go to the
+URL's host, and the URL must resolve to a public address (a laptop server allows loopback;
+`publish.allow_private_hosts` lists the exceptions)."""
 from __future__ import annotations
 
+import http.client
 import json
-import os
-import urllib.error
-import urllib.request
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
+from dockitchen.keys import PUBLISH_PREFIX as SERVER_SECRET_PREFIX
+
+from . import net
 from .base import PublishResult, html_of, markdown_of, slug_of, title_of
+from .net import NoRedirect as _NoRedirect  # noqa: F401 - notify.py's opener
+from .net import on_server, safe_reason, shown
 
-TIMEOUT = 30
+__all__ = ["DESTINATION", "WebhookDestination", "on_server", "safe_reason", "shown"]
 
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kw):
-        return None
-
-
-def shown(url: str) -> str:
-    """The URL as messages show it: scheme, host, port and path; never the user part, the query or the fragment,
-    where Slack- and Discord-style webhooks keep their secret."""
-    u = urlsplit(url)
-    host = u.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    try:
-        port = u.port
-    except ValueError:
-        port = None
-    return urlunsplit((u.scheme, host + (f":{port}" if port else ""), u.path, "", ""))
-
-
-def safe_reason(err: BaseException, url: str) -> str:
-    """Why a POST to `url` failed, as messages may show it: the error's reason with the URL as shown() shows it and
-    its user part, password, query and fragment as `***`."""
-    reason = str(getattr(err, "reason", err)).replace(url, shown(url))
-    u = urlsplit(url)
-    for part in (u.username, u.password, u.query, u.fragment):
-        if part:
-            reason = reason.replace(part, "***")
-    return reason
-
-
-SERVER_SECRET_PREFIX = "PUBLISH_"
-
-
-def on_server() -> bool:
-    """True in `dockitchen serve` and in the workers it starts."""
-    return "1" in (os.environ.get("DOCKITCHEN_SERVER"), os.environ.get("DOCKITCHEN_SERVER_JOB"))
+TIMEOUT = net.TIMEOUT
 
 
 class WebhookDestination:
@@ -71,6 +41,11 @@ class WebhookDestination:
             # key or anything else the server holds, and never a keychain entry
             problems.append(f"webhook secret {secret} is refused on a server: name an environment variable that "
                             f"starts with {SERVER_SECRET_PREFIX}")
+        if secret and not problems:
+            try:
+                net.check_secret_host(secret, url)      # seen in the Publish box's check, before any job
+            except ValueError as e:
+                problems.append(f"webhook {e}")
         return problems
 
     def preview(self, doc, settings: dict) -> str:
@@ -86,26 +61,25 @@ class WebhookDestination:
             raise ValueError("; ".join(problems))
         if dry_run:
             return PublishResult(target="(dry run)", record={})
+        url = settings["url"]
         headers = {"Content-Type": "application/json"}
         name = settings.get("secret")
         if name:
             from dockitchen import keys
-            value = os.environ.get(name) if on_server() else keys.get(name)      # a server never reads the keychain
+            value = keys.get_for(name, url)      # bound to a host? a server never reads the keychain
             if not value:
                 raise ValueError(f"webhook secret {name} is not set (environment variable or keychain entry)")
             headers["Authorization"] = f"Bearer {value}"
         body = json.dumps({"slug": slug_of(doc, settings), "title": title_of(doc), "markdown": markdown_of(doc),
                            "html": html_of(doc)}).encode()
-        req = urllib.request.Request(settings["url"], data=body, headers=headers, method="POST")
         try:
-            with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as resp:
-                status = resp.status
-        except urllib.error.HTTPError as e:
-            raise ValueError(f"webhook {shown(settings['url'])} answered {e.code} {e.reason}") from None
-        except (urllib.error.URLError, OSError) as e:
-            raise ValueError(f"webhook {shown(settings['url'])} failed: {safe_reason(e, settings['url'])}") from None
+            status = net.request("POST", url, data=body, headers=headers, timeout=TIMEOUT).status
+        except net.Refused as e:
+            raise ValueError(f"webhook refused: {e}") from None
+        except (OSError, http.client.HTTPException) as e:
+            raise ValueError(f"webhook {shown(url)} failed: {safe_reason(e, url)}") from None
         if not 200 <= status < 300:
-            raise ValueError(f"webhook {shown(settings['url'])} answered {status}")
+            raise ValueError(f"webhook {shown(url)} answered {status}")
         return PublishResult(target="webhook", record={"status": status})
 
 

@@ -152,6 +152,8 @@ Every key, with its default:
 | `ci.schedule` | `off` | `daily` starts a CI run once a UTC day. See [Publishing](publishing.md#ci-on-the-server). |
 | `publish.site_repo` | none | The server's own clone of the website repo. It replaces the workspace file's `site_repo` for the server and its jobs. |
 | `publish.push` | `off` | The branch a website publish commits to and pushes, such as `main`. A Publish then deploys the live site with no review. See [Publishing](publishing.md#publish-to-the-website-from-the-server). |
+| `publish.secrets` | none | `PUBLISH_*` name to the one host a destination may send it to, such as `PUBLISH_GHOST_KEY: ghost.example.com`. See [Publishing](publishing.md#where-a-destination-may-send). |
+| `publish.allow_private_hosts` | none | Host names, addresses and CIDR networks a destination may reach although they are not public (a team server otherwise publishes only to public addresses). Never a cloud metadata address. See [Publishing](publishing.md#where-a-destination-may-send). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
 | `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. Write `ask` or `off`; YAML reads a bare `off`, `no` or `false` as false, which counts as `off`, and a bare `on`, `yes` or `true` is refused. See [Publishing](publishing.md#turning-code-approval-off). |
 | `welcome` | `true` | `false` hides the Welcome screen for everyone. Without it each person sees it until they tick "Don't show this again". |
