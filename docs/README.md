@@ -40,6 +40,7 @@ can also be edited in the web app's **Settings**; templates cannot.
 - [Write a step](how-to/write-a-step.md)
 - [Write a destination](how-to/write-a-destination.md)
 - [Write and share a plugin](how-to/write-and-share-a-plugin.md): `dockitchen plugin new`, the contract checks, recorded-HTTP tests
+- [Publish to WordPress](how-to/publish-to-wordpress.md): the built-in WordPress destination, drafts, images, Unpublish
 - [Share settings across your organization](how-to/share-settings-across-your-organization.md), and
   [why org packs work as they do](explanation/organization-packs.md)
 - [Make many documents, and templates from the good ones](how-to/make-many-documents.md)

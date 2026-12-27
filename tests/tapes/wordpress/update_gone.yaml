@@ -1,0 +1,15 @@
+# Publishing again over a post someone deleted in WordPress: the REST API answers 404 rest_post_invalid_id, so a new
+# draft is made.
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts/41
+  response:
+    status: 404
+    json: {code: rest_post_invalid_id, message: Invalid post ID., data: {status: 404}}
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+    body_contains: '"status": "draft"'
+  response:
+    status: 201
+    json: {id: 52, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=52"}

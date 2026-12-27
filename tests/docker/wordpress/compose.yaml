@@ -1,0 +1,42 @@
+# A local WordPress for tests/test_wordpress_docker.py (0.7 P5): WordPress and MariaDB, plus WP-CLI to set the site
+# up. Only for tests on your own computer: the passwords here are throwaway values and the site listens on localhost.
+#
+#   DOCKITCHEN_E2E_DOCKER=1 uv run pytest -m docker_services tests/test_wordpress_docker.py
+#
+# The test starts it (docker compose up), sets it up with WP-CLI and takes it down with its volumes at the end.
+name: dockitchen-wp-e2e
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress-test
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes: [db:/var/lib/mysql]
+  wordpress:
+    image: wordpress:6-apache
+    depends_on: [db]
+    ports: ["127.0.0.1:${DOCKITCHEN_E2E_WP_PORT:-8089}:80"]
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress-test
+      # application passwords need https, or a site that says it is a local one
+      WORDPRESS_CONFIG_EXTRA: "define('WP_ENVIRONMENT_TYPE', 'local');"
+    volumes: [site:/var/www/html]
+  cli:
+    image: wordpress:cli
+    depends_on: [db, wordpress]
+    user: "33:33"
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress-test
+    volumes: [site:/var/www/html]
+    profiles: [cli]
+volumes:
+  db:
+  site:

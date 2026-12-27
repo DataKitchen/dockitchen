@@ -1,0 +1,25 @@
+# A new draft with one image, as WordPress 6.x answers it (written by hand from the REST API handbook, not recorded
+# from a real site; trimmed to the fields DocKitchen reads). The password is a made-up test value.
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/media
+    headers: {Authorization: "Basic ZWRpdG9yOmFiY2QgZWZnaCBpamtsIG1ub3AgcXJzdCB1dnd4"}  # gitleaks:allow (a made-up test password)
+    body_contains: 'filename="hero.png"'
+  response:
+    status: 201
+    json: {id: 7, media_type: image, mime_type: image/png,
+           source_url: "https://blog.example.com/wp-content/uploads/2026/12/hero.png"}
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+    headers: {Authorization: "Basic ZWRpdG9yOmFiY2QgZWZnaCBpamtsIG1ub3AgcXJzdCB1dnd4"}  # gitleaks:allow (a made-up test password)
+    json:
+      title: Hello WordPress
+      slug: hello-wordpress
+      status: draft
+      excerpt: Short
+      content: "<p>A first paragraph.</p>\n<figure><img src=\"https://blog.example.com/wp-content/uploads/2026/12/hero.png\" alt=\"A hero\"></figure>\n<h2>More</h2>\n<p>The end.</p>\n"
+  response:
+    status: 201
+    json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41",
+           title: {raw: Hello WordPress, rendered: Hello WordPress}}

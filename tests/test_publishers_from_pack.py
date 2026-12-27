@@ -90,9 +90,9 @@ def test_no_publishers_in_product():
     folder = Path(dockitchen.__file__).resolve().parent / "publishers"
     assert sorted(p.name for p in folder.iterdir() if p.name != "__pycache__") == [
         "__init__.py", "base.py", "command.py", "file.py", "local_site.py", "markdown_html.py", "net.py", "preview.py",
-        "service.py", "webhook.py", "website.py"]       # the generic destinations only (local_site.py, 0.5.3: the bundled `local-site`,
+        "service.py", "webhook.py", "website.py", "wordpress.py"]       # the generic destinations only (local_site.py, 0.5.3: the bundled `local-site`,
     # the website destination aimed at the demo site on this computer), preview.py (the app's Publish box previews)
     # net.py (0.7 P0: the checked HTTP every destination that sends over the network uses) and service.py (0.7 P3: the
-    # destination base a publisher for a web service builds on)
+    # destination base a publisher for a web service builds on) and wordpress.py (0.7 P5: the built-in WordPress publisher)
     import dockitchen.publishers as pubs
     assert not hasattr(pubs, "require_site_repo") and not hasattr(pubs, "published_by_this_doc")

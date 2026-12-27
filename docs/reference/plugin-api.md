@@ -6,7 +6,7 @@ DocKitchen has five kinds of plugin, and one registry, one entry-point group and
 | --- | --- | --- | --- |
 | `backend` | where model calls go | a backend class | `claude-cli`, `anthropic`, `litellm`, `codex-cli`, `fake` |
 | `step` | a program that works on a document | a step manifest | `word-count`, `remove-element`, `run-sql-examples`, `link-check`, `hero-placeholder` |
-| `destination` | where a finished document goes | a destination class or object | `file`, `command`, `webhook`, `website`, `local-site` |
+| `destination` | where a finished document goes | a destination class or object | `file`, `command`, `webhook`, `website`, `local-site`, `wordpress` |
 | `image_maker` | what draws the picture for an `image` step | an image maker class or object | `none` |
 | `notifier` | how a notification rule's message is shaped | a notifier class or object | `slack`, `webhook` |
 
@@ -199,9 +199,10 @@ hosts, never the value.
 
 `settings` are the publish step's settings plus `doc_root`. The helpers `markdown_of`, `html_of`, `title_of`,
 `slug_of` and `doc_name` in `dockitchen.publishers.base` are for destinations to use. The bundled destinations are
-`file`, `command`, `webhook`, `website` and `local-site` (the demo site on your computer: the website destination
-with `section: posts`, which also rebuilds the site that `dockitchen start` serves at `/site/`). See
-[write a destination](../how-to/write-a-destination.md).
+`file`, `command`, `webhook`, `website`, `local-site` (the demo site on your computer: the website destination
+with `section: posts`, which also rebuilds the site that `dockitchen start` serves at `/site/`) and `wordpress` (a
+WordPress site's REST API, built on the destination base below; see
+[Publish to WordPress](../how-to/publish-to-wordpress.md)). See [write a destination](../how-to/write-a-destination.md).
 
 ### The destination base
 

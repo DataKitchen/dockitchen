@@ -212,6 +212,8 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "e2e: a new user's whole path against a real `dockitchen start` "
                                        "(tests/app/test_e2e_publish.py); select with -m e2e")
     config.addinivalue_line("markers", "real_model: calls a real model (needs DOCKITCHEN_E2E_ANTHROPIC_KEY, else skipped)")
+    config.addinivalue_line("markers", "docker_services: runs a service in Docker, such as a local WordPress "
+                                       "(needs DOCKITCHEN_E2E_DOCKER=1 and Docker, else skipped)")
 
 
 @pytest.fixture(autouse=True)
