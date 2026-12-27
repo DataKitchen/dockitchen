@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.6.5 (2026-12-27)
 
 - New: **plugin samples.** `scripts/samples.py` runs one working sample of each kind of plugin against stand-ins on
   your computer, with no new accounts: the fake, Claude Code and Anthropic API backends (`--model`), litellm sent to a
