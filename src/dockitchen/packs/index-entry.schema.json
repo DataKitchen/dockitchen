@@ -20,7 +20,7 @@
   "samples": {
    "type": "object",
    "maxProperties": 12,
-   "description": "What each reviewer or voice made of DocKitchen's built-in sample text, written by `python -m dockitchen.packs.index_ci sample`. Shown in Browse as the author's sample.",
+   "description": "What each reviewer or voice made of DocKitchen's built-in sample text, written by `python -I -m dockitchen.packs.index_ci sample`. Shown in Browse as the author's sample.",
    "propertyNames": {"pattern": "^(reviewers|judges|rubrics|writers)/[a-z0-9][a-z0-9-]{0,63}$"},
    "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 1500}
   },

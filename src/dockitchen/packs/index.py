@@ -230,7 +230,7 @@ def read_folder(folder: str | Path) -> Index:
 # -- which indexes ----------------------------------------------------------------------------------------------------
 
 def _derived_name(url: str) -> str:
-    last = re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git").lower()
+    last = re.split(r"[/:\\]", url.rstrip("/\\"))[-1].removesuffix(".git").lower()
     last = re.sub(r"[^a-z0-9-]+", "-", last).strip("-") or "index"
     if not last[0].isalpha():
         last = "i-" + last

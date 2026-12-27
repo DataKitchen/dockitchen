@@ -1,9 +1,10 @@
-"""The index repo's CI, and the sample an author adds to an entry. Run as a module, not a `dockitchen` command:
+"""The index repo's CI, and the sample an author adds to an entry. Run as a module, not a `dockitchen` command, and
+with `-I` in an index repo's checkout, so a file planted in the checkout (a `yaml.py`) is never imported:
 
-    python -m dockitchen.packs.index_ci check <index-folder> [--base <folder>] [--only NAME ...] [--offline]
-    python -m dockitchen.packs.index_ci stale <index-folder> --issues issues.json [--today YYYY-MM-DD] [--write]
-    python -m dockitchen.packs.index_ci plugins <index-folder> [--run]
-    python -m dockitchen.packs.index_ci sample <pack-folder> [--entry entries/<name>.yaml] [--yes]
+    python -I -m dockitchen.packs.index_ci check <index-folder> [--base <folder>] [--only NAME ...] [--offline]
+    python -I -m dockitchen.packs.index_ci stale <index-folder> --issues issues.json [--today YYYY-MM-DD] [--write]
+    python -I -m dockitchen.packs.index_ci plugins <index-folder> [--run]
+    python -I -m dockitchen.packs.index_ci sample <pack-folder> [--entry entries/<name>.yaml] [--yes]
 
 `check` is what every index pull request runs (index/.github/workflows/check-entries.yml): the root file and each
 entry against the schema; then, per pack entry, that its repo answers, that it has a release tag, and that the newest
@@ -274,7 +275,7 @@ def _pack_tag(pack: Path) -> str:
 # -- the command ----------------------------------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m dockitchen.packs.index_ci",
+    ap = argparse.ArgumentParser(prog="dockitchen.packs.index_ci",
                                  description="The DocKitchen index's CI checks, and an entry's samples.")
     sp = ap.add_subparsers(dest="action", required=True)
     c = sp.add_parser("check", help="check the index's entries")

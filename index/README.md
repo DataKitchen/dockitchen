@@ -21,7 +21,7 @@ page read it.
    This makes one model call per reviewer and voice, with your own model:
 
    ```
-   python -m dockitchen.packs.index_ci sample <your pack folder> --entry entries/<name>.yaml --yes
+   python -I -m dockitchen.packs.index_ci sample <your pack folder> --entry entries/<name>.yaml --yes
    ```
 
    Every sample starts from the same short built-in text, so people can compare packs side by side.

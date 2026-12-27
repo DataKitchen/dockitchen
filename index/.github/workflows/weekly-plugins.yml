@@ -21,12 +21,12 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install DocKitchen
-        run: python -m pip install --quiet "dockitchen>=0.7"
+        run: python -I -m pip install --quiet "dockitchen>=0.7"
       - name: Install and check each plugin
         id: check
         run: |
           set -o pipefail
-          python -m dockitchen.packs.index_ci plugins . --run | tee plugins.txt
+          python -I -m dockitchen.packs.index_ci plugins . --run | tee plugins.txt
       - name: Open an issue when one fails
         if: failure() && steps.check.outcome == 'failure'
         env:

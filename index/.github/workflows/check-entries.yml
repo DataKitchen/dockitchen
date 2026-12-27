@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install DocKitchen
-        run: python -m pip install --quiet "dockitchen>=0.7"
+        run: python -I -m pip install --quiet "dockitchen>=0.7"
       - name: Check
         env:
           EVENT: ${{ github.event_name }}
@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
-            python -m dockitchen.packs.index_ci check .
+            python -I -m dockitchen.packs.index_ci check .
             exit 0
           fi
           git worktree add --detach ../base "$BASE_SHA"
@@ -42,8 +42,8 @@ jobs:
                     | sed -n 's#^entries/\([a-z0-9-]*\)\.yaml$#\1#p' | tr '\n' ' ')
           if [ -z "$changed" ]; then
             # No entry changed: the schema of every entry still has to hold.
-            python -m dockitchen.packs.index_ci check . --base ../base --offline
+            python -I -m dockitchen.packs.index_ci check . --base ../base --offline
           else
             # shellcheck disable=SC2086  # one word per entry name
-            python -m dockitchen.packs.index_ci check . --base ../base --only $changed
+            python -I -m dockitchen.packs.index_ci check . --base ../base --only $changed
           fi

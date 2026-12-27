@@ -124,7 +124,7 @@ reviewers and voices before adding one. The author makes them, one model call pe
 model:
 
 ```
-python -m dockitchen.packs.index_ci sample <pack folder> --entry entries/<name>.yaml --yes
+python -I -m dockitchen.packs.index_ci sample <pack folder> --entry entries/<name>.yaml --yes
 ```
 
 Without `--yes` it says how many calls it would make. A sample is the author's text: Browse shows it as text, labelled
@@ -132,7 +132,7 @@ as the author's, never as instructions.
 
 ## The index repo's CI
 
-`python -m dockitchen.packs.index_ci` holds the checks an index repo runs. The public index's starting files (the
+`python -I -m dockitchen.packs.index_ci` holds the checks an index repo runs. The public index's starting files (the
 README for contributors, the workflows, an issue form and example entries) are in the DocKitchen repo under `index/`.
 
 | Command | What |

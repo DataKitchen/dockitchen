@@ -214,7 +214,8 @@ def test_bad_index_config_is_refused(tmp_path, monkeypatch):
 
 def test_offline_uses_the_last_copy_and_says_so(tmp_path, public, capsys):
     assert [r["name"] for r in index.search("seo")[0]] == ["seo"]
-    shutil.rmtree(public)                                                    # the index is gone (offline)
+    from dockitchen.packs import fetch
+    fetch.rmtree(public)                                                     # the index is gone (offline)
     results, loaded = index.search("seo", refresh=True)
     assert [r["name"] for r in results] == ["seo"]
     assert loaded[0].stale and loaded[0].error
