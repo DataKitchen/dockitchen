@@ -255,11 +255,9 @@ def _trusted_destination(publisher: str):
     """The destination object of a built-in or installed destination named `publisher`, or None (a `publishers:` map
     entry that no built-in shadows, a `plugins:` manifest's file, or none at all: those are workspace code)."""
     try:
-        from dockitchen import publishers
         from dockitchen.plugins import registry
-        from dockitchen.workspace import current
-        s = current()
-        if s is not None and publisher in dict(s.publishers) and not publishers._builtin(publisher):
+        from dockitchen.publishers import map_entry
+        if map_entry(publisher) is not None:     # the one built-in-wins rule (decision B)
             return None
         obj = registry.find("destination", publisher).obj
     except Exception:  # noqa: BLE001 - a destination that cannot be found has no default to give

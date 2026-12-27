@@ -77,3 +77,8 @@ def test_a_clash_with_a_builtin_is_warned_once_at_load(tmp_workspace, capsys):
     err = capsys.readouterr().err
     assert err.count("publishers: wordpress") == 1 and err.count("plugins: link-check") == 1, err
     assert "mine" not in err and "own-step" not in err and "rename it" in err
+
+
+def test_trusted_destination(clash):
+    assert live_gate._trusted_destination("file") is not None      # the built-in, not pubs/file.py
+    assert live_gate._trusted_destination("mine") is None           # workspace code
