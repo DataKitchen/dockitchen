@@ -42,6 +42,7 @@ can also be edited in the web app's **Settings**; templates cannot.
 - [Write and share a plugin](how-to/write-and-share-a-plugin.md): `dockitchen plugin new`, the contract checks, recorded-HTTP tests
 - [Publish to WordPress](how-to/publish-to-wordpress.md): the built-in WordPress destination, drafts, images, Unpublish
 - [Publish to Ghost](how-to/publish-to-ghost.md): the `dockitchen-ghost` plugin, installed with pip
+- [Find packs and plugins](how-to/find-packs.md) others shared, and [the pack index](reference/pack-index.md)
 - [Share settings across your organization](how-to/share-settings-across-your-organization.md), and
   [why org packs work as they do](explanation/organization-packs.md)
 - [Share a voice, reviewer or template as a pack](how-to/share-a-pack.md)

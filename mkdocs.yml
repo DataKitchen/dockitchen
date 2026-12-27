@@ -70,6 +70,7 @@ nav:
       - Write and share a plugin: how-to/write-and-share-a-plugin.md
       - Publish to WordPress: how-to/publish-to-wordpress.md
       - Publish to Ghost: how-to/publish-to-ghost.md
+      - Find packs and plugins: how-to/find-packs.md
       - Share settings across your organization: how-to/share-settings-across-your-organization.md
       - Share a pack: how-to/share-a-pack.md
       - How organization packs work: explanation/organization-packs.md
@@ -86,6 +87,7 @@ nav:
       - Workspace file: reference/workspace-file.md
       - Org pack file: reference/org-pack-file.md
       - Pack file: reference/pack-file.md
+      - Pack index: reference/pack-index.md
       - User config: reference/user-config.md
       - Document files: reference/document-files.md
       - Plugin API: reference/plugin-api.md

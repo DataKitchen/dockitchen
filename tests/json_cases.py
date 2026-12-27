@@ -394,6 +394,23 @@ def _pack_share_case(f: Fixture) -> list[str]:
     return ["pack", "share", "cases-pack", "--repo", str(bare), "--list", "--words-file", _no_words(f), "--json"]
 
 
+def _search_case(f: Fixture) -> list[str]:
+    """0.7 (P12): a local index repo listing one plugin stands in for the public index (no network)."""
+    work = f.root.parent / "index-work"
+    (work / "entries").mkdir(parents=True)
+    (work / "dockitchen.index.yaml").write_text("index_version: 1\nname: public\n")
+    (work / "entries" / "ghost.yaml").write_text(
+        "kind: plugin\nname: ghost\nsummary: Publish to Ghost as a draft.\nlicence: Apache-2.0\n"
+        "maintainer: test-person\ncontact: https://example.com/ghost\npackage: dockitchen-ghost\n"
+        "source: https://example.com/dockitchen-ghost\nplugin_kinds: [destination]\n")
+    git = ["git", "-C", str(work)]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "i"], check=True)
+    f.env["DOCKITCHEN_PUBLIC_INDEX"] = str(work)
+    return ["search", "ghost", "--json"]
+
+
 def _check_writer_case(f: Fixture) -> list[str]:
     """Step 2.6, Task 35: the document is a team document and an unsigned commit changes its seed, so the range has
     one finding (warn-only: exit 0)."""
@@ -488,6 +505,7 @@ CASES.update({
     "pack check": _pack_check_case,
     "pack new": _pack_new_case,
     "pack share": _pack_share_case,
+    "search": _search_case,
     "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
 })
 

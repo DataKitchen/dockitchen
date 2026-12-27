@@ -1,0 +1,42 @@
+# The 90-day rule: an entry whose maintainer hasn't answered a breakage report (an open issue labelled `breakage`
+# whose title starts with the entry's name and a colon) in 90 days is marked `status: unmaintained`, by a pull request
+# the index reviewers merge. Anyone may then take the entry over with a pull request that changes its maintainer.
+name: Unmaintained entries
+on:
+  schedule:
+    - cron: "5 7 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: read
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install DocKitchen
+        run: python -I -m pip install --quiet "dockitchen>=0.7"
+      - name: Mark entries past the 90-day rule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh issue list --label breakage --state open --limit 500 \
+            --json number,title,createdAt,comments,url > "$RUNNER_TEMP/issues.json"
+          python -I -m dockitchen.packs.index_ci stale . --issues "$RUNNER_TEMP/issues.json" --write | tee "$RUNNER_TEMP/stale.txt"
+          if git diff --quiet -- entries/; then
+            exit 0
+          fi
+          branch="unmaintained-$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -qam "Mark entries unmaintained (90-day rule)"
+          git push -q origin "$branch"
+          gh pr create --title "Mark entries unmaintained (90-day rule)" \
+            --body-file "$RUNNER_TEMP/stale.txt" --label unmaintained

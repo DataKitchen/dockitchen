@@ -1,0 +1,61 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "search",
+ "description": "`dockitchen search <words> --json`: packs and plugins in the public index and the workspace's private indexes (exit 1 when no index could be read).",
+ "type": "object",
+ "properties": {
+  "code": {"enum": [0, 1], "description": "0 searched (also when nothing matched), 1 no index could be read"},
+  "lines": {"type": "array", "items": {"type": "string"}, "description": "the text the command would have printed, one string per line"},
+  "warnings": {"type": "array", "items": {"type": "string"}, "description": "an index that is offline (its last copy used) or can't be read"},
+  "words": {"type": "array", "items": {"type": "string"}},
+  "kind": {"enum": [null, "pack", "plugin"]},
+  "results": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["kind", "name", "index", "summary", "licence", "maintainer", "status", "add"],
+    "properties": {
+     "kind": {"enum": ["pack", "plugin"]},
+     "name": {"type": "string"},
+     "index": {"type": "string", "description": "the index it was found in"},
+     "summary": {"type": "string"},
+     "licence": {"type": "string"},
+     "maintainer": {"type": "string"},
+     "contact": {"type": "string"},
+     "tags": {"type": "array", "items": {"type": "string"}},
+     "status": {"enum": ["active", "unmaintained", "withdrawn"]},
+     "reason": {"type": "string"},
+     "repo": {"type": "string", "description": "a pack's git repo"},
+     "package": {"type": "string", "description": "a plugin's PyPI name"},
+     "source": {"type": "string"},
+     "plugin_kinds": {"type": "array", "items": {"type": "string"}},
+     "api": {"type": "string"},
+     "latest": {"type": ["object", "null"], "description": "a pack's newest release tag: {tag, commit, checked_at}"},
+     "add": {"type": "string", "description": "the command that adds (pack) or installs (plugin) it"},
+     "samples": {"type": "object", "additionalProperties": {"type": "string"}},
+     "sample_model": {"type": "string"},
+     "sample_tag": {"type": "string"}
+    }
+   }
+  },
+  "indexes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["name", "url", "public", "entries", "fetched_at", "stale", "error"],
+    "properties": {
+     "name": {"type": "string"},
+     "url": {"type": "string"},
+     "public": {"type": "boolean"},
+     "entries": {"type": "integer"},
+     "fetched_at": {"type": ["string", "null"]},
+     "commit": {"type": "string"},
+     "stale": {"type": "boolean", "description": "the copy used is older than a day because the fetch failed"},
+     "error": {"type": "string"},
+     "problems": {"type": "array", "items": {"type": "string"}, "description": "entries the index holds that were left out"}
+    }
+   }
+  }
+ },
+ "required": ["code", "lines", "warnings", "words", "kind", "results", "indexes"]
+}

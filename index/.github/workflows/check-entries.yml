@@ -1,0 +1,49 @@
+# Checks every entry a pull request adds or changes: the schema, that the repo answers, that a pack's newest release
+# tag passes the pack rules (the same allowlist `dockitchen pack check` runs) and names itself as the entry does.
+# A change of repo, source, package or maintainer is flagged in the job summary for a second look; it doesn't fail.
+# Every entry is checked again on main and once a week, so a pack whose newest tag breaks the rules shows up.
+# This workflow never runs with secrets or a write token: it is safe on pull requests from forks.
+name: Check entries
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install DocKitchen
+        run: python -I -m pip install --quiet "dockitchen>=0.7"
+      - name: Check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            python -I -m dockitchen.packs.index_ci check .
+            exit 0
+          fi
+          git worktree add --detach ../base "$BASE_SHA"
+          changed=$(git diff --name-only --diff-filter=AMR "$BASE_SHA"...HEAD -- entries/ \
+                    | sed -n 's#^entries/\([a-z0-9-]*\)\.yaml$#\1#p' | tr '\n' ' ')
+          if [ -z "$changed" ]; then
+            # No entry changed: the schema of every entry still has to hold.
+            python -I -m dockitchen.packs.index_ci check . --base ../base --offline
+          else
+            # shellcheck disable=SC2086  # one word per entry name
+            python -I -m dockitchen.packs.index_ci check . --base ../base --only $changed
+          fi
