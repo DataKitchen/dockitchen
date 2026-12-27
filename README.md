@@ -12,9 +12,8 @@ Hand five people the same AI and you get five voices. DocKitchen gives your team
 
 ![A DocKitchen document: the draft on the left; on the right, three AI reviewers' points, the three the meta-reviewer picked switched on, and one more the writer added before pressing Rebuild](https://raw.githubusercontent.com/DataKitchen/dockitchen/main/docs/images/hero-review.png)
 
-Getting a draft out of an AI is the easy part. Getting the hundredth page to sound like the first, when a different
-person and a different chat wrote each one, is the hard part. That's what DocKitchen is for. The AI does the reading.
-A person makes the call.
+Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
+That's what DocKitchen is for. The AI does the reading. A person makes the call.
 
 - Your house style, a template for each kind of page and a panel of AI reviewers live in one workspace. Every draft
   starts from the same rules, whoever asked for it.
