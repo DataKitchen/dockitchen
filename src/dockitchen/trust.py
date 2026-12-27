@@ -938,11 +938,15 @@ def _approve(args) -> int:
             return 2
     else:
         recs = pending_records(root) if root is not None else []
+        # what `trust list --pending` shows besides the records: command destinations nobody approved
+        dests = [i for i in unapproved_destinations() if i.sha256 not in {r["sha256"] for r in recs}]
         if args.sha:
             wanted = {s.lower() for s in args.sha}
-            found = {r["sha256"] for r in recs}
+            found = {r["sha256"] for r in recs} | {i.sha256 for i in dests}
             refused += [{"path": s, "reason": "not pending"} for s in sorted(wanted - found)]
             recs = [r for r in recs if r["sha256"] in wanted]
+            dests = [i for i in dests if i.sha256 in wanted]
+        items += dests
         for rec in recs:
             now = current(rec)
             if now is None:

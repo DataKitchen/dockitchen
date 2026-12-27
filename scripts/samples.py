@@ -546,8 +546,9 @@ def _publish_demo(env: dict, ws: Path, tmp: Path, name: str) -> str | None:
 
 
 def demo_blog(report: Report, source: Path, base: Path, doc: str | None = None) -> None:
-    """Copy the workspace at `source` into `base/demo-blog/ws`, take the copy's git remotes off, and publish one of
-    its documents to a local site there. Reads `source` only; checks afterwards that it is unchanged."""
+    """Copy the workspace at `source` into `base/demo-blog/ws` (its files, not its `.git` or its symlinks; the copy
+    gets a fresh git with no remotes), and publish one of its documents to a local site there. Reads `source` only;
+    checks afterwards that it is unchanged."""
     source = source.expanduser().resolve()
     tmp = base / "demo-blog"
     ws = tmp / "ws"
@@ -557,12 +558,22 @@ def demo_blog(report: Report, source: Path, base: Path, doc: str | None = None) 
         need((source / "dockitchen.workspace.yaml").is_file(), f"{source} has no dockitchen.workspace.yaml")
         need(not tmp.resolve().is_relative_to(source), "the temp folder is inside the workspace")
         state["before"] = tree_state(source)
-        shutil.copytree(source, ws, symlinks=True)
-        removed = [r for r in git(ws, "remote").split() if r]
-        for r in removed:
-            git(ws, "remote", "remove", r)
-        need(not git(ws, "remote").strip(), "the copy still has a remote")
-        return f"copied to {ws} and removed its remotes ({', '.join(removed) or 'none'})"
+        remotes = [r for r in git(source, "remote").split() if r]       # read only
+        # Never a `.git` as it is: a worktree's or a submodule's is a file pointing at the real repo, whose remotes a
+        # `git remote remove` in the copy would delete. Never a symlink as it is either: a linked docs/ or
+        # destinations/ would be written through. The copy holds the files themselves, and a git of its own.
+        shutil.copytree(source, ws, symlinks=False, ignore_dangling_symlinks=True,
+                        ignore=shutil.ignore_patterns(".git"))     # a nested repo's (a submodule's) too
+        need(not any(p.is_symlink() for p in ws.rglob("*")), "the copy still holds a symlink")
+        ident = {**os.environ, "GIT_AUTHOR_NAME": "DocKitchen samples", "GIT_AUTHOR_EMAIL": "samples@example.invalid",
+                 "GIT_COMMITTER_NAME": "DocKitchen samples", "GIT_COMMITTER_EMAIL": "samples@example.invalid"}
+        git(ws, "init", "-q", "-b", "main", env=ident)
+        git(ws, "add", "-A", env=ident)
+        git(ws, "commit", "-q", "--no-verify", "--allow-empty", "-m", f"A copy of {source.name}", env=ident)
+        need(git(ws, "rev-parse", "--git-common-dir").strip() == ".git", "the copy's git is not its own")
+        need(not git(ws, "remote").strip(), "the copy has a remote")
+        return (f"copied to {ws} with a git of its own (no remotes; the source's were "
+                f"{', '.join(remotes) or 'none'})")
 
     def publish() -> str:
         env = isolated_env(tmp, {"DOCKITCHEN_WORKSPACE": str(ws), "DOCKITCHEN_SITE_OUT": str(tmp / "site-out"),
@@ -625,7 +636,7 @@ def demo_blog(report: Report, source: Path, base: Path, doc: str | None = None) 
             need(after[key] == state["before"][key], f"the source workspace's {key} changed")
         return f"{source}: HEAD, refs, remotes and git status are as they were; nothing was pushed"
 
-    if run_sample(report, "[demo-blog] copy the workspace and remove its remotes", setup):
+    if run_sample(report, "[demo-blog] copy the workspace, with a git of its own", setup):
         run_sample(report, "[demo-blog] publish one document to a local site", publish)
     run_sample(report, "[demo-blog] the source workspace is unchanged", unchanged)
 

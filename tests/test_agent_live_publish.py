@@ -502,3 +502,48 @@ def test_with_agents_live_a_terminal_is_not_asked(monkeypatch):
     assert live_gate.check("alpha", "web", "Web", "website", {"draft": "false"}, {"draft": "false"}, "Publish?")
     assert sys.stderr.getvalue() == ""
     assert live_gate.agent() is None
+
+
+# ---- 0.6.5 review fixes
+
+@pytest.mark.parametrize("text", ['publish:\n  agents_live: "false"\n', "publish: [unclosed\n", "- a list\n"])
+def test_a_workspace_file_that_does_not_load_turns_the_switch_off(tmp_path, monkeypatch, text):
+    """workspace.current() swallows a WorkspaceError and answers None; the switch must not read that as on."""
+    f = jc.build(tmp_path / "w")
+    (f.root / "dockitchen.workspace.yaml").write_text(text)
+    monkeypatch.chdir(f.root)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv(live_gate.ENV_LIVE, raising=False)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+    assert live_gate.agents_live() is False
+
+
+def test_the_switch_reads_the_workspace_file_fresh(tmp_path, monkeypatch):
+    f = jc.build(tmp_path / "w")
+    monkeypatch.chdir(f.root)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv(live_gate.ENV_LIVE, raising=False)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+    assert live_gate.agents_live() is True
+    wf = f.root / "dockitchen.workspace.yaml"
+    wf.write_text(yaml.safe_dump({**(yaml.safe_load(wf.read_text()) or {}), "publish": {"agents_live": False}}))
+    assert live_gate.agents_live() is False                     # no cache_clear: a long-running server sees it
+
+
+def test_cli_draft_by_an_agent_over_a_live_post_is_refused(on):
+    """A draft over a live post takes it off the site; an agent uses unpublish for that (recorded as a takedown)."""
+    assert run(on, PERSON, "publish", jc.DOC, "--to", "web")[0] == 0
+    code, _, text = run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "draft=true")
+    assert code == 2 and "use unpublish" in text, text
+    assert "draft" not in front(page(on)) and "agent" not in published(on)["website"]
+    assert run(on, PERSON, "publish", jc.DOC, "--to", "web", "--set", "draft=true")[0] == 0      # a person may
+
+
+def test_cli_agent_may_replace_its_own_draft_with_the_switch_on(on):
+    assert run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "draft=true")[0] == 0
+    code, _, text = run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "draft=true")
+    assert code == 0, text

@@ -236,3 +236,23 @@ def test_audit_never_holds_token_or_password(pg):
     assert f["password"] == f["token"] == f["cookie"] == "[redacted]"
     assert f["ip"] == "127.0.0.1" and f["token_id"] == "42" and f["nested"]["client_id"] == "keep-me"
     engine.dispose()
+
+
+def test_audit_filter_on_publish_and_unpublish_takes_the_agent_rows_too(pg):
+    """0.6.5 review: filtering on `publish` shows `publish_live_by_agent` too, and `unpublish` shows
+    `unpublish_live_by_agent`; every other action is still matched exactly."""
+    from dockitchen.server import admin_ops
+    engine = db.init_engine(pg)
+    dbupgrade.upgrade(engine)
+    names = ("publish", "publish_live_by_agent", "publish_refused", "unpublish", "unpublish_live_by_agent",
+             "unpublish_refused", "signin")
+    with Session(engine) as s:
+        s.add_all([AuditRecord(action=a) for a in names])
+        s.commit()
+        got = lambda action: sorted(r["action"] for r in admin_ops.audit_rows(s, action=action))  # noqa: E731
+        assert got("publish") == ["publish", "publish_live_by_agent"]
+        assert got("unpublish") == ["unpublish", "unpublish_live_by_agent"]
+        assert got("publish_live_by_agent") == ["publish_live_by_agent"]
+        assert got("publish_refused") == ["publish_refused"]
+        assert got("signin") == ["signin"]
+    engine.dispose()

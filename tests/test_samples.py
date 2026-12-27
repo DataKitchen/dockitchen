@@ -107,6 +107,57 @@ def test_the_demo_blog_publishes_and_never_writes_the_source(samples, tmp_path, 
     assert samples.git(copy, "remote").strip() == ""
 
 
+def _commit_all(samples, ws: Path) -> None:
+    samples.git(ws, "add", "-A")
+    samples.git(ws, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "drafted")
+
+
+@needs_posix
+def test_the_demo_blog_never_writes_the_repo_behind_a_worktree(samples, tmp_path):
+    """0.6.5 review: a worktree's `.git` is a file pointing at the real repo, so copying it as it is let `git remote
+    remove` in the copy delete the real repo's remotes. The copy gets a git of its own."""
+    with samples.StandIns() as si:
+        repo = _source_workspace(samples, tmp_path / "src", si)
+    _commit_all(samples, repo)
+    wt = tmp_path / "wt"
+    samples.git(repo, "worktree", "add", "-q", "-b", "side", str(wt))
+    shutil.copytree(repo / "docs" / samples.DOC / "build", wt / "docs" / samples.DOC / "build", dirs_exist_ok=True)
+    assert (wt / ".git").is_file()
+    before = samples.tree_state(repo)
+    config = (repo / ".git" / "config").read_bytes()
+    report = samples.Report(out=io.StringIO())
+    samples.demo_blog(report, wt, tmp_path / "demo")
+    assert report.count("FAIL") == 0, lines(report)
+    assert "origin" in samples.git(repo, "remote") and samples.tree_state(repo)["remotes"] == before["remotes"]
+    assert (repo / ".git" / "config").read_bytes() == config
+    copy = tmp_path / "demo" / "demo-blog" / "ws"
+    assert (copy / ".git").is_dir() and samples.git(copy, "remote").strip() == ""
+    assert samples.git(copy, "rev-parse", "--git-common-dir").strip() == ".git"
+
+
+@needs_posix
+def test_the_demo_blog_never_writes_through_a_symlinked_folder(samples, tmp_path):
+    """0.6.5 review: `docs/`, `destinations/` or `personas/` linked to a folder outside the workspace were written
+    through. The copy holds the files themselves."""
+    with samples.StandIns() as si:
+        src = _source_workspace(samples, tmp_path / "src", si)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    for name in ("docs", "destinations", "personas"):
+        if (src / name).is_dir():
+            shutil.move(src / name, outside / name)
+        else:
+            (outside / name).mkdir()
+        (src / name).symlink_to(outside / name, target_is_directory=True)
+    files = {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()}
+    report = samples.Report(out=io.StringIO())
+    samples.demo_blog(report, src, tmp_path / "demo")
+    assert report.count("FAIL") == 0, lines(report)
+    assert {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()} == files
+    copy = tmp_path / "demo" / "demo-blog" / "ws"
+    assert not any((copy / n).is_symlink() for n in ("docs", "destinations", "personas"))
+
+
 def test_the_demo_blog_refuses_a_folder_that_is_not_a_workspace(samples, tmp_path):
     report = samples.Report(out=io.StringIO())
     (tmp_path / "nothing").mkdir()

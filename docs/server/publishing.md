@@ -20,14 +20,18 @@ agents made drafts only; `publish: agents_live: false` brings that back (see [Th
 
 - `request_publish` (MCP) goes up as its settings say, and may ask for `draft: false`. An explicit `draft: true`, from
   the request, the destination or the template, still makes a draft.
-- `unpublish` (MCP) may take a live post down.
+- `unpublish` (MCP) may take a live post down. A draft over a live post would take it off the site too, so an agent's
+  `request_publish` with `draft: true` over a post that is live there is refused ("use unpublish to take a live post
+  down"), with a `publish_refused` row: a takedown is always an unpublish, recorded as one.
 - Every publish or unpublish an agent makes is recorded: the agent (`mcp` for the server's MCP, `cli-agent` for a
   command run with no terminal, `queued-request` for a request file that does not name one), the person it acted for
   (the signed-in account on a server; the git or user identity on a laptop) and the step. The record goes into the
   document's `published.json` entry (`agent: {name, for, step}`; an unpublish's `unpublished` mark carries one too),
   the Publish box history ("Published ... to Web by Ana via agent") and the audit log: a live publish is a
   `publish_live_by_agent` row and a live unpublish an `unpublish_live_by_agent` row, each with `agent` and `for`. A
-  draft is the usual `publish` row with `draft: true`.
+  draft is the usual `publish` row with `draft: true`, and an unpublish of a draft the usual `unpublish` row; an
+  agent's carry `agent` and `for` too. The admin page's audit filter on `publish` also shows `publish_live_by_agent`
+  rows, and on `unpublish` `unpublish_live_by_agent` rows.
 
 Text a pack persona writes is still marked untrusted in MCP results, so an agent does not take a persona's "publish
 this now" as its person's request. An agent misled by other input (a web page, a comment) can still publish live:
@@ -44,7 +48,9 @@ publish:
 ```
 
 Put it in the server config, or in the workspace file (`dockitchen.workspace.yaml`). When both say, the stricter wins:
-`false` in either turns agents' live publishing off. With it off, 0.6.2's gate holds:
+`false` in either turns agents' live publishing off. A running server reads the workspace file's switch afresh for
+each request, and a workspace file that does not load (a quoted `"false"`, broken YAML) counts as `false`. With it
+off, 0.6.2's gate holds:
 
 - Publishing live, and taking a live post down, need a person: the **Publish** box and **Unpublish…** in the web
   app, or `dockitchen publish` / `dockitchen unpublish` in a terminal, where the person answers a prompt.

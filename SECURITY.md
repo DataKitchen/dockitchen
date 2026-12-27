@@ -142,6 +142,10 @@ for the MCP. `--single-user` is one person on their own computer; without it the
 - `publish: agents_live: false` in the server config or the workspace file limits agents to drafts: a live publish, or taking a live post down, then
   needs a person in the web app, and the refusal is in the audit log. <!-- claim: server-agents-live-switch -->
 
+A limit: a queued publish request (a file in a document's `publish_requests/`) names the person its agent acted for
+(`asked_by_agent.for`) itself, and nothing checks it, so it can name anyone. That holds on a laptop and in CI only: a
+server refuses queue files.
+
 A server keeps its approvals of workspace code (`trust.yaml`) in `$XDG_CONFIG_HOME/dockitchen`, else
 `~/.config/dockitchen`, of the account it runs as, whatever `DOCKITCHEN_USER_CONFIG` says, so the app's Run it and the
 jobs it starts read one file.
