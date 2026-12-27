@@ -259,12 +259,15 @@ def _replayed_publish(name: str, dest, settings: dict, tape, cwd: Path) -> list[
     """0.7 P4: a destination that gives CONTRACT_TAPE (a recorded-HTTP tape, a path or a list) has a real publish of
     the contract document run against it, with no network: every request must match the tape, the tape must be used
     up, and the PublishResult's record must be JSON with no secret in it. The key the `secret` setting names is set to
-    a canary for the run (and its old value put back)."""
+    a canary for the run (and its old value put back). A service whose keys have a shape (Ghost's `<id>:<secret>`)
+    gives `CONTRACT_KEY(canary) -> str` to build a key of that shape around the canary (0.7 P6)."""
     from dockitchen.engine.document import Document
     from dockitchen.publishers import PublishResult
     canary = "canary-" + secrets.token_hex(8)
+    make = getattr(dest, "CONTRACT_KEY", None)
+    value = str(make(canary)) if callable(make) else canary
     key = settings.get("secret")
-    env = {key: canary} if isinstance(key, str) and key else {}
+    env = {key: value} if isinstance(key, str) and key else {}
     old = os.getcwd()
     os.chdir(cwd)
     try:
@@ -282,7 +285,7 @@ def _replayed_publish(name: str, dest, settings: dict, tape, cwd: Path) -> list[
         shown = json.dumps(res.record) + str(res.target)
     except (TypeError, ValueError) as e:
         return [f"destination {name}: its publish record is not JSON: {e}"]
-    if canary in shown:
+    if canary in shown or value in shown:
         return [f"destination {name}: the secret's value is in its publish record or target; never record a secret"]
     return []
 

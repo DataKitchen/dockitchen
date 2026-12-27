@@ -205,6 +205,7 @@ members (`dockitchen.publishers.Destination`):
 | `publish(doc, settings, dry_run=False) -> PublishResult` | does it. `PublishResult(target, record)`; `record` is stored in `published.json`. A failure raises `ValueError` with the reason: nothing is recorded |
 | `CONTRACT_SETTINGS` | optional dict of settings for the contract check |
 | `CONTRACT_TAPE` | optional [recorded-HTTP](#recorded-http) tape (a path or a list): the contract check also runs one real publish against it |
+| `CONTRACT_KEY` | optional `(canary) -> str`: for a service whose keys have a shape (Ghost's `<id>:<secret>`), the key the `CONTRACT_TAPE` publish uses, built around the check's canary |
 
 A destination that sends over the network uses `dockitchen.publishers.net` and `dockitchen.keys.get_for`, so the
 server's rules hold it (see [where a destination may send](../server/publishing.md#where-a-destination-may-send)):
@@ -347,7 +348,7 @@ assert contract.check_notifier("teams") == []
   [recorded-HTTP](#recorded-http) replay). Without them the dry run is not exercised, and `contract.notes(name)` says
   so; that is not a failure. With `CONTRACT_TAPE` too, one real `publish(doc, settings)` runs against that tape with
   the key the `secret` setting names set to a canary: every request must match, the tape must be used up, and the
-  record must be JSON without the canary in it.
+  record must be JSON without the canary (or the key `CONTRACT_KEY` built from it) in it.
 - **image_maker**: it builds and has a `generate` that takes `(prompt, start_image, out_path)`. A built-in maker is also
   run once into a temporary folder: it must return an `ImageResult` whose file exists, or raise `NoImageBackend`. An
   installed maker may call a paid service, so its `generate` is not run, and `contract.notes(name)` says so.

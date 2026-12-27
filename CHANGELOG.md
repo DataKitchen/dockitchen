@@ -55,6 +55,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   permalinks. Tested against recorded REST API answers in CI (`dockitchen plugin check wordpress` replays one too)
   and written to run against a local WordPress in Docker (`DOCKITCHEN_E2E_DOCKER=1`), not against a real account.
   See [Publish to WordPress](docs/how-to/publish-to-wordpress.md).
+- New: **Ghost, as a separate pip package** (0.7 P6). `plugins/dockitchen-ghost` is the `ghost` destination,
+  made with `dockitchen plugin new` and built on the destination base: it publishes through the Ghost Admin API as a
+  draft unless told otherwise, uploads the document's images, signs a 5-minute token from the Admin API key (standard
+  library only), updates the same post (with Ghost's `updated_at`), unpublishes it back to a draft, and records the
+  post's editor URL. Install it with `pip install "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"`
+  (not on PyPI yet); a server also needs it in `plugins: allow:`. Tested against recorded Ghost answers; a test against a
+  local Ghost 5 in Docker is written for the pre-release run; not yet tried with a real Ghost account. A destination can now give `CONTRACT_KEY` so `dockitchen plugin check` uses a key
+  of its service's shape. See [Publish to Ghost](docs/how-to/publish-to-ghost.md).
 
 ## 0.6.5 (2026-12-27)
 

@@ -1,0 +1,28 @@
+# Publishing the same document again: Ghost wants the post's current updated_at on a change, so the post is read
+# first, then changed with that updated_at. The image did not change, so it is not uploaded again.
+- request:
+    method: GET
+    url: https://ghost.example.com/ghost/api/admin/posts/6489a1b2c3d4e5f601234567/
+    headers:
+      Accept-Version: v5.0
+  response:
+    status: 200
+    json:
+      posts:
+        - id: 6489a1b2c3d4e5f601234567
+          status: draft
+          updated_at: "2026-12-27T10:05:00.000Z"
+- request:
+    method: PUT
+    url: https://ghost.example.com/ghost/api/admin/posts/6489a1b2c3d4e5f601234567/?source=html
+    body_contains: '"updated_at": "2026-12-27T10:05:00.000Z"'
+  response:
+    status: 200
+    json:
+      posts:
+        - id: 6489a1b2c3d4e5f601234567
+          title: Hello team, again
+          slug: hello-team
+          status: draft
+          url: https://ghost.example.com/p/2f1c6a7e-0d1b-4c39-9d3e-6f0a1b2c3d4e/
+          updated_at: "2026-12-27T10:06:00.000Z"
