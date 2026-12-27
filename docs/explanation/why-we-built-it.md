@@ -5,9 +5,10 @@
 DataKitchen publishes a lot of writing. Blog posts, product documentation, the answer pages on our website, posts for
 LinkedIn and X. Several people on our team write it, and every one of them writes with an AI now.
 
-Getting a draft out of an AI is the easy part. Hand five people the same AI and the same topic and you get five
-voices. One draft opens with a line about the fast-paced, data-driven world. One gets a product's license wrong. One is
-good, and nobody can say why, so nobody can do it again. The chat that wrote it is gone by Friday.
+Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
+Hand five people the same AI and the same topic and you get five voices. One draft opens with a line about the
+fast-paced, data-driven world. One gets a product's license wrong. One is good, and nobody can say why, so nobody can
+do it again. The chat that wrote it is gone by Friday.
 
 And nobody can work on it together. A chat belongs to the person who typed in it. You can't write a draft, hand it to
 someone to review, get their notes back, make another version, and pass that to a third person. Somebody copies text

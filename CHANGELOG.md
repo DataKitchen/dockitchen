@@ -9,6 +9,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   voice (`<pack>:writers/<name>`) as well as `writers/<name>`. A picked pack voice is copied into the document's
   snapshot when the document starts, so the draft reads it from there even after the pack is updated or removed. An
   unknown voice is still refused, and a voice of a pack that isn't installed says so.
+- Docs: the README's first screen is rewritten: a screenshot of the canvas beside the finished post
+  (`docs/images/hero-canvas.png`), who it is for, what you get, and an invitation to try it and report what breaks.
+  The flow diagram moved down to a "How a document is made" section above the links.
 - Fixed: **packs review fixes** (0.7). A meta-reviewer, a cost count, a replay check and the flow canvas read a pack
   persona from the document's snapshot, never only the installed pack. A pack reviewer's points are suggestions: the
   meta-reviewer's picks of them are applied (marked untrusted), only a web reviewer's are held. Installed packs'
