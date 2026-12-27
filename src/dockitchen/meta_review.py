@@ -38,7 +38,14 @@ def _persona(ref: str = "judges/meta-reviewer") -> Path:
 
 def settings(doc: str) -> dict:
     """persona, model, priorities file, max_picks and auto: the template's review.meta from the document's snapshot
-    (writing/<doc>/recipe/template/) over workspace.meta_defaults()."""
+    (writing/<doc>/recipe/template/) over workspace.meta_defaults(). A pack name reads the document's snapshot first
+    (packs.reading), so a pack update or remove never changes a document's meta-review."""
+    from dockitchen import packs
+    with packs.reading(doc):
+        return _settings(doc)
+
+
+def _settings(doc: str) -> dict:
     from dockitchen.workspace import meta_defaults
     out = meta_defaults()
     from dockitchen.engine.templates_lib import read_snapshot
@@ -50,9 +57,12 @@ def settings(doc: str) -> dict:
 
 
 def system_prompt(doc: str) -> tuple[str, dict]:
-    """The meta-reviewer's system prompt: the persona, then the template's priorities and its cap on picks."""
-    s = settings(doc)
-    text = _persona(s["persona"]).read_text()
+    """The meta-reviewer's system prompt: the persona, then the template's priorities and its cap on picks. A pack
+    persona is the document's snapshot of it (packs.reading)."""
+    from dockitchen import packs
+    with packs.reading(doc):
+        s = settings(doc)
+        text = _persona(s["persona"]).read_text()
     if s.get("priorities_text", "").strip():
         text = text.rstrip() + "\n\n# Priorities for this kind of document (from its template)\n\n" + s["priorities_text"].strip() + "\n"
     if s.get("max_picks"):
@@ -85,7 +95,14 @@ def parse_picks(block: str) -> list[str]:
 def pick(doc: str, step: str, model: str | None = None, backend=None):
     """Run the meta-reviewer on a review step's latest reviews. Returns (picked lines, decision path).
     Writes writing/<doc>/meta/<step>.md, <step>.apply.txt and <step>.prompt.md (the prompt, so a meta-review can be
-    replayed and checked). One model call. Persona, model, priorities and max picks come from the template."""
+    replayed and checked). One model call. Persona, model, priorities and max picks come from the template; a pack's
+    persona and parts are the document's snapshot of them (packs.reading)."""
+    from dockitchen import packs
+    with packs.reading(doc):
+        return _pick(doc, step, model, backend)
+
+
+def _pick(doc: str, step: str, model: str | None, backend):
     doc_dir = doc_paths(doc).root
     run = latest_run(doc, step)
     reviews = sorted((run / "reviews").glob("*.md"))
@@ -95,10 +112,10 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     document = (run / "document.md").read_text() if (run / "document.md").exists() else heads.main_text(doc)
     parts = ["# Brief (seed)\n", (doc_dir / "recipe/seed.md").read_text(),
              "\n\n# Document\n", document, "\n\n# Reviews\n"]
-    from dockitchen.engine.reviews import parse_points, untrusted_reviewers
-    web = untrusted_reviewers(run)          # the web's and (0.7) packs' reviewers
+    from dockitchen.engine.reviews import parse_points, untrusted_reviewers, web_reviewers
+    untrusted = untrusted_reviewers(run)    # the web's and (0.7) packs' reviewers: marked untrusted in the prompt
     for r in reviews:
-        parts.append(f"\n{review_heading(r.stem, web.get(r.stem, False))}\n\n{r.read_text().strip()}\n")
+        parts.append(f"\n{review_heading(r.stem, untrusted.get(r.stem, False))}\n\n{r.read_text().strip()}\n")
     system, s = system_prompt(doc)
     model = model or s["model"]
     user = "".join(parts)
@@ -118,8 +135,10 @@ def pick(doc: str, step: str, model: str | None = None, backend=None):
     m = re.search(r"##\s*Apply\s*\n(.*?)(?:\n##\s*Rejected|\Z)", out.text, re.S)
     picks = parse_picks(m.group(1) if m else "")
     # A web reviewer's points are never applied on their own: a pick that names one waits in
-    # <step>.held.txt for a person; apply.txt, which every automatic path applies, keeps only the rest.
+    # <step>.held.txt for a person; apply.txt, which every automatic path applies, keeps only the rest. A pack
+    # reviewer's points are suggestions (marked untrusted in the prompt and in review_points), not held.
     from dockitchen.review_points import _flat, needs_person
+    web = web_reviewers(run)
     points = [(r.stem, _flat(p.text)) for r in reviews for p in parse_points(r.read_text(), r.stem)]
     waiting = [p for p in picks if needs_person(p, web, points)]
     picks = [p for p in picks if p not in waiting]

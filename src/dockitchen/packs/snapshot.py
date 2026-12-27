@@ -2,6 +2,7 @@
 
     <doc>/recipe/packs/<pack>/personas/reviewers/seo-editor.md
     <doc>/recipe/packs/<pack>/personas/writers/plain-seo/SKILL.md   (and the *.md beside it)
+    <doc>/recipe/packs/<pack>/locked.yaml                           {source, tag, commit} the files were copied at
 
 `take(doc, refs)` copies each pack persona a step uses (runner.run_step) or the template names (lockfile.write), once:
 a file already in the snapshot stays as it is. While a document's steps are hashed or run (`packs.reading(doc)`), a
@@ -17,6 +18,7 @@ from pathlib import Path
 from . import names
 
 DIR = "packs"
+LOCKED = "locked.yaml"      # the packs.lock entry (source, tag, commit) a pack's files were first copied at
 
 
 def base(doc: str) -> Path:
@@ -42,6 +44,7 @@ def take(doc: str, refs) -> list[str]:
     files written (relative to recipe/packs/)."""
     from . import root
     written = []
+    recorded: set[str] = set()
     for ref in sorted({str(r) for r in refs if r}):
         pack, rest = names.split(ref)
         if pack is None or "/" not in rest:
@@ -59,7 +62,42 @@ def take(doc: str, refs) -> list[str]:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(f, dst)
             written.append(f"{pack}/personas/{rel}")
+            if pack not in recorded:
+                recorded.add(pack)
+                _record(doc, pack)
     return written
+
+
+def _record(doc: str, pack: str) -> None:
+    """Write recipe/packs/<pack>/locked.yaml from packs.lock the first time a pack's files are copied: the commit the
+    snapshot holds, whatever packs.lock says later (recipe/lock.yaml and `pack use` read it)."""
+    import yaml
+    from . import PackError, installed
+    f = base(doc) / pack / LOCKED
+    if f.exists():
+        return
+    try:
+        e = installed().get(pack)
+    except PackError:
+        e = None
+    if e is None:
+        return
+    f.write_text(yaml.safe_dump({"source": e.source, "tag": e.tag, "commit": e.commit}, sort_keys=False,
+                                allow_unicode=True), encoding="utf-8")
+
+
+def locked(doc: str, pack: str) -> dict | None:
+    """{source, tag, commit} the document's snapshot of a pack was copied at (locked.yaml), or None for a snapshot
+    made before it was recorded."""
+    import yaml
+    f = base(doc) / pack / LOCKED
+    try:
+        data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(data, dict) or not data.get("commit"):
+        return None
+    return {k: str(data.get(k) or "") for k in ("source", "tag", "commit")}
 
 
 def packs_of(doc: str) -> list[str]:

@@ -499,6 +499,8 @@ def _check_record(rec: dict) -> list[str]:
     errs = _check_doc(rec)
     if rec.get("action") not in ("save", "save_as"):
         errs.append("action must be save or save_as")
+    if ":" in str(rec.get("template") or ""):
+        errs.append(f"{rec.get('template')} is a pack's template: a pack is read-only here (update the pack instead)")
     parts = rec.get("parts") or {}
     if not isinstance(parts, dict):
         return errs + ["parts must be a mapping"]
@@ -1016,7 +1018,9 @@ def apply_reviewer_edit(rec: dict, git: bool = True, rebuild: bool = True) -> di
     errs = _check_doc(rec)
     action, base_name, text = rec.get("action"), rec.get("reviewer"), rec.get("text")
     d = content_dir("personas") / "reviewers"          # where a new reviewer goes
-    if base_name not in tl.reviewer_choices():
+    if ":" in str(base_name):
+        errs.append(f"{base_name} is a pack's reviewer: a pack is read-only here (update the pack instead)")
+    elif base_name not in tl.reviewer_choices():
         errs.append(f"reviewer must be one of {', '.join(tl.reviewer_choices())}")
     if not isinstance(text, str) or not text.strip() or len(text) > REVIEWER_MAX:
         errs.append(f"text must be the reviewer's instructions (1-{REVIEWER_MAX} characters)")
@@ -1129,7 +1133,9 @@ def apply_voice_edit(rec: dict, git: bool = True, rebuild: bool = True) -> dict:
     errs = _check_doc(rec)
     voices = tl.voice_choices()
     action, base, text = rec.get("action"), rec.get("voice"), rec.get("text")
-    if base not in voices:
+    if ":" in str(base):
+        errs.append(f"{base} is a pack's voice: a pack is read-only here (update the pack instead)")
+    elif base not in voices:
         errs.append(f"voice must be one of {', '.join(voices)}")
     if not isinstance(text, str) or not text.strip() or len(text) > VOICE_MAX:
         errs.append("text must be the voice's SKILL.md")

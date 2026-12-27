@@ -224,8 +224,10 @@ invalid regex, a root that is not a git repository, or a failing git command.
 `dockitchen leaks --path <folder> [--words-file F] [--allow-file F]` scans every file under a folder instead (no git
 needed; `.git` is skipped, a symlink is never followed). On top of the words it looks for built-in patterns: an email
 address (not at `example.com`, `example.org`, `example.net` or `localhost`, and not `git@`), an internal host name
-(`*.internal`, `*.corp`, `*.intranet`, `*.lan`) or private address, and the shapes of common keys and private keys. A
-key's hit shows only its first characters (`key: sk-ab…`). With `--path` the words are optional: with none set, only
+(`*.internal`, `*.corp`, `*.intranet`, `*.lan`, `*.local`, `*.home.arpa`) or private address (10.x, 172.16-31.x,
+192.168.x, 127.x, 169.254.x, and IPv6 `fc00::/7` and `fe80::/10`), and the shapes of common keys and private keys
+(Stripe `sk_live_` and `rk_live_` keys, JWTs and Slack webhook URLs among them). A key's hit shows only its first
+characters (`key: sk-ab…`). With `--path` the words are optional: with none set, only
 the built-in patterns run and a warning says so. The allow file defaults to `<folder>/.leaks-allow`.
 [`pack new`](#dockitchen-pack-new) and [`pack share`](#dockitchen-pack-share) run it on a pack before saving or
 pushing it.
@@ -804,8 +806,9 @@ takes out what a pack can't hold and lists each thing as `took out: ...` (a voic
 pack's prefix (`reviewers/editor` becomes `<name>:reviewers/editor`); a name of something it doesn't hold stays, and a
 `note:` says the workspace that adds the pack must have it.
 
-Before anything is saved, [`dockitchen leaks --path`](#dockitchen-leaks) runs on the folder (the leak words, if any,
-the workspace's `.leaks-allow`, and the built-in patterns for emails, internal hosts and keys), then
+Before anything is saved, [`dockitchen leaks --path`](#dockitchen-leaks) runs on the folder (the leak words, if any:
+`--words-file`, else `$DOCKITCHEN_LEAK_WORDS` and the workspace's `.leaks-words` file, one regex per line in the same
+format; the workspace's `.leaks-allow`; and the built-in patterns for emails, internal hosts and keys), then
 [`pack check`](#dockitchen-pack-check). A hit or a problem prints `leak: ...` or `problem: ...` and `not saved`, and
 exits 1; fix it in the workspace's item and run it again. Otherwise the folder is saved and committed, and it exits 0.
 `--dry-run` shows the same and saves nothing. An existing pack folder needs `--force`, which keeps its `README.md` and
@@ -844,10 +847,16 @@ server; a team server's git login isn't yours, so there it shows the command to 
 `dockitchen pack add <source> [--ref <tag>] [--name <name>] [--commit <sha>] [--yes]` fetches a pack and prints its
 preview: the source, ref and commit, its summary, licence and maintainer, every file with its size, the names it adds
 to the pickers (`seo:reviewers/seo-editor`) and any warning (`not from an index` for a pack added by URL). `<source>`
-is an `https://` or ssh git URL, a local folder's full path, or a pack's index name (when an index is there). Without
-`--ref` it takes the author's newest version tag (`v1.2.0`, `1.3`), or the default branch when there is none. The name
-is the one the pack's `dockitchen.pack.yaml` gives (`--name` insists on one). Then it asks `Add pack <name>? [y/N]`;
-off a terminal it needs `--yes`, after the preview has been read. The commit added is the one previewed (`--commit`
+is an `https://` or ssh git URL, a local folder's full path, or a pack's index name (when an index is there):
+`<index>:<name>` names one index's, and a bare name that more than one index lists is refused until you name the index
+(the workspace's and org pack's indexes are searched before the public one). Without `--ref` it takes the author's
+newest version tag (`v1.2.0`, `1.3`), or the default branch when there is none. `--ref` must be one of the repo's own
+tags or branches (`v1.2.0`, `main`, `refs/tags/...`, `refs/heads/...`) or a commit one of them points to: a pull
+request's ref (`pull/...`, `refs/pull/...`) or a commit no tag or branch names is refused; `pack update` and
+`pack request` follow the same rule. The name is the one the pack's `dockitchen.pack.yaml` gives (`--name` insists on
+one). Then it asks `Add pack <name>? [y/N]`. `--yes` says yes after the preview has been read, but only on a terminal:
+with no terminal (an agent's shell, a script) it is refused with what to do (`pack request`, which a person approves),
+unless `DOCKITCHEN_PACKS_CI=1` is set, for a CI job someone set up to add or update packs. The commit added is the one previewed (`--commit`
 insists on it: a tag that moved since is refused with "look again"). The change is one commit of `packs.lock` with
 `Approved-by:` the person (`git config user.name` and email; in the app, the signed-in account). A command an MCP agent
 caused is refused (exit 2): an agent uses `pack request`. On a team server (not laptop mode) a source no trusted
@@ -860,7 +869,7 @@ it; `pack update` and `pack request` follow the same rule. Exit 1 when the perso
 `dockitchen pack update [<name>...] [--ref <tag>] [--commit <sha>] [--check] [--yes]` follows each pack's author's tags
 (every pack without names): a pack added at a version tag is offered the newest version tag, one added at a branch that
 branch's newest commit, one pinned to a commit nothing. For each pack with something newer it prints `update <name>:
-<old> -> <new>`, the files added, removed and changed, and the unified diff, then asks (`--yes` off a terminal).
+<old> -> <new>`, the files added, removed and changed, and the unified diff, then asks (`--yes`: as for `pack add`).
 `--check` only prints. `--ref` moves one pack to that tag, branch or commit. Documents that used the pack keep their
 copies (the line after the update says so); `pack use` moves one. `--json` prints `packs` (each with `preview` and,
 when updated, `entry`) and `updated`.

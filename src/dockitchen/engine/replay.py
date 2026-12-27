@@ -54,12 +54,20 @@ def model_calls(step: Step) -> int:
         return 2
     if step.action == "review":
         from dockitchen.engine.personas import engine_of
-        return sum(1 for r in step.reviewers if not engine_of(r))     # an engine reviewer (Sapling) is no model call
+        doc = _doc_of(step)          # a pack reviewer: the document's snapshot first, never the installed pack alone
+        return sum(1 for r in step.reviewers if not engine_of(r, doc))   # an engine reviewer (Sapling) is no model call
     if step.action in WRITING:
         return 1
     if step.action == "plugin":
         return len(plugin_answers(run)) if (run := _recorded_run(step)) is not None else 0
     return 0
+
+
+def _doc_of(step: Step) -> Optional[str]:
+    """The document a step loaded from its file belongs to (writing/<doc>/recipe/steps/<file>), else None."""
+    if step.path is None:
+        return None
+    return Path(step.path).resolve().parent.parent.parent.name
 
 
 def _recorded_run(step: Step):
