@@ -23,8 +23,8 @@ again for RETRY (so a missing index doesn't cost a fetch on every search); `refr
 doesn't pass the schema is left out and named in the index's `problems`: the index's own CI should have refused it.
 
 Updates need no index change: a pack entry names a repo, and `newest_tag` asks that repo for its newest release tag
-(`v1.2.3` or `1.2.3`; pre-releases are skipped), cached for TTL too. `pack add` (P13) takes that tag and pins its
-commit in packs.lock.
+(`v1.2.3` or `1.2.3`; pre-releases are skipped), cached for TTL too. `pack add <name>` (P13) finds the entry with
+`lookup(name)`, takes that tag and pins its commit in packs.lock.
 
 `search(words)` finds packs and plugins together across every index: each word must appear in the name, tags, summary,
 maintainer or package; a name match ranks first. Withdrawn entries are left out unless asked for. Nothing here installs
@@ -555,3 +555,14 @@ def find(name: str, refresh: bool = False) -> list[dict]:
     """Every index's entry named `name` (the public index's first), withdrawn ones included: what `pack add <name>`
     looks up."""
     return [dict(e) for s in sources() for e in load(s, refresh=refresh).entries if e.get("name") == name]
+
+
+def lookup(name: str, refresh: bool = False) -> dict | None:
+    """The pack entry `pack add <name>` (P13) adds: the first index's entry named `name` with kind pack (the public
+    index first, then the workspace's and the org pack's), plus `index` (where it was found). None when no index lists
+    a pack by that name. A withdrawn entry is returned too, with `status: withdrawn` and `reason`, so the caller can
+    refuse it and say why."""
+    for e in find(name, refresh=refresh):
+        if e.get("kind") == "pack":
+            return e
+    return None

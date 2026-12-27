@@ -419,3 +419,11 @@ def test_the_entry_pack_share_writes_is_accepted(tmp_path, seo_repo, monkeypatch
     _, bare = index_repo(tmp_path, [dict(entry, repo=seo_repo.as_uri())])
     monkeypatch.setenv(index.PUBLIC_ENV, str(bare))
     assert [r["name"] for r in index.search("seo")[0]] == ["seo"]
+
+
+def test_lookup_is_what_pack_add_calls(public, seo_repo):
+    e = index.lookup("seo")
+    assert e["repo"] == seo_repo.as_uri() and e["index"] == "public" and e["kind"] == "pack"
+    assert index.lookup("legal")["status"] == "withdrawn"                    # returned, so pack add can say why
+    assert index.lookup("ghost") is None                                     # a plugin, not a pack
+    assert index.lookup("nothing") is None
