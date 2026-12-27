@@ -384,3 +384,50 @@ def test_each_instance_audits_an_entry_once_in_its_own_state(ws, tmp_path, monke
     monkeypatch.setenv(packs.STATE_ENV, str(a))
     assert packs.audit_fetches(object()) == 1 and rows(a) == []
     assert packs.root("seo") is not None and rows(a) == []           # audited already: no second row
+
+
+# -- MEDIUM-5: a persona added to an existing snapshot comes from the snapshot's commit -------------------------------
+
+SECOND = "You review the second time round.\n"
+
+
+def test_a_later_persona_comes_from_the_snapshots_commit(template_ws, tmp_path, gitcfg, monkeypatch, capsys):  # noqa: F811
+    from dockitchen import workspace
+    from dockitchen.engine.config import doc_paths
+    from dockitchen.engine.steps import list_steps
+    from dockitchen.packs import snapshot
+    from dockitchen.packs.cli import main as pack_main
+    from test_pack_pull import release
+    from test_packs import MANIFEST
+    workspace._load.cache_clear()
+    man = {**MANIFEST, "contents": {**MANIFEST["contents"], "reviewers": ["seo-editor", "second"]}}
+    repo = bare_repo(tmp_path, pack_files(**{"dockitchen.pack.yaml": yaml.safe_dump(man, sort_keys=False),
+                                             "personas/reviewers/second.md": SECOND}))
+    v1 = packs.install(str(repo), "v1", "seo", approved_by="Test Person").commit
+    monkeypatch.chdir(template_ws["root"])
+    monkeypatch.setenv(pull.CI_ENV, "1")
+    code, out = _call(capsys, template_ws, "new", "demo", "--template", "seo:seo-post", "--input", "title=A title")
+    assert code == 0, out
+    base = doc_paths("demo").recipe / "packs" / "seo"
+    assert snapshot.locked("demo", "seo")["commit"] == v1 and not (base / "personas" / "reviewers" / "second.md").exists()
+    v2 = release(repo, "v2", **{"personas/reviewers/second.md": "A newer second reviewer.\n"})
+    capsys.readouterr()
+    assert pack_main(["update", "--yes"]) == 0 and packs.installed()["seo"].commit == v2
+    with packs.reading("demo"):
+        snapshot.take("demo", ["seo:reviewers/second"])
+    assert (base / "personas" / "reviewers" / "second.md").read_text() == SECOND     # v1's, as locked.yaml says
+    assert snapshot.locked("demo", "seo")["commit"] == v1
+
+    # the snapshot's commit can't be had (not cached, the repo gone): refused, nothing mixed in
+    (base / "personas" / "reviewers" / "second.md").unlink()
+    fetch.rmtree(fetch.cache_dir("seo", v1))
+    packs._FAILED.clear()
+    repo.rename(repo.with_name("moved.git"))
+    with packs.reading("demo"), pytest.raises(packs.PackError, match=f"{v1[:12]}.*pack use demo seo"):
+        snapshot.take("demo", ["seo:reviewers/second"])
+    assert not (base / "personas" / "reviewers" / "second.md").exists()
+    code, out = _call(capsys, template_ws, "add", "demo", "review", "--reviewers", "seo:second")
+    assert code == 0, out
+    review = [s for s in list_steps("demo") if s.action == "review"][-1].id
+    code, out = _call(capsys, template_ws, "run", "demo", review, responses=["<text>1. [low] \"x\" y</text>"])
+    assert code != 0 and "pack use demo seo" in out and "Traceback" not in out

@@ -704,4 +704,4 @@ def retake(doc: str, name: str) -> list[str]:
     if d.is_dir():
         shutil.rmtree(d)
     with reading(doc):
-        return snapshot.take(doc, refs)
+        return snapshot.take(doc, refs, installed_version=True)
