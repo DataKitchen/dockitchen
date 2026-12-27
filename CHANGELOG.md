@@ -75,6 +75,16 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   files a document uses are copied into it (`recipe/packs/`), so a replay works after the pack is removed or
   updated, and a pack reviewer's points are marked `untrusted: true, source: pack:<name>`. `pack add`, `update`,
   `remove` and `list` follow. See [the pack file](docs/reference/pack-file.md).
+- New: **make and share a pack** (0.7). `dockitchen pack new <name> --from voices/<v> reviewers/<r> templates/<t>`
+  (the app's **Save as pack…** on a voice, reviewer or template) builds `packs/<name>/` from your own items: the
+  files, a `dockitchen.pack.yaml`, a README and a LICENSE. It lists everything it took out (a voice's `check.py`, a
+  reviewer's `web:` or `model:` line, a template's image maker) and gives a template's names the pack's prefix; then
+  `dockitchen leaks --path` and `pack check` run, and a hit or a problem saves nothing. `dockitchen pack share <name>
+  --repo <url>` (the app's **Share pack…**, on a laptop or a single-user server) pushes it to a git repo you own with
+  your existing git login and tags the release (`v1.0.0`, then the next minor); it refuses a repo that holds anything
+  else. `--list` prepares the entry for the public index and opens its pull request with `gh` when you say yes.
+  `dockitchen leaks --path <folder>` scans any folder, with built-in patterns for emails, internal hosts and keys. See
+  [Share a pack](docs/how-to/share-a-pack.md).
 
 ## 0.6.5 (2026-12-27)
 

@@ -1,6 +1,11 @@
 """dockitchen leaks: a gate any repo can run in CI. One regex (never printed) is looked for in the git-tracked text
 files and file names and, with --history, in every commit's and annotated tag's author, tagger and message. A hit
-prints only the matched text, never the line around it."""
+prints only the matched text, never the line around it.
+
+`--path <folder>` scans every file under a folder instead (no git needed; `.git` is skipped), with the BUILTIN
+patterns on top of the words: an email address, an internal host name or private address, and the shapes of common
+keys. A pack runs it before it is saved or shared (packs/make.py). With --path the words are optional: with none set,
+only the built-in patterns run."""
 import argparse
 import os
 import re
@@ -11,6 +16,19 @@ from pathlib import Path
 NO_WORDS = "no leak words: set $DOCKITCHEN_LEAK_WORDS or pass --words-file"
 FIELDS = ("author", "author-email", "committer", "committer-email", "message")
 TAG_FIELDS = ("tagger", "tagger-email", "message")
+
+
+# The built-in patterns of --path: (what it is, regex). A key's hit shows only its first characters, never the key.
+_EXAMPLE = r"(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|localhost)\b"
+BUILTIN = (
+    ("email", re.compile(r"\b(?!git@)[A-Za-z0-9._%+-]+@(?!" + _EXAMPLE + r")[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")),
+    ("internal host", re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|corp|intranet|lan)\b", re.I)),
+    ("private address", re.compile(r"\b(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])"
+                                   r"(?:\.\d{1,3}){2})\b")),
+    ("key", re.compile(r"(?:\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}"
+                       r"|\bAKIA[0-9A-Z]{16}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}"
+                       r"|\bglpat-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")),
+)
 
 
 class LeaksError(Exception):
@@ -74,6 +92,85 @@ def scan_tree(root: Path, words: re.Pattern, allow: list[re.Pattern], skip: set[
     return [h[1] for h in _scan_tree(root, words, allow, skip)[0]]
 
 
+def _builtin(text: str, allow: list[re.Pattern]) -> str | None:
+    """The first built-in pattern's hit in `text` as it is shown: `email: a@b.co`, `key: sk-ab…`."""
+    for a in allow:
+        text = a.sub("", text)
+    for what, rx in BUILTIN:
+        m = rx.search(text)
+        if m:
+            got = m.group(0)
+            return f"{what}: {got[:6]}…" if what == "key" else f"{what}: {got[:100]}"
+    return None
+
+
+def scan_path(folder: Path, words: re.Pattern | None, allow: list[re.Pattern],
+              builtin: bool = True) -> tuple[list[tuple[str, str, int | None, str]], int, int]:
+    """(hits as (path, text, line or None, matched text), binary files skipped, text files scanned) for every file
+    under `folder` (`.git` skipped, symlinks never followed): the words, and with `builtin` the BUILTIN patterns."""
+    hits, binary, scanned = [], 0, 0
+
+    def look(text: str) -> str | None:
+        m = _match(text, words, allow) if words is not None else None
+        return m or (_builtin(text, allow) if builtin else None)
+
+    for f in sorted(folder.rglob("*")):
+        rel = f.relative_to(folder).as_posix()
+        if rel == ".git" or rel.startswith(".git/"):
+            continue
+        m = look(rel)
+        if m:
+            hits.append((rel, f"{rel}: (file name) {m}", None, m))
+        if f.is_symlink():
+            m = look(os.readlink(f))
+            if m:
+                hits.append((rel, f"{rel}: (link target) {m}", None, m))
+            continue
+        if not f.is_file():
+            continue
+        try:
+            data = f.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data:
+            binary += 1
+            continue
+        scanned += 1
+        for no, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+            m = look(line)
+            if m:
+                hits.append((rel, f"{rel}:{no}: {m}", no, m))
+    return hits, binary, scanned
+
+
+def words_from(words_file: str | None = None) -> re.Pattern | None:
+    """The leak words as one regex: `words_file`'s lines, else $DOCKITCHEN_LEAK_WORDS'; None when there are none.
+    LeaksError for an unreadable file, a bad regex or words that match everything."""
+    if words_file:
+        lines = _lines(Path(words_file))
+    else:
+        lines = [(i, ln.strip()) for i, ln in enumerate(os.environ.get("DOCKITCHEN_LEAK_WORDS", "").split("\n"), 1)
+                 if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        return None
+    words = _compile("|".join(f"(?:{ln})" for _, ln in lines), "a words line")
+    if words.search(""):
+        raise LeaksError("the leak words match everything: make each line specific and run again.")
+    return words
+
+
+def allow_from(path: Path) -> list[re.Pattern]:
+    """The allow patterns of a `.leaks-allow` file ([] when it doesn't exist)."""
+    allow = []
+    if path.is_file():
+        for n, ln in _lines(path):
+            p = _compile(ln, f"allow pattern on line {n}")
+            if p.search("") or p.fullmatch("\x01"):
+                raise LeaksError(f"allow pattern on line {n} matches everything; make it specific.")
+            allow.append(p)
+    return allow
+
+
 def _records(raw: bytes) -> list[list[str]]:
     return [rec.strip("\n").split("\0") for rec in raw.decode("utf-8", "replace").split("\x1e") if rec.strip("\n")]
 
@@ -125,40 +222,39 @@ def _compile(src: str, where: str) -> re.Pattern:
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="dockitchen leaks", description="Look for leak words in a git repo's tracked files.")
-    ap.add_argument("root", nargs="?", default=".", help="the git repo to scan (default: the current folder)")
+    ap.add_argument("root", nargs="?", default=None, help="the git repo to scan (default: the current folder)")
+    ap.add_argument("--path", help="scan every file under this folder instead (no git needed), with the built-in "
+                                   "patterns for emails, internal hosts and keys; the words are then optional")
     ap.add_argument("--history", action="store_true", help="also scan every commit and annotated tag")
     ap.add_argument("--words-file", help="a file with one regex per line (default: $DOCKITCHEN_LEAK_WORDS)")
     ap.add_argument("--allow-file", help="a file with one regex per line, cut out of a line before the match "
                                          "(default: <root>/.leaks-allow when it exists)")
     a = ap.parse_args(argv)
-    root = Path(a.root)
+    if a.path is not None and (a.root is not None or a.history):
+        print("leaks: --path scans a folder: leave out the repo and --history", file=sys.stderr)
+        return 2
+    root = Path(a.path if a.path is not None else a.root or ".")
+    history, n_log = [], 0
     try:
-        if a.words_file:
-            lines = _lines(Path(a.words_file))
-        else:
-            lines = [(i, ln.strip()) for i, ln in enumerate(os.environ.get("DOCKITCHEN_LEAK_WORDS", "").split("\n"), 1)
-                     if ln.strip() and not ln.strip().startswith("#")]
-        if not lines:
+        words = words_from(a.words_file)
+        if words is None and a.path is None:
             raise LeaksError(NO_WORDS)
-        words = _compile("|".join(f"(?:{ln})" for _, ln in lines), "a words line")
-        if words.search(""):
-            raise LeaksError("the leak words match everything: make each line specific and run again.")
         allow_path = Path(a.allow_file) if a.allow_file else root / ".leaks-allow"
-        allow = []
-        if allow_path.is_file():
-            for n, ln in _lines(allow_path):
-                p = _compile(ln, f"allow pattern on line {n}")
-                if p.search("") or p.fullmatch("\x01"):
-                    raise LeaksError(f"allow pattern on line {n} matches everything; make it specific.")
-                allow.append(p)
-        _git(root, "rev-parse", "--git-dir")
+        allow = allow_from(allow_path)
         skip = set()
         try:
             skip.add(allow_path.resolve().relative_to(root.resolve()).as_posix())
         except ValueError:
             pass
-        found, binary, scanned = _scan_tree(root, words, allow, skip)
-        history, n_log = _history_hits(root, words, allow) if a.history else ([], 0)
+        if a.path is not None:
+            if not root.is_dir():
+                raise LeaksError(f"{root} is not a folder: give the folder to scan.")
+            found, binary, scanned = scan_path(root, words, allow)
+            found = [h for h in found if h[0] not in skip]
+        else:
+            _git(root, "rev-parse", "--git-dir")
+            found, binary, scanned = _scan_tree(root, words, allow, skip)
+            history, n_log = _history_hits(root, words, allow) if a.history else ([], 0)
         commits = [h for h, _, _ in history]
     except LeaksError as e:
         print(f"leaks: {e}" if str(e) != NO_WORDS else NO_WORDS, file=sys.stderr)
@@ -166,6 +262,8 @@ def main(argv: list[str]) -> int:
     from dockitchen import jsonout
     jsonout.put(hits=[{"path": rel, "line": no, "word": m} for rel, _, no, m in found]
                 + [{"path": where, "line": None, "word": m} for _, where, m in history])
+    if a.path is not None and words is None:
+        jsonout.warn("no leak words set: only the built-in patterns (emails, internal hosts, keys) ran")
     for _, h, _, _ in found:
         print(h)
     for h in commits:

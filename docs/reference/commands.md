@@ -221,6 +221,15 @@ Exit 0 for no hits and 1 for hits. Exit 2, with a one-line message, for: no word
 an allow pattern that matches everything (such as `.*`), a words or allow file that is unreadable or not UTF-8, an
 invalid regex, a root that is not a git repository, or a failing git command.
 
+`dockitchen leaks --path <folder> [--words-file F] [--allow-file F]` scans every file under a folder instead (no git
+needed; `.git` is skipped, a symlink is never followed). On top of the words it looks for built-in patterns: an email
+address (not at `example.com`, `example.org`, `example.net` or `localhost`, and not `git@`), an internal host name
+(`*.internal`, `*.corp`, `*.intranet`, `*.lan`) or private address, and the shapes of common keys and private keys. A
+key's hit shows only its first characters (`key: sk-ab…`). With `--path` the words are optional: with none set, only
+the built-in patterns run and a warning says so. The allow file defaults to `<folder>/.leaks-allow`.
+[`pack new`](#dockitchen-pack-new) and [`pack share`](#dockitchen-pack-share) run it on a pack before saving or
+pushing it.
+
 ### `dockitchen check-replay`
 
 `dockitchen check-replay [<doc>...] [--json]` replays every recorded step of a document with no model, so a repo's
@@ -779,6 +788,54 @@ template's keys and parts, each reviewer's header (no `web:`, no `model:`, a bui
 file-count limits. It prints every problem, one per line naming its file, and exits 1; or prints `pack <name>: ok`
 and exits 0. Nothing is fetched, run or changed. `--json` prints `{path, name, ok, problems}`. See
 [the pack file](pack-file.md).
+
+### `dockitchen pack new`
+
+`dockitchen pack new <name> --from <item>... [--summary TEXT | --summary-file F] [--licence ID] [--maintainer HANDLE]
+[--tags a,b] [--force] [--dry-run] [--words-file F]` makes a pack folder, `<workspace>/packs/<name>/`, from the
+workspace's own items. An item is `voices/<name>`, `reviewers/<name>`, `judges/<name>`, `rubrics/<name>`,
+`illustrators/<name>` or `templates/<name>`. It copies each item's files as a pack lays them out (a voice's `SKILL.md`
+and the Markdown beside it; a template's `template.yaml`, the Markdown in its folder and the `_shared/` parts it names),
+takes out what a pack can't hold and lists each thing as `took out: ...` (a voice's `check.py`, a reviewer's `web:` and
+`model:` lines, a template's `image_maker`, a destination's settings, any key the allowlist refuses), and writes
+`dockitchen.pack.yaml` (`format: 1`; licence CC-BY-4.0 unless `--licence` names another; maintainer from git's
+`github.user`, else your user name), a `README.md` and a `LICENSE`. A template's names for items the pack holds get the
+pack's prefix (`reviewers/editor` becomes `<name>:reviewers/editor`); a name of something it doesn't hold stays, and a
+`note:` says the workspace that adds the pack must have it.
+
+Before anything is saved, [`dockitchen leaks --path`](#dockitchen-leaks) runs on the folder (the leak words, if any,
+the workspace's `.leaks-allow`, and the built-in patterns for emails, internal hosts and keys), then
+[`pack check`](#dockitchen-pack-check). A hit or a problem prints `leak: ...` or `problem: ...` and `not saved`, and
+exits 1; fix it in the workspace's item and run it again. Otherwise the folder is saved and committed, and it exits 0.
+`--dry-run` shows the same and saves nothing. An existing pack folder needs `--force`, which keeps its `README.md` and
+`LICENSE`. Exit 2 for a bad name or an item that isn't there. `--json` prints `{name, folder, files, took_out, notes,
+leaks, problems, ok, saved, commit}`. In the app, **Save as pack…** on a voice, reviewer or template does the same: tick
+what goes in, **Check**, then **Save pack**.
+
+### `dockitchen pack share`
+
+`dockitchen pack share <name> [--repo URL] [--tag vX.Y.Z] [--branch B] [--list [--pr]] [--contact C]
+[--index OWNER/REPO]` pushes a pack this workspace made to a git repo you own, and tags it. It uses the git login you
+already have (an SSH key, or git's credential helper; `gh auth setup-git` sets one up for GitHub); git never prompts,
+so a missing login is an error that says so. `--repo` is an https or SSH URL (never `http://` or `git://`, and never
+one with a token in it) and is needed the first time; later shares remember it.
+
+It runs `pack check` and `leaks --path` on the folder again; a problem prints `problem: ...` and `not shared: nothing
+was pushed`, and exits 1. The repo must be empty or hold this same pack: a repo with other files is refused, so a
+share never overwrites something else. The pack's files replace the repo's (its dot files, such as `.github/`, stay),
+in one commit with an annotated tag: `--tag`, else the next minor version after the repo's newest `vX.Y.Z` tag
+(`v1.0.0` the first time). A tag the repo has is refused, and so is a share with nothing changed unless `--tag` names
+a new tag. The branch and the tag are pushed together. `packs/<name>/.share.yaml` records the repo, branch, tag,
+commit, who and when, and is committed; dot files are never part of the shared pack.
+
+`--list` prepares the pack's entry for the public index, `entries/<name>.yaml` in `DataKitchen/dockitchen-index`
+(kind, name, repo as an https address, licence, summary, maintainer, tags, contact; `--contact` defaults to the repo's
+issues page), prints it and keeps it in `packs/<name>/.index-entry.yaml`. On a terminal it then asks whether to open
+the pull request; `--pr` opens it without asking. The pull request is opened with `gh`: it forks the index, pushes a
+branch that adds the entry to your fork, and runs `gh pr create`. People who add the pack get your later tags as
+updates, with no change to the index. `--json` prints `{name, repo, branch, tag, commit, changed, record_commit,
+entry, entry_path, pr, notes, problems}`. In the app, **Share pack…** does the same on a laptop or a single-user
+server; a team server's git login isn't yours, so there it shows the command to run on your own computer.
 
 ### `dockitchen publish`
 

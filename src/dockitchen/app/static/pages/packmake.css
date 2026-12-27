@@ -1,0 +1,12 @@
+/* Save as pack… and Share pack (0.7 P11): the dialog uses reuse.css's .ac-dlg box. */
+.pkdlg .pk-picks { border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 12px; display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.pkdlg .pk-picks legend { font-weight: 500; padding: 0 4px; }
+.pkdlg .pk-pick { display: flex; gap: 8px; align-items: center; }
+.pkdlg .pk-out { display: grid; gap: 8px; }
+.pkdlg .pk-list ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.pkdlg .pk-list li { overflow-wrap: anywhere; }
+.pkdlg .pk-bad b { color: var(--danger); }
+.pkdlg .pk-ok { color: var(--fg); }
+.pkdlg .pk-entry { margin: 0; padding: 8px 10px; background: var(--sunken); border-radius: 8px; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pkbtn { margin-left: 6px; }
+.ph > .pkbtn { align-self: flex-start; }

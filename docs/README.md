@@ -44,6 +44,7 @@ can also be edited in the web app's **Settings**; templates cannot.
 - [Publish to Ghost](how-to/publish-to-ghost.md): the `dockitchen-ghost` plugin, installed with pip
 - [Share settings across your organization](how-to/share-settings-across-your-organization.md), and
   [why org packs work as they do](explanation/organization-packs.md)
+- [Share a voice, reviewer or template as a pack](how-to/share-a-pack.md)
 - [Make many documents, and templates from the good ones](how-to/make-many-documents.md)
 - [Set up and share a workspace](how-to/workspaces.md)
 - [Connect a model](how-to/connect-a-model.md)

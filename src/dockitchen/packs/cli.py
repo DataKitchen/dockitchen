@@ -17,7 +17,11 @@ def main(argv: list[str] | None = None) -> int:
     sp = ap.add_subparsers(dest="action", required=True)
     c = sp.add_parser("check", help="check a pack folder against the pack rules and list every problem")
     c.add_argument("path", help="the pack's folder (holding dockitchen.pack.yaml)")
+    from . import make_cli          # new and share (P11)
+    make_cli.add_parsers(sp)
     a = ap.parse_args(argv)
+    if a.action in make_cli.ACTIONS:
+        return make_cli.run(a)
     return _check(Path(a.path).expanduser())
 
 

@@ -92,6 +92,7 @@
         var tr = el('tr');
         var ed = el('td', 'edcell'), er = el('tr', 'edrow'), ec = el('td'); ec.colSpan = 4; er.append(ec); er.hidden = true;
         ed.append(editButton('reviewer', r.name, r.label, ec, function () { er.hidden = false; }, function () { er.hidden = true; }));
+        if (DK.packMake) ed.append(DK.packMake.button('reviewers/' + r.name, r.label));       // Save as pack… (0.7 P11)
         tr.append(el('td', null, r.label), el('td', 'sub', r.who), el('td', 'hide-sm sub', r.used_by || 'No template yet'), ed);
         tb.append(tr, er);
       });
@@ -104,8 +105,11 @@
     // Voices
     section(grid, 'Voices', s.voices.length ? s.voices.map(function (v, i) {
       var note = v.note ? v.note + (/[.!?]$/.test(v.note) ? ' ' : '. ') : '';     // its own sentence before the size
-      return editable(srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']), 'voice', v.name, v.label);
+      var vw = editable(srow(v.label, i === 0 ? 'The default voice' : null, [note + words(v.size) + ' of house rules.']), 'voice', v.name, v.label);
+      if (DK.packMake) vw.querySelector('.val').append(DK.packMake.button('voices/' + v.name.split('/').pop(), v.label));   // Save as pack… (0.7 P11)
+      return vw;
     }) : [empty('No voices yet', 'Add one to the org pack to write documents in it.')]);
+    if (DK.packMake) DK.packMake.panel(grid);       // Packs you made (when there are any), each with Share pack… (0.7 P11)
     // Image styles
     section(grid, 'Image styles', s.image_styles.length ? s.image_styles.map(function (st) {
       return editable(srow(st.label, st.used_by ? 'Used by ' + st.used_by : null, [st.note || '']), 'image_style', st.name, st.label);
