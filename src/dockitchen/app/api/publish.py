@@ -3,8 +3,9 @@
     GET  /api/docs/{doc}/publish[?head=<version>]
          {step, head, label, picked, summary, destinations: [{name, label, help, template_choice, queue, checks:
           [{ok, text}], would?, preview?, published_at?, fix?, slots?: [{id, kind, text, removes}]}], history: [{target, label, at, url, path, pending,
-          unpublished?, by?, failed?, error?}]}  An unpublished entry (0.5.2) is two rows: its publish, and the unpublish
-          (`unpublished: true`, `by`, `at` the time it was taken off). A publish job that stopped is a row with
+          unpublished?, by?, who?, failed?, error?}]}  An unpublished entry (0.5.2) is two rows: its publish, and the unpublish
+          (`unpublished: true`, `by`, `at` the time it was taken off). A publish or unpublish an agent made (0.6.5)
+          has `who`: "by <person> via agent". A publish job that stopped is a row with
           `failed: true` and `error` (the reason in plain words), until a publish to that destination succeeds.
          What a publish would send: `main`'s shown step, or the named version's step. Each destination's checks are the
          problems of `dockitchen publish <doc> <step> --to <destination> --dry-run --json` (nothing is written), or one
@@ -175,6 +176,15 @@ def plain(problem: str, label: str) -> str:
     return problem
 
 
+def _who(rec: dict) -> dict:
+    """{"who": "by <person> via agent"} for a publish or unpublish an agent made (its `agent` record, 0.6.5), else {}."""
+    a = rec.get("agent")
+    if not isinstance(a, dict):
+        return {}
+    person = str(a.get("for") or "").strip()
+    return {"who": f"by {person} via agent" if person else "via agent"}
+
+
 def _history(doc: str) -> list[dict]:
     from dockitchen.engine.config import doc_paths
     from dockitchen.library import publish_label
@@ -195,12 +205,12 @@ def _history(doc: str) -> list[dict]:
                      "commit": rec.get("site_commit"),          # a server's push of the website clone (sitepush.py)
                      "draft": rec.get("draft") is True,         # an agent's publish (0.6.2): not on the live site
                      # the address to link (is_page_url: https, or a loopback one on a laptop server), else None
-                     "link": page_address(rec) if is_page_url(page_address(rec)) else None})
+                     "link": page_address(rec) if is_page_url(page_address(rec)) else None, **_who(rec)})
         off = rec.get("unpublished")
         if isinstance(off, dict):       # unpublished (0.5.2): the page left the site, the file is kept
             rows.append({"target": base, "label": publish_label(base), "at": off.get("at"), "url": page_address(rec),
                          "path": rec.get("path"), "head": rec.get("head"), "pending": False, "unpublished": True,
-                         "by": off.get("by"), "commit": off.get("site_commit")})
+                         "by": off.get("by"), "commit": off.get("site_commit"), **_who(off)})
     rows.sort(key=lambda r: (str(r["at"] or ""), bool(r.get("unpublished"))), reverse=True)    # an unpublish after its publish
     for p in sorted((root / "publish_requests").glob("*.yaml"), reverse=True) if (root / "publish_requests").is_dir() else []:
         try:

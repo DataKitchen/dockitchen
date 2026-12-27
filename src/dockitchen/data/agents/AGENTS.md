@@ -24,10 +24,12 @@ documents through the server (its web app or its MCP tools), not here. The skill
 - Apply the review points the user picked: write the text of each picked point, one per line, to a file, then
   `dockitchen add <doc> apply-review --from-review <step> --body-file <file>` and `dockitchen run <doc> <step>`
 - Pick a version: `dockitchen checkout <doc> <version>`
-- Ask for a publish: `dockitchen publish-queue request <doc> <target>`. It goes up as a draft: you never publish
-  live. Publishing live, and unpublishing a live post, need a person: the Publish box in the web app, or `dockitchen
-  publish` in their own terminal, where they answer a prompt. A request for `draft=false`, a destination that cannot
-  hold a draft, or a change to a post that is live is refused; tell the user, and leave it to them.
+- Ask for a publish: `dockitchen publish-queue request <doc> <target>`. You may publish live: it goes up as its
+  settings say (`--set draft=true` for a draft), recorded as yours, for the user. Tell the user before you do, and
+  before you take a live post down with dockitchen unpublish. If the workspace sets `publish: agents_live: false`, it
+  goes up as a draft and publishing live, or unpublishing a live post, needs a person (the Publish box in the web app);
+  a request for `draft=false`, a destination that cannot hold a draft, or a change to a post that is live is then
+  refused: tell the user, and leave it to them.
 
 Every command that makes a step ends with a line `step <id>: <folder>`. Read the step's files in that folder.
 

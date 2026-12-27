@@ -139,8 +139,8 @@ ASSET_SHA256 = {
     # 2026-12-24: Changes in this step after a design review: the state line offers revert on the latest draft, no
     # empty side column, Removed / Added on whole blocks, one read-only message, the attribution-off note only where useful
     "flow_canvas.html": "6065013708fe19efe51bb76c546b6a789d24e331a2c9bbbc126e661dd24353a6",
-    # 2026-12-23 (0.6.2): "publish it" makes a draft; only a person publishes live
-    "instructions.html": "bb4db3c046d50c31f8f1778eec8c0c4aef7e73dfd1df8b7c0abba0b13f1ae555",
+    # 2026-12-26 (0.6.5): "publish it" goes live, after Claude says so; agents_live: false makes it a draft
+    "instructions.html": "689d089d9360dcae92ed85048a9562402f4498e079475cbb8239f04cccc6cff3",
     "library.html": "64ad62aa83c1f8e627c841b350c0be57a7f38d18132df814a0d49ab8475c0253",
     "template_viewer.html": "33a9e5b36e45f90daeba4ac7786818d4eba06bf806d25f4371b04947e7ecbe1c",   # 2026-12-13: runs: local wording (Task 12); 2026-12-11: pack source label
     "engine/templates/apply-review.md": "0fa53917ed899801dab35d268d4a2dd9f156070544eda4a32bde4789e0bbcafe",

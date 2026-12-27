@@ -12,7 +12,8 @@ only with some settings (a command needs its `unpublish` argv) also has `can_unp
 `set_draft` is the website destinations' way: the page stays, with `draft: true` in its front matter.
 
 `drafts` (0.6.2): True when the destination reads a `draft: true` setting and keeps the post off the live site; only
-such a destination takes an agent's publish (live_gate.py). A `publishers:` file says so with `DRAFTS = True`.
+with `publish: agents_live: false`, only such a destination takes an agent's publish (live_gate.py). A `publishers:`
+file says so with `DRAFTS = True`.
 """
 from __future__ import annotations
 

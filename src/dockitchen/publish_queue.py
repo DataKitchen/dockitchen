@@ -255,10 +255,13 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     if problem:
         raise SystemExit(f"not queued: {problem}")
     pin = {"step": step, "doc_sha": _doc_hash(doc, step)} if step and step != "seed" else {}
-    # agents never publish live (live_gate.py): a person's request says so, and the queue publishes it live; any
-    # other is checked now (refused, or published as a draft when the queue runs)
+    # live_gate.py: a person's request says so, and the queue publishes it live; an agent's says which agent and for
+    # whom (0.6.5: it publishes as its settings say). With `publish: agents_live: false` an agent's is checked now
+    # (refused, or published as a draft when the queue runs)
     r = resolve(doc, target, settings, head=head, step=step if head else None)
     person = _person_or_draft(doc, target, r, settings, f"Publish {doc} live to {_label(target)} when the queue runs?")
+    from dockitchen import live_gate
+    agent = None if person else live_gate.agent()
     out = d / "publish_requests"
     out.mkdir(exist_ok=True)
     now = dt.datetime.now().astimezone()
@@ -267,6 +270,8 @@ def request(doc: str, target: str | None, settings: dict, by: str = "", step: st
     f.write_text(yaml.safe_dump({"doc": doc, "target": target, **({"head": head} if head else {}),
                                  "settings": settings, "requested_by": by,
                                  **({"asked_by_person": True} if person else {}),
+                                 **({"asked_by_agent": {"name": agent["name"], "for": by or agent["for"]}}
+                                    if agent else {}),
                                  "requested_at": now.isoformat(timespec="seconds"), **pin,
                                  "saved_with": f"dockitchen {__version__}", "status": "pending"},
                                 sort_keys=False))
@@ -407,9 +412,15 @@ def request_env(req: dict) -> dict:
     if who:
         env[ENV_REQUESTED_BY] = who
     from dockitchen import live_gate
-    env.pop(live_gate.ENV, None)            # whoever runs the queue: only the request says a person asked (0.6.2)
+    for k in (live_gate.ENV, live_gate.AGENT_ENV, live_gate.AGENT_FOR_ENV):
+        env.pop(k, None)        # whoever runs the queue: only the request says a person asked (0.6.2), or an agent
     if req.get("asked_by_person") is True:
         env.update(live_gate.person_env())
+    else:                       # an agent's request names it and its person; an older one does not say (0.6.5)
+        a = req.get("asked_by_agent")
+        a = a if isinstance(a, dict) else {}
+        env.update(live_gate.agent_env({"name": str(a.get("name") or "queued-request"),
+                                        "for": str(a.get("for") or who or "")}))
     return env
 
 
@@ -527,8 +538,8 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
                or shape_problem(doc, pinned or _main_step(doc), _destination(target)))
     if problem:
         return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
-    if req.get("asked_by_person") is not True:      # an agent's request: a draft, or refused (live_gate.py)
-        from dockitchen import live_gate
+    from dockitchen import live_gate
+    if req.get("asked_by_person") is not True and not live_gate.agents_live():  # 0.6.2: a draft, or refused
         problem = live_gate.agent_problem(doc, target, _label(target), publisher, req.get("settings"), settings)
         if problem:
             return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
@@ -635,7 +646,10 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     # publish's own child process cannot ask, and its refusal would be a failed publish (exit 1) instead of exit 2
     trust.require(_unapproved(r["publisher"], {**r["settings"], "doc_root": str(doc_paths(doc).root)}))
     person = _person_or_draft(doc, target, r, settings, f"Publish {doc} live to {_label(target)}?")
-    out = _add_and_publish(doc, r["publisher"], r["settings"], pinned, request_env({"asked_by_person": person}),
+    from dockitchen import live_gate
+    agent = None if person else live_gate.agent()
+    out = _add_and_publish(doc, r["publisher"], r["settings"], pinned,
+                           request_env({"asked_by_person": person, **({"asked_by_agent": agent} if agent else {})}),
                            result)
     _notify(out, None)
     return out
@@ -646,17 +660,19 @@ def _label(target: str) -> str:
 
 
 def _person_or_draft(doc: str, target: str, r: dict, asked: dict | None, question: str) -> bool:
-    """Agents never publish live (live_gate.check): True when a person asked for this publish (the app's button, or a
-    yes to `question` at the terminal). Otherwise `r`'s settings become a draft's, or SystemExit says why an agent may
-    not make this publish at all."""
+    """True when a person asked for this publish (the app's button, a terminal; with the switch off, a yes to
+    `question` there). With `agents_live` (the default, 0.6.5) an agent's publish goes as its settings say: False.
+    With `publish: agents_live: false` (live_gate.check), an agent's makes `r`'s settings a draft's, or SystemExit says
+    why an agent may not make this publish at all."""
     from dockitchen import live_gate
     try:
-        person = live_gate.check(doc, target, _label(target), r["publisher"], asked, r["settings"], question)
+        go = live_gate.check(doc, target, _label(target), r["publisher"], asked, r["settings"], question)
     except live_gate.Refused as e:
         raise SystemExit(str(e)) from None
-    if not person:
+    if not go:
         r["settings"] = live_gate.as_draft(r["settings"])
-    return person
+        return False
+    return live_gate.agent() is None
 
 
 def _notify(res: dict, by: str | None) -> None:

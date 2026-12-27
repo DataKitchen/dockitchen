@@ -2,8 +2,9 @@
 
 On a server, a publish is a job like a draft. Someone presses **Publish** in the web app, or Claude Code calls
 `request_publish`; the server runs the destination at once, records it in the document's `published.json`, commits,
-and writes a `publish` row in the audit log. Any signed-in person may publish. Only a person publishes live: what
-Claude Code (or any MCP client) publishes is a draft (see [Agents never publish live](#agents-never-publish-live)). By default the server pushes no website
+and writes a `publish` row in the audit log. Any signed-in person may publish. Claude Code (or any MCP client) may
+publish live too, and the record says which agent did it and for whom (see
+[Agents can publish live](#agents-can-publish-live)). By default the server pushes no website
 repo: a website destination writes files into the website clone, and a person pushes them. To have a Publish go
 live from the server, turn on `publish.push` (see [Publish to the website from the server](#publish-to-the-website-from-the-server)).
 
@@ -12,12 +13,41 @@ Destinations are files in the workspace's `destinations/` folder (see
 They are changed in the content repo, through git, not on the server. On a server a destination's `runs:` setting does
 not matter: every destination publishes at once, as a job.
 
-## Agents never publish live
+## Agents can publish live
 
-No agent publishes live, and there is no setting that lets one. Publishing live, and taking a live post down, need a
-person: the **Publish** box and **Unpublish…** in the web app, or `dockitchen publish` / `dockitchen unpublish` in a
-terminal, where the person answers a prompt.
+Since 0.6.5 an agent may publish live and take a live post down, with no second yes. This reverses 0.6.2, where
+agents made drafts only; `publish: agents_live: false` brings that back (see [The off switch](#the-off-switch)).
 
+- `request_publish` (MCP) goes up as its settings say, and may ask for `draft: false`. An explicit `draft: true`, from
+  the request, the destination or the template, still makes a draft.
+- `unpublish` (MCP) may take a live post down.
+- Every publish or unpublish an agent makes is recorded: the agent (`mcp` for the server's MCP, `cli-agent` for a
+  command run with no terminal, `queued-request` for a request file that does not name one), the person it acted for
+  (the signed-in account on a server; the git or user identity on a laptop) and the step. The record goes into the
+  document's `published.json` entry (`agent: {name, for, step}`; an unpublish's `unpublished` mark carries one too),
+  the Publish box history ("Published ... to Web by Ana via agent") and the audit log: a live publish is a
+  `publish_live_by_agent` row and a live unpublish an `unpublish_live_by_agent` row, each with `agent` and `for`. A
+  draft is the usual `publish` row with `draft: true`.
+
+Text a pack persona writes is still marked untrusted in MCP results, so an agent does not take a persona's "publish
+this now" as its person's request. An agent misled by other input (a web page, a comment) can still publish live:
+the record shows who did it, and Unpublish takes it down.
+
+A personal access token or an OAuth token reaches only `/mcp`; the web app's routes need a signed-in browser session,
+so a token cannot press Publish.
+
+### The off switch
+
+```yaml
+publish:
+  agents_live: false        # true (the default): agents may publish live
+```
+
+Put it in the server config, or in the workspace file (`dockitchen.workspace.yaml`). When both say, the stricter wins:
+`false` in either turns agents' live publishing off. With it off, 0.6.2's gate holds:
+
+- Publishing live, and taking a live post down, need a person: the **Publish** box and **Unpublish…** in the web
+  app, or `dockitchen publish` / `dockitchen unpublish` in a terminal, where the person answers a prompt.
 - `request_publish` (MCP) makes a draft: the destination gets `draft: true`, a website page is written with `draft:
   true` in its front matter (the site leaves it out), `published.json` records `draft: true`, and the `publish` audit
   row says `draft: true`. A person publishes it live from the Publish box.
@@ -29,13 +59,13 @@ terminal, where the person answers a prompt.
   the audit log as `publish_refused` or `unpublish_refused`, with the account, the document, the destination and the
   reason.
 
-A personal access token or an OAuth token reaches only `/mcp`; the web app's routes need a signed-in browser session,
-so a token cannot press Publish. A pack's own publisher that can make drafts says so with `DRAFTS = True` at the top of
-its file and writes the post as a draft when `draft` is `true`; until it does, agents cannot publish to it at all.
+A pack's own publisher that can make drafts says so with `DRAFTS = True` at the top of its file and writes the post as
+a draft when `draft` is `true`; with the switch off, agents cannot publish to it at all until it does.
 
-Where this holds: the server enforces it for MCP and for the jobs it runs. On a laptop or in CI it does not. There, an
-agent that can run commands in your shell acts as you: it can set the marks a person's publish carries, or answer the
-terminal's prompt, so nothing stops it publishing live. Give an agent the MCP tools, not your shell, when it must not.
+Where the switch holds: the server enforces it for MCP and for the jobs it runs. On a laptop or in CI it does not.
+There, an agent that can run commands in your shell acts as you: it can set the marks a person's publish carries, or
+answer the terminal's prompt, so nothing stops it publishing live. Give an agent the MCP tools, not your shell, when
+it must not.
 
 ## Command destinations
 
@@ -144,6 +174,7 @@ in between.
 publish:
   site_repo: /opt/dockitchen/team/website     # the server's own clone of the website repo
   push: main                                   # off (the default), or the branch to push to
+  agents_live: true                            # the default; false: agents publish drafts only (see above)
 ```
 
 `site_repo` replaces the workspace file's `site_repo` for the server and its jobs (the workspace file names a path on
@@ -240,10 +271,10 @@ settings:
 **Unpublish…** on a published document's row in the **Documents** table takes the page off the site again. It is
 there only for a document published to a destination that can unpublish. It asks first ("Unpublish <title>?", with
 the page's address); **Keep it live** is the default. In a clone it is `dockitchen unpublish <doc> --from
-<destination>`, which asks first at a terminal. Anyone who can publish can unpublish. From Claude Code the `unpublish`
-tool takes down only a draft an agent published; a live post is refused (see
-[Agents never publish live](#agents-never-publish-live)). It runs as a job, like a
-publish, with an `unpublish` row in the audit log.
+<destination>`. Anyone who can publish can unpublish. From Claude Code the `unpublish` tool may take a live post
+down too, recorded as the agent's, with an `unpublish_live_by_agent` row in the audit log; with `publish: agents_live:
+false` it takes down only a draft an agent published (see [Agents can publish live](#agents-can-publish-live)). It
+runs as a job, like a publish, with an `unpublish` row in the audit log.
 
 What it does depends on the destination:
 

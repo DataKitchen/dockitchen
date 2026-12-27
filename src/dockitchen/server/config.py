@@ -54,9 +54,12 @@ class PublishSetting:
     """`publish:` in the config file. `site_repo`: the server's own clone of the website repo; it replaces the
     workspace file's `site_repo` for the server and its workers. `push`: `off` (the default: a website publish writes
     files into the clone and nothing more) or the branch a website publish commits and pushes to, such as `main`
-    (sitepush.py). The push credential is never here: it is the service account's git setup."""
+    (sitepush.py). The push credential is never here: it is the service account's git setup. `agents_live`: may an
+    agent (MCP, a job no person started) publish live and take a live post down (0.6.5, the default)? false brings back
+    0.6.2's gate, drafts only (live_gate.py); the workspace file's `publish: agents_live: false` does too."""
     site_repo: Path | None = None
     push: str = "off"
+    agents_live: bool = True
 
 
 @dataclass(frozen=True)
@@ -235,7 +238,10 @@ def _publish(raw: Any) -> PublishSetting:
     push = push.strip()
     if push != "off" and not _branch_ok(push):
         raise ValueError(f"publish.push must be off or a branch name such as main, not {push!r}")
-    return PublishSetting(site_repo=_path(raw.get("site_repo")), push=push)
+    live = raw.get("agents_live", True)
+    if not isinstance(live, bool):      # a typo must not turn the gate off or on by accident
+        raise ValueError(f"publish.agents_live must be true or false, not {live!r}")
+    return PublishSetting(site_repo=_path(raw.get("site_repo")), push=push, agents_live=live)
 
 
 def _notify(raw: Any, src: str) -> tuple[Mapping[str, Any], ...]:
@@ -405,9 +411,9 @@ def validate_publish(cfg: ServerConfig) -> None:
 
 def publish_env(cfg: ServerConfig) -> dict[str, str]:
     """The variables the server sets for itself and its workers from `publish:` (sitepush.py, workspace.settings)."""
-    from dockitchen import sitepush
+    from dockitchen import live_gate, sitepush
     pub = cfg.publish
-    out = {sitepush.ENV_PUSH: pub.push}
+    out = {sitepush.ENV_PUSH: pub.push, live_gate.ENV_LIVE: "1" if pub.agents_live else "0"}
     if pub.site_repo is not None:
         out[sitepush.ENV_REPO] = str(pub.site_repo.expanduser())
     return out

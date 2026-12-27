@@ -723,24 +723,28 @@ _TOOLS = [
                                                        [f"--paragraph={p}" for p in a.get("paragraphs") or []]),
                      *_opt("after", a.get("version"))]],
          job=False, read_only=False),
-    Tool("request_publish", "Publish the document as a draft, at once: an agent never publishes live, and no setting "
-         "changes that. The draft goes to the destination with draft: true (a website page is written with draft: "
-         "true, so the site leaves it out); publishing it live is a person's, from the Publish box in the web app. "
-         "Refused, and written to the audit log, when settings ask for draft: false, when the destination cannot "
-         "hold a draft (a file, a webhook, a command), or when the document is live there (a draft would change the "
-         "live post): say so and give the user the document's link. The request is pinned to a step and to the "
-         "document's text as it is now, and on a server it runs as a background job (returns a job id; poll "
-         "job_status, then read job_result). A document changed since is refused. A website repo is pushed only "
-         "when the server's publish.push is set; job_result then says pushed, site_commit and url.",
+    Tool("request_publish", "Publish the document at once, live unless the settings, the destination or the "
+         "template say draft: true. An agent may publish live: tell the user before you do, and after, give them "
+         "the link. The publish records you as the agent and the signed-in user as the person you acted for; a "
+         "live one is written to the audit log. If the server or workspace sets publish: agents_live: false, it "
+         "makes a draft only (draft: true; a person publishes it live from the Publish box in the web app), and is "
+         "refused, and written to the audit log, when settings ask for draft: false, when the destination cannot "
+         "hold a draft, or when the document is live there: then say so and give the user the document's link. The "
+         "request is pinned to a step and to the document's text as it is now, and on a server it runs as a "
+         "background job (returns a job id; poll job_status, then read job_result). A document changed since is "
+         "refused. A website repo is pushed only when the server's publish.push is set; job_result then says "
+         "pushed, site_commit and url.",
          _obj({"doc": A_DOC, "target": _s(DOC, "the destination (default: the template's)"),
                "step": _s(STEP, "the step to publish (default: main's)"),
                "settings": {"type": "object", "description": "settings such as slug, description, tags (key -> "
                             "text)", "additionalProperties": {"type": "string", "maxLength": SETTING_MAX}}}, ("doc",)),
          _request, job=False, read_only=False),
-    Tool("unpublish", "Take a draft an agent published off a destination; its file is kept (a website page keeps "
-         "draft: true). A live post is a person's to take down, from the web app: unpublishing one is refused and "
-         "written to the audit log. Runs as a background job (returns a job id; poll job_status, then read "
-         "job_result). Only a destination that can unpublish takes it; ask before you run it.",
+    Tool("unpublish", "Take the document off a destination; its file is kept (a website page gets draft: true). "
+         "An agent may take a live post down: tell the user before you do; it is recorded as yours, for the "
+         "signed-in user, and written to the audit log. If the server or workspace sets publish: agents_live: "
+         "false, only a draft an agent published may be taken down, and a live post is refused. Runs as a "
+         "background job (returns a job id; poll job_status, then read job_result). Only a destination that can "
+         "unpublish takes it; ask before you run it.",
          _obj({"doc": A_DOC, "target": _s(DOC, "the destination it was published to"),
                "head": _s(VERSION, "the version, when it was published there more than once")}, ("doc", "target")),
          lambda a: [["unpublish", a["doc"], f"--from={a['target']}", *_opt("head", a.get("head"))]],

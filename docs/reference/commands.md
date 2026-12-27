@@ -756,15 +756,23 @@ refused). `--dry-run` previews it (below). `--pending` publishes the queue and `
 
 ### Who may publish live
 
-Agents never publish live (0.6.2), and no workspace setting changes that. A publish with no person behind it is a
-draft: it goes to the destination with `draft: true`, and a website page is written with `draft: true` in its front
-matter, so `site build` (and Hugo, and most site builders) leave it out. `published.json` records `draft: true`, and the
-command says `Published as a draft: only a person can publish it live, from the Publish box in the web app.`
+Agents can publish live (0.6.5). A publish with no person behind it (a command run with no terminal, a job, a request
+file an agent queued) goes up as its settings say, with no prompt, and may set `draft=false`; `dockitchen unpublish`
+with no terminal may take a live post down. An explicit `draft=true` still makes a draft. The `published.json` entry
+records the agent and the person it acted for, `agent: {name, for, step}` (`name` is `cli-agent` for a command with no
+terminal; `for` is your git or user identity), and so does the JSON result and an unpublish's `unpublished` mark.
 
-This is enforced for MCP and for the jobs a server runs. On a laptop or in CI it is not: an agent that runs commands in
-your own shell or CI job acts as you, so it can set the marks below (or answer the prompt) and publish live.
+`publish: agents_live: false` in the workspace file (or a server's config; the stricter wins) brings back 0.6.2's
+gate. Then a publish with no person behind it is a draft: it goes to the destination with `draft: true`, and a
+website page is written with `draft: true` in its front matter, so `site build` (and Hugo, and most site builders)
+leave it out. `published.json` records `draft: true`, and the command says `Published as a draft: only a person can
+publish it live, from the Publish box in the web app.`
 
-A person is:
+The switch is enforced for MCP and for the jobs a server runs. On a laptop or in CI it is not: an agent that runs
+commands in your own shell or CI job acts as you, so it can set the marks below (or answer the prompt) and publish
+live.
+
+With the switch off, a person is:
 
 - the web app's Publish box and Unpublish (their jobs run as the person who clicked);
 - a yes at a terminal's prompt: `dockitchen publish` and `dockitchen unpublish` ask `Publish <doc> live to <label>?
@@ -773,14 +781,14 @@ A person is:
 - a queued request a person made (`publish-queue request` at a terminal, answered yes, or the app's Publish box): it
   records `asked_by_person: true`, and the queue publishes it live whoever runs the queue (a GitHub Action).
 
-For an agent the command refuses, with exit 2 and nothing published, a request for `draft=false` ("An agent cannot
+With the switch off, for an agent the command refuses, with exit 2 and nothing published, a request for `draft=false` ("An agent cannot
 publish live: a person must publish it from the Publish box in the web app..."), a destination that cannot hold a draft
 (`file`, `command`, `webhook`, and a workspace's own publisher unless its file says `DRAFTS = True`), and a publish to a
 destination where the document is live: a draft would change or hide the live post. A publish step run with
 `dockitchen publish <doc> <step>` follows the same rule whatever its settings say. `dockitchen unpublish` of a live post
 by an agent is refused with exit 2; a draft an agent made, it may take down. Replays, loops and branches never run a
 publish step. On a server, MCP's refusals are written to the audit log (see
-[Publishing](../server/publishing.md#agents-never-publish-live)).
+[Publishing](../server/publishing.md#agents-can-publish-live)).
 
 ### `dockitchen publish --dry-run`
 

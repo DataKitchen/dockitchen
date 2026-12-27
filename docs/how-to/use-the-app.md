@@ -220,9 +220,11 @@ text as it will look. The server publishes it at once, as a job, and the result 
 that stops shows in the box's history as "Did not publish <when> to <destination>: <reason>", the reason in plain
 words (a missing setting says which one to add in Notes), until a publish to that destination succeeds.
 
-Only a person publishes live. What Claude publishes from chat (`request_publish`) is a draft: a website page with
-`draft: true`, which the site leaves out. To put it live, open **Publish…** and publish it here. Taking a live page down
-is yours too (**Unpublish…**); Claude may take down only a draft it made.
+Claude may publish live from chat (`request_publish`) and take a live page down (`unpublish`), and should tell you
+when it does. The box's history shows such a publish as "by <you> via agent". To have agents make drafts only, set
+`publish: agents_live: false` in the server config or the workspace file; then what Claude publishes is a draft (a
+website page with `draft: true`, which the site leaves out), you put it live from **Publish…**, and taking a live page
+down is yours (**Unpublish…**). See [Agents can publish live](../server/publishing.md#agents-can-publish-live).
 
 A destination that runs a program (`how: command`), such as a social calendar or a Google Doc, publishes like any other: the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing. Such a destination must also list `files:`, the code it runs (workspace paths); approving it covers exactly those files, so list everything the command runs, including what its scripts import. See [Publishing and CI](../server/publishing.md).
 
