@@ -1,0 +1,11 @@
+# A recorded-HTTP tape (dockitchen.testing.recorded): the requests a publish sends, in order, and the answers it gets.
+# Written by hand from the service's API docs: no real key or account in it. A request must match method and url;
+# headers, json, body and body_contains are optional and must match when given.
+- request:
+    method: POST
+    url: https://{{name}}.example.com/api/posts
+    headers:
+      Content-Type: application/json
+  response:
+    status: 201
+    json: {id: post-1}

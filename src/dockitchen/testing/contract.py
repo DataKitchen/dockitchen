@@ -21,7 +21,11 @@ network call:
   temporary workspace (with an empty `site/` folder) and a separate temporary working folder, must leave everything
   under their common temporary parent exactly as it was. A destination with no contract settings cannot have its
   dry run exercised (real settings make it refuse before it writes anything); `notes()` says so, and it is not a
-  failure. The check cannot see writes outside that temporary parent.
+  failure. The check cannot see writes outside that temporary parent. The validate and the dry run run inside an
+  empty recorded-HTTP replay (`dockitchen.testing.recorded`), so a dry run that sends a request fails. A destination
+  that also gives `CONTRACT_TAPE` (a tape: a path or a list) has one real publish of the contract document run
+  against it, with no network: every request must match, the tape must be used up, and the record must be JSON with
+  no secret in it.
 - image_maker: it builds and has `generate(prompt, start_image, out_path)` that takes those three arguments. A bundled
   maker is also run once, into a temporary folder: it must return an ImageResult whose file exists, or raise
   NoImageBackend. Any other maker may call a paid service, so its `generate` is not run; `notes()` says so.
@@ -39,6 +43,7 @@ import tempfile
 from pathlib import Path
 
 from dockitchen.plugins import registry
+from dockitchen.testing import recorded
 
 STATUSES = ("ok", "skipped", "failed")
 DOCUMENT = "# Contract check\n\nOne paragraph of text for the step to look at.\n"
@@ -222,21 +227,64 @@ def check_destination(name: str) -> list[str]:
             workspace._load.cache_clear()
             before = _tree(base)
             os.chdir(cwd)
+            bad = None
             try:
-                bad = dest.validate(settings)
-                if bad:
-                    problems.append(f"destination {name}: validate(contract settings) reported: {'; '.join(map(str, bad))}")
-                else:
-                    dest.publish(Document.parse(DOCUMENT), settings, dry_run=True)
-            except Exception as e:  # noqa: BLE001
-                problems.append(f"destination {name}: publish(contract settings, dry_run=True) raised "
-                                f"{type(e).__name__}: {e}")
+                with recorded.replay([]):           # 0.7 P4: a dry run sends nothing (an empty tape answers no request)
+                    try:
+                        bad = dest.validate(settings)
+                        if bad:
+                            problems.append(f"destination {name}: validate(contract settings) reported: "
+                                            f"{'; '.join(map(str, bad))}")
+                        else:
+                            dest.publish(Document.parse(DOCUMENT), settings, dry_run=True)
+                    except Exception as e:  # noqa: BLE001
+                        if not isinstance(e, recorded.UnexpectedRequest):
+                            problems.append(f"destination {name}: publish(contract settings, dry_run=True) raised "
+                                            f"{type(e).__name__}: {e}")
+            except recorded.UnexpectedRequest as e:
+                problems.append(f"destination {name}: validate or publish(dry_run=True) tried to send ({e}); a dry "
+                                f"run must send nothing")
             finally:
                 os.chdir(old)
             if _tree(base) != before:
                 problems.append(f"destination {name}: publish(dry_run=True) wrote files; a dry run must write nothing")
+            tape = getattr(dest, "CONTRACT_TAPE", None)
+            if tape is not None and not bad:
+                problems += _replayed_publish(name, dest, settings, tape, cwd)
         workspace._load.cache_clear()
     return problems
+
+
+def _replayed_publish(name: str, dest, settings: dict, tape, cwd: Path) -> list[str]:
+    """0.7 P4: a destination that gives CONTRACT_TAPE (a recorded-HTTP tape, a path or a list) has a real publish of
+    the contract document run against it, with no network: every request must match the tape, the tape must be used
+    up, and the PublishResult's record must be JSON with no secret in it. The key the `secret` setting names is set to
+    a canary for the run (and its old value put back)."""
+    from dockitchen.engine.document import Document
+    from dockitchen.publishers import PublishResult
+    canary = "canary-" + secrets.token_hex(8)
+    key = settings.get("secret")
+    env = {key: canary} if isinstance(key, str) and key else {}
+    old = os.getcwd()
+    os.chdir(cwd)
+    try:
+        with _env(**env), recorded.replay(tape):
+            res = dest.publish(Document.parse(DOCUMENT), settings)
+    except recorded.UnexpectedRequest as e:
+        return [f"destination {name}: publish against CONTRACT_TAPE: {e}"]
+    except Exception as e:  # noqa: BLE001
+        return [f"destination {name}: publish against CONTRACT_TAPE raised {type(e).__name__}: {e}"]
+    finally:
+        os.chdir(old)
+    if not isinstance(res, PublishResult) or not isinstance(res.record, dict):
+        return [f"destination {name}: publish must return a PublishResult with a dict record, got {res!r}"]
+    try:
+        shown = json.dumps(res.record) + str(res.target)
+    except (TypeError, ValueError) as e:
+        return [f"destination {name}: its publish record is not JSON: {e}"]
+    if canary in shown:
+        return [f"destination {name}: the secret's value is in its publish record or target; never record a secret"]
+    return []
 
 
 def _built(kind: str, name: str, plugin) -> tuple[object, list[str]]:

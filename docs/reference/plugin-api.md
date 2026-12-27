@@ -182,6 +182,7 @@ members (`dockitchen.publishers.Destination`):
 | `preview(doc, settings) -> str` | what a publish would do |
 | `publish(doc, settings, dry_run=False) -> PublishResult` | does it. `PublishResult(target, record)`; `record` is stored in `published.json`. A failure raises `ValueError` with the reason: nothing is recorded |
 | `CONTRACT_SETTINGS` | optional dict of settings for the contract check |
+| `CONTRACT_TAPE` | optional [recorded-HTTP](#recorded-http) tape (a path or a list): the contract check also runs one real publish against it |
 
 `settings` are the publish step's settings plus `doc_root`. The helpers `markdown_of`, `html_of`, `title_of`,
 `slug_of` and `doc_name` in `dockitchen.publishers.base` are for destinations to use. The bundled destinations are
@@ -240,6 +241,9 @@ stops with the message. Keys: `dockitchen.keys.get(name)` (environment, then key
 
 ## Contract checks
 
+`dockitchen plugin new <kind> <name>` makes a package that passes these checks as made; see
+[write and share a plugin](../how-to/write-and-share-a-plugin.md).
+
 `dockitchen plugin check <name> [--kind backend|step|destination|image_maker|notifier]` and
 `dockitchen.testing.contract` run a plugin against its contract. The checks make no model or network call, and each
 returns a list of problems (empty: it passes), so a third party can use them in its own tests:
@@ -262,13 +266,62 @@ assert contract.check_notifier("teams") == []
   `ANTHROPIC_API_KEY` its manifest does not declare.
 - **destination**: `validate({})` returns a list of strings. With contract settings (a `CONTRACT_SETTINGS` attribute, or
   `contract_settings` in the manifest), `validate` must accept them and `publish(doc, settings, dry_run=True)` must leave
-  a temporary workspace and working folder unchanged. Without them the dry run is not exercised, and `contract.notes(name)`
-  says so; that is not a failure.
+  a temporary workspace and working folder unchanged, and send nothing (they run inside an empty
+  [recorded-HTTP](#recorded-http) replay). Without them the dry run is not exercised, and `contract.notes(name)` says
+  so; that is not a failure. With `CONTRACT_TAPE` too, one real `publish(doc, settings)` runs against that tape with
+  the key the `secret` setting names set to a canary: every request must match, the tape must be used up, and the
+  record must be JSON without the canary in it.
 - **image_maker**: it builds and has a `generate` that takes `(prompt, start_image, out_path)`. A built-in maker is also
   run once into a temporary folder: it must return an `ImageResult` whose file exists, or raise `NoImageBackend`. An
   installed maker may call a paid service, so its `generate` is not run, and `contract.notes(name)` says so.
 - **notifier**: it builds and `body(event, payload)` returns a JSON object for a sample payload of every event. The
   check sends nothing.
+
+## Recorded HTTP
+
+`dockitchen.testing.recorded` tests a destination against saved HTTP exchanges, with no network and no account.
+A package made with `dockitchen plugin new destination <name>` tests its publish with it.
+
+```python
+from dockitchen.testing import recorded
+
+with recorded.replay("tests/tapes/publish.yaml") as tape:      # a path, or the same list in Python
+    result = MyDestination().publish(doc, settings)
+assert tape.requests[0].json["title"] == "Hello"
+assert tape.requests[0].header("Authorization") == "Bearer test-key"
+```
+
+A tape is a YAML or JSON list, one entry per request the code is expected to send, in order:
+
+```yaml
+- request:
+    method: POST                                   # required
+    url: https://blog.example.com/api/posts?a=1    # required; query parameters may come in any order
+    headers: {Authorization: Bearer test-key}      # optional: these must be sent (names in any case); others may be
+    json: {title: Hello}                           # optional: the body read as JSON must equal this
+    body: exact text                               # optional: or the body must be exactly this
+    body_contains: Hello                           # optional: or the body must contain this
+  response:
+    status: 201                                    # default 200
+    headers: {Location: /posts/1}                  # optional
+    json: {id: p1}                                 # a JSON body (Content-Type set for you), or
+    body: plain text                               # a text body
+```
+
+- Inside `replay(tape, check_unused=True)`, every request made through Python's `http.client` (so `urllib.request`,
+  and `dockitchen.publishers.net.request` where DocKitchen has it) is answered from the tape. Opening an internet
+  socket or looking up a host name fails too, so a client that goes around `http.client` (such as `requests`) fails
+  instead of reaching the network.
+- `recorded.UnexpectedRequest` (an `AssertionError`) is raised for a request that does not match the next entry (it
+  says what was sent and what the entry expected), a request after the last entry, and, when the block ends, an entry
+  never requested (unless `check_unused=False`). A mismatch the code caught and hid is still raised when the block
+  ends.
+- `tape.requests` lists what was sent: `Sent` objects with `method`, `url`, `headers`, `body` (bytes), `text`,
+  `json` and `header(name)`.
+- One replay at a time per process: the patch is process-wide, and replays do not nest (so call
+  `contract.check_destination`, which uses one, outside your own).
+- There is no recording mode: write a tape by hand from the service's API documentation, and never put a real key in
+  one.
 
 ## Schemas
 
