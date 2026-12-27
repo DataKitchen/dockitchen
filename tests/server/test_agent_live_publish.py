@@ -50,8 +50,8 @@ def mcp(s, name: str, **args) -> dict:
     raw = Raw(s["url"], token_for(s))
     try:
         raw.initialize()
-        if "version" in mcp_tools.TOOLS[name].input_schema["properties"]:
-            args.setdefault("version", version_of(signed_in(s)))
+        if "version" in mcp_tools.TOOLS[name].input_schema["properties"] and "version" not in args:
+            args["version"] = version_of(signed_in(s))      # an app read: it clears the workspace cache
         return raw.tool(name, **args)
     finally:
         raw.close()
@@ -272,3 +272,74 @@ def test_the_workspace_switch_turns_it_off_on_a_server(served):
     assert not res.get("isError"), res
     assert wait_done(s).status == "done"
     assert front(s, "only-a-draft")["draft"] is True            # the job's worker reads the workspace file too
+
+
+# ---- 0.6.5 review fixes
+
+def test_the_switch_is_read_fresh_after_the_workspace_file_changes(served):
+    """The long-running server read the switch through workspace._load's cache, so its audit rows and refusals kept
+    the old value after the workspace file changed. Nothing clears the cache here: the check reads the file."""
+    s = served()
+    with_website(s)
+    assert not mcp(s, "request_publish", doc=DOC, target="web", settings={"slug": "first"}).get("isError")
+    assert wait_done(s).status == "done"
+    assert len(audits(s, "publish_live_by_agent")) == 1
+    version = version_of(signed_in(s))          # an app read clears the cache: read it before the cache is warmed
+    from dockitchen import workspace
+    assert workspace.settings(s["cfg"].workspace).publish == {}  # the server's cache holds the switch on
+    wf = s["cfg"].workspace / "dockitchen.workspace.yaml"
+    data = yaml.safe_load(wf.read_text()) or {}
+    wf.write_text(yaml.safe_dump({**data, "publish": {"agents_live": False}}))
+    res = mcp(s, "request_publish", doc=DOC, target="web", version=version,
+              settings={"slug": "second", "draft": "false"})
+    assert res.get("isError") and live_gate.LIVE_REFUSED in text_of(res), res
+    assert len(audits(s, "publish_refused")) == 1 and len(audits(s, "publish_live_by_agent")) == 1
+
+
+def test_a_broken_workspace_switch_fails_closed_on_a_server(served):
+    s = served()
+    with_website(s)
+    wf = s["cfg"].workspace / "dockitchen.workspace.yaml"
+    data = yaml.safe_load(wf.read_text()) or {}
+    version = version_of(signed_in(s))          # the app cannot read a broken workspace file
+    wf.write_text(yaml.safe_dump({**data, "publish": {"agents_live": "false"}}))     # quoted: not a boolean
+    res = mcp(s, "request_publish", doc=DOC, target="web", version=version,
+              settings={"slug": "nope", "draft": "false"})
+    assert res.get("isError"), res
+    assert audits(s, "publish_live_by_agent") == []
+
+
+def test_mcp_draft_over_a_live_post_is_refused_and_audited(served):
+    """A draft over a live post takes it off the site: an agent uses unpublish for that, which is audited as a
+    takedown. The request is refused (publish_refused) and the live post stays."""
+    s = served()
+    with_website(s)
+    app = signed_in(s)
+    r = post(app, f"/api/docs/{DOC}/publish", {"target": "web", "version": version_of(app), "notes": "slug: kept"})
+    assert r.status == 200 and wait_done(s).status == "done", r.text
+    before = len(job_rows(s))
+    res = mcp(s, "request_publish", doc=DOC, target="web", settings={"slug": "kept", "draft": "true"})
+    assert res.get("isError") and "use unpublish" in text_of(res), res
+    assert len(job_rows(s)) == before
+    assert "draft" not in front(s, "kept")
+    a, = audits(s, "publish_refused")
+    assert (a.fields["doc"], a.fields["target"]) == (DOC, "web")
+    assert [a.fields.get("agent") for a in audits(s, "publish")] == [None]    # only the person's, from the app
+    assert audits(s, "publish_live_by_agent") == []
+
+
+def test_mcp_draft_rows_name_the_agent(served):
+    """An agent's draft publish, and its unpublish of a draft, carry `agent` and `for` in the audit too."""
+    s = served()
+    with_website(s)
+    res = mcp(s, "request_publish", doc=DOC, target="web", settings={"slug": "a-draft", "draft": "true"})
+    assert not res.get("isError"), res
+    assert wait_done(s).status == "done"
+    a, = audits(s, "publish")
+    assert (a.fields["agent"], a.fields["for"], a.fields["draft"]) == ("mcp", "Owner", True)
+    res = mcp(s, "unpublish", doc=DOC, target="web")
+    assert not res.get("isError"), res
+    assert wait_done(s).status == "done"
+    u, = audits(s, "unpublish")
+    assert (u.fields["agent"], u.fields["for"]) == ("mcp", "Owner")
+    assert audits(s, "unpublish_live_by_agent") == []

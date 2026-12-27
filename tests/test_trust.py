@@ -646,3 +646,20 @@ def test_approve_a_command_destination_by_name(template_ws, capsys):
     assert publish_queue._unapproved("command", settings) == []
     code, out, err = _cli(capsys, "trust", "approve", "--destination", "nope", "--yes")
     assert code == 2 and "nope" in err
+
+
+def test_approve_pending_approves_what_list_pending_shows(template_ws, capsys):
+    """0.6.5 review: `trust list --pending` lists unapproved command destinations; `trust approve --pending` approves
+    them too (it read only the pending records, so it said "nothing to approve")."""
+    from dockitchen import publish_queue
+    dest, settings = _command_dest(template_ws)
+    code, out, _ = _cli(capsys, "trust", "list", "--pending")
+    assert "command-destination" in out
+    code, out, err = _cli(capsys, "trust", "approve", "--pending")
+    assert code == 2 and "pass --yes" in err and publish_queue._unapproved("command", settings)   # not on a terminal
+    code, out, err = _cli(capsys, "trust", "approve", "--pending", "--yes")
+    assert code == 0 and "approved 1 item" in out, (out, err)
+    assert "command-destination" in out and str(dest.resolve()) in out          # shown before it is approved
+    assert publish_queue._unapproved("command", settings) == []
+    code, out, _ = _cli(capsys, "trust", "list", "--pending")
+    assert "nothing pending" in out

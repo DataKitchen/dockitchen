@@ -9,7 +9,8 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   local OpenAI-compatible stand-in, codex-cli with a fake `codex`, a step plugin, an image maker that draws a
   placeholder, the file, HTML, LinkedIn preview, local-site, website (pushed to a bare git repo), webhook and command
   destinations, and Slack and webhook notification rules. Each prints `PASS`, `FAIL` or `SKIP`. `--demo-blog PATH`
-  copies a workspace, removes its remotes and publishes one document to a local site, never writing the original.
+  copies a workspace's files (never its `.git` or its symlinks) into a fresh git with no remotes and publishes one
+  document to a local site, never writing the original.
   The samples workspace is `samples/`; CI's new `samples` job runs the fake-model samples. See
   [Run the plugin samples](docs/how-to/run-the-plugin-samples.md).
 - Changed (behaviour change): **agents can publish live.** This deliberately reverses 0.6.2's "agents never publish
@@ -20,6 +21,20 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `draft: true` still makes a draft. To keep agents to drafts, set `publish: agents_live: false` in the server config
   or the workspace file (false in either wins); that brings back 0.6.2's gate exactly. See
   [Agents can publish live](docs/server/publishing.md#agents-can-publish-live).
+- Changed: with agents publishing live, an agent's `draft: true` publish over a live post is refused ("use unpublish
+  to take a live post down", a `publish_refused` audit row on a server): a draft there takes the post off the site,
+  and a takedown is always an unpublish, recorded as one.
+- Fixed: a running server read `publish: agents_live` from the workspace file through a cache, so its audit rows and
+  refusals kept the old value after the file changed; the switch is now read fresh. A workspace file that does not
+  load (a quoted `"false"`, broken YAML) now turns the switch off instead of reading as on.
+- Fixed: an agent's draft publish and its unpublish of a draft now carry `agent` and `for` in the server audit log,
+  and the admin audit filter on `publish` / `unpublish` also shows `publish_live_by_agent` /
+  `unpublish_live_by_agent` rows.
+- Fixed: `dockitchen trust approve --pending` now approves the unapproved command destinations that
+  `trust list --pending` shows (it said "nothing to approve"), with the same list and confirmation.
+- Fixed: `scripts/samples.py --demo-blog` could change the real repo: it copied `.git` as it was, so a worktree's or
+  submodule's copy deleted the real repo's remotes, and it wrote through symlinked folders. The copy now holds the
+  files themselves, in a fresh git of its own.
 
 ## 0.6.4 (2026-12-26)
 

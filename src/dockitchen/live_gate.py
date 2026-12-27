@@ -3,16 +3,19 @@
 Agents can publish live (0.6.5, a deliberate reversal of 0.6.2's gate). An agent's publish (MCP's `request_publish`,
 `dockitchen publish` with no terminal, a request file an agent queued, a server job) goes up as its settings say, with
 no second yes, and may ask for `draft: false`; an agent may take a live post down. An explicit `draft: true` from
-anyone still makes a draft. Every publish or unpublish an agent makes records who did it (`agent()`): the agent
-(`mcp` for a server's MCP, `cli-agent` for the command line with no terminal, `queued-request` for a queued request
-that does not say, `server-job` for any other job a server runs), the person it acted for (the signed-in user on a
-server; the git or user identity on a laptop) and the step. The record goes into the published.json entry (`agent:
+anyone still makes a draft, except an agent's over a live post, which would take it off the site: that is refused
+(`draft_over_live`), since an agent takes a live post down with unpublish, recorded as one. Every publish or
+unpublish an agent makes records who did it (`agent()`): the agent (`mcp` for a server's MCP, `cli-agent` for the
+command line with no terminal, `queued-request` for a queued request that does not say, `server-job` for any other job
+a server runs), the person it acted for (the signed-in user on a server; the git or user identity on a laptop) and the
+step. The record goes into the published.json entry (`agent:
 {name, for, step}`; an unpublish's mark carries it too), the Publish box history ("by <person> via agent") and, on a
 server, the audit log (`publish_live_by_agent`, `unpublish_live_by_agent`).
 
 The off switch: `publish: agents_live: false` in the server config (the server hands it to its workers as `ENV_LIVE`)
 or in the workspace file brings back 0.6.2's gate, exactly as it was. The default is on. When both say, the stricter
-wins: false beats true (`agents_live`).
+wins: false beats true (`agents_live`). The workspace file is read fresh each time, and one that does not load
+counts as false.
 
 0.6.2's gate (only when `agents_live()` is false). A publish that no person asked for makes a draft only; publishing
 live, and taking a live post down, need a person.
@@ -80,15 +83,28 @@ def live_post(label: str) -> str:
 
 def agents_live() -> bool:
     """May an agent publish live and take a live post down? True unless the server config (`ENV_LIVE`) or the
-    workspace file says `publish: agents_live: false`: the stricter of the two wins."""
+    workspace file says `publish: agents_live: false`: the stricter of the two wins. The workspace file is read fresh
+    each time (a long-running server never sees a stale switch through workspace._load's cache), and a workspace file
+    that does not load turns the switch off: a broken file never reads as on."""
     if flag(os.environ.get(ENV_LIVE)) is False:
         return False
+    from dockitchen import workspace
     try:
-        from dockitchen.workspace import current
-        s = current()
-    except Exception:  # noqa: BLE001 - a workspace that does not load: its own command says why; the server's word stands
-        s = None
-    return not (s is not None and s.publish.get("agents_live") is False)
+        root = workspace.workspace_root()
+    except workspace.WorkspaceError:    # outside any workspace: only the server's word counts
+        return True
+    try:
+        import yaml
+        data = yaml.safe_load((root / workspace.FILE).read_text(encoding="utf-8"))
+        if data is None:
+            data = {}
+        if not isinstance(data, dict):
+            return False
+        publish = workspace._publish(data)
+        workspace.settings(root)        # the rest of the file loads too
+    except Exception:  # noqa: BLE001 - a workspace file that does not load (or cannot be read): agents may not go live
+        return False
+    return publish.get("agents_live") is not False
 
 
 def agent() -> dict | None:
@@ -262,6 +278,11 @@ def _over_live(doc: str, target: str, publisher: str, resolved: dict, document=N
             or live_page(publisher, document, resolved) is not None)
 
 
+def draft_over_live(label: str) -> str:
+    return (f"This document is live on {label}, and a draft would take it off the site: use unpublish to take a live "
+            "post down.")
+
+
 def agent_problem(doc: str, target: str, label: str, publisher: str, asked: dict | None, resolved: dict,
                   document=None) -> str | None:
     """Why an agent may not make this publish (`asked`: the request's own settings; `resolved`: with the
@@ -287,7 +308,12 @@ def check(doc: str, target: str, label: str, publisher: str, asked: dict | None,
     so it publishes as its settings say. False: an agent's publish, which goes up as a draft (the caller sets
     `draft: true`). Refused: an agent may not make it. A draft that would replace a live post asks too. With
     `agents_live` (the default) every publish goes as its settings say and nobody is asked: True."""
-    if person_asked() or agents_live():
+    if person_asked():
+        return True
+    if agents_live():
+        # an agent's draft over a live post would take it down: that is an unpublish, recorded as one
+        if agent() is not None and is_draft(resolved) and _over_live(doc, target, publisher, resolved, document):
+            raise Refused(draft_over_live(label))
         return True
     draft = is_draft(resolved)
     over_live = _over_live(doc, target, publisher, resolved, document)

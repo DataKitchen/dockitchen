@@ -152,8 +152,7 @@ def submit(executor, req: jobs.JobRequest) -> dict:
         from sqlalchemy.orm import Session
         with Session(executor.engine) as session:
             live = _refuse_live_unpublish(session, req, target, head)
-            agent = _agent(req) if live else {}
-            out = _submit(session, executor, new, {"doc": req.doc, "target": target, **agent},
+            out = _submit(session, executor, new, {"doc": req.doc, "target": target, **_agent(req)},
                           action="unpublish_live_by_agent" if live else "unpublish")
         return {**out, "target": target}
     if req.tool != MCP_TOOL:
@@ -172,7 +171,7 @@ def submit(executor, req: jobs.JobRequest) -> dict:
     with Session(executor.engine) as session:
         draft = _refuse_live_publish(session, req, target, step)
         if draft:
-            out = _submit(session, executor, new, {**_record(new, target, step), "draft": True})
+            out = _submit(session, executor, new, {**_record(new, target, step), "draft": True, **_agent(req)})
         else:
             out = _submit(session, executor, new, {**_record(new, target, step), "draft": False, **_agent(req)},
                           action="publish_live_by_agent")
@@ -180,7 +179,8 @@ def submit(executor, req: jobs.JobRequest) -> dict:
 
 
 def _agent(req: jobs.JobRequest) -> dict:
-    """The audit fields of an agent's live publish or unpublish: the agent and the person it acted for."""
+    """The audit fields of an agent's publish or unpublish (live or a draft): the agent and the person it acted
+    for."""
     return {"agent": "mcp", "for": req.requester.name}
 
 
@@ -193,10 +193,11 @@ def _refused(session, req: jobs.JobRequest, action: str, reason: str, **fields) 
 
 def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) -> bool:
     """Will this MCP publish be a draft? With `agents_live` (the default) it goes as its settings say: a draft only
-    when they (the request's, the destination's or the template's) say `draft: true`. With the switch off, MCP never
-    publishes live (live_gate.py): MCPUserError, with its audit row, for a request that asks for a live publish, names
-    a destination that cannot hold a draft, or would change a post that is live; otherwise True. A destination that
-    does not resolve is left to the job, which says why."""
+    when they (the request's, the destination's or the template's) say `draft: true`, and a draft over a live post is
+    refused, with its audit row (an agent takes a live post down with unpublish, audited as a takedown). With the
+    switch off, MCP never publishes live (live_gate.py): MCPUserError, with its audit row, for a request that asks
+    for a live publish, names a destination that cannot hold a draft, or would change a post that is live; otherwise
+    True. A destination that does not resolve is left to the job, which says why."""
     from dockitchen import live_gate, publish_queue
     asked = {k[5:]: v for k, v in req.files.items() if k.startswith("note-")}
     try:
@@ -205,7 +206,12 @@ def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) 
     except SystemExit:
         r = None
     if live_gate.agents_live():
-        return live_gate.is_draft(asked) or (r is not None and live_gate.is_draft(r["settings"]))
+        draft = live_gate.is_draft(asked) or (r is not None and live_gate.is_draft(r["settings"]))
+        if draft and r is not None and live_gate._over_live(req.doc, target, r["publisher"], r["settings"]):
+            # a draft over a live post takes it down: an agent does that with unpublish (unpublish_live_by_agent)
+            raise _refused(session, req, "publish_refused", live_gate.draft_over_live(publish_queue._label(target)),
+                           target=target, step=step)
+        return draft
     if r is None and not live_gate.asks_live(asked):
         return True
     problem = (live_gate.LIVE_REFUSED if r is None else

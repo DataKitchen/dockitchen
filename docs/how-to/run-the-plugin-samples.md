@@ -64,8 +64,8 @@ approves code, so a copy of it trusts nothing. Publishes run as the person who s
 
 ## The demo blog
 
-`--demo-blog PATH` copies a real workspace into the temp folder, removes the copy's git remotes and publishes one of
-its documents to a local site there. Use it to check a release on your own content:
+`--demo-blog PATH` copies a real workspace into the temp folder, gives the copy a fresh git of its own with no
+remotes, and publishes one of its documents to a local site there. Use it to check a release on your own content:
 
 ```sh
 uv run python scripts/samples.py --no-samples --demo-blog ~/my-workspace
@@ -73,6 +73,9 @@ uv run python scripts/samples.py --no-samples --demo-blog ~/my-workspace
 
 - It reads the workspace at `PATH` and never writes it. At the end it checks that the workspace's `HEAD`, refs,
   remotes and `git status` are as they were.
+- It copies the files, never the workspace's `.git` (a worktree's or submodule's `.git` points at the real repo)
+  and never a symlink as it is: a linked folder such as `docs/` is copied as the files it holds, so nothing is written
+  through it.
 - The copy has no remote, git sync is off, its notification rules are off, and none of its own code runs
   (`DOCKITCHEN_TRUST=refuse`).
 - `--doc NAME` picks the document; by default it is the first one that publishes.

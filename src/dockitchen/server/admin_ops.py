@@ -363,14 +363,19 @@ def add_password_account(session: Session, actor: Account, cfg, email: str, name
     return acct
 
 
+AGENT_ROWS = {"publish": "publish_live_by_agent", "unpublish": "unpublish_live_by_agent"}
+
+
 def audit_rows(session: Session, *, action: str | None = None, user: str | None = None, before: int | None = None,
                limit: int = 50) -> list[dict]:
     """The audit log, newest first: at most `AUDIT_MAX` rows, each older than row `before` when given. `user` matches
-    the row's own account or its `target`."""
+    the row's own account or its `target`. `action` matches exactly, except that `publish` and `unpublish` take the
+    agents' live rows too (`AGENT_ROWS`)."""
     limit = max(1, min(int(limit), AUDIT_MAX))
     q = select(AuditRecord)
     if action:
-        q = q.where(AuditRecord.action == action)
+        also = AGENT_ROWS.get(action)       # `publish` shows an agent's live publish too; `unpublish` its takedown
+        q = q.where(AuditRecord.action.in_((action, also)) if also else AuditRecord.action == action)
     if user:
         q = q.where(or_(AuditRecord.user_id == user, AuditRecord.fields["target"].astext == user))
     if before is not None:

@@ -216,7 +216,8 @@ from the app. Never try another way round.
 
 `unpublish` takes the document off a destination (`target`, the destination it went to), a live post too: a website
 page gets `draft: true` and its file is kept. Only a destination that can unpublish takes it; others are refused. Tell
-the user it will come off the site and confirm first; it runs as a job and is recorded as yours.
+the user it will come off the site and confirm first; it runs as a job and is recorded as yours. A `draft: "true"`
+publish over a post that is live there would take it off the site too, so it is refused: use `unpublish` for that.
 
 A destination that runs code the server has not approved yet fails with "unapproved code". Approval is a person's
 decision in the web app (**Run it**): tell the user, and never try to get around it.
