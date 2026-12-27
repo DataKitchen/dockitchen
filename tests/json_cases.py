@@ -371,6 +371,20 @@ def _pack_check_case(f: Fixture) -> list[str]:
     return ["pack", "check", str(d), "--json"]
 
 
+def _pack_new_case(f: Fixture) -> list[str]:
+    """0.7 (P11): a pack from the case workspace's voice, reviewer and template; a dry run (nothing saved)."""
+    return ["pack", "new", "cases-pack", "--from", "voices/house", "reviewers/editor", "templates/post",
+            "--maintainer", "test-person", "--dry-run", "--json"]
+
+
+def _pack_share_case(f: Fixture) -> list[str]:
+    """0.7 (P11): the pack made, then shared to a local bare repo (never a real host) with its index entry."""
+    _must(["pack", "new", "cases-pack", "--from", "reviewers/editor", "--maintainer", "test-person"], f.env, f.root)
+    bare = f.root.parent / "cases-pack.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
+    return ["pack", "share", "cases-pack", "--repo", str(bare), "--list", "--json"]
+
+
 def _check_writer_case(f: Fixture) -> list[str]:
     """Step 2.6, Task 35: the document is a team document and an unsigned commit changes its seed, so the range has
     one finding (warn-only: exit 0)."""
@@ -460,6 +474,8 @@ CASES.update({
     "workspace remove": lambda f: ["workspace", "remove", "cases", "--json"],
     "plugin check": lambda f: ["plugin", "check", "file", "--json"],
     "pack check": _pack_check_case,
+    "pack new": _pack_new_case,
+    "pack share": _pack_share_case,
     "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
 })
 

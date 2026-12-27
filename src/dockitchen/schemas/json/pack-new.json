@@ -1,0 +1,96 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack new",
+ "description": "`dockitchen pack new <name> --from <items> --json`: make a pack folder from the workspace's voices, reviewers and templates (exit 1 when a leak hit or a pack check problem stops it; nothing is saved then).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 saved (or would be, with --dry-run), 1 a leak hit or a problem"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "name": {
+   "type": "string",
+   "description": "the pack's name"
+  },
+  "folder": {
+   "type": "string",
+   "description": "where it is saved: <workspace>/packs/<name>"
+  },
+  "files": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "every file in the pack, relative to its folder"
+  },
+  "took_out": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "each thing taken out because a pack can't hold it, and why"
+  },
+  "notes": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "names the pack doesn't hold, and other things to know"
+  },
+  "leaks": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "leaks --path hits"
+  },
+  "problems": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "pack check problems"
+  },
+  "ok": {
+   "type": "boolean"
+  },
+  "saved": {
+   "type": "boolean"
+  },
+  "commit": {
+   "type": "string",
+   "description": "the workspace commit that saved it (empty when not committed)"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "name",
+  "folder",
+  "files",
+  "took_out",
+  "notes",
+  "leaks",
+  "problems",
+  "ok",
+  "saved",
+  "commit"
+ ]
+}

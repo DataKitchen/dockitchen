@@ -129,6 +129,8 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `org status` | `org-status.json` | `name`, `repo`, `rev`, `path`, `root`, `override`, `head`, `warning`, `error`, `shadowed` |
 | `org update` | `org-update.json` | `rev` |
 | `pack check` | `pack-check.json` | `path`, `name`, `ok`, `problems` |
+| `pack new` | `pack-new.json` | `name`, `folder`, `files`, `took_out`, `notes`, `leaks`, `problems`, `ok`, `saved`, `commit` |
+| `pack share` | `pack-share.json` | `name`, `repo`, `branch`, `tag`, `commit`, `changed`, `record_commit`, `entry`, `entry_path`, `pr`, `notes`, `problems` |
 | `plugin check` | `plugin-check.json` | `name`, `problems`, `notes` |
 | `plugins` | `plugins.json` | `plugins`, `shadowed`, `refused` |
 | `prune` | `prune.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
