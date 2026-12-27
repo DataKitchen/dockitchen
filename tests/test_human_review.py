@@ -119,7 +119,9 @@ def test_an_open_request_holds_every_live_publish(ws):
     res = dry()
     assert res["status"] == "failed" and res["error"].startswith("Waiting for Ana's review (asked by pat)")
     assert dry("blog")["status"] == "failed"            # any destination: the post waits (D10)
-    assert dry(draft="true")["status"] == "would-publish"     # a draft needs no yes
+    # a draft needs no yes, where the destination holds drafts; `file` (this `page`) holds none, so draft: true is live
+    assert hr.problem(DOC, heads.main(DOC), "page", "site_draft", {"draft": "true"}) is None
+    assert dry(draft="true")["status"] == "failed"
     res = pq.publish_to(DOC, "page", {})
     assert res["status"] == "failed" and "Waiting for Ana" in res["error"]
     assert not any(s.action == "publish" for s in list_steps(DOC))
@@ -399,3 +401,10 @@ def test_laptop_says_requires_acceptance_does_nothing_here(ws, monkeypatch):
     env = {k: v for k, v in ws.env.items()}
     code, out, err = json_cases.run_json(["doctor", "--json"], {**env, "DOCKITCHEN_SERVER": ""}, ws.root)
     assert "requires_acceptance applies only on a team server" in out + err
+
+
+def test_a_webhook_draft_is_still_held(ws):
+    """A destination that holds no drafts (a webhook) sends `draft: true` out live: a review still holds it."""
+    ask()
+    assert "Waiting for Ana" in hr.problem(DOC, heads.main(DOC), "page", "webhook", {"draft": "true"})
+    assert hr.problem(DOC, heads.main(DOC), "page", "site_draft", {"draft": "true"}) is None

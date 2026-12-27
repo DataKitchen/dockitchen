@@ -272,7 +272,7 @@ def problem(doc: str, step: str, target: str, publisher: str, settings: dict) ->
     waiting = open_request(doc)
     if waiting is None and not needs_yes(doc, target):
         return None
-    if live_gate.is_draft(live_gate.with_default(publisher, settings)):
+    if live_gate.effective_draft(publisher, settings):      # a webhook "draft" still goes out live: held
         return None
     if waiting is not None:
         return (f"Waiting for {reviewer_name(waiting)}'s review (asked by {asker_name(waiting)}): this post is not "

@@ -48,7 +48,9 @@ A yes covers the exact version the reviewer read, for one destination: its text,
 publish settings. If any of them changes afterwards (an edit, a new image file, another slug, a replay of the step),
 that destination needs a new review. A replay or Rebuild never repeats a yes.
 
-A draft never needs a yes. Publishing with `draft: true` goes ahead while a review waits.
+A draft never needs a yes. Publishing with `draft: true` goes ahead while a review waits, on a destination that
+holds drafts (a website, Ghost, WordPress). A destination that holds none (a file, a webhook) sends it out live, so
+a review holds it.
 
 ## Make a destination always need a yes
 
