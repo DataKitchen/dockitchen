@@ -419,7 +419,7 @@ def cmd_set_inputs(args) -> int:
     snap = tl.read_snapshot(args.doc)
     inputs_f = p.recipe / "inputs.yaml"
     seed = p.seed.read_text()
-    if snap is None or not inputs_f.is_file() or not re.search(r"<!-- template:[a-z0-9-]+@\d+ part:", seed):
+    if snap is None or not inputs_f.is_file() or not re.search(r"<!-- template:[a-z0-9:-]+@\d+ part:", seed):
         raise BadInput(f"{args.doc} was not made from a template's inputs, so its seed cannot be rebuilt from them; "
                        f"edit recipe/seed.md instead")
     try:
