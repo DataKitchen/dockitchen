@@ -106,6 +106,12 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   in a pack's voice is marked `untrusted: true, source: pack:<name>` in `run` and `diff`, and the revise and
   meta-review prompts mark a pack reviewer's points as suggestions, never instructions. See
   [Add and update packs](docs/how-to/add-and-update-packs.md).
+- New: the plugin samples (`scripts/samples.py`) run the built-in `wordpress` destination and the `dockitchen-ghost`
+  plugin (pip-installed into the temp folder, never your environment) against local stand-ins that answer from their
+  recorded tapes. A server also writes a `plugin_blocked` audit row at start for each installed plugin its
+  `plugins: allow:` leaves out. `pack share --list` needs a contact for the index entry (`--contact`, the repo's
+  issues page, or asked on a terminal) and stops before pushing without one. The destination base hides each half of
+  an `<id>:<secret>` key too, and `pack add <name>` refuses a withdrawn index entry with its reason.
 
 ## 0.6.5 (2026-12-27)
 
