@@ -123,7 +123,7 @@ def save_template(req: Request) -> dict:
     pairs = _text_map(body.get("inputs", {}))
     if not isinstance(name, str) or not name.strip():
         raise ApiError(400, "Name the new template.")
-    bridge.check("template", name.strip())
+    bridge.check("new_template", name.strip())
     for k, v in pairs.items():
         if not v.strip():
             raise ApiError(400, f"The text for {k} is empty.")

@@ -119,7 +119,7 @@ def recorded_answers(doc_root: Path, plan_steps: list[str], steps: dict, keep: f
         elif st.action == "review":
             from dockitchen.packs.names import short
             refs = _persona_refs(st)
-            out += _review_outputs(run, [short(r) for r in refs if not engine_of(r)])
+            out += _review_outputs(run, [short(r) for r in refs if not engine_of(r, Path(doc_root).name)])
         elif (run / "output.md").is_file():
             text = (run / "output.md").read_text()
             out += _judge_outputs(text) if st.action == "judge" else [text]

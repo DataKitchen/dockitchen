@@ -416,10 +416,12 @@ def new(name: str, items: list[str], *, summary: str = "", licence: str = LICENC
 
 
 def scan(folder: Path, root: Path, words_file: str | None = None) -> list[str]:
-    """`leaks --path` on a folder: the hit lines (the workspace's .leaks-allow cuts text out first)."""
+    """`leaks --path` on a folder: the hit lines. The words: `words_file`, else $DOCKITCHEN_LEAK_WORDS and the
+    workspace's .leaks-words (so the app's Save as pack and a team server's workers use the workspace's words); the
+    workspace's .leaks-allow cuts text out first."""
     from dockitchen import leaks
     try:
-        words = leaks.words_from(words_file)
+        words = leaks.words_from(words_file, workspace=root)
         allow = leaks.allow_from(root / ".leaks-allow")
     except leaks.LeaksError as e:
         raise PackError(f"leaks: {e}") from None

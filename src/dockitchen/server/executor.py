@@ -367,6 +367,7 @@ class Executor:
             self._lost(s, row, job)
         if state in ("done", "failed", "paused", "lost"):
             self._record_spend(s, row, job)
+            self._record_pack_fetches(s)
         return row.status, row.doc, row.id, row.tool, self._name(row)
 
     def _ci_settled(self, job_id: str, status: str) -> None:
@@ -583,6 +584,16 @@ class Executor:
         audit.record(s, "job_spend", who, job=row.id, tool=row.tool, doc=row.doc, backend=row.backend, via=row.via,
                      status=row.status, calls=calls, cost_usd=float(cost) if cost is not None else None,
                      requester=row.requester_id)
+
+    @staticmethod
+    def _record_pack_fetches(s: Session) -> None:
+        """`pack_fetched` (0.7): the packs.lock entries this job's worker fetched for the first time (packs.root leaves
+        them in the cache for the server to write). Never raises."""
+        try:
+            from dockitchen import packs
+            packs.audit_fetches(s)
+        except Exception:  # noqa: BLE001 - an audit row that cannot be written never stops the queue
+            LOG.exception("could not audit pack fetches")
 
     @staticmethod
     def _dead(job: dict, d: Path) -> bool:

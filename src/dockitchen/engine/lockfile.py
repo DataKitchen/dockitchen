@@ -9,8 +9,8 @@
 
 A pack persona's ref carries its pack (`seo:reviewers/seo-editor`). `write` first copies the pack personas the
 document uses into recipe/packs/ (packs/snapshot.py), and every hash here reads that copy, so the lock describes what
-a replay will read. `packs` comes from packs.lock for each pack the document holds a snapshot of ("unknown" fields
-once the pack was removed from the workspace).
+a replay will read. `packs` is what each snapshot was copied at (recipe/packs/<name>/locked.yaml); a snapshot older
+than that file reads packs.lock ("unknown" fields once the pack was removed from the workspace).
 
 `template.hash` is the sha of the sorted `<path>:<sha>` lines of every file under `recipe/template/`, so it changes when
 the snapshot does. The lock is only a record: nothing reads it to hash a step, so writing it never makes a step stale.
@@ -108,7 +108,10 @@ def _packs(doc: str) -> dict:
         locked = {}
     out = {}
     for name in used:
-        e = locked.get(name)
+        if (snap := snapshot.locked(doc, name)) is not None:     # the commit the snapshot was copied at
+            out[name] = snap
+            continue
+        e = locked.get(name)              # a snapshot made before 0.7's locked.yaml: packs.lock as it is now
         out[name] = ({"source": e.source, "tag": e.tag, "commit": e.commit} if e is not None
                      else {"source": "unknown", "tag": "unknown", "commit": "unknown"})
     return out

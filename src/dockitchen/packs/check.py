@@ -43,6 +43,7 @@ STEP_REFUSED = ("run", "plugin", "params", "venv", "secrets")
 ENGINES = ("sapling",)          # reviewer engines built into DocKitchen
 _WIN_RESERVED = re.compile(r"\A(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?\Z", re.I)
 _BAD_CHARS = re.compile(r'[<>:"|?*\\\x00-\x1f]')
+_PART = re.compile(r"\A[A-Za-z0-9._-]+\Z")     # a path part: ASCII letters, digits, dot, dash and underscore only
 
 
 def ignored(rel: str) -> bool:
@@ -58,6 +59,8 @@ def path_problem(rel: str) -> str | None:
     for part in p.parts:
         if _BAD_CHARS.search(part) or part.endswith((".", " ")) or _WIN_RESERVED.match(part):
             return f"{part!r} is not a portable file name"
+        if not _PART.match(part):
+            return f"{part!r}: a pack's file names use ASCII letters, digits, '.', '-' and '_' only"
     parts = p.parts
     if len(parts) == 1:
         if rel in (MANIFEST, "LICENSE") or p.suffix == ".md":
@@ -295,6 +298,10 @@ def _refs(t: dict):
         until = str(st.get("until") or "")
         if ":" in until:
             yield f"steps.{st.get('id')}.until", until.split(":", 1)[1], "rubrics"
+        then = st.get("then") if isinstance(st.get("then"), dict) else {}
+        then_until = str(then.get("until") or "")
+        if ":" in then_until:             # a branch's then: {action: loop, until: score>=8:<rubric>}
+            yield f"steps.{st.get('id')}.then.until", then_until.split(":", 1)[1], "rubrics"
         for v in st.get("versions") or []:
             if isinstance(v, dict):
                 if v.get("voice"):

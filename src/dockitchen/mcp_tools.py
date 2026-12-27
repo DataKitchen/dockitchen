@@ -56,7 +56,9 @@ REVIEWER = rf"^(?:{PACK}:)?[A-Za-z0-9][A-Za-z0-9_.-]{{0,63}}$"    # skeptic, or 
 TEMPLATE = rf"^(?:{PACK}:)?[a-z0-9][a-z0-9-]*$"         # blog-post, or a pack's: seo:seo-post
 JOB = r"^j[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$"
 PACK_SPEC = r"^[A-Za-z0-9/~.][^\s\x00-\x1f\x7f]{0,2047}$"     # a pack's git URL, folder or name (never `-...`)
-PACK_REF = r"^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$"          # a tag, branch or commit (packs.fetch._REF)
+# a tag, branch or commit (packs.fetch.ref_problem): never another namespace (refs/pull/..., pull/...); the server
+# then checks that the repo advertises it as a tag or branch, or that one of those points to the commit
+PACK_REF = r"^(?!refs/(?!tags/|heads/))(?!(?:pull|merge-requests|remotes)/)(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$"
 KEY = r"^[a-z][a-z0-9_]{0,63}$"
 VOICE = rf"^(?:{PACK}:)?writers/[A-Za-z0-9][A-Za-z0-9_.-]{{0,63}}$"     # a writer voice (identity.VOICE_RE)
 ELEMENT = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"     # an element id such as p3 (comments.TARGET_RE)

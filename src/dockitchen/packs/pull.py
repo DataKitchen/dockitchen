@@ -13,7 +13,8 @@ version tag (`v1.2.0`, `1.3`) is offered the newest version tag; one added at a 
 commit; one pinned to a commit is never offered anything.
 
 Who says yes (`person`): the app's button (a command the app runs, `Requested-by: ... (app)`), a yes at a terminal's
-prompt, or `--yes` in a person's own shell. A command an MCP agent caused (`(mcp)`) is refused with what to do: ask
+prompt, or `--yes` in a person's own shell (on a terminal; with no terminal only with DOCKITCHEN_PACKS_CI=1, a CI
+job someone set up). A command an MCP agent caused (`(mcp)`) is refused with what to do: ask
 with `request_pack`, which a person approves in the app. The approval records the agent (`requested_by`) and the
 person (`approved_by`).
 """
@@ -45,6 +46,13 @@ AGENT_ASKS = ("An agent cannot add, update or remove a pack: it can only ask. Us
               "waits for a person's yes on the app's Packs page (Settings, Packs).")
 NOT_A_PERSON = ("A pack changes only with a person's yes: read the preview, then answer the prompt on a terminal, or "
                 "pass --yes.")
+NOT_INDEXED = "not from an index: nobody reviewed this pack; read every file before you say yes"
+NO_VERSION_TAG = ("the pack has no version tag: it is added at its default branch, and an update takes that branch's "
+                  "newest commit")
+CI_ENV = "DOCKITCHEN_PACKS_CI"      # =1: a CI job's --yes counts as its person's (a workflow someone wrote and runs)
+NO_TERMINAL = (f"--yes counts as a person's yes only on a terminal, or in CI with {CI_ENV}=1. Without one, ask for "
+               "the change instead: `dockitchen pack request ...` (or the request_pack tool) waits for a person's yes "
+               "on the app's Packs page (Settings, Packs) or `dockitchen pack approve <id>` at a terminal.")
 
 
 class NeedsPerson(PackError):
@@ -63,14 +71,16 @@ def is_source(spec: str) -> bool:
 
 
 def resolve(spec: str) -> tuple[str, str | None]:
-    """(source, the index's name for it or None). A bare pack name is looked up in the indexes (P12's
-    `dockitchen.packs.index.lookup`): its entry's `repo`, or PackError for a withdrawn entry, with the entry's reason.
-    Anything else must be a repo."""
+    """(source, the index's name for it or None). A pack name (`seo`, or `<index>:seo` for one index's) is looked up
+    in the indexes (P12's `dockitchen.packs.index.lookup`: private indexes first; a name more than one index lists
+    must name its index): its entry's `repo`, or PackError for a withdrawn entry, with the entry's reason. Anything
+    else must be a repo."""
     s = str(spec).strip()
     if is_source(s):
         return s, None
-    if names.NAME_RE.match(s):
-        from . import index             # the index (P12): the public one, then the workspace's and the org pack's
+    idx, _, bare = s.rpartition(":")
+    if names.NAME_RE.match(bare) and (not idx or names.NAME_RE.match(idx)):
+        from . import index             # the indexes (P12): the private ones first, then the public one
         found = index.lookup(s)
         if found and found.get("status") == "withdrawn":
             raise PackError(f"{s!r} is withdrawn from the {found.get('index') or 'pack'} index"
@@ -204,8 +214,7 @@ def default_ref(source: str) -> tuple[str, list[str]]:
     tag = newest(tags_of(refs))
     if tag:
         return tag, []
-    return "HEAD", ["the pack has no version tag: it is added at its default branch, and an update takes that "
-                    "branch's newest commit"]
+    return "HEAD", [NO_VERSION_TAG]
 
 
 def follow(entry: lock.Entry, refs: dict[str, str]) -> tuple[str | None, str | None]:
@@ -331,7 +340,7 @@ def preview_add(spec: str, ref: str | None = None, name: str | None = None) -> P
         raise PackError(f"this workspace has a pack named {got.name} already (from {have.source} at {have.tag}): "
                         f"`dockitchen pack update {got.name}` takes a newer one, `pack remove {got.name}` takes it out")
     if listed is None:
-        warnings.append("not from an index: nobody reviewed this pack; read every file before you say yes")
+        warnings.append(NOT_INDEXED)
     files = tree(got.root)
     return Preview("add", got.name, source, got.ref, got.commit, got.root, _manifest(got.root),
                    [{"path": p, "size": len(b)} for p, b in files.items()], adds_of(got.name, files), warnings)
@@ -443,6 +452,8 @@ def person(question: str, yes: bool) -> str:
             raise NeedsPerson(NOT_A_PERSON)
         if not live_gate.ask(question):
             return ""
+    elif not live_gate.can_prompt() and os.environ.get(CI_ENV) != "1":
+        raise NeedsPerson(NO_TERMINAL)      # no terminal: an agent's shell or a script, not a person's yes
     who = _git_person()
     if not who:
         raise NeedsPerson("no name to record: set git config user.name, then try again")
@@ -564,8 +575,32 @@ def request(action: str, *, spec: str = "", ref: str | None = None, name: str | 
     return rec
 
 
+def warnings_now(source: str, ref: str) -> list[str]:
+    """The warnings a preview of `source` at `ref` shows, worked out now (never read from a stored request): no
+    index lists the repo, or an index withdrew it; it is added at its default branch."""
+    from . import index
+    out = []
+    listed = []
+    try:
+        for src in index.sources():
+            listed += [e for e in index.load(src).entries if e.get("kind") == "pack" and _norm(e.get("repo")) ==
+                       _norm(source)]
+    except PackError:
+        listed = []
+    if not listed:
+        out.append(NOT_INDEXED)
+    elif all(e.get("status") == "withdrawn" for e in listed):
+        e = listed[0]
+        out.append(f"withdrawn from the {e.get('index') or 'pack'} index"
+                   + (f": {e['reason']}" if e.get("reason") else ""))
+    if ref == "HEAD":
+        out.append(NO_VERSION_TAG)
+    return out
+
+
 def request_preview(rec: dict) -> Preview | None:
-    """The preview of a pending add or update, pinned to the commit the agent's request named (None for a remove)."""
+    """The preview of a pending add or update, pinned to the commit the agent's request named (None for a remove).
+    Its warnings are worked out again now (`warnings_now`), never taken from the stored request."""
     if rec.get("action") in ("add", "update"):      # the rule as it is now, not when the agent asked
         require_trusted(rec["source"])
     if rec.get("action") == "add":
@@ -573,7 +608,7 @@ def request_preview(rec: dict) -> Preview | None:
         files = tree(got.root)
         return Preview("add", got.name, rec["source"], rec["ref"], got.commit, got.root, _manifest(got.root),
                        [{"path": p, "size": len(b)} for p, b in files.items()], adds_of(got.name, files),
-                       list(rec.get("warnings") or []))
+                       warnings_now(rec["source"], rec["ref"]))
     if rec.get("action") == "update":
         from . import installed, root
         old = installed().get(rec["name"])
@@ -583,9 +618,12 @@ def request_preview(rec: dict) -> Preview | None:
         before = root(rec["name"])
         new_files = tree(got.root)
         added, removed, changed, diff = compare(tree(before) if before is not None else {}, new_files)
+        warnings = [w for w in warnings_now(old.source, rec["ref"]) if w != NO_VERSION_TAG]
+        if before is None:
+            warnings.append(f"the installed {old.tag} could not be read, so every file shows as new")
         return Preview("update", rec["name"], old.source, rec["ref"], got.commit, got.root, _manifest(got.root),
                        [{"path": p, "size": len(b)} for p, b in new_files.items()], adds_of(rec["name"], new_files),
-                       [], old, added, removed, changed, diff)
+                       warnings, old, added, removed, changed, diff)
     return None
 
 
@@ -606,9 +644,13 @@ def snapshot_refs(doc: str, name: str) -> list[str]:
 
 
 def doc_commit(doc: str, name: str) -> str:
-    """The pack commit a document's recipe lock records ("" when it records none)."""
+    """The pack commit a document's snapshot was copied at (recipe/packs/<name>/locked.yaml), else what its recipe
+    lock records ("" when neither does)."""
     import yaml
     from dockitchen.engine.config import doc_paths
+    from . import snapshot
+    if (snap := snapshot.locked(doc, name)) is not None:
+        return snap["commit"]
     f = doc_paths(doc).recipe / "lock.yaml"
     try:
         data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
@@ -624,8 +666,8 @@ def doc_diff(doc: str, name: str) -> tuple[list[str], list[str], list[str], str]
     src = root(name)
     if src is None:
         raise PackError(f"pack {name} is not installed (or can't be fetched); `dockitchen pack list` shows the packs")
-    base = snapshot.base(doc) / name
-    old = tree(base) if base.is_dir() else {}
+    base = snapshot.base(doc) / name / "personas"
+    old = {f"personas/{k}": v for k, v in tree(base).items()} if base.is_dir() else {}
     new = {}
     for ref in snapshot_refs(doc, name):
         rest = names.split(ref)[1]

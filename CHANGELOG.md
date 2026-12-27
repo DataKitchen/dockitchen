@@ -7,6 +7,22 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Docs: the README's first screen is rewritten: a screenshot of a draft beside its reviewers' points
   (`docs/images/hero-review.png`), who it is for, what you get, and an invitation to try it and report what breaks.
   The flow canvas moved down to a new "How a document is made" section.
+- Fixed: **packs review fixes** (0.7). A meta-reviewer, a cost count, a replay check and the flow canvas read a pack
+  persona from the document's snapshot, never only the installed pack. A pack reviewer's points are suggestions: the
+  meta-reviewer's picks of them are applied (marked untrusted), only a web reviewer's are held. Installed packs'
+  templates, reviewers and voices (`<pack>:<name>`) show in the pickers, the app's new-document check and MCP
+  `list_templates`. `pack add`, `update` and `request` take only the repo's own tags and branches, or a commit one of
+  them points to (never `pull/...`). `--yes` with no terminal is refused unless `DOCKITCHEN_PACKS_CI=1`. A pack
+  template can't enlist a reviewer that reads the web, and its step instructions are marked as the pack's in the
+  prompt. On a team server a packs.lock entry is fetched only from a trusted source, and its first fetch is a
+  `pack_fetched` audit row; a moved or deleted tag falls back to the pinned commit, and a failed fetch waits five
+  minutes. `recipe/packs/<pack>/locked.yaml` records the commit a document's snapshot holds. A bare pack name is looked
+  up in private indexes first and must name its index (`team:seo`) when more than one lists it. Save as pack reads the
+  workspace's `.leaks-words`, and the leak scan knows Stripe keys, JWTs, Slack webhooks, `.local` and `.home.arpa`
+  hosts, loopback, link-local and private IPv6 addresses. Saving over someone else's pack on a team server is for its
+  maker or an admin. Pack file names are ASCII; a branch's `then.until` rubric is checked; a request's warnings are
+  worked out again at preview. The index's weekly plugin check opens issues from a separate job, and every index
+  workflow pins its actions by SHA.
 - New: **publish network safety** (0.7 P0). On a server, a destination's secret can be bound to one host
   (`publish.secrets: {PUBLISH_GHOST_KEY: ghost.example.com}` in the server config), and a destination that would send
   it anywhere else is refused before any job. Publishers never follow a redirect, and on a server they connect only
