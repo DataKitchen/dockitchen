@@ -189,11 +189,28 @@ counts as `1.3`. The server refuses to start, and `DOCKITCHEN_SERVE_CHECK_ONLY=1
 names, names a plugin twice, or has a bad range.
 
 To add a plugin: install it into the server's virtualenv, add it to `plugins: allow:`, and restart (the same drain,
-install, restart as an upgrade). Check what the server would run before the restart, as the service account:
+install, restart as an upgrade). With `uv tool install`, install DocKitchen again with the plugin added by `--with`,
+and keep the extras you had. `dockitchen-ghost` is not on PyPI yet, so it comes from the DocKitchen repo:
+
+```sh
+sudo -u dockitchen -H uv tool install --force \
+  "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.6.5" \
+  --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+```
+
+With a virtualenv per instance: `uv pip install --python /opt/dockitchen/venvs/team <plugin>`. Check what the server
+would run before the restart, as the service account:
 
 ```sh
 dockitchen plugins --config /opt/dockitchen/team/config.yaml
 ```
+
+Then restart: `sudo systemctl restart dockitchen-team.service` on Linux, or, on macOS as the service account,
+`launchctl kickstart -k gui/$(id -u)/io.dockitchen.dockitchen-team`. To see what the server blocked, run the same
+`dockitchen plugins --config` (its `blocked:` list), or look for `plugin_blocked` rows in the Admin page's audit log.
+uv replaces a tool's `--with` list on each install, so an upgrade that leaves the `--with` out removes the plugin:
+see [Upgrade a server](upgrade.md#3-install-the-new-release). [Install a plugin](../how-to/install-a-plugin.md) has
+pipx, pip, removing a plugin and packs.
 
 A workspace's or org pack's own plugins (a `plugin.yaml` in `plugins:`) are workspace code, not installed packages: the
 allowlist does not cover them. They follow `code_approval`, like other workspace code. In laptop mode (`laptop: true`)

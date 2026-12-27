@@ -92,9 +92,26 @@ test.
 Press Ctrl-C in the terminal where DocKitchen is running. Run `dockitchen start` to start it again. Your documents
 are where you left them.
 
+## Add a plugin
+
+A plugin adds a publishing destination, a step or another piece DocKitchen does not have built in. Ghost is one. You
+install it into DocKitchen's own environment with uv, the tool the install line used:
+
+```sh
+uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
+  --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+dockitchen plugins
+```
+
+`dockitchen plugins` lists `destination ghost entry-point:dockitchen-ghost`. Stop DocKitchen and start it again to
+use it. [Install a plugin](install-a-plugin.md) covers pipx and pip, removing a plugin, and packs.
+
 ## Update it
 
 Run the install line again. It installs the newest version in place and keeps your documents.
+
+The install line reinstalls DocKitchen without your plugins. If you added any, update with `uv tool upgrade
+dockitchen` instead, which keeps them. Or run the plugin command above again after the install line.
 
 ## Remove it
 

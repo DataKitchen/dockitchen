@@ -13,25 +13,48 @@ been tried with a real Ghost account or Ghost(Pro) yet.
 
 ## Install
 
-It isn't on PyPI yet. Install it from the DocKitchen repo, into the same Python environment as DocKitchen:
+It isn't on PyPI yet. Install it from the DocKitchen repo, into the same Python environment as DocKitchen. Once it is
+published, its PyPI name will be `dockitchen-ghost`. Use the line for the way you installed DocKitchen:
 
 ```sh
+# the install line (install.sh, install.ps1) or uv tool install: install DocKitchen again with Ghost added.
+# Keep the extras you had; uv installs only what the command names.
+uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
+  --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+
+# pipx
+pipx inject dockitchen "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+
+# pip, in DocKitchen's virtualenv
 pip install "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+```
+
+Then check it:
+
+```sh
 dockitchen plugins          # lists: destination ghost entry-point:dockitchen-ghost  (allowed: ...)
 ```
 
-If DocKitchen was installed with `uv tool install`, add it to that tool instead:
-`uv tool install --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost" dockitchen`.
+**Remove it** with `pip uninstall dockitchen-ghost`, `pipx uninject --leave-deps dockitchen dockitchen-ghost`
+(without `--leave-deps` pipx removes DocKitchen too), or, with uv, the install command again without the `--with`.
 
-**On a server**, installing it isn't enough: the server runs only the plugins its config allows. Add it to the server
-config, then restart the service:
+**Upgrade DocKitchen and keep it:** with uv, `uv tool upgrade dockitchen` keeps it. Running the install line again,
+or `uv tool install --force dockitchen`, reinstalls DocKitchen without it: add `--with` again. `pipx upgrade
+dockitchen` and `pip install --upgrade dockitchen` keep it.
+
+**On a server**, installing it isn't enough: the server runs only the plugins its config allows. DocKitchen 0.7 blocks
+every installed plugin the list leaves out. Add it to the server config, then restart the service
+(`systemctl restart dockitchen-<instance>.service`, or `launchctl kickstart -k` on macOS):
 
 ```yaml
 plugins:
   allow: [ghost]
 ```
 
-(The allowlist arrives with DocKitchen 0.7. On your own computer, an installed plugin runs as any pip package does.)
+`dockitchen plugins --config <config.yaml>` shows whether the server would run it, and a blocked plugin gets a
+`plugin_blocked` row in the audit log. On your own computer, an installed plugin runs as any pip package does.
+
+[Install a plugin](https://datakitchen.github.io/dockitchen/how-to/install-a-plugin/) has the details.
 
 ## Set it up
 

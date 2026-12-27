@@ -45,6 +45,8 @@ def test_every_readme_link_resolves(url):
         assert (ROOT / url.split("/main/", 1)[1]).exists(), url
     elif url.startswith(RAW):
         assert (ROOT / url[len(RAW):]).is_file(), url
+    elif url.startswith(f"{REPO}#subdirectory="):           # a pip install from a folder of this repo
+        assert (ROOT / url.split("=", 1)[1] / "pyproject.toml").is_file(), url
     else:
         pytest.fail(f"{url}: an unknown host; add it to EXTERNAL if it is meant")
 
