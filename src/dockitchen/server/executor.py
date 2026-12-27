@@ -588,7 +588,7 @@ class Executor:
     @staticmethod
     def _record_pack_fetches(s: Session) -> None:
         """`pack_fetched` (0.7): the packs.lock entries this job's worker fetched for the first time (packs.root leaves
-        them in the cache for the server to write). Never raises."""
+        them in the instance's state folder for the server to write). Never raises."""
         try:
             from dockitchen import packs
             packs.audit_fetches(s)
