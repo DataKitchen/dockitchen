@@ -183,6 +183,19 @@ members (`dockitchen.publishers.Destination`):
 | `publish(doc, settings, dry_run=False) -> PublishResult` | does it. `PublishResult(target, record)`; `record` is stored in `published.json`. A failure raises `ValueError` with the reason: nothing is recorded |
 | `CONTRACT_SETTINGS` | optional dict of settings for the contract check |
 
+A destination that sends over the network uses `dockitchen.publishers.net` and `dockitchen.keys.get_for`, so the
+server's rules hold it (see [where a destination may send](../server/publishing.md#where-a-destination-may-send)):
+
+| Helper | Meaning |
+| --- | --- |
+| `keys.get_for(name, url)` | the secret `name`, to be sent to `url` (or a bare host). Raises `net.Refused` (a `ValueError`) when the server config binds `name` to another host. On a server: the environment only, never the keychain, and only a `PUBLISH_*` name |
+| `net.request(method, url, data=None, headers=None, timeout=30)` | one HTTP request; returns `net.Response(status, reason, headers, body)` (`headers` lowercased, `body` at most 1 MiB). Raises `net.Refused` for a URL that is not http or https, a redirect answer, and on a server an address that is not public. A failed connection raises `OSError`: show it with `net.safe_reason(err, url)` |
+| `net.shown(url)` | the URL as a message may show it: no user part, query or fragment |
+| `net.check_secret_host(name, url)` | the binding check alone, for `validate` (so the Publish box shows it before any job) |
+
+Pass `get_for` and `request` the same URL. Never put a secret in a message: a `net.Refused` names the secret and the
+hosts, never the value.
+
 `settings` are the publish step's settings plus `doc_root`. The helpers `markdown_of`, `html_of`, `title_of`,
 `slug_of` and `doc_name` in `dockitchen.publishers.base` are for destinations to use. The bundled destinations are
 `file`, `command`, `webhook`, `website` and `local-site` (the demo site on your computer: the website destination

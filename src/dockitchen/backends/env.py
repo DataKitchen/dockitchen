@@ -28,6 +28,7 @@ CREDENTIALS = {
 TUNING = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DOCKITCHEN_CACHE", "DOCKITCHEN_TRUST", "DOCKITCHEN_TRUST_FILE",
           "SAPLING_API_KEY", "SAPLING_URL",
           "DOCKITCHEN_SITE_REPO", "DOCKITCHEN_SITE_PUSH",      # the config's publish: (sitepush.py)
+          "DOCKITCHEN_PUBLISH_SECRET_HOSTS", "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE",      # and its rules (publishers/net.py)
           "DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP")  # laptop mode's demo site (local_site.py)
 
 

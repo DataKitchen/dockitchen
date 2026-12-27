@@ -13,6 +13,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   loads, and a plugin outside its range is refused with a message naming it and both versions. `dockitchen plugins`
   (and `--json`, with a new `api` field) lists all five kinds, and `dockitchen plugin check` has contract checks for
   the two new ones.
+- New: **publish network safety** (0.7 P0). On a server, a destination's secret can be bound to one host
+  (`publish.secrets: {PUBLISH_GHOST_KEY: ghost.example.com}` in the server config), and a destination that would send
+  it anywhere else is refused before any job. Publishers never follow a redirect, and on a server they connect only
+  to public addresses, checked after the DNS lookup (no loopback, private, link-local or cloud metadata address, so
+  no DNS rebinding); a laptop server still allows loopback, and `publish.allow_private_hosts` lists the internal
+  hosts a team must reach. The `webhook` destination follows these rules; plugin destinations get them through
+  `dockitchen.keys.get_for` and `dockitchen.publishers.net.request`. A `command` destination may not use a bound
+  secret.
 
 ## 0.6.4 (2026-12-26)
 

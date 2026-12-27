@@ -307,6 +307,42 @@ def test_bad_publish_setting_refused(tmp_path, raw, msg):
         config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
 
 
+def test_publish_secrets_and_private_hosts(tmp_path):
+    """0.7 P0: `publish.secrets` binds a PUBLISH_* secret to one host; `publish.allow_private_hosts` lists the
+    exceptions to the public-address rule. Both reach the server and its workers as JSON variables."""
+    import json
+
+    from dockitchen.backends import env as backend_env
+    raw = ("publish:\n  secrets: {PUBLISH_GHOST_KEY: Ghost.Example.com, PUBLISH_HOOK: '10.0.0.5'}\n"
+           "  allow_private_hosts: [wiki.internal, 10.20.0.0/16, '::1', 192.168.1.9]\n")
+    cfg = config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
+    assert cfg.publish.secrets == {"PUBLISH_GHOST_KEY": "ghost.example.com", "PUBLISH_HOOK": "10.0.0.5"}
+    assert cfg.publish.allow_private_hosts == ("wiki.internal", "10.20.0.0/16", "::1", "192.168.1.9")
+    env = config.publish_env(cfg)
+    assert json.loads(env["DOCKITCHEN_PUBLISH_SECRET_HOSTS"]) == cfg.publish.secrets
+    assert json.loads(env["DOCKITCHEN_PUBLISH_ALLOW_PRIVATE"]) == list(cfg.publish.allow_private_hosts)
+    assert set(backend_env.tuning(env)) >= {"DOCKITCHEN_PUBLISH_SECRET_HOSTS", "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE"}
+
+
+@pytest.mark.parametrize("raw, msg", [
+    ("publish: {secrets: [PUBLISH_X]}\n", "publish.secrets must map"),
+    ("publish: {secrets: {ANTHROPIC_API_KEY: api.example.com}}\n", "not a variable that starts with PUBLISH_"),
+    ("publish: {secrets: {publish_x: a.example.com}}\n", "not a variable that starts with PUBLISH_"),
+    ("publish: {secrets: {PUBLISH_X: 'https://a.example.com'}}\n", "must be a host such as"),
+    ("publish: {secrets: {PUBLISH_X: 'a.example.com:443'}}\n", "must be a host such as"),
+    ("publish: {secrets: {PUBLISH_X: 3}}\n", "must be a host such as"),
+    ("publish: {allow_private_hosts: wiki.internal}\n", "must be a list"),
+    ("publish: {allow_private_hosts: ['http://wiki.internal/']}\n", "must be a host name, an address or a network"),
+    ("publish: {allow_private_hosts: [10.0.0.0/99]}\n", "is not a network"),
+    ("publish: {allow_private_hosts: [169.254.169.254]}\n", "cloud metadata address"),
+    ("publish: {allow_private_hosts: ['fd00:ec2::254']}\n", "cloud metadata address"),
+    ("publish: {allow_private_hosts: [169.254.0.0/16]}\n", "holds a cloud metadata address"),
+])
+def test_bad_publish_network_setting_refused(tmp_path, raw, msg):
+    with pytest.raises(ValueError, match=msg):
+        config.load(ns(write(tmp_path, f"state_dir: {tmp_path}/s\n{raw}")), {})
+
+
 def test_publish_site_repo_must_be_a_clone_of_its_own(tmp_path):
     """A folder inside another repo (the workspace, say) is refused: the server would push that repo."""
     import subprocess

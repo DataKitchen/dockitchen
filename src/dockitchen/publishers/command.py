@@ -70,6 +70,16 @@ def secret_problems(settings: dict) -> list[str]:
     bad = [n for n in names if not n.startswith(SECRET_PREFIX)]
     if bad:
         return [f"command secret {', '.join(bad)} is refused: name an environment variable that starts with {SECRET_PREFIX}"]
+    from .net import Refused, bound_host
+    try:
+        bound = [f"{n} (bound to {bound_host(n)})" for n in names if bound_host(n)]
+    except Refused as e:
+        return [f"command: {e}"]
+    if bound:
+        # 0.7 P0: the program sends the value wherever it likes, so nothing can hold it to the bound host
+        return [f"command secret {', '.join(bound)} is refused: the server config binds it to one host "
+                f"(publish.secrets), and a command runs its own program, which DocKitchen cannot hold to that host; "
+                f"use a destination that sends through dockitchen.publishers.net, or remove the binding"]
     if not files:
         return ["command that names a secret must list files: the code it runs (workspace paths; imports not listed "
                 "there are not covered by the approval, so list everything the command runs)"]
