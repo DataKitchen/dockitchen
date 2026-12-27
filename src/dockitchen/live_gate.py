@@ -4,7 +4,9 @@ Agents can publish live (0.6.5, a deliberate reversal of 0.6.2's gate). An agent
 `dockitchen publish` with no terminal, a request file an agent queued, a server job) goes up as its settings say, with
 no second yes, and may ask for `draft: false`; an agent may take a live post down. An explicit `draft: true` from
 anyone still makes a draft, except an agent's over a live post, which would take it off the site: that is refused
-(`draft_over_live`), since an agent takes a live post down with unpublish, recorded as one. Every publish or
+(`draft_over_live`), since an agent takes a live post down with unpublish, recorded as one. A person at a terminal
+(`at_terminal()`, 0.7) is asked again before a live publish or a live takedown, and `--yes` (YES_ENV) answers for a
+script; a no is Refused (DECLINED). Every publish or
 unpublish an agent makes records who did it (`agent()`): the agent (`mcp` for a server's MCP, `cli-agent` for the
 command line with no terminal, `queued-request` for a queued request that does not say, `server-job` for any other job
 a server runs), the person it acted for (the signed-in user on a server; the git or user identity on a laptop) and the
@@ -109,7 +111,7 @@ def agents_live() -> bool:
 
 def agent() -> dict | None:
     """The agent behind this publish or unpublish, {name, for}, or None when a person is (the app's button, a
-    person's queued request, or a terminal: with `agents_live` nobody is asked, the person typed the command)."""
+    person's queued request, or a terminal: the person typed the command, and is asked before anything goes live)."""
     if person_asked():
         return None
     name = (os.environ.get(AGENT_ENV) or "").strip()
@@ -164,6 +166,22 @@ def ask(question: str) -> bool:
     except (OSError, ValueError, EOFError):
         return False
     return answer.strip().lower() in ("y", "yes")
+
+
+YES_ENV = "DOCKITCHEN_YES"       # "1": `--yes` on publish or unpublish answers the terminal's question (0.7)
+DECLINED = "Not published: you answered no."
+DECLINED_TAKEDOWN = "Not taken down: you answered no."
+
+
+def at_terminal() -> bool:
+    """A person at a terminal (0.7, decision A): no app button behind this, no agent named, and a terminal to ask on.
+    Then a live publish or a live takedown asks again, even with `agents_live`."""
+    return not person_asked() and not (os.environ.get(AGENT_ENV) or "").strip() and can_prompt()
+
+
+def confirm(question: str) -> bool:
+    """The terminal's yes to `question`, or `--yes` (YES_ENV) given for a script."""
+    return os.environ.get(YES_ENV) == "1" or ask(question)
 
 
 def person(question: str) -> bool:
@@ -307,8 +325,16 @@ def check(doc: str, target: str, label: str, publisher: str, asked: dict | None,
     destination's and the template's). True: a person (the app's button, or a yes to `question` at the terminal),
     so it publishes as its settings say. False: an agent's publish, which goes up as a draft (the caller sets
     `draft: true`). Refused: an agent may not make it. A draft that would replace a live post asks too. With
-    `agents_live` (the default) every publish goes as its settings say and nobody is asked: True."""
+    `agents_live` (the default) every publish goes as its settings say: True; but a person at a terminal (0.7) is
+    asked again before a live publish, or a draft over a live post (`--yes` answers for a script), and Refused
+    (DECLINED) on a no."""
     if person_asked():
+        return True
+    if agents_live() and at_terminal():
+        draft = is_draft(resolved)
+        if not draft or _over_live(doc, target, publisher, resolved, document):
+            if not confirm(question if not draft else f"{doc} is live on {label}: put this draft in its place?"):
+                raise Refused(DECLINED)
         return True
     if agents_live():
         # an agent's draft over a live post would take it down: that is an unpublish, recorded as one

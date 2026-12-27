@@ -17,6 +17,9 @@ not matter: every destination publishes at once, as a job.
 
 Since 0.6.5 an agent may publish live and take a live post down, with no second yes. This reverses 0.6.2, where
 agents made drafts only; `publish: agents_live: false` brings that back (see [The off switch](#the-off-switch)).
+A person at a terminal is still asked (0.7): `dockitchen publish` and `dockitchen unpublish` ask before a live publish
+or a live takedown when they run at a terminal, and `--yes` answers for a script. The server, its jobs and an agent
+with no terminal are never asked.
 
 - `request_publish` (MCP) goes up as its settings say, and may ask for `draft: false`. An explicit `draft: true`, from
   the request, the destination or the template, still makes a draft.

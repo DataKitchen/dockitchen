@@ -112,6 +112,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `plugins: allow:` leaves out. `pack share --list` needs a contact for the index entry (`--contact`, the repo's
   issues page, or asked on a terminal) and stops before pushing without one. The destination base hides each half of
   an `<id>:<secret>` key too, and `pack add <name>` refuses a withdrawn index entry with its reason.
+- Changed: **a person at a terminal is asked again before a live publish or takedown.** With `agents_live` on,
+  `dockitchen publish` and `dockitchen unpublish` run at a terminal ask `Publish <doc> live to <label>?` or `Take <doc>
+  off <label>? It is live there.` again (0.6.5 had stopped asking); a no stops with exit 2. `--yes` answers for a
+  script. Agents with no terminal, the server and its jobs still publish live as 0.6.5 allows.
 
 ## 0.6.5 (2026-12-27)
 

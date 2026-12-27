@@ -1963,6 +1963,9 @@ def cmd_publish(args) -> int:
         raise BadInput("--doc-sha goes with --to")
     if not args.pending and args.json:
         raise BadInput("--json goes with --pending")
+    if getattr(args, "yes", False):      # answers the terminal's "Publish ... live?" (0.7) for a script
+        from dockitchen import live_gate
+        os.environ[live_gate.YES_ENV] = "1"
     if args.pending:
         return _publish_pending(args)
     if args.to:
@@ -2115,6 +2118,9 @@ def cmd_unpublish(args) -> int:
     """`unpublish <doc> --from <destination> [--head <version>]`: exit 0 done, 1 the destination or the site push
     failed (nothing is marked), 2 refused (it cannot unpublish there, or the document is not published there)."""
     from dockitchen import unpublish
+    if getattr(args, "yes", False):      # answers the terminal's "Take ... off?" (0.7) for a script
+        from dockitchen import live_gate
+        os.environ[live_gate.YES_ENV] = "1"
     try:
         r = unpublish.run(args.doc, args.source, head=args.head)
     except unpublish.Refused as e:
@@ -2762,6 +2768,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--set-file", action="append", metavar="KEY=FILE",
                    help="with --to: like --set, the value read from FILE (free text)")
     p.add_argument("--doc-sha", metavar="SHA", help="with --to: refuse when the step's document no longer has this hash")
+    p.add_argument("--yes", action="store_true", help="at a terminal: publish live without asking (for a script)")
     p.set_defaults(fn=cmd_publish, check_args=_publish_args(p))
 
     p = sub.add_parser("unpublish", help="take a published document off a destination; the file is kept")
@@ -2769,6 +2776,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--from", dest="source", required=True, metavar="DESTINATION",
                    help="the destination it was published to")
     p.add_argument("--head", metavar="VERSION", help="the version, when it was published there more than once")
+    p.add_argument("--yes", action="store_true", help="at a terminal: take a live post down without asking")
     p.set_defaults(fn=cmd_unpublish)
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")

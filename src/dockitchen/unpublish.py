@@ -310,9 +310,14 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
 def _person_for_a_live_post(doc: str, label: str, recs: list[dict]) -> None:
     """With `publish: agents_live: false` (live_gate.py, 0.6.2), agents never take a live post down: Refused unless a
     person asked (the app's button, or a yes at the terminal's prompt). A draft (an agent's own publish) may be taken
-    down by anyone. With `agents_live` (the default, 0.6.5) anyone may."""
+    down by anyone. With `agents_live` (the default, 0.6.5) anyone may; a person at a terminal is asked first (0.7;
+    `--yes` answers for a script)."""
     from dockitchen import live_gate
-    if all(r.get("draft") is True for r in recs) or live_gate.agents_live():
+    if all(r.get("draft") is True for r in recs):
+        return
+    if live_gate.agents_live():
+        if live_gate.at_terminal() and not live_gate.confirm(f"Take {doc} off {label}? It is live there."):
+            raise Refused(live_gate.DECLINED_TAKEDOWN)
         return
     if not live_gate.person(f"Take {doc} off {label}? It is live there."):
         raise Refused(live_gate.UNPUBLISH_REFUSED)

@@ -916,8 +916,8 @@ See [the pack index](pack-index.md).
 
 ### `dockitchen publish`
 
-`dockitchen publish <doc> <step>` runs a publish step of a document (an id from `dockitchen status`; any other step is
-refused). `--dry-run` previews it (below). `--pending` publishes the queue and `--to` publishes by hand, both below.
+`dockitchen publish <doc> <step> [--yes]` runs a publish step of a document (an id from `dockitchen status`; any other
+step is refused). At a terminal it asks before publishing live; `--yes` answers for a script. `--dry-run` previews it (below). `--pending` publishes the queue and `--to` publishes by hand, both below.
 
 ### Who may publish live
 
@@ -926,6 +926,12 @@ file an agent queued) goes up as its settings say, with no prompt, and may set `
 with no terminal may take a live post down. An explicit `draft=true` still makes a draft. The `published.json` entry
 records the agent and the person it acted for, `agent: {name, for, step}` (`name` is `cli-agent` for a command with no
 terminal; `for` is your git or user identity), and so does the JSON result and an unpublish's `unpublished` mark.
+
+A person at a terminal is asked again (0.7). When standard input and standard error are a terminal and no agent is
+named, `dockitchen publish` asks `Publish <doc> live to <label>? [y/N]` before a live publish (and `<doc> is live on
+<label>: put this draft in its place?` before a draft over a live post), and `dockitchen unpublish` asks `Take <doc>
+off <label>? It is live there.` before taking a live post down. A no stops with exit 2 and nothing changes. `--yes`
+answers yes, for a script that runs at a terminal. Agents with no terminal are not asked and publish live as above.
 
 `publish: agents_live: false` in the workspace file (or a server's config; the stricter wins) brings back 0.6.2's
 gate. Then a publish with no person behind it is a draft: it goes to the destination with `draft: true`, and a
@@ -1009,11 +1015,12 @@ what is missing, with the template's `when: shape-fails` step's instructions whe
 
 ### `dockitchen unpublish`
 
-`dockitchen unpublish <doc> --from <destination> [--head <version>]` takes a published document off a destination
+`dockitchen unpublish <doc> --from <destination> [--head <version>] [--yes]` takes a published document off a destination
 that can unpublish: a website page gets `draft: true` in its front matter (the file is kept), a command destination
 runs its `unpublish` argv. The `published.json` entry stays, marked unpublished. `--head` picks the version when more
 than one was published there. Exit 0 done, 1 the destination or the site push failed (nothing is marked), 2 refused:
-the destination cannot unpublish, the document is not published there, or it is live and no person asked (see
+the destination cannot unpublish, the document is not published there, it is live and no person asked, or the person
+at the terminal answered no to `Take <doc> off <label>?` (`--yes` answers for a script; see
 [Who may publish live](#who-may-publish-live)). See [Publishing](../server/publishing.md#unpublish).
 
 ### `dockitchen site build`
