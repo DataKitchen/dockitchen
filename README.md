@@ -52,6 +52,19 @@ it. Already use Python? `uv tool install --python 3.12 dockitchen` works too, or
 
 More in [Install DocKitchen on your laptop](https://datakitchen.github.io/dockitchen/how-to/install-on-your-laptop/).
 
+**Plugins.** WordPress publishing is built in. Other destinations, steps and backends come as plugins you install
+into DocKitchen's own environment. For Ghost (not on PyPI yet):
+
+```sh
+uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
+  --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+dockitchen plugins
+```
+
+A server also needs the plugin in its config's `plugins: allow:`. See
+[Install a plugin](https://datakitchen.github.io/dockitchen/how-to/install-a-plugin/), which covers pipx, pip,
+upgrades and packs.
+
 ## What leaves your computer
 
 Your text, templates and prompts go only to the AI provider you choose. DocKitchen sends no telemetry: no usage data,

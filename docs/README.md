@@ -8,6 +8,8 @@ Repeatable content, made by your team with AI. [Why we built it](explanation/why
 
 - [Install DocKitchen on your laptop](how-to/install-on-your-laptop.md): one line in a terminal, then
   `dockitchen start`
+- [Install a plugin](how-to/install-a-plugin.md): Ghost and other pip plugins, with uv, pipx or pip, and on a
+  server; and packs
 - [Get help](how-to/get-help.md): where to look, where to ask, and how to report a bug
 - [Verify a release](how-to/verify-a-release.md): check a download's PyPI attestation, SHA256SUMS and SBOM
 

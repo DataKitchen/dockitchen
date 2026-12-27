@@ -43,6 +43,7 @@ nav:
   - Why we built it: explanation/why-we-built-it.md
   - Try it:
       - Install on your laptop: how-to/install-on-your-laptop.md
+      - Install a plugin: how-to/install-a-plugin.md
       - Get help: how-to/get-help.md
       - Verify a release: how-to/verify-a-release.md
   - Use it:

@@ -21,12 +21,14 @@ pip install "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/
 dockitchen plugins
 ```
 
-`dockitchen plugins` lists `destination ghost entry-point:dockitchen-ghost`. If you installed DocKitchen with
-`uv tool install`, add the package to that tool instead:
+`dockitchen plugins` lists `destination ghost entry-point:dockitchen-ghost`. If you installed DocKitchen with the
+install line or `uv tool install`, add the package to that tool instead, and keep the extras you had:
 
 ```text
-uv tool install --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost" dockitchen
+uv tool install --python 3.12 "dockitchen[anthropic,litellm]" --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
 ```
+
+[Install a plugin](install-a-plugin.md) has pipx, removing a plugin, and upgrading DocKitchen without losing it.
 
 **On a server** the admin installs it into the service's environment and allows it in the server config, then
 restarts the service. Installing a package isn't enough: a server runs only the plugins its config allows.

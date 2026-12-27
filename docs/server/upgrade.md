@@ -69,6 +69,13 @@ With a virtualenv per instance, install into that one
 (`uv pip install --python /opt/dockitchen/venvs/team <package>`); from a wheel file, name the file. Keep the extras you
 had (`"dockitchen[anthropic] @ ..."`).
 
+Keep the plugins too. `uv tool install --force` installs only what it names, so a server with installed plugins
+needs a `--with` for each one, as when you added it:
+`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.5.0" --with <plugin>`.
+A virtualenv keeps its plugins when you upgrade DocKitchen in it. After the install, `dockitchen plugins --config
+/opt/dockitchen/team/config.yaml` should list each one as allowed. See
+[Install a plugin](../how-to/install-a-plugin.md#on-a-server).
+
 ## 4. Restart
 
 ```sh

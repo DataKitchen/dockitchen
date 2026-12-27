@@ -178,6 +178,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Changed (0.7 review): `dockitchen plugin new` refuses a name a built-in of that kind holds. A plugin blocked under
   the `NAME` its module declares gets a `plugin_blocked` audit row too. The kit's CI file pins each action by commit
   and checks that a release tag matches the pyproject version.
+- Docs: **installing plugins** (0.7). A new page, [Install a plugin](docs/how-to/install-a-plugin.md), says how to
+  install a pip plugin into DocKitchen's own environment for each way DocKitchen is installed (the install line and
+  `uv tool install` with `--with`, `pipx inject`, pip in a virtualenv), check it with `dockitchen plugins`, remove it,
+  and upgrade DocKitchen without losing it (running the install line again, or `uv tool install --force`, drops a
+  `--with` plugin; `uv tool upgrade dockitchen` keeps it; `pipx uninject` needs `--leave-deps`). It covers a server's
+  `plugins: allow:`, the restart and how to see blocked plugins, and points to packs. The README, the laptop and
+  server install pages, the upgrade page, Publish to Ghost, the `dockitchen-ghost` README, the agent skill and
+  AGENTS.md point to it; `dockitchen-ghost` installs from the repo's subdirectory until it is on PyPI.
 
 ## 0.6.5 (2026-12-27)
 
