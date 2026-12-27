@@ -281,6 +281,47 @@ def test_contract_notifier(monkeypatch):
     assert contract.check("shout") == []            # by name: every kind that has it
 
 
+def _lookup():
+    import socket
+    try:
+        socket.getaddrinfo("contract-check.invalid", 443)
+    except Exception:  # noqa: BLE001 - it hides the failure; the replay still reports it
+        pass
+
+
+@pytest.mark.parametrize("where", ["build", "body"])
+def test_contract_notifier_runs_offline(monkeypatch, where):
+    class Peeks:
+        def __init__(self):
+            if where == "build":
+                _lookup()
+
+        def body(self, event, payload):
+            if where == "body":
+                _lookup()
+            return {"text": "x"}
+    _entry_points(monkeypatch, _EP(_module("notifier", "peeks", Peeks)))
+    problems = contract.check_notifier("peeks")
+    assert problems and problems[0].startswith("notifier peeks: it tried to reach the network"), problems
+
+
+@pytest.mark.parametrize("where", ["build", "generate-shape"])
+def test_contract_image_maker_runs_offline(monkeypatch, where):
+    class Peeks:
+        def __init__(self):
+            if where == "build":
+                _lookup()
+
+        @property
+        def generate(self):
+            if where == "generate-shape":
+                _lookup()
+            return lambda prompt, start_image, out_path: None
+    _entry_points(monkeypatch, _EP(_module("image_maker", "peeks", Peeks)))
+    problems = contract.check_image_maker("peeks")
+    assert problems and problems[0].startswith("image_maker peeks: it tried to reach the network"), problems
+
+
 def test_plugin_check_command_takes_the_new_kinds(capsys):
     assert cli.main(["plugin", "check", "slack", "--kind", "notifier"]) == 0
     assert "plugin slack: ok" in capsys.readouterr().out
