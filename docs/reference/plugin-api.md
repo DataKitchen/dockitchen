@@ -171,7 +171,7 @@ Step to engine, on stdout:
 | `review` | `findings` | findings in the [findings contract](schemas/findings.schema.json) |
 | `variant` | `name`, `document` | another version, kept as `variants/<name>.md`; `name` is lowercase letters, digits, `_` and `-` |
 | `result` | `document` | the new document text; exactly one `result` or `error` ends the step |
-| `error` | `message` | the step refuses or fails; the step stops with the message |
+| `error` | `message`, optional `crash` | the step refuses or fails; the step stops with the message. `crash: true` says it crashed (an uncaught exception, or no text returned) rather than refused on purpose |
 
 Anything else on stdout, a message that does not fit its schema, no `result` or `error`, a non-zero exit, a hang past
 the timeout, or any output after the last line stops the step. The engine names the plugin and shows the last 40
@@ -184,8 +184,11 @@ The findings contract is `{reviewer, verdict, findings: [{target, severity, quot
 `dockitchen.step_api` is the Python helper for the protocol. It uses only the standard library, so a plugin may copy
 the file.
 
-- `run(fn)` reads the job, calls `fn(document_text, ctx)` and sends the result. An exception becomes an `error` and
-  exit 1. `print()` inside `fn` goes to stderr.
+- `run(fn)` reads the job, calls `fn(document_text, ctx)` and sends the result. `print()` inside `fn` goes to stderr.
+- To refuse a job on purpose (it needs a target, a param or a source the job lacks), raise `step_api.Refused(message)`
+  (a `ValueError`): the step stops with that message as its `error`. Any other exception, or returning anything but a
+  string, is a crash: the `error` line says `crash: true` and the step exits 1. `dockitchen plugin check` passes a
+  refusal and fails a crash.
 - `StepContext` attributes: `params` (dict), `sources` (name to path), `target`, `note`, `run_dir`, `doc_root`.
 - `ctx.log(message)`
 - `ctx.secret(name)`: a declared secret's value; `KeyError` for one the manifest does not declare, or one that is not set
@@ -344,9 +347,10 @@ assert contract.check_notifier("teams") == []
 - **backend**: it loads and builds; `check()` returns `(status, reason)`; a bundled backend's `complete()` is also run
   with canned answers. A `skipped` or `failed` status is the machine's state, not a defect.
 - **step**: it runs once through the step host with a one-paragraph document, no params and a canned model answer. It
-  passes with a `result`, or with an `error` line the step wrote itself (for example "needs params.x"). Junk on stdout,
-  no result, a non-zero exit without a result, or a timeout fail, and so does a step that reads a canary
-  `ANTHROPIC_API_KEY` its manifest does not declare.
+  passes with a `result`, or with an `error` line the step wrote itself (for example "needs params.x", which
+  `step_api.Refused` writes). A crash (an `error` line with `crash: true`, which `step_api` writes for any other
+  exception or a return value that is not the text), junk on stdout, no result, a non-zero exit without a result, or
+  a timeout fail, and so does a step that reads a canary `ANTHROPIC_API_KEY` its manifest does not declare.
 - **destination**: `validate({})` returns a list of strings. With contract settings (a `CONTRACT_SETTINGS` attribute, or
   `contract_settings` in the manifest), `validate` must accept them and `publish(doc, settings, dry_run=True)` must leave
   a temporary workspace and working folder unchanged, and send nothing (they run inside an empty

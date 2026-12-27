@@ -12,8 +12,9 @@ network call:
   inside `dockitchen.backends.contract_mode()` (an in-process flag only this module sets), which makes them return a
   canned Completion without a network call or a CLI.
 - step: runs through the step host with a one-paragraph document, empty params and a model callback that returns a
-  canned string; expects a `result` (or an `error` line the step wrote itself, such as "needs params.x"; junk on
-  stdout, no result, a non-zero exit without one, or a timeout fail), and that nothing the step sent contains a canary `ANTHROPIC_API_KEY` set in this
+  canned string; expects a `result` (or an `error` line the step wrote itself, such as "needs params.x", which
+  step_api writes for `step_api.Refused`; a crash, which step_api marks `crash: true` (any other exception, or a
+  return value that is not the text), junk on stdout, no result, a non-zero exit without one, or a timeout fail), and that nothing the step sent contains a canary `ANTHROPIC_API_KEY` set in this
   process's environment (a step sees only the secrets its manifest declares).
 - destination: `validate({})` returns a list of strings. A destination that supplies contract settings (a
   `CONTRACT_SETTINGS` dict on its class or object, or a `contract_settings` key in its manifest) is also checked
@@ -150,7 +151,10 @@ def check_step(name: str) -> list[str]:
         declared = {str(s) for s in manifest.get("secrets") or []}
         with _env(ANTHROPIC_API_KEY=canary):
             res = step_host.run_plugin_step(manifest, job, model_cb=model_cb, timeout=manifest.get("timeout"))
-    if res.error is not None and not _clean_refusal(res.error):
+    if res.error is not None and res.crashed:
+        problems.append(f"step {name}: crashed: {res.error} (a step that refuses on purpose raises step_api.Refused)"
+                        + (f" (stderr: {res.stderr_tail[-1]})" if res.stderr_tail else ""))
+    elif res.error is not None and not _clean_refusal(res.error):
         problems.append(f"step {name}: did not return a result: {res.error}"
                         + (f" (stderr: {res.stderr_tail[-1]})" if res.stderr_tail else ""))
     seen = [res.document or "", res.error or "", *res.logs, *res.stderr_tail, *res.assets,
