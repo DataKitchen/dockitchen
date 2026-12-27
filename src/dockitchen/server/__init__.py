@@ -162,7 +162,7 @@ def prepare(cfg: config_mod.ServerConfig, held: list | None = None) -> Prepared:
         LOG.warning("instance %s: code_approval is off: %s", cfg.instance,
                     "workspace code runs without approval" if mode == "all"
                     else f"DOCKITCHEN_TRUST={mode} in the environment wins")
-    os.environ.update(config_mod.publish_env(cfg))     # the site clone and push branch: this process and its workers
+    config_mod.apply_publish_env(cfg)     # the site clone and push branch: this process and its workers
     _load_secrets(cfg)
     _set_laptop_env(cfg)
     from dockitchen.server import settings_models

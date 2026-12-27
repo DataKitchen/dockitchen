@@ -1,8 +1,8 @@
-# Publishing again over a post someone deleted in WordPress: the REST API answers 404 rest_post_invalid_id, so a new
-# draft is made.
+# Publishing again over a post someone deleted in WordPress: reading its state, the REST API answers 404
+# rest_post_invalid_id, so a new draft is made.
 - request:
-    method: POST
-    url: https://blog.example.com/wp-json/wp/v2/posts/41
+    method: GET
+    url: https://blog.example.com/wp-json/wp/v2/posts/41?context=edit
   response:
     status: 404
     json: {code: rest_post_invalid_id, message: Invalid post ID., data: {status: 404}}

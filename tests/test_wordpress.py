@@ -147,16 +147,24 @@ def test_unpublish(waits, root, how, tape, status):
         assert rec["draft_url"] == EDIT
 
 
+def _state(status: str) -> dict:
+    return {"request": {"method": "GET", "url": f"{SITE}wp-json/wp/v2/posts/41?context=edit"},
+            "response": {"json": {"id": 41, "status": status}}}
+
+
 def test_unpublish_a_post_already_in_the_trash_or_gone(waits, root):
-    gone = [{"request": {"method": "DELETE", "url": f"{SITE}wp-json/wp/v2/posts/41"},
+    gone = [_state("trash"),            # in the trash already: nothing to send
+            _state("publish"),
+            {"request": {"method": "DELETE", "url": f"{SITE}wp-json/wp/v2/posts/41"},
              "response": {"status": 410, "json": {"code": "rest_already_trashed",
                                                   "message": "The post has already been deleted."}}},
-            {"request": {"method": "DELETE", "url": f"{SITE}wp-json/wp/v2/posts/41"},
+            {"request": {"method": "GET", "url": f"{SITE}wp-json/wp/v2/posts/41?context=edit"},
              "response": {"status": 404, "json": {"code": "rest_post_invalid_id", "message": "Invalid post ID."}}}]
     with recorded.replay(gone):
         a = WordPressDestination().unpublish(doc(), cfg(root), {"id": "41"}).record
+        a2 = WordPressDestination().unpublish(doc(), cfg(root), {"id": "41"}).record
         b = WordPressDestination().unpublish(doc(), cfg(root), {"id": "41"}).record
-    assert a["status"] == "trash" and b["status"] == "gone"
+    assert a["status"] == a2["status"] == "trash" and b["status"] == "gone"
 
 
 def test_tags_by_name_and_categories(waits, root):
@@ -204,7 +212,8 @@ def test_permalink_problem(waits, root):
 
 def test_a_permalink_problem_on_update_is_not_taken_for_a_deleted_post(waits, root):
     with recorded.replay(yaml.safe_load((TAPES / "permalinks_plain.yaml").read_text().replace(
-            "wp/v2/posts", "wp/v2/posts/41"))), pytest.raises(ValueError, match="Settings > Permalinks"):
+            "method: POST", "method: GET").replace("wp/v2/posts", "wp/v2/posts/41?context=edit"))), \
+            pytest.raises(ValueError, match="Settings > Permalinks"):
         WordPressDestination().update(doc(image=False), cfg(root), {"id": "41"})
 
 
@@ -244,11 +253,14 @@ def test_publish_update_unpublish_through_the_engine(tmp_path):
              "settings": {"url": srv.url, "user": "editor", "secret": "PUBLISH_WORDPRESS"}}))
         env = {**f.env, "DOCKITCHEN_TRUST": "all", "PUBLISH_WORDPRESS": PASSWORD}
         post = {"id": 41, "status": "draft", "slug": "alpha", "link": f"{srv.url}?p=41"}
+        state = f"{srv.url}wp-json/wp/v2/posts/41?context=edit"
         srv.tape.entries += [
             {"request": {"method": "POST", "url": f"{srv.url}wp-json/wp/v2/posts", "body_contains": '"draft"'},
              "response": {"status": 201, "json": post}},
+            {"request": {"method": "GET", "url": state}, "response": {"json": post}},
             {"request": {"method": "POST", "url": f"{srv.url}wp-json/wp/v2/posts/41", "body_contains": '"publish"'},
              "response": {"json": {**post, "status": "publish", "link": f"{srv.url}alpha/"}}},
+            {"request": {"method": "GET", "url": state}, "response": {"json": {**post, "status": "publish"}}},
             {"request": {"method": "DELETE", "url": f"{srv.url}wp-json/wp/v2/posts/41"},
              "response": {"json": {**post, "status": "trash"}}}]
         code, obj, text = _run(f, env, "publish", jc.DOC, "--to", "wp")

@@ -540,6 +540,12 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
     if problem:
         return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
     from dockitchen import live_gate
+    if req.get("asked_by_person") is not True and live_gate.agents_live() \
+            and live_gate.is_draft(live_gate.with_default(publisher, settings)) \
+            and live_gate._over_live(doc, target, publisher, settings):
+        # an agent's draft over a live post would take it off the site: refused here, before a step is added
+        return _refuse(path, req, {**result, "status": "failed",
+                                   "error": live_gate.draft_over_live(_label(target))}, dry_run)
     if req.get("asked_by_person") is not True and not live_gate.agents_live():  # 0.6.2: a draft, or refused
         problem = live_gate.agent_problem(doc, target, _label(target), publisher, req.get("settings"), settings)
         if problem:
@@ -591,7 +597,7 @@ def _dry_check(doc: str, step: str, publisher: str, settings: dict) -> tuple[lis
     from dockitchen.engine.config import doc_paths
     from dockitchen.publishers import get_publisher
     s = dict(settings)
-    s.setdefault("doc_root", str(doc_paths(doc).root))
+    s["doc_root"] = str(doc_paths(doc).root)        # always the document's folder, whatever the settings say
     unapproved = _unapproved(publisher, s)
     if unapproved:                       # check mode: no prompt, nothing loaded or run
         return [f"Needs approval: {i.path}" for i in unapproved], None
@@ -667,7 +673,8 @@ def _person_or_draft(doc: str, target: str, r: dict, asked: dict | None, questio
     why an agent may not make this publish at all."""
     from dockitchen import live_gate
     try:
-        go = live_gate.check(doc, target, _label(target), r["publisher"], asked, r["settings"], question)
+        go = live_gate.check(doc, target, _label(target), r["publisher"], asked,
+                             live_gate.with_default(r["publisher"], r["settings"]), question)
     except live_gate.Refused as e:
         raise SystemExit(str(e)) from None
     if not go:
