@@ -4,6 +4,9 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Docs: the README's first screen is rewritten: a screenshot of a draft beside its reviewers' points
+  (`docs/images/hero-review.png`), who it is for, what you get, and an invitation to try it and report what breaks.
+  The flow canvas moved down to a new "How a document is made" section.
 - New: **publish network safety** (0.7 P0). On a server, a destination's secret can be bound to one host
   (`publish.secrets: {PUBLISH_GHOST_KEY: ghost.example.com}` in the server config), and a destination that would send
   it anywhere else is refused before any job. Publishers never follow a redirect, and on a server they connect only
