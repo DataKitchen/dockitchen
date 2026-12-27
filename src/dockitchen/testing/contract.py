@@ -95,7 +95,8 @@ def check_backend(name: str) -> list[str]:
     plugin, problems = _find("backend", name)
     if plugin is None:
         return problems
-    return _offline("backend", name, lambda: _check_backend(name, plugin, problems))
+    found = _offline("backend", name, lambda: _check_backend(name, plugin, problems))
+    return found if found is problems else problems + found        # a network attempt keeps what was found before
 
 
 def _check_backend(name: str, plugin, problems: list[str]) -> list[str]:

@@ -416,7 +416,7 @@ A tape is a YAML or JSON list, one entry per request the code is expected to sen
 - `tape.requests` lists what was sent: `Sent` objects with `method`, `url`, `headers`, `body` (bytes), `text`,
   `json` and `header(name)`.
 - One replay at a time per process: the patch is process-wide, and replays do not nest (so call
-  `contract.check_destination`, which uses one, outside your own).
+  the contract checks, which use them, outside your own).
 - There is no recording mode: write a tape by hand from the service's API documentation, and never put a real key in
   one.
 
