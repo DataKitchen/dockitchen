@@ -403,3 +403,19 @@ def test_the_index_repo_starting_files():
         assert "jobs" in flow and flow.get("permissions") is not None, wf.name
         assert "pull_request_target" not in wf.read_text(), wf.name           # never run a PR's code with secrets
     assert index.read_folder(root).entries == []                              # no live entry until Chris adds one
+
+
+def test_the_entry_pack_share_writes_is_accepted(tmp_path, seo_repo, monkeypatch):
+    """P11's `pack share --list` (packs/share.py index_entry) writes exactly this shape, comment line included."""
+    entry = {"kind": "pack", "name": "seo", "repo": "https://github.com/your-handle/dockitchen-seo",
+             "licence": "CC-BY-4.0", "summary": "An SEO reviewer.", "maintainer": "your-handle",
+             "tags": ["seo"], "contact": "https://github.com/your-handle/dockitchen-seo/issues"}
+    text = ("# entries/seo.yaml: index_version 1. People pull the pack's tagged releases; an update needs no change "
+            "here.\n" + yaml.safe_dump(entry, sort_keys=False))
+    data, problems = index.parse_entry(text, "entries/seo.yaml")
+    assert problems == [] and data == entry
+    no_tags = {k: v for k, v in entry.items() if k != "tags"}
+    assert index.entry_problems(no_tags, "entries/seo.yaml") == []
+    _, bare = index_repo(tmp_path, [dict(entry, repo=seo_repo.as_uri())])
+    monkeypatch.setenv(index.PUBLIC_ENV, str(bare))
+    assert [r["name"] for r in index.search("seo")[0]] == ["seo"]
