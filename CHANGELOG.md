@@ -38,6 +38,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   request it did not expect. `dockitchen plugin check` now runs a destination's dry run with no network, and a
   destination that gives `CONTRACT_TAPE` has a real publish checked against that tape. See
   [Write and share a plugin](docs/how-to/write-and-share-a-plugin.md).
+- New: **the destination base** (0.7 P3). `dockitchen.publishers.service.ServiceDestination` is the base for a
+  destination that publishes to a web service; WordPress and Ghost will build on it. A publisher writes the service's
+  calls (`create`, and where it can `change`, `take_down` and `upload_image`); the destination file names it with
+  `how:` and holds the `url` and the name of the `secret`. The base reads the secret with `keys.get_for`, sends
+  through `net.request`, uploads the document's images once, makes a draft unless the publish says `draft: false`,
+  retries rate limits, and redacts the secret from every error. The post's record (service, id, draft URL, live URL,
+  status, step) is kept in published.json, so publishing again updates that post and Unpublish takes it down; the
+  publish result carries the draft URL. The `webhook` destination is built on it.
 
 ## 0.6.5 (2026-12-27)
 

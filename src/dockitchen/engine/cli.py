@@ -2010,9 +2010,12 @@ def _publish_step(args) -> int:
         _agents_publish_drafts(doc, st, dest, settings, parent)
         if st.publisher == "command":
             _refuse_command_key_clash(doc, st, settings)
-        from dockitchen import sitepush        # on a server with `publish.push` set: commit and push the site clone
-        result = sitepush.publish(dest, parent, settings, publisher=st.publisher, doc_name=doc,
-                                  target=os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings))
+        from dockitchen import live_gate, sitepush  # on a server with `publish.push` set: commit and push the site clone
+        from dockitchen.publishers import service   # a post already in a service is updated, not made again (0.7 P3)
+        target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
+        key = live_gate.record_key(st.publisher, target, settings)
+        result = sitepush.publish(service.runner(dest, doc, key), parent, settings, publisher=st.publisher,
+                                  doc_name=doc, target=target)
     except Exception as e:  # noqa: BLE001 - every failed publish notifies; the error itself goes on as before
         if not getattr(args, "dry_run", False):
             from dockitchen import identity, notify
@@ -2041,6 +2044,9 @@ def _publish_step(args) -> int:
                            **pushed, **draft, **live_gate.agent_record(st.id))     # an agent's: who (0.6.5)
     elif st.publisher == "command":
         _record_command_publish(doc, st, settings, result.record)
+    elif service.is_post(result.record):        # a post in a service: its id, URLs and draft state (0.7 P3)
+        service.record(doc, key, st.id, target, settings, result.record,
+                       **live_gate.agent_record(st.id))      # an agent's: who (0.6.5)
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
     from dockitchen import live_gate
@@ -2068,8 +2074,15 @@ def _agents_publish_drafts(doc: str, st, dest, settings: dict, document=None) ->
     changes nothing: the publish goes as its settings say."""
     from dockitchen import live_gate, sitepush
     target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
+    resolved = settings
+    if live_gate.flag(settings.get("draft")) is None and callable(getattr(dest, "is_draft", None)):
+        try:        # a destination that drafts by default (a ServiceDestination, 0.7 P3): this publish is a draft
+            if dest.is_draft(settings) is True:
+                resolved = live_gate.as_draft(settings)
+        except Exception:  # noqa: BLE001 - a destination that cannot say: judge by the settings alone
+            pass
     try:
-        person = live_gate.check(doc, target, target, st.publisher, None, settings,
+        person = live_gate.check(doc, target, target, st.publisher, None, resolved,
                                  f"Publish {doc} ({st.id}) live to {target}?", document)
     except live_gate.Refused as e:
         raise ValueError(str(e)) from None
