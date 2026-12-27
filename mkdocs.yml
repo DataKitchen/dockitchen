@@ -84,6 +84,7 @@ nav:
       - JSON output: reference/json-output.md
       - Workspace file: reference/workspace-file.md
       - Org pack file: reference/org-pack-file.md
+      - Pack file: reference/pack-file.md
       - User config: reference/user-config.md
       - Document files: reference/document-files.md
       - Plugin API: reference/plugin-api.md

@@ -141,12 +141,23 @@ def list_templates() -> list[str]:
                   and (p / "template.yaml").is_file())
 
 
+def _pack_split(name: str) -> tuple[Optional[str], str]:
+    from dockitchen.packs.names import split
+    return split(name or "")
+
+
 def raw_template(name: str, *, parent: bool = False) -> dict:
     """The template.yaml as written. `parent=True` (a base template named by `extends`) searches every layer, the
-    workspace first, so the org pack may supply it; otherwise whole templates are the workspace's only."""
-    if not _NAME.match(name or ""):
+    workspace first, so the org pack may supply it; otherwise whole templates are the workspace's only. A pack's
+    template (`seo:seo-post`) comes from the installed pack (or the document's snapshot) and must pass the pack
+    allowlist each time it loads."""
+    pack, bare = _pack_split(name)
+    if not _NAME.match(bare):
         raise TemplateError(f"bad template name {name!r} (lowercase letters, digits and dashes)")
-    f = find("templates", f"{name}/template.yaml") if parent else templates_root() / name / "template.yaml"
+    if pack:
+        f = find("templates", f"{name}/template.yaml")
+    else:
+        f = find("templates", f"{name}/template.yaml") if parent else templates_root() / name / "template.yaml"
     if not f.is_file():
         raise TemplateError(f"no template {name!r} (looked for {f})")
     try:
@@ -158,8 +169,14 @@ def raw_template(name: str, *, parent: bool = False) -> dict:
     errs = check_schema(data, schema())
     if errs:
         raise TemplateError(f"{name}: " + "; ".join(errs))
-    if data.get("name") != name:
-        raise TemplateError(f"{f}: name is {data.get('name')!r}, the folder is {name!r}")
+    if data.get("name") != bare:
+        raise TemplateError(f"{f}: name is {data.get('name')!r}, the folder is {bare!r}")
+    if pack:
+        from dockitchen.packs.check import TEMPLATE_KEYS, allowlist_problems
+        refused = [f"{k}: not allowed in a pack template" for k in data if k not in TEMPLATE_KEYS]
+        refused += allowlist_problems(data, pack)
+        if refused:
+            raise TemplateError(f"{name}: refused: " + "; ".join(refused))
     return data
 
 
@@ -179,10 +196,14 @@ def _set(d: dict, dotted: str, v) -> None:
 
 
 def _rebase_path(owner: str, p: str) -> str:
-    """A file reference relative to writing/templates/: `_shared/x.md` stays, `x.md` becomes `<owner>/x.md`."""
+    """A file reference relative to writing/templates/: `_shared/x.md` stays, `x.md` becomes `<owner>/x.md`. A pack
+    template's (`seo:seo-post`) stay in its pack: `seo:_shared/x.md`, `seo:seo-post/x.md`."""
     p = str(p).strip()
-    rel = p if p.startswith("_shared/") else f"{owner}/{p}"
-    parts = Path(rel).parts
+    pack, _ = _pack_split(owner)
+    if pack and _pack_split(p)[0]:
+        raise TemplateError(f"{owner}: file {p!r} must be a path inside the pack")
+    rel = (f"{pack}:{p}" if pack else p) if p.startswith("_shared/") else f"{owner}/{p}"
+    parts = Path(_pack_split(rel)[1]).parts
     if ".." in parts or Path(rel).is_absolute():
         raise TemplateError(f"{owner}: file {p!r} must stay inside writing/templates/")
     return rel
@@ -305,6 +326,9 @@ def resolve(name: str, *, parent: bool = False) -> dict:
     raw = raw_template(name, parent=parent)
     t = rebase(raw, name)
     parent = raw.get("extends")
+    pack = _pack_split(name)[0]
+    if parent and pack:                  # a pack template extends a template of the same pack only
+        parent = f"{pack}:{parent}"
     if parent:
         praw = raw_template(parent, parent=True)
         if praw.get("extends"):
@@ -564,7 +588,7 @@ def validate(t: dict) -> list[str]:
     if sum(1 for st in t.get("steps") or [] if st.get("action") == "branch") > 1:
         errs.append("one branch step per template (the steps after it already run once per version)")
     for r in (t.get("review") or {}).get("panel") or []:
-        if not find("personas", f"reviewers/{r}.md").is_file():
+        if _reviewer_missing(r):
             errs.append(f"reviewer {r!r} not found under writing/personas/reviewers/")
     meta = (t.get("review") or {}).get("meta") or {}
     if meta.get("persona") and not find("personas", f"{meta['persona']}.md").is_file():
@@ -602,7 +626,8 @@ def validate(t: dict) -> list[str]:
 
 
 def _reviewer_missing(r: str) -> bool:
-    return not find("personas", f"{r if '/' in r else 'reviewers/' + r}.md").is_file()
+    from dockitchen.engine.personas import qualify
+    return not find("personas", f"{qualify(r, 'reviewers')}.md").is_file()
 
 
 def _loop_branch_problems(st: dict) -> list[str]:
@@ -913,9 +938,10 @@ def write_snapshot(doc: str, t: dict, *, legacy: bool, adopted_after: str, mode:
         shutil.rmtree(d)
     (d / "files").mkdir(parents=True)
     hashes = {}
+    from dockitchen.packs.names import to_path
     for rel in files_of(t):
         text = read_part(rel)
-        f = d / "files" / rel
+        f = d / "files" / to_path(rel)          # a pack's part (seo:x.md) is stored as @seo/x.md
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
         hashes[rel] = sha(text)
@@ -1003,7 +1029,8 @@ def read_snapshot(doc: str) -> Optional[Snapshot]:
     d = snapshot_dir(doc)
     if not (d / "source.yaml").is_file():
         return None
-    files = {p.relative_to(d / "files").as_posix(): p.read_text()
+    from dockitchen.packs.names import from_path
+    files = {from_path(p.relative_to(d / "files").as_posix()): p.read_text()
              for p in sorted((d / "files").rglob("*"))
              if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"} if (d / "files").is_dir() else {}
     return Snapshot(template=memo.safe_load((d / "template.yaml").read_text()) or {},

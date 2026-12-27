@@ -32,7 +32,7 @@ NATIVE = frozenset({"workspace", "workspace list", "plugins", "org status", "tem
 EXCLUDED = frozenset({"hook", "mcp", "job run", "app", "serve", "start"})
 # Commands whose name has two words: `<group> <subcommand>`.
 GROUPS = {"template", "example", "workspace", "org", "site", "publish-queue", "plugin", "connect", "locks", "comment",
-          "job", "trust"}
+          "job", "trust", "pack"}
 FLAG = "--json"
 HELP = ("-h", "--help")
 MAX_ERROR = 300

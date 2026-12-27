@@ -63,6 +63,18 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   (not on PyPI yet); a server also needs it in `plugins: allow:`. Tested against recorded Ghost answers; a test against a
   local Ghost 5 in Docker is written for the pre-release run; not yet tried with a real Ghost account. A destination can now give `CONTRACT_KEY` so `dockitchen plugin check` uses a key
   of its service's shape. See [Publish to Ghost](docs/how-to/publish-to-ghost.md).
+- New: **content packs, the basics** (0.7). A pack is a git repo of reviewers, voices and templates (Markdown and
+  YAML; nothing runs) with a `dockitchen.pack.yaml` (`format: 1`, name, summary, licence, maintainer, tags,
+  `requires: dockitchen >=X.Y`, contents; schema in `docs/reference/schemas/pack.schema.json`). Only listed file
+  types, paths and keys load; everything else is refused, never asked about, and a pack reviewer can't turn on web
+  access or pick a model. `dockitchen pack check <folder>` lists every problem. Packs are fetched as plain files,
+  never checked out (no hooks, submodules, symlinks or LFS; size and file-count limits), into a cache by commit. A
+  workspace's `packs.lock` records each pack's source, tag, commit, who approved it and when, and every change is a
+  commit. Pack contents are named `<pack>:<path>` (`seo:reviewers/seo-editor`, `--template seo:seo-post`) in
+  personas, templates, loop targets and the MCP tools; built-in and workspace names are unchanged and win. The pack
+  files a document uses are copied into it (`recipe/packs/`), so a replay works after the pack is removed or
+  updated, and a pack reviewer's points are marked `untrusted: true, source: pack:<name>`. `pack add`, `update`,
+  `remove` and `list` follow. See [the pack file](docs/reference/pack-file.md).
 
 ## 0.6.5 (2026-12-27)
 

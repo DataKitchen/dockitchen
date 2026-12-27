@@ -93,7 +93,7 @@ def git_env(root, args: tuple[str, ...] | list[str]) -> dict[str, str] | None:
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-VOICE_RE = re.compile(r"writers/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+VOICE_RE = re.compile(r"(?:[a-z][a-z0-9-]{0,38}[a-z0-9]:)?writers/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")    # seo:writers/x: a pack's
 FAVORITE_VOICE_ENV = "DOCKITCHEN_FAVORITE_VOICE"     # a job's requester's favorite voice: `dockitchen new` reads it
 
 
@@ -115,7 +115,7 @@ class Requester:
             if _CONTROL.search(v):
                 raise ValueError(f"requester {label} holds a control character")
         if self.voice and not VOICE_RE.fullmatch(self.voice):
-            raise ValueError("requester voice is not writers/<name>")
+            raise ValueError("requester voice is not [<pack>:]writers/<name>")
         if self.email.count("@") != 1:
             raise ValueError("requester email needs exactly one @")
         if normalize(self.user_id) != self.user_id:

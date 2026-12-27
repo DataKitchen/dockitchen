@@ -155,6 +155,7 @@ def test_published_schemas_equal_the_packaged_files():
     pairs = {f"{n}.schema.json": pkg / "plugins" / "schemas" / f"{n}.schema.json"
              for n in ("manifest", "step-message", "findings")}
     pairs["template.schema.json"] = pkg / "engine" / "template_schema.json"
+    pairs["pack.schema.json"] = pkg / "packs" / "pack.schema.json"
     for name, packaged in pairs.items():
         published = DOCS / "reference" / "schemas" / name
         assert published.is_file(), f"{name} is not published under docs/reference/schemas/"
