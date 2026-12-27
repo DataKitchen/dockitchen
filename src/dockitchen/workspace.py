@@ -33,6 +33,7 @@ relative to the folder that holds it:
     voice_references: [paths]     # files in a writer voice's folder appended to its text, in order
     team_documents: [doc, ...]    # documents only the server changes, or `all` (default none; onlywriter.py)
     org: {name, repo, rev}        # an organization pack: a git repo pinned by commit (orgpack.py)
+    publish: {agents_live: false} # agents publish drafts only (live_gate.py; default true: agents may publish live)
 
 docs/reference/workspace-file.md documents every key.
 
@@ -153,6 +154,7 @@ class Settings:
     org_root: Path | None = None                  # the pack's folder: the cache checkout or the local override
     notify: tuple = ()                            # notify.Rule per `notify:` entry; never in as_json (Design call 10)
     team_documents: tuple[str, ...] | str = ()    # documents only the server changes, or "all" (onlywriter.py)
+    publish: dict = field(default_factory=dict)   # {agents_live: bool} when the file says (live_gate.agents_live)
 
     def as_json(self) -> dict:
         s = lambda p: None if p is None else str(p)  # noqa: E731
@@ -207,7 +209,7 @@ KEYS = ("docs", "state", "actions", "site_repo", "plugin_deps", "plugin_pythonpa
         "instructions", "templates", "personas", "destinations", "requires", "upgrade_hint", "defaults", "audiences",
         "legacy_kinds", "publish_labels", "reviewer_labels", "title_words", "site_repo_url", "procedures", "git",
         "publishers", "plugins", "include_labels", "kind_accent", "site_hero_script", "library_title", "org",
-        "publisher_kinds", "voice_references", "notify", "team_documents")
+        "publisher_kinds", "voice_references", "notify", "team_documents", "publish")
 GIT_SYNC = ("manual", "auto")
 CONTENT_KINDS = ("templates", "personas", "destinations")
 
@@ -292,6 +294,17 @@ def _team_documents(data: dict) -> tuple[str, ...] | str:
     return tuple(value)
 
 
+def _publish(data: dict) -> dict:
+    """`publish:` {agents_live: true|false}; absent means agents may publish live (live_gate.agents_live)."""
+    value = _mapping(data, "publish")
+    unknown = sorted(set(value) - {"agents_live"})
+    if unknown:
+        raise WorkspaceError(f"{FILE}: publish: unknown keys {unknown} (known: agents_live)")
+    if "agents_live" in value and not isinstance(value["agents_live"], bool):
+        raise WorkspaceError(f"{FILE}: publish.agents_live must be true or false, got {value['agents_live']!r}")
+    return dict(value)
+
+
 def _notify(data: dict) -> tuple:
     from dockitchen import notify
     return notify.rules_from(data.get("notify"))
@@ -349,6 +362,7 @@ def _from_mapping(root: Path, data: dict) -> Settings:
         org_root=None if pack is None else pack.root,
         notify=_notify(data),
         team_documents=_team_documents(data),
+        publish=_publish(data),
     )
 
 

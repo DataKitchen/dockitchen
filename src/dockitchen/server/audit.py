@@ -1,6 +1,8 @@
 """The audit log (Task 23, C7, C23): who signed in, was refused, used a token, published, changed a setting or spent
-model calls. `publish_refused` and `unpublish_refused` (0.6.2) are an agent's publish or unpublish that only a person
-may make (live_gate.py), with the `reason` it was told. `record(session, action, account, **fields)` writes one `audit_log` row.
+model calls. `publish_live_by_agent` and `unpublish_live_by_agent` (0.6.5) are an agent's live publish or unpublish,
+with the `agent` and the person it acted `for` (live_gate.py). `publish_refused` and `unpublish_refused` (0.6.2) are
+an agent's publish or unpublish that only a person may make, when `publish: agents_live` is false, with the `reason`
+it was told. `record(session, action, account, **fields)` writes one `audit_log` row.
 
 - The row is written in a transaction of its own, on the session's engine, so it stays when the caller rolls back (a
   refusal's own request often does) and never commits half of the caller's work. A failed write is logged, never
@@ -32,7 +34,8 @@ from dockitchen.server.models import AuditRecord
 LOG = logging.getLogger("dockitchen.server.audit")
 
 ACTIONS = ("signin", "signin_failed", "signout", "denied", "token_used", "token_created", "token_revoked", "publish",
-           "unpublish", "publish_refused", "unpublish_refused", "settings_changed", "job_spend", "join_requested", "totp_enrolled",
+           "unpublish", "publish_refused", "unpublish_refused",
+           "publish_live_by_agent", "unpublish_live_by_agent", "settings_changed", "job_spend", "join_requested", "totp_enrolled",
            # Admin account operations (Task 30): the row's account is the admin who acted, `target` the account.
            "account_created", "account_approved", "account_declined", "account_disabled", "account_enabled",
            "account_deleted", "password_reset", "password_changed", "admin_granted", "admin_revoked", "tokens_revoked",

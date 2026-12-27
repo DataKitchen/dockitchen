@@ -35,6 +35,10 @@ CLAIMS: dict[str, str] = {
     "no-writes-outside": "tests/test_security_claims.py::test_no_writes_outside",
     "secrets-never-printed": "tests/test_security_claims.py::test_secrets_never_printed",
     "keys-not-exported": "tests/test_security_claims.py::test_keychain_key_never_reaches_a_child",
+    "server-agents-live-recorded":
+        "tests/server/test_agent_live_publish.py::test_mcp_request_publish_goes_live_and_records_the_agent",
+    "server-agents-live-switch":
+        "tests/server/test_agent_live_publish.py::test_mcp_request_publish_live_is_refused_and_audited",
     "code-trust-boundary": "tests/test_trust.py::test_python_step_unapproved_refused_noninteractive",
     "trust-all-override": "tests/test_trust.py::test_global_trust_all_flag",
     "trust-refuse": "tests/test_trust.py::test_refuse_mode_never_asks",

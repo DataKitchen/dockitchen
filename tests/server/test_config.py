@@ -273,7 +273,7 @@ def test_publish_defaults_to_no_push(tmp_path):
     """0.5.2: `publish:` is off unless set, so an install without it publishes as before."""
     cfg = config.load(ns(), {"HOME": str(tmp_path)})
     assert cfg.publish == config.PublishSetting(site_repo=None, push="off")
-    assert config.publish_env(cfg) == {"DOCKITCHEN_SITE_PUSH": "off"}
+    assert config.publish_env(cfg) == {"DOCKITCHEN_SITE_PUSH": "off", "DOCKITCHEN_AGENTS_LIVE": "1"}
 
 
 def test_publish_push_needs_a_git_clone(tmp_path):
@@ -289,7 +289,8 @@ def test_publish_push_needs_a_git_clone(tmp_path):
     cfg = config.load(ns(write(tmp_path, base + f"publish:\n  site_repo: {site}\n  push: main\n")), {})
     config.validate(cfg)
     assert cfg.publish.push == "main" and cfg.publish.site_repo == site
-    assert config.publish_env(cfg) == {"DOCKITCHEN_SITE_PUSH": "main", "DOCKITCHEN_SITE_REPO": str(site)}
+    assert config.publish_env(cfg) == {"DOCKITCHEN_SITE_PUSH": "main", "DOCKITCHEN_SITE_REPO": str(site),
+                                       "DOCKITCHEN_AGENTS_LIVE": "1"}
 
 
 @pytest.mark.parametrize("raw, msg", [

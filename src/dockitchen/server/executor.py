@@ -753,9 +753,12 @@ class Executor:
         out["DOCKITCHEN_SERVER"] = "1"
         out["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"      # no OS keychain lookup from a publish worker
         out.update(self._destination_secrets(job))
-        out.pop(live_gate.ENV, None)
+        for k in (live_gate.ENV, live_gate.AGENT_ENV, live_gate.AGENT_FOR_ENV):
+            out.pop(k, None)
         if job.get("tool") in live_gate.PERSON_TOOLS and job.get("person") is True:
             out.update(live_gate.person_env())      # the app's Publish box or Unpublish asked (job.json's `person`)
+        elif requester is not None and requester.via == "mcp":     # an agent: its publish records it (0.6.5)
+            out.update(live_gate.agent_env({"name": "mcp", "for": requester.name}))
         return out
 
     def _destination_secrets(self, job: dict) -> dict[str, str]:

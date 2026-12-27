@@ -78,10 +78,12 @@ def test_new_keys_parse_and_default(tmp_path):
     assert s.git == {"sync": "auto"} and s.extra == {"later": 1}
     j = s.as_json()
     assert j["procedures"] == {"canvas": str(other.resolve() / "p/c.md")} and j["git"] == {"sync": "auto"}
-    assert set(KEYS) - {"notify", "team_documents"} <= set(j)
+    assert set(KEYS) - {"notify", "team_documents", "publish"} <= set(j)
     assert "notify" not in j and s.notify == ()      # the rules are never shown (Step 2.4 Design call 10)
     # Step 2.6 Task 35: team_documents is read through the Settings attribute; `workspace --json` stays byte-identical
     assert "team_documents" not in j and s.team_documents == ()
+    # 0.6.5: publish (agents_live) is read through the Settings attribute too (live_gate.agents_live)
+    assert "publish" not in j and s.publish == {}
 
 
 @pytest.mark.parametrize("text,match", [

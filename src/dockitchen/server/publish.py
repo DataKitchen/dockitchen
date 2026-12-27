@@ -12,11 +12,16 @@ in one `jobs.JobRequest(tool="publish")` and one `publish` audit row (C23).
   config's `publish.push` set (0.5.2), a website publish commits what it wrote into the server's site clone and
   pushes it to that branch, which deploys the live site with no review (sitepush.py).
 - Who may publish: any signed-in account (a document's publish is not an admin act; the audit row says who did it).
-- Agents never publish live (0.6.2, live_gate.py): the app's jobs carry the person marker (the executor gives it to a
-  publish or unpublish job asked `via="app"`); MCP's do not, so they make drafts. `submit` refuses, before any job, an
-  MCP publish that asks for a live one, goes to a destination that cannot hold a draft or would change a live post,
-  and an MCP unpublish of a live post: an `MCPUserError` saying a person must do it from the app, and a
-  `publish_refused` / `unpublish_refused` audit row. An MCP publish's `publish` row says `draft: true`.
+- Agents can publish live (0.6.5, live_gate.py): an MCP publish goes up as its settings say and an MCP unpublish may
+  take a live post down. The executor gives an MCP job the agent marker, so the publish record names the agent (`mcp`)
+  and the signed-in person; a live one's audit row is `publish_live_by_agent` / `unpublish_live_by_agent` (with
+  `agent` and `for`), a draft's the usual `publish` row with `draft: true`.
+- With `publish: agents_live: false` (the config or the workspace file), 0.6.2's gate: the app's jobs carry the person
+  marker (the executor gives it to a publish or unpublish job asked `via="app"`); MCP's do not, so they make drafts.
+  `submit` refuses, before any job, an MCP publish that asks for a live one, goes to a destination that cannot hold a
+  draft or would change a live post, and an MCP unpublish of a live post: an `MCPUserError` saying a person must do
+  it from the app, and a `publish_refused` / `unpublish_refused` audit row. An MCP publish's `publish` row says
+  `draft: true`.
 - Unpublish (0.5.2) is a job the same way: `unpublish_now` (the web app) and `submit` for MCP's `unpublish` both end
   in one `jobs.JobRequest(tool="unpublish")` running `dockitchen unpublish <doc> --from=<target>` and one `unpublish`
   audit row. Anyone who may publish may unpublish.
@@ -146,8 +151,10 @@ def submit(executor, req: jobs.JobRequest) -> dict:
         new = dataclasses.replace(req, backend="", estimate_calls=0)
         from sqlalchemy.orm import Session
         with Session(executor.engine) as session:
-            _refuse_live_unpublish(session, req, target, head)
-            out = _submit(session, executor, new, {"doc": req.doc, "target": target}, action="unpublish")
+            live = _refuse_live_unpublish(session, req, target, head)
+            agent = _agent(req) if live else {}
+            out = _submit(session, executor, new, {"doc": req.doc, "target": target, **agent},
+                          action="unpublish_live_by_agent" if live else "unpublish")
         return {**out, "target": target}
     if req.tool != MCP_TOOL:
         return executor.submit(req)
@@ -163,9 +170,18 @@ def submit(executor, req: jobs.JobRequest) -> dict:
                                                            f"--doc-sha={sha}"]], backend="", estimate_calls=0)
     from sqlalchemy.orm import Session
     with Session(executor.engine) as session:
-        _refuse_live_publish(session, req, target, step)
-        out = _submit(session, executor, new, {**_record(new, target, step), "draft": True})
-    return {**out, "target": target, "step": step, "draft": True}
+        draft = _refuse_live_publish(session, req, target, step)
+        if draft:
+            out = _submit(session, executor, new, {**_record(new, target, step), "draft": True})
+        else:
+            out = _submit(session, executor, new, {**_record(new, target, step), "draft": False, **_agent(req)},
+                          action="publish_live_by_agent")
+    return {**out, "target": target, "step": step, "draft": draft}
+
+
+def _agent(req: jobs.JobRequest) -> dict:
+    """The audit fields of an agent's live publish or unpublish: the agent and the person it acted for."""
+    return {"agent": "mcp", "for": req.requester.name}
 
 
 def _refused(session, req: jobs.JobRequest, action: str, reason: str, **fields) -> MCPUserError:
@@ -175,9 +191,11 @@ def _refused(session, req: jobs.JobRequest, action: str, reason: str, **fields) 
     return MCPUserError(reason)
 
 
-def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) -> None:
-    """MCP never publishes live (live_gate.py): MCPUserError, with its audit row, for a request that asks for a live
-    publish, names a destination that cannot hold a draft, or would change a post that is live. A destination that
+def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) -> bool:
+    """Will this MCP publish be a draft? With `agents_live` (the default) it goes as its settings say: a draft only
+    when they (the request's, the destination's or the template's) say `draft: true`. With the switch off, MCP never
+    publishes live (live_gate.py): MCPUserError, with its audit row, for a request that asks for a live publish, names
+    a destination that cannot hold a draft, or would change a post that is live; otherwise True. A destination that
     does not resolve is left to the job, which says why."""
     from dockitchen import live_gate, publish_queue
     asked = {k[5:]: v for k, v in req.files.items() if k.startswith("note-")}
@@ -186,27 +204,32 @@ def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) 
         r = publish_queue.resolve(req.doc, target, asked, head=head, step=step if head else None, direct=True)
     except SystemExit:
         r = None
+    if live_gate.agents_live():
+        return live_gate.is_draft(asked) or (r is not None and live_gate.is_draft(r["settings"]))
     if r is None and not live_gate.asks_live(asked):
-        return
+        return True
     problem = (live_gate.LIVE_REFUSED if r is None else
                live_gate.agent_problem(req.doc, target, publish_queue._label(target), r["publisher"], asked,
                                        r["settings"]))
     if problem:
         raise _refused(session, req, "publish_refused", problem, target=target, step=step)
+    return True
 
 
-def _refuse_live_unpublish(session, req: jobs.JobRequest, target: str, head: str | None) -> None:
-    """MCP never takes a live post down: MCPUserError, with its audit row, when what it would unpublish is live (not
-    a draft an agent made). Anything the unpublish itself refuses (not published there, cannot unpublish) is left to
-    the job."""
+def _refuse_live_unpublish(session, req: jobs.JobRequest, target: str, head: str | None) -> bool:
+    """Would this MCP unpublish take a live post down (not only a draft)? With `agents_live` (the default) it may:
+    True. With the switch off MCP never takes a live post down: MCPUserError, with its audit row. Anything the
+    unpublish itself refuses (not published there, cannot unpublish) is left to the job (False)."""
     from dockitchen import live_gate, unpublish
     try:
         _, publisher, settings = unpublish.destination(req.doc, target)
         found = unpublish.entries(req.doc, target, publisher, settings)
     except Exception:  # noqa: BLE001 - a destination that does not read: the job says why
-        return
+        return False
     if head:
         found = [(k, r) for k, r in found if (r.get("head") or None) == head]
-    if found and not all(r.get("draft") is True for _, r in found):
+    live = bool(found) and not all(r.get("draft") is True for _, r in found)
+    if live and not live_gate.agents_live():
         raise _refused(session, req, "unpublish_refused", live_gate.UNPUBLISH_REFUSED, target=target,
                        **({"head": head} if head else {}))
+    return live

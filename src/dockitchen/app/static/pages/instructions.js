@@ -255,7 +255,7 @@
           ['"apply engineer 2 and buyer 1"', 'Applies those two review points.'],
           ['"try a shorter version"', 'Makes a second version to compare.'],
           ['"go back to s004"', 'Makes step s004 current again (`pick_version`). Nothing is deleted.'],
-          ['"publish it"', 'Publishes it as a draft. Only a person publishes live: you do that from the Publish box.']
+          ['"publish it"', 'Publishes it live, after Claude says so (ask for a draft if you want one). The Publish box history shows it as by you via agent.']
         ]),
         P('Claude shows each change as a diff, and asks before anything that costs many model calls or removes work. Each step it makes shows here at once, with your name on it.')
       );
@@ -312,8 +312,8 @@
         ['`pick_version`', 'Make a step or a named version the current one.', '`doc`, `version`, `document_version`']
       ]);
       group('Publish', [
-        ['`request_publish`', 'Publish a step to a destination as a draft (`draft: true`); an agent never publishes live. Refused, and written to the audit log, for `draft: false`, a destination that cannot hold a draft, or a post that is live. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`'],
-        ['`unpublish`', 'Take a draft an agent published off a destination that can unpublish; its file is kept. A live post is a person\'s to take down, from the app: refused. A job.', '`doc`, `target`, then optional `head`'],
+        ['`request_publish`', 'Publish a step to a destination, live unless its settings say `draft: true`; recorded as the agent\'s, for you, and a live one in the audit log. With `publish: agents_live: false` it makes a draft only, and is refused for `draft: false`, a destination that cannot hold a draft, or a post that is live. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`'],
+        ['`unpublish`', 'Take the document off a destination that can unpublish, a live post too; its file is kept. With `publish: agents_live: false`, only a draft an agent published. A job.', '`doc`, `target`, then optional `head`'],
       ]);
       group('Comments and claims', [
         ['`comment_add`', 'Comment on a document, or ask someone to act.', '`doc`, `body`, then optional `step`, `target`, `quote`, `request`, `assign`, `due`'],

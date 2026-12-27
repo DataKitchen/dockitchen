@@ -14,7 +14,7 @@ copied files, when there are any), with paths relative to the workspace root. `d
 folder into a web site; `dockitchen site check` says whether the pages still match what their documents published.
 `unpublish` (0.5.2) hides the page and keeps the file: it sets `draft: true` in the page's front matter, which
 `site build` leaves out; a publish again writes the page without it. `draft: true` (0.6.2: what every publish an agent
-makes carries, live_gate.py) writes the page with `draft: true` in its front matter from the start, so it never shows
+makes carries when `publish: agents_live` is false, live_gate.py) writes the page with `draft: true` in its front matter from the start, so it never shows
 on the site, and the record says `draft: true`. Never runs git."""
 from __future__ import annotations
 

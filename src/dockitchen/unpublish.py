@@ -19,9 +19,10 @@ not marked (`live`): the document shows as not published, and the website lock o
 applies. A publish again replaces the entry, and with it the mark; the publish writes the page without the draft
 flag, so it is live again. The Publish box's history shows the publish and the unpublish.
 
-Agents never take a live post down (0.6.2, live_gate.py): an entry that is live, and not a draft an agent published,
-is unpublished only when a person asked (the app's Unpublish, or a yes at the terminal's prompt); anything else is
-Refused with live_gate.UNPUBLISH_REFUSED.
+Agents may take a live post down (0.6.5, live_gate.py), and the mark then records who did it (`agent: {name, for,
+step}`). With `publish: agents_live: false` (0.6.2's gate), an entry that is live, and not a draft an agent
+published, is unpublished only when a person asked (the app's Unpublish, or a yes at the terminal's prompt);
+anything else is Refused with live_gate.UNPUBLISH_REFUSED.
 
 Which destination an entry belongs to: an entry is keyed `<publisher>[:<site or audience>][@<version>]` (engine/cli
 ._publish_step), so a destination matches an entry when its publisher and its `site` (or `audience`) setting give the
@@ -289,8 +290,11 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
     # is down too, so it is marked in the same write: leaving it live would show a page that is gone as Published.
     twins = [k for k, o in found_all if k != key and _same_file(o, rec)]
     landed = {k: r[k] for k in ("pushed", "site_commit", "branch", "note", "local", "title") if k in r}
+    from dockitchen import live_gate
+    who = live_gate.agent()         # an agent's unpublish names it and its person (0.6.5)
     try:
-        mark(doc, key, sitepush.requester_name(), also=twins, site_commit=r.get("site_commit"))
+        mark(doc, key, sitepush.requester_name(), also=twins, site_commit=r.get("site_commit"),
+             agent={**who, **({"step": rec["step"]} if rec.get("step") else {})} if who else None)
     except (Refused, OSError, ValueError) as e:
         # The page is down (and pushed, when a push is set) but published.json still says it is live. Say so, loudly.
         msg = (f"the page was taken down but {doc}'s published.json was not updated ({str(e) or type(e).__name__}), "
@@ -303,10 +307,11 @@ def run(doc: str, target: str, head: str | None = None) -> dict:
 
 
 def _person_for_a_live_post(doc: str, label: str, recs: list[dict]) -> None:
-    """Agents never take a live post down (live_gate.py, 0.6.2): Refused unless a person asked (the app's button, or a
-    yes at the terminal's prompt). A draft (an agent's own publish) may be taken down by anyone."""
+    """With `publish: agents_live: false` (live_gate.py, 0.6.2), agents never take a live post down: Refused unless a
+    person asked (the app's button, or a yes at the terminal's prompt). A draft (an agent's own publish) may be taken
+    down by anyone. With `agents_live` (the default, 0.6.5) anyone may."""
     from dockitchen import live_gate
-    if all(r.get("draft") is True for r in recs):
+    if all(r.get("draft") is True for r in recs) or live_gate.agents_live():
         return
     if not live_gate.person(f"Take {doc} off {label}? It is live there."):
         raise Refused(live_gate.UNPUBLISH_REFUSED)

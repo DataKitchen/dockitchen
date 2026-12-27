@@ -73,14 +73,15 @@ def test_unpublish_from_the_documents_table(served):
 
 
 def test_unpublish_from_mcp(served):
-    """0.6.2: MCP takes down a draft it published; a live post is a person's (test_agents_never_publish_live.py)."""
+    """0.6.5: MCP takes down the live post it published, audited as the agent's (test_agent_live_publish.py; with
+    `publish: agents_live: false` only a draft)."""
     s = served()
     app = signed_in(s)
     with_website(s)
     raw = Raw(s["url"], token_for(s))
     try:
         raw.initialize()
-        pub = {"doc": DOC, "target": "web", "settings": {"slug": "a-draft"}}
+        pub = {"doc": DOC, "target": "web", "settings": {"slug": "a-post"}}
         if "version" in mcp_tools.TOOLS["request_publish"].input_schema["properties"]:
             pub["version"] = version_of(app)
         assert not raw.tool("request_publish", **pub).get("isError")
@@ -96,7 +97,7 @@ def test_unpublish_from_mcp(served):
     done = wait_done(s)
     assert (done.tool, done.status, done.via) == ("unpublish", "done", "mcp")
     with s["app"].state.sessionmaker() as d:
-        audits = list(d.scalars(select(AuditRecord).where(AuditRecord.action == "unpublish")))
+        audits = list(d.scalars(select(AuditRecord).where(AuditRecord.action == "unpublish_live_by_agent")))
     assert [(a.fields["doc"], a.fields["target"], a.fields["via"]) for a in audits] == [(DOC, "web", "mcp")]
 
 

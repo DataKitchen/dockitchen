@@ -2038,7 +2038,7 @@ def _publish_step(args) -> int:
         from dockitchen import live_gate
         draft = {"draft": True} if live_gate.is_draft(settings) else {}      # not on the site: no live post (0.6.2)
         gdoc_export.record(doc, key, path=result.record["path"], slug=settings.get("slug", ""), step=st.id, **head,
-                           **pushed, **draft)
+                           **pushed, **draft, **live_gate.agent_record(st.id))     # an agent's: who (0.6.5)
     elif st.publisher == "command":
         _record_command_publish(doc, st, settings, result.record)
     _refresh(doc)
@@ -2046,8 +2046,10 @@ def _publish_step(args) -> int:
     from dockitchen import live_gate
     if live_gate.is_draft(settings) and not live_gate.person_asked():
         result.record.setdefault("draft", True)
-        result.record.setdefault("note", live_gate.DRAFT_NOTE)
-        print(live_gate.DRAFT_NOTE)
+        if not live_gate.agents_live():     # the 0.6.2 gate made it a draft; otherwise its settings asked for one
+            result.record.setdefault("note", live_gate.DRAFT_NOTE)
+            print(live_gate.DRAFT_NOTE)
+    result.record.update(live_gate.agent_record(st.id))
     sys.stdout.write(yaml.safe_dump(result.record, sort_keys=False))
     jsonout.put(target=result.target, record=_jsonable(result.record))
     rec = result.record
@@ -2059,10 +2061,11 @@ def _publish_step(args) -> int:
 
 
 def _agents_publish_drafts(doc: str, st, dest, settings: dict, document=None) -> None:
-    """The backstop of live_gate.py (0.6.2): a publish no person asked for (no app button behind it, no yes at the
-    terminal's prompt) is a draft, whatever path reached this step and whatever its settings say. ValueError (the
-    publish is refused) when the destination cannot hold a draft, or when this document is live there: a draft would
-    change or hide the live post."""
+    """The backstop of live_gate.py (0.6.2), when `publish: agents_live` is false: a publish no person asked for (no
+    app button behind it, no yes at the terminal's prompt) is a draft, whatever path reached this step and whatever
+    its settings say. ValueError (the publish is refused) when the destination cannot hold a draft, or when this
+    document is live there: a draft would change or hide the live post. With `agents_live` (the default, 0.6.5) it
+    changes nothing: the publish goes as its settings say."""
     from dockitchen import live_gate, sitepush
     target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
     try:
@@ -2126,10 +2129,11 @@ def _record_command_publish(doc: str, st, settings: dict, record: dict) -> None:
         except Exception:       # noqa: BLE001 - no destination file of that name: not a website
             website = False
     head = {"head": str(settings["head"])} if settings.get("head") else {}
+    from dockitchen import live_gate
     fields = {"step": st.id, "kind": "command", **head,
               **({"slug": str(settings["slug"])} if settings.get("slug") else {}),
               **{k: str(record[k]) for k in ("url", "path") if record.get(k)},
-              **({"website": True} if website else {})}
+              **({"website": True} if website else {}), **live_gate.agent_record(st.id)}
     gdoc_export.record(doc, target + (f"@{head['head']}" if head else ""), **fields)
 
 

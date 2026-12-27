@@ -344,6 +344,16 @@ command on a team document is refused (exit 2) unless it runs in a server worker
 --head <rev> [--signers <file>] [--enforce]` warns about each commit that changes a team document's files without a
 good SSH signature; `--enforce` makes any finding exit 1.
 
+### `publish`
+
+`{agents_live: true|false}`. Default `true` (0.6.5): an agent (Claude through MCP, a command run with no terminal, a
+request file an agent queued) may publish live and take a live post down, and each publish or unpublish it makes
+records the agent, the person it acted for and the step. `false` brings back 0.6.2's gate: an agent publishes drafts
+only, and publishing live, or taking a live post down, needs a person. A server's config has the same key
+(`publish: agents_live`); when both say, `false` wins. Any other key under `publish:`, or a value that is not `true` or
+`false`, stops every command. Org packs do not carry it. See
+[Agents can publish live](../server/publishing.md#agents-can-publish-live).
+
 ### `notify`
 
 A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <name>}`. `on` names the events:

@@ -135,6 +135,12 @@ for the MCP. `--single-user` is one person on their own computer; without it the
 - The key can only be saved from DocKitchen's own page on this computer: the request must name this computer
   (`127.0.0.1`, `localhost` or `[::1]` with the server's port) and come from the server's own page.
   <!-- claim: laptop-key-endpoint-local-only -->
+- An agent using the MCP (Claude Code, a plugin) may publish live and take a live post down (0.6.5). Each such
+  publish or unpublish is recorded with the agent and the signed-in person it acted for, in the document's publish
+  record and in the audit log (`publish_live_by_agent`, `unpublish_live_by_agent`).
+  <!-- claim: server-agents-live-recorded -->
+- `publish: agents_live: false` in the server config or the workspace file limits agents to drafts: a live publish, or taking a live post down, then
+  needs a person in the web app, and the refusal is in the audit log. <!-- claim: server-agents-live-switch -->
 
 A server keeps its approvals of workspace code (`trust.yaml`) in `$XDG_CONFIG_HOME/dockitchen`, else
 `~/.config/dockitchen`, of the account it runs as, whatever `DOCKITCHEN_USER_CONFIG` says, so the app's Run it and the

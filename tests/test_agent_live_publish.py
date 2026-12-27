@@ -1,9 +1,15 @@
-"""0.6.2: agents never publish live. A publish nobody confirmed (an agent running the command line, with no terminal to
-ask on and no app button behind it) makes a draft only; asking for a live one (`draft: false`), sending to a
+"""Agents and live publishing on a laptop or in CI. A command with no terminal and no app button behind it is an agent.
+
+0.6.5 (the default): an agent's publish goes up as its settings say, `draft: false` included, over a live post and to a
+destination that cannot hold a draft; it may take a live post down; and the publish record names the agent, the person
+it acted for and the step. An explicit `draft: true` still makes a draft.
+
+With `publish: agents_live: false` (the workspace file, or a server's config through its workers' environment), 0.6.2's
+gate, unchanged: a publish nobody confirmed makes a draft only; asking for a live one (`draft: false`), sending to a
 destination that cannot hold a draft, or changing a post that is live is refused with a message that says a person
 must do it from the app. Taking a live post down needs a person too. A person is the app's button (its jobs carry
 `live_gate.ENV`) or a yes at the terminal's prompt. One test per path; the server's paths (MCP, the app) are in
-tests/server/test_agents_never_publish_live.py."""
+tests/server/test_agent_live_publish.py."""
 from __future__ import annotations
 
 import io
@@ -20,7 +26,8 @@ from dockitchen import live_gate, portable
 
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX paths in the page checks")
 
-AGENT = {live_gate.ENV: ""}             # what an agent has: no person marker (and no terminal: stdin is a pipe)
+AGENT = {live_gate.ENV: "", live_gate.ENV_LIVE: "", live_gate.AGENT_ENV: "", live_gate.AGENT_FOR_ENV: "",
+         "GIT_AUTHOR_NAME": ""}  # what an agent has: no person marker (and no terminal: stdin is a pipe)
 PERSON = {live_gate.ENV: "1"}           # what the app's button gives its job
 
 
@@ -38,11 +45,11 @@ def run(f, env: dict, *argv) -> tuple[int, dict, str]:
     return p.returncode, obj, p.stdout + p.stderr
 
 
-@pytest.fixture
-def ws(tmp_path):
-    """jc's workspace with a `web` destination (the bundled website publisher, `draft: "false"` in its file as a
-    queue destination's would be) and `page` (the bundled file publisher, which cannot hold a draft)."""
+def _workspace(tmp_path, agents_live: bool):
     f = jc.build(tmp_path / "w")
+    if not agents_live:
+        wf = f.root / "dockitchen.workspace.yaml"
+        wf.write_text(yaml.safe_dump({**(yaml.safe_load(wf.read_text()) or {}), "publish": {"agents_live": False}}))
     (f.root / "site").mkdir()
     dests = f.root / "org" / "destinations"
     (dests / "web.yaml").write_text(yaml.safe_dump(
@@ -53,6 +60,20 @@ def ws(tmp_path):
          "settings": {"date": "2026-12-20"}}))
     jc.add_page_destination(f)
     return f
+
+
+@pytest.fixture
+def ws(tmp_path):
+    """0.6.2's gate: jc's workspace with `publish: agents_live: false`, a `web` destination (the bundled website
+    publisher, `draft: "false"` in its file as a queue destination's would be) and `page` (the bundled file publisher,
+    which cannot hold a draft)."""
+    return _workspace(tmp_path, agents_live=False)
+
+
+@pytest.fixture
+def on(tmp_path):
+    """The same workspace with no `publish:` key: agents may publish live (0.6.5)."""
+    return _workspace(tmp_path, agents_live=True)
 
 
 def page(f) -> str:
@@ -68,6 +89,8 @@ def published(f) -> dict:
 def front(text: str) -> dict:
     return yaml.safe_load(text.split("---\n", 2)[1])
 
+
+# ======== `publish: agents_live: false`: 0.6.2's gate, exactly as it was
 
 # ---- `dockitchen publish <doc> --to <destination>` (the CLI path an agent runs from the skill)
 
@@ -303,3 +326,179 @@ def test_the_gate_sees_a_live_page_before_queueing(ws, monkeypatch):
     assert live_gate.live_page("website", None, resolved) == "site/pages/alpha-short.md"
     assert live_gate.agent_problem(jc.DOC, "web", "Web", "website", {}, resolved) == live_gate.live_post("Web")
     assert live_gate.live_page("website", None, {"slug": "nothing-here"}) is None
+
+
+# ======== 0.6.5, the default: agents publish live, and the record says who
+
+def test_cli_publish_by_an_agent_goes_live_and_records_it(on):
+    code, obj, text = run(on, AGENT, "publish", jc.DOC, "--to", "web")
+    assert code == 0, text
+    assert "draft" not in front(page(on))                       # on the site
+    rec = published(on)["website"]
+    assert "draft" not in rec
+    assert rec["agent"] == {"name": "cli-agent", "for": "pat", "step": rec["step"]}
+    assert "draft" not in text and "Publish box" not in text
+
+
+def test_cli_publish_by_an_agent_may_ask_for_draft_false(on):
+    code, _, text = run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "draft=false")
+    assert code == 0, text
+    assert "draft" not in front(page(on))
+
+
+def test_cli_draft_true_by_an_agent_is_still_a_draft(on):
+    code, obj, text = run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "draft=true")
+    assert code == 0, text
+    assert front(page(on))["draft"] is True
+    assert published(on)["website"]["draft"] is True
+    assert "note" not in obj["record"]                          # its own settings asked: no "only a person" note
+
+
+def test_cli_publish_by_an_agent_to_a_destination_without_drafts(on):
+    code, _, text = run(on, AGENT, "publish", jc.DOC, "--to", "page")
+    assert code == 0, text
+    assert (on.root / "out" / f"{jc.DOC}.md").is_file()
+
+
+def test_cli_publish_by_an_agent_may_change_a_live_post(on):
+    assert run(on, PERSON, "publish", jc.DOC, "--to", "web")[0] == 0
+    assert "agent" not in published(on)["website"]              # a person's publish names no agent
+    code, _, text = run(on, AGENT, "publish", jc.DOC, "--to", "web", "--set", "description=Changed by the agent")
+    assert code == 0, text
+    assert "draft" not in front(page(on)) and front(page(on))["description"] == "Changed by the agent"
+    assert published(on)["website"]["agent"]["name"] == "cli-agent"
+
+
+def test_cli_publish_step_by_an_agent_goes_as_the_step_says(on):
+    code, added, text = run(on, AGENT, "add", jc.DOC, "publish", "--publisher", "website", "--set", "draft=false",
+                            "--set", "date=2026-12-20")
+    assert code == 0, text
+    code, _, text = run(on, AGENT, "publish", jc.DOC, added["step"])
+    assert code == 0, text
+    assert "draft" not in front(page(on))
+    assert published(on)["website"]["agent"] == {"name": "cli-agent", "for": "pat", "step": added["step"]}
+
+
+def test_cli_unpublish_of_a_live_post_by_an_agent_works_and_records_it(on):
+    assert run(on, PERSON, "publish", jc.DOC, "--to", "web")[0] == 0
+    code, _, text = run(on, AGENT, "unpublish", jc.DOC, "--from", "web")
+    assert code == 0, text
+    assert front(page(on))["draft"] is True                     # off the site
+    rec = published(on)["website"]
+    assert rec["unpublished"]["agent"] == {"name": "cli-agent", "for": "pat", "step": rec["step"]}
+
+
+def test_cli_unpublish_by_a_person_records_no_agent(on):
+    assert run(on, AGENT, "publish", jc.DOC, "--to", "web")[0] == 0
+    code, _, text = run(on, PERSON, "unpublish", jc.DOC, "--from", "web")
+    assert code == 0, text
+    assert "agent" not in published(on)["website"]["unpublished"]
+
+
+def test_queue_request_by_an_agent_publishes_live_and_names_the_agent(on):
+    code, _, text = run(on, AGENT, "publish-queue", "request", jc.DOC, "webq", "--set", "draft=false")
+    assert code == 0, text
+    req = yaml.safe_load(next((on.docs / jc.DOC / "publish_requests").glob("*webq.yaml")).read_text())
+    assert not req.get("asked_by_person")
+    assert req["asked_by_agent"] == {"name": "cli-agent", "for": req["requested_by"] or "pat"}
+    code, _, text = run(on, AGENT, "publish-queue", "process")          # a GitHub Action runs the queue
+    assert code == 0, text
+    assert "draft" not in front(page(on))
+    rec = published(on)["website"]
+    assert rec["agent"]["name"] == "cli-agent" and rec["agent"]["for"] == req["asked_by_agent"]["for"]
+
+
+def test_queue_request_by_a_person_names_no_agent(on):
+    code, _, text = run(on, PERSON, "publish-queue", "request", jc.DOC, "webq")
+    assert code == 0, text
+    req = yaml.safe_load(next((on.docs / jc.DOC / "publish_requests").glob("*webq.yaml")).read_text())
+    assert req["asked_by_person"] is True and "asked_by_agent" not in req
+    assert run(on, AGENT, "publish-queue", "process")[0] == 0
+    assert "agent" not in published(on)["website"]
+
+
+def test_the_history_says_by_whom_via_agent(on, monkeypatch):
+    assert run(on, AGENT, "publish", jc.DOC, "--to", "web")[0] == 0
+    assert run(on, AGENT, "unpublish", jc.DOC, "--from", "web")[0] == 0
+    monkeypatch.chdir(on.root)
+    for k, v in on.env.items():
+        monkeypatch.setenv(k, v)
+    from dockitchen import workspace
+    from dockitchen.app import bridge
+    from dockitchen.app.api import publish as publish_api
+    workspace._load.cache_clear()
+    monkeypatch.setattr(bridge, "_root", on.root.resolve())
+    rows = [r for r in publish_api._history(jc.DOC) if not r["pending"]]      # jc's fixture has a pending request
+    assert [r.get("who") for r in rows] == ["by pat via agent", "by pat via agent"]
+    assert rows[0]["unpublished"] is True
+
+
+# ---- the off switch, in both places; the stricter wins
+
+def test_the_server_switch_reaches_a_command(on):
+    """A server hands `publish: agents_live: false` to its workers as live_gate.ENV_LIVE."""
+    code, _, text = run(on, {**AGENT, live_gate.ENV_LIVE: "0"}, "publish", jc.DOC, "--to", "web", "--set",
+                        "draft=false")
+    assert code == 2 and live_gate.LIVE_REFUSED in text, text
+
+
+def test_the_workspace_switch_wins_over_a_server_yes(ws):
+    code, _, text = run(ws, {**AGENT, live_gate.ENV_LIVE: "1"}, "publish", jc.DOC, "--to", "web", "--set",
+                        "draft=false")
+    assert code == 2 and live_gate.LIVE_REFUSED in text, text
+
+
+@pytest.mark.parametrize("env, file, want", [
+    (None, None, True), ("1", None, True), ("0", None, False), (None, False, False), (None, True, True),
+    ("1", False, False), ("0", True, False), ("1", True, True)])
+def test_agents_live_the_stricter_wins(tmp_path, monkeypatch, env, file, want):
+    f = jc.build(tmp_path / "w")
+    if file is not None:
+        wf = f.root / "dockitchen.workspace.yaml"
+        wf.write_text(yaml.safe_dump({**(yaml.safe_load(wf.read_text()) or {}), "publish": {"agents_live": file}}))
+    monkeypatch.chdir(f.root)
+    for k, v in f.env.items():
+        monkeypatch.setenv(k, v)
+    if env is None:
+        monkeypatch.delenv(live_gate.ENV_LIVE, raising=False)
+    else:
+        monkeypatch.setenv(live_gate.ENV_LIVE, env)
+    from dockitchen import workspace
+    workspace._load.cache_clear()
+    assert live_gate.agents_live() is want
+
+
+@pytest.mark.parametrize("value", ["no", 0, "false", None])
+def test_the_workspace_switch_must_be_true_or_false(tmp_path, value):
+    from dockitchen import workspace
+    with pytest.raises(workspace.WorkspaceError, match="agents_live must be true or false"):
+        workspace._from_mapping(tmp_path, {"publish": {"agents_live": value}})
+    with pytest.raises(workspace.WorkspaceError, match="unknown keys"):
+        workspace._from_mapping(tmp_path, {"publish": {"agents": False}})
+
+
+def test_the_server_config_switch(tmp_path):
+    from dockitchen.server import config
+    assert config._publish(None).agents_live is True
+    assert config._publish({"agents_live": False}).agents_live is False
+    with pytest.raises(ValueError, match="agents_live must be true or false"):
+        config._publish({"agents_live": "off"})
+    cfg = config.ServerConfig(state_dir=tmp_path, workspace=tmp_path, publish=config.PublishSetting(agents_live=False))
+    assert config.publish_env(cfg)[live_gate.ENV_LIVE] == "0"
+    cfg = config.ServerConfig(state_dir=tmp_path, workspace=tmp_path)
+    assert config.publish_env(cfg)[live_gate.ENV_LIVE] == "1"
+
+
+def test_with_agents_live_a_terminal_is_not_asked(monkeypatch):
+    """A person at a terminal typed the command: nobody is asked, and no agent is recorded."""
+    monkeypatch.delenv(live_gate.ENV, raising=False)
+    monkeypatch.delenv(live_gate.ENV_LIVE, raising=False)
+    monkeypatch.delenv(live_gate.AGENT_ENV, raising=False)
+    monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
+    monkeypatch.delenv("DOCKITCHEN_SERVER_JOB", raising=False)
+    monkeypatch.setattr(live_gate, "agents_live", lambda: True)
+    monkeypatch.setattr(sys, "stdin", _Tty(""))
+    monkeypatch.setattr(sys, "stderr", _Tty())
+    assert live_gate.check("alpha", "web", "Web", "website", {"draft": "false"}, {"draft": "false"}, "Publish?")
+    assert sys.stderr.getvalue() == ""
+    assert live_gate.agent() is None

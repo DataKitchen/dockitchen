@@ -1,5 +1,21 @@
-"""Agents never publish live (0.6.2). A publish that no person asked for makes a draft only; publishing live, and
-taking a live post down, need a person. There is no workspace setting that changes this.
+"""Who may publish live, and the record of an agent's publish.
+
+Agents can publish live (0.6.5, a deliberate reversal of 0.6.2's gate). An agent's publish (MCP's `request_publish`,
+`dockitchen publish` with no terminal, a request file an agent queued, a server job) goes up as its settings say, with
+no second yes, and may ask for `draft: false`; an agent may take a live post down. An explicit `draft: true` from
+anyone still makes a draft. Every publish or unpublish an agent makes records who did it (`agent()`): the agent
+(`mcp` for a server's MCP, `cli-agent` for the command line with no terminal, `queued-request` for a queued request
+that does not say, `server-job` for any other job a server runs), the person it acted for (the signed-in user on a
+server; the git or user identity on a laptop) and the step. The record goes into the published.json entry (`agent:
+{name, for, step}`; an unpublish's mark carries it too), the Publish box history ("by <person> via agent") and, on a
+server, the audit log (`publish_live_by_agent`, `unpublish_live_by_agent`).
+
+The off switch: `publish: agents_live: false` in the server config (the server hands it to its workers as `ENV_LIVE`)
+or in the workspace file brings back 0.6.2's gate, exactly as it was. The default is on. When both say, the stricter
+wins: false beats true (`agents_live`).
+
+0.6.2's gate (only when `agents_live()` is false). A publish that no person asked for makes a draft only; publishing
+live, and taking a live post down, need a person.
 
 Who is a person:
 
@@ -11,7 +27,7 @@ Who is a person:
   publishes it live when it runs.
 
 Everything else is an agent: MCP's `request_publish`, `dockitchen publish` with no terminal, a request file an agent
-queued. For an agent, a publish:
+queued. For an agent, with the switch off, a publish:
 
 - asking for a live one (`draft: false` in the request) is refused (`LIVE_REFUSED`);
 - to a destination that cannot hold a draft (`can_draft`) is refused (`no_drafts`);
@@ -26,8 +42,8 @@ On a server, a refusal of an MCP request is written to the audit log (`publish_r
 The gate is enforced for MCP and for the jobs a server runs. On a laptop or in CI it is not: an agent running commands
 in a person's own shell acts as that person, and can set `ENV`, write `asked_by_person`, or fake a terminal.
 
-The backstop is the publish step itself (engine/cli._publish_step): whatever path reached it, a publish with no person
-behind it is a draft, so a request that slips past an earlier check still never goes live.
+The backstop is the publish step itself (engine/cli._publish_step): whatever path reached it, with the switch off a
+publish with no person behind it is a draft, so a request that slips past an earlier check still never goes live.
 """
 from __future__ import annotations
 
@@ -38,6 +54,9 @@ from pathlib import Path
 
 ENV = "DOCKITCHEN_PERSON_ASKED"     # "1": a person asked for this publish or unpublish (the app's button)
 PERSON_TOOLS = ("publish", "unpublish")     # the jobs the app's button starts with ENV set
+ENV_LIVE = "DOCKITCHEN_AGENTS_LIVE"     # "0": the server config's `publish: agents_live: false` (its workers get it)
+AGENT_ENV = "DOCKITCHEN_AGENT"          # the agent a job or a queued request's publish runs for ("mcp", ...)
+AGENT_FOR_ENV = "DOCKITCHEN_AGENT_FOR"  # the person that agent acted for
 
 APP = "from the Publish box in the web app"
 LIVE_REFUSED = (f"An agent cannot publish live: a person must publish it {APP}, or run dockitchen publish in a "
@@ -55,6 +74,51 @@ def no_drafts(label: str) -> str:
 def live_post(label: str) -> str:
     return (f"This document is live on {label}, and an agent cannot change a live post: a person must publish it "
             f"{APP}, or run dockitchen publish in a terminal and answer the prompt.")
+
+
+# ---- may agents publish live (0.6.5)
+
+def agents_live() -> bool:
+    """May an agent publish live and take a live post down? True unless the server config (`ENV_LIVE`) or the
+    workspace file says `publish: agents_live: false`: the stricter of the two wins."""
+    if flag(os.environ.get(ENV_LIVE)) is False:
+        return False
+    try:
+        from dockitchen.workspace import current
+        s = current()
+    except Exception:  # noqa: BLE001 - a workspace that does not load: its own command says why; the server's word stands
+        s = None
+    return not (s is not None and s.publish.get("agents_live") is False)
+
+
+def agent() -> dict | None:
+    """The agent behind this publish or unpublish, {name, for}, or None when a person is (the app's button, a
+    person's queued request, or a terminal: with `agents_live` nobody is asked, the person typed the command)."""
+    if person_asked():
+        return None
+    name = (os.environ.get(AGENT_ENV) or "").strip()
+    if not name:
+        if can_prompt():
+            return None
+        name = "server-job" if os.environ.get("DOCKITCHEN_SERVER_JOB") == "1" else "cli-agent"
+    who = (os.environ.get(AGENT_FOR_ENV) or "").strip()
+    if not who:
+        from dockitchen import sitepush
+        who = sitepush.requester_name()
+    return {"name": name, "for": who}
+
+
+def agent_record(step: str | None = None) -> dict:
+    """The published.json fields of an agent's publish: {"agent": {name, for, step}}, or {} for a person's."""
+    a = agent()
+    return {"agent": {**a, **({"step": step} if step else {})}} if a else {}
+
+
+def agent_env(a: dict | None) -> dict[str, str]:
+    """What a child process that publishes for agent `a` ({name, for}) gets, so its record names them."""
+    if not a:
+        return {}
+    return {AGENT_ENV: str(a.get("name") or "cli-agent"), **({AGENT_FOR_ENV: str(a["for"])} if a.get("for") else {})}
 
 
 # ---- who asked
@@ -221,8 +285,9 @@ def check(doc: str, target: str, label: str, publisher: str, asked: dict | None,
     """Who is behind this publish of `doc` to `target` (`asked`: the request's own settings; `resolved`: with the
     destination's and the template's). True: a person (the app's button, or a yes to `question` at the terminal),
     so it publishes as its settings say. False: an agent's publish, which goes up as a draft (the caller sets
-    `draft: true`). Refused: an agent may not make it. A draft that would replace a live post asks too."""
-    if person_asked():
+    `draft: true`). Refused: an agent may not make it. A draft that would replace a live post asks too. With
+    `agents_live` (the default) every publish goes as its settings say and nobody is asked: True."""
+    if person_asked() or agents_live():
         return True
     draft = is_draft(resolved)
     over_live = _over_live(doc, target, publisher, resolved, document)

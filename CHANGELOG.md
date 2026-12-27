@@ -12,6 +12,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   copies a workspace, removes its remotes and publishes one document to a local site, never writing the original.
   The samples workspace is `samples/`; CI's new `samples` job runs the fake-model samples. See
   [Run the plugin samples](docs/how-to/run-the-plugin-samples.md).
+- Changed (behaviour change): **agents can publish live.** This deliberately reverses 0.6.2's "agents never publish
+  live": an agent's publish (MCP `request_publish`, `dockitchen publish` with no terminal, a queued request, a server
+  job) now goes up as its settings say, `draft: false` included, with no second yes, and an agent may unpublish a live
+  post. Each one records the agent, the person it acted for and the step, in `published.json`, the Publish box history
+  ("by <person> via agent") and the server audit log (`publish_live_by_agent`, `unpublish_live_by_agent`). An explicit
+  `draft: true` still makes a draft. To keep agents to drafts, set `publish: agents_live: false` in the server config
+  or the workspace file (false in either wins); that brings back 0.6.2's gate exactly. See
+  [Agents can publish live](docs/server/publishing.md#agents-can-publish-live).
 
 ## 0.6.4 (2026-12-26)
 

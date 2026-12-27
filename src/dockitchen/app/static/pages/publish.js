@@ -125,6 +125,9 @@
   // the address to link: the server's `link` (https, or a loopback page on a laptop server), else an https url
   function link(h) { return h.link || (typeof h.url === 'string' && /^https:\/\/\S+$/.test(h.url) ? h.url : null); }
 
+  // 0.6.5: a publish an agent made says so, "by <person> via agent"
+  function who(h) { return h.who ? ' ' + h.who : ''; }
+
   function history(p) {
     var box = el('div', 'publist'), rows = p.info.history.filter(function (h) { return p.head ? h.head === p.head : true; });
     if (!rows.length) { box.append(el('p', 'swhelp', 'Not published yet.')); return box; }
@@ -135,13 +138,13 @@
       } else if (h.pending) {
         r.textContent = 'Requested ' + when(h.at) + ' for ' + h.label + ' · waiting for the publish server';
       } else if (h.unpublished) {     // 0.5.2: the page left the site, the file is kept
-        r.textContent = 'Unpublished ' + when(h.at) + ' from ' + h.label + (h.by ? ' by ' + h.by : '') + ' · the page left the site; the file is kept';
+        r.textContent = 'Unpublished ' + when(h.at) + ' from ' + h.label + (h.who ? ' ' + h.who : h.by ? ' by ' + h.by : '') + ' · the page left the site; the file is kept';
       } else if (link(h)) {    // the page it went to, as a link
         var a = el('a', 'publink', link(h));
         a.href = link(h); a.target = '_blank'; a.rel = 'noopener noreferrer';
-        r.append('Published ' + when(h.at) + ' to ' + h.label + ' · ', a, pushed(h));
+        r.append('Published ' + when(h.at) + ' to ' + h.label + who(h) + ' · ', a, pushed(h));
       } else {
-        r.textContent = 'Published ' + when(h.at) + ' to ' + h.label + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
+        r.textContent = 'Published ' + when(h.at) + ' to ' + h.label + who(h) + (h.url || h.path ? ' · ' + (h.url || h.path) : '') + pushed(h);
       }
       box.append(r);
     });

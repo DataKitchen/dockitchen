@@ -152,6 +152,7 @@ Every key, with its default:
 | `ci.schedule` | `off` | `daily` starts a CI run once a UTC day. See [Publishing](publishing.md#ci-on-the-server). |
 | `publish.site_repo` | none | The server's own clone of the website repo. It replaces the workspace file's `site_repo` for the server and its jobs. |
 | `publish.push` | `off` | The branch a website publish commits to and pushes, such as `main`. A Publish then deploys the live site with no review. See [Publishing](publishing.md#publish-to-the-website-from-the-server). |
+| `publish.agents_live` | `true` | May an agent (Claude through MCP, a job no person started) publish live and take a live post down? Each one is recorded with the agent and the person it acted for. `false` makes agents publish drafts only (0.6.2's gate); the workspace file's `publish: agents_live: false` does too, and `false` in either wins. See [Publishing](publishing.md#agents-can-publish-live). |
 | `registration_per_hour` | `10` | OAuth client registrations allowed per client address per hour. |
 | `code_approval` | `ask` | `off` runs workspace code nobody approved, in the server and its jobs. Anyone who can push to the workspace repo or its org pack can then run code as the service account. Write `ask` or `off`; YAML reads a bare `off`, `no` or `false` as false, which counts as `off`, and a bare `on`, `yes` or `true` is refused. See [Publishing](publishing.md#turning-code-approval-off). |
 | `welcome` | `true` | `false` hides the Welcome screen for everyone. Without it each person sees it until they tick "Don't show this again". |
