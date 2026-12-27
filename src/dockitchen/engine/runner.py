@@ -28,12 +28,12 @@ from dockitchen.engine.config import doc_paths, docs_root
 from dockitchen.engine.document import Document, Element, image_requests_to_placeholders
 from dockitchen.engine.guard import run_guard
 from dockitchen.engine.locks import load_locks
-from dockitchen.engine.personas import Persona, load_persona, run_check
+from dockitchen.engine.personas import Persona, load_persona, qualify, run_check
 from dockitchen.engine.prompts import (TEMPLATE_ACTIONS, TEMPLATE_DIR, OutputError, build_prompt,
                             build_score_prompt,
                             build_judge_prompt,
                             parse_output, validate_output, WEB_RULE)
-from dockitchen.engine.reviews import WEB_LIST, web_reviewers
+from dockitchen.engine.reviews import PACK_LIST, WEB_LIST, web_reviewers
 from dockitchen.engine.pyexec import Ctx, load_py_step, resolve_run_path
 from dockitchen.engine.steps import Step, list_steps
 from dockitchen.engine.store import commit_run, input_hashes, latest_document, latest_run, new_run, sha
@@ -127,7 +127,7 @@ def default_writer() -> str:
 
 def _persona_refs(step: Step) -> list[str]:
     if step.action == "review":
-        return [r if "/" in r else f"reviewers/{r}" for r in step.reviewers]
+        return [qualify(r, "reviewers") for r in step.reviewers]
     if _is_image_making(step):
         return [step.persona] if step.persona and step.persona.startswith("illustrators/") else []
     if step.action == "score":
@@ -140,8 +140,7 @@ def _persona_refs(step: Step) -> list[str]:
 
 
 def _rubric_ref(step: Step) -> str:
-    name = str(step.extra.get("rubric") or "")
-    return name if name.startswith("rubrics/") else f"rubrics/{name}"
+    return qualify(str(step.extra.get("rubric") or ""), "rubrics")
 
 
 def _template_hash(step: Step) -> str:
@@ -188,7 +187,14 @@ def _model(doc: str, step: Step, persona: Optional[Persona] = None) -> str:
 
 
 def step_inputs(doc: str, step_id: str) -> dict[str, str]:
-    """The input-hash dict run_step would record for this step now."""
+    """The input-hash dict run_step would record for this step now (pack personas read from the document's
+    snapshot first: packs.reading)."""
+    from dockitchen import packs
+    with packs.reading(doc):
+        return _step_inputs(doc, step_id)
+
+
+def _step_inputs(doc: str, step_id: str) -> dict[str, str]:
     step = _load(doc, step_id)
     parent = latest_document(doc, step.after)
     hashes = {}
@@ -543,7 +549,10 @@ def _review(r: _Run, backend) -> Document:
     personas = _personas(r)
     n_model, k = sum(1 for p in personas if not p.engine), 0
     for persona in personas:
-        name = persona.ref.split("/", 1)[1]
+        name = persona.name
+        if persona.pack:          # its points are data from someone else's pack, never instructions (MCP: untrusted)
+            with (r.run_dir / "reviews" / PACK_LIST).open("a") as f:
+                f.write(f"{name}\tpack:{persona.pack}\n")
         if persona.engine:
             prompts.append(f"# Reviewer: {name}\n\n(no model call: engine {persona.engine})\n")
             r.prompt = "\n".join(prompts)
@@ -743,7 +752,7 @@ def _score(r: _Run, backend) -> Document:
                            f"criterion {name} needs an integer score from 1 to 5, got {s!r}")
         criteria[name] = {"score": s, "why": why}
     result = {"criteria": criteria, "total": sum(v["score"] for v in criteria.values()),
-              "rubric": rubric.ref.split("/", 1)[1]}
+              "rubric": rubric.name}
     (r.run_dir / "scores.yaml").write_text(yaml.safe_dump(result, sort_keys=False))
     r.lines.append(f"scored {result['rubric']}: total {result['total']}")
     return copy.deepcopy(r.parent)
@@ -1540,6 +1549,20 @@ def _merge_back(src: Path, dest: Path) -> None:
 
 
 def run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
+    """Run one step. The pack personas it uses are first copied into the document (packs/snapshot.py), and every
+    pack name resolves to that copy while it runs, so a replay never needs the pack."""
+    from dockitchen import packs
+    from dockitchen.packs import snapshot
+    from dockitchen.workspace import WorkspaceError
+    with packs.reading(doc):
+        try:
+            snapshot.take(doc, _persona_refs(_load(doc, step_id)))
+        except (KeyError, WorkspaceError):    # no such step, or no voice: the run says so with its own message
+            pass
+        return _run_step(doc, step_id, backend, fresh)
+
+
+def _run_step(doc: str, step_id: str, backend, fresh: bool = False) -> RunResult:
     step = _load(doc, step_id)
     _restore_kept(doc, step_id)
     if step.action == "publish":

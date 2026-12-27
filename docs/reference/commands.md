@@ -749,6 +749,15 @@ network call. It prints each problem and exits 1, or prints `plugin <name>: ok` 
 could not be exercised (a destination with no contract settings cannot have its dry run checked); a note is not a
 failure. Without `--kind` it checks every kind that has a plugin of that name.
 
+### `dockitchen pack check`
+
+`dockitchen pack check <path>` runs the pack rules on a pack folder before it is shared: the allowlist of file types
+and paths, `dockitchen.pack.yaml` (its `format`, schema and `requires`), the contents list against the files, each
+template's keys and parts, each reviewer's header (no `web:`, no `model:`, a built-in `engine:`), and the size and
+file-count limits. It prints every problem, one per line naming its file, and exits 1; or prints `pack <name>: ok`
+and exits 0. Nothing is fetched, run or changed. `--json` prints `{path, name, ok, problems}`. See
+[the pack file](pack-file.md).
+
 ### `dockitchen publish`
 
 `dockitchen publish <doc> <step>` runs a publish step of a document (an id from `dockitchen status`; any other step is

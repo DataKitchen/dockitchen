@@ -29,6 +29,15 @@ class Persona:
     engine: str = ""
     # A reviewer whose header lines hold `model: <string>` (`anthropic:claude-sonnet-5-5`) is called with that model.
     model: str = ""
+    # The pack it comes from (`seo` for `seo:reviewers/seo-editor`), "" for a built-in or workspace persona. A pack
+    # persona never reads the web or picks its model, and its output is marked untrusted (packs/check.py).
+    pack: str = ""
+
+    @property
+    def name(self) -> str:
+        """The short name a review's file and its points carry: `skeptic`, or `seo.seo-editor` for a pack's."""
+        from dockitchen.packs.names import short
+        return short(self.ref)
 
 
 def writer_skill(ref: str) -> Path:
@@ -37,6 +46,9 @@ def writer_skill(ref: str) -> Path:
     too), but only when that layer's personas/ folder exists: a skills/ folder with no personas/ beside it (a
     workspace root holding the owner's own Claude skills) is not a voice. Nothing found: the missing personas path,
     so errors name it. check.py and references/ come from the folder holding the SKILL.md."""
+    from dockitchen.packs.names import split
+    if split(ref)[0]:                    # a pack's voice: its folder in the snapshot or the installed pack only
+        return find("personas", f"{ref}/SKILL.md")
     name = ref.split("/", 1)[1] if "/" in ref else ref
     for d in content_dirs("personas"):
         for p in (d / ref / "SKILL.md", *_skills_dirs(d, name)):
@@ -60,8 +72,11 @@ def writer_skills() -> dict[str, Path]:
 
 
 def load_persona(ref: str) -> Persona:
-    group = ref.split("/", 1)[0]
-    if group not in _KINDS or "/" not in ref:
+    from dockitchen.packs.check import ENGINES
+    from dockitchen.packs.names import split
+    pack, rest = split(ref)
+    group = rest.split("/", 1)[0]
+    if group not in _KINDS or "/" not in rest:
         raise FileNotFoundError(f"unknown persona ref {ref!r} under {content_dir('personas')}")
     kind = _KINDS[group]
     check_script = None
@@ -83,10 +98,15 @@ def load_persona(ref: str) -> Persona:
             raise FileNotFoundError(f"persona not found: {path}")
         text = path.read_text()
     head = _header(text) if kind == "reviewer" else {}
+    if pack:                             # the allowlist: no web, no model, a built-in engine, no check.py
+        head = {k: v for k, v in head.items() if k not in ("web", "model")}
+        if head.get("engine", "").lower() not in ("", *ENGINES):
+            raise FileNotFoundError(f"persona {ref}: engine {head['engine']!r} is not a built-in engine")
+        check_script = None
     return Persona(ref=ref, kind=kind, text=text, hash=sha(text), check_script=check_script,
                    sees_images=head.get("sees-images", "").lower() == "true",
                    web=head.get("web", "").lower() == "true", engine=head.get("engine", "").lower(),
-                   model=head.get("model", ""))
+                   model=head.get("model", ""), pack=pack or "")
 
 
 def _voice_references() -> tuple[str, ...]:
@@ -110,10 +130,17 @@ def _header(text: str) -> dict[str, str]:
     return out
 
 
+def qualify(name: str, group: str = "reviewers") -> str:
+    """A persona ref from a name in a list: `skeptic` -> `reviewers/skeptic`, `seo:seo-editor` ->
+    `seo:reviewers/seo-editor`."""
+    from dockitchen.packs.names import qualify as q
+    return q(name, group)
+
+
 def engine_of(name: str) -> str:
     """The engine of a reviewer by name ("" for a model reviewer or an unknown name)."""
     try:
-        return load_persona(name if "/" in name else f"reviewers/{name}").engine
+        return load_persona(qualify(name, "reviewers")).engine
     except FileNotFoundError:
         return ""
 

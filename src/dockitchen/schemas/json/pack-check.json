@@ -1,0 +1,55 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "pack check",
+ "description": "`dockitchen pack check <path> --json`: run the pack rules on a folder (exit 1 on a problem).",
+ "type": "object",
+ "properties": {
+  "code": {
+   "enum": [
+    0,
+    1
+   ],
+   "description": "0 the pack would load, 1 a problem"
+  },
+  "lines": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "the text the command would have printed, one string per line"
+  },
+  "warnings": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "path": {
+   "type": "string",
+   "description": "the folder checked"
+  },
+  "name": {
+   "type": "string",
+   "description": "the pack's name from its dockitchen.pack.yaml (empty when it has none)"
+  },
+  "ok": {
+   "type": "boolean"
+  },
+  "problems": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "every problem, one per entry, each naming its file"
+  }
+ },
+ "required": [
+  "code",
+  "lines",
+  "warnings",
+  "path",
+  "name",
+  "ok",
+  "problems"
+ ]
+}

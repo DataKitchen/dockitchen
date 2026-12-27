@@ -117,8 +117,9 @@ def recorded_answers(doc_root: Path, plan_steps: list[str], steps: dict, keep: f
         if st.action == "plugin":
             out += plugin_answers(run)
         elif st.action == "review":
-            names = [r.split("/", 1)[1] for r in _persona_refs(st)]
-            out += _review_outputs(run, [n for n in names if not engine_of(n)])
+            from dockitchen.packs.names import short
+            refs = _persona_refs(st)
+            out += _review_outputs(run, [short(r) for r in refs if not engine_of(r)])
         elif (run / "output.md").is_file():
             text = (run / "output.md").read_text()
             out += _judge_outputs(text) if st.action == "judge" else [text]

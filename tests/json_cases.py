@@ -359,6 +359,18 @@ def _leaks_case(f: Fixture) -> list[str]:
     return ["leaks", str(f.root), "--words-file", str(words), "--json"]
 
 
+def _pack_check_case(f: Fixture) -> list[str]:
+    """0.7 (P10): a small pack folder with one reviewer and a stray script, so the check has a problem (exit 1)."""
+    d = f.root.parent / "seo-pack"
+    (d / "personas" / "reviewers").mkdir(parents=True)
+    (d / "dockitchen.pack.yaml").write_text("format: 1\nname: seo\nsummary: An SEO reviewer.\nlicence: CC-BY-4.0\n"
+                                            "maintainer: test-person\nrequires: dockitchen >=0.6\n"
+                                            "contents:\n  reviewers: [seo-editor]\n")
+    (d / "personas" / "reviewers" / "seo-editor.md").write_text("You review for search.\n")
+    (d / "run.py").write_text("print('no')\n")
+    return ["pack", "check", str(d), "--json"]
+
+
 def _check_writer_case(f: Fixture) -> list[str]:
     """Step 2.6, Task 35: the document is a team document and an unsigned commit changes its seed, so the range has
     one finding (warn-only: exit 0)."""
@@ -447,6 +459,7 @@ CASES.update({
     "workspace use": lambda f: ["workspace", "use", "cases", "--json"],
     "workspace remove": lambda f: ["workspace", "remove", "cases", "--json"],
     "plugin check": lambda f: ["plugin", "check", "file", "--json"],
+    "pack check": _pack_check_case,
     "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
 })
 

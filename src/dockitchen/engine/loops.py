@@ -69,7 +69,7 @@ class Target:
 
 
 _AI = re.compile(r"ai_score\s*<\s*(\d+(?:\.\d+)?|\.\d+)")
-_SCORE = re.compile(r"score\s*>=\s*(\d+(?:\.\d+)?)(?::([a-z0-9-]+))?")
+_SCORE = re.compile(r"score\s*>=\s*(\d+(?:\.\d+)?)(?::((?:[a-z][a-z0-9-]{0,38}[a-z0-9]:)?[a-z0-9-]+))?")   # a pack's rubric: seo:clarity
 
 
 def parse_until(text: str) -> Target:

@@ -128,6 +128,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `org fetch` | `org-fetch.json` | `rev` |
 | `org status` | `org-status.json` | `name`, `repo`, `rev`, `path`, `root`, `override`, `head`, `warning`, `error`, `shadowed` |
 | `org update` | `org-update.json` | `rev` |
+| `pack check` | `pack-check.json` | `path`, `name`, `ok`, `problems` |
 | `plugin check` | `plugin-check.json` | `name`, `problems`, `notes` |
 | `plugins` | `plugins.json` | `plugins`, `shadowed`, `refused` |
 | `prune` | `prune.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |

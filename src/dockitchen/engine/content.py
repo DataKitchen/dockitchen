@@ -97,7 +97,14 @@ def content_dirs(kind: Kind) -> tuple[Path, ...]:
 
 
 def find(kind: Kind, rel: str | Path) -> Path:
-    """The first layer's `rel` that exists, else the first layer's path (missing stays missing)."""
+    """The first layer's `rel` that exists, else the first layer's path (missing stays missing). A pack name
+    (`seo:reviewers/x.md`) is never in a layer: it is the document's snapshot or the installed pack's file
+    (dockitchen.packs.file)."""
+    if isinstance(rel, str) and ":" in rel:
+        from dockitchen import packs
+        from dockitchen.packs import names
+        if names.pack_of(rel):
+            return packs.file(kind, rel)
     dirs = content_dirs(kind)
     for d in dirs:
         p = d / rel

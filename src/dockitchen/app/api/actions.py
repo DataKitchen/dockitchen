@@ -367,7 +367,8 @@ def _fix_text(doc: str, label: str, problems: list[str]) -> str:
     snap = tl.read_snapshot(doc)
     for st in (snap.template.get("steps") or []) if snap is not None else []:
         if st.get("when") == "shape-fails" and st.get("body"):
-            f = tl.snapshot_dir(doc) / "files" / str(st["body"])
+            from dockitchen.packs.names import to_path
+            f = tl.snapshot_dir(doc) / "files" / to_path(str(st["body"]))      # a pack's part: @<pack>/...
             if f.is_file():
                 lines += ["", f.read_text().strip()]
             break
