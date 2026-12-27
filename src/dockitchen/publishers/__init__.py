@@ -1,7 +1,7 @@
 """Pluggable publishers (destinations): the final step of a document build.
 
-A destination implements `base.Destination` (`validate`, `preview`, `publish`). Five ship with the product: `file`,
-`command`, `webhook`, `website` and `local-site` (bundled, registered with the plugin registry). The workspace or its org pack can add more:
+A destination implements `base.Destination` (`validate`, `preview`, `publish`). Six ship with the product: `file`,
+`command`, `webhook`, `website`, `local-site` and `wordpress` (0.7 P5) (bundled, registered with the plugin registry). The workspace or its org pack can add more:
 `publishers: {name: path}` names a Python file that defines a function `name(doc, settings) -> PublishResult` (kept as
 it was; it is wrapped in `LegacyFunction`; a function `unpublish(doc, settings, record)` in the same file makes it
 one that can unpublish, 0.5.2), and a `plugins:` manifest with `kind: destination` and `module:` names a
@@ -26,7 +26,7 @@ from .base import Destination, LegacyFunction, PublishResult
 
 __all__ = ["Destination", "LegacyFunction", "PublishResult", "get_publisher", "register"]
 
-NAMES = ("file", "command", "webhook", "website", "local-site")
+NAMES = ("file", "command", "webhook", "website", "local-site", "wordpress")
 
 
 def _package_for(folder: Path) -> str:

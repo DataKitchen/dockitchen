@@ -1,0 +1,8 @@
+# A wrong application password: WordPress answers 401 incorrect_password.
+- request:
+    method: POST
+    url: https://blog.example.com/wp-json/wp/v2/posts
+  response:
+    status: 401
+    json: {code: incorrect_password, message: "The provided password is an invalid application password.",
+           data: {status: 401}}

@@ -91,6 +91,13 @@
       "why": "built in"
     },
     {
+      "kind": "destination",
+      "name": "wordpress",
+      "source": "bundled",
+      "api_version": 1,
+      "api": ""
+    },
+    {
       "kind": "image_maker",
       "name": "none",
       "source": "bundled",

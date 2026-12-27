@@ -1,0 +1,7 @@
+# Unpublish with unpublish: delete: force=true deletes the post for good.
+- request:
+    method: DELETE
+    url: https://blog.example.com/wp-json/wp/v2/posts/41?force=true
+  response:
+    status: 200
+    json: {deleted: true, previous: {id: 41, status: publish}}

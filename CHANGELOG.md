@@ -46,6 +46,15 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   retries rate limits, and redacts the secret from every error. The post's record (service, id, draft URL, live URL,
   status, step) is kept in published.json, so publishing again updates that post and Unpublish takes it down; the
   publish result carries the draft URL. The `webhook` destination is built on it.
+- New: **WordPress, built in** (0.7 P5). A destination file with `how: wordpress` publishes to a WordPress site
+  through its REST API, signing in with an application password (`user` in the file, the password in a `PUBLISH_*`
+  secret). It makes a draft unless a person publishes live, uploads the document's images to the media library and
+  points the post at them, changes the same post when you publish again, and Unpublish moves it to the trash
+  (`unpublish: draft` or `delete` to do otherwise). The record carries the post's editor link. A bad login, a site
+  with no REST API and Plain permalinks each fail with what to fix; `rest_route: true` serves a site with Plain
+  permalinks. Tested against recorded REST API answers in CI (`dockitchen plugin check wordpress` replays one too)
+  and written to run against a local WordPress in Docker (`DOCKITCHEN_E2E_DOCKER=1`), not against a real account.
+  See [Publish to WordPress](docs/how-to/publish-to-wordpress.md).
 
 ## 0.6.5 (2026-12-27)
 
