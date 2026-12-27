@@ -298,8 +298,11 @@ DocKitchen does the rest, whoever wrote the notifier: it reads the URL from the 
 without following redirects, and keeps every part of the URL out of messages. The notifier never sees the URL. A
 notifier that raises, or returns anything but a JSON object, makes that rule's send fail with a warning, like any
 failed send. The built-in `slack` sends `{"text": ...}` with Slack's `<...>` markup escaped; `webhook` sends the
-payload. A rule's `kind` may name a built-in or an installed notifier; anything else is refused when the workspace
-file (or a server's config) loads.
+payload. A rule's `kind` may name a built-in or an installed notifier. Kinds are checked by name only, and nothing
+is imported to check them. A workspace file loads with any well-formed name. A rule whose notifier is unknown or
+blocked sends nothing: each send warns, and `dockitchen doctor` and `dockitchen plugins` name the rule. In a server's
+own config, the kind must be a built-in or an installed plugin that the config's `plugins: allow:` names, or the
+config does not load.
 
 ## Backend
 

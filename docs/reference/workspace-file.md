@@ -361,7 +361,8 @@ A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <na
 `request` (a comment with assignees), `mention` (a comment naming someone with `@name`), `publish` and
 `publish_failed`. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
 payload. `kind` names a notifier plugin: `slack` and `webhook` are built in, and an installed package can add one (see
-[the plugin API](plugin-api.md#notifier)). The URL comes only from the key `secret` names (an environment variable or
+[the plugin API](plugin-api.md#notifier)). Any well-formed name loads; a rule whose notifier is unknown or blocked
+sends nothing, and `dockitchen doctor` and `dockitchen plugins` name it. The URL comes only from the key `secret` names (an environment variable or
 keychain entry); a `url`, `webhook` or `webhook_url` key, or a URL as the secret's name, is refused. Messages name a
 rule by its secret and never show the URL. The webhook payload is `{event, doc, step, by, text}` plus `comment` or
 `publish`; `publish.target` is the publisher's name for a publish step run by hand and the destination's name for a

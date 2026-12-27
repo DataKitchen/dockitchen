@@ -48,6 +48,8 @@ EVENTS = ("request", "mention", "publish", "publish_failed",
           # a server's job took a published document off its destination (0.5.2)
           "unpublished")
 KINDS = ("slack", "webhook")       # the bundled notifiers; a rule may also name an installed one (kinds())
+PLUGIN_GROUP = "dockitchen.plugins"     # registry.GROUP
+KIND_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")      # a well-formed notifier (plugin) name
 TIMEOUT = 10
 ENV_OFF = "DOCKITCHEN_NOTIFY"
 URL_KEYS = ("url", "webhook", "webhook_url")
@@ -94,15 +96,31 @@ def register() -> None:
             registry.register_bundled("notifier", cls.name, cls)
 
 
-def kinds() -> tuple[str, ...]:
-    """The notifier names a rule may give: the bundled ones, then installed ones (entry points). A workspace's
-    `plugins:` map holds no notifiers (registry.MANIFEST_KINDS), so this never reads the workspace that is loading."""
+def installed_names(allow_entries=None, *, use_env: bool = True) -> tuple[str, ...]:
+    """The names of the installed plugins (entry points in the `dockitchen.plugins` group) that the allowlist lets run,
+    read from package metadata: nothing is imported, so no package's import-time code runs. The allowlist is the one
+    in force in this process (DOCKITCHEN_PLUGINS_ALLOW), or with `use_env=False` a server config's `plugins: allow:`
+    entries (`allow_entries`; None: no allowlist). An entry point's kind is not known without importing it, so a name
+    here may turn out not to be a notifier: sending says so (a warning), and so do `doctor` and `dockitchen plugins`."""
+    import importlib.metadata
+    from dockitchen.plugins import allow
+    if use_env:
+        environ = os.environ
+    else:
+        value = allow.env_value(allow_entries)
+        environ = {} if value is None else {allow.ENV: value}
     try:
-        from dockitchen.plugins import registry
-        found, _ = registry._entry_points()
-    except Exception:  # noqa: BLE001 - a broken install leaves the bundled ones
-        return KINDS
-    return KINDS + tuple(sorted({p.name for p in found if p.kind == "notifier" and p.name not in KINDS}))
+        eps = list(importlib.metadata.entry_points(group=PLUGIN_GROUP))
+    except Exception:  # noqa: BLE001 - a broken install has no installed names
+        return ()
+    return tuple(sorted({ep.name for ep in eps
+                         if allow.refusal(ep.name, getattr(getattr(ep, "dist", None), "version", None), environ) is None}))
+
+
+def kinds(allow_entries=None, *, use_env: bool = True) -> tuple[str, ...]:
+    """The notifier names a rule may give, judged by name only (installed_names: nothing is imported): the bundled
+    ones, then the installed plugins the allowlist lets run."""
+    return KINDS + tuple(n for n in installed_names(allow_entries, use_env=use_env) if n not in KINDS)
 
 
 def notifier(kind: str):
@@ -160,7 +178,7 @@ def scrub_error(text: str) -> str:
     return _HOST_PATH.sub(r"\1/***", _SCP_URL.sub(r"\1:***", scrub(text)))
 
 
-def _rule(n: int, item, src: str = FILE) -> Rule:
+def _rule(n: int, item, src: str = FILE, known: tuple[str, ...] | None = None) -> Rule:
     where = f"{src}: notify entry {n}"
     if not isinstance(item, dict):
         raise WorkspaceError(f"{where} must be a mapping of on, kind and secret")
@@ -181,8 +199,12 @@ def _rule(n: int, item, src: str = FILE) -> Rule:
     if bad:
         raise WorkspaceError(f"{where}: unknown event {_echo(bad[0])}; one of {', '.join(EVENTS)}")
     kind = item.get("kind")
-    if kind not in KINDS and (not isinstance(kind, str) or kind not in kinds()):
-        raise WorkspaceError(f"{where}: kind must be {' or '.join(kinds())}")
+    if not isinstance(kind, str) or not KIND_RE.match(kind):
+        raise WorkspaceError(f"{where}: kind must be a notifier's name, such as slack or webhook (letters, digits, "
+                             f"_ . -)")
+    if known is not None and kind not in known:
+        raise WorkspaceError(f"{where}: kind {_echo(kind)} is not a notifier this server runs: one of "
+                             f"{', '.join(known)}; an installed notifier must be named in plugins: allow:")
     secret = item.get("secret")
     if not isinstance(secret, str) or not secret.strip():
         raise WorkspaceError(f"{where} needs secret: the name of the key that holds the URL")
@@ -195,16 +217,42 @@ def _rule(n: int, item, src: str = FILE) -> Rule:
     return Rule(on=tuple(dict.fromkeys(on)), kind=kind, secret=secret.strip())
 
 
-def rules_from(value, src: str = FILE) -> tuple[Rule, ...]:
+def rules_from(value, src: str = FILE, known: tuple[str, ...] | None = None) -> tuple[Rule, ...]:
     """A `notify:` (the workspace file's, or a server config's: `src` names the file in messages) as rules (() when
-    absent). WorkspaceError for anything else than a list of `{on, kind, secret}`, an unknown event or kind, a missing
-    secret, or a URL in the file. No message shows a value that could be the URL. `on` may be the key `"on"` or the
-    boolean true, which is what YAML 1.1 makes of a bare `on:`; a rule with both is refused."""
+    absent). WorkspaceError for anything else than a list of `{on, kind, secret}`, an unknown event, a malformed kind,
+    a missing secret, or a URL in the file. No message shows a value that could be the URL. `on` may be the key `"on"`
+    or the boolean true, which is what YAML 1.1 makes of a bare `on:`; a rule with both is refused.
+
+    A kind is checked by name only and nothing is imported (0.7): with `known` (a server config: kinds()) it must be
+    one of those names; without (a workspace file, and every rule read again to send) any well-formed name is
+    accepted, and an unknown or blocked notifier is reported per rule when sending (a warning), by `doctor` and by
+    `dockitchen plugins` (rule_problems)."""
     if value is None:
         return ()
     if not isinstance(value, list):
         raise WorkspaceError(f"{src}: notify must be a list of {{on, kind, secret}} entries")
-    return tuple(_rule(n, item, src) for n, item in enumerate(value, 1))
+    return tuple(_rule(n, item, src, known) for n, item in enumerate(value, 1))
+
+
+def rule_refusals(rules) -> list[tuple[int, Rule, str]]:
+    """(entry number, rule, why) for each rule whose kind names no notifier this process may run (unknown, blocked by
+    the allowlist, broken, or not a notifier). Finding a notifier imports the installed plugins the allowlist in force
+    lets run: call this only once that allowlist is set (doctor, dockitchen plugins), never while a config loads."""
+    from dockitchen.plugins import registry
+    out = []
+    for n, r in enumerate(rules, 1):
+        try:
+            registry.find("notifier", r.kind)
+        except registry.PluginError as e:
+            out.append((n, r, e.reason))
+    return out
+
+
+def rule_problems(rules, src: str = FILE) -> list[str]:
+    """rule_refusals as one line each, for `doctor`."""
+    where = "the workspace file" if src == FILE else src
+    return [f"notify entry {n} in {where} (secret {r.secret}): no notifier {r.kind}: {why}; its notifications are "
+            f"not sent" for n, r, why in rule_refusals(rules)]
 
 
 # -- messages -------------------------------------------------------------------------------------------------------

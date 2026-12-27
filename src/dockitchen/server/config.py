@@ -375,13 +375,16 @@ def _allow_private(raw: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _notify(raw: Any, src: str) -> tuple[Mapping[str, Any], ...]:
+def _notify(raw: Any, src: str, allow_entries: tuple[str, ...] | None = None) -> tuple[Mapping[str, Any], ...]:
     """`notify:` checked when the config loads, so a bad rule stops the start instead of an alert never being sent.
-    The entries are kept as written; whoever sends reads them with `notify.rules_from`."""
+    A rule's kind must be a bundled notifier or an installed plugin this config's allowlist (`allow_entries`, as
+    plugins_allow gives it) lets run, judged by name from package metadata: nothing is imported while the config
+    loads, before the allowlist is in force (0.7). The entries are kept as written; whoever sends reads them with
+    `notify.rules_from`."""
     from dockitchen import notify
     from dockitchen.workspace import WorkspaceError
     try:
-        notify.rules_from(raw, src=src)
+        notify.rules_from(raw, src=src, known=notify.kinds(allow_entries, use_env=False))
     except WorkspaceError as e:
         raise ValueError(str(e)) from None
     return tuple(dict(n) for n in (raw or ()))
@@ -436,9 +439,11 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
     proxy = data.get("trusted_proxy") or None
     if not public_url and single_user and is_loopback(host) and not proxy and not proxies:
         public_url = f"http://127.0.0.1:{port}"
-    notify = _notify(data.get("notify"), str(path or "the server config"))
     from dockitchen.plugins import allow
     plugins = allow.from_config(data.get("plugins")) if "plugins" in data else None
+    laptop = _bool(data.get("laptop", False))
+    allow_entries = plugins if plugins is not None else (None if laptop else ())     # plugins_allow, before the cfg
+    notify = _notify(data.get("notify"), str(path or "the server config"), allow_entries)
     return ServerConfig(
         instance=instance, state_dir=state_dir, workspace=workspace, host=host, port=port,
         single_user=single_user, public_url=public_url, database_url=data.get("database_url") or None,
@@ -448,7 +453,7 @@ def load(args: argparse.Namespace, environ: Mapping[str, str] = os.environ) -> S
         models=_models(data.get("models")), signin=_signin(data.get("signin")),
         ci=_ci(data.get("ci")), publish=_publish(data.get("publish")),
         notify=notify, registration_per_hour=reg, code_approval=_code_approval(data.get("code_approval")),
-        laptop=_bool(data.get("laptop", False)),
+        laptop=laptop,
         config_path=Path(path).expanduser().resolve() if path else None,
         welcome=_bool(data.get("welcome", True)),
         plugins=plugins,
