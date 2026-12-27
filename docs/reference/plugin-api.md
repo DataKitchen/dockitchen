@@ -45,7 +45,9 @@ DocKitchen process imports, so it comes only as an installed package or built in
 those kinds is refused.
 
 For destinations, a name in the older `publishers:` map wins over the `plugins:` manifests; `dockitchen plugins` lists
-it as `destination <name> publishers:<path>` and the plugin it beats as shadowed.
+it as `destination <name> publishers:<path>` and the plugin it beats as shadowed. A map entry named like a built-in
+destination is refused, as a clashing plugin is (0.7): the built-in wins, and the entry is listed under `refused:`
+with "rename it".
 
 A plugin that fails to load (a bad manifest, a plugin API outside its range, an import error) never blocks a valid one
 of the same name further down: the lower one is used and the broken one is listed under `refused:`. If nothing valid

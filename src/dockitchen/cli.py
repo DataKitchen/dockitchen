@@ -266,12 +266,15 @@ def first_run_offer() -> int | None:
 
 def _with_publishers_map(won: list, lost: list) -> tuple[list, list]:
     """A `publishers:` map entry (workspace or pack) wins over every destination plugin of its name at publish time
-    (publishers.get_publisher, Ruling T8a): list it as `publishers:<path>` and the registry's winner as shadowed."""
+    (publishers.get_publisher, Ruling T8a), except a built-in, which always wins (0.7, decision B: the entry is listed
+    as refused, publishers.map_clashes): list it as `publishers:<path>` and the registry's winner as shadowed."""
+    from dockitchen import publishers
     from dockitchen.plugins import registry
     from dockitchen.workspace import current
     s = current()
+    clash = {e.name for e in publishers.map_clashes()}
     legacy = {name: registry.Plugin(name, "destination", registry.API_VERSION, f"publishers:{path}", None)
-              for name, path in (s.publishers if s is not None else {}).items()}
+              for name, path in (s.publishers if s is not None else {}).items() if name not in clash}
     if not legacy:
         return won, lost
     out, extra = [], []
@@ -311,7 +314,8 @@ def _plugins(argv: list[str]) -> int:
             os.environ[allow.ENV] = value
         registry._reset()
     won, lost = _with_publishers_map(registry.all_plugins(), registry.shadowed())
-    bad = [e for e in registry.refused() if not isinstance(e, registry.PluginBlocked)]
+    from dockitchen import publishers
+    bad = [e for e in registry.refused() if not isinstance(e, registry.PluginBlocked)] + publishers.map_clashes()
     blocked = [e for e in registry.refused() if isinstance(e, registry.PluginBlocked)]
     if args.json:
         row = lambda p: {"kind": p.kind, "name": p.name, "source": p.source, "api_version": p.api_version,  # noqa: E731

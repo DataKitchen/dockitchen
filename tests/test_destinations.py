@@ -64,16 +64,32 @@ def test_bundled_destinations_are_registered_and_satisfy_the_interface():
 def test_legacy_pack_function_wins_by_name(engine_env, tmp_path):
     pub = engine_env / "pubs"
     pub.mkdir()
-    (pub / "file.py").write_text("from dockitchen.publishers import PublishResult\n\n\n"
-                                 "def file(doc, settings):\n    return PublishResult('mine', {'x': 1})\n")
+    (pub / "mine.py").write_text("from dockitchen.publishers import PublishResult\n\n\n"
+                                 "def mine(doc, settings):\n    return PublishResult('mine', {'x': 1})\n")
+    ws = yaml.safe_load((engine_env / workspace.FILE).read_text())
+    ws["publishers"]["mine"] = "pubs/mine.py"
+    (engine_env / workspace.FILE).write_text(yaml.safe_dump(ws))
+    workspace._load.cache_clear()
+    d = get_publisher("mine")
+    assert isinstance(d, LegacyFunction)
+    assert d.publish(None, {}).record == {"x": 1}
+    assert d.validate({}) == []
+
+
+def test_a_publishers_map_entry_named_like_a_built_in_is_refused(engine_env, capsys):
+    """0.7 (decision B): a built-in always wins, also over the old `publishers:` map; the publish warns "rename it"."""
+    pub = engine_env / "pubs"
+    pub.mkdir(exist_ok=True)
+    (pub / "file.py").write_text("def file(doc, settings):\n    raise AssertionError('never used')\n")
     ws = yaml.safe_load((engine_env / workspace.FILE).read_text())
     ws["publishers"]["file"] = "pubs/file.py"
     (engine_env / workspace.FILE).write_text(yaml.safe_dump(ws))
     workspace._load.cache_clear()
     d = get_publisher("file")
-    assert isinstance(d, LegacyFunction)
-    assert d.publish(None, {}).record == {"x": 1}
-    assert d.validate({}) == []
+    assert not isinstance(d, LegacyFunction)
+    assert "rename it" in capsys.readouterr().err
+    from dockitchen import publishers
+    assert [(e.name, e.kind) for e in publishers.map_clashes()] == [("file", "destination")]
 
 
 def test_legacy_function_dry_run_does_not_call_it():

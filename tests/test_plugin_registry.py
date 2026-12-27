@@ -239,8 +239,8 @@ def test_refusal_of_other_kind_does_not_block(monkeypatch):
 
 @pytest.mark.trust_gate
 def test_plugins_command_shows_a_publishers_map_entry_winning(tmp_workspace, capsys):
-    """I5 (Review Focus 1): a `publishers:` map entry wins at publish time (Ruling T8a), so `dockitchen plugins` shows
-    it as the destination and the same-named registry plugin as shadowed by it; a map-only name is listed too."""
+    """I5 (Review Focus 1): a `publishers:` map entry wins over a plugin at publish time (Ruling T8a); a map-only name
+    is listed too. 0.7 (decision B): a map entry named like a built-in is refused, "rename it", and the built-in wins."""
     root = tmp_workspace(publishers={"file": "pub.py", "blog": "pub.py"})
     (root / "pub.py").write_text("def file(doc, text, settings):\n    pass\n\ndef blog(doc, text, settings):\n    pass\n")
     registry.register_bundled("destination", "file", object())
@@ -250,12 +250,15 @@ def test_plugins_command_shows_a_publishers_map_entry_winning(tmp_workspace, cap
     assert cli.main(["plugins"]) == 0
     out = capsys.readouterr().out.splitlines()
     why = "(allowed: workspace code; runs once a person approves it, as code_approval: ask says)"
-    assert f"destination file {pub}  {why}" in out and f"destination blog {pub}  {why}" in out
+    assert f"destination blog {pub}  {why}" in out
     assert "destination webhook bundled  (allowed: built in)" in out
-    assert not any(line.startswith("destination file bundled") for line in out)
-    assert f"  destination file bundled (shadowed by {pub})" in out
+    assert "destination file bundled  (allowed: built in)" in out
+    assert not any(line.startswith(f"destination file {pub}") for line in out)
+    refused = [line for line in out if line.startswith(f"  destination file {pub}: ")]
+    assert refused and "rename it" in refused[0] and "built-in always wins" in refused[0]
     assert cli.main(["plugins", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert {"kind": "destination", "name": "file", "source": pub, "api_version": API_VERSION, "api": "",
+    assert {"kind": "destination", "name": "blog", "source": pub, "api_version": API_VERSION, "api": "",
             "allowed": True, "why": why[len("(allowed: "):-1]} in data["plugins"]
-    assert [(s["source"], s["shadows"]["source"]) for s in data["shadowed"]] == [(pub, "bundled")]
+    assert data["shadowed"] == []
+    assert [(r["name"], r["source"]) for r in data["refused"]] == [("file", pub)]

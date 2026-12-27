@@ -751,8 +751,9 @@ image_maker, notifier) that won, one `<kind> <name> <source>  (allowed: <why>)` 
 plugins that lost to a higher one of the same kind and name, a `blocked:` block lists installed plugins the server's
 allowlist stops (never imported), and a `refused:` block lists plugins that failed to load or clashed with a built-in,
 with the reason. A built-in always wins a name clash; among the rest, workspace, then pack, then entry point. A
-destination named in the older `publishers:` map wins at publish time and is listed with the source
-`publishers:<path>`; the registry plugin it beats is listed under `shadowed:`. `--config` judges installed plugins by
+destination named in the older `publishers:` map wins over a plugin at publish time and is listed with the source
+`publishers:<path>`; the registry plugin it beats is listed under `shadowed:`. A map entry named like a built-in
+destination is refused (listed under `refused:`, "rename it"; 0.7): the built-in is used, and a publish to it warns. `--config` judges installed plugins by
 that server config's `plugins: allow:` (exit 2 when the config is bad). `--json` prints
 `{plugins, shadowed, blocked, refused}`; a plugin row has `kind`, `name`, `source`, `api_version`, `api` (the plugin
 API range it declared), `allowed` and `why`. See [the plugin API](plugin-api.md).

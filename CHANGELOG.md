@@ -116,6 +116,10 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   `dockitchen publish` and `dockitchen unpublish` run at a terminal ask `Publish <doc> live to <label>?` or `Take <doc>
   off <label>? It is live there.` again (0.6.5 had stopped asking); a no stops with exit 2. `--yes` answers for a
   script. Agents with no terminal, the server and its jobs still publish live as 0.6.5 allows.
+- Changed: **a built-in destination also wins over the old `publishers:` map.** A `publishers:` entry named like a
+  built-in (`file`, `webhook`, `website`, ...) used to replace it at publish time; it is now refused, as a clashing
+  plugin is: `dockitchen plugins` lists it under `refused:` with "rename it", and a publish to that name uses the
+  built-in and warns. Rename such an entry and the destination file's `how:`.
 
 ## 0.6.5 (2026-12-27)
 

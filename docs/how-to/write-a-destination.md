@@ -191,7 +191,7 @@ A package can ship a destination through the `dockitchen.plugins` entry-point gr
 defines `KIND = "destination"`, `NAME`, `API_VERSION = 1` and `DESTINATION`. The older `publishers: {name: file.py}`
 map still works (a function `name(doc, settings) -> PublishResult`); a name in that map wins over a `plugins:`
 manifest of the same name. Don't name a destination after a built-in (`file`, `command`, `webhook`, `website`,
-`local-site`, `wordpress`): a built-in always wins, and the plugin is refused. On a server, an installed package runs only when the
+`local-site`, `wordpress`): a built-in always wins, and the plugin, or the `publishers:` entry (0.7), is refused. On a server, an installed package runs only when the
 server config's `plugins: allow:` names it.
 
 ## Check it

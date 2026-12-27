@@ -89,14 +89,39 @@ def _from_plugin(plugin) -> Destination:
     return obj
 
 
-def get_publisher(name: str) -> Destination:
-    """The destination `name`: a function `name` in the file the `publishers:` map names for it (wrapped, so it
-    publishes as it always did), else the registry's destination of that name (a `plugins:` manifest, an entry point,
-    or a bundled one). ValueError when there is none."""
+def _builtin(name: str) -> bool:
+    from dockitchen.plugins import registry
+    registry.all_plugins("destination")          # registers the bundled ones
+    return ("destination", name) in registry._bundled
+
+
+def map_clashes() -> list:
+    """The `publishers:` map entries named like a built-in destination (0.7, decision B): refused, as P2 refuses a
+    plugin that clashes with a built-in; the built-in is used. registry.PluginError rows for `dockitchen plugins`."""
     from dockitchen.plugins import registry
     from dockitchen.workspace import current
     s = current()
     known = dict(s.publishers) if s is not None else {}
+    return [registry.PluginError(n, f"a built-in destination named {n} ships with DocKitchen and a built-in always "
+                                    f"wins a name clash; this publishers: entry is not used: rename it (the map key "
+                                    f"and its function) and the destination file's how:",
+                                 "destination", f"publishers:{path}")
+            for n, path in sorted(known.items()) if _builtin(n)]
+
+
+def get_publisher(name: str) -> Destination:
+    """The destination `name`: a function `name` in the file the `publishers:` map names for it (wrapped, so it
+    publishes as it always did), else the registry's destination of that name (a `plugins:` manifest, an entry point,
+    or a bundled one). A map entry named like a built-in is refused (0.7, decision B): the built-in wins, and a warning
+    says to rename the entry. ValueError when there is none."""
+    from dockitchen.plugins import registry
+    from dockitchen.workspace import current
+    s = current()
+    known = dict(s.publishers) if s is not None else {}
+    if name in known and _builtin(name):
+        why = next((e.reason for e in map_clashes() if e.name == name), "")
+        print(f"warning: publishers: {name}: {why}", file=sys.stderr)
+        known.pop(name)
     if name in known:
         mod = _load(known[name])
         fn = getattr(mod, name, None)
