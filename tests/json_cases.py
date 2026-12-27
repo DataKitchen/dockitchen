@@ -587,10 +587,12 @@ def _comment_reopen_case(f: Fixture) -> list[str]:
     return ["comment", "reopen", DOC, cid, "--hint", "Keep the first sentence.", "--json"]
 
 def _human_review_case(f: Fixture) -> list[str]:
-    """0.7: a review request for `site`, then its asker (pat) cancels it (no server needed for that)."""
-    cid = _json(["comment", "add", DOC, "--body", "Please read it.", "--request", "--assign", "sam", "--review",
-                 "--to", "site", "--set", "slug=alpha"], f)["comment"]["id"]
-    return ["human-review", DOC, cid, "cancel", "--json"]
+    """0.7: sam asks pat for a review of `blog`, and pat (the case's person) accepts the version read (no server: the
+    web-app-only rule is a team server's). It makes a step, so the step line and `path` follow."""
+    out = _must(["comment", "add", DOC, "--body", "Please read it.", "--request", "--assign", "pat", "--review",
+                 "--to", "blog", "--set", "slug=alpha", "--json"], {**f.env, "DOCKITCHEN_USER": "sam"}, f.root)
+    cid = json.loads(out)["comment"]["id"]
+    return ["human-review", DOC, cid, "accept", "--version", "s001", "--json"]
 
 
 CASES["human-review"] = _human_review_case
