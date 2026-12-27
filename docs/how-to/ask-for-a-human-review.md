@@ -53,7 +53,7 @@ A draft never needs a yes. Publishing with `draft: true` goes ahead while a revi
 ## Make a destination always need a yes
 
 Add `requires_acceptance: true` to the destination's file (see
-[Document files](../reference/document-files.md#publish_requestsidyaml)). Every live publish to that destination then
+[Document files](../reference/document-files.md)). Every live publish to that destination then
 needs a yes for the version being published. Other destinations are unchanged.
 
 ## Set your Slack member ID
