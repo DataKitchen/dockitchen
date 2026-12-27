@@ -562,15 +562,14 @@ def _unapproved(publisher: str, settings: dict) -> list:
     import os
     from pathlib import Path
     from dockitchen import trust
-    from dockitchen.workspace import current
+    from dockitchen.publishers import map_entry
     if (os.environ.get(trust.ENV) or "").strip().lower() == "all":
         return []
     items = []
-    ws = current()
-    known = dict(ws.publishers) if ws is not None else {}
     try:
-        if publisher in known:
-            items = trust.destination_file_items(known[publisher])
+        path = map_entry(publisher)          # a map entry named like a built-in is never used (decision B)
+        if path is not None:
+            items = trust.destination_file_items(path)
         elif publisher == "command" and isinstance(settings.get("argv"), list) and settings["argv"] \
                 and all(isinstance(a, str) for a in settings["argv"]):
             items = [trust.command_destination_item(settings["argv"], settings)]

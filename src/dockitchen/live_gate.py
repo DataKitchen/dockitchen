@@ -226,12 +226,11 @@ def can_draft(publisher: str) -> bool:
     says it can with `DRAFTS = True` in its file (a `publishers:` function's module, read as text, never run), `drafts:
     true` in its plugin manifest, or a `drafts = True` attribute on an installed destination. Anything that cannot be
     judged cannot."""
-    from dockitchen.workspace import current
+    from dockitchen.publishers import map_entry
     try:
-        s = current()
-        known = dict(s.publishers) if s is not None else {}
-        if publisher in known:
-            return _declares_drafts(Path(known[publisher]))
+        path = map_entry(publisher)          # a map entry named like a built-in is never used (decision B)
+        if path is not None:
+            return _declares_drafts(path)
         from dockitchen.plugins import registry
         obj = registry.find("destination", publisher).obj
         if isinstance(obj, dict):
@@ -270,10 +269,9 @@ def live_page(publisher: str, document, settings: dict) -> str | None:
     says where it writes: `live_page`); else None. This catches a page another version made live under the slug a
     publish names, which published.json's key for this publish does not show. A workspace's own publisher file is
     never run to ask."""
-    from dockitchen.workspace import current
+    from dockitchen.publishers import map_entry
     try:
-        s = current()
-        if s is not None and publisher in dict(s.publishers):
+        if map_entry(publisher) is not None:     # a map entry named like a built-in is never used (decision B)
             return None
         from dockitchen.plugins import registry
         obj = registry.find("destination", publisher).obj
