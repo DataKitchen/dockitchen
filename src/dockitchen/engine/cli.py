@@ -2019,8 +2019,9 @@ def _publish_step(args) -> int:
     try:
         _version_settings(doc, st.id, settings)
         # Image paths in a document are relative to its folder; a publisher that
-        # copies images needs to know where that is.
-        settings.setdefault("doc_root", str(doc_paths(doc).root))
+        # copies images needs to know where that is. Always the document's own folder: a `doc_root` setting from a
+        # destination file or a request never moves it (an image outside the folder must never be read)
+        settings["doc_root"] = str(doc_paths(doc).root)
         dest = get_publisher(st.publisher)
         problems = dest.validate(settings)
         if problems:
@@ -2096,13 +2097,7 @@ def _agents_publish_drafts(doc: str, st, dest, settings: dict, document=None) ->
     changes nothing: the publish goes as its settings say."""
     from dockitchen import live_gate, sitepush
     target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
-    resolved = settings
-    if live_gate.flag(settings.get("draft")) is None and callable(getattr(dest, "is_draft", None)):
-        try:        # a destination that drafts by default (a ServiceDestination, 0.7 P3): this publish is a draft
-            if dest.is_draft(settings) is True:
-                resolved = live_gate.as_draft(settings)
-        except Exception:  # noqa: BLE001 - a destination that cannot say: judge by the settings alone
-            pass
+    resolved = live_gate.with_default(st.publisher, settings, dest)     # a destination that drafts by default
     try:
         person = live_gate.check(doc, target, target, st.publisher, None, resolved,
                                  f"Publish {doc} ({st.id}) live to {target}?", document)

@@ -6,13 +6,19 @@ destination's `url` anywhere. Two rules hold every bundled destination, and ever
 
 - **Secrets bound to hosts.** The server config's `publish.secrets` binds a `PUBLISH_*` secret to one host
   (`PUBLISH_GHOST_KEY: ghost.example.com`). `keys.get_for(name, url)` (which calls `check_secret_host`) refuses to
-  hand out a bound secret for any other host. A secret with no binding is handed out as before.
+  hand out a bound secret for any other host, or over plain http to anything but a loopback address. A secret with
+  no binding is handed out as before.
 - **Outbound guard, on a server.** `request` never follows a redirect (a 3xx answer is refused), and on a server it
   refuses to connect to any address that is not public: loopback, private (RFC 1918, CGNAT), link-local, unique local
   (fc00::/7), unspecified, multicast, reserved, and the cloud metadata addresses (169.254.169.254, fd00:ec2::254 and
   friends). The host is resolved once and the connection goes to the address that was checked, so a name that
   resolves to a public address for the check and a private one for the connection (DNS rebinding) cannot get through.
-  Every address a name resolves to must pass.
+  Every address a name resolves to must pass. An IPv6 address that carries an IPv4 one (IPv4-mapped `::ffff:0:0/96`,
+  IPv4-translated `::ffff:0:0:0/96`, IPv4-compatible `::/96`, NAT64 `64:ff9b::/96`) is judged by that IPv4 address;
+  the local-use NAT64 prefix `64:ff9b:1::/48`, whose IPv4 address cannot be told, is refused.
+- **Proxies.** On a server, proxies from the environment are never used: the connection goes to the address that was
+  checked. Off a server (no address rule), `request` uses `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (and the system's
+  proxy settings) as urllib does.
 
 Who is held where (`address_problem`):
 - not on a server (`dockitchen publish` on your own computer): no address rule; your own code, your own network;
@@ -140,8 +146,18 @@ def bound_host(name: str) -> str | None:
     return secret_hosts().get(name)
 
 
+def _loopback(host: str) -> bool:
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def check_secret_host(name: str, where: str) -> None:
-    """Refused when secret `name` is bound to a host and `where` (a URL or a host) is another one."""
+    """Refused when secret `name` is bound to a host and `where` (a URL or a host) is another one, or is a plain http
+    URL to anything but a loopback address (a bound secret never crosses the network in the clear)."""
     bound = bound_host(name)
     if bound is None:
         return
@@ -150,6 +166,9 @@ def check_secret_host(name: str, where: str) -> None:
         raise Refused(f"secret {name} is bound to {bound} in the server config (publish.secrets), so it is never sent "
                       f"to {host or 'an address with no host'}; point the destination at {bound}, or change the "
                       f"binding")
+    if "://" in str(where) and urlsplit(str(where).strip()).scheme.lower() != "https" and not _loopback(host):
+        raise Refused(f"secret {name} is bound to {bound} in the server config (publish.secrets), so it goes only "
+                      f"over https: make the destination's url https://{bound}/...")
 
 
 def _allowed_by_config(host: str, ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -183,14 +202,31 @@ def _kind(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
     return None
 
 
+_EMBEDS_V4 = tuple(ipaddress.ip_network(n) for n in ("::ffff:0:0/96", "::ffff:0:0:0/96", "64:ff9b::/96", "::/96"))
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+
+
+def _embedded_v4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address carries in its last 32 bits (IPv4-mapped, IPv4-translated, NAT64,
+    IPv4-compatible), or None. `::` and `::1` are themselves, not IPv4-compatible addresses."""
+    if ip in (ipaddress.IPv6Address("::"), ipaddress.IPv6Address("::1")):
+        return None
+    if any(ip in n for n in _EMBEDS_V4):
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
 def address_problem(host: str, address: str) -> str | None:
     """Why a publish may not connect to `address` (what `host` resolved to), or None when it may. The rule of this
     process: see the module docstring."""
     if not on_server():
         return None
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip in _NAT64_LOCAL:
+            return (f"{host} resolves to {ip}, a local-use NAT64 address whose IPv4 address cannot be told; a server "
+                    f"never publishes there")
+        ip = _embedded_v4(ip) or ip
     kind = _kind(ip)
     if kind is None:
         return None
@@ -244,14 +280,47 @@ class _TLS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)      # the certificate is for the name
 
 
+def _proxy_for(scheme: str, host: str) -> str | None:
+    """The proxy URL the environment (or the system's settings) gives for `scheme` and `host`, as urllib reads it, or
+    None. Never on a server: there the connection goes only to the address that was checked."""
+    if on_server():
+        return None
+    proxy = urllib.request.getproxies().get(scheme)
+    if not proxy or urllib.request.proxy_bypass(host):
+        return None
+    return proxy if "://" in proxy else f"http://{proxy}"
+
+
+def _proxied(u, port: int, timeout, proxy: str) -> tuple[http.client.HTTPConnection, str, dict[str, str]]:
+    """(the connection, the request target, extra headers) for a request through `proxy`: https tunnels through it
+    (CONNECT), plain http sends the whole URL to it."""
+    p = urlsplit(proxy)
+    pport = p.port or (443 if p.scheme == "https" else 80)
+    auth = {}
+    if p.username:
+        import base64
+        from urllib.parse import unquote
+        pair = f"{unquote(p.username)}:{unquote(p.password or '')}".encode()
+        auth = {"Proxy-Authorization": "Basic " + base64.b64encode(pair).decode()}
+    cls = http.client.HTTPSConnection if p.scheme == "https" else http.client.HTTPConnection
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    if u.scheme == "https":
+        conn = http.client.HTTPSConnection(p.hostname, pport, timeout=timeout, context=ssl.create_default_context())
+        conn.set_tunnel(u.hostname, port, headers=auth)
+        return conn, path, {}
+    conn = cls(p.hostname, pport, timeout=timeout)
+    host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+    return conn, f"http://{host}:{port}{path}", auth
+
+
 def request(method: str, url: str, *, data: bytes | None = None, headers: dict[str, str] | None = None,
             timeout: float = TIMEOUT, max_body: int = MAX_BODY) -> Response:
     """Send one HTTP request under the rules (module docstring) and return the answer, whatever its status but 3xx.
 
     Refused (a ValueError) when the URL is not http or https, when a server may not connect to what its host resolves
     to, or when the answer is a redirect. OSError (and http.client.HTTPException) when the connection fails: show it
-    with `safe_reason`. Proxies from the environment are not used. Read secrets for it with `keys.get_for(name, url)`
-    with the same `url`."""
+    with `safe_reason`. On a server, proxies from the environment are not used; off a server they are, as urllib uses
+    them. Read secrets for it with `keys.get_for(name, url)` with the same `url`."""
     u = urlsplit(url)
     if u.scheme not in ("http", "https") or not u.hostname:
         raise Refused(f"{shown(url)} is not an http or https address")
@@ -259,13 +328,19 @@ def request(method: str, url: str, *, data: bytes | None = None, headers: dict[s
         port = u.port
     except ValueError:
         raise Refused(f"{shown(url)} has a port that is not a number") from None
+    port = port or (443 if u.scheme == "https" else 80)     # always given: an IPv6 literal's colons are not a port
     path = (u.path or "/") + (f"?{u.query}" if u.query else "")
-    if u.scheme == "https":
+    sent = dict(headers or {})
+    proxy = _proxy_for(u.scheme, u.hostname)
+    if proxy:
+        conn, path, extra = _proxied(u, port, timeout, proxy)
+        sent.update(extra)
+    elif u.scheme == "https":
         conn = _TLS(u.hostname, port, timeout=timeout, context=ssl.create_default_context())
     else:
         conn = _Plain(u.hostname, port, timeout=timeout)
     try:
-        conn.request(method, path, body=data, headers=dict(headers or {}))
+        conn.request(method, path, body=data, headers=sent)
         resp = conn.getresponse()
         answer = Response(resp.status, resp.reason, {k.lower(): v for k, v in resp.getheaders()},
                           resp.read(max_body))

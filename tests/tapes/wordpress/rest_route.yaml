@@ -6,6 +6,12 @@
     status: 201
     json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}
 - request:
+    method: GET
+    url: https://blog.example.com/?rest_route=/wp/v2/posts/41&context=edit
+  response:
+    status: 200
+    json: {id: 41, status: draft, slug: hello-wordpress, link: "https://blog.example.com/?p=41"}
+- request:
     method: DELETE
     url: https://blog.example.com/?rest_route=/wp/v2/posts/41&force=true
   response:

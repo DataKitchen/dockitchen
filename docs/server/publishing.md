@@ -209,7 +209,14 @@ publish:
   refuses to start when the list names one (or a network that holds one).
 - A `command` destination may not use a bound secret: it runs its own program, and DocKitchen cannot hold that
   program to a host. Remove the binding, or send through a destination that uses `dockitchen.publishers.net`.
-- Restart the service after a change. The server hands both lists to its publish workers.
+- Restart the service after a change. The server hands both lists to its publish workers. It ignores
+  `DOCKITCHEN_PUBLISH_ALLOW_PRIVATE` and `DOCKITCHEN_PUBLISH_SECRET_HOSTS` in the environment that starts it: only the
+  config counts.
+- A bound secret goes only over https, except to a loopback address.
+- An IPv6 address that carries an IPv4 address (IPv4-mapped, IPv4-translated, IPv4-compatible or NAT64
+  `64:ff9b::/96`) is judged by that IPv4 address; the local-use NAT64 prefix `64:ff9b:1::/48` is refused.
+- A server never sends a destination's request through a proxy from its environment (`HTTPS_PROXY`, `HTTP_PROXY`):
+  it connects to the address it checked. `dockitchen publish` on your own computer, with no server, uses them.
 
 These rules hold workspace content to what the admin allowed. They are not a sandbox for plugin code: an installed
 plugin runs with the service account's rights, and one that opens its own connections is not held by them.
