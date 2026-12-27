@@ -1,0 +1,6 @@
+name: linkedin
+label: LinkedIn (preview only)
+runs: local
+how: file
+preview: linkedin
+settings: {path: "out/linkedin-{slug}.txt"}

@@ -172,6 +172,23 @@ jobs:
       - name: MCP client tests against dockitchen serve --single-user, with a PAT
         run: uv run pytest -q -p no:cacheprovider tests/test_mcp_sdk.py tests/server/test_mcp_http.py
 
+  # The plugin samples on the fake model: one working sample of each kind of plugin, every outside service replaced by
+  # a stand-in the script starts (docs/how-to/run-the-plugin-samples.md). No key and no account; the real-model runs
+  # are local only. --strict: a skipped sample (litellm missing, say) fails the job.
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - name: Give the runner account a full name (git's implicit identity; see the test job)
+        run: sudo usermod -c "CI Runner" "$(id -un)"
+      - run: uv sync --locked --extra litellm
+      - name: Run the plugin samples (fake model)
+        run: uv run --extra litellm python scripts/samples.py --model fake --strict
+
   # Replays the example workspace (DataKitchen/example-site) with this commit. When it fails, re-record the
   # example; don't loosen the check.
   example-site:

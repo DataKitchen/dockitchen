@@ -1,0 +1,6 @@
+# The samples command replaces the address with its local receiver's in the temp copy.
+name: webhook
+label: Webhook
+runs: local
+how: webhook
+settings: {url: "http://127.0.0.1:9/samples-webhook"}

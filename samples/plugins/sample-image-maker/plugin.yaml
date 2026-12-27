@@ -1,0 +1,8 @@
+name: sample-image-maker
+api_version: 1
+kind: step
+description: An image maker that draws a placeholder picture (a grey PNG) instead of calling an image service.
+owner: dockitchen samples
+command: ["{python}", "maker.py"]
+files: [maker.py]
+timeout: 60

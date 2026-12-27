@@ -1,0 +1,9 @@
+name: sample-step
+api_version: 1
+kind: step
+description: Adds one closing line to the document, written by the model through the engine.
+owner: dockitchen samples
+command: ["{python}", "step.py"]
+files: [step.py]
+timeout: 120
+max_calls: 1

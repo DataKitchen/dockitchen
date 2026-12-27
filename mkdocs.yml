@@ -74,6 +74,7 @@ nav:
       - Connect a model: how-to/connect-a-model.md
       - Run DocKitchen in CI: how-to/run-dockitchen-in-ci.md
       - Running without a server: how-to/run-without-a-server.md
+      - Run the plugin samples: how-to/run-the-plugin-samples.md
   - Reference:
       - MCP tools: reference/mcp-tools.md
       - Commands: reference/commands.md
