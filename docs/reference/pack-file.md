@@ -128,10 +128,12 @@ with no hooks, submodules, symlinks or Git LFS, within the limits above. The ref
 own tags or branches, or a commit one of them points to (`git ls-remote` is asked first): a pull request's ref, or a
 commit only a fork holds, is refused. Files are kept in a cache by commit (`~/.cache/dockitchen/packs/<name>/<commit>/`,
 or under `$DOCKITCHEN_CACHE`); a fresh clone of the workspace fetches each pinned commit again the first time it is
-needed: by its tag, and when that tag has moved or is gone, by the pinned commit itself (the commit fixes the content
-a person approved). On a team server that fetch follows the same rule as an add (a trusted index or the admin's
-`packs: allow_urls:`; a local folder only when a trusted index lists it), and the first fetch of each entry is a
-`pack_fetched` row in the audit log. A fetch that fails is not tried again for five minutes in the same process.
+needed: by its tag, and only when the repo's listing shows that tag has moved or is gone, by the pinned commit
+itself (the commit fixes the content a person approved). A pack added at a commit (`--ref <commit>`) is fetched by
+that commit too. A commit fetched by its id is kept only when one of the repo's tags or branches has it in its
+history, so a fork's commit is refused. On a team server that fetch follows the same rule as an add (a trusted index
+or the admin's `packs: allow_urls:`; a local folder only when a private index lists it), and the first time each
+server instance uses an entry is a `pack_fetched` row in its audit log. A fetch that fails is not tried again for five minutes in the same process.
 
 ## Snapshots and replay
 

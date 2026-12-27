@@ -16,7 +16,7 @@
   "status": {"enum": ["active", "unmaintained", "withdrawn"], "description": "active (the default); unmaintained (no answer to a breakage report in 90 days: anyone may take it over by pull request); withdrawn (DocKitchen warns everyone who has it and refuses new installs)."},
   "reason": {"type": "string", "minLength": 1, "maxLength": 500, "description": "Why it is unmaintained or withdrawn."},
   "since": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The date the status was set."},
-  "repo": {"type": "string", "pattern": "^(https://|ssh://|git@|file:///)[^\\s]+$", "maxLength": 300, "description": "A pack's git repo (file:/// for a folder a private index shares). People get its tagged releases: a new tag needs no index change."},
+  "repo": {"type": "string", "pattern": "^(https://|ssh://|git@|file:///)[^\\s]+$", "maxLength": 300, "description": "A pack's git repo (file:/// only for a folder a private index shares, never the public index: a team server trusts a file:/// repo from a private index only). People get its tagged releases: a new tag needs no index change."},
   "samples": {
    "type": "object",
    "maxProperties": 12,

@@ -65,7 +65,8 @@ def write_config(base: Path, workspace: Path, instance: str = "default", port: i
     cfg = base / f"{instance}.yaml"
     cfg.write_text(yaml.safe_dump({"instance": instance, "workspace": str(workspace), "state_dir": str(base / "state"),
                                    "single_user": True, "port": port or free_port(), "models": {"backend": "fake"},
-                                   "welcome": False}))
+                                   "welcome": False,
+                                   "packs": {"public_index": os.environ.get("DOCKITCHEN_PUBLIC_INDEX") or "off"}}))
     return cfg
 
 

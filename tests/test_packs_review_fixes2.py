@@ -4,6 +4,7 @@ advertised tag or branch reaches it; the public index is a server config key; th
 instance's own; a snapshot's later persona comes from the commit its locked.yaml records; and the small ones."""
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -247,3 +248,139 @@ def test_no_save_as_pack_on_a_pack_templates_page():
           "templates.js").read_text()
     line = next(ln for ln in js.splitlines() if "DK.packMake.button('templates/'" in ln)
     assert "name.indexOf(':') < 0" in line
+
+
+def test_a_public_index_never_trusts_a_local_folder(tmp_path, gitcfg, monkeypatch):  # noqa: F811
+    """file:// repos come only from a private index (the workspace's indexes:), never from the public one."""
+    from dockitchen import workspace
+    from dockitchen.packs import index
+    from test_pack_index import PACK_ENTRY, index_repo, write_folder
+    repo = bare_repo(tmp_path, pack_files(), name="local-seo")
+    _, pub = index_repo(tmp_path, [dict(PACK_ENTRY, repo=repo.as_uri())])
+    _, team = index_repo(tmp_path, [dict(PACK_ENTRY, name="house", repo=repo.as_uri())], name="team")
+    ws = write_folder(tmp_path / "ws", {"dockitchen.workspace.yaml": ""})
+    monkeypatch.chdir(ws)
+    monkeypatch.setenv(index.PUBLIC_ENV, str(pub))
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    monkeypatch.delenv("DOCKITCHEN_LAPTOP", raising=False)
+    monkeypatch.delenv(pull.ALLOW_URLS_ENV, raising=False)
+    workspace._load.cache_clear()
+    assert pull._norm(repo.as_uri()) not in pull.trusted_repos()
+    with pytest.raises(packs.PackError, match="private index"):
+        pull.require_trusted(repo.as_uri())
+    source, listed = pull.resolve("seo")
+    with pytest.raises(packs.PackError, match="private index"):
+        pull.require_trusted(source, listed)
+    (ws / "dockitchen.workspace.yaml").write_text(f"indexes:\n  - {{name: team, url: {team}}}\n")
+    workspace._load.cache_clear()
+    pull.require_trusted(repo.as_uri())
+    pull.require_trusted(*pull.resolve("house"))
+    schema = json.loads((Path(fetch.__file__).with_name("index-entry.schema.json")).read_text())
+    assert "never the public" in schema["properties"]["repo"]["description"]
+
+
+# -- MEDIUM-3: the public index is a server config key that reaches workers ------------------------------------------
+
+def _load_cfg(tmp_path, data):
+    import argparse
+    from dockitchen.server import config as server_config
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump({"instance": "team", "state_dir": str(tmp_path / "state"), **data}))
+    return server_config.load(argparse.Namespace(config=str(p)))
+
+
+def test_public_index_is_a_server_config_key(tmp_path, monkeypatch):
+    from dockitchen import server
+    from dockitchen.backends import env as backend_env
+    from dockitchen.packs import index
+    from dockitchen.server import config as server_config
+    assert index.PUBLIC_ENV in backend_env.TUNING
+    assert _load_cfg(tmp_path, {"packs": {"public_index": False}}).pack_public_index == "off"     # YAML's off
+    assert _load_cfg(tmp_path, {"packs": {"public_index": "off"}}).pack_public_index == "off"
+    mirror = "https://git.example.com/mirror/dockitchen-index.git"
+    cfg = _load_cfg(tmp_path, {"packs": {"public_index": mirror}})
+    assert server_config.packs_env(cfg)[index.PUBLIC_ENV] == mirror
+    for bad in ("http://x.example.com/i.git", "relative/path", 3):
+        with pytest.raises(ValueError, match="public_index"):
+            _load_cfg(tmp_path, {"packs": {"public_index": bad}})
+    monkeypatch.setenv(index.PUBLIC_ENV, "https://shell.example.com/left-over.git")
+    server._set_plugins_env(cfg)
+    assert backend_env.tuning()[index.PUBLIC_ENV] == mirror
+    monkeypatch.setenv(index.PUBLIC_ENV, "https://shell.example.com/left-over.git")
+    server._set_plugins_env(_load_cfg(tmp_path, {}))
+    assert index.PUBLIC_ENV not in backend_env.tuning()               # a team server: never the shell's value
+    monkeypatch.setenv(index.PUBLIC_ENV, "off")
+    server._set_plugins_env(_load_cfg(tmp_path, {"laptop": True}))
+    assert backend_env.tuning()[index.PUBLIC_ENV] == "off"            # a laptop keeps the variable
+
+
+CHILD = """
+import json, sys
+from dockitchen.packs import PackError, index, pull
+src = index.public_source()
+out = {"public": src.url if src else ""}
+try:
+    pull.require_trusted(sys.argv[1])
+    out["trusted"] = True
+except PackError:
+    out["trusted"] = False
+print(json.dumps(out))
+"""
+
+
+def test_a_worker_honours_the_configured_public_index(tmp_path, monkeypatch):
+    """A child process (a worker) gets the config's public index through env.TUNING: a mirror listing a pack makes
+    its repo trusted there; `off` reads no public index at all."""
+    import os
+    import subprocess
+    import sys
+    from dockitchen import server
+    from dockitchen.backends import env as backend_env
+    from test_pack_index import PACK_ENTRY, index_repo
+    url = "https://git.example.com/team/dockitchen-seo.git"
+    _, mirror = index_repo(tmp_path, [dict(PACK_ENTRY, repo=url)], name="mirror")
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    monkeypatch.delenv("DOCKITCHEN_LAPTOP", raising=False)
+    monkeypatch.delenv(pull.ALLOW_URLS_ENV, raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    def child(public):
+        server._set_plugins_env(_load_cfg(tmp_path, {"packs": {"public_index": public}}))
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "SYSTEMROOT", "TMPDIR", "DOCKITCHEN_SERVER")}
+        env.update(backend_env.tuning())
+        p = subprocess.run([sys.executable, "-c", CHILD, url], capture_output=True, text=True, env=env, timeout=120)
+        assert p.returncode == 0, p.stderr
+        return json.loads(p.stdout.strip().splitlines()[-1])
+    assert child(str(mirror)) == {"public": str(mirror), "trusted": True}
+    assert child("off") == {"public": "", "trusted": False}
+
+
+# -- MEDIUM-4: the pack_fetched spool is the instance's own ----------------------------------------------------------
+
+def test_each_instance_audits_an_entry_once_in_its_own_state(ws, tmp_path, monkeypatch):
+    from dockitchen.server import db
+    monkeypatch.setattr(db, "_sessionmaker", None)                  # a worker: no database, the rows wait
+    monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+    monkeypatch.delenv("DOCKITCHEN_LAPTOP", raising=False)
+    monkeypatch.setenv(pull.ALLOW_URLS_ENV, json.dumps([str(ws["repo"])]))
+    a, b = tmp_path / "a-state" / "packs", tmp_path / "b-state" / "packs"
+
+    def rows(d):
+        return [json.loads(f.read_text()) for f in sorted((d / packs.AUDIT_DIR).glob("*.json"))]
+    assert fetch.cached("seo", ws["entry"].commit) is not None        # already in the shared cache (pack add)
+    monkeypatch.setenv(packs.STATE_ENV, str(a))
+    assert packs.root("seo") is not None
+    assert [r["commit"] for r in rows(a)] == [ws["entry"].commit]   # cached, but this instance's first use
+    assert packs.root("seo") is not None and len(rows(a)) == 1      # once per instance
+    assert not list(fetch.cache_root().glob("**/*.json"))           # nothing in the shared cache
+    monkeypatch.setenv(packs.STATE_ENV, str(b))
+    _fresh()                                                          # instance b fetches it itself
+    assert packs.root("seo") is not None and packs.root("seo") is not None
+    assert len(rows(b)) == 1 and len(rows(a)) == 1                   # neither writes into the other's spool
+    from dockitchen.server import audit
+    seen = []
+    monkeypatch.setattr(audit, "record", lambda s, action, account, **f: seen.append(f["commit"]))
+    assert packs.audit_fetches(object()) == 1 and rows(b) == [] and len(rows(a)) == 1
+    monkeypatch.setenv(packs.STATE_ENV, str(a))
+    assert packs.audit_fetches(object()) == 1 and rows(a) == []
+    assert packs.root("seo") is not None and rows(a) == []           # audited already: no second row

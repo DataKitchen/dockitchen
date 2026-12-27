@@ -118,28 +118,45 @@ def allow_urls() -> list[str]:
     return [str(x) for x in v if isinstance(x, str)] if isinstance(v, list) else []
 
 
+def _local(source: str) -> bool:
+    """A repo on this computer (file:// or a folder's path), which only a private index may list."""
+    try:
+        return fetch.protocol(source)[0] == "file"
+    except PackError:
+        return False
+
+
 def trusted_repos() -> set[str]:
     """The repos the trusted indexes list for packs (the public index and the `indexes:` list), withdrawn ones left
-    out, plus the admin's `packs: allow_urls:`; normalized."""
+    out, plus the admin's `packs: allow_urls:`; normalized. A folder on this computer (file://) counts only from a
+    private index, never from the public one."""
     from . import index
     out = {_norm(u) for u in allow_urls()}
     for src in index.sources():
         for e in index.load(src).entries:
             if e.get("kind") == "pack" and e.get("repo") and e.get("status") != "withdrawn":
+                if src.public and _local(str(e["repo"])):
+                    continue
                 out.add(_norm(e["repo"]))
     return out
 
 
 def require_trusted(source: str, listed: str | None = None) -> None:
     """On a team server, refuse a pack whose source no trusted index lists and the admin did not let through (0.7,
-    decision C). `listed`: the index name it was found under (already a trusted index). A laptop only warns."""
-    if listed is not None or not team_server():
+    decision C). `listed`: the index name it was found under (already a trusted index; a folder on this computer is
+    looked at again, since only a private index may list one). A laptop only warns."""
+    if not team_server():
+        return
+    local = _local(source)
+    if listed is not None and not local:
         return
     if _norm(source) in trusted_repos():
         return
     raise PackError(f"{source}: on a team server a pack comes from a trusted index (the public index or the "
                     "workspace's indexes: list), or from a URL the admin lets through in the server config's "
-                    "packs: allow_urls:. Ask the admin, or add it by its index name")
+                    "packs: allow_urls:. Ask the admin, or add it by its index name"
+                    + ("; a folder on this computer comes only from a private index (the workspace's indexes: list), "
+                       "never the public one" if local else ""))
 
 
 def guess_name(source: str) -> str:
