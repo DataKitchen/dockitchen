@@ -1,0 +1,34 @@
+"""The {{name}} backend: where DocKitchen's model calls for `{{name}}:<model>` go.
+
+This starter answers each call itself, so it works with no account. Replace complete() with a call to your model
+service; read its key with dockitchen.keys.get(...), never from a file, and keep the key out of every message."""
+from __future__ import annotations
+
+import time
+
+from dockitchen.backends import BackendError, Completion
+
+KIND = "backend"
+NAME = "{{name}}"
+API = ">=1,<2"          # the DocKitchen plugin API versions this plugin supports
+
+
+class {{class_name}}Backend:
+    name = NAME
+
+    def check(self) -> tuple[str, str]:
+        """(status, reason): ok, skipped or failed. No network call: `dockitchen doctor` runs it."""
+        return "ok", "the starter backend answers by itself; no key needed"
+
+    def complete(self, system: str, user: str, model: str, read_dirs=None) -> Completion:
+        """One model call. `model` is the id after `{{name}}:`."""
+        if read_dirs:
+            raise BackendError(f"{NAME} cannot look at images")
+        start = time.monotonic()
+        words = len(user.split())
+        text = f"{NAME} ({model}) was sent {words} words. Replace complete() with a call to your model service."
+        return Completion(text=text, model=f"{NAME}:{model}", input_tokens=words, output_tokens=len(text.split()),
+                          duration_s=time.monotonic() - start)
+
+
+BACKEND = {{class_name}}Backend

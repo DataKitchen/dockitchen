@@ -1,0 +1,18 @@
+"""The {{name}} step's code. DocKitchen runs this file as its own process; step_api handles the protocol.
+
+It may import only the standard library and dockitchen.step_api (a step runs with a clean import path)."""
+from __future__ import annotations
+
+from dockitchen import step_api
+
+
+def step(text: str, ctx: step_api.StepContext) -> str:
+    """Take the document's Markdown and return the new text. ctx has params, target, note, sources, run_dir; ctx.log()
+    writes to the run's log and ctx.model(system, user) asks the document's model."""
+    words = len(text.split())
+    ctx.log(f"{words} words")
+    return text
+
+
+if __name__ == "__main__":
+    step_api.run(step)

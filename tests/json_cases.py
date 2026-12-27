@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -447,6 +448,9 @@ CASES.update({
     "workspace use": lambda f: ["workspace", "use", "cases", "--json"],
     "workspace remove": lambda f: ["workspace", "remove", "cases", "--json"],
     "plugin check": lambda f: ["plugin", "check", "file", "--json"],
+    # 0.7 P4: a fresh folder each run (a second run into the same one is refused)
+    "plugin new": lambda f: ["plugin", "new", "step", "json-case", "--dir",
+                             tempfile.mkdtemp(prefix="plugin-new-", dir=f.home), "--json"],
     "github-action": lambda f: ["github-action", "publish", "--dry-run", "--json"],
 })
 

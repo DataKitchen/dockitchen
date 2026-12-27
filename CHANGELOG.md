@@ -30,6 +30,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   by a server config; `--json` gains `allowed`, `why` and `blocked`. Changed: **a built-in always wins a name clash.**
   A workspace, org pack or installed plugin named like a built-in of its kind (for example a destination called
   `file`) used to replace it; it is now refused, with the reason under `refused:`. Rename such a plugin.
+- New: **a kit for plugin authors** (0.7 P4). `dockitchen plugin new <kind> <name>` makes a starter package for any
+  of the five kinds: the `dockitchen.plugins` entry point, a manifest for a step or destination, a small working
+  plugin, a test, a README and a GitHub Actions file that tests it and publishes tagged releases to PyPI with trusted
+  publishing. It passes its own tests and `dockitchen plugin check` as made. `dockitchen.testing.recorded` replays
+  saved HTTP requests and answers for a destination's tests, with no network and no account, and fails clearly on a
+  request it did not expect. `dockitchen plugin check` now runs a destination's dry run with no network, and a
+  destination that gives `CONTRACT_TAPE` has a real publish checked against that tape. See
+  [Write and share a plugin](docs/how-to/write-and-share-a-plugin.md).
 
 ## 0.6.5 (2026-12-27)
 

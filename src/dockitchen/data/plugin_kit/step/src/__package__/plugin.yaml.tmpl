@@ -1,0 +1,10 @@
+# The {{name}} step's manifest. See DocKitchen's plugin API reference for every field.
+name: {{name}}
+kind: step
+api: ">=1,<2"
+description: Log the document's word count. The text is unchanged.
+command: ["{python}", "step.py"]    # {python} is the Python running DocKitchen; step.py is the file next to this one
+files: [step.py]                    # a change to these reruns the step
+timeout: 60
+reproducible: true
+# secrets: [MY_SERVICE_KEY]         # the only keys the step may read (ctx.secret); never a model key
