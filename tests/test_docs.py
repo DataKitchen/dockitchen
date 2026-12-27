@@ -503,3 +503,15 @@ def test_every_docs_page_is_in_the_site_nav():
     listed = sorted(pages(cfg["nav"]))
     on_disk = sorted(p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md"))
     assert listed == on_disk
+
+
+def test_plugins_section_matches_the_manifest_schema():
+    """0.7 review: the `plugins` section says what a manifest needs now: only `kind` by schema, and `api` (a range) or
+    `api_version` for the plugin API."""
+    import json
+    schema = json.loads((ROOT / "src" / "dockitchen" / "plugins" / "schemas" / "manifest.schema.json").read_text())
+    text = WORKSPACE_FILE.read_text()
+    section = text.split("### `plugins`", 1)[1].split("\n## ", 1)[0]
+    assert schema["required"] == ["kind"]
+    assert "Only `kind` is required" in section
+    assert "`api`, a range" in section and "`api_version`" in section
