@@ -1826,7 +1826,7 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     // a refresh reopens the same box (open(n, true)): keep the tab it was on, by label, instead of the first (0.6.2)
     const was = quiet && cur && cur.n.id === n.id ? ((cur.n.tabs || [])[cur.i] || {}).label : null;
     const ti = was ? (n.tabs || []).findIndex((t) => t.label === was) : -1;
-    show(n, ti < 0 ? 0 : ti); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });
+    show(n, ti < 0 ? 0 : ti, !!was); insp.classList.add('open'); insp.inert = false; if (!quiet) document.getElementById('ititle').focus({ preventScroll: true });   // !!was: a live refresh of the same box keeps the reading place
     if (!quiet) document.getElementById('confirm').hidden = true;   // a box opened now cancels a Rebuild confirm still waiting
     cvEmit('panel-open', { node: n.id, step: stepKey(n.id), target: null, quiet: !!quiet });
   }
@@ -1868,7 +1868,9 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function show(n, i, keepScroll) {
     cur = { n, i };
     document.querySelectorAll('#itabs button').forEach((b, j) => b.setAttribute('aria-selected', String(i === j)));
-    const body = document.getElementById('ibody'), top = body.scrollTop; body.replaceChildren(); if (typeof pcm !== 'undefined') { pcm.hidden = pim.hidden = true; pcmBlk = null; }
+    const body = document.getElementById('ibody'), top = body.scrollTop;
+    const onPid = typeof pcm !== 'undefined' && pcmBlk && pcmBlk.dataset.pid ? pcmBlk.dataset.pid : null;   // the block the buttons were on
+    body.replaceChildren(); if (typeof pcm !== 'undefined') { pcm.hidden = pim.hidden = true; pcmBlk = null; }
     const t = (n.tabs || [])[i];
     const wrap = el('div', 'read' + (t && (t.diff || t.changes) ? ' wide' : '') + (t && t.edit === 'revise' && !n.stale ? ' post' : ''));
     if (t && t.publish) wrap.append(APP ? appPublishPanel(n) : publishPanel(n)); else if (t && t.switches) wrap.append(switchList(n)); else if (t && t.changes) wrap.append(changesView(n, t)); else wrap.append(t && t.text ? md(t.text, 0, true, t && t.diff) : el('p', null, 'Empty.'));
@@ -1882,6 +1884,8 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
     if (edit === 'revise' && !n.stale) { wrap.prepend(overallBox(n, tabLabel)); wrap.prepend(reviewBar(n)); }
     if (APP) body.append(slotEl('panel-comments'));
     body.scrollTop = keepScroll ? top : 0;
+    // a redraw (a refresh, a comment list) keeps the buttons on the same block, without waiting for the pointer to move
+    if (keepScroll && onPid) { const b = wrap.querySelector(`.blk[data-pid="${CSS.escape(onPid)}"]`); if (b) showPcm(b); }
     const open = COMMENTS.filter((c) => c.node === key(n) && c.status !== 'done').length;
     const isMeta = /-pick$/.test(n.id) && n.kind === 'model';
     const what = lockedNode(n) ? 'Being deleted: read only until Claude has committed it.'
@@ -2547,7 +2551,16 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
       left = Math.max(0, left); btn.style.left = left + 'px'; btn.style.top = top + 'px'; right = left - 6;
     });
   }
-  ibody.addEventListener('mouseover', (e) => { const b = e.target.closest && e.target.closest('.blk'); if (b && b !== pcmBlk) showPcm(b); });
+  // The buttons follow the pointer, not the text moving under it. A redraw, a picture that loads or a scroll moves
+  // the blocks under a pointer that stands still, and the browser then sends mouseover from the same place: that
+  // one would hand the buttons to whatever block slid there (another paragraph, a heading that has none).
+  let overAt = '';
+  ibody.addEventListener('mousemove', (e) => { overAt = e.clientX + ',' + e.clientY; }, { passive: true });
+  ibody.addEventListener('mouseover', (e) => {
+    const at = e.clientX + ',' + e.clientY, still = at === overAt; overAt = at;
+    const b = e.target.closest && e.target.closest('.blk');
+    if (b && b !== pcmBlk && !(still && pcmBlk && pcmBlk.isConnected)) showPcm(b);
+  });
   ibody.addEventListener('focusin', (e) => { const b = e.target.closest && e.target.closest('.blk'); if (b) showPcm(b); });
   ibody.addEventListener('input', () => { if (pcmBlk) showPcm(pcmBlk); });
   pcm.addEventListener('mousedown', (e) => e.preventDefault());   // keep the caret and any selection
