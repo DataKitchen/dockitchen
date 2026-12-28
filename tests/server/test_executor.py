@@ -972,3 +972,91 @@ def test_publish_env_marks_a_person_only_from_the_jobs_flag(mk):
     assert ex._publish_env({"tool": "publish", "person": True}, app)[live_gate.ENV] == "1"
     assert ex._publish_env({"tool": "unpublish", "person": True}, ME)[live_gate.ENV] == "1"
     assert live_gate.ENV not in ex._publish_env({"tool": "rebuild", "person": True}, app)
+
+
+# ---- 0.7.1: nothing slow runs under the row lock (the 0.6.2 review: "executor.view settles under the global lock while
+# alerts are sent"). A settle or a cancel only changes rows under `_lock`; what it tells (alerts, the page's event, a ci
+# job's announcement and worktree prune, the matching job) runs once the lock is let go, so a slow notify receiver or a
+# git sync lock held by a push never holds up submit, cancel, claim or a status poll.
+
+def _slow(ex, monkeypatch, name):
+    """Make `ex.<name>` block until released; (entered, release)."""
+    import threading
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        entered.set()
+        release.wait(30)
+    monkeypatch.setattr(ex, name, slow)
+    return entered, release
+
+
+def _row_lock_free(ex, entered) -> bool:
+    """While the slow hook is blocked, another row transition (report_lost takes the row lock) still completes."""
+    import threading
+    assert entered.wait(60), "the hook was never called"
+    t = threading.Thread(target=ex.report_lost, args=("nobody",), daemon=True)
+    t.start()
+    t.join(3)
+    return not t.is_alive()
+
+
+def _ended_on_disk(ex, job_id, timeout=60):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if jobs.status(job_id, ex.root)["status"] in ("done", "failed"):
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"job {job_id} did not end")
+
+
+def test_a_status_poll_settles_and_alerts_outside_the_row_lock(mk, monkeypatch):
+    import threading
+    ex = mk()
+    entered, release = _slow(ex, monkeypatch, "_alert")
+    j = ex.submit(quick("nosuchdoc"))["job"]
+    ex.tick()                                   # claims and starts it; the status of a missing document fails
+    _ended_on_disk(ex, j)
+    seen = {}
+    poll = threading.Thread(target=lambda: seen.update(ex.view(j)), daemon=True)
+    poll.start()                                # view settles the ended job (0.6.2) and so sends job_failed
+    try:
+        assert _row_lock_free(ex, entered)
+    finally:
+        release.set()
+        poll.join(30)
+    assert seen["status"] == "failed"
+
+
+def test_cancelling_a_queued_job_tells_the_page_outside_the_row_lock(mk, monkeypatch):
+    import threading
+    ex = mk()
+    entered, release = _slow(ex, monkeypatch, "_finished_event")
+    j = ex.submit(req("alpha"))["job"]          # never ticked: it stays queued
+    out = {}
+    t = threading.Thread(target=lambda: out.update(ex.cancel(j, ME)), daemon=True)
+    t.start()
+    try:
+        assert _row_lock_free(ex, entered)
+    finally:
+        release.set()
+        t.join(30)
+    assert out["status"] == "cancelled" and rows(ex)[j].status == "cancelled"
+
+
+def test_a_settled_job_tells_once_and_in_order(mk, monkeypatch):
+    """Settled from a poll and the tick at once, a failed job's event and alert go out once, the event first."""
+    import threading
+    ex = mk()
+    told = []
+    monkeypatch.setattr(ex, "_finished_event", lambda status, doc, job_id, *r: told.append(("event", job_id, status)))
+    monkeypatch.setattr(ex, "_alert", lambda event, text: told.append(("alert", event)))
+    j = ex.submit(quick("nosuchdoc"))["job"]
+    ex.tick()
+    _ended_on_disk(ex, j)
+    ts = [threading.Thread(target=f, daemon=True) for f in (lambda: ex.view(j), ex._settle, lambda: ex.view(j))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert told == [("event", j, "failed"), ("alert", "job_failed")]

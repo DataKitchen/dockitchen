@@ -205,8 +205,10 @@ class Executor:
                 return
         job = self._job_json(job_id)
         if job is not None and job.get("status") in ("done", "failed"):
+            after: list[Callable[[], None]] = []
             with self._lock:
-                self._settle_one(job_id, False)
+                self._settle_one(job_id, False, after)
+            self._tell(after)
 
     def report_lost(self, requester_key: str) -> list[dict]:
         """The requester's `lost` jobs not yet told to them (and now marked told): `[{job, status, doc, tool, error}]`."""
@@ -254,12 +256,28 @@ class Executor:
         whose process is gone counts as gone at once, however young (a restart has no grace to give)."""
         lost: list[str] = []
         for job_id in self._running_ids():
+            after: list[Callable[[], None]] = []
             with self._lock:
-                if self._settle_one(job_id, strict):
+                if self._settle_one(job_id, strict, after):
                     lost.append(job_id)
+            self._tell(after)
         return lost
 
-    def _settle_one(self, job_id: str, strict: bool) -> bool:
+    @staticmethod
+    def _tell(after: list[Callable[[], None]]) -> None:
+        """Run what a settle or a cancel queued in `after`, in order, once the row lock is let go (0.7.1): the page's
+        event, alerts, a ci job's worktree prune and announcement, the matching job. Under the lock a slow notify
+        receiver, or a git sync lock a push holds, held up every submit, cancel, claim and status poll. Each runs at
+        most once: only the caller whose transition ended the row gets them. One that raises skips only itself."""
+        for fn in after:
+            try:
+                fn()
+            except Exception:       # noqa: BLE001 - the queue goes on
+                LOG.exception("could not tell what a settled job did")
+
+    def _settle_one(self, job_id: str, strict: bool, after: list[Callable[[], None]]) -> bool:
+        """Settle one running row from its job.json, under the row lock; True when its worker was gone. What the
+        settle tells is appended to `after`, for the caller to run (`_tell`) once it has let the lock go."""
         d = self._folder(job_id)
         job = self._job_json(job_id)
         gone = False
@@ -279,19 +297,19 @@ class Executor:
                 return False
             ended = self._ended(s, row, job, job_id, state)
         if ended[0] in ("done", "failed", "cancelled", "lost"):      # a lost job queued again has not ended
-            self._finished_event(*ended)
+            after.append(lambda: self._finished_event(*ended))
             if ended[3] == "ci":
-                self._ci_settled(job_id, ended[0])
+                after.append(lambda: self._ci_settled(job_id, ended[0]))
             elif ended[0] == "failed":
-                self._failed_alert(job_id, *ended[1:])
+                after.append(lambda: self._failed_alert(job_id, *ended[1:]))
                 if ended[3] in SITE_TOOLS:
-                    self._site_sync_alert(job_id, ended[1], ended[4])
+                    after.append(lambda: self._site_sync_alert(job_id, ended[1], ended[4]))
             elif ended[0] == "done" and ended[3] in SITE_TOOLS:
-                self._site_sync_alert(job_id, ended[1], ended[4])     # a site push that worked clears the alert
-                if ended[3] == "unpublish":
-                    self._unpublished_alert(job_id, ended[1], ended[4])
+                after.append(lambda: self._site_sync_alert(job_id, ended[1], ended[4]))     # a site push that worked
+                if ended[3] == "unpublish":                                                 # clears the alert
+                    after.append(lambda: self._unpublished_alert(job_id, ended[1], ended[4]))
             if ended[0] in ("done", "failed") and ended[3] != "attribute":
-                self._queue_attribution(job_id)
+                after.append(lambda: self._queue_attribution(job_id))
         return gone
 
     # --- paid attribution (0.6.2): the matching after a job is a job of its own, under the budgets ---
@@ -837,6 +855,7 @@ class Executor:
         after `jobs.CANCEL_GRACE_S`), what it left half done is dropped, the row is `cancelled`. Only the job's own
         requester (`by.key`) or an admin may cancel: `NotAllowed` otherwise. JobError when it has finished or there is
         no such job."""
+        queued = False
         with self._lock:
             with self._session() as s:
                 row = s.get(Job, job_id)
@@ -854,8 +873,10 @@ class Executor:
                 d = self._folder(job_id)
                 if self._job_json(job_id) is not None:
                     jobs._update(d, status="cancelled", finished_at=jobs._now())
-                self._cancelled(job_id, ended)
-                return {"job": job_id, "status": "cancelled", "dropped": []}
+                queued = True
+        if queued:              # told once the row lock is let go (0.7.1): a ci job's prune can wait on the git lock
+            self._cancelled(job_id, ended)
+            return {"job": job_id, "status": "cancelled", "dropped": []}
         try:
             out = jobs.cancel(job_id, self.root)        # outside the row lock: it can take the whole grace
             cost = (self._job_json(job_id) or {}).get("cost_usd")

@@ -238,6 +238,42 @@ def test_audit_never_holds_token_or_password(pg):
     engine.dispose()
 
 
+@pytest.mark.filterwarnings("error::sqlalchemy.exc.SAWarning")
+def test_an_audit_row_stays_when_the_callers_transaction_rolls_back(pg):
+    """0.7.1: the row is written in a transaction of its own, never a savepoint inside the caller's. A caller whose
+    session sits on a connection with a transaction open (and work in it) rolls back: its work goes, the audit row
+    stays, and SQLAlchemy never joins the two (its 'already in a transaction' SAWarning is an error here)."""
+    engine = db.init_engine(pg)
+    dbupgrade.upgrade(engine)
+    with engine.connect() as conn:
+        outer = conn.begin()
+        with Session(bind=conn) as caller:
+            caller.add(AuditRecord(action="signout", fields={"by": "the caller"}))
+            caller.flush()
+            audit.record(caller, "denied", None, reason="kept")
+        outer.rollback()
+    with Session(engine) as s:
+        s.add(AuditRecord(action="signin", fields={}))      # a plain session with pending work, rolled back
+        s.flush()
+        audit.record(s, "denied", None, reason="kept too")
+        s.rollback()
+    with Session(engine) as s:
+        got = [(r.action, r.fields.get("reason")) for r in s.scalars(select(AuditRecord).order_by(AuditRecord.id))]
+    assert got == [("denied", "kept"), ("denied", "kept too")]
+    engine.dispose()
+
+
+@pytest.mark.filterwarnings("error::sqlalchemy.exc.SAWarning")
+def test_an_audit_row_for_a_session_on_no_database_is_refused_and_logged(caplog):
+    """0.7.1 (the SAWarning in test_serve_boot::test_body_limit): an app built with a stand-in executor has a
+    MagicMock for an engine. The audit row was "committed" to the mock, its fake connection said it was already in a
+    transaction and SQLAlchemy warned. A bind that is not a database is now refused, logged, never a silent write."""
+    from unittest.mock import MagicMock
+    audit.record(Session(MagicMock()), "denied", None, reason="x")
+    assert "could not write the audit row for denied" in caplog.text
+    assert "not a database engine" in caplog.text
+
+
 def test_audit_filter_on_publish_and_unpublish_takes_the_agent_rows_too(pg):
     """0.6.5 review: filtering on `publish` shows `publish_live_by_agent` too, and `unpublish` shows
     `unpublish_live_by_agent`; every other action is still matched exactly."""
