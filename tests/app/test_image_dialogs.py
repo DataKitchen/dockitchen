@@ -378,21 +378,25 @@ def test_a_redraw_under_a_still_pointer_keeps_the_buttons_on_their_block(page, i
     assert top > 0                                                           # pointing at it scrolled the text
     for _ in range(2):
         page.evaluate("() => DK.emit('doc', {doc: 'redraw'})")           # what a doc event from the server does
-        page.wait_for_function("() => DK.docRefreshes() === 0")
+        settled(page)                                                        # the refresh and its comment list
         page.wait_for_timeout(500)                                           # the browser's mouseover after the redraw
         assert f.evaluate("document.getElementById('ibody').scrollTop") == top
         assert shown(f, 'button.pimg[aria-label="Image at this image"]')
     # the text slides under the still pointer (a bar that appears above it): the browser's mouseover comes from the
     # same place, over another block, and must not take the buttons there
-    f.evaluate("() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '300px'; "
-               "document.getElementById('ibody').style.overflowAnchor = 'none'; "      # as at the top of the text
-               "document.querySelector('#ibody .read').prepend(s); }")
-    assert f.evaluate("document.elementFromPoint(...window.__pt).closest('figure') === null")   # not under the pointer now
-    # ... and the block now under it is drawn again, as a redraw does: the browser sends mouseover for the new node
-    f.evaluate("() => { const b = document.elementFromPoint(...window.__pt).closest('.blk'); b.replaceWith(b.cloneNode(true)); }")
+    # (one task, so no redraw of the page's own comes in between)
+    moved = f.evaluate("""() => {
+      const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '300px';
+      document.getElementById('ibody').style.overflowAnchor = 'none';                 // as at the top of the text
+      document.querySelector('#ibody .read').prepend(s);
+      const b = document.elementFromPoint(...window.__pt).closest('.blk');
+      if (!b || b.tagName === 'FIGURE') return false;                                  // the picture must have left
+      b.replaceWith(b.cloneNode(true)); return true; }""")
+    assert moved
     page.wait_for_timeout(500)
     assert shown(f, 'button.pimg[aria-label="Image at this image"]')
-    f.evaluate("() => { document.getElementById('spacer').remove(); document.getElementById('ibody').style.overflowAnchor = ''; }")
+    # (a later redraw may have dropped the spacer already)
+    f.evaluate("() => { document.getElementById('spacer')?.remove(); document.getElementById('ibody').style.overflowAnchor = ''; }")
     open_image(f)
     assert choices(f) == ["own", "remove"]
     f.click(".imgcf button:has-text('Cancel')")
