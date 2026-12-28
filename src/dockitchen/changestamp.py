@@ -5,6 +5,8 @@ another process (the app's Documents listing, app/docstate.py) knows with one st
 
 Every write to a document is a `dockitchen` command (the app's own writes, a job's worker, the MCP's tools and a
 person's terminal all run one: app/bridge.py), and the command line replaces the stamp when it ends, whatever it did.
+Only a running server reads it, so only a server makes the folder (`ensure`, when its watcher starts): with no
+folder `bump` writes nothing, and a command run where no server ever ran (`--help` included) leaves no trace.
 `signature(root)` is the stamp's (inode, size, mtime, ctime), or None when there is none yet. The folder holds a
 `.gitignore` of `*`, as `.dockitchen/jobs/` does, so no workspace ever shows or commits it. A stamp that cannot be
 written (a read-only checkout) is skipped: readers still see the change on their slower checks.
@@ -31,17 +33,27 @@ def signature(root: Path | str) -> tuple | None:
     return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
-def bump(root: Path | str) -> None:
-    """Replace the stamp (never raises)."""
+def ensure(root: Path | str) -> None:
+    """Make the stamp folder and a first stamp (a server, as its watcher starts; never raises)."""
     try:
+        if not Path(root).is_dir():
+            return
         d = Path(root) / DIR
-        if not d.is_dir():
-            if not Path(root).is_dir():
-                return
-            d.mkdir(parents=True, exist_ok=True)
+        d.mkdir(parents=True, exist_ok=True)
         ignore = d / ".gitignore"
         if not ignore.is_file():
             ignore.write_text("*\n", encoding="utf-8")
+    except OSError:
+        return
+    bump(root)
+
+
+def bump(root: Path | str) -> None:
+    """Replace the stamp, when a server made its folder (never raises)."""
+    try:
+        d = Path(root) / DIR
+        if not d.is_dir():
+            return
         tmp = d / f".{FILE}.{os.getpid()}.{uuid.uuid4().hex[:8]}"
         tmp.write_text(uuid.uuid4().hex + "\n", encoding="utf-8")
         os.replace(tmp, d / FILE)

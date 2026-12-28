@@ -79,7 +79,13 @@ def start(stop: threading.Event) -> threading.Thread:
     """Run the scanners on a daemon thread until `stop` is set."""
     def loop():
         from dockitchen import jobs
+        from dockitchen import changestamp
         from dockitchen.app import docstate
+        from dockitchen.workspace import settings
+        try:
+            changestamp.ensure(settings().root)     # from now on every command stamps its end (changestamp.py)
+        except Exception:  # noqa: BLE001 - no workspace: the quick check is never trusted without a stamp
+            pass
         docstate.watching(True)         # its quick check trusts this thread to see changes (docstate.py)
         try:
             while not stop.is_set():

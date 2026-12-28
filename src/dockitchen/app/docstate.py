@@ -346,7 +346,10 @@ def _token() -> tuple | None:
         from dockitchen.workspace import settings
         with _cache_lock:
             gen = _generation
-        return (gen, str(settings().root), changestamp.signature(settings().root))
+        stamp = changestamp.signature(settings().root)
+        if stamp is None:       # no stamp (its folder gone): commands leave no mark, so every value is signed
+            return None
+        return (gen, str(settings().root), stamp)
     return memo.remember(("docstate-token",), read)
 
 
