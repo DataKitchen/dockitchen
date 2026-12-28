@@ -1,0 +1,32 @@
+"""`GET /api/documents` on a workspace of 50 and of 200 documents, each with a history of steps (tests/perf/workspace.py):
+the first answer after the server starts (cold: nothing cached), then repeated answers, both the whole listing and the
+Documents page's own first page (`?per=25&page=1`)."""
+from __future__ import annotations
+
+import pytest
+
+from .servers import serve, summary, timed_get
+
+pytestmark = pytest.mark.perf
+
+REPEAT = 15
+PAGE = "/api/documents?per=25&page=1"
+
+
+@pytest.mark.parametrize("n", [50, 200])
+def test_documents_listing(n, perf, perf_ws, responses, tmp_path):
+    ws = perf_ws(n)
+    with serve(ws.root, tmp_path / "srv", responses) as s:
+        took, r = timed_get(s.owner, "/api/documents")
+        assert r.status_code == 200, r.text
+        assert len(r.json()["documents"]) >= n
+        perf.check(f"documents.{n}.cold", took, "s")
+        for path, key in (("/api/documents", "all"), (PAGE, "page")):
+            times = []
+            for _ in range(REPEAT):
+                took, r = timed_get(s.owner, path)
+                assert r.status_code == 200, r.text
+                times.append(took)
+            st = summary(times)
+            perf.check(f"documents.{n}.{key}.p50", st["p50"], "s")
+            perf.check(f"documents.{n}.{key}.p95", st["p95"], "s")

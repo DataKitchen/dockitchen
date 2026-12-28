@@ -100,6 +100,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   redraw could move the Comment and Image buttons off the paragraph or picture you were pointing at. They went to
   whatever block slid under the pointer, or vanished over a heading, so Image could open the dialog for another
   paragraph. The text now keeps its place, and the buttons stay on their block until you move the pointer.
+- New: **perf tests** (`tests/perf`, `scripts/perf.py`), run before a release and weekly in CI, never on a pull
+  request. They time a real `dockitchen serve` with the fake model: the Documents listing on 50 and 200 documents, the
+  app's first page load, MCP `edit` against `edit_many`, 5 and 10 people editing at once on a team server (no 5xx, no
+  lost edit, serve's CPU back to idle), and a batch of draft and review jobs, each against a threshold in
+  `tests/perf/thresholds.yaml`. `scripts/perf.py --compare` flags what got slower than an earlier report.
 
 ## 0.7.0 (2026-12-28)
 
