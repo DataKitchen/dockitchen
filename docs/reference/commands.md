@@ -954,7 +954,10 @@ entry's name, tags, summary, maintainer or package; name matches come first. Eac
 newest release tag (asked of the pack's repo, so an author's new tag shows with no index change), the index, the
 summary and the command that adds it. Withdrawn entries show only with `--all`. Indexes and tags are cached for a day;
 `--refresh` fetches them again, and offline the last copy is used with a warning. It exits 0 (also when nothing
-matches), or 1 when no index could be read. `--json` prints `{words, kind, results, indexes}`. Nothing is installed.
+matches), or 1 when no index could be read. When the public index lists nothing yet, a second line points at
+`dockitchen pack share <pack> --list` and [Share a pack](../how-to/share-a-pack.md). `--json` prints
+`{words, kind, results, indexes, public_empty, share}`: `share` is `{command, url}` when that hint shows, otherwise
+null. Nothing is installed.
 See [the pack index](pack-index.md).
 
 ### `dockitchen publish`

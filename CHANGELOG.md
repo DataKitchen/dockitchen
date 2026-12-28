@@ -2,6 +2,15 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Changed: **friendlier empty pack searches** (0.7.1). When the public index has no entries yet, `dockitchen search`
+  keeps its "nothing found" line and adds "The public index has no packs yet. Share yours: dockitchen pack share
+  <pack> --list" with a link to the Share a pack guide; `--json` gets `public_empty` and `share: {command, url}`
+  (null when the hint doesn't show) instead of more text. The app's Settings, Packs, Browse page says the same for an
+  empty index, and an empty search there suggests other words and points at sharing a pack. An index that can't be
+  read is never called empty.
+
 ## 0.7.0 (2026-12-28)
 
 - New: **batch edits over MCP** (0.7). `edit_many` changes several paragraphs (or images) in one call: every entry is

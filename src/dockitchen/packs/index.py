@@ -53,6 +53,8 @@ ENTRIES = "entries"
 PUBLIC_NAME = "public"
 PUBLIC_URL = "https://github.com/DataKitchen/dockitchen-index.git"
 PUBLIC_ENV = "DOCKITCHEN_PUBLIC_INDEX"
+SHARE_COMMAND = "dockitchen pack share <pack> --list"          # what an empty index or search points people at
+SHARE_URL = "https://datakitchen.github.io/dockitchen/how-to/share-a-pack/"
 TTL = 24 * 3600                 # seconds a cached index or tag stays fresh
 RETRY = 15 * 60                 # seconds before a failed fetch (no copy at all) or tag lookup is tried again
 MAX_ENTRY = 16 * 1024           # bytes in one entry file
@@ -550,6 +552,16 @@ def search(words: list[str] | str = (), kind: str | None = None, include_withdra
             r["add"] = f"pip install {e['package']}"
         out.append(r)
     return out, loaded
+
+
+def public_empty(loaded: list[Loaded]) -> bool:
+    """True when the public index was read (fresh, or an older copy) and lists no entries at all, as it does when it
+    starts. An index that can't be read is not called empty."""
+    return any(ld.source.public and not ld.entries and not (ld.error and not ld.stale) for ld in loaded)
+
+
+def share_hint() -> dict:
+    return {"command": SHARE_COMMAND, "url": SHARE_URL}
 
 
 def find(name: str, refresh: bool = False) -> list[dict]:
