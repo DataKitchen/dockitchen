@@ -205,12 +205,15 @@
 
   // open the canvas on `step`'s draft card once it has the newest data (0.7.1: after an Accept, the version accepted).
   // A later refresh keeps the card open: the canvas keeps its open box while the state's open_on stays the same.
+  // Refreshes overlap: when a newer one (a live event for the same change) started while ours ran, only its data
+  // reaches the canvas, and it may move the canvas to the newest card. So wait for the newest refresh, then open.
   DK.docShowStep = function (doc, step) {
     var st = S;
     if (!st || st.doc !== doc || !step) return;
     st.showStep = step;
-    refresh(st).then(function () {
+    refresh(st).then(function wait() {
       if (S !== st || st.showStep !== step) return;
+      if (refreshing) return new Promise(function (r) { setTimeout(r, 50); }).then(wait);   // a newer one runs
       st.showStep = null;
       if (st.canvas && st.canvas.open) st.canvas.open(step);
     });
