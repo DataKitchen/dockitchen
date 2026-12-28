@@ -20,12 +20,15 @@ is authenticated; the account (role included) is read from the database on every
 the client. A tool runs on a worker thread as that account (`Requester`, via "mcp"); a job tool goes to the server's
 executor (`submit`), and its busy or over-budget answer comes back as a normal tool result. On a team server an admin
 also gets the four `admin_*` tools (`mcp_admin`, Task 31); anyone else neither sees them nor may call one (refused,
-audited as `denied`). A single-user server, with its one account, has none. Every result names the instance. Long-lived SSE streams carry a keep-alive comment every `SSE_KEEPALIVE_S` seconds, so a proxy does not
+audited as `denied`). A single-user server, with its one account, has none. Every result names the instance. Every result also carries
+`tool_set` (`tool_set()`), the fingerprint the instructions were sent with, and `workspace` lists the caller's tools:
+a client that kept its tool list across an upgrade's restart (which answers the old session id 404) can tell. Long-lived SSE streams carry a keep-alive comment every `SSE_KEEPALIVE_S` seconds, so a proxy does not
 close an idle stream. Tokens never reach a log.
 """
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import json
 import logging
 from importlib import resources
@@ -82,16 +85,34 @@ TOOL_NOTES = (
     "carries its current `version`.")
 
 
-def skill_text(cfg: ServerConfig) -> str:
+def tool_set() -> str:
+    """The fingerprint of the tools every caller is offered (`tools/list` without the admin tools): 12 hex digits of
+    a hash over each tool's name and input schema, descriptions left out. It changes only when a tool is added, removed
+    or takes other arguments, which takes a new release and so a restart."""
+    shapes = sorted([t["name"], t["inputSchema"]] for t in mcp_tools.listing(versioned=True)
+                    if not t["name"].startswith(ADMIN_PREFIX))
+    return hashlib.sha256(json.dumps(shapes, sort_keys=True).encode()).hexdigest()[:12]
+
+
+RECONNECT = ("reconnect the server (Claude Code: /mcp, pick it, Reconnect; or restart Claude Code; another client: "
+             "restart it or its MCP connection)")
+
+
+def skill_text(cfg: ServerConfig, tools: str | None = None) -> str:
     """The MCP instructions: the `dockitchen` skill (`SKILL.md`) as installed with this server's version, its front
-    matter dropped, after a header naming the instance, the version and how the tools work."""
+    matter dropped, after a header naming the instance, the version, the tool set (`tool_set()`, or `tools`) and how
+    the tools work."""
+    tools = tools or tool_set()
     text = resources.files("dockitchen").joinpath("data/agents/SKILL.md").read_text(encoding="utf-8")
     if text.startswith("---"):
         end = text.find("\n---", 3)
         if end != -1:
             text = text[end + 4:].lstrip("\n")
     head = (f"DocKitchen server, instance {cfg.instance!r}, version {__version__}: every tool works in this "
-            f"instance's workspace and every result names the instance ({cfg.instance}). {TOOL_NOTES}")
+            f"instance's workspace and every result names the instance ({cfg.instance}). This session's tool set is "
+            f"{tools}: every result carries `tool_set`, and one that is not {tools} means the server was upgraded "
+            f"after your client loaded its tools and these instructions, so tools may be missing or out of date: tell "
+            f"the user to {RECONNECT}, then go on. {TOOL_NOTES}")
     return f"{head}\n\n{text}"
 
 
@@ -348,19 +369,22 @@ def _review_tool(cfg: ServerConfig, name: str, arguments: dict, who: CallingAcco
 
 def build_server(cfg: ServerConfig, executor) -> Server:
     """The low-level MCP `Server` for one instance: `list_tools` and `call_tool` over `mcp_tools`."""
-    server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg))
+    fingerprint = tool_set()        # fixed for the process: the tools change only with a release, and so a restart
+    server = Server(f"dockitchen-{cfg.instance}", version=__version__, instructions=skill_text(cfg, fingerprint))
     admin_tools = not cfg.single_user       # a single-user server has one account: no accounts to administer
 
     def submit(req):
         return publish.submit(executor, req)        # `request_publish` becomes a `publish` job (Task 24)
 
+    def listed_for(who: CallingAccount | None) -> list[dict]:
+        listed = [t for t in mcp_tools.listing(versioned=True) if not t["name"].startswith(ADMIN_PREFIX)]
+        if who is not None and who.role == "admin" and admin_tools:
+            listed += mcp_admin.listing()       # Task 31: the four admin tools, for an admin on a team server
+        return listed
+
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
-        who = _caller(server)
-        admin = who is not None and who.role == "admin"
-        listed = [t for t in mcp_tools.listing(versioned=True) if not t["name"].startswith(ADMIN_PREFIX)]
-        if admin and admin_tools:
-            listed += mcp_admin.listing()       # Task 31: the four admin tools, for an admin on a team server
+        listed = listed_for(_caller(server))
         return [types.Tool(name=t["name"], description=t["description"], inputSchema=t["inputSchema"],
                            annotations=types.ToolAnnotations(**t["annotations"])) for t in listed]
 
@@ -396,8 +420,11 @@ def build_server(cfg: ServerConfig, executor) -> Server:
     @server.call_tool(validate_input=False)     # mcp_tools.check enforces the schemas
     async def call_tool(name: str, arguments: dict) -> types.CallToolResult:
         res = await guarded(name, arguments)        # the server's own error results too: every result names it
-        return types.CallToolResult.model_validate(
-            mcp_tools.result({**res["structuredContent"], "instance": cfg.instance}))
+        extra = {"instance": cfg.instance, "tool_set": fingerprint}
+        if name == "workspace" and not res.get("isError"):
+            # 0.7.1: what this caller is offered, so an agent can see a tool its client has not loaded
+            extra["tools"] = [t["name"] for t in listed_for(_caller(server))]
+        return types.CallToolResult.model_validate(mcp_tools.result({**res["structuredContent"], **extra}))
 
     @mcp_error_handler
     async def guarded(name: str, arguments: dict) -> dict:

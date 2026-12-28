@@ -68,6 +68,17 @@ when it asks.
 What you can do is what your account can do: an admin also gets four admin tools. When an admin disables your account
 or revokes your tokens, the tools stop at once.
 
+## After the server is upgraded
+
+An upgrade restarts the server, which ends every MCP session. Claude Code starts a new one on its next call, but a
+session that was open keeps the tool list and skill text it loaded before, so a tool the new release added is not
+there. Every result names the server's tool set (`tool_set`, which the server's instructions name too) and `workspace`
+lists the tools the server offers you; when they do not match what Claude has, Claude tells you to reconnect. In
+Claude Code, run `/mcp`, pick the DocKitchen server and choose **Reconnect**, or restart Claude Code. In other clients,
+restart the client or its connection to the server. With the plugin, also update it
+(`claude plugin marketplace update dockitchen`, then `claude plugin update dockitchen@dockitchen`) and restart, so its
+copy of the skill matches the server's version.
+
 ## What Claude can do
 
 The server has 43 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:

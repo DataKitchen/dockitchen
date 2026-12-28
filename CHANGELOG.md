@@ -21,6 +21,14 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   (null when the hint doesn't show) instead of more text. The app's Settings, Packs, Browse page says the same for an
   empty index, and an empty search there suggests other words and points at sharing a pack. An index that can't be
   read is never called empty.
+- New: **MCP clients learn when a server upgrade changed the tools** (0.7.1). After the personal server went from
+  0.6.5 to 0.7.0, a Claude Code session opened before the upgrade kept its 0.6.5 tool list (no `edit_many`) and skill
+  text until it next called a tool, and nothing said so. Every MCP tool result now carries `tool_set`, a fingerprint of
+  the server's tools (names and argument schemas); the server's instructions name the tool set they were sent with,
+  and `workspace` lists the tools the server offers the caller. The skill tells the agent to ask the person to
+  reconnect (`/mcp`, Reconnect, or restart Claude Code) when they differ. Tests pin that a restart answers an old MCP
+  session id with 404 (the spec's signal to initialize again). The upgrade guide and "Use it from AI tools" say to
+  reconnect after an upgrade.
 
 ## 0.7.0 (2026-12-28)
 

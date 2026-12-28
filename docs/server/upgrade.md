@@ -171,6 +171,14 @@ Welcome screen once.
 - From Claude Code, call any DocKitchen tool, for example ask "list my DocKitchen documents" (the `list_documents`
   tool). If Claude Code was open during the restart, it reconnects on the next call.
 
+**Tell people to reconnect their AI tools.** A restart ends every MCP session. A Claude Code session that was open
+starts a new one on its next call, but until then it shows the tools and skill text it loaded before the upgrade, so
+a tool the release added (0.7.0's `edit_many`) is missing. From 0.7.1 every tool result carries `tool_set` and
+`workspace` lists the server's tools, so the agent notices and asks the person to reconnect. After an upgrade that adds
+or changes tools, tell people: in Claude Code, `/mcp`, pick the DocKitchen server, **Reconnect** (or restart Claude
+Code); in other clients, restart the client. With the plugin, also run `claude plugin marketplace update dockitchen`
+and `claude plugin update dockitchen@dockitchen`, then restart, to bring its copy of the skill up to date.
+
 ## Roll back
 
 If the new release does not work:
