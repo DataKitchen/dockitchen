@@ -4,6 +4,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Fixed: `dockitchen serve` no longer spins at 100% CPU after one connection's close fails inside the event loop (seen:
+  an IndexError from the selector while uvicorn closed an idle keep-alive connection, which left the socket registered
+  and open for good). Serve's loop now notices a close that raised, unregisters and closes that socket, and logs it
+  once. Every line of serve's log (uvicorn's, asyncio's, DocKitchen's) starts with a timestamp, and
+  `kill -USR1 <serve pid>` writes every thread's stack to the log without stopping the server.
 - Fixed: **plugin review fixes** (0.7). `dockitchen.testing.recorded` records the real URL behind a proxy
   (`HTTPS_PROXY` or a system proxy), so destination tests and `CONTRACT_TAPE` checks pass behind one, and its mismatch
   messages mask key, token, secret and password values in JSON and form bodies. The image maker and notifier contract
