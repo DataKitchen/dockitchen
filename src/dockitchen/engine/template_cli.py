@@ -1447,7 +1447,7 @@ def cmd_diff(args) -> int:
 
 def _unversioned(seed: str) -> str:
     """The seed with each template part marker's `@<version>` removed, to tell a real brief change from a new label."""
-    return re.sub(r"(<!-- template:[a-z0-9-]+)@\d+( part:)", r"\1\2", seed)
+    return re.sub(r"(<!-- template:[a-z0-9:-]+)@\d+( part:)", r"\1\2", seed)
 
 
 def cmd_upgrade(args) -> int:
@@ -1462,7 +1462,7 @@ def cmd_upgrade(args) -> int:
     t = tl.load(snap.name)
     p = doc_paths(doc)
     seed = p.seed.read_text() if p.seed.exists() else ""
-    marked = bool(re.search(r"<!-- template:[a-z0-9-]+@\d+ part:", seed))
+    marked = bool(re.search(r"<!-- template:[a-z0-9:-]+@\d+ part:", seed))
     inputs_f = p.recipe / "inputs.yaml"
     new_seed = None
     if marked and inputs_f.exists():

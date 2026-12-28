@@ -50,7 +50,17 @@ DocKitchen fetches it with your existing git login, as it does the org pack. Sea
 public ones, with the index's name. The same rules apply: a pack still needs a person's yes, and a plugin still needs
 the server's allowlist.
 
-To turn the public index off (a server with no internet access, for example), set `DOCKITCHEN_PUBLIC_INDEX=off`.
+To turn the public index off, or to read a mirror of it, on your own computer set `DOCKITCHEN_PUBLIC_INDEX=off`, or
+set it to the mirror's git URL. On a server (a server with no internet access, for example), say it in the server
+config instead; the server ignores the variable in its shell, and its jobs get the config's value:
+
+```yaml
+packs:
+  public_index: off        # or https://git.example.com/mirror/dockitchen-index.git
+```
+
+A pack repo that is a folder on the server (`file://`) counts as trusted only when a private index (`indexes:`) lists
+it, never the public index or its mirror.
 
 See [the pack index](../reference/pack-index.md) for the entry format, and the index repo's README to list your own
 pack or plugin.

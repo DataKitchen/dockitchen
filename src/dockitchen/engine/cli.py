@@ -33,6 +33,7 @@ from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen import jsonout
 from dockitchen.identity import FAVORITE_VOICE_ENV      # the requester's favorite voice (Requester.worker_env)
+from dockitchen.packs import PackError
 from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
 from dockitchen.engine import memo
@@ -419,7 +420,7 @@ def cmd_set_inputs(args) -> int:
     snap = tl.read_snapshot(args.doc)
     inputs_f = p.recipe / "inputs.yaml"
     seed = p.seed.read_text()
-    if snap is None or not inputs_f.is_file() or not re.search(r"<!-- template:[a-z0-9-]+@\d+ part:", seed):
+    if snap is None or not inputs_f.is_file() or not re.search(r"<!-- template:[a-z0-9:-]+@\d+ part:", seed):
         raise BadInput(f"{args.doc} was not made from a template's inputs, so its seed cannot be rebuilt from them; "
                        f"edit recipe/seed.md instead")
     try:
@@ -2915,6 +2916,11 @@ def _main(argv: Optional[list[str]]) -> int:
         if _raise_for_json():
             raise
         print(e, file=sys.stderr)
+        return BAD
+    except PackError as e:          # a pack that can't be fetched or read: the message says what to do
+        if _raise_for_json():
+            raise
+        print(f"error: {e}")
         return BAD
     except Exception as e:  # never exit 1 on a crash: 1 means a stop to decide on
         if _raise_for_json():

@@ -25,7 +25,7 @@
         el('p', null, 'A template sets the brief, the steps, the reviewers and where a document can publish. Pick one to start a document.'));
     }
     ph.append(hd);
-    if (t && !t.error && DK.packMake) ph.append(DK.packMake.button('templates/' + name, t.label || name));   // Save as pack… (0.7 P11)
+    if (t && !t.error && DK.packMake && name.indexOf(':') < 0) ph.append(DK.packMake.button('templates/' + name, t.label || name));   // Save as pack… (0.7 P11); never on a pack's own template
     return ph;
   }
 

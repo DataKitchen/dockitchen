@@ -120,7 +120,12 @@ def _set_plugins_env(cfg: config_mod.ServerConfig) -> list[dict]:
     from dockitchen.packs import pull
     os.environ.pop(allow.ENV, None)
     os.environ.update(config_mod.plugins_env(cfg))
+    from dockitchen import packs
+    from dockitchen.packs import index
     os.environ.pop(pull.ALLOW_URLS_ENV, None)       # packs: allow_urls: (0.7), the same way: never from the shell
+    os.environ.pop(packs.STATE_ENV, None)
+    if not cfg.laptop:
+        os.environ.pop(index.PUBLIC_ENV, None)      # packs: public_index: on a server; a laptop keeps the variable
     os.environ.update(config_mod.packs_env(cfg))
     registry._reset()           # entry points read before this are read again, under the allowlist
     blocked = []

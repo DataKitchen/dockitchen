@@ -181,9 +181,11 @@ def test_fetch_writes_checked_files_into_a_cache_by_commit(tmp_path, gitcfg):
     assert (got.root / "personas" / "reviewers" / "seo-editor.md").read_text() == REVIEWER
     assert not (got.root / ".github").exists() and not (got.root / ".git").exists()
     assert fetch.cached("seo", got.commit) == got.root
-    fetch.rmtree(repo)                      # a cached commit needs no git and no source
-    again = fetch.fetch(str(repo), got.commit, "seo")
+    fetch.rmtree(repo)                      # a lock's cached commit needs no git and no source
+    again = fetch.fetch(str(repo), got.commit, "seo", expect=got.commit)
     assert again.root == got.root
+    with pytest.raises(packs.PackError):    # a commit asked for (pack add --ref) is checked against the repo first
+        fetch.fetch(str(repo), got.commit, "seo")
     assert fetch.fetch("/nowhere", "v1", "seo", expect=got.commit).root == got.root
 
 

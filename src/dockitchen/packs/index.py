@@ -7,7 +7,8 @@
 Which indexes are read (`sources`), in this order:
 
 1. The public index, DataKitchen/dockitchen-index (PUBLIC_URL). `$DOCKITCHEN_PUBLIC_INDEX` replaces its URL (a mirror,
-   or a local folder's full path), or turns it off with `off`.
+   or a local folder's full path), or turns it off with `off`. A server sets it from its config's `packs:
+   public_index:` for itself and its workers (backends/env.py TUNING), never from its shell.
 2. The `indexes:` list of the workspace file, then of the org pack: a team's private indexes. Each item is a git URL,
    or `{url: ..., name: ...}`:
 
