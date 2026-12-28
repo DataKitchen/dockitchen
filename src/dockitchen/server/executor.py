@@ -9,6 +9,7 @@ or settles the ones that died meanwhile. Under systemd, which kills what serve l
 while for the running ones to end, then stops those still running and settles them (`stop_jobs`, 0.7.1)."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
@@ -40,6 +41,8 @@ WAITING_AFTER_H = 1                # a queued job older than this is told once (
 SYNC_TOLD = "git-sync-notified.json"     # in the state dir: the git sync failures already told (git_sync_failed)
 WORKSPACE_KEYS = ("push", "pull")          # its keys for the workspace clone (gitsync.failures)
 SITE_KEY = "site"                          # and for the website clone (a server's site push, sitepush.py)
+STOP_SYNC_WAIT_S = 5.0     # how long a stop waits for a clone's git sync lock before it stops a job anyway (F2)
+TICK_LOCK_WAIT_S = 10.0    # how long a stop waits for an executor pass still running before it leaves the settle (F4)
 SITE_TOOLS = ("publish", "unpublish")      # jobs that change a destination: no model, a publish worker's env (0.5.2)
 _TOLD_LOCK = threading.Lock()              # settling (a publish job) and the tick's _sync_alerts both write it
 WAITING_MARK = "waiting-notified"  # in the job folder: the job_waiting was sent (it survives a restart)
@@ -86,6 +89,9 @@ class Executor:
         self._tick_lock = threading.Lock()
         self._stop = threading.Event()
         self._hurry = threading.Event()     # a second signal: stop_jobs waits no longer
+        self.signalled: float | None = None     # time.monotonic() of the stop's first signal (halt): its deadline's start
+        self._jobs_stopped = False              # stop_jobs runs once (the lifespan's, else Prepared.close's)
+        self._jobs_stopped_guard = threading.Lock()
         self._thread: threading.Thread | None = None
         self.housekeeping: dict = {"executor": self}    # housekeeping.run_due's state (and the executor its ci job submits to),
         #                                       shared with run()'s start-up call
@@ -254,17 +260,29 @@ class Executor:
         with self._session() as s:
             return list(s.scalars(select(Job.id).where(Job.status == "running").order_by(Job.created)))
 
-    def _settle(self, strict: bool = False) -> list[str]:
+    def _settle(self, strict: bool = False, deadline: float | None = None) -> list[str]:
         """Settle every running row from its job.json; the ids of the rows whose worker was gone. `strict`: a worker
-        whose process is gone counts as gone at once, however young (a restart has no grace to give)."""
+        whose process is gone counts as gone at once, however young (a restart has no grace to give). The rows that
+        need no git work (job.json done, failed, cancelled with its cleanup done, or queued) go first, then those whose
+        cleanup drops steps (0.7.1 server review). Past `deadline` (time.monotonic()) the rest are left for the next
+        start's reconcile, which settles any of them, wherever a stop was cut off."""
         lost: list[str] = []
-        for job_id in self._running_ids():
+        for job_id in sorted(self._running_ids(), key=self._needs_git):     # stable: oldest first within each
+            if deadline is not None and time.monotonic() >= deadline:
+                LOG.warning("stopping: out of time; the next start settles job %s and any after it", job_id)
+                break
             after: list[Callable[[], None]] = []
             with self._lock:
                 if self._settle_one(job_id, strict, after):
                     lost.append(job_id)
             self._tell(after)
         return lost
+
+    def _needs_git(self, job_id: str) -> bool:
+        """Would settling this running row drop steps (a lost or paused worker, a cut-off cleanup)?"""
+        job = self._job_json(job_id) or {}
+        state = job.get("status")
+        return not (state in ("done", "failed", "queued") or (state == "cancelled" and "dropped" in job))
 
     @staticmethod
     def _tell(after: list[Callable[[], None]]) -> None:
@@ -298,14 +316,14 @@ class Executor:
             row = s.get(Job, job_id)
             if row is None or row.status != "running":      # a cancel got there first
                 return False
-            ended = self._ended(s, row, job, job_id, state)
+            ended = self._ended(s, row, job, job_id, state, strict)
         if ended[0] in ("done", "failed", "cancelled", "lost"):      # a lost job queued again has not ended
             after.append(lambda: self._finished_event(*ended))
             if ended[3] == "ci":
                 after.append(lambda: self._ci_settled(job_id, ended[0]))
-            elif ended[0] == "failed":
+            elif ended[0] == "failed" or (ended[0] == "lost" and ended[3] in SITE_TOOLS):    # F3: check the site
                 after.append(lambda: self._failed_alert(job_id, *ended[1:]))
-                if ended[3] in SITE_TOOLS:
+                if ended[0] == "failed" and ended[3] in SITE_TOOLS:
                     after.append(lambda: self._site_sync_alert(job_id, ended[1], ended[4]))
             elif ended[0] == "done" and ended[3] in SITE_TOOLS:
                 after.append(lambda: self._site_sync_alert(job_id, ended[1], ended[4]))     # a site push that worked
@@ -362,8 +380,12 @@ class Executor:
         except Exception:       # noqa: BLE001
             LOG.exception("could not mark the matching job %s refused", row.id)
 
-    def _ended(self, s: Session, row: Job, job: dict, job_id: str, state) -> tuple:
-        """Settle `row` from its job.json `state`; (status, doc, job, tool, requester's name) for the event."""
+    def _ended(self, s: Session, row: Job, job: dict, job_id: str, state, strict: bool = False) -> tuple:
+        """Settle `row` from its job.json `state`; (status, doc, job, tool, requester's name) for the event. A job.json
+        already `queued` or `cancelled` under a running row is a settle cut off part way (0.7.1 server review: the
+        process died between `_rewind`'s file writes and the row's commit): the row is brought to match, so it is
+        never left running, and its document busy, for ever. `strict` (a restart or a stop, when no cancel can be
+        under way): a cancel whose cleanup never finished (no `dropped`) has it finished now."""
         d = self._folder(job_id)
         now = self.clock()
         if state == "done" and row.tool in SITE_TOOLS and job.get("code") == 1:
@@ -384,7 +406,11 @@ class Executor:
             self._rewind(job_id)
             self._reset(row)
         elif state == "cancelled":
+            if strict and "dropped" not in job:
+                self._rewind(job_id, requeue=False)
             row.status, row.finished = "cancelled", now
+        elif state == "queued":         # _rewind had queued it again
+            self._reset(row)
         elif state == "lost":
             self._lost(s, row, job)
         if state in ("done", "failed", "paused", "lost"):
@@ -707,6 +733,12 @@ class Executor:
         """A worker that is gone: its row `lost` when it committed (the commit stays, the job is not run again on top of
         it), else what it left half done is dropped and the job is queued again, keeping its place."""
         self._copy(row, job)
+        if row.tool in SITE_TOOLS:      # F3: it may have published before its commit: running it again could publish twice
+            self._rewind(row.id, requeue=False)
+            row.status, row.finished = "lost", self.clock()
+            row.error = (f"the {row.tool} job was stopped before it finished; it may have changed the destination "
+                         f"already: check the destination before you {row.tool} again")
+            return
         if row.made_commit:
             self._rewind(row.id, requeue=False)     # its commit stays; a step it left unfinished does not
             row.status, row.finished = "lost", self.clock()
@@ -930,27 +962,41 @@ class Executor:
 
     def halt(self) -> None:
         """Ask the thread to stop after the pass it is in, without waiting: a shutdown's first step (0.6.2), so no new
-        pass starts while the server waits for its connections or after its database has gone. `stop` waits."""
+        pass starts while the server waits for its connections or after its database has gone. `stop` waits. The first
+        call notes when, the start of the stop's deadline (`signalled`)."""
+        if self.signalled is None:
+            self.signalled = time.monotonic()
         self._stop.set()
 
     def hurry(self) -> None:
         """A second SIGTERM or Ctrl-C during a stop: `stop_jobs` stops the running jobs now instead of waiting."""
         self._hurry.set()
 
-    def stop_jobs(self, wait_s: float, grace_s: float = jobs.CANCEL_GRACE_S) -> list[str]:
+    def stop_jobs(self, wait_s: float, grace_s: float = jobs.CANCEL_GRACE_S, deadline: float | None = None) -> list[str]:
         """A server stop's last executor step, after the thread has stopped and while the database is still up (0.7.1).
         Wait up to `wait_s` seconds (less after `hurry`) for the running jobs' workers to end; then stop those still
-        running, each with its calls and everything they started (SIGTERM, SIGKILL after `grace_s`), all at once; then
-        settle every running row as a restart's `reconcile` does: a stopped job that made no commit has what it left
-        half done dropped and is queued again (it runs whole on the next start), one that committed is `lost` with its
-        commit kept. Under systemd's KillMode=mixed, whatever is left when serve exits is SIGKILLed mid-write: this is
-        what stops that. The ids of the jobs it had to stop. Never raises."""
+        running, each with its calls and everything they started (SIGTERM, SIGKILL after `grace_s`), all at once,
+        holding each clone's git sync lock as a cancel does (waiting a few seconds at most, so a kill never lands
+        mid-commit or mid-push); then settle every running row as a restart's `reconcile` does: a stopped job that made
+        no commit has what it left half done dropped and is queued again (it runs whole on the next start), one that
+        committed is `lost` with its commit kept, and a publish or unpublish is `lost` (it may have published). Under
+        systemd's KillMode=mixed, whatever is left when serve exits is SIGKILLed mid-write: this is what stops that.
+        `deadline` (time.monotonic()) bounds the lock waits and the settle: what is not settled by then the next start
+        settles. Runs once: a second call (Prepared.close after the lifespan) returns [] at once. The ids of the jobs it
+        had to stop. Never raises."""
+        with self._jobs_stopped_guard:
+            if self._jobs_stopped:
+                return []
+            self._jobs_stopped = True
+
+        def left_s(cap: float) -> float:
+            return cap if deadline is None else max(0.0, min(cap, deadline - time.monotonic()))
         stopped: list[str] = []
         try:
             running = self._running_ids()
             if not running:
                 return []
-            LOG.warning("stopping: waiting up to %g s for %d running job(s) to end: %s", wait_s, len(running),
+            LOG.warning("stopping: waiting up to %g s for %d running job(s) to end: %s", round(wait_s, 1), len(running),
                         " ".join(running))
             end = time.monotonic() + max(0.0, wait_s)
             left = running
@@ -962,17 +1008,33 @@ class Executor:
             if left:
                 LOG.warning("stopping: %d job(s) still running; stopping them (each runs again from the start on the "
                             "next start unless it had committed): %s", len(left), " ".join(left))
-                killers = [threading.Thread(target=self._stop_worker, args=(j, grace_s), daemon=True) for j in left]
-                for t in killers:
-                    t.start()
-                for t in killers:
-                    t.join(grace_s + 15)
+                with contextlib.ExitStack() as locks:
+                    for folder in dict.fromkeys(self._clone_of(j) for j in left):
+                        if not locks.enter_context(jobs._sync_lock(folder, wait=left_s(STOP_SYNC_WAIT_S))):
+                            LOG.warning("stopping: a git commit, pull or push in %s was still running; stopping its "
+                                        "job anyway: check git status", folder)
+                    killers = [threading.Thread(target=self._stop_worker, args=(j, grace_s), daemon=True) for j in left]
+                    for t in killers:
+                        t.start()
+                    for t in killers:
+                        t.join(grace_s + 15)
                 stopped = left
-            with self._tick_lock:
-                self._settle(strict=True)
+            if not self._tick_lock.acquire(timeout=left_s(TICK_LOCK_WAIT_S)):
+                LOG.warning("stopping: an executor pass is still running; the next start settles the stopped jobs")
+                return stopped
+            try:
+                self._settle(strict=True, deadline=deadline)
+            finally:
+                self._tick_lock.release()
         except Exception:  # noqa: BLE001 - a stop must go on to its database and exit
             LOG.exception("stopping the running jobs failed; the next start settles them")
         return stopped
+
+    def _clone_of(self, job_id: str) -> Path:
+        """The folder whose git sync lock covers a job's commits: its document's clone, else the workspace."""
+        doc = (self._job_json(job_id) or {}).get("doc")
+        folder = jobs._docs_dir(self.root) / doc if doc else self.root
+        return folder if folder.is_dir() else self.root
 
     def _worker_alive(self, job_id: str) -> bool:
         job = self._job_json(job_id)

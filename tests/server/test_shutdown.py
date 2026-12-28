@@ -256,3 +256,81 @@ def test_sigterm_ends_open_live_update_streams_without_the_graceful_wait(tmp_pat
     assert "generator already executing" not in out, out[-3000:]
     assert "timeout graceful shutdown exceeded" not in out, out[-3000:]
     assert took < GRACEFUL_SHUTDOWN_S - 2, took
+
+
+# --- 0.7.1 server review: the stop fits inside the unit's real stop timeout (S2) and the signal's deadline (S1) ---
+
+@pytest.mark.parametrize("text, seconds", [
+    ("TimeoutStopUSec=2min 30s", 150.0), ("1min 30s", 90.0), ("90s", 90.0), ("500ms", 0.5), ("1h", 3600.0),
+    ("TimeoutStopUSec=infinity", float("inf")), ("2min 30.5s", 150.5), ("", None), ("soon", None),
+])
+def test_systemd_timespans_are_read(text, seconds):
+    assert service.parse_timespan(text) == seconds
+
+
+def test_the_unit_is_read_from_the_cgroup():
+    assert service.unit_of_cgroup("0::/system.slice/dockitchen-team.service\n") == ("dockitchen-team.service", False)
+    assert service.unit_of_cgroup(
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/dockitchen-me.service\n") == (
+        "dockitchen-me.service", True)
+    assert service.unit_of_cgroup("0::/user.slice/user-501.slice/session-3.scope\n") is None
+    assert service.unit_of_cgroup("") is None
+
+
+def test_the_stop_fits_the_units_timeout():
+    """A 0.7.0 unit (systemd's default 90 s) must not SIGKILL Postgres mid-settle: the stop's own bound comes down to
+    leave the watchdog's Postgres stop room inside the unit's timeout."""
+    from dockitchen import server
+    assert server.stop_budget(120, None) == 120
+    assert server.stop_budget(120, float("inf")) == 120
+    assert server.stop_budget(120, service.TIMEOUT_STOP_S) == 120
+    assert server.stop_budget(120, 90) + server.PG_STOP_S < 90
+    assert server.stop_budget(120, 10) == 0
+
+
+def test_the_jobs_wait_leaves_time_to_stop_and_settle():
+    from dockitchen import server
+    from dockitchen.jobs import CANCEL_GRACE_S
+    # the 0.7.1 unit, signal 10 s ago (the connections' wait): the full 60 s
+    assert server.jobs_wait(60, elapsed=10, budget=120, grace=CANCEL_GRACE_S, unit_known=True) == 60
+    # a 0.7.0 unit: what is left after the kill and the settle reserve, all inside the unit's 90 s
+    budget = server.stop_budget(120, 90)
+    w = server.jobs_wait(60, elapsed=10, budget=budget, grace=CANCEL_GRACE_S, unit_known=True)
+    assert 0 <= w < 60
+    assert 10 + w + CANCEL_GRACE_S + server.KILL_SLACK_S + server.SETTLE_RESERVE_S <= budget
+    # late already: no wait at all, never negative
+    assert server.jobs_wait(60, elapsed=110, budget=120, grace=CANCEL_GRACE_S, unit_known=True) == 0
+    # under systemd with a timeout that cannot be read: a short wait
+    assert server.jobs_wait(60, elapsed=0, budget=120, grace=CANCEL_GRACE_S, unit_known=False) == \
+        server.FALLBACK_JOBS_WAIT_S
+
+
+def test_a_unit_whose_stop_timeout_is_too_short_is_warned_about_at_start(caplog):
+    from dockitchen import server
+    with caplog.at_level("WARNING"):
+        server.warn_short_unit_timeout(90)
+    assert "reinstall the unit" in caplog.text and "upgrade.md" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        server.warn_short_unit_timeout(service.TIMEOUT_STOP_S)
+        server.warn_short_unit_timeout(None)
+    assert caplog.text == ""
+
+
+def test_prepared_close_stops_the_jobs_before_postgres(tmp_path, monkeypatch):
+    """F4: a second SIGINT (uvicorn's force_exit) skips the lifespan's shutdown: run()'s finally still stops the jobs,
+    after the executor thread and before the engine and Postgres go."""
+    from unittest import mock
+
+    from dockitchen import server
+    monkeypatch.setenv("DOCKITCHEN_STOP_JOBS", "1")
+    order = mock.Mock()
+    order.executor.stop_jobs.return_value = []
+    p = server.Prepared(open(tmp_path / "l", "wb"), open(tmp_path / "p", "wb"), None, order.engine, order.executor)
+    p.close()
+    names = [c[0] for c in order.mock_calls]
+    assert names.index("executor.stop") < names.index("executor.stop_jobs") < names.index("engine.dispose")
+    monkeypatch.setenv("DOCKITCHEN_STOP_JOBS", "0")
+    order.reset_mock()
+    p.close()
+    assert "executor.stop_jobs" not in [c[0] for c in order.mock_calls]
