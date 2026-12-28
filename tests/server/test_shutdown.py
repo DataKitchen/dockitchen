@@ -97,3 +97,139 @@ def test_the_systemd_unit_sends_sigterm_to_serve_alone(tmp_path):
     cfg = ServerConfig(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     unit = service.render_systemd(cfg, tmp_path / "venv", tmp_path / "c.yaml")
     assert "KillMode=mixed" in unit.splitlines()
+
+
+def test_the_systemd_unit_gives_the_stop_time_to_wait_for_jobs(tmp_path):
+    """0.7.1: systemd's SIGKILL (TimeoutStopSec) never comes before serve's own bound, which covers the wait for
+    running jobs."""
+    from dockitchen import server
+    cfg = ServerConfig(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    unit = service.render_systemd(cfg, tmp_path / "venv", tmp_path / "c.yaml").splitlines()
+    assert f"TimeoutStopSec={service.TIMEOUT_STOP_S}" in unit
+    assert service.TIMEOUT_STOP_S > server.STOP_LIMIT_S > server.STOP_JOBS_S + server.GRACEFUL_SHUTDOWN_S + 20
+
+
+def test_only_a_server_systemd_runs_stops_its_jobs():
+    """Under systemd ($INVOCATION_ID, and systemd itself as serve's parent) a stop waits for the jobs, then stops
+    them; in a terminal, under launchd or `dockitchen start` the workers outlive serve and the next start adopts them,
+    as before. DOCKITCHEN_STOP_JOBS says it outright."""
+    from dockitchen import server
+    assert server.stops_jobs({}) is False
+    assert server.stops_jobs({"INVOCATION_ID": "0f1e2d"}) is False        # pytest is not systemd
+    assert server.stops_jobs({"DOCKITCHEN_STOP_JOBS": "1"}) is True
+    assert server.stops_jobs({"DOCKITCHEN_STOP_JOBS": "0", "INVOCATION_ID": "0f1e2d"}) is False
+
+
+# In serve (and so in its workers and their calls, which get PYTHONPATH from it): the workers' allowlisted environment
+# keeps PYTHONPATH and the JOB_TEST_ variables, and a model call blocks until JOB_TEST_RELEASE exists (forever without
+# it), noting its pid in JOB_TEST_BLOCK_DIR.
+SERVE_HOOK = """import os, sys
+if os.environ.get("JOB_TEST_BLOCK_DIR"):
+    from dockitchen.backends import env as _env
+    _real = _env.tuning
+    def tuning(environ=None):
+        out = _real(*([environ] if environ is not None else []))
+        out.update({k: v for k, v in os.environ.items() if k == "PYTHONPATH" or k.startswith("JOB_TEST_")})
+        return out
+    _env.tuning = tuning
+    from dockitchen.backends import fake
+    def complete(self, *a, **k):
+        import time
+        open(os.path.join(os.environ["JOB_TEST_BLOCK_DIR"], str(os.getpid())), "w").close()
+        release = os.environ.get("JOB_TEST_RELEASE")
+        while not (release and os.path.exists(release)):
+            time.sleep(0.05)
+        raise RuntimeError("released")
+    fake.FakeBackend.complete = complete
+"""
+
+
+def _served_job(tmp_path: Path, extra: dict):
+    import json_cases
+    f = json_cases.build(tmp_path / "w")
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(SERVE_HOOK)
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    env = {**f.env, "PYTHONPATH": os.pathsep.join(filter(None, [str(hook), os.environ.get("PYTHONPATH")])),
+           "JOB_TEST_BLOCK_DIR": str(blocked), **extra}
+    return f, env, blocked
+
+
+def _start_draft(srv, doc: str) -> str:
+    import json
+    c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=30)
+    c.request("POST", f"/api/docs/{doc}/draft", body="{}",
+              headers={"Host": f"127.0.0.1:{srv.port}", "Cookie": srv.cookies, "Origin": srv.url,
+                       "Content-Type": "application/json", serve_proc.CSRF: srv.csrf})
+    r = c.getresponse()
+    body = r.read().decode()
+    assert r.status == 200, body
+    return json.loads(body)["job"]
+
+
+def _wait_for(path: Path, timeout: float = 90) -> None:
+    end = time.monotonic() + timeout
+    while not any(path.iterdir()) and time.monotonic() < end:
+        time.sleep(0.1)
+    assert any(path.iterdir()), "the job's model call never started"
+
+
+def _job_procs(job: str) -> list[psutil.Process]:
+    out = []
+    for p in psutil.process_iter(["cmdline"]):
+        try:
+            if job in " ".join(p.info["cmdline"] or []):
+                out.append(p)
+        except (psutil.Error, OSError):
+            continue
+    return out
+
+
+def test_sigterm_stops_a_running_job_cleanly_before_serve_exits(tmp_path):
+    """0.7.1: with KillMode=mixed, whatever is left when serve exits gets systemd's SIGKILL, mid-write. Serve under
+    systemd (DOCKITCHEN_STOP_JOBS=1 stands for it here) now waits for its running jobs (DOCKITCHEN_STOP_JOBS_S here,
+    60 s in production), then stops each with its calls and settles it while its database is up: one that made no
+    commit is queued again, so it runs on the next start."""
+    f, env, blocked = _served_job(tmp_path, {"DOCKITCHEN_STOP_JOBS": "1", "DOCKITCHEN_STOP_JOBS_S": "2"})
+    with serve_proc.running(tmp_path / "srv", f.root, env=env) as srv:
+        job = _start_draft(srv, "alpha")
+        _wait_for(blocked)
+        call = int(next(blocked.iterdir()).name)
+        assert _job_procs(job)
+        t0 = time.monotonic()
+        srv.proc.send_signal(signal.SIGTERM)
+        srv.proc.wait(timeout=90)
+        took = time.monotonic() - t0
+    out = "".join(srv.output)
+    assert srv.proc.returncode == 0, out[-3000:]
+    assert 2 <= took < 40, took
+    assert "waiting up to 2 s for 1 running job(s)" in out, out[-3000:]
+    assert "still running; stopping them" in out, out[-3000:]
+    assert not _job_procs(job) and not psutil.pid_exists(call)      # nothing of the job is left for a SIGKILL
+    from dockitchen import jobs as jobs_mod
+    assert jobs_mod.status(job, f.root)["status"] == "queued"      # it runs again on the next start
+
+
+def test_sigterm_waits_for_a_job_that_ends_in_time(tmp_path):
+    import threading
+    release = tmp_path / "release"
+    f, env, blocked = _served_job(tmp_path, {"DOCKITCHEN_STOP_JOBS": "1", "DOCKITCHEN_STOP_JOBS_S": "60",
+                                             "JOB_TEST_RELEASE": str(release)})
+    with serve_proc.running(tmp_path / "srv", f.root, env=env) as srv:
+        job = _start_draft(srv, "alpha")
+        _wait_for(blocked)
+        srv.proc.send_signal(signal.SIGTERM)
+        threading.Timer(3, release.touch).start()
+        t0 = time.monotonic()
+        srv.proc.wait(timeout=90)
+        took = time.monotonic() - t0
+    out = "".join(srv.output)
+    assert srv.proc.returncode == 0, out[-3000:]
+    assert 2.5 < took < 40, took
+    assert "waiting up to 60 s for 1 running job(s)" in out, out[-3000:]
+    assert "still running; stopping them" not in out, out[-3000:]
+    assert not _job_procs(job)
+    from dockitchen import jobs as jobs_mod
+    assert jobs_mod.status(job, f.root)["status"] in ("done", "failed")      # it ended on its own

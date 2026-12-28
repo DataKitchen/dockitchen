@@ -53,6 +53,27 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   Documents page is a table like the Documents one (post, who asked, when, destination, due, overdue in red) with an
   empty state. New route
   `POST /api/docs/{doc}/human-review/{id}.fix`, audit row `review_fixed`.
+- Fixed: `systemctl restart` (or `stop`) of a team server killed its running jobs mid-write. The unit's
+  `KillMode=mixed` sends SIGTERM to serve alone and SIGKILL to everything left once serve exits, and serve left its job
+  workers running, so they were SIGKILLed in the middle of a model call, a commit or a publish. A stop now waits up to
+  60 seconds for the running jobs to end, then stops those still running (SIGTERM to each job's whole process tree,
+  SIGKILL after 10 s) and settles them while the database is still up. A job that made no commit has what it left half
+  done dropped and is queued again, so it runs from the start after the restart. One that committed is marked lost,
+  with its commit kept. A second SIGTERM stops the jobs at once. This happens only under systemd (`$INVOCATION_ID`, and
+  systemd itself as serve's parent; `DOCKITCHEN_STOP_JOBS=1` or `0` says it outright). In a terminal, under launchd, or
+  under `dockitchen start`, a running job still goes on in its own process and the next start adopts it. Serve's own stop
+  limit goes from 80 to 120 s. `serve service install` now writes `TimeoutStopSec=150`, so systemd's SIGKILL never comes
+  first. Reinstall the unit to get it (docs/server/upgrade.md, "Upgrading to 0.7.1").
+- Fixed: on a server whose proxy variable is set (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`), a publish that cannot reach
+  its destination directly failed with only "timed out", "Connection refused" or "cannot resolve <host>". Since 0.7 a
+  server never sends a publish through a proxy. The error now says the variable is set and not used, and points to
+  docs/server/upgrade.md. A test checks both sides of the upgrade guide's claim: on your own computer a publish goes
+  through the proxy (plain http and CONNECT); on a server it never does, and it fails at once (or at the request's timeout
+  when direct traffic is dropped).
+- Tests: the upgrade guide's rollback claim, that 0.6.x runs on a database 0.7 upgraded, is now tested. A database gets
+  every 0.7 upgrade, 0013 included, and has a Slack ID set; dockitchen 0.6.5 from PyPI, in its own virtualenv, then runs
+  its schema upgrade, `serve admin add` and a whole `serve` start, sign-in and stop on it; then 0.7 runs on it again. The
+  claim holds. Marked `old_release` and skipped unless `DOCKITCHEN_E2E_OLD_RELEASE=1` (it needs the network).
 
 ## 0.7.0 (2026-12-28)
 

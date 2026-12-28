@@ -260,8 +260,13 @@ restarts after a crash (not after a refusal, exit 2), and is hardened: the syste
 the workspace and the account's home, and `~/.ssh` stays read only. It refuses a path with a space, a second unit for
 the same instance with another configuration, and a port another installed instance uses. With `--venv DIR` it runs
 the package in that virtualenv instead of the one you ran it from. On `systemctl stop` or `restart` the unit
-(`KillMode=mixed`) sends SIGTERM to the server alone: it stops its job queue, then its Postgres. A unit written by 0.6.1
-or earlier lets systemd stop Postgres first; install the unit again to get the new one.
+(`KillMode=mixed`) sends SIGTERM to the server alone: it stops taking jobs from its queue, waits up to 60 seconds for
+the running jobs to end, stops those still running (each with everything it started), then stops its Postgres. A job
+it stopped runs again from the start after the next start; one that had already committed a step is marked lost
+instead, its commit kept. Whatever is left when the server exits gets SIGKILL, so the unit gives the stop 150 seconds
+(`TimeoutStopSec=150`); the server cuts its own stop off at 120. A unit written by 0.6.1 or earlier lets systemd stop
+Postgres first, and one written by 0.7.0 or earlier gives the stop only systemd's default 90 seconds; install the unit
+again to get the new one.
 
 Run the two printed commands, then check it:
 

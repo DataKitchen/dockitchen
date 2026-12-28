@@ -26,7 +26,8 @@ from dockitchen.server.busy import Busy
 pytestmark = pytest.mark.skipif(portable.WINDOWS, reason="POSIX process groups")
 
 # In a worker or a job's call (a sitecustomize on PYTHONPATH, which conftest hands workers): JOB_TEST_BLOCK_DIR makes the
-# model call start a helper in a session of its own and wait forever (a file named for the call's pid holds the helper's);
+# model call start a helper in a session of its own and wait forever (a file named for the call's pid holds the helper's),
+# or until the file JOB_TEST_RELEASE exists (then the call fails);
 # JOB_TEST_DUMP dumps the worker's environment.
 HOOK = """import os, sys
 dump = os.environ.get("JOB_TEST_DUMP")
@@ -41,8 +42,11 @@ if d and sys.argv[1:3] == ["--json", "run"]:
         helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)
         with open(os.path.join(d, str(os.getpid())), "w") as f:
             f.write(str(helper.pid))
-        while True:
+        release = os.environ.get("JOB_TEST_RELEASE")
+        while not (release and os.path.exists(release)):
             time.sleep(0.05)
+        os.kill(helper.pid, 9)
+        raise RuntimeError("released")
     fake.FakeBackend.complete = complete
 """
 
@@ -1060,3 +1064,71 @@ def test_a_settled_job_tells_once_and_in_order(mk, monkeypatch):
     for t in ts:
         t.join(30)
     assert told == [("event", j, "failed"), ("alert", "job_failed")]
+
+
+# --- 0.7.1: a stop lets running jobs finish, for a while, then stops them cleanly (systemd's KillMode=mixed would
+# SIGKILL them the moment serve exits) ---
+
+def test_stop_jobs_waits_for_a_job_that_ends_in_time(mk, ws, hooked, monkeypatch, tmp_path):
+    import threading
+    release = tmp_path / "release"
+    monkeypatch.setenv("JOB_TEST_RELEASE", str(release))
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    threading.Timer(1.5, release.touch).start()
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=30) == []                 # nothing had to be stopped
+    assert 1.4 < time.monotonic() - t0 < 25
+    assert status_of(ex, j) in ("done", "failed")        # it ended on its own and is settled before the database goes
+
+
+def test_stop_jobs_stops_a_job_past_the_wait_and_queues_it_again(mk, ws, hooked):
+    ex = mk()
+    before = jobs.step_ids(ws.root, "alpha")
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    (call, helper), = blocked(hooked, 1)
+    worker = rows(ex)[j].pid
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=1) == [j]
+    assert time.monotonic() - t0 < 1 + jobs.CANCEL_GRACE_S + 10
+    assert gone(worker) and gone(call) and gone(helper)          # the call's own helper too (a session of its own)
+    row = rows(ex)[j]
+    assert row.status == "queued" and row.pid is None             # it runs whole on the next start
+    assert jobs.step_ids(ws.root, "alpha") == before              # what it left half done is dropped
+    assert jobs.status(j, ws.root)["status"] == "queued"
+    restarted = mk()
+    assert restarted.reconcile() == []                            # nothing left for the next start to find
+
+
+def test_stop_jobs_keeps_the_commit_of_a_job_stopped_after_it_committed(mk, ws, hooked):
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    jobs._update(ws.root / jobs.DIR / j, made_commit=True)
+    assert ex.stop_jobs(wait_s=0) == [j]
+    row = rows(ex)[j]
+    assert row.status == "lost" and row.made_commit is True       # never run again on top of its commit
+
+
+def test_stop_jobs_hurry_cuts_the_wait_short(mk, ws, hooked):
+    """A second Ctrl-C (or SIGTERM) while serve waits for its jobs: stop them now."""
+    import threading
+    ex = mk()
+    j = ex.submit(req("alpha"))["job"]
+    ex.tick()
+    blocked(hooked, 1)
+    threading.Timer(0.5, ex.hurry).start()
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=120) == [j]
+    assert time.monotonic() - t0 < 0.5 + jobs.CANCEL_GRACE_S + 10
+
+
+def test_stop_jobs_with_nothing_running_returns_at_once(mk):
+    ex = mk()
+    t0 = time.monotonic()
+    assert ex.stop_jobs(wait_s=60) == []
+    assert time.monotonic() - t0 < 5

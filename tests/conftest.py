@@ -8,6 +8,9 @@ import yaml
 # `publish: agents_live: false` it makes drafts only. The suite's publishes stand for a person's (the app's button
 # sets this for its jobs); the tests of the agent's path take it away (tests/test_agent_live_publish.py). Set at import, so session fixtures that publish see it too.
 os.environ.setdefault("DOCKITCHEN_PERSON_ASKED", "1")
+# Under systemd a server's stop waits up to 60 s for its running jobs (0.7.1). Should a CI runner look like systemd,
+# the suite's servers, stopped with jobs still running, wait 3 s. tests/server/test_shutdown.py sets its own.
+os.environ.setdefault("DOCKITCHEN_STOP_JOBS_S", "3")
 
 # The Welcome screen (Task 48d) opens over the first page a new account loads, which would cover every browser test's
 # page, so the test servers are configured `welcome: false` (tests/server/harness.py, tests/app/browser.py,
@@ -226,6 +229,8 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_model: calls a real model (needs DOCKITCHEN_E2E_ANTHROPIC_KEY, else skipped)")
     config.addinivalue_line("markers", "docker_services: runs a service in Docker, such as a local WordPress "
                                        "(needs DOCKITCHEN_E2E_DOCKER=1 and Docker, else skipped)")
+    config.addinivalue_line("markers", "old_release: installs an earlier DocKitchen release from PyPI into a temporary "
+                                       "virtualenv (needs DOCKITCHEN_E2E_OLD_RELEASE=1, uv and the network, else skipped)")
 
 
 @pytest.fixture(autouse=True)
