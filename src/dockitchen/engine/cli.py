@@ -505,7 +505,7 @@ def cmd_add(args) -> int:
     if picked:
         if args.action != "draft" or args.persona:
             raise BadInput("--voice picks the document's voice when it is drafted: only with add draft, without --persona")
-        _check_pick(picked, _template_of(doc))      # recorded in state.yaml only once the step is saved
+        _check_pick(picked, _template_of(doc), doc)     # recorded in state.yaml only once the step is saved
     extra = _settings(args.set)
     if args.action == "plugin":
         if args.plugin:
@@ -547,11 +547,13 @@ def cmd_add(args) -> int:
         for e in errs:
             print(f"error: {e}")
         return BAD
-    for ref in _persona_refs(st):
-        try:
-            load_persona(ref)
-        except FileNotFoundError as e:
-            raise BadInput(f"persona {ref}: {e}")
+    from dockitchen import packs
+    with packs.reading(doc):        # a pack persona: the document's snapshot first, as the step will read it
+        for ref in _persona_refs(st):
+            try:
+                load_persona(ref)
+            except FileNotFoundError as e:
+                raise BadInput(f"persona {ref}: {e}")
     save_step(st)
     if picked:
         _record_voice(doc, picked)
@@ -993,10 +995,29 @@ def _set_writer(st: Step, doc: str) -> None:
     st.persona, st.extra["voice_from"] = writer_choice(doc)
 
 
-def _known_voice(ref: str) -> None:
+def _known_voice(ref: str, doc: str | None = None) -> None:
+    """A voice that can be picked (identity.VOICE_RE): a workspace's `writers/<name>`, or `<pack>:writers/<name>` of
+    an installed pack. With `doc`, a pack voice already in that document's snapshot counts too, as the draft reads it
+    from there (0.7)."""
+    from dockitchen import packs
     from dockitchen.engine.personas import writer_skill
-    if not re.fullmatch(r"writers/[A-Za-z0-9][A-Za-z0-9_.-]*", ref or "") or not writer_skill(ref).is_file():
-        raise BadInput(f"there is no voice {ref} (voices are writers/<name>: see Settings, or `template voices`)")
+    from dockitchen.identity import VOICE_RE
+    from dockitchen.packs.names import pack_of
+    hint = "voices are writers/<name>, or <pack>:writers/<name> for an installed pack's: see Settings, or " \
+           "`template voices`"
+    if not VOICE_RE.fullmatch(ref or ""):
+        raise BadInput(f"there is no voice {ref} ({hint})")
+    with packs.reading(doc):
+        if writer_skill(ref).is_file():
+            return
+    pack = pack_of(ref)
+    try:
+        installed = pack is None or pack in packs.installed()
+    except packs.PackError:
+        installed = False
+    if not installed:
+        raise BadInput(f"there is no voice {ref}: the pack {pack} is not installed (`dockitchen pack list`)")
+    raise BadInput(f"there is no voice {ref} ({hint})")
 
 
 def _locked_voice(tmpl: dict | None) -> str:
@@ -1004,13 +1025,14 @@ def _locked_voice(tmpl: dict | None) -> str:
     return str(tmpl.get("voice") or "") if tmpl and tmpl.get("voice_locked") and tmpl.get("voice") else ""
 
 
-def _check_pick(ref: str, tmpl: dict | None) -> None:
-    """A voice picked for a document: it must exist, and a template that locks its voice takes only its own."""
+def _check_pick(ref: str, tmpl: dict | None, doc: str | None = None) -> None:
+    """A voice picked for a document: it must exist (in `doc`'s snapshot or here), and a template that locks its
+    voice takes only its own."""
     locked = _locked_voice(tmpl)
     if locked and ref != locked:
         raise BadInput(f"the template {tmpl.get('label') or tmpl.get('name')} locks its voice ({locked}): its "
                        "documents are house content written in that one voice, so another voice cannot be picked")
-    _known_voice(ref)
+    _known_voice(ref, doc)
 
 
 def _favorite_voice(tmpl: dict | None) -> str:
@@ -2678,8 +2700,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--template", help="template name under writing/templates/")
     p.add_argument("--input", action="append", metavar="KEY=VALUE", help="a template input (repeatable)")
     p.add_argument("--inputs-file", help="YAML file of template inputs")
-    p.add_argument("--voice", help="writers/<name>: the voice picked for this document (default: the requester's "
-                                   "favorite, else the template's)")
+    p.add_argument("--voice", help="writers/<name> or <pack>:writers/<name>: the voice picked for this document "
+                                   "(default: the requester's favorite, else the template's)")
 
     p = cmd("set-inputs", cmd_set_inputs, "change a document's template inputs and rebuild its seed (reruns nothing)",
             step=False)
@@ -2691,7 +2713,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--target")
     p.add_argument("--after")
     p.add_argument("--persona")
-    p.add_argument("--voice", help="add draft only: writers/<name>, the voice picked for this document from now on")
+    p.add_argument("--voice", help="add draft only: writers/<name> or <pack>:writers/<name>, the voice picked for "
+                                   "this document from now on")
     p.add_argument("--model")
     p.add_argument("--reviewers", help="comma-separated reviewer names (a review's default: the document's panel)")
     p.add_argument("--from-review")
