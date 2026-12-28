@@ -57,8 +57,10 @@ def test_sigterm_stops_the_executor_before_the_database(tmp_path):
         stream = _stream(srv)
         time.sleep(1)
         srv.proc.send_signal(signal.SIGTERM)
-        time.sleep(0.5)
-        os.kill(pg[0].pid, signal.SIGINT)      # as systemd's stop: the database goes at once (fast shutdown)
+        # as systemd's stop, which signals the whole unit at once: the database goes at once (fast shutdown). Since
+        # 0.7.1 the open stream no longer holds serve for GRACEFUL_SHUTDOWN_S, so serve may stop Postgres itself
+        # within half a second: signal it now
+        os.kill(pg[0].pid, signal.SIGINT)
         t0 = time.monotonic()
         srv.proc.wait(timeout=60)
         took = time.monotonic() - t0
