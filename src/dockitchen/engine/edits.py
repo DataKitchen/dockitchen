@@ -53,9 +53,37 @@ def entries(body: str) -> list[dict]:
     return out
 
 
+class _Quoted(str):
+    """A text value written in YAML's double-quoted style, where every character has an escape."""
+
+
+class _Dumper(yaml.SafeDumper):
+    pass
+
+
+_Dumper.add_representer(_Quoted, lambda d, v: d.represent_scalar("tag:yaml.org,2002:str", str(v), style='"'))
+
+
 def dump(items: list[dict]) -> str:
+    """The body of a batch edit step. Each text must come back exactly as given, as a single edit's body does: YAML's
+    usual style folds some characters (NEL, U+0085, turns into a space), so a text it does not give back unchanged is
+    written double-quoted, which escapes every character (0.7.1). A text that round-trips keeps the usual style."""
     keep = [{k: e[k] for k in ("target", "scope", "base", "text") if k in e} for e in items]
-    return yaml.safe_dump({"edits": keep}, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    out = yaml.safe_dump({"edits": keep}, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    if _texts(out) == [e["text"] for e in keep]:
+        return out
+    quoted = [{**e, "text": _Quoted(e["text"])} for e in keep]
+    out = yaml.dump({"edits": quoted}, Dumper=_Dumper, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    if _texts(out) != [e["text"] for e in keep]:
+        raise ValueError("a batch edit's text cannot be written so it reads back the same: send it as single edits")
+    return out
+
+
+def _texts(body: str) -> list[str] | None:
+    try:
+        return [e["text"] for e in entries(body)]
+    except ValueError:
+        return None
 
 
 def batch_base(items: list[dict]) -> str:

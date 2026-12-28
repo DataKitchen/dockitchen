@@ -2665,8 +2665,16 @@ def cmd_retarget(args) -> int:
 
 
 def cmd_keep_edit(args) -> int:
-    _decision(rp.keep_edit, args.doc, args.step)
+    try:
+        dropped = rp.keep_edit(args.doc, args.step, drop_missing=args.drop_missing)
+    except KeyError as e:
+        raise BadInput(str(e).strip("'\""))
+    except (RuntimeError, ValueError) as e:
+        raise BadInput(str(e))
     _refresh(args.doc)
+    if dropped:
+        print(f"{args.step}: dropped {', '.join(dropped)} (gone from the document); kept {_step(args.doc, args.step).target}")
+        jsonout.put(dropped=dropped)
     print(f"{args.step} re-pinned to its new base {_step(args.doc, args.step).base}")
     return OK
 
@@ -2843,7 +2851,9 @@ def _parser() -> argparse.ArgumentParser:
 
     p = cmd("retarget", cmd_retarget, "re-point a step at another target")
     p.add_argument("target")
-    cmd("keep-edit", cmd_keep_edit, "keep a hand edit on its new base")
+    p = cmd("keep-edit", cmd_keep_edit, "keep a hand edit on its new base")
+    p.add_argument("--drop-missing", action="store_true",
+                   help="a batch edit: drop the entries whose paragraph is gone and keep the rest")
     cmd("drop", cmd_drop, "remove a step; its children move up")
     p = cmd("edit-to-revise", cmd_edit_to_revise, "turn a hand edit into a revise step")
     body_args(p)

@@ -59,6 +59,7 @@ import yaml
 from dockitchen import mcp_tools
 from dockitchen.app import bridge, docstate
 from dockitchen.app.routes import ApiError, Request, route
+from dockitchen.engine import edits as edit_batches
 
 ELEMENT = re.compile(mcp_tools.ELEMENT)
 NAME = re.compile(mcp_tools.NAME)
@@ -243,7 +244,7 @@ CHOICES = ("keep", "take", "comment")
 def _held_edits(doc: str, checked: list[tuple[str, str, str, str | None]]) -> tuple[list, list, list, list]:
     """Each edit checked against the current draft, per paragraph (`mcp_tools.paragraph_conflict`): (the edits that go
     on the current draft as (target, text), the conflicts no choice resolves yet, the targets taken, the comments to
-    add as (target, body)). A paragraph unchanged since the edit's step is no conflict, whatever else changed."""
+    add as (paragraph, target, body)). A paragraph unchanged since the edit's step is no conflict, whatever else changed."""
     root = bridge.root()
     apply, held, taken, comments = [], [], [], []
     with bridge.reads():
@@ -264,7 +265,7 @@ def _held_edits(doc: str, checked: list[tuple[str, str, str, str | None]]) -> tu
                 taken.append(target)
             elif choice == "comment":
                 where = conflict["offer"]["comment_on"] if gone else target
-                comments.append((where, mcp_tools.conflict_comment(target, text, gone, where)))
+                comments.append((target, where, mcp_tools.conflict_comment(target, text, gone, where)))
             elif gone:
                 raise ApiError(409, f"{target} is gone from the current draft: take theirs, or make your edit a comment")
             else:
@@ -313,10 +314,6 @@ def rebuild(req: Request) -> dict:
     if held:
         raise ApiError(409, "Someone changed " + ", ".join(h["target"] for h in held) + " while you were editing: "
                        "keep yours, take theirs, or make yours a comment.", conflicts=held)
-    added = [bridge.run_cli(["comment", "add", doc, "--body-file={file:body.md}", *([f"--target={t}"] if t else [])],
-                            {"body.md": body}).get("comment") for t, body in to_comment]
-    added = [c.get("id") if isinstance(c, dict) else c for c in added]
-
     calls: list[list[str]] = []
     files: dict[str, str] = {}
     model_steps = 0
@@ -332,30 +329,69 @@ def rebuild(req: Request) -> dict:
             model_steps += 1
     with bridge.reads():
         head = mcp_tools._main(mcp_tools._folder(bridge.root(), doc))
-    for n, (target, text) in enumerate(apply, 1):
-        files[f"edit-{n}.md"] = text
-        # every edit goes on the current draft: the first on its head, each later one on the step the one before made
+    for n, group in enumerate(_edit_groups(apply), 1):
+        # every edit goes on the current draft: the first step on its head, each later one on the step before it.
+        # Two or more paragraphs are one batch edit step (0.7.1, engine/edits.py); one is the plain single edit
         after = "--after={step}" if calls else f"--after={head}"
-        calls += [["add", doc, "edit", "--scope=paragraph", f"--target={target}", after,
-                   f"--body-file={{file:edit-{n}.md}}"], ["run", doc, "{step}"]]
+        if len(group) == 1:
+            (target, text), = group
+            files[f"edit-{n}.md"] = text
+            calls.append(["add", doc, "edit", "--scope=paragraph", f"--target={target}", after,
+                          f"--body-file={{file:edit-{n}.md}}"])
+        else:
+            files[f"edits-{n}.yaml"] = edit_batches.dump([{"target": t, "text": x} for t, x in group])
+            calls.append(["add", doc, "edit", f"--scope={edit_batches.SCOPE}", after,
+                          f"--body-file={{file:edits-{n}.yaml}}"])
+        calls.append(["run", doc, "{step}"])
+    stepped = bool(calls)       # a call before made a step: a later step goes after it ({step})
+    if to_comment and (calls or ids or picks is not None):
+        # the edits made comments are filed by the job, once the edits before them have run (as the MCP edit_many
+        # does): a Rebuild that is refused, or whose edit stops, files none, so sending it again cannot file one twice
+        for n, (_, t, body) in enumerate(to_comment, 1):
+            files[f"comment-{n}.md"] = body
+            calls.append(["comment", "add", doc, f"--body-file={{file:comment-{n}.md}}", *([f"--target={t}"] if t else [])])
     if ids:
         files["comments.md"] = _comments_text(doc, ids)
         # the comment ids, kept on the step (`comments`, 0.6.1): "Changes in this step" names each change's comment
-        calls += [["add", doc, "revise", "--scope=document", *(["--after={step}"] if calls else []),
+        calls += [["add", doc, "revise", "--scope=document", *(["--after={step}"] if stepped else []),
                    "--set", "comments=" + json.dumps(ids), "--body-file={file:comments.md}"], ["run", doc, "{step}"]]
         calls += [["comment", "resolve", doc, cid] for cid in ids]      # done once the revise has run
         model_steps += 1
     if picks is not None and not reapply:
         # after a revise, {step} is still its step: `comment resolve` puts no step in its object
-        calls += [apply_call[:4] + (["--after={step}"] if calls else []) + apply_call[4:], ["run", doc, "{step}"]]
+        calls += [apply_call[:4] + (["--after={step}"] if stepped or ids else []) + apply_call[4:],
+                  ["run", doc, "{step}"]]
         model_steps += 1
-    if not calls:       # every edit was taken or made a comment: nothing to run
+    if not calls:       # every edit was taken or made a comment: nothing to run, so the comments are filed now
+        added = [bridge.run_cli(["comment", "add", doc, "--body-file={file:body.md}", *([f"--target={t}"] if t else [])],
+                                {"body.md": body}).get("comment") for _, t, body in to_comment]
+        added = [c.get("id") if isinstance(c, dict) else c for c in added]
         return {"job": None, "status": "done", "doc": doc, "estimate_calls": 0, "taken": taken, "comments": added}
     from dockitchen import jobs
     # paid attribution (0.6.2): each apply, and the revise of comments, may get one matching call after the job
     matched = (1 if ids else 0) + (1 if picks is not None else 0)
     out = _job("rebuild", doc, calls, files, model_steps + matched * jobs.matching_calls(bridge.root()))
-    return {**out, **({"taken": taken} if taken else {}), **({"comments": added} if added else {})}
+    queued = [{"paragraph": p, "target": t} for p, t, _ in to_comment]      # filed by the job: no ids yet
+    return {**out, **({"taken": taken} if taken else {}), **({"comments": queued} if queued else {})}
+
+
+def _edit_groups(apply: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
+    """A Rebuild's edits, in order, as the steps they become: runs of batch edits of at most edits.MAX entries, each
+    paragraph (or image) once per batch; a target a batch cannot hold (`first-paragraph`) is a group of its own."""
+    groups: list[list[tuple[str, str]]] = []
+    open_ = False       # the last group takes more entries
+    for target, text in apply:
+        if not edit_batches.TARGET.fullmatch(target):
+            groups.append([(target, text)])
+            open_ = False
+            continue
+        last = groups[-1] if groups and open_ else None
+        if last is None or len(last) >= edit_batches.MAX or edit_batches.element_key(target) in {
+                edit_batches.element_key(t) for t, _ in last}:
+            groups.append([])
+            open_ = True
+        groups[-1].append((target, text))
+    return groups
 
 
 def _fix_text(doc: str, label: str, problems: list[str]) -> str:

@@ -190,3 +190,120 @@ def test_batch_canvas_box_says_what_it_edited(drafted, tmp_path):
     assert box["summary"] == "Edited p1, p3"
     text = box["tabs"][0]["text"]
     assert "p1" in text and "Uno." in text and "p3" in text and "Tres." in text and "base:" not in text
+
+
+# ---------- 0.7.1: batch text round-trips exactly; a gone entry can be dropped ----------
+
+TRICKY = {
+    "hard-break": "First line  \nsecond line\\\nthird.",
+    "crlf": "One line.\r\nAnother line.\r\n",
+    "cr": "Old\rMac.",
+    "tab": "Tab\there.",
+    "bom": "\ufeffStarts with a BOM.",
+    "u2028": "Line\u2028separator.",
+    "u2029": "Para\u2029separator.",
+    "nel": "Next\x85line.",
+    "nel-only": "A\x85",
+    "quotes": "She said \"no\" and 'yes' \\ done.",
+    "nul": "Nul\x00here.",
+    "esc": "Esc\x1b[1mbold.",
+    "list": "- one\n- two",
+    "key": "key: value",
+    "keys": "edits:\n- target: p9\n  text: x",
+    "blank-lines": "Para one.\n\n\nPara two.\n",
+    "spaces": "   Leading and trailing.   ",
+}
+
+
+@pytest.mark.parametrize("text", TRICKY.values(), ids=TRICKY.keys())
+def test_batch_body_round_trips_every_text_exactly(text):
+    from dockitchen.engine import edits
+    items = [{"target": "p1", "scope": "paragraph", "base": "b", "text": text},
+             {"target": "p2", "scope": "paragraph", "base": "c", "text": "Plain."}]
+    assert edits.entries(edits.dump(items)) == items
+
+
+def test_batch_body_of_plain_text_is_written_as_before():
+    """Text that round-trips in YAML's usual style keeps it: 0.7.0 bodies and new ones of plain text look the same."""
+    from dockitchen.engine import edits
+    body = edits.dump([{"target": "p1", "scope": "paragraph", "base": "b", "text": "Two lines.\nOf text."}])
+    assert body == ("edits:\n- target: p1\n  scope: paragraph\n  base: b\n  text: 'Two lines.\n\n    Of text.'\n")
+
+
+@pytest.mark.parametrize("text", TRICKY.values(), ids=TRICKY.keys())
+def test_batch_and_single_edit_give_the_same_document(drafted, tmp_path, text):
+    """The same text, as a single edit of p1 and as a batch entry for p1: the documents they make are identical."""
+    from dockitchen.engine import edits
+    one = tmp_path / "one.md"
+    one.write_bytes(text.encode("utf-8"))              # as a job writes an edit's file (jobs.py)
+    code, out = drafted("add", DOC, "edit", "--scope", "paragraph", "--target", "p1", "--after", "s001",
+                        "--body-file", one)
+    assert code == 0, out
+    single = list_steps(DOC)[-1].id
+    many = tmp_path / "many.yaml"
+    many.write_bytes(edits.dump([{"target": "p1", "text": text}, {"target": "p3", "text": "Three."}]).encode("utf-8"))
+    code, out = drafted("add", DOC, "edit", "--scope", "paragraphs", "--after", "s001", "--body-file", many)
+    assert code == 0, out
+    batched = next(s.id for s in list_steps(DOC) if s.id not in ("s001", single))
+    r1, r2 = drafted("run", DOC, single), drafted("run", DOC, batched)
+    assert r1[0] == r2[0], (r1, r2)
+    if r1[0] != 0:
+        return
+    def shape(step_id):     # a new paragraph's id is the next unused one, which the other branch already took
+        return [(e.kind, e.level, e.text, e.image) for e in latest_document(DOC, step_id).elements]
+    assert shape(single) == shape(batched)
+
+
+def _gone_p3(drafted, tmp_path, entries):
+    batch(drafted, tmp_path, entries)
+    assert drafted("run", DOC, "s002")[0] == 0
+    other = "<text># Title\n\n## Intro\n\n<!-- p:p1 -->\nOne, redrafted.\n\n<!-- p:p2 -->\nTwo.\n</text>"
+    code, out = drafted("replay", DOC, "s001", "--yes", responses_list=[other])
+    assert code == 1 and "missing-target" in out and "p3" in out, out
+    return out
+
+
+def test_batch_stop_on_a_gone_target_names_drop_missing(drafted, tmp_path):
+    out = _gone_p3(drafted, tmp_path, [{"target": "p1", "text": "Uno."}, {"target": "p3", "text": "Tres."}])
+    assert "keep-edit s002 --drop-missing" in out, out
+    code, out = drafted("keep-edit", DOC, "s002")
+    assert code == 2 and "--drop-missing" in out, out
+
+
+def test_keep_edit_drop_missing_keeps_the_rest_and_records_the_dropped(drafted, tmp_path):
+    _gone_p3(drafted, tmp_path, [{"target": "p1", "text": "Uno."}, {"target": "p2", "text": "Dos."},
+                                 {"target": "p3", "text": "Tres."}])
+    code, out = drafted("keep-edit", DOC, "s002", "--drop-missing")
+    assert code == 0, out
+    assert "dropped p3" in out, out
+    st = step("s002")
+    assert (st.scope, st.target) == ("paragraphs", "p1,p2")
+    assert [e["target"] for e in yaml.safe_load(st.body)["edits"]] == ["p1", "p2"]
+    assert st.extra.get("dropped") == ["p3"]
+    code, out = drafted("run", DOC, "s002")
+    assert code == 0, out
+    after = texts("s002")
+    assert (after["p1"], after["p2"]) == ("Uno.", "Dos.") and "p3" not in after
+
+
+def test_keep_edit_drop_missing_refuses_when_every_entry_is_gone(drafted, tmp_path):
+    _gone_p3(drafted, tmp_path, [{"target": "p3", "text": "Tres."}])
+    body = step("s002").body
+    code, out = drafted("keep-edit", DOC, "s002", "--drop-missing")
+    assert code == 2 and "every" in out and "drop" in out, out
+    assert step("s002").body == body
+
+
+def test_keep_edit_drop_missing_is_for_a_batch_only(drafted):
+    assert drafted("add", DOC, "edit", "--scope", "paragraph", "--target", "p2", "--body", "Two, by hand.")[0] == 0
+    code, out = drafted("keep-edit", DOC, "s002", "--drop-missing")
+    assert code == 2 and "batch" in out, out
+
+
+def test_keep_edit_drop_missing_with_nothing_gone_just_keeps(drafted, tmp_path):
+    batch(drafted, tmp_path, [{"target": "p1", "text": "Uno."}, {"target": "p3", "text": "Tres."}])
+    assert drafted("run", DOC, "s002")[0] == 0
+    code, out = drafted("keep-edit", DOC, "s002", "--drop-missing")
+    assert code == 0, out
+    st = step("s002")
+    assert st.target == "p1,p3" and "dropped" not in st.extra

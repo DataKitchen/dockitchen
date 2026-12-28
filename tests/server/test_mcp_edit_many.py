@@ -215,3 +215,15 @@ def test_rebuild_and_replay_over_a_batch(client):
     assert client.main() != batch_step
     plan = client.tool("replay", doc=DOC, version=client.main(), step=batch_step, yes=False)
     assert "error" not in plan, plan
+
+
+def test_tricky_text_comes_through_a_batch_as_through_edit(client):
+    """0.7.1: NEL (U+0085) and the other characters YAML treats specially reach the document exactly as `edit` puts
+    them there."""
+    (a, _), (b, _) = paragraphs(client)[:2]
+    text = "Next\x85line, tab\there, \u2028sep, \"quotes\" and key: value"
+    client.finish(client.edit(a, text, version=client.main()))
+    single = client.text_at(client.main())[a]
+    client.finish(many(client, [(a, "Reset."), (b, text)])["structuredContent"])
+    assert client.text_at(client.main())[b] == single
+    assert "\x85" in single

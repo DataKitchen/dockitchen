@@ -912,7 +912,10 @@ def _edit_many(r: _Run) -> Document:
     r.output = st.body
     gone = [e["target"] for e in items if not _target_exists(r.parent, e["target"])]
     if gone:
-        raise _Stopped("missing-target", f"target {', '.join(gone)} is not in the document of parent step {st.after}")
+        them = "it" if len(gone) == 1 else "them"
+        raise _Stopped("missing-target", f"target {', '.join(gone)} is not in the document of parent step {st.after}"
+                       + (f"; to keep the rest of the batch without {them}: `keep-edit {st.id} --drop-missing`"
+                          if len(gone) < len(items) else ""))
     changed = [e for e in items if edit_base(r.parent, e.get("scope") or edits.scope_of(e["target"]), e["target"])
                != e.get("base")]
     if changed:
