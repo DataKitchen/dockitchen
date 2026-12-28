@@ -242,40 +242,138 @@ def state(doc: str, live_jobs: list[dict] | None = None, step: str | None = None
         with memo.scope():
             jobs = _live_jobs(live_jobs)
             job = next((j for j in jobs if j.get("doc") == doc and j.get("status") in LIVE_JOBS), None)
-            slot, sig, newest = _signature(doc, job, step)
-            with _cache_lock:
-                hit = _cache.get(slot)
-                if hit is not None and hit[0] == sig:
-                    _cache.move_to_end(slot)
-                    _cache_stats["hit"] += 1
-                    return copy.deepcopy(hit[1])
-            s = _state(doc, jobs, step)
-            _keep(slot, sig, newest, copy.deepcopy(s))
-            return s
+            return _cached("state", doc, job, step, lambda: _state(doc, jobs, step), copy.deepcopy)
     except _Unreadable as e:
         return _broken(doc, str(e))
     except Exception as e:  # noqa: BLE001 - one broken document must not break a page
         return _broken(doc, f"{type(e).__name__}: {' '.join(str(e).split())[:200]}")
 
 
+def list_keys(doc: str) -> dict:
+    """What the Documents listing sorts and filters on, without building the state (0.7.1): {changed_at, template,
+    published (a live publish: bool), broken}, each the same as `state(doc)`'s (`published` is `state(...).published is
+    not None`), and a broken document's as `_broken`'s. Never raises; kept like a state. The listing builds the full
+    state only for the rows on its page, and checks those rows' keys against their states (app/api/documents.py)."""
+    try:
+        with memo.scope():
+            return _cached("keys", doc, None, None, lambda: _keys(doc), dict)
+    except Exception:  # noqa: BLE001 - as `state`: a document that does not read is a broken row
+        return dict(BROKEN_KEYS)
+
+
+BROKEN_KEYS = {"changed_at": None, "template": None, "published": False, "broken": True}
+
+
+def _keys(doc: str) -> dict:
+    """`list_keys` uncached: the reads `_state` makes before its canvas build (the same checks, so a document `_state`
+    calls unreadable is broken here too), the template snapshot, published.json and the newest run's time."""
+    from dockitchen.engine import heads
+    from dockitchen.engine.config import doc_paths, state_file_for
+    root = doc_paths(doc).root
+    if not (root / "recipe" / "seed.md").is_file():
+        raise _Unreadable("it has no recipe/seed.md")
+    for p, name in ((state_file_for(root), state_file_for(root).name), (heads.path(root), "heads.yaml")):
+        data = _load_yaml(p, name)
+        if data is not None and not isinstance(data, dict):
+            raise _Unreadable(f"{name} is not a mapping")
+    _load_yaml(root / "recipe" / "lock.yaml", "recipe/lock.yaml")
+    recs = _load_json(root / "published.json", "published.json")
+    try:
+        from dockitchen.engine import templates_lib as tl
+        snap = tl.read_snapshot(doc)
+        template = snap.name if snap is not None and snap.name else None
+    except Exception:  # noqa: BLE001 - as `_state`: a broken snapshot leaves the template out
+        template = None
+    return {"changed_at": _last_change(root)[1], "template": template, "published": _published(recs) is not None,
+            "broken": False}
+
+
 # ---------- the cache: a document's state, until a file it may read changes ----------
 #
-# A slot is (document folder, step, the document's running job); its signature is every entry under the document's
-# folder and under the workspace folders a state reads (templates, personas, destinations, actions), the workspace
-# and user config files, the user and the DOCKITCHEN_/WRITER_ environment: each entry's (path, size, mtime_ns,
-# ctime_ns, inode), so a write, a rename over it, or a `touch` back to an old mtime all change it. A state is not kept
-# while any entry is younger than RACY_NS: two writes in one clock tick with the same size are then caught too.
+# A slot is (what: a state, its list keys or a canvas; document folder, step, the document's running job); its
+# signature is every entry under the document's folder and under the workspace folders a state reads (templates,
+# personas, destinations, actions), the workspace and user config files, the user and the DOCKITCHEN_/WRITER_
+# environment: each entry's (path, size, mtime_ns, ctime_ns, inode), so a write, a rename over it, or a `touch` back
+# to an old mtime all change it. A state is not kept while any entry is younger than RACY_NS: two writes in one clock
+# tick with the same size are then caught too.
+#
+# The quick check (0.7.1): signing a document walks its folders (about 20 folder listings and 60 stats each), which
+# was most of a warm Documents listing. While the app's watcher runs (`watching`), a kept value also remembers the
+# workspace's token: the change stamp every `dockitchen` command replaces when it ends (changestamp.py: every write
+# to a document is one, from the app, a job's worker, the MCP or a terminal) and the watcher's generation, which it
+# moves (`changed`) before it sends any event (a hand edit, a `git pull`: what the open page refetches on). While the
+# token is the one the value was checked under, and for at most TRUST_S seconds, the value is served without signing
+# anything; else the full signature decides, as before. With no watcher running (the CLI, the tests that call this
+# directly) every call signs, as before.
 
 RACY_NS = 2_000_000_000
-CACHE_SLOTS = 512
-_cache: OrderedDict[tuple, tuple[tuple, DocState]] = OrderedDict()
+CACHE_SLOTS = 1024
+TRUST_S = 60.0
+_cache: OrderedDict[tuple, list] = OrderedDict()        # slot -> [signature, value, token, checked (monotonic)]
 _cache_lock = threading.Lock()
-_cache_stats = {"hit": 0}
+_cache_stats = {"hit": 0, "quick": 0}
+_generation = 0
+_watchers = 0
 
 
 def clear_cache() -> None:
     with _cache_lock:
         _cache.clear()
+
+
+def changed() -> None:
+    """Something in the workspace changed (the watcher saw it): every kept value is signed again before it is served."""
+    global _generation
+    with _cache_lock:
+        _generation += 1
+
+
+def watching(on: bool) -> None:
+    """A watcher thread started (True) or stopped (False): the quick check is on while at least one runs."""
+    global _watchers, _generation
+    with _cache_lock:
+        _watchers = max(0, _watchers + (1 if on else -1))
+        _generation += 1
+
+
+def _token() -> tuple | None:
+    """The workspace's token (once per scope), or None when no watcher runs (then every value is signed)."""
+    if not _watchers:
+        return None
+
+    def read() -> tuple | None:
+        from dockitchen import changestamp
+        from dockitchen.workspace import settings
+        with _cache_lock:
+            gen = _generation
+        return (gen, str(settings().root), changestamp.signature(settings().root))
+    return memo.remember(("docstate-token",), read)
+
+
+def _cached(what: str, doc: str, job: dict | None, step: str | None, build, copier):
+    """The kept value of `what` for `doc` when it is still good, else `build()` (kept when it may be); `copier` makes
+    the copy a caller gets (and the one kept)."""
+    token = _token()            # read before any file: a change after this moves it for the next call
+    slot, sig, newest = None, None, 0
+    from dockitchen.engine.config import doc_paths
+    key = (what, str(doc_paths(doc).root), step, json.dumps(job, sort_keys=True, default=str))
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit is not None and token is not None and hit[2] == token and time.monotonic() - hit[3] < TRUST_S:
+            _cache.move_to_end(key)
+            _cache_stats["quick"] += 1
+            return copier(hit[1])
+    slot, sig, newest = _signature(doc, job, step)
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit is not None and hit[0] == sig:
+            hit[2], hit[3] = token, time.monotonic()
+            _cache.move_to_end(key)
+            _cache_stats["hit"] += 1
+            return copier(hit[1])
+    value = build()
+    _keep(key, sig, newest, copier(value), token)
+    return value
 
 
 SKIP = frozenset({".git", ".venv", "node_modules", "__pycache__"})       # never read by a state or a canvas
@@ -365,23 +463,14 @@ def canvas_json(doc: str) -> bytes:
     again."""
     from dockitchen import flow_canvas
     with memo.scope():
-        slot, sig, newest = _signature(doc, None, None)
-        slot = ("canvas", *slot)
-        with _cache_lock:
-            hit = _cache.get(slot)
-            if hit is not None and hit[0] == sig:
-                _cache.move_to_end(slot)
-                _cache_stats["hit"] += 1
-                return hit[1]
-        body = json.dumps(flow_canvas.build(doc), ensure_ascii=False).encode("utf-8")
-        _keep(slot, sig, newest, body)
-        return body
+        return _cached("canvas", doc, None, None,
+                       lambda: json.dumps(flow_canvas.build(doc), ensure_ascii=False).encode("utf-8"), lambda b: b)
 
 
-def _keep(slot: tuple, sig: tuple, newest: int, value) -> None:
+def _keep(slot: tuple, sig: tuple, newest: int, value, token: tuple | None = None) -> None:
     if newest < time.time_ns() - RACY_NS:          # a file written this instant may change again in the same tick
         with _cache_lock:
-            _cache[slot] = (sig, value)
+            _cache[slot] = [sig, value, token, time.monotonic()]
             _cache.move_to_end(slot)
             while len(_cache) > CACHE_SLOTS:
                 _cache.popitem(last=False)

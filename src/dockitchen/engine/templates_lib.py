@@ -539,18 +539,49 @@ def list_destinations() -> list[str]:
     return sorted({p.stem for p in listing("destinations", "*.yaml")})
 
 
+_DEST_CHECKS: dict[tuple, tuple] = {}
+DEST_CHECKS_KEPT = 256
+
+
+def _file_key(p: Path) -> tuple:
+    st = p.stat()
+    return (str(p), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _checked_destination(f: Path, name: str) -> tuple:
+    """(a destination file's data, its schema errors), kept per file and schema file while their (inode, size, mtime,
+    ctime) stay the same (0.7.1): the Documents listing loads every destination for each published row, and parsing
+    the schema and checking each file against it again was half of a warm listing. Each call gets its own copy."""
+    sf = find("templates", "schema.json")
+    try:
+        key = (_file_key(f), _file_key(sf) if sf.is_file() else None, _file_key(PACKAGED_SCHEMA), name)
+    except OSError:
+        key = None
+    hit = _DEST_CHECKS.get(key) if key is not None else None
+    if hit is None:
+        data = memo.safe_load(f.read_text()) or {}
+        from dockitchen import publish_queue
+        retired = isinstance(data, dict) and data.get("runs") == publish_queue.RETIRED_RUNS
+        errs = [] if retired else check_schema(data, {"$ref": "#/$defs/destination"}, f"destination {name}", schema())
+        hit = (data, errs)
+        if key is not None:
+            if len(_DEST_CHECKS) >= DEST_CHECKS_KEPT:
+                _DEST_CHECKS.clear()
+            _DEST_CHECKS[key] = hit
+    return copy.deepcopy(hit[0]), list(hit[1])
+
+
 def load_destination(name: str) -> dict:
     if not _NAME.match(name or ""):
         raise TemplateError(f"bad destination name {name!r}")
     f = find("destinations", f"{name}.yaml")
     if not f.is_file():
         raise TemplateError(f"no destination {name!r} (looked for {f})")
-    data = memo.safe_load(f.read_text()) or {}
+    data, errs = _checked_destination(f, name)
     from dockitchen import publish_queue
     if isinstance(data, dict) and data.get("runs") == publish_queue.RETIRED_RUNS:
         raise RetiredDestination(f"destination {name}: {publish_queue.RETIRED_RUNS} is gone; change it to command, see docs "
                                  f"(docs/how-to/use-the-app.md). {publish_queue.RETIRED}")
-    errs = check_schema(data, {"$ref": "#/$defs/destination"}, f"destination {name}", schema())
     if errs:
         raise TemplateError("; ".join(errs))
     if data["name"] != name:

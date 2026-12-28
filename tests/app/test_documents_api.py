@@ -233,3 +233,129 @@ def test_only_the_page_gets_the_slow_fields(app, monkeypatch):
 @pytest.mark.parametrize("query", ["per=7", "per=x", "per=10&page=x", "per=10&published=maybe"])
 def test_paging_refuses_bad_arguments(app, query):
     assert get(app, "/api/documents?" + query).status == 400
+
+
+# ---------- 0.7.1: the page sorts and filters on list keys, builds states for its rows only ----------
+
+QUERIES = [{"per": per, "page": at, "q": "", "template": tpl, "published": pub}
+           for per in (1, 2, 4, 10) for at in (1, 2, 3, 9) for tpl in ("", "post", "notes") for pub in ("", "yes", "no")]
+
+
+def _expected(every: dict, query: dict) -> dict:
+    """What the page must answer: the whole listing (every row's full state), filtered and sliced as before 0.7.1."""
+    from dockitchen.app.api import documents
+    rows = [r for r in every["documents"]
+            if documents._matches(r, "", query["template"], query["published"])]
+    per = query["per"]
+    pages = max(1, -(-len(rows) // per))
+    at = min(max(1, query["page"]), pages)
+    return {"templates": every["templates"], "total": len(rows), "all": len(every["documents"]), "page": at,
+            "per": per, "pages": pages, "documents": rows[(at - 1) * per: at * per]}
+
+
+@pytest.fixture
+def unpublished(ws):
+    """A copy of `published` whose every publish is marked unpublished (a published row and an unpublished one)."""
+    import json
+    src, to = ws.root / "docs" / "published", ws.root / "docs" / "was-published"
+    shutil.copytree(src, to)
+    f = to / "published.json"
+    recs = json.loads(f.read_text())
+    f.write_text(json.dumps({k: {**v, "unpublished": {"by": "pat", "at": "2026-12-01T00:00:00+00:00"}}
+                             for k, v in recs.items()}))
+    yield "was-published"
+    shutil.rmtree(to)
+
+
+def test_pages_answer_what_the_whole_listing_says(app, unpublished):
+    from dockitchen.app.api import documents
+    every = documents.listing(None)
+    rows = {d["doc"]: d for d in every["documents"]}
+    assert rows[unpublished]["published"] is None and rows["published"]["published"] is not None
+    for query in QUERIES:
+        assert documents.listing(query) == _expected(every, query), query
+    for query in ("per=10&page=1", "per=25&page=1&published=yes", "per=10&page=2&published=no", "per=50&template=post"):
+        got = page_of(app, query)
+        got.pop("site_url")
+        args = documents._page_args(dict(p.split("=") for p in query.split("&")))
+        assert got == _expected(listing(app), args), query
+
+
+def test_page_builds_full_states_for_its_rows_only(app, monkeypatch):
+    from dockitchen.app import docstate
+    from dockitchen.app.api import documents
+    built = []
+    real = docstate.state
+    monkeypatch.setattr(docstate, "state", lambda doc, **k: built.append(doc) or real(doc, **k))
+    out = documents.listing({"per": 2, "page": 2, "q": "", "template": "", "published": ""})
+    assert sorted(built) == sorted(d["doc"] for d in out["documents"]) and len(built) == 2
+    built.clear()
+    documents.listing({"per": 2, "page": 1, "q": "brief", "template": "", "published": ""})
+    assert len(built) == out["all"]                     # a title search reads every title: the full states
+
+
+def test_a_row_the_keys_misread_falls_back_to_the_full_listing(app, monkeypatch):
+    from dockitchen.app import docstate
+    from dockitchen.app.api import documents
+    every = documents.listing(None)
+    real = docstate.list_keys
+    monkeypatch.setattr(docstate, "list_keys", lambda doc: {**real(doc), "changed_at": "1999-01-01T00:00+00:00"})
+    query = {"per": 2, "page": 1, "q": "", "template": "", "published": ""}
+    assert documents.listing(query) == _expected(every, query)
+
+
+def test_list_keys_match_the_state(app, ws, unpublished):
+    from dockitchen.app import docstate
+    shutil.copytree(ws.root / "docs" / "draft-ready", ws.root / "docs" / "broken-two")
+    (ws.root / "docs" / "broken-two" / "published.json").write_text("{not json")
+    try:
+        from dockitchen.engine.template_cli import _docs
+        for doc in _docs():
+            s, k = docstate.state(doc), docstate.list_keys(doc)
+            assert k == {"changed_at": s.changed_at, "template": s.template, "published": s.published is not None,
+                         "broken": s.key == "broken"}, doc
+        assert docstate.list_keys("broken-two")["broken"] is True
+    finally:
+        shutil.rmtree(ws.root / "docs" / "broken-two")
+
+
+def test_a_change_by_another_process_shows_on_the_next_request(app, ws, monkeypatch):
+    """The quick cache check (docstate: the change stamp and the watcher's generation) must not hide a write by a
+    `dockitchen` command in another process (the CLI, a job's worker): it shows on the very next request."""
+    import sys
+    from dockitchen.app import docstate
+    monkeypatch.setattr(docstate, "RACY_NS", 0)        # keep states of files written a moment ago: the quick path runs
+    monkeypatch.setattr(docstate, "changed", lambda: None)     # the watcher sees nothing: only the stamp can tell
+    shutil.copytree(ws.root / "docs" / "draft-ready", ws.root / "docs" / "outside")
+    try:
+        assert by_doc(app)["outside"]["key"] == "draft"
+        before = docstate._cache_stats["quick"]
+        assert by_doc(app)["outside"]["key"] == "draft"
+        assert docstate._cache_stats["quick"] > before      # served by the quick check: nothing was signed
+        env = {**os.environ, **ws.env, "DOCKITCHEN_WORKSPACE": str(ws.root)}
+        p = subprocess.run([sys.executable, "-m", "dockitchen", "publish", "outside", "--to", "page"], cwd=ws.root,
+                           env=env, capture_output=True, text=True)
+        assert p.returncode == 0, p.stdout + p.stderr
+        row = by_doc(app)["outside"]                    # at once, and not thanks to the watcher (it is muted)
+        assert row["key"] == "published" and row["published"] is not None
+        assert page_of(app, "per=10&published=yes")["total"] == 2
+    finally:
+        shutil.rmtree(ws.root / "docs" / "outside")
+
+
+def test_a_hand_edit_shows_once_the_watcher_sees_it(app, ws, monkeypatch):
+    """A file changed by no `dockitchen` command (an editor, a `git pull`): the watcher moves the generation before it
+    tells the page to refetch, so the refetch shows it."""
+    import json
+    from dockitchen.app import docstate
+    monkeypatch.setattr(docstate, "RACY_NS", 0)
+    shutil.copytree(ws.root / "docs" / "published", ws.root / "docs" / "hand-edit")
+    try:
+        assert by_doc(app)["hand-edit"]["key"] == "published"
+        f = ws.root / "docs" / "hand-edit" / "published.json"
+        f.write_text(json.dumps({k: {**v, "unpublished": {"by": "pat"}} for k, v in json.loads(f.read_text()).items()}))
+        docstate.changed()                              # what the watcher does when its scan sees the file change
+        row = by_doc(app)["hand-edit"]
+        assert row["published"] is None and row["unpublish"] == []
+    finally:
+        shutil.rmtree(ws.root / "docs" / "hand-edit")

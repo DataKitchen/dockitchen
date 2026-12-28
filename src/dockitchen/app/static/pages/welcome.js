@@ -130,7 +130,7 @@
   }
 
   function check() {
-    DK.api('/api/workspace').then(function (w) {
+    DK.workspace().then(function (w) {        // the page load's one answer (core.js), not a second fetch
       stored = !(w && w.welcome);
       document.documentElement.dataset.dkWelcome = stored ? 'off' : 'shown';
       if (!stored) open();

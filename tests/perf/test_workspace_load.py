@@ -80,6 +80,7 @@ def test_first_load_in_browser(perf, page, perf_ws, responses, tmp_path):
         first = [p for _, p in seen]
         perf.check(f"browser.{N}.ready", ready, "s")
         perf.record(f"browser.{N}.first_load.calls", len(first), "calls", paths=first, seconds=dict(took))
+        perf.check(f"browser.{N}.first_load.workspace_fetches", first.count("/api/workspace"), "calls")
         mcp = s.mcp(s.owner)
 
         def window(name: str, change: str | None) -> Counter:

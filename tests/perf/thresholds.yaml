@@ -8,28 +8,35 @@
 # `min` divided) by $DOCKITCHEN_PERF_FACTOR (default 1; the weekly CI run uses 3), except `scales: false` ones: counts
 # that do not depend on the machine's speed. Change a threshold only with a reason in the commit message.
 #
-# Worst of the three runs, for each: see the comment after it.
+# Worst of the three runs, for each: see the comment after it. The ones marked (0.7.1) were tightened on 2026-12-28
+# after the Documents listing got faster (sorting on list keys, the quick cache check, destination checks kept): 2.5
+# times the worst of three runs of tests/perf/test_documents.py (one of test_workspace_load.py) on the same MacBook,
+# load average 4 to 21 (it had been at 22 a few minutes before). documents.N.cold (the whole listing on a fresh
+# server) did not change: it still builds every document's state.
 metrics:
   # GET /api/documents, first answer after start (cold) and 15 repeats: the whole list and the page's ?per=25&page=1
-  documents.50.cold: {max: 6}              # 2.07
-  documents.50.all.p50: {max: 1.2}         # 0.44
-  documents.50.all.p95: {max: 2}           # 0.74
-  documents.50.page.p50: {max: 0.8}        # 0.27
-  documents.50.page.p95: {max: 2}          # 0.72
-  documents.200.cold: {max: 30}            # 11.8
-  documents.200.all.p50: {max: 6}          # 2.28
-  documents.200.all.p95: {max: 8}          # 2.95
-  documents.200.page.p50: {max: 2}         # 0.69
-  documents.200.page.p95: {max: 3}         # 1.10
+  documents.50.cold: {max: 1.2}            # 0.45 (0.7.1)
+  documents.50.all.p50: {max: 0.12}        # 0.046 (0.7.1)
+  documents.50.all.p95: {max: 0.25}        # 0.088 (0.7.1)
+  documents.50.page.p50: {max: 0.07}       # 0.025 (0.7.1)
+  documents.50.page.p95: {max: 0.26}       # 0.10 (0.7.1)
+  documents.200.cold: {max: 6.5}           # 2.54 (0.7.1)
+  documents.200.all.p50: {max: 0.4}        # 0.15 (0.7.1)
+  documents.200.all.p95: {max: 0.6}        # 0.23 (0.7.1)
+  documents.200.page.p50: {max: 0.12}      # 0.045 (0.7.1)
+  documents.200.page.p95: {max: 0.5}       # 0.19 (0.7.1)
+  documents.50.page.cold: {max: 0.75}      # 0.29 (0.7.1)
+  documents.200.page.cold: {max: 1.6}      # 0.63 (0.7.1)
 
   # the first page load's calls over HTTP, one after another (200 documents), and /api/workspace alone
-  load.200.calls.p50: {max: 2.5}           # 0.90
-  load.200.calls.p95: {max: 12}            # 4.72 (the first round is cold)
-  load.200.workspace: {max: 0.4}           # 0.13
+  load.200.calls.p50: {max: 0.25}          # 0.084 (0.7.1)
+  load.200.calls.p95: {max: 0.9}           # 0.33 (0.7.1)
+  load.200.workspace: {max: 0.15}          # 0.050 (0.7.1)
 
   # in Chromium (200 documents): until the Documents table has drawn; then API calls in 10 s windows, idle and after
   # one change (a comment over the MCP). An idle page asks for nothing: any call there is a refetch loop.
-  browser.200.ready: {max: 40}             # 12.5
+  browser.200.ready: {max: 2.5}            # 0.99 (0.7.1)
+  browser.200.first_load.workspace_fetches: {max: 1, scales: false}    # 1 (0.7.1: was 2)
   browser.200.documents.idle.workspace_fetches: {max: 0, scales: false}     # 0
   browser.200.documents.idle.api_calls: {max: 1, scales: false}             # 0
   browser.200.documents.change.workspace_fetches: {max: 2, scales: false}   # 1

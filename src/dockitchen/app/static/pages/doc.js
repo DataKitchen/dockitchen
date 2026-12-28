@@ -242,7 +242,7 @@
       if (S) leave();
       S = st;
       st.host = makeHost(st);
-      DK.api('/api/workspace').then(function (w) { st.host.user = (w && w.user) || ''; }, function () {});
+      DK.workspace().then(function (w) { st.host.user = (w && w.user) || ''; }, function () {});
       refreshing++;                        // the first load counts as a refresh in flight too (DK.docRefreshes)
       st.ready = loadState(st);
       st.ready.then(function () { refreshing--; }, function () { refreshing--; });

@@ -1,6 +1,7 @@
 """`GET /api/documents` on a workspace of 50 and of 200 documents, each with a history of steps (tests/perf/workspace.py):
 the first answer after the server starts (cold: nothing cached), then repeated answers, both the whole listing and the
-Documents page's own first page (`?per=25&page=1`)."""
+Documents page's own first page (`?per=25&page=1`). And the first page alone on a fresh server (0.7.1: the page sorts on
+each document's list keys and builds the full state only for its own rows)."""
 from __future__ import annotations
 
 import pytest
@@ -30,3 +31,13 @@ def test_documents_listing(n, perf, perf_ws, responses, tmp_path):
             st = summary(times)
             perf.check(f"documents.{n}.{key}.p50", st["p50"], "s")
             perf.check(f"documents.{n}.{key}.p95", st["p95"], "s")
+
+
+@pytest.mark.parametrize("n", [50, 200])
+def test_documents_page_cold(n, perf, perf_ws, responses, tmp_path):
+    ws = perf_ws(n)
+    with serve(ws.root, tmp_path / "srv", responses) as s:
+        took, r = timed_get(s.owner, "/api/documents?per=10&page=1")
+        assert r.status_code == 200, r.text
+        assert len(r.json()["documents"]) == 10 and r.json()["all"] >= n
+        perf.check(f"documents.{n}.page.cold", took, "s")
