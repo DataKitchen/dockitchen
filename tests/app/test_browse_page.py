@@ -91,3 +91,58 @@ def test_browse_in_a_browser(page, f):
         page.wait_for_selector(".pb-files li:text('personas/reviewers/seo-editor.md')")
     finally:
         p.stop()
+
+
+@pytest.fixture
+def empty(tmp_path, monkeypatch) -> jc.Fixture:
+    """0.7.1: the public index as it starts, with no entries."""
+    fx = jc.build(tmp_path)
+    for k, v in fx.env.items():
+        monkeypatch.setenv(k, v)
+    for k in jc.UNSET:
+        monkeypatch.delenv(k, raising=False)
+    workspace._load.cache_clear()
+    _, bare = index_repo(tmp_path, [])
+    monkeypatch.setenv(index.PUBLIC_ENV, str(bare))
+    fx.env[index.PUBLIC_ENV] = str(bare)
+    return fx
+
+
+def test_browse_says_how_to_share_when_the_public_index_is_empty(empty):
+    with running(empty.root) as app:
+        data = get(app, "/api/packs/browse").json()
+        assert data["results"] == [] and data["public_empty"] is True
+        assert data["share"] == {"command": "dockitchen pack share <pack> --list", "url": index.SHARE_URL}
+
+
+def test_browse_api_has_no_share_hint_when_the_index_has_entries(api):
+    data = get(api, "/api/packs/browse?q=zzz").json()
+    assert data["results"] == [] and data["public_empty"] is False
+    assert data["share"] == {"command": "dockitchen pack share <pack> --list", "url": index.SHARE_URL}
+
+
+def test_empty_browse_in_a_browser(page, empty):
+    p = app_server(empty.root, empty.env)
+    try:
+        open_app(page, p, "/settings/packs/browse")
+        box = page.wait_for_selector(".pb-results .empty")
+        text = box.inner_text()
+        assert "The public index has no packs yet" in text and "dockitchen pack share <pack> --list" in text
+        assert page.get_attribute(".pb-results .empty a", "href") == index.SHARE_URL
+    finally:
+        p.stop()
+
+
+def test_a_search_that_finds_nothing_points_at_sharing(page, f):
+    p = app_server(f.root, f.env)
+    try:
+        open_app(page, p, "/settings/packs/browse")
+        page.wait_for_selector(".pb-card[data-name='seo']")
+        page.fill("#pb-q", "nothing-like-this")
+        page.click("#pb-go")
+        box = page.wait_for_selector(".pb-results .empty")
+        text = box.inner_text()
+        assert "Nothing found" in text and "Try fewer or other words" in text and "has no packs yet" not in text
+        assert page.get_attribute(".pb-results .empty a", "href") == index.SHARE_URL
+    finally:
+        p.stop()

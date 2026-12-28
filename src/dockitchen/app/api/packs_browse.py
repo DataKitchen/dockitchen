@@ -1,10 +1,12 @@
 """Settings, Packs, Browse (0.7, P12): find packs and plugins in the indexes, read a sample, then go to Add.
 
     GET  /api/packs/browse?q=<words>&kind=pack|plugin&refresh=1
-            {results: [...], indexes: [{name, url, public, entries, fetched_at, stale, error}], sample_text}
+            {results: [...], indexes: [{name, url, public, entries, fetched_at, stale, error}], sample_text,
+             public_empty, share: {command, url}}
             The same search as `dockitchen search` (packs/index.py): each result is its index entry plus `index`,
             `latest` (a pack's newest release tag) and `add` (the command). `samples` are the author's: what each
-            reviewer or voice made of the built-in `sample_text`.
+            reviewer or voice made of the built-in `sample_text`. `public_empty` is true when the public index was
+            read and lists nothing yet; `share` is the command and guide the page points to when nothing is found.
     POST /api/packs/browse/preview   {index, name} -> {name, tag, commit, files: [{path, bytes}], personas:
             [{key, opening}]}: the pack at its newest tag, fetched the safe way (packs/fetch.py, the allowlist), so a
             person can read every file it would add before going to Add. Nothing is installed.
@@ -36,7 +38,8 @@ def browse(req: Request):
         raise ApiError(400, str(e)) from None
     from dockitchen.packs.search_cli import _record
     return {"results": [_record(r) for r in results], "indexes": [ld.record() for ld in loaded],
-            "sample_text": index_ci.SAMPLE_TEXT.read_text(encoding="utf-8")}
+            "sample_text": index_ci.SAMPLE_TEXT.read_text(encoding="utf-8"),
+            "public_empty": index.public_empty(loaded), "share": index.share_hint()}
 
 
 @route("POST", "/api/packs/browse/preview")
