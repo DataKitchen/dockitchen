@@ -15,7 +15,7 @@ import psutil
 import pytest
 
 import serve_proc
-from dockitchen.server import service
+from dockitchen.server import GRACEFUL_SHUTDOWN_S, service
 from dockitchen.server.config import ServerConfig
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
@@ -57,8 +57,10 @@ def test_sigterm_stops_the_executor_before_the_database(tmp_path):
         stream = _stream(srv)
         time.sleep(1)
         srv.proc.send_signal(signal.SIGTERM)
-        time.sleep(0.5)
-        os.kill(pg[0].pid, signal.SIGINT)      # as systemd's stop: the database goes at once (fast shutdown)
+        # as systemd's stop, which signals the whole unit at once: the database goes at once (fast shutdown). Since
+        # 0.7.1 the open stream no longer holds serve for GRACEFUL_SHUTDOWN_S, so serve may stop Postgres itself
+        # within half a second: signal it now
+        os.kill(pg[0].pid, signal.SIGINT)
         t0 = time.monotonic()
         srv.proc.wait(timeout=60)
         took = time.monotonic() - t0
@@ -233,3 +235,24 @@ def test_sigterm_waits_for_a_job_that_ends_in_time(tmp_path):
     assert not _job_procs(job)
     from dockitchen import jobs as jobs_mod
     assert jobs_mod.status(job, f.root)["status"] in ("done", "failed")      # it ended on its own
+
+
+def test_sigterm_ends_open_live_update_streams_without_the_graceful_wait(tmp_path):
+    """0.7.1: the live-updates stream ends on the signal itself. Before, it ended only when the lifespan stopped,
+    which uvicorn runs after waiting for open connections: every restart with the web app open waited the whole
+    GRACEFUL_SHUTDOWN_S, then cancelled the stream mid-chunk ("Cancel 1 running task(s)", and two tracebacks of
+    "ValueError: generator already executing" in serve.log)."""
+    ws = _workspace(tmp_path)
+    with serve_proc.running(tmp_path / "srv", ws, env={"WRITER_FAKE_RESPONSES": str(tmp_path / "responses.json")}) as srv:
+        stream = _stream(srv)
+        time.sleep(1)
+        t0 = time.monotonic()
+        srv.proc.send_signal(signal.SIGTERM)
+        srv.proc.wait(timeout=60)
+        took = time.monotonic() - t0
+        stream.close()
+    out = "".join(srv.output)
+    assert srv.proc.returncode == 0, out[-3000:]
+    assert "generator already executing" not in out, out[-3000:]
+    assert "timeout graceful shutdown exceeded" not in out, out[-3000:]
+    assert took < GRACEFUL_SHUTDOWN_S - 2, took

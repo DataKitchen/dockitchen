@@ -187,21 +187,39 @@ def _params(request: HttpRequest, names: tuple[str, ...]) -> dict:
 
 def _chunks(chunks):
     """The stream's chunks one at a time on a worker thread, so a quiet stream holds no event loop; closed when the
-    client goes away (after the pending chunk: a generator cannot be closed while a thread runs it)."""
+    client goes away. A generator cannot be closed while a thread runs it ("generator already executing"): when the
+    reader is cancelled while a worker thread makes the next chunk, the close waits for that chunk on a thread of its
+    own, so the generator's `finally` (`events.stream` unsubscribes there) always runs."""
     it = iter(chunks)
     end = object()
+    busy = threading.Lock()         # held while a thread is inside the generator
+
+    def step():
+        with busy:
+            return next(it, end)
+
+    def close_after_pending():
+        with busy:
+            close()
+
+    close = getattr(it, "close", None)
 
     async def body():
         try:
             while True:
-                chunk = await run_in_threadpool(next, it, end)
+                chunk = await run_in_threadpool(step)
                 if chunk is end:
                     return
                 yield chunk
         finally:
-            close = getattr(it, "close", None)
-            if close:
-                close()
+            if close is not None:
+                if busy.acquire(blocking=False):
+                    try:
+                        close()
+                    finally:
+                        busy.release()
+                else:               # cancelled mid-chunk: close once the worker thread lets go
+                    threading.Thread(target=close_after_pending, name="dockitchen-stream-close", daemon=True).start()
     return body()
 
 

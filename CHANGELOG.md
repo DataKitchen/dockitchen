@@ -74,6 +74,13 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   every 0.7 upgrade, 0013 included, and has a Slack ID set; dockitchen 0.6.5 from PyPI, in its own virtualenv, then runs
   its schema upgrade, `serve admin add` and a whole `serve` start, sign-in and stop on it; then 0.7 runs on it again. The
   claim holds. Marked `old_release` and skipped unless `DOCKITCHEN_E2E_OLD_RELEASE=1` (it needs the network).
+- Fixed: stopping `dockitchen serve` with the web app open no longer waits the whole 10 s graceful timeout and then
+  logs two "ValueError: generator already executing" tracebacks. Live-updates streams (`/api/events`) now end on the
+  signal itself, and a stream cancelled while its next chunk is being made closes its generator once that chunk is
+  done, so the stream is always unsubscribed. The 100% CPU spin's guard stays; its log line now also records what the
+  selector held for the socket. The one spin seen came from `key.data` raising IndexError on a selector entry with
+  fewer than its four fields, which no Python code in the process makes; it did not reproduce under load (SSE drops,
+  resets, half-closes, keep-alive timeouts) on macOS or Linux.
 
 ## 0.7.0 (2026-12-28)
 
