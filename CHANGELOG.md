@@ -4,6 +4,26 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Fixed: **a server stop can no longer leave a document busy for ever** (the 0.7.1 server review of the stop and
+  settle added by #64). The stop's wait for running jobs is now measured from the signal, so the kill and the settle
+  always fit before the stop's own limit; the settle does the rows that need no git work first and stops at its
+  deadline. A row left `running` over a job.json already queued again or cancelled (a stop cut off between the two
+  writes) is brought to match on the next start, instead of keeping its document busy until someone edits the
+  database. A cancel cut off before its cleanup finished is cleaned up then too.
+- Fixed: under systemd the stop fits inside the unit's real stop timeout (`systemctl show -p TimeoutStopUSec`), so a
+  server still on a 0.7.0 unit (systemd's default 90 s) waits less for its jobs instead of having Postgres SIGKILLed in
+  the middle of the settle. When the timeout cannot be read the wait is 20 seconds. A unit whose TimeoutStopSec is
+  below 150 seconds is warned about at start, pointing at the upgrade guide's "reinstall the unit".
+- Fixed: a **publish or unpublish job stopped part way is never run again on its own** (it may have published before
+  its commit, and running it again would publish twice). On a stop and on the next start it is marked lost with
+  "check the destination before you publish again", and the `job_failed` alert goes out. This predates 0.7.1.
+- Fixed: a stop takes each clone's git sync lock before it stops a job's worker (waiting at most 5 seconds), as a
+  cancel does, so the kill never lands mid-commit or mid-push.
+- Fixed: a stop that skips the app's shutdown (a second Ctrl-C makes uvicorn force its exit) still stops the running
+  jobs before Postgres stops, and a stop no longer waits for ever on an executor pass that did not end. It runs once.
+- Docs: the install guide says that the wait for jobs on a stop is off in containers (Docker, Podman) and in units
+  whose ExecStart is a shell that doesn't `exec` serve, and that `DOCKITCHEN_STOP_JOBS=1` turns it on there.
+
 - Fixed: settling a job no longer does its telling under the executor's row lock (the 0.6.2 review: "executor.view
   settles under the global lock while alerts are sent"). A status poll or the tick that settles a job, and a cancel of
   a queued job, now only change rows under the lock; the page's event, the `job_failed`, `git_sync_failed` and

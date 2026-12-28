@@ -57,7 +57,15 @@ class Prepared:
             if self.pgdata is not None:
                 stack.callback(pg.stop, self.pgdata)
             stack.callback(self.engine.dispose)
+            stack.callback(self._stop_jobs)       # after the thread, before the database (F4)
             stack.callback(self.executor.stop, drain=False)
+
+    def _stop_jobs(self) -> None:
+        """Under systemd, stop the running jobs here too (0.7.1 server review, F4): a second SIGINT makes uvicorn skip
+        the lifespan's shutdown (force_exit), and with it the lifespan's stop_jobs. Executor.stop_jobs runs once."""
+        if stops_jobs() and getattr(self.executor, "_jobs_stopped", False) is not True:    # the lifespan's did not run
+            wait, deadline = _stop_plan(self.executor)
+            self.executor.stop_jobs(wait, deadline=deadline)
 
 
 def _close_file(fh: IO[bytes]) -> None:
@@ -244,6 +252,14 @@ STOP_JOBS_S = 60.0
 # hangs (0.6.2). The systemd unit's TimeoutStopSec (service.TIMEOUT_STOP_S) is above it, so systemd's SIGKILL never
 # comes first. DOCKITCHEN_STOP_LIMIT_S changes it (tests).
 STOP_LIMIT_S = 120.0
+# The parts of a stop's time budget (0.7.1 server review, S1 and S2): the watchdog's wait for Postgres once the limit is
+# reached (which the unit's TimeoutStopSec must also cover), the time the settle after the jobs' stop keeps for itself
+# (one job's cleanup can take a git lock wait and a drop per step), what a stop adds to the kill's grace, and the
+# short wait used under systemd when the unit's own stop timeout cannot be read.
+PG_STOP_S = 20.0
+SETTLE_RESERVE_S = 30.0
+KILL_SLACK_S = 5.0
+FALLBACK_JOBS_WAIT_S = 20.0
 
 
 def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
@@ -286,7 +302,8 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
             web.stop(app)
             executor.stop()
             if stops_jobs():        # under systemd, what is left when serve exits is SIGKILLed
-                executor.stop_jobs(_stop_jobs_s())
+                wait, deadline = _stop_plan(executor)
+                executor.stop_jobs(wait, deadline=deadline)
 
     app = FastAPI(title="DocKitchen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan, dependencies=[Depends(gate.require_csrf)])
@@ -394,6 +411,55 @@ def stops_jobs(environ=os.environ) -> bool:
         return Path(f"/proc/{os.getppid()}/comm").read_text().strip() == "systemd"
     except OSError:
         return False
+
+
+def stop_budget(limit: float, unit_timeout: float | None) -> float:
+    """The longest a stop may take from its signal: `limit` (STOP_LIMIT_S), less when the unit's TimeoutStopSec
+    (`unit_timeout`, None when unknown) would SIGKILL serve and Postgres before the watchdog had stopped Postgres (a
+    unit written by 0.7.0 or earlier has systemd's default 90 s)."""
+    if unit_timeout is None or unit_timeout == float("inf"):
+        return limit
+    return max(0.0, min(limit, unit_timeout - PG_STOP_S - KILL_SLACK_S))
+
+
+def jobs_wait(wait_s: float, *, elapsed: float, budget: float, grace: float, unit_known: bool) -> float:
+    """How long a stop waits for its running jobs: `wait_s` (STOP_JOBS_S), or FALLBACK_JOBS_WAIT_S under systemd when
+    the unit's stop timeout is unknown (`unit_known` False), and never so long that the kill (`grace` and some slack)
+    and the settle's reserve no longer fit in what is left of `budget`, `elapsed` seconds after the signal."""
+    want = wait_s if unit_known else min(wait_s, FALLBACK_JOBS_WAIT_S)
+    return max(0.0, min(want, budget - elapsed - grace - KILL_SLACK_S - SETTLE_RESERVE_S))
+
+
+def _unit_timeout() -> float | None:
+    """The systemd unit's stop timeout when serve runs in one ($INVOCATION_ID), else None."""
+    if not os.environ.get("INVOCATION_ID"):
+        return None
+    from dockitchen.server import service
+    return service.unit_stop_timeout()
+
+
+def _stop_plan(executor) -> tuple[float, float]:
+    """(how long to wait for the running jobs, the monotonic deadline for the whole of stop_jobs), measured from the
+    first signal (`Executor.halt` notes it), within the unit's stop timeout read now."""
+    from dockitchen import jobs
+    now = time.monotonic()
+    t0 = getattr(executor, "signalled", None)
+    if not isinstance(t0, float):
+        t0 = now
+    unit = _unit_timeout()
+    budget = stop_budget(_stop_limit(), unit)
+    wait = jobs_wait(_stop_jobs_s(), elapsed=now - t0, budget=budget, grace=jobs.CANCEL_GRACE_S,
+                     unit_known=unit is not None or not os.environ.get("INVOCATION_ID"))
+    return wait, t0 + budget - KILL_SLACK_S
+
+
+def warn_short_unit_timeout(unit_timeout: float | None) -> None:
+    """At start: a unit whose TimeoutStopSec is below what 0.7.1's stop needs (an old unit) is said in the log."""
+    from dockitchen.server import service
+    if unit_timeout is not None and unit_timeout < service.TIMEOUT_STOP_S:
+        LOG.warning("the systemd unit's TimeoutStopSec is %g s, below the %d s this release's stop needs: a stop waits "
+                    "less for running jobs. Reinstall the unit: see docs/server/upgrade.md, \"Upgrading to 0.7.1\" "
+                    "(reinstall the unit, then systemctl daemon-reload)", unit_timeout, service.TIMEOUT_STOP_S)
 
 
 def _stop_jobs_s() -> float:
@@ -509,7 +575,7 @@ def run(cfg: config_mod.ServerConfig) -> int:
             return 2
         return 0
     stop = threading.Event()
-    state = {"starting": True, "watchdog": False}
+    state = {"starting": True, "watchdog": False, "limit": _stop_limit()}
     held: list[Prepared] = []
 
     def stopping() -> None:
@@ -521,7 +587,7 @@ def run(cfg: config_mod.ServerConfig) -> int:
                 p.executor.hurry()
         if not state["watchdog"]:
             state["watchdog"] = True
-            _watchdog(_stop_limit(), held)
+            _watchdog(state["limit"], held)
 
     def on_signal(signum, _frame):
         stopping()
@@ -560,6 +626,10 @@ def run(cfg: config_mod.ServerConfig) -> int:
             except Exception:       # noqa: BLE001 - housekeeping never stops the server; the executor retries it
                 LOG.exception("housekeeping at start failed")
             app = create_app(cfg, executor=prepared.executor, keys=prepared.keys)
+            if stops_jobs():        # S2: an old unit's shorter TimeoutStopSec bounds the stop too
+                unit = _unit_timeout()
+                warn_short_unit_timeout(unit)
+                state["limit"] = stop_budget(state["limit"], unit)
         except (ValueError, statedir.AlreadyRunning, statedir.PortTaken, _NoOwner) as e:
             print(f"dockitchen serve: {e}", file=sys.stderr)
             return 2

@@ -263,10 +263,18 @@ the package in that virtualenv instead of the one you ran it from. On `systemctl
 (`KillMode=mixed`) sends SIGTERM to the server alone: it stops taking jobs from its queue, waits up to 60 seconds for
 the running jobs to end, stops those still running (each with everything it started), then stops its Postgres. A job
 it stopped runs again from the start after the next start; one that had already committed a step is marked lost
-instead, its commit kept. Whatever is left when the server exits gets SIGKILL, so the unit gives the stop 150 seconds
-(`TimeoutStopSec=150`); the server cuts its own stop off at 120. A unit written by 0.6.1 or earlier lets systemd stop
-Postgres first, and one written by 0.7.0 or earlier gives the stop only systemd's default 90 seconds; install the unit
-again to get the new one.
+instead, its commit kept. A publish or unpublish job it stopped is marked lost and never runs again on its own, since
+it may have reached the destination already: check the destination before you publish again. Whatever is left when
+the server exits gets SIGKILL, so the unit gives the stop 150 seconds (`TimeoutStopSec=150`); the server cuts its own
+stop off at 120, and fits its wait for jobs inside the unit's real stop timeout. A unit written by 0.6.1 or earlier lets
+systemd stop Postgres first, and one written by 0.7.0 or earlier gives the stop only systemd's default 90 seconds (the
+server then waits less for its jobs and logs a warning at start); install the unit again to get the new one.
+
+The server waits for and stops its jobs only when systemd runs it directly: the unit's `ExecStart` is
+`dockitchen serve` itself. In a container (Docker or Podman), or in a unit whose `ExecStart` is a shell that runs
+serve without `exec`, it doesn't, and a job still running when the server exits is killed with it. Set
+`DOCKITCHEN_STOP_JOBS=1` in the server's environment to turn it on there; give the container's stop timeout
+(`docker stop -t`, `podman stop -t`) at least 120 seconds to cover it.
 
 Run the two printed commands, then check it:
 
