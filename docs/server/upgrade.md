@@ -154,7 +154,7 @@ Note the archive's name it prints: it is your way back. See [Back up and restore
 Note the version you have now (`dockitchen --version`), then install the new one over it:
 
 ```sh
-sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.7.0
+sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.7.1
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
@@ -164,7 +164,7 @@ had (`"dockitchen[anthropic] @ ..."`).
 
 Keep the plugins too. `uv tool install --force` installs only what it names, so a server with installed plugins
 needs a `--with` for each one, as when you added it:
-`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.0" --with <plugin>`.
+`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.7.1" --with <plugin>`.
 A virtualenv keeps its plugins when you upgrade DocKitchen in it. After the install, `dockitchen plugins --config
 /opt/dockitchen/team/config.yaml` should list each one as allowed. See
 [Install a plugin](../how-to/install-a-plugin.md#on-a-server).

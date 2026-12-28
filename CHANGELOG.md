@@ -2,7 +2,7 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
-## Unreleased
+## 0.7.1 (2026-12-28)
 
 - Fixed: a reviewer's typo fix (the review box's **Fix a typo…**) must be one paragraph of plain text. Text that would
   add a heading, an image or a second block is refused with 400 and nothing is written; before, it went into the post
