@@ -10,6 +10,81 @@ Read the release's CHANGELOG first. It says when a release needs a configuration
 In the commands below, `dockitchen` runs as the service account. If that account's `~/.local/bin` is not on
 `sudo`'s `PATH`, write the whole path, `/opt/dockitchen/home/.local/bin/dockitchen`.
 
+## Upgrading from 0.6.x to 0.7
+
+The steps are the usual ones below. 0.7 changes a few things a running server relies on, so check these before step 1.
+
+**Installed plugins need `plugins: allow:`.** A team server now runs an installed plugin (a pip package such as
+`dockitchen-ghost`) only when its config names it. With no `plugins:` key it runs none, and a destination or notifier
+from a plugin stops working. List every plugin you use before you upgrade:
+
+```yaml
+plugins:
+  allow:
+    - ghost
+```
+
+The list takes plugin names, not package names. See [Which plugins the server runs](install.md#which-plugins-the-server-runs).
+Workspace plugins (a `plugin.yaml` in the workspace or org pack) are not affected: they follow `code_approval` as before.
+
+**No proxy for destinations.** A server no longer sends publishes through `HTTPS_PROXY` or `HTTP_PROXY`. It connects
+straight to the address it checked. If your server reaches the internet only through a proxy, publishing from it stops.
+`dockitchen publish` on your own computer still uses the proxy.
+
+**Private hosts need `publish.allow_private_hosts`.** On a server, a destination now reaches only public addresses. A
+webhook (or a plugin destination) that posts to a host on your network (a LAN address, `10.x`, an internal name) is refused
+until you list that host, its address or its network:
+
+```yaml
+publish:
+  allow_private_hosts: [hooks.internal.example.com, 10.20.0.0/16]
+```
+
+To tie a destination's secret to one host, add `publish.secrets` too. See
+[Where a destination may send](publishing.md#where-a-destination-may-send).
+
+**`wordpress` is a built-in name.** A workspace or pack `publishers: {wordpress: ...}` entry, or a plugin called
+`wordpress`, is now refused, with a warning, and the built-in WordPress destination is used. The same goes for any name
+a built-in holds (`file`, `command`, `webhook`, `website`, `local-site`). Rename yours: the map key, its function and
+the destination file's `how:`. `dockitchen plugins` lists a clash under `refused:`.
+
+**Packs by URL.** A team server adds a pack only from the public index, the workspace's `indexes:`, or a repo listed
+in `packs: allow_urls:`. `packs: public_index:` in the config replaces `DOCKITCHEN_PUBLIC_INDEX` on a server. See
+[Add and update packs](../how-to/add-and-update-packs.md).
+
+**Step plugins.** `dockitchen plugin check` now fails a step that crashes. A step that refuses on purpose should
+`raise step_api.Refused("...")`; a plain `ValueError` counts as a crash. See [the plugin API](../reference/plugin-api.md).
+
+After step 3 (the install) and before step 4 (the restart), check the config with the new release, as the
+service account:
+
+```sh
+dockitchen plugins --config /opt/dockitchen/team/config.yaml
+dockitchen --workspace /opt/dockitchen/team/workspace doctor
+```
+
+`dockitchen plugins --config` lists each plugin you use as allowed, and exits 2 when the config is bad: a bad
+`plugins:` list, or a `notify:` rule whose notifier plugin the list leaves out. Either also stops the server at start.
+`doctor` names a workspace `notify:` rule whose notifier is unknown or blocked. If
+something is wrong, fix the config before you restart; the old server is still running.
+
+At the restart the database gets upgrade 0013 (each account's Slack member ID, for review requests), and the log
+has a `plugin <name> blocked: <reason>` line, and the audit log a `plugin_blocked` row, for each installed plugin the
+list leaves out.
+
+What else is new for a server in 0.7:
+
+- [Human review before publishing](../how-to/ask-for-a-human-review.md). Nothing changes until someone asks for a
+  review or a destination file sets `requires_acceptance: true`. For Slack messages that tag the reviewer, people set
+  their Slack member ID in **Settings** (an admin can set it on the Admin page).
+- Every line of the server's log starts with a time, and `kill -USR1 <serve pid>` writes every thread's stack to the
+  log without stopping the server. See [Logs and a stuck server](README.md#logs-and-a-stuck-server).
+- A person at a terminal is asked again before `dockitchen publish` or `dockitchen unpublish` goes live
+  (`--yes` answers for a script). Agents and the server's jobs publish as 0.6.5 allows.
+
+Coming from 0.6.1 or earlier, reinstall the service unit (`dockitchen serve service install`) to get 0.6.2's
+`KillMode=mixed`. The start runs upgrade 0012 (each person's favorite voice) as well.
+
 ## From 0.4.0
 
 0.4.0 has no `serve drain`, `serve backup` or `serve restore`. They come with 0.5.0. For the upgrade from 0.4.0 to
@@ -84,7 +159,7 @@ sudo journalctl -u dockitchen-team.service -n 20
 ```
 
 The start runs the database upgrades the release brings (0.5.0: 0010, the drain mark, and 0011, the Welcome setting
-on each account), clears the drain mark left from step 1 (and logs that it did), and ends with
+on each account; 0.6.2: 0012, each person's favorite voice; 0.7.0: 0013, each person's Slack member ID), clears the drain mark left from step 1 (and logs that it did), and ends with
 `ready team 8080`. The queued jobs then start. A job that was still running when the server stopped is not lost: it
 runs in its own process, and the new server picks it up. After an upgrade to 0.5.0, everyone with an account sees the
 Welcome screen once.
@@ -113,6 +188,9 @@ If the new release does not work:
 Rolling back from 0.5.0 to 0.4.0: skip step 3. 0.4.0 runs on the database 0.5.0 left, because 0.5.0's two upgrades
 only add a table and a column, and 0.4.0 has no `serve restore`. Restore only to throw away what was done on 0.5.0,
 and then do it with 0.5.0 still installed: after step 1, before step 2.
+
+Rolling back from 0.7.0 to 0.6.x works the same way: 0.7.0's upgrade 0013 only adds a column, which 0.6.x does
+not read. Put back the `HTTPS_PROXY` and plugin settings you changed, if you need them on 0.6.x.
 
 Anything done on the new release after the backup (new accounts, jobs, tokens) is lost by a restore. The documents are
 in git and are not touched.

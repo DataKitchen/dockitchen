@@ -77,6 +77,9 @@ This repo is public, so CI checks that nothing private gets in:
 Maintainers release from `main`:
 
 1. Set the version in `pyproject.toml` and pin the same version in `install/install.sh` and `install/install.ps1`.
+   Bump every `@vX.Y.Z` install pin in `README.md` and `docs/` (the GitHub installs of DocKitchen, the CI action and
+   `dockitchen-ghost`), and, for a new minor version, the `dockitchen>=` floor in
+   `plugins/dockitchen-ghost/pyproject.toml`. `tests/test_version_pins.py` fails until they all match.
 2. Move the `CHANGELOG.md` notes under the new version with the date.
 3. Run the end-to-end test on a real model, on a Mac or Linux machine where Claude Code is installed and signed in:
 

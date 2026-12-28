@@ -196,7 +196,8 @@
     { id: 'publish', nav: 'Publish', title: 'Publish', build: function (s) {
       s.append(
         P('Press **Publish…** in the top bar, or open the Publish box at the end of the flow. Pick where the current version goes, add **Notes (optional)** and any settings, such as the slug. Press **Publish**, then **Yes, publish**. A destination with a preview, such as LinkedIn, shows the text as it will look.'),
-        P('The server publishes it at once, as a job, and the result shows when it is done.'),
+        P('The server publishes it at once, as a job, and the result shows when it is done. A publish that stops shows in the box\'s history as "Did not publish", with the reason in plain words.'),
+        P('On a team server, **Ask for a review…** at the top of the Publish box asks one person to read the post before it goes live. Until they accept it, or you cancel, nobody publishes it live. The reviewer finds it under **Waiting for you** on [Documents](/documents), and answers **Accept**, **Accept and publish** or **Ask for changes**.'),
         P('A destination that runs a program, such as a social calendar or a Google Doc, uses `how: command`. It publishes like any other, and the server runs the program with the document. A password or token it needs is an environment variable on the server that starts with `PUBLISH_`; if it is not set, the publish says which one is missing.'),
         P('The published page and its address show on [Documents](/documents). After you change a published document, its status reads "Changed since publish" until you publish again.'),
         P('**Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.')
@@ -255,7 +256,8 @@
           ['"apply engineer 2 and buyer 1"', 'Applies those two review points.'],
           ['"try a shorter version"', 'Makes a second version to compare.'],
           ['"go back to s004"', 'Makes step s004 current again (`pick_version`). Nothing is deleted.'],
-          ['"publish it"', 'Publishes it live, after Claude says so (ask for a draft if you want one). The Publish box history shows it as by you via agent.']
+          ['"publish it"', 'Publishes it live, after Claude says so (ask for a draft if you want one). The Publish box history shows it as by you via agent.'],
+          ['"ask Bea to review it for the blog"', 'Asks Bea for a human review before it goes live (`request_review`). Claude cannot accept it: a person other than you does, in the web app.']
         ]),
         P('Claude shows each change as a diff, and asks before anything that costs many model calls or removes work. Each step it makes shows here at once, with your name on it.')
       );

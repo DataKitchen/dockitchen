@@ -976,6 +976,11 @@ named, `dockitchen publish` asks `Publish <doc> live to <label>? [y/N]` before a
 off <label>? It is live there.` before taking a live post down. A no stops with exit 2 and nothing changes. `--yes`
 answers yes, for a script that runs at a terminal. Agents with no terminal are not asked and publish live as above.
 
+A human review holds a live publish (0.7). On a team server, while a review request (`comment add --review`) is open on
+the document, or when the destination's file says `requires_acceptance: true` and the version has no yes, a live
+publish is refused, from the web app, MCP and the server's jobs alike; a real draft still goes. See
+[Ask for a human review](../how-to/ask-for-a-human-review.md).
+
 `publish: agents_live: false` in the workspace file (or a server's config; the stricter wins) brings back 0.6.2's
 gate. Then a publish with no person behind it is a draft: it goes to the destination with `draft: true`, and a
 website page is written with `draft: true` in its front matter, so `site build` (and Hugo, and most site builders)
@@ -1175,6 +1180,9 @@ stops it (exit 0): it stops taking jobs from the queue at once, waits up to 10 s
 stops its Postgres. A stop that takes more than 80 seconds is cut off: Postgres is stopped and serve exits 1. A job
 that is running goes on in its own process and its result shows in Jobs at the next start. A
 second server on the same state folder, or on a port another instance holds, exits 2 naming it. It takes no `--json`.
+Every line it logs to stderr starts with a timestamp (0.7). `kill -USR1 <serve pid>` writes every thread's stack to
+that log and leaves the server running (not on Windows); see
+[Logs and a stuck server](../server/README.md#logs-and-a-stuck-server).
 
 A server (single-user or team) builds the workspace's `site/` folder into a private folder in the system temp folder
 and serves the preview at `/preview/` on its own port, to signed-in accounts only: a signed-in request is redirected

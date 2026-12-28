@@ -44,7 +44,9 @@ if __name__ == "__main__":
 ```
 
 `step_api.run(fn)` reads the job, calls `fn(document_text, ctx)` and sends the result. If `fn` raises, it sends an
-`error` and exits 1. While `fn` runs, `print()` goes to stderr, so a stray print cannot break the protocol; the engine
+`error` and exits 1. To refuse a job on purpose (it lacks a target or a param it needs), raise
+`step_api.Refused("needs ...")`: the step fails with your message. Any other exception, or returning anything but the
+text, is a crash, and `dockitchen plugin check` fails a step that crashes (0.7). While `fn` runs, `print()` goes to stderr, so a stray print cannot break the protocol; the engine
 keeps the last 40 lines of stderr and shows them when the step fails.
 
 ## Register it

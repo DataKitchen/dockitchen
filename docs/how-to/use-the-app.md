@@ -37,6 +37,10 @@ document, not only the page you are on.
 
 A row shows "Can't read this document: <reason>" when its files are broken. The other documents still show.
 
+On a team server, **Waiting for you** at the top of the page lists the posts someone asked you to review before they
+go live, with a count. **Review…** opens the post's Publish box with the request. See
+[Ask for a human review](ask-for-a-human-review.md).
+
 The **⋯** menu at the end of each row has **Open**, **Make another like this**, **Save as template…** and
 **Delete…**. Delete asks again before it removes anything.
 
@@ -155,7 +159,8 @@ document, and is off on a paragraph with an edit you have not sent yet.
 ## Comments and claims
 
 **Comment** on a paragraph writes a comment on it; the comments panel lists the ones on the step you are reading,
-with **Reply** and **Resolve**. A comment can ask someone to act. **Rebuild (N changes)** has the writer make the
+with **Reply** and **Resolve**. When the change a resolved comment asked for came out wrong, **Try again…** opens it
+again with a hint, and the next Rebuild makes the change again. A comment can ask someone to act. **Rebuild (N changes)** has the writer make the
 changes the open comments ask for, then resolves them.
 
 A comment that should hold for every document made from the template can become a rule. Press **Make this a rule** on
@@ -232,6 +237,11 @@ Each destination shows what it checked. When a destination needs sections the dr
 `## Key points` and `## FAQ`, it lists them and Publish waits. **Revise to add it** makes one model call that adds
 them; when it is done the destination says Ready.
 
+On a team server, **Ask for a review…** at the top of the Publish box asks one person to read the post before it goes
+live. Until they accept it, or you cancel, nobody publishes it live (a draft still goes). A destination whose file
+says `requires_acceptance: true` needs a yes for every live publish. See
+[Ask for a human review](ask-for-a-human-review.md).
+
 **Copy as Markdown**, one of the choices in the Publish box, puts the text on your clipboard and records nothing.
 
 ## Code that asks first
@@ -257,6 +267,16 @@ again and redo your change. **Authenticator app** turns sign-in codes on or repl
 written in it when you pick no other voice, unless its template locks its voice. **The template's voice** turns it
 off. Each writing step records the voice it used and why (`voice_from`: the voice picked for the document, your
 favorite, the template's, a locked template's, or the workspace default).
+
+On a team server, **Slack** in **Settings** holds your Slack member ID. When someone asks you for a review, the
+Slack message tags you. In Slack: your profile, the three dots, **Copy member ID**.
+
+**Packs** (linked from **Settings**) lists the reviewers, voices and templates your workspace took from shared packs,
+with **Update…** and **Remove…**, and a form to add one by its git URL. A pack an agent asked for waits there for a
+person's **Approve**. On a team server only an admin can add, update or remove a pack. **Browse packs** searches the
+public index and your team's indexes. On a voice, reviewer or template, **Save as pack…** makes a pack from your own,
+and **Share pack…** pushes it to a repo you own (on a laptop or a single-user server). See [Add and update
+packs](add-and-update-packs.md), [Find packs](find-packs.md) and [Share a pack](share-a-pack.md).
 
 **Tokens** (`/settings/tokens`) makes a personal access token for a tool that cannot sign in through the browser.
 
