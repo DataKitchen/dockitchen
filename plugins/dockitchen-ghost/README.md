@@ -20,13 +20,13 @@ published, its PyPI name will be `dockitchen-ghost`. Use the line for the way yo
 # the install line (install.sh, install.ps1) or uv tool install: install DocKitchen again with Ghost added.
 # Keep the extras you had; uv installs only what the command names.
 uv tool install --python 3.12 "dockitchen[anthropic,litellm]" \
-  --with "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+  --with "git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost"
 
 # pipx
-pipx inject dockitchen "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+pipx inject dockitchen "git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost"
 
 # pip, in DocKitchen's virtualenv
-pip install "git+https://github.com/DataKitchen/dockitchen#subdirectory=plugins/dockitchen-ghost"
+pip install "git+https://github.com/DataKitchen/dockitchen@v0.7.0#subdirectory=plugins/dockitchen-ghost"
 ```
 
 Then check it:

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from dockitchen import __version__
+
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 REPO = "https://github.com/DataKitchen/dockitchen"
@@ -45,7 +47,7 @@ def test_every_readme_link_resolves(url):
         assert (ROOT / url.split("/main/", 1)[1]).exists(), url
     elif url.startswith(RAW):
         assert (ROOT / url[len(RAW):]).is_file(), url
-    elif url.startswith(f"{REPO}#subdirectory="):           # a pip install from a folder of this repo
+    elif re.match(rf"{re.escape(REPO)}(@v{re.escape(__version__)})?#subdirectory=", url):  # pip install from a folder
         assert (ROOT / url.split("=", 1)[1] / "pyproject.toml").is_file(), url
     else:
         pytest.fail(f"{url}: an unknown host; add it to EXTERNAL if it is meant")
