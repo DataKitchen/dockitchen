@@ -56,7 +56,7 @@
     });
     who.onchange = function () { f.reviewer = who.value; };
     var to = el('select'); to.dataset.f = 'hr-to'; to.id = 'hr-to';
-    var cur = f.to || (p.info && p.choice) || (hr.destinations[0] && hr.destinations[0].name);
+    var cur = f.to || hr.default_to || (p.info && p.choice) || (hr.destinations[0] && hr.destinations[0].name);
     hr.destinations.forEach(function (d) {
       var o = el('option', null, d.label + (d.requires_acceptance ? ' (needs a yes)' : '')); o.value = d.name;
       if (d.name === cur) o.selected = true; to.append(o);
@@ -67,7 +67,7 @@
     var note = el('textarea'); note.dataset.f = 'hr-note'; note.placeholder = 'What to look at (optional)'; note.value = f.note || '';
     note.oninput = function () { f.note = note.value; };
     box.append(field('Who reviews it', who), field('Where it will be published', to), field('Due (optional)', due), field('Note', note),
-      el('p', 'swhelp', 'The post is not published live until they accept it or you cancel. Your notes above (slug, tags…) go with the request: the yes covers them.'));
+      el('p', 'swhelp', 'The post is not published live until they accept it or you cancel. What you type in Notes at the bottom of this box (slug, tags…) goes with the request: the yes covers it.'));
     var row = el('div', 'row'), send = el('button', 'btn pri', 'Ask for the review'), no = el('button', 'btn', 'Cancel');
     send.type = no.type = 'button'; send.dataset.f = 'hr-send'; send.disabled = !!p.hrBusy;
     send.onclick = function () {
@@ -101,7 +101,18 @@
 
   function answer(p, hr) {
     var r = hr.request, f = form(p.doc), box = el('div', 'hr-answer');
-    box.append(el('p', 'hr-state hr-waiting', r.asked_by + ' asked ' + (r.reviewer_id ? r.reviewer : 'you') + ' to review this before it is published to ' + r.to_label + (r.due ? ', due ' + r.due : '') + '.'));
+    // the version the reviewer read is the one from when the panel opened: a reload after the author's edit never
+    // moves it, so an Accept never covers text they did not read (the server refuses the old version: 409)
+    if (!f.version || f.req !== r.id) { f.version = hr.version; f.req = r.id; }
+    var you = hr.me && r.reviewer_id === hr.me;
+    box.append(el('p', 'hr-state hr-waiting', r.asked_by + ' asked ' + (you ? 'you' : r.reviewer) + ' to review this before it is published to ' + r.to_label + (r.due ? ', due ' + r.due : '') + '.'));
+    if (hr.version !== f.version) {
+      var moved = el('p', 'err hr-moved', 'The post changed since you opened it. Read it again.');
+      moved.setAttribute('role', 'alert'); moved.dataset.f = 'hr-moved';
+      var again = el('button', 'btn sm', 'I read the new version'); again.type = 'button'; again.dataset.f = 'hr-reread';
+      again.onclick = function () { f.version = hr.version; p.hrError = null; p.redraw(); };
+      moved.append(' ', again); box.append(moved);
+    }
     if (r.note) box.append(el('blockquote', 'hr-note', r.note));
     var keys = Object.keys(r.settings || {});
     if (keys.length) box.append(el('p', 'swhelp', 'Publish settings: ' + keys.map(function (k) { return k + ': ' + r.settings[k]; }).join(', ')));
@@ -111,8 +122,8 @@
     ok.type = okpub.type = ch.type = 'button';
     ok.dataset.f = 'hr-accept'; okpub.dataset.f = 'hr-accept-publish'; ch.dataset.f = 'hr-changes';
     ok.disabled = okpub.disabled = ch.disabled = !!p.hrBusy;
-    ok.onclick = function () { post(p, '/' + enc(r.id) + '.accept', { version: hr.version }); };
-    okpub.onclick = function () { post(p, '/' + enc(r.id) + '.accept', { version: hr.version, publish: true }); };
+    ok.onclick = function () { post(p, '/' + enc(r.id) + '.accept', { version: f.version }); };
+    okpub.onclick = function () { post(p, '/' + enc(r.id) + '.accept', { version: f.version, publish: true }); };
     ch.onclick = function () { f.changes = true; p.redraw(); var t = p.node.querySelector('[data-f="hr-change-note"]'); if (t) t.focus(); };
     row.append(ok, okpub, ch); box.append(row);
     if (f.changes) {
@@ -121,7 +132,7 @@
       var send = el('button', 'btn pri', 'Send it back'); send.type = 'button'; send.dataset.f = 'hr-change-send';
       send.onclick = function () {
         if (!(f.note || '').trim()) { p.hrError = 'Say what to change.'; p.redraw(); return; }
-        post(p, '/' + enc(r.id) + '.changes', { version: hr.version, note: f.note });
+        post(p, '/' + enc(r.id) + '.changes', { version: f.version, note: f.note });
       };
       box.append(field('Your note (it becomes a comment on the draft)', note), send);
     }

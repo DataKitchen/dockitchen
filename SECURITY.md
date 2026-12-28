@@ -147,7 +147,10 @@ for the MCP. `--single-user` is one person on their own computer; without it the
   app who did not ask for it, never over MCP, and covers one version's text, images, title and publish settings for one
   destination. Each request, answer, cancel and move, and each publish it holds back, is in the audit log
   (`review_requested`, `review_accepted`, `review_changes_asked`, `review_cancelled`, `review_moved`,
-  `publish_refused`). A laptop server, the CLI without a server and drafts are not held.
+  `publish_refused`, with `waits_for`; `review_refused` for an answer refused). A laptop or single-user server, the CLI
+  without a server, the GitHub Action's queue (`publish --pending` off a server) and real drafts are not held, and off
+  a team server nobody can answer a review. Someone with push access to the workspace repo can still hand-write a
+  `human-review` step or turn `requires_acceptance` off; git history shows who did.
   <!-- claim: server-human-review-hold -->
 
 A limit: a queued publish request (a file in a document's `publish_requests/`) names the person its agent acted for

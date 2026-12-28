@@ -193,20 +193,15 @@ def _refused(session, req: jobs.JobRequest, action: str, reason: str, **fields) 
 
 
 def _refuse_held(session, req: jobs.JobRequest, target: str, step: str) -> None:
-    """A live MCP publish a human review holds (0.7, human_review.problem): MCPUserError naming who it waits for,
-    with its `publish_refused` audit row, before a job is queued. A draft goes on (the job checks again)."""
-    from dockitchen import human_review, publish_queue
+    """A live MCP publish a human review holds (0.7, human_review.held): MCPUserError naming who it waits for, with
+    its `publish_refused` audit row, before a job is queued. After a yes, the yes's settings go underneath the
+    request's own (D4), as the publish will. A real draft goes on (the job checks again)."""
+    from dockitchen import human_review
     asked = {k[5:]: v for k, v in req.files.items() if k.startswith("note-")}
-    try:
-        head, _ = publish_queue._infer_head(req.doc, step)
-        r = publish_queue.resolve(req.doc, target, asked, head=head, step=step if head else None, direct=True)
-    except SystemExit:
-        return
-    held = human_review.problem(req.doc, step, target, r["publisher"], r["settings"])
+    held, waits_for = human_review.held(req.doc, step, target, asked)
     if held:
-        waiting = human_review.open_request(req.doc)
         raise _refused(session, req, "publish_refused", held, target=target, step=step,
-                       **({"waits_for": waiting.assignees[0]} if waiting is not None and waiting.assignees else {}))
+                       **({"waits_for": waits_for} if waits_for else {}))
 
 
 def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) -> bool:

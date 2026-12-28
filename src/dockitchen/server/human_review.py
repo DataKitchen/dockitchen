@@ -28,7 +28,7 @@ from dockitchen.server.models import Account
 
 LOG = logging.getLogger("dockitchen.server.human_review")
 
-NOT_HERE = "Human review needs a team server: this one has a single person and no sign-in."
+NOT_HERE = "Human review needs a team server: this one is for a single person, so there is nobody to ask."
 NOTE_MAX = 4000
 QUIET = {"DOCKITCHEN_NOTIFY": "off"}
 
@@ -47,7 +47,8 @@ class Person:
 
 
 def team(cfg) -> bool:
-    return not getattr(cfg, "laptop", False)
+    """A team server: neither laptop mode nor single-user (one person there has nobody to ask)."""
+    return not (getattr(cfg, "laptop", False) or getattr(cfg, "single_user", False))
 
 
 def _require_team(cfg) -> None:
@@ -93,8 +94,11 @@ def _send(cfg, root, event: str, doc: str, comment: dict, *, tag: Account | None
         c = comments.Comment.from_dict(comment)
         name = (tag.name or tag.user_id) if tag is not None else None
         url = _url(cfg, doc)
-        text = human_review.event_text(event, doc, c, url=url, tag=name, by=by_name)
-        tagged = human_review.event_text(event, doc, c, url=url, tag=notify.TAG, by=by_name)
+        from dockitchen.app import bridge
+        with bridge.reads():
+            title = _title(doc)
+        text = human_review.event_text(event, doc, c, url=url, tag=name, by=by_name, title=title)
+        tagged = human_review.event_text(event, doc, c, url=url, tag=notify.TAG, by=by_name, title=title)
         payload = notify.review_payload(event, doc, c, text, tagged=tagged,
                                         slack_id=getattr(tag, "slack_id", None) if tag is not None else None, url=url)
         rules = list(workspace.settings(root).notify)
@@ -121,7 +125,8 @@ def ask(cfg, root, session, requester, account, doc: str, reviewer: str, to: str
     if (account is not None and target.user_id == account.user_id) or \
             identity.normalize(target.user_id) == requester.user_id:
         raise ReviewError(400, "ask someone else for a review: the person who asks cannot accept it")
-    body = (note or "").strip() or f"Please review this post before it is published to {to}."
+    from dockitchen import human_review
+    body = (note or "").strip() or f"Please review this post before it is published to {human_review.label(to)}."
     if len(body) > NOTE_MAX:
         raise ReviewError(400, f"the note has {len(body)} characters; at most {NOTE_MAX}")
     argv = ["comment", "add", doc, "--request", f"--assign={identity.normalize(target.user_id)}", "--review",
@@ -161,9 +166,11 @@ def answer(cfg, root, session, requester, account, doc: str, cid: str, what: str
     the web app (`requester.via == "app"`), never by the one who asked: 403."""
     _require_team(cfg)
     if requester.via != "app":
-        raise ReviewError(403, "only a person signed in to the web app can accept a post or ask for changes")
+        raise _refused(session, account, requester, doc, cid, what,
+                       ReviewError(403, "only a person signed in to the web app can accept a post or ask for changes"))
     if request is not None and (request.get("author") == requester.user_id):
-        raise ReviewError(403, "you asked for this review: someone else accepts it or asks for changes")
+        raise _refused(session, account, requester, doc, cid, what,
+                       ReviewError(403, "you asked for this review: someone else accepts it or asks for changes"))
     argv = ["human-review", doc, cid, what, f"--version={version}"]
     files = {}
     if what == "changes":
@@ -174,7 +181,12 @@ def answer(cfg, root, session, requester, account, doc: str, cid: str, what: str
             raise ReviewError(400, f"the note has {len(text)} characters; at most {NOTE_MAX}")
         argv.append("--note-file={file:note.md}")
         files["note.md"] = text
-    out = _run(root, argv, requester, files)
+    try:
+        out = _run(root, argv, requester, files)
+    except ReviewError as e:
+        if e.status == 403 or "person who asked" in e.message:
+            raise _refused(session, account, requester, doc, cid, what, e) from None
+        raise
     c = out.get("comment") or {}
     if what == "accept":
         audit.record(session, "review_accepted", account, via="app", doc=doc, request=cid, step=out.get("step"),
@@ -185,6 +197,13 @@ def answer(cfg, root, session, requester, account, doc: str, cid: str, what: str
                      to=(c.get("review") or {}).get("to"), asked_by=c.get("author"))
         _send(cfg, root, "review_changes", doc, c, tag=_asker(session, c), by_name=requester.name)
     return out
+
+
+def _refused(session, account, requester, doc: str, cid: str, what: str, e: ReviewError) -> ReviewError:
+    """The `review_refused` audit row of an answer refused (the asker's own, or not from the app), and the error."""
+    audit.record(session, "review_refused", account, via=getattr(requester, "via", None), doc=doc, request=cid,
+                 answer=what, status=e.status, reason=e.message)
+    return e
 
 
 def cancel(cfg, root, session, requester, account, doc: str, cid: str, via: str = "app") -> dict:

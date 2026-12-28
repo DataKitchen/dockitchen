@@ -944,8 +944,7 @@ def _review_node(nid: str, st: dict, x: int, y: float, lane: str | None = None) 
     else:
         sub, text = f"{st.get('at') or ''}", st["word"] + (f":\n\n{st.get('note')}" if st.get("note") else ".")
     out = {"id": nid, "kind": "human", "kind_label": "Human review", "x": x, "y": y, "w": COL, "h": 220,
-           "title": st["word"], "sub": sub, "summary": " ".join(str(st.get("note") or "").split())[:120]
-           if kind in ("waiting", "changes") else "", "waiting": {"waiting": "waiting", "needed": "needed"}.get(kind),
+           "title": st["word"], "sub": sub, "summary": "", "waiting": {"waiting": "waiting", "needed": "needed"}.get(kind),
            "review": {k: v for k, v in st.items() if k in ("kind", "by", "at", "due", "request", "to", "reviewer")},
            "tabs": [{"label": "Human review", "text": text, "edit": None}]}
     if lane:

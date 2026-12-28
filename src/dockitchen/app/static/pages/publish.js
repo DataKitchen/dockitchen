@@ -162,6 +162,12 @@
     p.node.querySelector('.meta').textContent = info.head ? (info.label || info.head) + ' version' : 'Latest draft';
     var hrs = DK.humanReview ? DK.humanReview.section(p) : null;     // a human review before publishing (0.7)
     if (hrs) box.append(hrs);
+    if (p.hr && p.hr.request && p.hr.can_answer) {      // the reviewer: one line, not every destination crossed out
+      box.append(el('p', 'swhelp hr-only', 'Nothing is published live until you answer: Accept, or Accept and publish, above.'), history(p));
+      p.body.replaceChildren(box);
+      if (focusName) { var hf = p.node.querySelector('[data-f="' + focusName + '"]'); if (hf && !hf.disabled) hf.focus(); }
+      return;
+    }
     box.append(el('p', 'what', 'Pick where the current version goes.'), el('p', 'swhelp', versionLine(info)));
     if (info.read_only) box.append(el('p', 'swhelp', 'This document was saved with a newer dockitchen. Upgrade to publish.'));
     var fs = el('fieldset', 'pubopts');

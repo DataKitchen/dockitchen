@@ -472,7 +472,7 @@ def resolve(doc: str, id: str, note: Optional[str] = None, outcome: Optional[str
 def decline(doc: str, id: str) -> Optional[Comment]:
     """A revert kept the old text a resolved comment had changed (0.6.1): it is declined. None when it already was."""
     c = get(doc, id)
-    if c.outcome == "declined":
+    if c.outcome == "declined" or c.review:         # a review request is never declined by a revert (0.7)
         return None
     return _resolve(doc, id, None, "declined")[0]
 
@@ -484,7 +484,7 @@ def undecline(doc: str, id: str) -> Optional[Comment]:
     with _locked(doc):
         _pull(doc)
         c = get(doc, id)
-        if c.outcome != "declined":
+        if c.outcome != "declined" or c.review:
             return None
         c.outcome = None
         save(doc, c, message(doc, c, "reopen"), pulled=True)

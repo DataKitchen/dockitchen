@@ -438,6 +438,28 @@ def _publish_in_serve(req: Request, executor, doc: str, target: str, step: str, 
     return out
 
 
+def _audit_held(req: Request, doc: str, step: str, target: str, settings: dict) -> None:
+    """A Publish a human review holds (0.7): its `publish_refused` audit row, with who it waits for. Never raises."""
+    maker = getattr(req.server, "sessionmaker", None)
+    if maker is None:
+        return
+    try:
+        from dockitchen import human_review
+        from dockitchen.server import audit
+        with bridge.reads():
+            why, waits_for = human_review.held(doc, step, target, settings)
+        if not why:
+            return
+        requester = bridge.current_requester.get()
+        with maker() as session:
+            audit.record(session, "publish_refused", req.account, via="app", doc=doc, target=target, step=step,
+                         reason=why, **({"requester": requester.key} if requester is not None else {}),
+                         **({"waits_for": waits_for} if waits_for else {}))
+    except Exception:  # noqa: BLE001 - the refusal itself still goes out
+        import logging
+        logging.getLogger("dockitchen.app.publish").exception("could not audit a held publish")
+
+
 @route("POST", "/api/docs/{doc}/publish")
 def publish(req: Request) -> dict:
     doc = req.params["doc"]
@@ -462,6 +484,7 @@ def publish(req: Request) -> dict:
         raise ApiError(409, "There is no draft to publish yet.")
     problems = [plain(p, str(dest.get("label") or target)) for p in _check(doc, step, target, settings)["problems"]]
     if problems:
+        _audit_held(req, doc, step, target, settings)
         raise ApiError(409, f"{dest.get('label') or target} is not ready: {' '.join(problems)}", problems=problems)
     executor = getattr(req.server, "executor", None)
     if executor is not None:            # `dockitchen serve`: a publish is a job, run at once for the signed-in account

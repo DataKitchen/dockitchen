@@ -393,7 +393,8 @@ def secrets_env(root) -> dict[str, str]:
     """{secret name: its value} for the workspace's notify rules whose secret this process has (the environment, then
     the keychain): what a server hands the child that runs a `comment` command, so a request or a mention it makes is
     sent (0.7: before, the child had none of the server's variables, so a team server never sent them). Only the
-    rules' own secrets, nothing else; {} when the workspace file does not load. Never raises."""
+    secrets of the rules a comment command can set off (they hear `request`, `mention` or a review event), nothing
+    else; {} when the workspace file does not load. Never raises."""
     from dockitchen import keys, workspace
     out: dict[str, str] = {}
     try:
@@ -401,6 +402,8 @@ def secrets_env(root) -> dict[str, str]:
     except Exception:  # noqa: BLE001
         return out
     for r in rules:
+        if not any(listens(r, e) for e in ("request", "mention", *REVIEW_EVENTS)):
+            continue
         try:
             value = keys.get(r.secret) if SECRET_RE.match(r.secret or "") else None
         except Exception:  # noqa: BLE001

@@ -2051,7 +2051,7 @@ def _publish_step(args) -> int:
         _agents_publish_drafts(doc, st, dest, settings, parent)
         from dockitchen import human_review, sitepush as _sp   # the backstop: a live publish waits for a yes (0.7)
         held = human_review.problem(doc, st.after, os.environ.get(_sp.ENV_TARGET) or _publish_target(doc, st, settings),
-                                    st.publisher, settings)
+                                    st.publisher, settings, dest)
         if held:
             raise ValueError(held)
         if st.publisher == "command":

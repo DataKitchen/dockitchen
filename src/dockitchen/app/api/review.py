@@ -4,7 +4,8 @@ server has one person: 409). Writes are fetch posts with the session's CSRF head
     GET  /api/docs/{doc}/human-review        {request: {id, to, to_label, reviewer, reviewer_id, asked_by, asked_by_id, due,
                                         note, settings, created_at} | null, state: human_review.state | null,
                                         version, mine: bool (I asked), can_answer: bool (signed in, not the asker),
-                                        destinations: [{name, label, requires_acceptance}], team: bool}
+                                        destinations: [{name, label, requires_acceptance}], team: bool,
+                                        default_to: the ask form's destination (the first needing a yes), me}
     POST /api/docs/{doc}/human-review        {reviewer, to, due?, note?, notes?} -> 201 {request}: ask for a review. `notes`
                                         are the publish's "key: value" lines (as the Publish box's), held with the
                                         request so the yes covers them.
@@ -80,8 +81,10 @@ def get_review(req: Request) -> dict:
     with bridge.reads():
         c = human_review.open_request(doc) if team else None
         out = {"request": _row(c) if c is not None else None, "state": human_review.state(doc) if team else None,
-               "version": heads.main(doc), "destinations": _destinations(), "team": team}
+               "version": heads.main(doc), "destinations": _destinations(), "team": team,
+               "default_to": human_review.needed_target(doc) if team else None}
     me = requester.user_id if requester is not None else None
+    out["me"] = me
     out["mine"] = bool(c is not None and me and c.author == me)
     out["can_answer"] = bool(c is not None and me and c.author != me and req.account is not None)
     return out

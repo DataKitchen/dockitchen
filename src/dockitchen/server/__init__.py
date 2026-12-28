@@ -105,10 +105,14 @@ def laptop_env(cfg: config_mod.ServerConfig) -> dict[str, str]:
 
 def _set_laptop_env(cfg: config_mod.ServerConfig) -> None:
     """Put `laptop_env` into this process's environment (its workers inherit it through env.TUNING). Off laptop the
-    three names are taken out, so a value left in the shell cannot change a team server."""
-    for name in LAPTOP_ENV:
+    three names are taken out, so a value left in the shell cannot change a team server. A single-user server (laptop
+    mode too) also gets `DOCKITCHEN_SINGLE_USER=1`: one person, no human review (human_review.on_team_server)."""
+    from dockitchen import human_review
+    for name in (*LAPTOP_ENV, human_review.SINGLE_USER_ENV):
         os.environ.pop(name, None)
     os.environ.update(laptop_env(cfg))
+    if cfg.single_user or cfg.laptop:
+        os.environ[human_review.SINGLE_USER_ENV] = "1"
 
 
 def _set_plugins_env(cfg: config_mod.ServerConfig) -> list[dict]:

@@ -488,7 +488,8 @@ def _comments_text(comments: list[dict]) -> str:
 
 
 def _rebuild_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
-    """A revise step from the open comments (all of them, or the ones named), run, then the comments resolved."""
+    """A revise step from the open comments (all of them, or the ones named), run, then the comments resolved. A
+    review request is never one of them (0.7): it is answered in the web app, as the app's comment list leaves it out."""
     doc = a["doc"]
     head = _main(_folder(root, doc))
     if head is None:
@@ -496,7 +497,8 @@ def _rebuild_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict
     listed = run_sync(["comment", "list", doc], root, {}, requester)
     if "error" in listed:
         raise _Early(listed)
-    open_ = {c["id"]: c for c in listed.get("comments") or [] if c.get("status", "open") == "open"}
+    open_ = {c["id"]: c for c in listed.get("comments") or [] if c.get("status", "open") == "open"
+             and not c.get("review")}
     named = list(dict.fromkeys(a.get("comments") or []))
     for cid in named:
         if cid not in open_:

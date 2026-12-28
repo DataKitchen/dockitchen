@@ -23,18 +23,28 @@ through publish and human-review steps, which hold no text of their own) is the 
 the text, images and settings hash the same. A new draft, an edit, a replayed run, another image file or another slug
 is a new version: it needs a new yes.
 
-**The gate** (`problem`, on a team server only: `DOCKITCHEN_SERVER=1` without `DOCKITCHEN_LAPTOP=1`): a live publish
-is refused while a review request is open on the document (any destination: D10), and, for a destination whose file
-says `requires_acceptance: true` or that a review was asked for before, until a yes covers it. A draft (WordPress and
-Ghost's default) needs no yes. publish_queue.publish_to checks it (its dry run too, so the Publish box says it), the
-publish step checks it again (engine/cli._publish_step), and the server refuses an MCP or app publish before any job
-(server/publish.py). On a laptop, or a CLI with no server, nothing is held: a laptop has one person (`doctor` says so).
+**The gate** (`problem`, on a team server only: `DOCKITCHEN_SERVER=1` without `DOCKITCHEN_LAPTOP=1` or
+`DOCKITCHEN_SINGLE_USER=1`): a live publish is refused while a review request is open on the document (any
+destination: D10), and, for a destination whose file says `requires_acceptance: true` or that a review was asked for
+before, until a yes covers it. Only the latest answer for a destination and text counts: a later "Ask for changes"
+takes back an earlier yes. A real draft (a destination that holds drafts, told so by the settings or its default, as
+WordPress and Ghost are) needs no yes; a `draft: true` that the destination never reads (a webhook, a `publishers:`
+function without `DRAFTS = True`) is held. A comment file that may be a review request and does not read holds it
+too (fail closed). After a yes, a publish goes out with the yes's settings underneath its own (`with_accepted`, D4).
+publish_queue.publish_to checks it (its dry run too, so the Publish box says it), process_one too, the publish step
+checks it again (engine/cli._publish_step), and the server refuses an MCP or app publish before any job, with a
+`publish_refused` audit row (server/publish.py, app/api/publish.py). On a laptop, a single-user server, or a CLI with
+no server, nothing is held and nobody can answer: one person (`doctor` says so). The GitHub Action's queue
+(`publish --pending` off a server) is not held either: it runs where anyone with push access acts as anyone.
 
 Who may answer is the server's to check (server/human_review.py: a signed-in person in the web app, never the one who
-asked); this module refuses the asker too, by user id, and an answer outside the app on a server.
+asked); this module refuses the asker too, by user id, any answer off a team server, and one outside the app on it.
+Someone with push access to the workspace repo can still hand-write steps or turn `requires_acceptance` off; git
+history shows who did (SECURITY.md).
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import os
@@ -59,9 +69,14 @@ def _bad(text: str) -> Exception:
     return BadInput(text)
 
 
+SINGLE_USER_ENV = "DOCKITCHEN_SINGLE_USER"     # "1" in a single-user server and what it runs (server.prepare)
+
+
 def on_team_server() -> bool:
-    """A team server and the commands it runs: `DOCKITCHEN_SERVER=1`, and not a laptop's (`DOCKITCHEN_LAPTOP=1`)."""
-    return os.environ.get("DOCKITCHEN_SERVER") == "1" and os.environ.get("DOCKITCHEN_LAPTOP") != "1"
+    """A team server and the commands it runs: `DOCKITCHEN_SERVER=1`, and neither a laptop's (`DOCKITCHEN_LAPTOP=1`)
+    nor a single-user server's (`DOCKITCHEN_SINGLE_USER=1`): one person has nobody to ask."""
+    return (os.environ.get("DOCKITCHEN_SERVER") == "1" and os.environ.get("DOCKITCHEN_LAPTOP") != "1"
+            and os.environ.get(SINGLE_USER_ENV) != "1")
 
 
 def _now() -> str:
@@ -186,9 +201,12 @@ def covering(doc: str, step: str, target: str, settings: dict, by: Optional[dict
     if not found:
         return None
     fp = fingerprint(doc, step, target, settings, by)
-    for st in reversed(found):
-        if st.extra.get("answer") == "accepted" and all(str(st.extra.get(k) or "") == str(fp[k]) for k in FINGERPRINT):
-            return st
+    # only the latest answer for this destination and text counts: a later "Ask for changes" takes back an earlier yes
+    last = next((st for st in reversed(found)
+                 if st.extra.get("to") == target and st.extra.get("reviewed") == fp["reviewed"]), None)
+    if last is not None and last.extra.get("answer") == "accepted" \
+            and all(str(last.extra.get(k) or "") == str(fp[k]) for k in FINGERPRINT):
+        return last
     return None
 
 
@@ -211,8 +229,8 @@ def laptop_note(target: Optional[str] = None) -> Optional[str]:
 
 def accepted_settings(doc: str, step: str, target: str) -> dict:
     """The publish settings of the latest yes for `target` on the text `step` publishes (the settings the request
-    held), or {}: a publish that names no settings of its own uses them, so after a plain Accept anyone presses
-    Publish without typing the notes again. Never raises; {} off a team server."""
+    held), or {}: a publish goes out with them underneath its own (`with_accepted`), so after a plain Accept anyone
+    presses Publish without typing the notes again (D4). Never raises; {} off a team server."""
     if not on_team_server() or not step or step == "seed":
         return {}
     try:
@@ -231,6 +249,33 @@ def accepted_settings(doc: str, step: str, target: str) -> dict:
     return {}
 
 
+def with_accepted(doc: str, step: str, target: str, settings: Optional[dict]) -> dict:
+    """`settings` with the latest yes's settings underneath (D4): what the publish names wins, and the merged result
+    must still match what the yes covered (the gate checks). A yes never holds `draft`."""
+    under = {k: v for k, v in accepted_settings(doc, step, target).items() if k != "draft"}
+    return {**under, **dict(settings or {})}
+
+
+def held(doc: str, step: str, target: str, asked: Optional[dict]) -> tuple[Optional[str], Optional[str]]:
+    """(why a publish of `step` to `target` with the settings `asked` is held, the reviewer it waits for) or (None,
+    None): `with_accepted`, resolved as publish_to resolves, then `problem`. A destination that does not resolve is
+    left to the publish, which says why."""
+    if not on_team_server() or not step or step == "seed":
+        return None, None
+    try:
+        publisher, settings = resolved(doc, target, with_accepted(doc, step, target, asked), step)
+    except SystemExit:
+        return None, None
+    why = problem(doc, step, target, publisher, settings)
+    if not why:
+        return None, None
+    try:
+        waiting = open_request(doc)
+    except Exception:  # noqa: BLE001
+        waiting = None
+    return why, (waiting.assignees[0] if waiting is not None and waiting.assignees else None)
+
+
 # ---- requests
 
 def requests(doc: str, status: str = "all") -> list:
@@ -241,6 +286,31 @@ def requests(doc: str, status: str = "all") -> list:
 
 def open_request(doc: str):
     return next(iter(requests(doc, "open")), None)
+
+
+_REQUEST_LIKE = re.compile(r"(?m)^\s*(review\s*:|kind\s*:\s*['\"]?request)")
+
+
+def unreadable_requests(doc: str) -> list[str]:
+    """The comment files of `doc` that do not read and may be review requests (they say `review:` or `kind:
+    request`, or cannot be read as text at all): a publish fails closed on them, never skipping a request."""
+    from dockitchen import comments
+    folder = comments._doc_root(doc) / comments.DIR
+    out = []
+    for p in sorted(folder.glob("c*.yaml")) if folder.is_dir() else []:
+        try:
+            comments._load(p)
+            continue
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            out.append(p.name)
+            continue
+        if _REQUEST_LIKE.search(text):
+            out.append(p.name)
+    return out
 
 
 def reviewer_name(c) -> str:
@@ -263,16 +333,24 @@ def needs_yes(doc: str, target: str) -> bool:
     return requires_acceptance(target) or _asked_before(doc, target)
 
 
-def problem(doc: str, step: str, target: str, publisher: str, settings: dict) -> Optional[str]:
+def problem(doc: str, step: str, target: str, publisher: str, settings: dict, dest=None) -> Optional[str]:
     """Why a publish of `step` to `target` with these resolved settings may not go up now, or None. Only on a team
-    server; a draft (the settings, or the destination's default) never needs a yes."""
+    server; a real draft (a destination that can hold one, told so by the settings or its default) never needs a yes.
+    `dest`: the loaded destination object, when the caller has it. A comment file that may be a review request and
+    does not read holds the publish (fail closed)."""
     if not on_team_server() or not step or step == "seed":
         return None
     from dockitchen import live_gate
+    broken = unreadable_requests(doc)
+    if broken:
+        return (f"{doc} has comment files that do not read ({', '.join('comments/' + b for b in broken)}); one may "
+                f"be a review request, so it is not published live until they are fixed or removed.")
     waiting = open_request(doc)
     if waiting is None and not needs_yes(doc, target):
         return None
-    if live_gate.effective_draft(publisher, settings):      # a webhook "draft" still goes out live: held
+    # a draft only where the destination really holds one: a webhook's or a `publishers:` function's "draft" that it
+    # never reads goes out live, so it is held
+    if live_gate.can_draft(publisher) and live_gate.effective_draft(publisher, settings, dest):
         return None
     if waiting is not None:
         return (f"Waiting for {reviewer_name(waiting)}'s review (asked by {asker_name(waiting)}): this post is not "
@@ -300,6 +378,20 @@ def default_target(doc: str) -> Optional[str]:
     snap = tl.read_snapshot(doc)
     names = tl.list_destinations()
     return next((d["name"] for d in (snap.destinations if snap is not None else []) if d["name"] in names), None)
+
+
+def needed_target(doc: str) -> Optional[str]:
+    """The destination a review is for when nobody asked or answered yet: the first that says `requires_acceptance`
+    (the template's own destinations first, then the workspace's), else the template's first destination. The box
+    before Publish shows "Human review needed" for it, and the ask form starts on it."""
+    from dockitchen.engine import templates_lib as tl
+    snap = tl.read_snapshot(doc)
+    names = list(tl.list_destinations())
+    mine = [d["name"] for d in (snap.destinations if snap is not None else []) if d["name"] in names]
+    for n in [*mine, *[n for n in names if n not in mine]]:
+        if requires_acceptance(n):
+            return n
+    return mine[0] if mine else None
 
 
 def _day(at) -> str:
@@ -335,7 +427,7 @@ def _state(doc: str, step: Optional[str], target: Optional[str]) -> Optional[dic
         if last is not None:
             target = str(last.extra.get("to") or "")
         else:
-            target = default_target(doc)
+            target = needed_target(doc)
     if not target or not needs_yes(doc, target):
         return None
     t = text_step(doc, step, by)
@@ -421,9 +513,16 @@ def _not_asker(c) -> None:
         raise _bad("the person who asked for a review cannot accept it or ask for changes: someone else reviews it")
 
 
+NEEDS_TEAM = ("human review needs a team server: on a laptop, a single-user server or a command line with no server "
+              "nobody is signed in, so nobody can accept a post or ask for changes")
+
+
 def _in_app() -> None:
-    """On a server, only the web app answers (rule 3): never an agent over MCP."""
-    if on_team_server() and not (os.environ.get("DOCKITCHEN_REQUESTED_BY") or "").rstrip().endswith("(app)"):
+    """Only a team server answers (off one there is no human review: anyone can set the user id), and on it only the
+    web app (rule 3): never an agent over MCP."""
+    if not on_team_server():
+        raise _bad(NEEDS_TEAM)
+    if not (os.environ.get("DOCKITCHEN_REQUESTED_BY") or "").rstrip().endswith("(app)"):
         raise _bad("only a person signed in to the web app can answer a review request")
 
 
@@ -486,12 +585,28 @@ def _close(doc: str, c, answer: str, step: Optional[str], note: Optional[str]) -
     comments.save(doc, c, f"{action} review request {c.id} on {doc}", pulled=True)
 
 
+@contextlib.contextmanager
+def _job_lock(doc: str):
+    """The workspace's jobs lock (jobs._lock, held to start a job; the app's edits are jobs), with no job live on
+    `doc`: from the version check to `set_current` no edit or job slips in."""
+    from dockitchen import jobs
+    from dockitchen.workspace import workspace_root
+    root = workspace_root()
+    with jobs._lock(root):
+        live = jobs._live_on(root / jobs.DIR, doc)
+        if live:
+            raise _bad(f"job {live} is still running on {doc}: wait until it is done, read the new version, then "
+                       f"answer on that")
+        yield
+
+
 def accept(doc: str, cid: str, version: str) -> dict:
     """The reviewer's yes: a human-review step on `version` (it must still be `main`) and the request closed."""
     c = _open(doc, cid)
     _in_app()
     _not_asker(c)
-    sid = _record(doc, c, "accepted", version, None)
+    with _job_lock(doc):
+        sid = _record(doc, c, "accepted", version, None)
     _close(doc, c, "accepted", sid, None)
     return {"comment": c.to_dict(), "step": sid, "answer": "accepted"}
 
@@ -508,7 +623,8 @@ def ask_changes(doc: str, cid: str, version: str, note: str) -> dict:
     c = _open(doc, cid)
     _in_app()
     _not_asker(c)
-    sid = _record(doc, c, "changes", version, note)
+    with _job_lock(doc):
+        sid = _record(doc, c, "changes", version, note)
     _close(doc, c, "changes", sid, note)
     made = comments._build(doc, note, step=text_step(doc, sid))
     comments.save(doc, made, comments.message(doc, made, "add"), pulled=True)
@@ -551,10 +667,11 @@ def move(doc: str, cid: str, reviewer: str, name: Optional[str] = None) -> dict:
 # ---- notifications (the server sends its own, with Slack tags: server/human_review.py)
 
 def event_text(event: str, doc: str, c, *, step: Optional[str] = None, url: Optional[str] = None,
-               tag: Optional[str] = None, by: Optional[str] = None) -> str:
+               tag: Optional[str] = None, by: Optional[str] = None, title: Optional[str] = None) -> str:
     """The one line a review event says. `tag` stands where the person told is named (notify.TAG for a Slack tag),
-    else their name; `by` is who answered (default: who runs this)."""
+    else their name; `by` is who answered (default: who runs this); `title` names the post (default: its name)."""
     where = f" {url}" if url else ""
+    doc = _name(title, doc) if title else doc
     by = by or my_name()
     to = label(str((c.review or {}).get("to") or ""))
     if event == "review_requested":

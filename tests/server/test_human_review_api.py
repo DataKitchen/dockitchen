@@ -57,11 +57,24 @@ class Two:
             return list(d.scalars(select(AuditRecord).where(AuditRecord.action == action)))
 
 
+def as_team(s, monkeypatch):
+    """Human review needs a team server (0.7: a single-user one has nobody to ask), and the harness serves team mode
+    over https only (test_team_server_two_people drives that one). These plain-http tests stand a single-user server in
+    for one: the review routes and MCP tools are let through, and the single-user mark is taken off the environment
+    the server and its children read (human_review.on_team_server)."""
+    from dockitchen import human_review
+    from dockitchen.server import human_review as srv_hr
+    monkeypatch.setattr(srv_hr, "team", lambda cfg: True)
+    monkeypatch.delenv(human_review.SINGLE_USER_ENV, raising=False)
+    return s
+
+
 @pytest.fixture
 def two(served, monkeypatch):
     sent: list[tuple[str, dict]] = []
     monkeypatch.setattr(notify, "send_to", lambda rules, event, payload: sent.append((event, payload)) or [])
-    t = Two(served())
+    t = Two(as_team(served(), monkeypatch))
+
     t.sent = sent
     return t
 
@@ -109,13 +122,16 @@ def test_ask_hold_accept_publish(two):
         assert not [n for n in listed if "accept" in n]          # no yes over MCP (rule 3)
     finally:
         raw.close()
-    (refused,) = two.audit("publish_refused")
-    assert refused.fields["waits_for"] == two.bea_id
+    refused = two.audit("publish_refused")
+    assert sorted(r.fields["via"] for r in refused) == ["app", "mcp"]
+    assert all(r.fields["waits_for"] == two.bea_id for r in refused)
 
     # the one who asked cannot answer; a stale version is refused
     version = two.review()["version"]
     r = post(two.owner, f"/api/docs/{DOC}/human-review/{cid}.accept", {"version": version})
     assert r.status == 403
+    (row,) = two.audit("review_refused")
+    assert row.fields["request"] == cid and row.fields["status"] == 403
     w = get(two.bea, "/api/reviews/waiting").json()
     assert w["count"] == 1 and w["for_you"][0]["id"] == cid and w["for_you"][0]["asked_by"]
     assert two.review(two.bea)["can_answer"]
@@ -133,7 +149,7 @@ def test_ask_hold_accept_publish(two):
     # a plain Accept: anyone who can publish publishes it, with the settings the yes covered; other settings are held
     r = two.publish(notes="slug: another-page")
     assert r.status == 409 and "changed after Bea accepted it" in r.json()["error"]
-    r = two.publish(notes="slug: reviewed-page")
+    r = two.publish(notes="draft: false")      # D4: the yes's settings go underneath (slug: reviewed-page)
     assert r.status == 200, r.text
     jobs = wait_jobs(two.s)
     assert jobs[-1].status == "done"
@@ -302,3 +318,43 @@ def test_team_server_two_people(served_team, monkeypatch):
     finally:
         ann.close()
         bea.close()
+
+
+def test_browser_accept_covers_the_version_read(two, browser):
+    """0.7 review: the panel keeps the version from when it opened. The author edits while it is open: the box says
+    so, and an Accept sends the old version, which the server refuses; after reading again the yes goes through."""
+    cid = two.ask().json()["request"]["id"]
+    assert two.review()["request"]["note"].endswith("published to Page.")      # the label, not the name
+    errors: list[str] = []
+    b = _page(two, browser, BEA_EMAIL, BEA_PASSWORD, f"/docs/{DOC}?review=1", errors)
+    b.locator('[data-f="hr-accept"]').wait_for()
+    assert "asked you to review" in b.locator(".hr-answer").inner_text()
+    assert b.locator(".hr-only").count() == 1 and b.locator(".pubopts").count() == 0
+    version = two.review(two.bea)["version"]
+    r = post(two.owner, f"/api/docs/{DOC}/rebuild",
+             {"edits": [{"step": version, "target": "p1", "text": "The author's late edit."}]})
+    assert r.status == 200, r.text
+    wait_jobs(two.s)
+    assert two.review()["version"] != version
+    b.locator('[data-f="hr-moved"]').wait_for(timeout=20000)
+    b.locator('[data-f="hr-accept"]').click()
+    b.locator(".hr > p.err").wait_for()
+    assert "changed since you read it" in b.locator(".hr > p.err").inner_text()
+    assert two.review()["state"]["kind"] == "waiting" and not two.audit("review_accepted")
+    b.locator('[data-f="hr-reread"]').click()
+    b.locator('[data-f="hr-accept"]').click()
+    b.locator(".hr-accepted").wait_for()
+    (row,) = two.audit("review_accepted")
+    assert row.fields["request"] == cid
+    assert not errors, errors
+
+
+def test_a_single_user_server_has_no_human_review(served):
+    s = served()
+    cookies, csrf = sign_in_raw(s["port"])
+    owner = Live(s["port"], cookies, csrf, s["cfg"].workspace, None, s)
+    st = get(owner, f"/api/docs/{DOC}/human-review").json()
+    assert st["team"] is False and st["state"] is None
+    r = post(owner, f"/api/docs/{DOC}/human-review", {"reviewer": "someone", "to": "page"})
+    assert r.status == 409 and "team server" in r.json()["error"]
+    assert get(owner, "/api/reviews/waiting").json()["count"] == 0

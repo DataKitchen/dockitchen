@@ -32,7 +32,9 @@ def ws(tmp_path, monkeypatch):
     json_cases.add_page_destination(f)
     monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
     monkeypatch.delenv("DOCKITCHEN_LAPTOP", raising=False)
+    monkeypatch.delenv(hr.SINGLE_USER_ENV, raising=False)
     monkeypatch.setenv("DOCKITCHEN_NOTIFY", "off")
+    monkeypatch.setenv("DOCKITCHEN_REQUESTED_BY", "Pat <pat@example.org> (app)")
     return f
 
 
@@ -120,7 +122,7 @@ def test_an_open_request_holds_every_live_publish(ws):
     assert res["status"] == "failed" and res["error"].startswith("Waiting for Ana's review (asked by pat)")
     assert dry("blog")["status"] == "failed"            # any destination: the post waits (D10)
     # a draft needs no yes, where the destination holds drafts; `file` (this `page`) holds none, so draft: true is live
-    assert hr.problem(DOC, heads.main(DOC), "page", "site_draft", {"draft": "true"}) is None
+    assert hr.problem(DOC, heads.main(DOC), "page", "website", {"draft": "true"}) is None
     assert dry(draft="true")["status"] == "failed"
     res = pq.publish_to(DOC, "page", {})
     assert res["status"] == "failed" and "Waiting for Ana" in res["error"]
@@ -407,4 +409,228 @@ def test_a_webhook_draft_is_still_held(ws):
     """A destination that holds no drafts (a webhook) sends `draft: true` out live: a review still holds it."""
     ask()
     assert "Waiting for Ana" in hr.problem(DOC, heads.main(DOC), "page", "webhook", {"draft": "true"})
-    assert hr.problem(DOC, heads.main(DOC), "page", "site_draft", {"draft": "true"}) is None
+    assert hr.problem(DOC, heads.main(DOC), "page", "website", {"draft": "true"}) is None
+    # a name nothing knows is no draft either (the made-up publisher this test used to pass)
+    assert "Waiting for Ana" in hr.problem(DOC, heads.main(DOC), "page", "nothing-known", {"draft": "true"})
+
+
+# ---- 0.7 review fixes
+
+MAPPED = "def mine(doc, settings):\n    return {'path': 'out/mine.md'}\n"     # a publishers: function: it never drafts
+
+
+def add_mapped(f, requires: bool = False) -> None:
+    """A `publishers:` map destination `mapped` (how: mine) whose function never reads `draft`."""
+    from dockitchen import workspace
+    (f.root / "pubs").mkdir(exist_ok=True)
+    (f.root / "pubs" / "mine.py").write_text(MAPPED)
+    p = f.root / workspace.FILE
+    data = yaml.safe_load(p.read_text()) or {}
+    data["publishers"] = {"mine": "pubs/mine.py"}
+    p.write_text(yaml.safe_dump(data, sort_keys=False))
+    dest = {"name": "mapped", "label": "Mapped", "runs": "server-queue", "how": "mine"}
+    if requires:
+        dest["requires_acceptance"] = True
+    (f.root / "org" / "destinations" / "mapped.yaml").write_text(yaml.safe_dump(dest, sort_keys=False))
+    workspace._load.cache_clear()
+
+
+def _mcp_held(monkeypatch, files: dict):
+    """server.publish._refuse_held for an MCP publish of main to `page`/`mapped` with these note files: the audit
+    rows it wrote, and the error it raised (or None)."""
+    from types import SimpleNamespace
+    from dockitchen import jobs
+    from dockitchen.server import publish as sp
+    rows = []
+    monkeypatch.setattr(sp.audit, "record", lambda session, action, account, **kw: rows.append((action, kw)))
+    monkeypatch.setattr(sp, "_account", lambda session, requester: None)
+    req = jobs.JobRequest(tool="request_publish", doc=DOC, calls=[[]], files=files, backend="", estimate_calls=0,
+                          requester=SimpleNamespace(key="pat", via="mcp", name="Pat"))
+
+    def go(target: str = "page"):
+        rows.clear()
+        try:
+            sp._refuse_held(None, req, target, heads.main(DOC))
+        except Exception as e:  # noqa: BLE001
+            return e, list(rows)
+        return None, list(rows)
+    return go
+
+
+def test_a_map_function_draft_is_held(ws, monkeypatch):
+    """`draft: true` to a `publishers:` function that never drafts goes out live: held by an open request and by
+    requires_acceptance, in publish_to, the publish step's backstop and MCP's _refuse_held."""
+    add_mapped(ws, requires=True)
+    from dockitchen import live_gate
+    assert not live_gate.can_draft("mine")
+    res = dry("mapped", draft="true")
+    assert res["status"] == "failed" and "Mapped needs a human review" in res["error"]
+    err, rows = _mcp_held(monkeypatch, {"note-draft": "true"})("mapped")
+    assert err is not None and "Mapped needs a human review" in str(err) and rows[0][0] == "publish_refused"
+    ask()
+    res = dry("mapped", draft="true")
+    assert res["status"] == "failed" and "Waiting for Ana" in res["error"]
+    err, rows = _mcp_held(monkeypatch, {"note-draft": "true"})("mapped")
+    assert "Waiting for Ana" in str(err) and rows[0][1]["waits_for"] == "ana"
+    # the backstop: a publish step made by hand, run as the server's child would run it
+    added = json.loads(json_cases._must(["add", DOC, "publish", "--publisher", "mine", "--set", "draft=true",
+                                         "--json"], ws.env, ws.root))
+    code, out, err_ = json_cases.run_json(["publish", DOC, added["step"], "--json"],
+                                          {**ws.env, "DOCKITCHEN_SERVER": "1"}, ws.root)
+    assert code != 0 and "Waiting for Ana" in out + err_
+    assert not (ws.root / "out" / "mine.md").exists()
+
+
+def test_a_later_ask_for_changes_takes_back_the_yes(ws, monkeypatch):
+    c = ask()
+    as_user(monkeypatch, "ana")
+    hr.accept(DOC, c.id, heads.main(DOC))
+    assert dry()["status"] == "would-publish"
+    as_user(monkeypatch, "pat")
+    c2 = ask(reviewer="bo")
+    as_user(monkeypatch, "bo")
+    hr.ask_changes(DOC, c2.id, heads.main(DOC), "Not yet: check the numbers.")
+    res = dry()
+    assert res["status"] == "failed" and res["error"].startswith("Changes asked for by Bo")
+    assert hr.covering(DOC, heads.main(DOC), "page", {}) is None
+
+
+def test_nobody_answers_off_a_team_server(ws, monkeypatch):
+    """Off a team server anyone can set the user id: accept and changes are refused there (a laptop has no human
+    review), whatever DOCKITCHEN_REQUESTED_BY says."""
+    c = ask()
+    as_user(monkeypatch, "ana")
+    for off in ({"DOCKITCHEN_SERVER": None}, {"DOCKITCHEN_LAPTOP": "1"}, {hr.SINGLE_USER_ENV: "1"}):
+        for k, v in off.items():
+            if v is None:
+                monkeypatch.delenv(k, raising=False)
+            else:
+                monkeypatch.setenv(k, v)
+        with pytest.raises(BadInput, match="needs a team server"):
+            hr.accept(DOC, c.id, heads.main(DOC))
+        with pytest.raises(BadInput, match="needs a team server"):
+            hr.ask_changes(DOC, c.id, heads.main(DOC), "x")
+        monkeypatch.setenv("DOCKITCHEN_SERVER", "1")
+        monkeypatch.delenv("DOCKITCHEN_LAPTOP", raising=False)
+        monkeypatch.delenv(hr.SINGLE_USER_ENV, raising=False)
+    assert comments.get(DOC, c.id).status == "open"
+    assert not hr.answers(DOC)
+
+
+def test_a_single_user_server_is_like_a_laptop(ws, monkeypatch):
+    from types import SimpleNamespace
+    from dockitchen import server as server_mod
+    from dockitchen.server import human_review as srv
+    ask()
+    set_requires(ws)
+    monkeypatch.setenv(hr.SINGLE_USER_ENV, "1")
+    assert not hr.on_team_server()
+    assert dry()["status"] == "would-publish"
+    assert hr.state(DOC) is None
+    assert "requires_acceptance applies only on a team server" in hr.laptop_note()
+    assert srv.team(SimpleNamespace(laptop=False, single_user=True)) is False
+    assert srv.team(SimpleNamespace(laptop=False, single_user=False)) is True
+    # the server marks itself, and its children inherit the mark (env.TUNING)
+    from dockitchen.backends import env as backend_env
+    for k in server_mod.LAPTOP_ENV:
+        monkeypatch.delenv(k, raising=False)
+    server_mod._set_laptop_env(SimpleNamespace(laptop=False, single_user=False))
+    assert hr.SINGLE_USER_ENV not in __import__("os").environ
+    server_mod._set_laptop_env(SimpleNamespace(laptop=False, single_user=True))
+    assert backend_env.tuning().get(hr.SINGLE_USER_ENV) == "1"
+
+
+def test_after_a_plain_accept_anyone_publishes_with_the_yes_settings(ws, monkeypatch):
+    """D4: after Accept, a publish with no settings, or only `draft: false`, goes out with the request's settings
+    underneath; another slug is still refused. In publish_to and in MCP's _refuse_held."""
+    c = ask(slug="the-slug")
+    as_user(monkeypatch, "ana")
+    hr.accept(DOC, c.id, heads.main(DOC))
+    as_user(monkeypatch, "pat")
+    assert dry()["status"] == "would-publish"
+    res = dry(draft="false")
+    assert res["status"] == "would-publish" and res["settings"]["slug"] == "the-slug", res
+    assert dry(slug="other")["status"] == "failed"
+    held = _mcp_held(monkeypatch, {})
+    assert held()[0] is None
+    held = _mcp_held(monkeypatch, {"note-draft": "false"})
+    assert held()[0] is None
+    held = _mcp_held(monkeypatch, {"note-slug": "other"})
+    assert "changed after Ana accepted it" in str(held()[0])
+    res = pq.publish_to(DOC, "page", {"draft": "false"})
+    assert res["status"] == "done", res
+    assert (ws.root / "out" / "the-slug.md").is_file()
+
+
+def test_rebuild_and_revert_leave_review_requests_alone(ws):
+    from types import SimpleNamespace
+    from dockitchen import changes, mcp_tools
+    plain = comments.add(DOC, "Shorter, please.", target="p1")
+    c = ask()
+    calls, files = mcp_tools._rebuild_plan({"doc": DOC}, ws.root, None)
+    assert c.id not in json.dumps(calls) and plain.id in json.dumps(calls)
+    with pytest.raises(mcp_tools.ArgError, match="not an open comment"):
+        mcp_tools._rebuild_plan({"doc": DOC, "comments": [c.id]}, ws.root, None)
+    st = SimpleNamespace(action="revise", extra={"comments": [c.id, plain.id]}, after="s001")
+    assert [x.id for x in changes.comments_used(DOC, st)] == [plain.id]
+    assert comments.decline(DOC, c.id) is None and comments.undecline(DOC, c.id) is None
+    assert comments.get(DOC, c.id).status == "open"
+
+
+def test_a_queue_run_honours_the_review(ws, monkeypatch):
+    path = pq.request(DOC, "page", {}, by="pat")
+    ask()
+    monkeypatch.setattr(pq, "in_server", lambda: False)     # what a queue run on a team server would get to
+    res = pq.process_one(path, dry_run=True)
+    assert res["status"] == "failed" and "Waiting for Ana" in res["error"]
+
+
+def test_a_broken_request_file_holds_the_publish(ws):
+    c = ask()
+    p = comments.path(DOC, c.id)
+    p.write_text(p.read_text() + "\n  : [not yaml\n")
+    res = dry()
+    assert res["status"] == "failed" and "do not read" in res["error"] and p.name in res["error"]
+    p.write_text("review: {to: page\n")          # what is left of one
+    assert "do not read" in dry()["error"]
+    p.unlink()
+    assert dry()["status"] == "would-publish"
+
+
+def test_answer_waits_for_a_running_job(ws, monkeypatch):
+    from dockitchen import jobs
+    c = ask()
+    as_user(monkeypatch, "ana")
+    monkeypatch.setattr(jobs, "_live_on", lambda d, doc: "j123" if doc == DOC else None)
+    with pytest.raises(BadInput, match="job j123 is still running"):
+        hr.accept(DOC, c.id, heads.main(DOC))
+    assert comments.get(DOC, c.id).status == "open" and not hr.answers(DOC)
+
+
+def test_needed_box_shows_for_a_destination_that_is_not_the_first(ws):
+    """Nobody asked yet: the box and the status name the first destination that needs a yes, not the template's
+    first destination (site), and the ask form starts on it."""
+    from dockitchen.app import docstate
+    set_requires(ws)
+    assert hr.needed_target(DOC) == "page"
+    assert hr.state(DOC)["kind"] == "needed" and hr.state(DOC)["to"] == "page"
+    assert docstate.state(DOC).key == "review_needed"
+
+
+def test_comment_secrets_only_for_rules_a_comment_sets_off(ws, monkeypatch):
+    from dockitchen import notify, workspace
+    p = ws.root / workspace.FILE
+    data = yaml.safe_load(p.read_text()) or {}
+    data["notify"] = [{"on": ["request"], "kind": "slack", "secret": "SLACK_HOOK"},
+                      {"on": ["publish"], "kind": "slack", "secret": "PUBLISH_HOOK"}]
+    p.write_text(yaml.safe_dump(data, sort_keys=False))
+    workspace._load.cache_clear()
+    monkeypatch.setenv("SLACK_HOOK", "https://hooks.slack.com/services/T/B/x")
+    monkeypatch.setenv("PUBLISH_HOOK", "https://hooks.slack.com/services/T/B/y")
+    assert notify.secrets_env(ws.root) == {"SLACK_HOOK": "https://hooks.slack.com/services/T/B/x"}
+
+
+def test_slack_text_names_the_title(ws):
+    c = ask()
+    text = hr.event_text("review_requested", DOC, c, title="A title")
+    assert "review A title for" in text

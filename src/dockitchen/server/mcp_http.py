@@ -367,7 +367,8 @@ def build_server(cfg: ServerConfig, executor) -> Server:
         token = current_account.set(who)
         try:
             requester = requester_for(who, agent)
-            if name in REVIEW_TOOLS and not cfg.laptop:     # 0.7: through server/human_review.py (accounts, audit, Slack)
+            from dockitchen.server import human_review as _hr
+            if name in REVIEW_TOOLS and _hr.team(cfg):     # 0.7: through server/human_review.py (accounts, audit, Slack)
                 return _review_tool(cfg, name, arguments, who, requester)
             try:
                 out = mcp_tools.call(name, arguments, cfg.workspace, requester=requester, submit=submit,

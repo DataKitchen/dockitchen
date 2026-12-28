@@ -551,6 +551,10 @@ def process_one(path: Path, dry_run: bool = False) -> dict:
         if problem:
             return _refuse(path, req, {**result, "status": "failed", "error": problem}, dry_run)
         settings = live_gate.as_draft(settings)
+    from dockitchen import human_review      # a live publish waits for a person's yes (0.7, team server only)
+    held = human_review.problem(doc, pinned or _main_step(doc), target, publisher, settings)
+    if held:
+        return _refuse(path, req, {**result, "status": "failed", "error": held}, dry_run)
     if dry_run:
         return {**result, "status": "would-publish", "publisher": publisher, "settings": settings,
                 **({"step": pinned} if pinned else {})}
@@ -631,8 +635,9 @@ def publish_to(doc: str, target: str, settings: dict, step: str | None = None, d
     head, step = _infer_head(doc, step)
     step = step or _main_step(doc)
     from dockitchen import human_review
-    if not settings:        # after a person's yes (0.7): the settings it covered, unless this publish names its own
-        settings = human_review.accepted_settings(doc, step, target)
+    # after a person's yes (0.7, D4): the settings it covered underneath this publish's own (`draft: false` alone
+    # keeps the yes's slug and tags); the gate then checks the merged settings still match what the yes covered
+    settings = human_review.with_accepted(doc, step, target, settings)
     note = human_review.laptop_note(target)
     if note:                # a laptop or the CLI: requires_acceptance is a team server's, so say it and go on
         from dockitchen import jsonout

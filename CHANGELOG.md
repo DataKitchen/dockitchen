@@ -16,6 +16,18 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   --review`, `comment list --reviews`, MCP `reviews_waiting`, `review_cancel`, `review_move` (no accept over MCP), audit
   rows `review_*` and `publish_refused`, and the `account.slack_id` column. Without a request or the setting, publishing
   is unchanged.
+- Fixed: **human review review fixes** (0.7). `draft: true` to a destination that never drafts (a `publishers:`
+  function without `DRAFTS = True`) is held like a live publish; only the latest answer for a destination and version
+  counts, so a later Ask for changes takes back an earlier yes; nobody can accept or ask for changes off a team server,
+  and a single-user server is treated like a laptop (no review, the same `requires_acceptance` warning); after a plain
+  Accept a publish with no settings, or only `draft: false`, goes out with the request's settings underneath (app,
+  CLI and MCP); MCP `rebuild` and a revert never touch a review request; a queued request's run checks the review; an
+  answer takes the document's job lock; a request file that does not read holds the publish; the app's held Publish
+  writes `publish_refused` (with `waits_for`) and a refused answer `review_refused`; the comment child gets only the
+  secrets of rules that hear requests, mentions or review events. In the web app, the reviewer's answer covers the
+  version they opened ("The post changed since you opened it. Read it again."), "Human review needed" shows for the
+  first destination that needs a yes (and the ask form starts on it), the reviewer reads "asked you to review", sees one
+  line instead of every destination crossed out, and Slack names the post's title.
 - Fixed: **Slack messages from a team server** (0.7). A request or mention made in the web app or over MCP now reaches
   the workspace's `notify:` rules: the `comment` command's child gets those rules' secrets (it had none of the server's
   variables, so nothing was sent).
