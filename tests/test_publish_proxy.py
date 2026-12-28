@@ -35,8 +35,12 @@ def proxy(monkeypatch):
         def handle(self):
             first = self.rfile.readline().decode("latin-1").strip()
             seen.append(first)
-            while self.rfile.readline() not in (b"\r\n", b"\n", b""):
-                pass
+            length = 0
+            while (line := self.rfile.readline()) not in (b"\r\n", b"\n", b""):
+                name, _, value = line.decode("latin-1").partition(":")
+                if name.strip().lower() == "content-length":
+                    length = int(value.strip())
+            self.rfile.read(length)         # all of it: a body left unread resets the connection (Windows)
             if first.startswith("CONNECT "):
                 self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             else:
