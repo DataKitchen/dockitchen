@@ -20,13 +20,20 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+# uvicorn closes a connection idle for 5 s, and httpx reuses one idle for up to 5 s: a test's request sent near that
+# mark goes out on a socket the server is closing and fails with "Connection reset by peer" (about 1 in 100 such
+# requests on a Mac). The client must give up an idle connection before the server does; with the server waiting
+# longer than any test client keeps one, it always does.
+KEEP_ALIVE_S = 30
+
+
 def start_uvicorn(cfg, app, log_level: str = "warning"):
     """Run `app` with the same uvicorn settings as `dockitchen serve`, in a thread; returns once it listens.
-    `log_level="info"` is what `serve` runs at (the access log on)."""
+    `log_level="info"` is what `serve` runs at (the access log on). Idle connections are kept KEEP_ALIVE_S."""
     import uvicorn
 
     from dockitchen import server as server_mod
-    srv = uvicorn.Server(server_mod.uvicorn_config(cfg, app, log_level=log_level))
+    srv = uvicorn.Server(server_mod.uvicorn_config(cfg, app, log_level=log_level, timeout_keep_alive=KEEP_ALIVE_S))
     t = threading.Thread(target=srv.run, name=f"uvicorn-{cfg.instance}", daemon=True)
     t.start()
     deadline = time.time() + 30
