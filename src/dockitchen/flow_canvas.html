@@ -3144,7 +3144,12 @@ textarea.inp { width: 100%; min-height: 58px; resize: vertical; line-height: 1.4
   function jobBannerCheck() {   // new data from the host: a "running" banner whose job is gone becomes a done note
     if (!BN || !BN.running) return;
     if (HOST && HOST.wait) { BN.busy = true; return; }
-    if (BN.busy || Date.now() - BN.at > 3000) banner('ok', 'Done. The canvas is up to date.', false, { hideAfter: 5000 });
+    if (BN.busy || Date.now() - BN.at > 3000) { banner('ok', 'Done. The canvas is up to date.', false, { hideAfter: 5000 }); return; }
+    // Too soon to tell this from data older than the job. A fast job may never show as running here and send no
+    // later data: look again at 3 s (HOST.wait is the host's newest state by then).
+    const mine = BN;
+    clearTimeout(BN.recheck);
+    BN.recheck = setTimeout(() => { if (BN === mine) jobBannerCheck(); }, 3000 - (Date.now() - BN.at) + 50);
   }
   let lastDone = null;
   function onStatus(st) {
