@@ -456,11 +456,9 @@ def run(cfg: config_mod.ServerConfig) -> int:
     """`prepare` (C25 step 1); the owner and admins, then housekeeping once (step 2, sharing the executor's state so
     its first tick does not repeat it); `create_app` (step 3); uvicorn (step 4), which starts and stops the executor in the app's lifespan. Prints
     `ready <instance> <port>` once it listens. Exit 0 on a clean stop, 2 on a refusal, 1 when it cannot listen."""
-    import uvicorn
-
     from datetime import datetime, timezone
 
-    from dockitchen.server import gate, housekeeping, statedir
+    from dockitchen.server import diagnostics, gate, housekeeping, statedir
     if _check_only():
         # The refusals only: lock and port, nothing started.
         os.environ["DOCKITCHEN_SERVER"] = "1"
@@ -495,7 +493,7 @@ def run(cfg: config_mod.ServerConfig) -> int:
             raise _Shutdown(signum)
         stop.set()
 
-    class _Server(uvicorn.Server):
+    class _Server(diagnostics.GuardedServer):       # loop_guard: a connection whose close failed never spins the loop
         def handle_exit(self, sig, frame) -> None:
             # uvicorn's own handler while it serves: the executor stops before uvicorn waits for open connections
             # (up to GRACEFUL_SHUTDOWN_S) and before the lifespan and prepare() stop it and then Postgres
@@ -523,7 +521,8 @@ def run(cfg: config_mod.ServerConfig) -> int:
         except (ValueError, statedir.AlreadyRunning, statedir.PortTaken, _NoOwner) as e:
             print(f"dockitchen serve: {e}", file=sys.stderr)
             return 2
-        server = _Server(uvicorn_config(cfg, app))
+        server = _Server(uvicorn_config(cfg, app, log_config=diagnostics.log_config()))     # timestamped lines
+        diagnostics.dump_threads_on_sigusr1()      # `kill -USR1 <pid>`: every thread's stack into serve's log
         state["starting"] = False
         if stop.is_set():
             return 0

@@ -4,6 +4,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- Fixed: `dockitchen serve` no longer spins at 100% CPU after one connection's close fails inside the event loop (seen:
+  an IndexError from the selector while uvicorn closed an idle keep-alive connection, which left the socket registered
+  and open for good). Serve's loop now notices a close that raised, unregisters and closes that socket, and logs it
+  once. Every line of serve's log (uvicorn's, asyncio's, DocKitchen's) starts with a timestamp, and
+  `kill -USR1 <serve pid>` writes every thread's stack to the log without stopping the server.
 - New: **human review before publishing** (0.7). On a team server, **Ask for a review…** in the Publish box (or MCP
   `request_review`) asks one person to read a post before it goes live; until they accept or the asker cancels, nobody
   publishes it live, from the app or MCP (a draft still goes). The reviewer finds it under **Waiting for you** on the
