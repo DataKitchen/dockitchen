@@ -75,7 +75,9 @@ Publish from the web app's **Publish…** box or with `dockitchen publish`. What
 - **Images** in the document are uploaded to Ghost once, and the post points at Ghost's copies.
 - **The record** on the publish step names the post's id, its status, its editor URL
   (`https://blog.example.com/ghost/#/editor/post/<id>`) and its live URL once it's live.
-- **Publishing again** changes the same post. **Unpublish** puts it back to a draft; nothing is deleted.
+- **Publishing again** changes the same post; a post sent by email only stays off the site unless the publish says
+  `publish_now: true`. **Unpublish** puts it back to a draft; nothing is deleted. Two Ghost destinations each keep
+  their own post of a document.
 - **No email** to members: a live publish never asks Ghost to send one.
 
 The package's [README](https://github.com/DataKitchen/dockitchen/tree/main/plugins/dockitchen-ghost) lists every

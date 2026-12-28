@@ -14,7 +14,8 @@ What it sends, all through DocKitchen's destination base (dockitchen.publishers.
 - each local image once: POST /ghost/api/admin/images/upload/, and the post points at the URL Ghost gives back;
 - a republish changes the same post: GET it for its `updated_at` (Ghost refuses an update without the current one),
   then PUT. A draft publish over a post that is live in Ghost is refused rather than taking the post down, and a live
-  republish of a scheduled post keeps it scheduled unless the publish says `publish_now: true`;
+  republish of a scheduled post keeps it scheduled, and of one sent by email only (`sent`) keeps it off the site,
+  unless the publish says `publish_now: true`;
 - Unpublish: the post goes back to a draft (PUT status draft), so nothing is deleted. A post live in Ghost that
   DocKitchen recorded as a draft is taken down only as a live post would be (ServiceDestination.live_takedown).
 
@@ -124,6 +125,7 @@ def _flag(value) -> bool:
 class GhostDestination(ServiceDestination):
     name = NAME
     service = "Ghost"
+    refuses_draft_over_live = True      # `change` refuses a draft over a live post: nobody is asked first
     secret_required = True
     secret_help = "the name of the key that holds the Ghost Admin API key (<id>:<secret>), such as PUBLISH_GHOST_KEY"
     # The contract check (dockitchen plugin check) validates these and runs a dry run with them; with CONTRACT_TAPE it
@@ -190,6 +192,8 @@ class GhostDestination(ServiceDestination):
         fields = {**self._fields(post), "updated_at": now.get("updated_at")}
         if now.get("status") == "scheduled" and not post.draft and not _flag(settings.get("publish_now")):
             fields["status"] = "scheduled"          # still scheduled: publish_now: true publishes it now
+        if now.get("status") == "sent" and not post.draft and not _flag(settings.get("publish_now")):
+            del fields["status"]        # sent by email only, not on the site: it stays so; publish_now puts it there
         data = client.json("PUT", f"{POSTS}{pid}/?source=html", {"posts": [fields]}, headers=ACCEPT)
         return self._remote(client, _first(data, "posts"))
 

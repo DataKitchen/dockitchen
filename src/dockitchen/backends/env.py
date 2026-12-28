@@ -32,7 +32,9 @@ TUNING = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DOCKITCHEN_CACHE", "DOCKITCHEN_T
           "DOCKITCHEN_PUBLISH_SECRET_HOSTS", "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE",      # publish.secrets, allow_private_hosts (net.py)
           "DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP",  # laptop mode's demo site (local_site.py)
           "DOCKITCHEN_PLUGINS_ALLOW",       # the config's plugins: allow: (plugins/allow.py)
-          "DOCKITCHEN_PACKS_ALLOW_URLS")    # the config's packs: allow_urls: (packs/pull.py)
+          "DOCKITCHEN_PACKS_ALLOW_URLS",    # the config's packs: allow_urls: (packs/pull.py)
+          "DOCKITCHEN_PUBLIC_INDEX",        # the config's packs: public_index: (packs/index.py)
+          "DOCKITCHEN_PACKS_STATE")         # the instance's packs state: the pack_fetched spool (packs/__init__.py)
 
 
 def tuning(environ: Mapping[str, str] = os.environ) -> dict[str, str]:

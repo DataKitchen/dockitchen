@@ -33,6 +33,7 @@ from dockitchen.engine.improve import plan_improve, run_improve, words_changed
 from dockitchen.engine.locks import seed_locks
 from dockitchen import jsonout
 from dockitchen.identity import FAVORITE_VOICE_ENV      # the requester's favorite voice (Requester.worker_env)
+from dockitchen.packs import PackError
 from dockitchen.workspace import WorkspaceError
 from dockitchen.workspace import settings as workspace_settings
 from dockitchen.engine import memo
@@ -419,7 +420,7 @@ def cmd_set_inputs(args) -> int:
     snap = tl.read_snapshot(args.doc)
     inputs_f = p.recipe / "inputs.yaml"
     seed = p.seed.read_text()
-    if snap is None or not inputs_f.is_file() or not re.search(r"<!-- template:[a-z0-9-]+@\d+ part:", seed):
+    if snap is None or not inputs_f.is_file() or not re.search(r"<!-- template:[a-z0-9:-]+@\d+ part:", seed):
         raise BadInput(f"{args.doc} was not made from a template's inputs, so its seed cannot be rebuilt from them; "
                        f"edit recipe/seed.md instead")
     try:
@@ -2069,9 +2070,11 @@ def _publish_step(args) -> int:
         from dockitchen import live_gate, sitepush  # on a server with `publish.push` set: commit and push the site clone
         from dockitchen.publishers import service   # a post already in a service is updated, not made again (0.7 P3)
         target = os.environ.get(sitepush.ENV_TARGET) or _publish_target(doc, st, settings)
-        key = live_gate.record_key(st.publisher, target, settings)
-        result = sitepush.publish(service.runner(dest, doc, key), parent, settings, publisher=st.publisher,
-                                  doc_name=doc, target=target)
+        key, found = live_gate.record_key(st.publisher, target, settings), None
+        if isinstance(dest, service.ServiceDestination):    # its post is kept per destination (0.7 review)
+            key, found = service.key(st.publisher, target, settings), service.find(doc, st.publisher, target, settings)
+        result = sitepush.publish(service.runner(dest, found[1] if found else None), parent, settings,
+                                  publisher=st.publisher, doc_name=doc, target=target)
     except Exception as e:  # noqa: BLE001 - every failed publish notifies; the error itself goes on as before
         if not getattr(args, "dry_run", False):
             from dockitchen import identity, notify
@@ -2101,7 +2104,7 @@ def _publish_step(args) -> int:
     elif st.publisher == "command":
         _record_command_publish(doc, st, settings, result.record)
     elif service.is_post(result.record):        # a post in a service: its id, URLs and draft state (0.7 P3)
-        service.record(doc, key, st.id, target, settings, result.record,
+        service.record(doc, key, st.id, target, settings, result.record, replaces=found[0] if found else None,
                        **live_gate.agent_record(st.id))      # an agent's: who (0.6.5)
     _refresh(doc)
     print(f"published {st.id} with {result.target}; run dir: {run}")
@@ -2936,6 +2939,11 @@ def _main(argv: Optional[list[str]]) -> int:
         if _raise_for_json():
             raise
         print(e, file=sys.stderr)
+        return BAD
+    except PackError as e:          # a pack that can't be fetched or read: the message says what to do
+        if _raise_for_json():
+            raise
+        print(f"error: {e}")
         return BAD
     except Exception as e:  # never exit 1 on a crash: 1 means a stop to decide on
         if _raise_for_json():

@@ -51,7 +51,20 @@ def _root_of_workspace() -> Path | None:
 
 FAILED_FOR = 300.0         # seconds a failed fetch of a lock entry is not tried again in this process
 _FAILED: dict[tuple[str, str], float] = {}
-AUDIT_DIR = ".audit"       # <cache>/packs/.audit/: lock entries a team server fetched for the first time
+AUDIT_DIR = "audit"        # <state dir>/packs/audit/: `pack_fetched` rows waiting for the server to write them
+AUDITED_DIR = "audited"    # <state dir>/packs/audited/: a marker per lock entry this instance has audited
+STATE_ENV = "DOCKITCHEN_PACKS_STATE"    # the instance's <state dir>/packs, from the server to its workers
+
+
+def state_dir() -> Path:
+    """This instance's packs folder (`$DOCKITCHEN_PACKS_STATE`, set by the server for itself and its workers); without
+    one, the cache's `<cache>/packs/.state/`."""
+    import os
+    v = os.environ.get(STATE_ENV, "").strip()
+    if v:
+        return Path(v)
+    from . import fetch
+    return fetch.cache_root() / ".state"
 
 
 def root(name: str) -> Path | None:
@@ -59,10 +72,11 @@ def root(name: str) -> Path | None:
     lacks it (a fresh clone of the workspace). None when the workspace doesn't use the pack or it can't be fetched.
 
     A fetch from a lock entry follows the same rules as an add: on a team server its source must pass decision C
-    (`pull.require_trusted`: a trusted index or the admin's allow_urls; a local folder only when trusted), and each
-    first fetch of an entry is an audit row (`pack_fetched`). When the entry's tag moved or was deleted, the pinned
-    commit is fetched by its id: the commit fixes the content a person approved. A failed fetch is not tried again
-    in this process for FAILED_FOR seconds, so a page that lists packs doesn't wait on git each time."""
+    (`pull.require_trusted`: a trusted index or the admin's allow_urls; a local folder only when trusted), and the
+    first time this instance uses an entry, cached or not, is an audit row (`pack_fetched`). When the entry's tag
+    moved or was deleted, the pinned commit is fetched by its id: the commit fixes the content a person approved. A
+    failed fetch is not tried again in this process for FAILED_FOR seconds, so a page that lists packs doesn't wait on
+    git each time."""
     import time
 
     from . import fetch, lock
@@ -77,6 +91,7 @@ def root(name: str) -> Path | None:
         return None
     d = fetch.cached(name, e.commit)
     if d is not None:
+        _note_fetch(e)
         return d
     key = (name, e.commit)
     if time.monotonic() - _FAILED.get(key, float("-inf")) < FAILED_FOR:
@@ -92,35 +107,50 @@ def root(name: str) -> Path | None:
 
 
 def _fetch_entry(e) -> Path:
-    """Fetch a lock entry's commit (see root): decision C on a team server, then its tag, then its commit by id."""
+    """Fetch a lock entry's commit (see root): decision C on a team server; then the repo's tags and branches are
+    listed. While the entry's tag still names its commit, the tag is fetched (a failure is a failure). Only when the
+    listing shows the tag moved or was deleted, or the entry is a commit pin (tag == commit), is the commit fetched by
+    its id, and then only when an advertised tag or branch reaches it (fetch._reachable)."""
     from . import fetch, pull
     fetch.protocol(e.source)                # an unknown protocol is refused before anything else
     if pull.team_server():
         pull.require_trusted(e.source)      # a file:// or local source too: only when a trusted index lists it
-    ref = e.tag or e.commit
-    try:
-        return fetch.fetch(e.source, ref, e.name, expect=e.commit).root
-    except fetch.NameMismatch:
-        raise
-    except PackError:
-        if ref == e.commit:
+    refs = pull.remote_refs(e.source)       # can't be listed: no fallback, the fetch fails
+    if e.tag and e.tag != e.commit:
+        try:
+            want = fetch.wanted(e.tag, refs)
+        except fetch.NameMismatch:
             raise
-    return fetch.fetch(e.source, e.commit, e.name, expect=e.commit, pinned=True).root
+        except PackError:
+            want = None                     # the tag or branch was deleted
+        if want is not None and refs.get(want.removeprefix("refs/")) == e.commit:
+            return fetch.fetch(e.source, e.tag, e.name, expect=e.commit, refs=refs).root
+    return fetch.fetch(e.source, e.commit, e.name, expect=e.commit, pinned=True, refs=refs).root
 
 
 def _note_fetch(e) -> None:
-    """On a team server, a `pack_fetched` audit row for a lock entry fetched for the first time (its commit was not in
-    the cache). A worker has no database: it leaves the row in <cache>/packs/.audit/, and the server writes it when
-    the job ends (`audit_fetches`). Never raises."""
+    """On a team server, a `pack_fetched` audit row the first time this instance uses a lock entry (a marker in its
+    state's audited/ says it did; the shared cache says nothing about which instance fetched what). A worker has no
+    database: it leaves the row in the instance's <state>/packs/audit/, and the server writes it when the job ends
+    (`audit_fetches`). Never raises."""
     from . import pull
     if not pull.team_server():
         return
     import json
     import os
-    from . import fetch
     try:
-        d = fetch.cache_root() / AUDIT_DIR
+        base = state_dir()
+        done = base / AUDITED_DIR / f"{e.name}-{e.commit}"
+        if done.exists():
+            return
+        d = base / AUDIT_DIR
         d.mkdir(parents=True, exist_ok=True)
+        done.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(done, "x", encoding="utf-8") as fh:     # one process wins; the others leave it to that one
+                fh.write(f"{e.source} {e.tag}\n")
+        except FileExistsError:
+            return
         rec = {"name": e.name, "source": e.source, "tag": e.tag, "commit": e.commit, "approved_by": e.approved_by,
                "requested_by": pull.requester() or ""}
         tmp = d / f".{e.name}-{e.commit[:12]}-{os.getpid()}.tmp"
@@ -132,12 +162,11 @@ def _note_fetch(e) -> None:
 
 
 def audit_fetches(session=None) -> int:
-    """Write the waiting `pack_fetched` rows (see _note_fetch) to the server's audit log and drop them: with
+    """Write this instance's waiting `pack_fetched` rows (see _note_fetch) to the server's audit log and drop them: with
     `session`, on its engine; else when this process has a database (the server itself). The number written; never
     raises."""
     import json
-    from . import fetch
-    d = fetch.cache_root() / AUDIT_DIR
+    d = state_dir() / AUDIT_DIR
     files = sorted(d.glob("*.json")) if d.is_dir() else []
     if not files:
         return 0

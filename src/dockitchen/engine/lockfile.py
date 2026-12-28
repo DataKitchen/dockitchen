@@ -101,10 +101,27 @@ def _destinations(doc: str) -> dict[str, str]:
     return out
 
 
+def _template_pack(doc: str) -> tuple[str, dict | None] | None:
+    """(pack, {source, tag, commit} the template was taken at, or None) when the document's template is a pack's
+    (`seo:seo-post`); None otherwise."""
+    from dockitchen.packs.names import split
+    f = doc_paths(doc).root / SNAPSHOT / "source.yaml"
+    source = (memo.safe_load(f.read_text()) or {}) if f.is_file() else {}
+    pack = split(str(source.get("template") or ""))[0]
+    if pack is None:
+        return None
+    at = source.get("pack")
+    ok = isinstance(at, dict) and at.get("commit")
+    return pack, ({k: str(at.get(k) or "") for k in ("source", "tag", "commit")} if ok else None)
+
+
 def _packs(doc: str) -> dict:
     from dockitchen import packs
     from dockitchen.packs import snapshot
     used = snapshot.packs_of(doc)
+    tmpl_pack = _template_pack(doc)
+    if tmpl_pack is not None and tmpl_pack[0] not in used:
+        used = sorted([*used, tmpl_pack[0]])
     if not used:
         return {}
     try:
@@ -115,6 +132,9 @@ def _packs(doc: str) -> dict:
     for name in used:
         if (snap := snapshot.locked(doc, name)) is not None:     # the commit the snapshot was copied at
             out[name] = snap
+            continue
+        if tmpl_pack is not None and tmpl_pack[0] == name and tmpl_pack[1]:   # only its template: where that came from
+            out[name] = tmpl_pack[1]
             continue
         e = locked.get(name)              # a snapshot made before 0.7's locked.yaml: packs.lock as it is now
         out[name] = ({"source": e.source, "tag": e.tag, "commit": e.commit} if e is not None

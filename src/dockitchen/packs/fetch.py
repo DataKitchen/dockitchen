@@ -167,14 +167,17 @@ def wanted(ref: str, refs: dict[str, str]) -> str:
     raise PackError(f"the repo has no tag or branch {r!r}")
 
 
-def fetch(source: str, ref: str, name: str, expect: str | None = None, *, pinned: bool = False) -> Fetched:
+def fetch(source: str, ref: str, name: str, expect: str | None = None, *, pinned: bool = False,
+          refs: dict[str, str] | None = None) -> Fetched:
     """The pack `name` at `ref` (a tag, branch or full commit) of `source`, in the cache; PackError with every
     problem when it can't be fetched or any file is refused. `expect`: the commit `ref` must name (a lock's pin): a
-    tag that moved is refused. A commit already in the cache runs no git.
+    tag that moved is refused. A lock's commit (`expect`) already in the cache runs no git.
 
-    Before anything is fetched, the repo's tags and branches are listed (`git ls-remote`) and `ref` must be one of
-    them, or a commit one of them points to (`wanted`). `pinned`: `ref` is the commit a person already approved
-    (packs.lock's, when its tag moved or was deleted): fetched by its id, with no listing."""
+    Before anything is fetched, the repo's tags and branches are listed (`git ls-remote`, or `refs` when the caller
+    has just listed them) and `ref` must be one of them, or a commit one of them points to (`wanted`); only then may a
+    cached copy of that commit stand in. `pinned`: `ref` is the commit a person already approved (packs.lock's, when
+    its tag moved or was deleted, or a commit pin): fetched by its id, and kept only when one of the repo's advertised
+    tags or branches reaches it (`_reachable`), so a fork's commit served through the parent repo is refused."""
     from . import names
     if why := names.problem(name):
         raise PackError(why)
@@ -182,15 +185,15 @@ def fetch(source: str, ref: str, name: str, expect: str | None = None, *, pinned
         raise PackError(why)
     if pinned and not (_SHA.match(str(ref)) and ref == expect):
         raise PackError("a pinned fetch names the approved commit itself")
-    pin = expect or (ref if _SHA.match(ref) else None)
-    if pin and (d := cached(name, pin)) is not None:
-        return Fetched(name, source, ref, pin, d)
+    if expect and (d := cached(name, expect)) is not None:
+        return Fetched(name, source, ref, expect, d)
     proto, url = protocol(source)
-    if pinned:
-        want = ref
-    else:
+    if refs is None:
         from .pull import remote_refs
-        want = wanted(ref, remote_refs(source))
+        refs = remote_refs(source)
+    want = ref if pinned else wanted(ref, refs)
+    if _SHA.match(want) and (d := cached(name, want)) is not None:
+        return Fetched(name, source, ref, want, d)
     base = cache_root() / name
     base.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=base, prefix=".fetch-"))
@@ -202,6 +205,9 @@ def fetch(source: str, ref: str, name: str, expect: str | None = None, *, pinned
         if expect and commit != expect:
             raise PackError(f"{name}: {ref} at {source} now names {commit[:12]}, not the pinned {expect[:12]}; "
                             "update the pack to take the new commit")
+        if pinned and commit not in refs.values() and not _reachable(tmp, proto, url, commit):
+            raise PackError(f"{name}: commit {commit[:12]} is on no tag or branch of {source} (a fork's or a pull "
+                            "request's commit?); ask for a tag or a branch of the repo")
         if (d := cached(name, commit)) is not None:
             return Fetched(name, source, ref, commit, d)
         from dockitchen import __version__
@@ -276,6 +282,20 @@ def _read(tmp: Path, proto: str, url: str, ref: str, source: str) -> tuple[dict[
     if problems:
         raise PackError(f"{ref} at {source} is refused: " + "; ".join(problems))
     return files, commit
+
+
+def _reachable(tmp: Path, proto: str, url: str, commit: str) -> bool:
+    """Whether one of the repo's advertised tags or branches has `commit` in its history: their commits only
+    (`--filter=tree:0`, no trees or files) are fetched beside it, and `git for-each-ref --contains` says. A pull
+    request's ref (refs/pull/...) never counts: GitHub serves a fork's commits through the parent repo that way."""
+    p = _git(tmp, proto, "fetch", "--quiet", "--filter=tree:0", "--no-tags", "--no-recurse-submodules",
+             "--no-write-fetch-head", "--", url, "+refs/heads/*:refs/dockitchen/heads/*",
+             "+refs/tags/*:refs/dockitchen/tags/*")
+    if p.returncode != 0:
+        raise PackError(f"can't list the history of {url} to check commit {commit[:12]}: {_tail(p)}")
+    p = _git(tmp, proto, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit,
+             "refs/dockitchen/heads/", "refs/dockitchen/tags/")
+    return p.returncode == 0 and bool(p.stdout.strip())
 
 
 def _sizes(tmp: Path, proto: str, shas: list[str]) -> dict[str, int | None]:

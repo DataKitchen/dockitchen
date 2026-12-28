@@ -85,8 +85,9 @@ unmaintained entry is shown with a mark; anyone may take it over with a pull req
 
 ## Which indexes are read
 
-1. The public index, unless it is turned off. `DOCKITCHEN_PUBLIC_INDEX` replaces its URL (a mirror, or a local
-   folder's full path) or turns it off with `off`.
+1. The public index, unless it is turned off. On a server the config's `packs: public_index:` replaces its URL (a
+   mirror) or turns it off with `off`; elsewhere `DOCKITCHEN_PUBLIC_INDEX` does (a mirror, or a local folder's full
+   path). A team server trusts a `file://` repo only from a private index, never from the public one.
 2. The `indexes:` list of the workspace file, then the org pack's. Each item is a git URL or `{name, url}`. The name
    defaults to the URL's last part; `public` is reserved.
 

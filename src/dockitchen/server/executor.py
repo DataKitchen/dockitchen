@@ -352,6 +352,7 @@ class Executor:
             self._copy(row, job)
             if state == "failed":
                 row.error = self._error(d, job)
+            self._audit_agent_unpublish(s, row, job, d, state)
         elif state == "paused":
             limit = job.get("usage_limit") if isinstance(job.get("usage_limit"), dict) else {}
             backend = _canon(limit.get("backend") or row.backend or "")
@@ -588,7 +589,7 @@ class Executor:
     @staticmethod
     def _record_pack_fetches(s: Session) -> None:
         """`pack_fetched` (0.7): the packs.lock entries this job's worker fetched for the first time (packs.root leaves
-        them in the cache for the server to write). Never raises."""
+        them in the instance's state folder for the server to write). Never raises."""
         try:
             from dockitchen import packs
             packs.audit_fetches(s)
@@ -608,6 +609,31 @@ class Executor:
                 spent = jobs.spend_so_far(job, self.root)       # the calls it made before it was lost were paid for
                 jobs._write(d / "job.json", {**job, "status": "lost",
                                              **({"cost_usd": spent} if spent is not None else {})})
+
+    @staticmethod
+    def _audit_agent_unpublish(s: Session | None, row: Job, job: dict, d: Path, state: str) -> None:
+        """What only the takedown itself learns, for an MCP unpublish (0.7 review): a post recorded as a draft that was
+        live in the service (the result's `live_in_service`) is audited `unpublish_live_by_agent`; one the takedown
+        refused (live_gate.UNPUBLISH_REFUSED, exit 2) `unpublish_refused`. The row written when it was asked stays.
+        Never raises."""
+        if row.tool != "unpublish" or row.via != "mcp":
+            return
+        try:
+            res = jobs._read(d / "result.json") or {}
+            rec = res.get("record") if isinstance(res.get("record"), dict) else {}
+            call = next((c for c in job.get("calls") or [] if c and c[0] == "unpublish"), [])
+            target = next((a[7:] for a in call if isinstance(a, str) and a.startswith("--from=")), "")
+            who = (s.scalar(select(Account).where(Account.user_id == row.requester_id))
+                   if s is not None and row.requester_id else None)
+            fields = {"job": row.id, "via": row.via, "requester": row.requester_id, "doc": row.doc, "target": target}
+            error = str(res.get("error") or rec.get("error") or "")
+            if state == "failed" and live_gate.UNPUBLISH_REFUSED in error:
+                audit.record(s, "unpublish_refused", who, reason=error[:2000], **fields)
+            elif state == "done" and rec.get("live_in_service"):
+                name = who.name if who is not None else row.requester_id
+                audit.record(s, "unpublish_live_by_agent", who, agent="mcp", **{"for": name}, **fields)
+        except Exception:  # noqa: BLE001 - an audit row that cannot be written never stops the queue
+            LOG.exception("could not audit the unpublish job %s", row.id)
 
     def _copy(self, row: Job, job: dict) -> None:
         """made_commit, cost and the usage limit's reset time, from job.json into the row."""
