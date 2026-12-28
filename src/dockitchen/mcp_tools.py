@@ -346,7 +346,7 @@ def _made(folder: Path, step: str, root: Path | None = None) -> str:
 def _stale(tool: Tool, arguments: dict, root: Path) -> dict | None:
     """The refusal of a non-edit write whose version is not the document's current one; None when it is current."""
     key = tool.version_key
-    if key is None or tool.name == "edit" or arguments.get(key) is None:
+    if key is None or tool.name in ("edit", "edit_many") or arguments.get(key) is None:
         return None
     folder = _folder(root, arguments["doc"])
     head = _main(folder)
@@ -472,6 +472,70 @@ def _edit_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
     scope = "image" if target.startswith("img:") else "paragraph"
     return [["add", doc, "edit", f"--scope={scope}", f"--target={target}", f"--after={head}",
              "--body-file={file:body.md}"], _then_run(doc)], {"body.md": a["text"]}
+
+
+def _edit_many_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict, dict]:
+    """One batch edit step (engine/edits.py) for several paragraphs, run as one job. Each entry is checked as `edit`
+    checks one; when any conflicts and `on_conflict` has no choice for it, nothing is written and the answer lists
+    every such conflict. A choice: `keep` applies the entry anyway, `take` drops it, `comment` files a comment asking
+    for it instead (the next rebuild applies it). Comments are filed only once every conflict has a choice."""
+    from dockitchen.engine import edits
+    doc, base, items = a["doc"], a["version"], a["edits"]
+    choices = a.get("on_conflict") or {}
+    if not items:
+        raise ArgError("arguments.edits: at least one entry")
+    if len(items) > edits.MAX:
+        raise ArgError(f"arguments.edits: at most {edits.MAX} entries, got {len(items)}: split the batch")
+    named = [e["paragraph"] for e in items]
+    seen: set[str] = set()
+    for i, para in enumerate(named):
+        if edits.element_key(para) in seen:
+            raise ArgError(f"arguments.edits[{i}].paragraph: {para} is named twice in the batch")
+        seen.add(edits.element_key(para))
+    for para, choice in choices.items():
+        if para not in named:
+            raise ArgError(f"arguments.on_conflict: {para} is not in the batch")
+        if choice not in ("keep", "take", "comment"):
+            raise ArgError(f"arguments.on_conflict.{para}: must be keep, take or comment")
+    checked = []
+    for i, e in enumerate(items):
+        try:
+            checked.append((e, *_check_paragraph(root, doc, base, e["paragraph"])))
+        except ArgError as err:
+            raise ArgError(f"arguments.edits[{i}].paragraph: " + str(err).removeprefix("arguments.paragraph: ")) from None
+    targets = [t for _, conflict, t in checked if conflict is None]
+    if len(set(map(edits.element_key, targets))) != len(targets):
+        raise ArgError("arguments.edits: two entries name the same paragraph on the current draft")
+    open_ = [c for _, c, _ in checked if c is not None and c["paragraph"] not in choices]
+    head = _main(_folder(root, doc))
+    if open_:
+        raise _Early({"conflict": True, "conflicts": [{k: v for k, v in c.items() if k not in ("conflict", "version")}
+                                                      for c in open_], "version": head})
+    for e, c, _ in checked:
+        if c is not None and choices[e["paragraph"]] == "keep" and c["current_text"] is None:
+            raise ArgError(f"{e['paragraph']} is gone from the current draft, so there is nothing to keep your text "
+                           f"in: use on_conflict comment (or take) for it")
+    apply, taken, filed = [], [], []
+    for e, c, target in checked:
+        choice = choices.get(e["paragraph"]) if c is not None else None
+        if choice == "take":
+            taken.append(e["paragraph"])
+        elif choice == "comment":
+            gone = c["current_text"] is None
+            where = c["offer"]["comment_on"] if gone else e["paragraph"]
+            out = run_sync(["comment", "add", doc, "--body-file={file:body.md}", *_opt("target", where)], root,
+                           {"body.md": conflict_comment(e["paragraph"], e["text"], gone, where)}, requester)
+            if "error" in out:
+                raise _Early({**out, **({"comments": filed} if filed else {})})
+            cid = (out.get("comment") or {}).get("id") if isinstance(out.get("comment"), dict) else out.get("comment")
+            filed.append({"paragraph": e["paragraph"], "comment": cid, "target": where})
+        else:
+            apply.append({"target": target, "text": e["text"]})
+    told = {**({"taken": taken} if taken else {}), **({"comments": filed} if filed else {})}
+    if not apply:
+        raise _Early({**told, "version": head})
+    return ([["add", doc, "edit", f"--scope={edits.SCOPE}", f"--after={head}", "--body-file={file:edits.yaml}"],
+             _then_run(doc)], {"edits.yaml": edits.dump(apply)}, told)
 
 
 def _comments_text(comments: list[dict]) -> str:
@@ -640,6 +704,30 @@ _TOOLS = [
               ("doc", "version", "paragraph", "text")),
          lambda a: [], job=True, read_only=False, files=_body("text"), in_files=("text",), version_key="version",
          plan=_edit_plan),
+    Tool("edit_many", "Change several paragraphs of the document in one step: use it, not `edit`, for two or more "
+         "paragraph changes. Each entry is checked as `edit` checks one, against `version` (the step you read the "
+         "paragraphs at). When no entry conflicts, all of them are written as one edit step and run as one background "
+         "job (returns a job id; poll job_status, then read job_result). When any entry's paragraph has changed since "
+         "(or is gone), nothing is written and the answer is {conflict: true, conflicts: [{paragraph, current_text "
+         "(null when gone), base_text, line, offer?}], version}. Show the person both texts of each and ask; never "
+         "choose for them. Send the same batch again with on_conflict naming a choice for every conflicting paragraph: "
+         "keep (your text replaces theirs), take (keep theirs: that entry is dropped) or comment (a comment asking for "
+         "your change, which the next rebuild applies). Entries that do not conflict apply as usual. At most 50 "
+         "entries, each paragraph once. No model call.",
+         _obj({"doc": A_DOC, "version": A_VERSION,
+               "edits": {"type": "array", "minItems": 1, "maxItems": 50,
+                         "description": "the changes: each a paragraph's id (such as p3, or an image's img:<name>) "
+                                        "and its new text",
+                         "items": _obj({"paragraph": _s(ELEMENT, "the paragraph's id, such as p3"),
+                                        "text": _text("the paragraph's new text")}, ("paragraph", "text"))},
+               "on_conflict": {"type": "object",
+                               "additionalProperties": {"type": "string", "enum": ["keep", "take", "comment"]},
+                               "description": "only after a conflict answer, as the person chose: paragraph id -> "
+                                              "keep (apply this text anyway), take (keep the current text; drop this "
+                                              "entry) or comment (a comment asking for this change instead)"}},
+              ("doc", "version", "edits")),
+         lambda a: [], job=True, read_only=False, in_files=("edits",), version_key="version",
+         plan=_edit_many_plan),
     Tool("rebuild", "Rebuild the document from its comments: a revise step that makes the changes the open comments "
          "ask for (all of them, or the ones named in `comments`), then those comments are resolved. Runs as a "
          "background job (returns a job id; poll job_status, then read job_result). Refused when there is no open "
@@ -886,7 +974,7 @@ def _add_versions() -> None:
 _add_versions()
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOLS}
 SERVER_JOBS = ("request_publish",)     # a request only locally; a job when the server's executor takes it (Task 24)
-STOP_ON_STOP = ("edit", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
+STOP_ON_STOP = ("edit", "edit_many", "rebuild")     # jobs that run no further call after a step that stops (exit 1)
 READ_AT_ONCE = ("add_image", "remove_image", "new_document", "revert")     # answer at once and change the document: they carry `url`
 WAIT_FOR_JOBS = ("pick_version", "new_document", "add_image", "remove_image", "revert")    # sync tools that would change what a running job works on
 
@@ -1123,10 +1211,12 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
         if refused is not None:
             return result(refused)
         if tool.plan is not None:
-            calls, files = tool.plan(arguments, root, requester)
+            calls, files, *more = tool.plan(arguments, root, requester)
+            told = more[0] if more else {}       # what the plan already did, for the answer (edit_many's comments)
         else:
             calls = tool.calls(arguments)
             files = tool.files(arguments) if tool.files else {}
+            told = {}
         as_job = tool.job
         if name in SERVER_JOBS and submit is not None:
             calls, files, as_job = _publish_calls(arguments), _publish_files(arguments), True
@@ -1150,14 +1240,14 @@ def _call(name: str, arguments: dict, root: Path, requester, submit, backend: st
                 return result(_error("internal: a job needs the account that asks for it"))
             req = jobs.JobRequest(tool=name, doc=doc, calls=calls, files=files, requester=requester, backend=backend,
                                   estimate_calls=estimate, stop_on=stop_on)
-            return result({**submit(req), "estimate_calls": estimate,
+            return result({**told, **submit(req), "estimate_calls": estimate,
                            "next": "poll job_status until it is done or failed, then read job_result"})
         try:
             started = jobs.start(root, name, arguments.get("doc"), calls, files, estimate_calls=estimate,
                                  requester=requester, stop_on=stop_on)
         except jobs.JobError as e:
             return result(_error(str(e)))
-        return result({**started, "next": "poll job_status until it is done or failed, then read job_result"})
+        return result({**told, **started, "next": "poll job_status until it is done or failed, then read job_result"})
     if name == "add_image" and "upload" in arguments:
         return result(_add_from_upload(arguments, root, requester, calls, files))
     obj: dict = {}

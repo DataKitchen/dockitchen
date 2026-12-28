@@ -53,7 +53,9 @@ Call `workspace` once at the start of a session. This skill is version 0.6.5.
   removed it) since you read it. Show the user both texts (`base_text`, what they started from, and `current_text`,
   what is there now) and ask which they want: keep theirs (`on_conflict: take`), keep yours (`keep`), or turn yours
   into a comment the next rebuild applies (`comment`; on a removed paragraph it goes on `offer.comment_on`). Never
-  choose for them, and never resend without `on_conflict` hoping it goes through.
+  choose for them, and never resend without `on_conflict` hoping it goes through. `edit_many` answers
+  `conflicts`, one per paragraph: resend the same batch with `on_conflict` mapping each of those paragraphs to the
+  user's choice; nothing is written until every one has a choice.
 - **Claims.** Call `claims` before you change a document. If someone else has claimed it, tell the user and ask
   before going on. A claim warns; it does not refuse. Claim a document yourself (`claim`) when the user is about to
   work on it for a while, and `unclaim` it after.
@@ -78,6 +80,7 @@ text show them.
 | "have the reviewers look at it" | `review` (the document's panel; `reviewers` for fewer, `after` for another step) |
 | "apply engineer 2 and buyer 1" | `review_points`, then `apply_points` (below) |
 | "p3 should say ..." (their exact words for the paragraph) | `edit` with the new text: a hand edit, no model call |
+| two or more paragraph changes in their words ("p3 should say ..., p7 ...") | `edit_many`, one call with every change: one step, one job (not one `edit` per paragraph) |
 | "p1 is too slow" / "tighten the intro" (a change for the writer to make) | `comment_add` on the paragraph (`target: p1`), then `rebuild` after the user's go |
 | "make the changes in the comments" | `rebuild` (all open comments, or the ones in `comments`) |
 | "what changed in sN" / "compare s4 and s7" | `diff` (`paragraphs: true`: each change with what caused it) |

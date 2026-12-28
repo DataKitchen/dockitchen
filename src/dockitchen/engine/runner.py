@@ -872,6 +872,8 @@ def read_verdict(doc: str, step_id: str) -> Optional[dict]:
 
 def _edit(r: _Run) -> Document:
     st = r.step
+    if st.scope == "paragraphs":
+        return _edit_many(r)
     _check_target(r)
     if st.scope in ("section", "subsection"):
         current = Document(elements=[r.parent.get(i) for i in r.parent.scope_ids(st.scope, st.target)]).render()
@@ -892,6 +894,45 @@ def _edit(r: _Run) -> Document:
                        f"--- edit ---\n{body}\n")
     r.lines.append(f"edit applied on base {st.base}")
     d = copy.deepcopy(r.parent)
+    _replace_scope(d, st, _edited(r, st, target_el, body))
+    _finish_ids(r, d)
+    return d
+
+
+def _edit_many(r: _Run) -> Document:
+    """A batch edit (0.7, engine/edits.py): every entry checked against the parent first (a target that is gone or
+    changed since stops the step, naming each one, and nothing applies), then each applied as its own single edit."""
+    from dockitchen.engine import edits
+    st = r.step
+    try:
+        items = edits.entries(st.body)
+    except ValueError as e:
+        raise _Stopped("output-error", f"batch edit: {e}")
+    r.prompt = "(edit step: no model call)\n"
+    r.output = st.body
+    gone = [e["target"] for e in items if not _target_exists(r.parent, e["target"])]
+    if gone:
+        raise _Stopped("missing-target", f"target {', '.join(gone)} is not in the document of parent step {st.after}")
+    changed = [e for e in items if edit_base(r.parent, e.get("scope") or edits.scope_of(e["target"]), e["target"])
+               != e.get("base")]
+    if changed:
+        raise _Stopped("edit-conflict", "the targets " + ", ".join(e["target"] for e in changed)
+                       + " changed since the edit was made.\n\n" + "\n\n".join(
+                           f"--- incoming {e['target']} (from {st.after}) ---\n{_target_text(r.parent.get(e['target']))}"
+                           f"\n\n--- edit ---\n{e['text'].strip()}" for e in changed) + "\n")
+    d = copy.deepcopy(r.parent)
+    for e in items:
+        one = copy.copy(st)
+        one.scope, one.target, one.base, one.body, one.extra = (e.get("scope") or edits.scope_of(e["target"]),
+                                                                e["target"], e.get("base"), e["text"], {})
+        _replace_scope(d, one, _edited(r, one, r.parent.get(e["target"]), e["text"].strip()))
+        r.lines.append(f"{e['target']}: edit applied on base {e.get('base')}")
+    _finish_ids(r, d)
+    return d
+
+
+def _edited(r: _Run, st: Step, target_el: Element, body: str) -> list[Element]:
+    """What a single edit of `st.target` (as `target_el` was in the parent) puts in its place."""
     if st.scope in ("section", "subsection"):
         new = Document.parse(body).elements
         _reject_reused_markers(r, new, set(r.parent.scope_ids(st.scope, st.target)))
@@ -922,9 +963,7 @@ def _edit(r: _Run) -> Document:
             ni.placeholder = True       # a placeholder kept as the first block of an edit stays one (2026-12-14)
         if _SUB_RE.fullmatch(st.target):
             new = [Element(st.target, "paragraph", None, " ".join(body.split()))]
-    _replace_scope(d, st, new)
-    _finish_ids(r, d)
-    return d
+    return new
 
 
 def _revert(r: _Run) -> Document:

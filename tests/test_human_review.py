@@ -200,6 +200,22 @@ def test_a_change_after_the_yes_needs_a_new_one(ws, monkeypatch):
     assert dry("blog")["status"] != "failed" or "human review" not in str(dry("blog").get("error"))
 
 
+def test_a_batch_edit_after_the_yes_needs_a_new_one(ws, monkeypatch):
+    """0.7: a batch edit (edit_many, `add edit --scope paragraphs`) is a change like any edit."""
+    c = ask()
+    as_user(monkeypatch, "ana")
+    hr.accept(DOC, c.id, heads.main(DOC))
+    as_user(monkeypatch, "pat")
+    body = ws.root.parent / "edits.yaml"
+    body.write_text(yaml.safe_dump({"edits": [{"target": "p1", "text": "New one."}, {"target": "p2", "text": "New two."}]}))
+    env = ws.env | {"DOCKITCHEN_USER": "pat"}
+    out = json.loads(json_cases._must(["add", DOC, "edit", "--scope=paragraphs", "--body-file", str(body), "--json"],
+                                      env, ws.root))
+    json_cases._must(["run", DOC, out["step"], "--json"], env, ws.root)
+    res = dry()
+    assert res["status"] == "failed" and "changed after Ana accepted it" in res["error"]
+
+
 def test_other_publish_settings_need_a_new_yes(ws, monkeypatch):
     c = ask(slug="first-slug")
     as_user(monkeypatch, "ana")

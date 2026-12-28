@@ -13,7 +13,7 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 42 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 43 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -31,6 +31,7 @@ It has 42 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `review` | Have the review panel read the whole document: adds a review step and runs it as a background job. | `doc`, `after` (optional), `reviewers` (optional), `version` | no | starts a job |
 | `apply_points` | Apply chosen review points: adds an apply-review step from a review step and runs it as a background job (returns a job id; poll job_status, then read job_result). | `doc`, `review_step`, `points`, `version` | no | starts a job |
 | `edit` | Change one paragraph of the document. | `doc`, `version`, `paragraph`, `text`, `on_conflict` (optional) | no | starts a job |
+| `edit_many` | Change several paragraphs of the document in one step: use it, not `edit`, for two or more paragraph changes. | `doc`, `version`, `edits`, `on_conflict` (optional) | no | starts a job |
 | `rebuild` | Rebuild the document from its comments: a revise step that makes the changes the open comments ask for (all of them, or the ones named in `comments`), then those comments are resolved. | `doc`, `version`, `comments` (optional) | no | starts a job |
 | `branch` | Try versions from a step (each from its own instruction), then review or loop them and pick one. | `doc`, `step`, `versions` (optional), `then` (optional), `pick` (optional), `resume` (optional), `yes`, `version` | no | job with `yes: true` |
 | `loop` | Review and revise from a step until a condition holds. | `doc`, `step`, `until`, `max_rounds` (optional), `panel` (optional), `yes`, `version` | no | job with `yes: true` |
@@ -119,7 +120,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 46 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 47 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -157,10 +158,24 @@ changed, or is gone, nothing is written and the answer is
 with `current_text` `null` for a paragraph that is gone and `base_text` the paragraph as it was at `version`'s base step (`null` if it was not there). It is a result, not an error: read the paragraph again and
 decide.
 
+`edit_many` (0.7) does the same for several paragraphs in one call: `edits` is a list of `{paragraph, text}` (at most
+50, each paragraph once; an `img:` id is fine). Every entry is checked as `edit` checks one. When none conflicts, they
+are written as one edit step and run as one job. When any does, nothing is written and the answer lists each:
+
+```json
+{"conflict": true, "conflicts": [{"paragraph": "p12", "current_text": "...", "base_text": "...", "line": "p12 changed while you were editing; read it again"}], "version": "s..."}
+```
+
+Send the same batch again with `on_conflict`, a map from each conflicting paragraph to `keep` (apply this text anyway),
+`take` (keep the current text: the entry is dropped) or `comment` (a comment asking for the change, on the paragraph or
+its `offer.comment_on`). Until every conflict has a choice nothing is written; entries that do not conflict apply as
+usual. The job's answer adds `taken` and `comments` (`{paragraph, comment, target}`) when there are any; when every
+entry was taken or turned into a comment, no job starts and the answer is just those and `version`.
+
 ## Background jobs
 
 A step-making tool starts a job and answers `{job, status, doc, estimate_calls, next}` at once. `draft`, `run_step`,
-`review`, `apply_points`, `edit`, `rebuild`, `make_image` and `request_publish` (on a server) always start one. `branch`, `loop` and `replay` start one when `yes` is
+`review`, `apply_points`, `edit`, `edit_many`, `rebuild`, `make_image` and `request_publish` (on a server) always start one. `branch`, `loop` and `replay` start one when `yes` is
 `true`; with `yes: false` they answer the plan (what would run, how many model calls) and change nothing. Show the
 plan to the person and wait for their yes before you call again with `yes: true`.
 

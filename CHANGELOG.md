@@ -4,6 +4,13 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- New: **batch edits over MCP** (0.7). `edit_many` changes several paragraphs (or images) in one call: every entry is
+  checked with `edit`'s per-paragraph rule, then all are written as one `edit` step (one commit, one canvas box,
+  "Edited p3, p7, p9") and run as one job, with no model call. A conflict on any entry writes nothing and lists every
+  conflict; sent again with `on_conflict` per paragraph (keep, take or comment), the batch applies. At most 50
+  entries, each paragraph once. The CLI form is `dockitchen add <doc> edit --scope paragraphs --body-file edits.yaml`;
+  a single-paragraph edit step is unchanged. On a local test server with the fake model, ten paragraph fixes took
+  about 100 MCP calls and 14 to 19 s as single edits, and about 10 calls and 1.5 s as one batch.
 - New: **human review before publishing** (0.7). On a team server, **Ask for a review…** in the Publish box (or MCP
   `request_review`) asks one person to read a post before it goes live; until they accept or the asker cancels, nobody
   publishes it live, from the app or MCP (a draft still goes). The reviewer finds it under **Waiting for you** on the

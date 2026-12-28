@@ -305,6 +305,19 @@ Then `dockitchen run <doc> <step>` runs it; the plugin sees the document, the ta
 document. Use `--unreproducible` when the plugin reads something outside the workspace: replay and `check-replay` then
 reuse its last output.
 
+### `dockitchen add <doc> edit --scope paragraphs` (a batch edit)
+
+`dockitchen add <doc> edit --scope paragraphs --body-file edits.yaml [--after STEP]` adds one `edit` step that changes
+several paragraphs or images at once, with no model call (0.7). The file is `edits:`, a list of `{target, text}`: each
+`target` a paragraph (`p3`) or an image (`img:hero`, `img:hero.caption`), each `text` its new text, as a single
+`--scope paragraph` (or `image`) edit would take it. Each target is checked against the parent's document and pinned with
+its own base; the step's `target:` is the targets joined by commas (`p3,p7,img:hero`). A target that is not in the
+document, a target named twice (an image and its caption count as one), a heading or the title, no entries, or more than
+50 are refused (exit 2) and nothing is written. Then `dockitchen run <doc> <step>` applies them all in one run. When a
+replay finds that any target changed underneath the step, it stops as an edit conflict naming every changed target;
+`keep-edit` re-pins every entry, `edit-to-revise` turns the batch into a revise of the whole document, and `retarget` is
+refused. The MCP tool `edit_many` makes this step.
+
 ### `dockitchen add-image`
 
 `dockitchen add-image <doc> --target ID (--file PATH | --url URL) (--alt TEXT | --alt-file PATH) [--caption TEXT |

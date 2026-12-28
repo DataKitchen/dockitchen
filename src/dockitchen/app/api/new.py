@@ -201,6 +201,9 @@ def _phrase(st) -> str | None:
     if a == "apply-review":
         return "Points applied"
     if a == "edit":
+        if scope == "paragraphs":       # a batch edit (0.7): "Edited p3, p7, p9 by hand", "Edited 5 paragraphs by hand"
+            from dockitchen.engine import edits
+            where = edits.label(edits.targets_of(target))
         return f"Edited {where or 'the document'} by hand"
     if a == "revert":
         return "Reverted changes"

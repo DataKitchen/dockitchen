@@ -70,14 +70,14 @@ or revokes your tokens, the tools stop at once.
 
 ## What Claude can do
 
-The server has 42 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
+The server has 43 tools, listed with every argument in the [MCP tools reference](../reference/mcp-tools.md). In short:
 
 | You ask | Claude calls |
 | --- | --- |
 | what is there, what state a document is in | `list_documents`, `status`, `list_templates`, `show_template`, `workspace` |
 | start a document | `new_document`, then `draft` once you say go |
 | run a step, review, apply review points | `run_step`, `review`, `review_points`, `apply_points` |
-| change a paragraph yourself, or have comments made into changes | `edit`, `rebuild` |
+| change a paragraph (or several in one step) yourself, or have comments made into changes | `edit`, `edit_many`, `rebuild` |
 | what changed, paragraph by paragraph and why; take a change back | `diff` (`paragraphs: true`), `revert` |
 | try versions, loop until a target, rerun from a step, pick a version | `branch`, `loop`, `replay`, `pick_version` |
 | pictures | `image_upload`, `add_image`, `make_image`, `remove_image` |
