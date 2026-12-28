@@ -38,7 +38,8 @@ document, not only the page you are on.
 A row shows "Can't read this document: <reason>" when its files are broken. The other documents still show.
 
 On a team server, **Waiting for you** at the top of the page lists the posts someone asked you to review before they
-go live, with a count. **Review…** opens the post's Publish box with the request. See
+go live, with a count: the post, who asked, when, where it will be published and when it is due. **Review…** opens
+the post's Publish box with the request. When nothing is waiting, it says so. See
 [Ask for a human review](ask-for-a-human-review.md).
 
 The **⋯** menu at the end of each row has **Open**, **Make another like this**, **Save as template…** and
@@ -238,8 +239,10 @@ Each destination shows what it checked. When a destination needs sections the dr
 `## Key points` and `## FAQ`, it lists them and Publish waits. **Revise to add it** makes one model call that adds
 them; when it is done the destination says Ready.
 
-On a team server, **Ask for a review…** at the top of the Publish box asks one person to read the post before it goes
-live. Until they accept it, or you cancel, nobody publishes it live (a draft still goes). A destination whose file
+On a team server, **Ask for a review…** in the top bar (or at the top of the Publish box) asks one person to read the
+post before it goes live. Until they accept it, or you cancel, nobody publishes it live (a draft still goes). The
+reviewer can fix a typo in the box before accepting (**Fix a typo…**, a hand edit with their name on it), and after
+an Accept the canvas opens on the draft they accepted. A destination whose file
 says `requires_acceptance: true` needs a yes for every live publish. See
 [Ask for a human review](ask-for-a-human-review.md).
 
