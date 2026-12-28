@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+import sys
 import threading
 import time
 from asyncio import selector_events
@@ -23,7 +24,7 @@ async def _app(scope, receive, send):
     await send({"type": "http.response.body", "body": b"ok"})
 
 
-@pytest.mark.skipif(not hasattr(selector_events, "BaseSelectorEventLoop"), reason="no selector event loop")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows serves on the proactor loop, which has no _remove_reader")
 def test_failed_keepalive_close_is_recovered(monkeypatch, caplog):
     import uvicorn
 
