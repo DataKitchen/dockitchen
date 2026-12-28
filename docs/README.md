@@ -1,6 +1,15 @@
 # DocKitchen docs
 
-Repeatable content, made by your team with AI. [Why we built it](explanation/why-we-built-it.md).
+**Repeatable content, made by your team with AI.**
+
+Hand five people the same AI and you get five voices. DocKitchen gives your team one.
+
+![The DocKitchen web app: on the left, the canvas draws the flow from the draft through three AI reviewers and the meta-reviewer's picks to the next draft; on the right, the draft reads as the finished post](images/hero-canvas.png)
+
+Your hundredth page should sound like your first, even when a different person and a different chat wrote each one.
+That's what DocKitchen is for. The AI does the reading. A person makes the call. [Why we built it](explanation/why-we-built-it.md).
+
+How it fits together:
 
 ![How DocKitchen fits together: your team uses the web app or Claude Code; the DocKitchen server runs jobs that call your AI models, keeps every document as steps in a Git workspace, and publishes to your destinations](images/architecture.svg)
 
