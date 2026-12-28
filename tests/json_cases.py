@@ -591,7 +591,9 @@ def _human_review_case(f: Fixture) -> list[str]:
     out = _must(["comment", "add", DOC, "--body", "Please read it.", "--request", "--assign", "pat", "--review",
                  "--to", "blog", "--set", "slug=alpha", "--json"], {**f.env, "DOCKITCHEN_USER": "sam"}, f.root)
     cid = json.loads(out)["comment"]["id"]
-    f.env.update({"DOCKITCHEN_SERVER": "1", "DOCKITCHEN_REQUESTED_BY": "Pat <pat@example.org> (app)"})
+    # a team server's child: neither laptop nor single-user, whatever a server another test started left in os.environ
+    f.env.update({"DOCKITCHEN_SERVER": "1", "DOCKITCHEN_REQUESTED_BY": "Pat <pat@example.org> (app)",
+                  "DOCKITCHEN_LAPTOP": "", "DOCKITCHEN_SINGLE_USER": ""})
     return ["human-review", DOC, cid, "accept", "--version", "s001", "--json"]
 
 
