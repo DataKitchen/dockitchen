@@ -169,6 +169,7 @@ def submit(executor, req: jobs.JobRequest) -> dict:
                                                            f"--doc-sha={sha}"]], backend="", estimate_calls=0)
     from sqlalchemy.orm import Session
     with Session(executor.engine) as session:
+        _refuse_held(session, req, target, step)
         draft = _refuse_live_publish(session, req, target, step)
         if draft:
             out = _submit(session, executor, new, {**_record(new, target, step), "draft": True, **_agent(req)})
@@ -189,6 +190,18 @@ def _refused(session, req: jobs.JobRequest, action: str, reason: str, **fields) 
     audit.record(session, action, _account(session, req.requester), via=req.requester.via,
                  requester=req.requester.key, doc=req.doc, reason=reason, **fields)
     return MCPUserError(reason)
+
+
+def _refuse_held(session, req: jobs.JobRequest, target: str, step: str) -> None:
+    """A live MCP publish a human review holds (0.7, human_review.held): MCPUserError naming who it waits for, with
+    its `publish_refused` audit row, before a job is queued. After a yes, the yes's settings go underneath the
+    request's own (D4), as the publish will. A real draft goes on (the job checks again)."""
+    from dockitchen import human_review
+    asked = {k[5:]: v for k, v in req.files.items() if k.startswith("note-")}
+    held, waits_for = human_review.held(req.doc, step, target, asked)
+    if held:
+        raise _refused(session, req, "publish_refused", held, target=target, step=step,
+                       **({"waits_for": waits_for} if waits_for else {}))
 
 
 def _refuse_live_publish(session, req: jobs.JobRequest, target: str, step: str) -> bool:

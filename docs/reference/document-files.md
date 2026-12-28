@@ -124,7 +124,23 @@ outcome: declined          # optional (0.6.1): declined (the old text was kept) 
 hint: Keep the first sentence.   # the next three once tried again (0.6.2)
 reopened_by: bob
 reopened_at: '2026-12-14T09:02:11+00:00'
+review:                    # a review request only (0.7): see below
+  to: blog
+  settings: {slug: my-post}
+  reviewer_name: Ana
+  asked_by_name: Bob
+  answer: accepted         # once answered: accepted | changes | cancelled
+  step: s012               # the human-review step that records the answer
 ```
+
+`review` makes a request a request for a human review before publishing (`comment add --request --assign NAME
+--review --to DEST [--set key=value]`, MCP `request_review`; see
+[Ask for a human review](../how-to/ask-for-a-human-review.md)). It has one assignee, never the author, and a document
+has at most one open. While it is open, a team server publishes the document live nowhere. It is answered with
+`dockitchen human-review <doc> <id> accept|changes --version STEP` (the web app does this; on a server only a person
+in the app may), which records a `human-review` step after `main` holding the yes (or the changes asked for) and the
+fingerprint it covers: the text step and its run, the document's hash, its image files' hash, the publish settings'
+hash and the destination. It is resolved by its answer, by `cancel` (its author only), never by `comment resolve`.
 
 `hint` is what to do differently, from **Try again…** in the web app (`comment reopen`, the MCP's `comment_reopen`).
 It opens a resolved comment again: the resolution keys go (they stay in git's history) and the next rebuild reads the
@@ -159,6 +175,12 @@ its result after it is processed), a request holds `saved_with: dockitchen <vers
 with `requires_panel: true` is published to only when a document review step that has run is on the pinned step's
 trail (an unpinned request: main's step's trail). A review on another branch does not count, even when a step on the
 trail was made from its points (`from_review`). See [`dockitchen publish --pending`](commands.md#dockitchen-publish---pending).
+
+A destination file with `requires_acceptance: true` (0.7) is published to live on a team server only when a person
+accepted the version being published (a `human-review` step: see
+[Ask for a human review](../how-to/ask-for-a-human-review.md)). The yes covers the text, its image files, the title and
+the publish settings, for that destination only; a change to any of them needs a new one. A draft (`draft: true`)
+needs none, and a laptop server ignores the key.
 
 ## `recipe/lock.yaml`
 

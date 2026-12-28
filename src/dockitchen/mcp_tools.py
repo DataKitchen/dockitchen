@@ -488,7 +488,8 @@ def _comments_text(comments: list[dict]) -> str:
 
 
 def _rebuild_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict]:
-    """A revise step from the open comments (all of them, or the ones named), run, then the comments resolved."""
+    """A revise step from the open comments (all of them, or the ones named), run, then the comments resolved. A
+    review request is never one of them (0.7): it is answered in the web app, as the app's comment list leaves it out."""
     doc = a["doc"]
     head = _main(_folder(root, doc))
     if head is None:
@@ -496,7 +497,8 @@ def _rebuild_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], dict
     listed = run_sync(["comment", "list", doc], root, {}, requester)
     if "error" in listed:
         raise _Early(listed)
-    open_ = {c["id"]: c for c in listed.get("comments") or [] if c.get("status", "open") == "open"}
+    open_ = {c["id"]: c for c in listed.get("comments") or [] if c.get("status", "open") == "open"
+             and not c.get("review")}
     named = list(dict.fromkeys(a.get("comments") or []))
     for cid in named:
         if cid not in open_:
@@ -784,6 +786,37 @@ _TOOLS = [
                "assign": {"type": "array", "items": _s(NAME, "a person"), "description": "who the request is for"},
                "due": _s(DATE, "when a request is due (YYYY-MM-DD)")}, ("doc", "body")),
          _comment_add, job=False, read_only=False, files=_body("body"), in_files=("body",)),
+    # Human review before publishing (0.7): ask, see what waits, cancel or move. No tool says yes: a person accepts
+    # in the web app (rule 3). On a team server mcp_http runs these through server/human_review.py.
+    Tool("request_review", "Ask a person to review the document before it is published live to a destination. The "
+         "post is then held: no live publish (by anyone, from anywhere) until the reviewer accepts it in the web app "
+         "or the one who asked cancels. They read the current version. You cannot accept a review: tell the user the "
+         "reviewer answers in the web app (Accept, Accept and publish, or Ask for changes). settings: the publish's "
+         "settings (slug, title, description ...), held with the request so the yes covers them.",
+         _obj({"doc": A_DOC, "reviewer": _s(NAME, "who reviews it: a person on this server, not the user"),
+               "to": _s(DOC, "the destination it will be published to"),
+               "due": _s(DATE, "when the review is due (YYYY-MM-DD)"),
+               "note": _text("what to look at (default: a plain request)", 4000),
+               "settings": {"type": "object", "description": "the publish's settings (key -> text)",
+                            "additionalProperties": {"type": "string", "maxLength": SETTING_MAX}}},
+              ("doc", "reviewer", "to")),
+         lambda a: [["comment", "add", a["doc"], "--request", f"--assign={a['reviewer']}", "--review",
+                     f"--to={a['to']}", "--body-file={file:body.md}", *_opt("due", a.get("due")),
+                     *[f"--set={k}={v}" for k, v in sorted((a.get("settings") or {}).items())]]],
+         job=False, read_only=False,
+         files=lambda a: {"body.md": a.get("note") or f"Please review this post before it is published to {a['to']}."},
+         in_files=("note",)),
+    Tool("reviews_waiting", "The review requests waiting for the user (for_you) and those the user asked "
+         "(asked_by_you): document, destination, who asked, who reviews, due date.",
+         _obj({}), lambda a: [["comment", "list", "--reviews", "--assigned-to=me"]], job=False, read_only=True),
+    Tool("review_cancel", "Cancel a review request the user asked: the post is no longer held for it.",
+         _obj({"doc": A_DOC, "id": _s(COMMENT, "the review request's id")}, ("doc", "id")),
+         lambda a: [["human-review", a["doc"], a["id"], "cancel"]], job=False, read_only=False),
+    Tool("review_move", "Ask someone else to do a review the user asked for (the request stays open).",
+         _obj({"doc": A_DOC, "id": _s(COMMENT, "the review request's id"),
+               "reviewer": _s(NAME, "who reviews it now")}, ("doc", "id", "reviewer")),
+         lambda a: [["human-review", a["doc"], a["id"], "move", f"--reviewer={a['reviewer']}"]], job=False,
+         read_only=False),
     Tool("comment_list", "List comments: open ones by default.",
          _obj({"doc": _s(DOC, "one document (default: every one)"), "all": _bool("open and resolved"),
                "resolved": _bool("resolved only"), "assigned_to": _s(NAME, "only requests for this person"),
@@ -834,7 +867,8 @@ _TOOLS = [
 ]
 
 VERSION_OPTIONAL = ("claim", "unclaim", "comment_reply", "comment_resolve")     # change no text: a version is checked when given
-VERSION_FREE = ("new_document", "comment_add", "job_cancel", "unpublish", "image_upload",      # a write with no existing document to version (C11), a note, taking a page down (it changes no text), and an upload link
+VERSION_FREE = ("new_document", "comment_add", "job_cancel", "unpublish", "image_upload", "request_review",
+                "review_cancel", "review_move",      # a write with no existing document to version (C11), a note, taking a page down (it changes no text), and an upload link
                 "request_pack")     # 0.7: a request about the workspace's packs, not a document
 
 
@@ -976,7 +1010,11 @@ def run_sync(argv: list[str], root: Path, files: dict[str, str | bytes], request
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
         argv = _substitute(argv, folder)
-        proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env={**_env(root, requester), **(extra_env or {})},
+        env = {**_env(root, requester), **(extra_env or {})}
+        if argv and argv[0] == "comment":       # a request or a mention it makes is sent: its rules' secrets (0.7)
+            from dockitchen import notify
+            env.update(notify.secrets_env(root))
+        proc = portable.popen_group(portable.dockitchen_cmd(module="dockitchen.mcp_tools", fn="_stdin_main"), cwd=root, env=env,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None)
         try:
             out, _ = proc.communicate(json.dumps(["--json", *argv]).encode("utf-8"), timeout=TIMEOUT)

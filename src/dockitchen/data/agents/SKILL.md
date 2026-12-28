@@ -96,6 +96,7 @@ text show them.
 | "add this picture" / "make a hero image" / "take that image out" | `image_upload` + `add_image` / `make_image` / `remove_image` (below) |
 | "publish it" | `request_publish` (below): live, unless it asks for a draft; say so first |
 | "unpublish it", "take it down" | `unpublish` (below): a live post too; say so first |
+| "ask Bea to review it before it goes out" / "what's waiting for my review?" | `request_review` / `reviews_waiting` (below) |
 | "add the seo pack" / "update my packs" / "remove the seo pack" | `request_pack` (below): a person approves it in the app |
 | "cancel that" | `job_cancel` |
 
@@ -219,6 +220,13 @@ from the app. Never try another way round.
 page gets `draft: true` and its file is kept. Only a destination that can unpublish takes it; others are refused. Tell
 the user it will come off the site and confirm first; it runs as a job and is recorded as yours. A `draft: "true"`
 publish over a post that is live there would take it off the site too, so it is refused: use `unpublish` for that.
+
+**Human review.** `request_review` asks a person (`reviewer`, not the user) to review the document before it goes live
+to `to`, with the publish `settings` the yes will cover. From then on nobody publishes it live, you included, until
+the reviewer accepts it in the web app or the user cancels (`review_cancel`; `review_move` asks someone else). A
+`request_publish` that a review holds is refused with who it waits for: tell the user, never try another way round.
+You can't accept a review: only a person in the web app can. `reviews_waiting` lists what waits for the user and what
+they asked. A destination may need a yes for every live publish (`requires_acceptance`); a draft never needs one.
 
 A destination that runs code the server has not approved yet fails with "unapproved code". Approval is a person's
 decision in the web app (**Run it**): tell the user, and never try to get around it.

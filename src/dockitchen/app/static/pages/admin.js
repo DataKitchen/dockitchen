@@ -109,6 +109,23 @@
     no.focus();
   }
 
+  // A person's Slack member ID (0.7): a review request they are asked for tags them in Slack. Empty clears it.
+  function slackBox(ctx, acct) {
+    var box = el('section', 'panel adm-slack');
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Slack member ID for ' + acct.email);
+    box.append(el('h2', null, 'Slack member ID for ' + who(acct)),
+      el('p', 'sub', 'A review request then tags them in Slack. In Slack: their profile, the three dots, Copy member ID. Leave it empty to clear it.'));
+    var f = el('input', 'mono'); f.type = 'text'; f.id = 'adm-slack-id'; f.value = acct.slack_id || ''; f.placeholder = 'U012AB3CD';
+    f.setAttribute('aria-label', 'Slack member ID');
+    var save = el('button', 'btn pri', 'Save'); save.type = 'button';
+    var no = el('button', 'btn', 'Cancel'); no.type = 'button';
+    save.onclick = function () { save.disabled = true; ctx.confirmBox.replaceChildren(); act(ctx, acct, 'slack', { slack_id: f.value.trim() || null }); };
+    no.onclick = function () { ctx.confirmBox.replaceChildren(); };
+    var row = el('div', 'row'); row.append(save, no); box.append(f, row);
+    ctx.confirmBox.replaceChildren(box);
+    f.focus();
+  }
+
   function revealPassword(ctx, acct, temp) {
     var box = el('section', 'panel adm-reveal');
     box.setAttribute('role', 'status');
@@ -145,6 +162,7 @@
       if (acct.method !== 'google') add(button('Reset password', acct, function () { act(ctx, acct, 'reset-password', {}, function (out) { revealPassword(ctx, acct, out.password); }); }));
       if (acct.totp) add(button('Reset authenticator', acct, function () { act(ctx, acct, 'reset-totp'); }));
       if (acct.live_tokens) add(button('Revoke tokens', acct, function () { act(ctx, acct, 'revoke-tokens'); }));
+      add(button(acct.slack_id ? 'Slack ID ' + acct.slack_id : 'Set Slack ID', acct, function () { slackBox(ctx, acct); }, null, true));
       add(button('Disable', acct, function () { confirm(ctx, acct, 'Disable', 'They are signed out everywhere and their tokens stop working. You can enable the account again.', 'disable'); }, null, true));
     } else {
       add(button('Enable', acct, function () { act(ctx, acct, 'enable'); }));

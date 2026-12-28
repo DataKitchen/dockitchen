@@ -363,7 +363,9 @@ only, and publishing live, or taking a live post down, needs a person. A server'
 
 A list of notification rules, each `{on: [...], kind: slack|webhook, secret: <name>}`. `on` names the events:
 `request` (a comment with assignees), `mention` (a comment naming someone with `@name`), `publish` and
-`publish_failed`. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
+`publish_failed`, and (0.7) `review_requested`, `review_accepted` and `review_changes` for a human review; a rule that
+hears `request` hears those three too. A review's Slack message tags the person by the Slack member ID on their server
+account (`<@U...>`), else names them. `kind: slack` posts `{"text": ...}` to a Slack incoming webhook; `kind: webhook` posts the JSON
 payload. `kind` names a notifier plugin: `slack` and `webhook` are built in, and an installed package can add one (see
 [the plugin API](plugin-api.md#notifier)). Any well-formed name loads; a rule whose notifier is unknown or blocked
 sends nothing, and `dockitchen doctor` and `dockitchen plugins` name it. The URL comes only from the key `secret` names (an environment variable or

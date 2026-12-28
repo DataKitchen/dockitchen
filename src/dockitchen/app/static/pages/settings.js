@@ -37,6 +37,9 @@
       DK.api('/api/me/voice').then(function (v) {       // a signed-in account: its favorite voice (0.6.2)
         if (ticket === Q.n && v.account && v.voices.length) holder.prepend(yourVoice(v));
       }, function () { /* no account here: no favorite */ });
+      DK.api('/api/me/slack').then(function (sl) {      // a signed-in account: its Slack member ID (0.7)
+        if (ticket === Q.n && sl.account && sl.team) holder.append(yourSlack(sl));
+      }, function () { /* no account here */ });
       DK.api('/api/account').then(function (a) {        // a server account that signs in with a password
         if (ticket === Q.n && a.can_enrol) section(holder, 'Authenticator app', [authenticatorRow(a)]);
       }, function () { /* no server account here: no section */ });
@@ -154,6 +157,26 @@
     };
     var r = srow('', null, [sel, msg]);
     r.firstChild.replaceChildren(lab, el('small', null, 'New documents you start are written in it, unless you pick another voice for one or its template locks its voice.'));
+    p.append(r);
+    return p;
+  }
+
+  // Your Slack member ID (0.7): a review request you are asked for tags you in Slack. Empty clears it.
+  function yourSlack(sl) {
+    var p = el('section', 'panel ys');
+    p.append(el('h2', null, 'Slack'));
+    var f = el('input', 'mono ys-id'); f.type = 'text'; f.id = 'ys-id'; f.value = sl.slack_id || ''; f.placeholder = 'U012AB3CD';
+    var lab = el('label', null, 'Your Slack member ID'); lab.htmlFor = f.id;
+    var save = el('button', 'btn sm', 'Save'); save.type = 'button'; save.id = 'ys-save';
+    var msg = el('span', 'sub ys-msg', ''); msg.setAttribute('role', 'status');
+    save.onclick = function () {
+      msg.textContent = 'Saving…';
+      DK.api('/api/me/slack', { method: 'POST', body: { slack_id: f.value.trim() || null } }).then(function (out) {
+        f.value = out.slack_id || ''; msg.textContent = 'Saved at ' + clock() + '.';
+      }, function (e) { msg.textContent = (e && e.error) || 'Not saved. Try again.'; });
+    };
+    var r = srow('', null, [f, save, msg]);
+    r.firstChild.replaceChildren(lab, el('small', null, 'When someone asks you for a review, the Slack message tags you. In Slack: your profile, the three dots, Copy member ID.'));
     p.append(r);
     return p;
   }

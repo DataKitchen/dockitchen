@@ -6,7 +6,11 @@ live jobs, and writes nothing. Precedence and copy (the mockup's):
 
     key        word                         tone  guide
     running    by job tool (WORDS)          run   Running now. Progress is in Jobs.
+    review_waiting   Waiting for <name>     wait  Waiting for <name>'s review[, due <date>]. ... (0.7, human_review.py)
     published  Published                    ok    Published. Change a paragraph and rebuild to update the page.
+    review_changes   Changes asked for by <name>  wait  Next: make the changes, then ask for a review again.
+    review_needed    Human review needed    wait  Next: ask for a review. <destination> needs a person's yes ...
+    review_accepted  Accepted by <name>     ok    Accepted. Anyone who can publish can publish it now.
     changed    Changed since publish        wait  Publish again to update the page.
     picks      Waiting for your picks       wait  Next: pick review points, then rebuild.
                                                   (on a named version: Next: check the picks on the <Label> version...)
@@ -56,6 +60,11 @@ GUIDE = {
     "versions": "{label} is the picked version.",
     "versions_none": "Next: pick a version.",
     "draft": "Next: run a review.",
+    # a human review before publishing (0.7): the same words as the canvas's box before Publish
+    "review_waiting": "Waiting for {by}'s review{due}. It is not published live until they accept it.",
+    "review_changes": "Next: make the changes {by} asked for, then ask for a review again.",
+    "review_needed": "Next: ask for a review. {to} needs a person's yes before it goes live.",
+    "review_accepted": "Accepted. Anyone who can publish can publish it now.",
 }
 REBUILD_IDLE = "Edit the text, comment or switch a point first"
 READ_ONLY = "Saved with dockitchen {version}. Upgrade to edit."
@@ -95,6 +104,7 @@ class DocState:
     problem: str | None = None
     image_maker: dict | None = None     # {name, max_calls}: the plugin the Make image button runs; None hides the button
     matching_calls: int = 0             # paid attribution (0.6.2): 1 when on, the most an apply or revise adds after it
+    review: dict | None = None          # the human review state (0.7, human_review.state), on a team server
 
 
 def _matching_calls() -> int:
@@ -452,10 +462,24 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
                  "picked": name == picked} for name, h in hs.items()]
 
     job = next((j for j in live_jobs if j.get("doc") == doc and j.get("status") in LIVE_JOBS), None)
+    from dockitchen import human_review
+    review = human_review.state(doc) if shown != heads.SEED else None
+    rkind = review["kind"] if review else None
     if job is not None:
         key, word, tone, guide = "running", WORDS.get(str(job.get("tool")), RUNNING_WORD), "run", GUIDE["running"]
+    elif rkind == "waiting":
+        key, word, tone = "review_waiting", review["word"], "wait"
+        guide = GUIDE["review_waiting"].format(by=review["by"], due=f", due {review['due']}" if review.get("due") else "")
     elif published is not None and not changed:
         key, word, tone, guide = "published", "Published", "ok", GUIDE["published"]
+    elif rkind == "changes":
+        key, word, tone, guide = "review_changes", review["word"], "wait", GUIDE["review_changes"].format(by=review["by"])
+    elif rkind == "needed":
+        from dockitchen.human_review import label as dest_label
+        key, word, tone = "review_needed", review["word"], "wait"
+        guide = GUIDE["review_needed"].format(to=dest_label(str(review.get("to") or "")))
+    elif rkind == "accepted":
+        key, word, tone, guide = "review_accepted", review["word"], "ok", GUIDE["review_accepted"]
     elif published is not None:
         key, word, tone, guide = "changed", "Changed since publish", "wait", GUIDE["changed"]
     elif picks_review:
@@ -499,4 +523,4 @@ def _state(doc: str, live_jobs: list[dict], step: str | None) -> DocState:
                     guide=guide, action=action, last_step=last_step, words=words, published=published,
                     changed_by=changed_by, changed_at=changed_at, saved_with=saved_with, read_only=read_only,
                     versions=versions, open_on=open_on, job=job, problem=None, image_maker=image_maker,
-                    matching_calls=_matching_calls())
+                    matching_calls=_matching_calls(), review=review)

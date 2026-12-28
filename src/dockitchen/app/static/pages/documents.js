@@ -464,6 +464,7 @@
     var pager = el('nav', 'pager'); pager.setAttribute('aria-label', 'Document pages'); pager.hidden = true;
     main.append(ph, tb, note, wrap, pager);
     DK.nextCard.place(main, tb);
+    if (DK.humanReview) DK.humanReview.waiting(main, tb);      // "Waiting for you": reviews asked of me (0.7)
 
     ui = { note: note, body: body, count: count, tpl: sel, search: search, pager: pager };
     search.oninput = function () {     // ask once typing pauses
@@ -474,7 +475,11 @@
     sel.onchange = function () { ftpl = sel.value; refilter(); };
 
     ['docs', 'doc', 'jobs'].forEach(function (type) {
-      var fn = function () { load(); if (type !== 'jobs') DK.nextCard.refresh(main, tb); };
+      var fn = function () {
+        load();
+        if (type !== 'jobs') DK.nextCard.refresh(main, tb);
+        if (type !== 'jobs' && DK.humanReview) DK.humanReview.waiting(main, tb);
+      };
       DK.on(type, fn);
       handlers.push([type, fn]);
     });

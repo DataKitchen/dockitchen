@@ -13,6 +13,8 @@ row (B16 ruling 13). Writes are fetch posts with the session's CSRF header, as e
     POST /api/admin/accounts/{account}.reset-totp       -> {account}
     POST /api/admin/accounts/{account}.role             {role} -> {account}
     POST /api/admin/accounts/{account}.revoke-tokens    -> {revoked, account}
+    POST /api/admin/accounts/{account}.slack            {slack_id: "U012AB3CD" | null} -> {slack_id}: set or clear a
+                                                        person's Slack member ID for them (0.7, human review)
     GET  /api/admin/audit?action=&user=&before=&limit=  {rows}: newest first, at most 200
     POST /api/admin/ci.run                              -> {status, ...}: the ci action (`server/ci_action.py`)
 
@@ -181,3 +183,22 @@ def ci_run(req: Request):
         raise ApiError(409, e.result["line"], **{k: v for k, v in e.result.items() if k != "line"}) from None
     except ci_action.CiRefused as e:
         raise ApiError(409, str(e)) from None
+
+
+@route("POST", "/api/admin/accounts/{account}.slack", role=ADMIN)
+def set_slack(req: Request) -> dict:
+    from sqlalchemy import update
+    from dockitchen.app.api.me import _slack_id
+    from dockitchen.server import audit
+    value = _slack_id(req.body)
+    actor = _actor(req)
+
+    def go(s):
+        acct = s.get(Account, req.params["account"])
+        if acct is None:
+            raise admin_ops.NotFound("no such account")
+        s.execute(update(Account).where(Account.id == acct.id).values(slack_id=value))
+        s.commit()
+        audit.record(s, "account_slack_set", actor, target=acct.user_id, slack_id=value)
+        return {"slack_id": value}
+    return _run(go)

@@ -221,6 +221,9 @@
       refreshing++;                        // the first load counts as a refresh in flight too (DK.docRefreshes)
       st.ready = loadState(st);
       st.ready.then(function () { refreshing--; }, function () { refreshing--; });
+      if (/[?&]review=1\b/.test(location.search)) {      // from "Waiting for you" (0.7): open the Publish box's review
+        st.ready.then(function () { if (S === st && handler('publish')) st.host.act('publish', {}).catch(function () {}); });
+      }
       st.ready.catch(function (e) { failed(view, st, e); });
       var frame = el('iframe', 'cv');
       frame.title = 'Document flow';

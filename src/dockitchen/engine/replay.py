@@ -20,7 +20,7 @@ from typing import Optional
 from dockitchen.engine.config import doc_paths
 from dockitchen.engine.graph import SEED, Graph
 from dockitchen.engine.runner import WRITING, Stop, _is_image_making, edit_base, plugin_answers, run_step, step_inputs
-from dockitchen.engine.steps import Step, delete_step, get_current, list_steps, save_step, set_current
+from dockitchen.engine.steps import NO_REPLAY, Step, delete_step, get_current, list_steps, save_step, set_current
 from dockitchen.engine.store import latest_document, latest_run, stale_steps
 from dockitchen.engine import memo
 
@@ -46,7 +46,7 @@ def _load(doc: str, step_id: str) -> Step:
 def model_calls(step: Step) -> int:
     """Model calls one run of this step makes (image-backend calls are not model calls). A plugin step: the calls its
     latest run recorded (0 before it ran)."""
-    if step.action in ("edit", "revert", "python", "publish", "guard") or _is_image_making(step):
+    if step.action in ("edit", "revert", "python", "publish", "guard", "human-review") or _is_image_making(step):
         return 0
     if step.action == "score":
         return 1
@@ -84,7 +84,7 @@ def _recorded_run(step: Step):
 
 
 def _plan(graph: Graph, ids: list[str], doc: Optional[str] = None) -> ReplayPlan:
-    steps = [i for i in ids if graph.steps[i].action != "publish"]
+    steps = [i for i in ids if graph.steps[i].action not in NO_REPLAY]
     matching = attribution_calls(doc, [graph.steps[i] for i in steps]) if doc else 0
     return ReplayPlan(steps, sum(model_calls(graph.steps[i]) for i in steps) + matching, matching)
 
@@ -114,7 +114,7 @@ def plan_replay(doc: str, from_step: str) -> ReplayPlan:
 def plan_stale(doc: str, from_step: str) -> ReplayPlan:
     """plan_replay, keeping only the steps that are stale now."""
     g = _graph(doc)
-    current = {i: step_inputs(doc, i) for i in g.order() if g.steps[i].action != "publish"}
+    current = {i: step_inputs(doc, i) for i in g.order() if g.steps[i].action not in NO_REPLAY}
     stale = stale_steps(doc, g, current)
     return _plan(g, [i for i in _subtree(g, from_step) if i in stale], doc)
 

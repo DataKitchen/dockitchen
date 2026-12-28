@@ -15,7 +15,10 @@ from dockitchen.engine import ids, memo
 from dockitchen.engine.config import doc_paths
 
 ACTIONS = ["draft", "revise", "rewrite", "review", "apply-review", "edit", "python", "publish",
-           "guard", "score", "judge", "plugin", "revert"]
+           "guard", "score", "judge", "plugin", "revert", "human-review"]
+# Steps a replay, a rebuild or a stale check never runs again: a publish, and a person's answer to a review request
+# (human_review.py, 0.7), which is that person's yes on that text only
+NO_REPLAY = ("publish", "human-review")
 SCOPES = ["title", "heading", "paragraph", "image", "subsection", "section", "document"]
 KEY_ORDER = ["id", "after", "action", "scope", "target", "persona", "model", "reviewers",
              "from_review", "run", "reproducible", "position", "publisher", "backend", "base", "against", "plugin"]

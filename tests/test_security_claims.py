@@ -39,6 +39,7 @@ CLAIMS: dict[str, str] = {
         "tests/server/test_agent_live_publish.py::test_mcp_request_publish_goes_live_and_records_the_agent",
     "server-agents-live-switch":
         "tests/server/test_agent_live_publish.py::test_mcp_request_publish_live_is_refused_and_audited",
+    "server-human-review-hold": "tests/server/test_human_review_api.py::test_ask_hold_accept_publish",
     "code-trust-boundary": "tests/test_trust.py::test_python_step_unapproved_refused_noninteractive",
     "trust-all-override": "tests/test_trust.py::test_global_trust_all_flag",
     "trust-refuse": "tests/test_trust.py::test_refuse_mode_never_asks",
