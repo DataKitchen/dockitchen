@@ -29,7 +29,9 @@ Workspace plugins (a `plugin.yaml` in the workspace or org pack) are not affecte
 
 **No proxy for destinations.** A server no longer sends publishes through `HTTPS_PROXY` or `HTTP_PROXY`. It connects
 straight to the address it checked. If your server reaches the internet only through a proxy, publishing from it stops.
-`dockitchen publish` on your own computer still uses the proxy.
+Each publish then fails at once, or after the destination's timeout (30 seconds) when your firewall drops direct
+traffic. Since 0.7.1 its error says that the proxy variable is set and not used. Let the server reach your destinations
+directly, or publish from your own computer: `dockitchen publish` there still uses the proxy.
 
 **Private hosts need `publish.allow_private_hosts`.** On a server, a destination now reaches only public addresses. A
 webhook (or a plugin destination) that posts to a host on your network (a LAN address, `10.x`, an internal name) is refused
@@ -84,6 +86,21 @@ What else is new for a server in 0.7:
 
 Coming from 0.6.1 or earlier, reinstall the service unit (`dockitchen serve service install`) to get 0.6.2's
 `KillMode=mixed`. The start runs upgrade 0012 (each person's favorite voice) as well.
+
+## Upgrading to 0.7.1
+
+Reinstall the service unit after the install (step 3) and before the restart (step 4), with the same command you
+installed it with, then reload systemd:
+
+```sh
+sudo /opt/dockitchen/home/.local/bin/dockitchen serve service install \
+    --config /opt/dockitchen/team/config.yaml --system --user dockitchen
+sudo systemctl daemon-reload
+```
+
+0.7.1's unit has `TimeoutStopSec=150`. A 0.7.1 server's stop waits up to 60 seconds for its running jobs, then stops
+those still running cleanly, and the old unit's 90 seconds may not cover it. With the old unit, systemd can SIGKILL the
+server and its jobs in the middle of that. On macOS the launchd unit gets `ExitTimeOut` 150 in the same way.
 
 ## From 0.4.0
 
@@ -160,9 +177,11 @@ sudo journalctl -u dockitchen-team.service -n 20
 
 The start runs the database upgrades the release brings (0.5.0: 0010, the drain mark, and 0011, the Welcome setting
 on each account; 0.6.2: 0012, each person's favorite voice; 0.7.0: 0013, each person's Slack member ID), clears the drain mark left from step 1 (and logs that it did), and ends with
-`ready team 8080`. The queued jobs then start. A job that was still running when the server stopped is not lost: it
-runs in its own process, and the new server picks it up. After an upgrade to 0.5.0, everyone with an account sees the
-Welcome screen once.
+`ready team 8080`. The queued jobs then start. After a drain no job is running. If one is (you skipped the drain, or
+it ended with jobs still running), the stop waits up to 60 seconds for it, then stops it. A job stopped that way
+runs again from the start after the restart. One that had already committed a step is marked lost instead, with its
+commit kept. Before 0.7.1, systemd killed a running job mid-write at the stop. After an upgrade to 0.5.0, everyone
+with an account sees the Welcome screen once.
 
 ## 5. Check it
 
@@ -190,7 +209,8 @@ only add a table and a column, and 0.4.0 has no `serve restore`. Restore only to
 and then do it with 0.5.0 still installed: after step 1, before step 2.
 
 Rolling back from 0.7.0 to 0.6.x works the same way: 0.7.0's upgrade 0013 only adds a column, which 0.6.x does
-not read. Put back the `HTTPS_PROXY` and plugin settings you changed, if you need them on 0.6.x.
+not read. This is tested: 0.6.5 starts, signs in and adds accounts on a database 0.7 upgraded, and 0.7 runs on it
+again after. Put back the `HTTPS_PROXY` and plugin settings you changed, if you need them on 0.6.x.
 
 Anything done on the new release after the backup (new accounts, jobs, tokens) is lost by a restore. The documents are
 in git and are not touched.

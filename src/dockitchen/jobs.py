@@ -1122,11 +1122,12 @@ def _is_our_group(job: dict, d: Path, pid: int) -> bool:
     return any(pgid == pid and any("dockitchen" in a for a in (_argv(p) or [])) for p, _, pgid in rows)
 
 
-def _kill(job: dict, d: Path) -> bool:
+def _kill(job: dict, d: Path, grace: float | None = None) -> bool:
     """Stop the job's worker, its calls and everything they started, when it is alive: its `.alive` lock is held
     (then its process group exists, and POSIX never gives a live group's id to another process), or this process
     started it (its Popen). A bare pid is never trusted: after a restart it may be another program's. Waits until
-    the lock is free. Whether there was anything to stop."""
+    the lock is free. Whether there was anything to stop. `grace`: how long SIGTERM gets (CANCEL_GRACE_S)."""
+    grace = CANCEL_GRACE_S if grace is None else grace
     proc = _procs.pop(job.get("id"), None)
     pid = job.get("pid")
     held = portable.lock_held(d / ALIVE)
@@ -1141,17 +1142,24 @@ def _kill(job: dict, d: Path) -> bool:
         if proc is None:
             return False
     if held and isinstance(pid, int) and pid > 0:     # first: while the tree is whole, nothing reparented yet
-        terminate_group(pid, CANCEL_GRACE_S)
+        terminate_group(pid, grace)
     if proc is not None:
         portable.kill_group(proc)       # POSIX: its group; Windows: its job object and `taskkill /T`
         try:
-            proc.wait(timeout=CANCEL_GRACE_S)
+            proc.wait(timeout=grace)
         except subprocess.TimeoutExpired:
             pass
-    end = time.monotonic() + CANCEL_GRACE_S
+    end = time.monotonic() + grace
     while portable.lock_held(d / ALIVE) and time.monotonic() < end:
         time.sleep(0.05)
     return True
+
+
+def stop_worker(job: dict, d: Path, grace: float = CANCEL_GRACE_S) -> bool:
+    """Stop a running job's worker, its calls and everything they started (as `cancel` does, without its cleanup):
+    SIGTERM, then SIGKILL after `grace`. job.json is left `running`: the caller settles it (the server's stop, 0.7.1).
+    Whether there was anything to stop."""
+    return _kill(job, d, grace)
 
 
 def _remove_half_runs(root: Path, doc: str, since: float | None) -> None:

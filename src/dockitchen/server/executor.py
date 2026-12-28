@@ -4,13 +4,16 @@ backend pauses and claims queued rows up to the caps, starting each as an ordina
 A row's states: `queued` -> `running` -> `done` | `failed` | `cancelled` | `lost`. A job that ends on a usage limit
 (exit 75) pauses its backend until the limit lifts and goes back to `queued` with its place (`created`) kept, so it is
 the first the backend's queue claims again. One live (queued or running) row per document; a second request gets
-`Busy`. The workers are detached processes: a restart of the server leaves them running, and `reconcile` settles the
-ones that died meanwhile."""
+`Busy`. The workers are detached processes. A stop of the server (`stop_jobs`, 0.7.1) waits a while for the running
+ones to end, then stops those still running and settles them: one that made no commit is queued again, one that did
+is `lost` with its commit kept. A worker that outlives its server anyway (a crash, a kill) is adopted by the next
+start's `reconcile`, or settled there when it died meanwhile."""
 from __future__ import annotations
 
 import logging
 import os
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -83,6 +86,7 @@ class Executor:
         self._lock = threading.RLock()      # row transitions (submit, cancel, claim and settle)
         self._tick_lock = threading.Lock()
         self._stop = threading.Event()
+        self._hurry = threading.Event()     # a second signal: stop_jobs waits no longer
         self._thread: threading.Thread | None = None
         self.housekeeping: dict = {"executor": self}    # housekeeping.run_due's state (and the executor its ci job submits to),
         #                                       shared with run()'s start-up call
@@ -909,9 +913,65 @@ class Executor:
         pass starts while the server waits for its connections or after its database has gone. `stop` waits."""
         self._stop.set()
 
+    def hurry(self) -> None:
+        """A second SIGTERM or Ctrl-C during a stop: `stop_jobs` stops the running jobs now instead of waiting."""
+        self._hurry.set()
+
+    def stop_jobs(self, wait_s: float, grace_s: float = jobs.CANCEL_GRACE_S) -> list[str]:
+        """A server stop's last executor step, after the thread has stopped and while the database is still up (0.7.1).
+        Wait up to `wait_s` seconds (less after `hurry`) for the running jobs' workers to end; then stop those still
+        running, each with its calls and everything they started (SIGTERM, SIGKILL after `grace_s`), all at once; then
+        settle every running row as a restart's `reconcile` does: a stopped job that made no commit has what it left
+        half done dropped and is queued again (it runs whole on the next start), one that committed is `lost` with its
+        commit kept. Under systemd's KillMode=mixed, whatever is left when serve exits is SIGKILLed mid-write: this is
+        what stops that. The ids of the jobs it had to stop. Never raises."""
+        stopped: list[str] = []
+        try:
+            running = self._running_ids()
+            if not running:
+                return []
+            LOG.warning("stopping: waiting up to %g s for %d running job(s) to end: %s", wait_s, len(running),
+                        " ".join(running))
+            end = time.monotonic() + max(0.0, wait_s)
+            left = running
+            while True:
+                left = [j for j in left if self._worker_alive(j)]
+                if not left or time.monotonic() >= end or self._hurry.is_set():
+                    break
+                self._hurry.wait(0.25)
+            if left:
+                LOG.warning("stopping: %d job(s) still running; stopping them (each runs again from the start on the "
+                            "next start unless it had committed): %s", len(left), " ".join(left))
+                killers = [threading.Thread(target=self._stop_worker, args=(j, grace_s), daemon=True) for j in left]
+                for t in killers:
+                    t.start()
+                for t in killers:
+                    t.join(grace_s + 15)
+                stopped = left
+            with self._tick_lock:
+                self._settle(strict=True)
+        except Exception:  # noqa: BLE001 - a stop must go on to its database and exit
+            LOG.exception("stopping the running jobs failed; the next start settles them")
+        return stopped
+
+    def _worker_alive(self, job_id: str) -> bool:
+        job = self._job_json(job_id)
+        if job is None or job.get("status") != "running":
+            return False
+        d = self._folder(job_id)
+        return jobs._alive(job, d) and not self._dead(job, d)
+
+    def _stop_worker(self, job_id: str, grace_s: float) -> None:
+        try:
+            job = self._job_json(job_id)
+            if job is not None:
+                jobs.stop_worker(job, self._folder(job_id), grace_s)
+        except Exception:  # noqa: BLE001
+            LOG.exception("could not stop the worker of job %s", job_id)
+
     def stop(self, drain: bool = True) -> None:
         """Stop the thread. `drain`: let the pass it is in finish (up to 60 s) and claim nothing more; otherwise wait
-        only a moment. The workers are detached and are left running; the next start's `reconcile` adopts them."""
+        only a moment. The workers are detached and are left running: `stop_jobs` stops them on a server stop."""
         self._stop.set()
         t = self._thread
         if t is not None and t.is_alive() and t is not threading.current_thread():

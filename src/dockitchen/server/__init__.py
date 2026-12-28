@@ -234,10 +234,15 @@ SSL_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
                "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
                "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384")
 GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwise hold a shutdown forever
-# The longest a stop may take once SIGTERM (or SIGINT) arrives: the connections' wait, the executor's last pass (its
-# join waits up to 60 s) and Postgres. Past it serve stops Postgres and exits 1, so a stop never hangs (0.6.2). Under
-# systemd's default TimeoutStopSec (90 s). DOCKITCHEN_STOP_LIMIT_S changes it (tests).
-STOP_LIMIT_S = 80.0
+# How long a stop waits for running jobs to end before it stops them (0.7.1, Executor.stop_jobs): a stopped job runs
+# again from the start on the next start, unless it had committed. A second SIGTERM or Ctrl-C stops them at once.
+# DOCKITCHEN_STOP_JOBS_S changes it (tests).
+STOP_JOBS_S = 60.0
+# The longest a stop may take once SIGTERM (or SIGINT) arrives: the connections' wait (10 s), the executor's last pass,
+# the jobs' wait and their stop (10 s more) and Postgres. Past it serve stops Postgres and exits 1, so a stop never
+# hangs (0.6.2). The systemd unit's TimeoutStopSec (service.TIMEOUT_STOP_S) is above it, so systemd's SIGKILL never
+# comes first. DOCKITCHEN_STOP_LIMIT_S changes it (tests).
+STOP_LIMIT_S = 120.0
 
 
 def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
@@ -279,6 +284,8 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
             _hang_hook()
             web.stop(app)
             executor.stop()
+            if not cfg.laptop:      # under systemd, what is left when serve exits is SIGKILLed; `dockitchen start`
+                executor.stop_jobs(_stop_jobs_s())     # leaves its jobs running (it waits only 15 s for serve)
 
     app = FastAPI(title="DocKitchen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan, dependencies=[Depends(gate.require_csrf)])
@@ -368,6 +375,13 @@ def _hang_hook() -> None:
     can check that STOP_LIMIT_S cuts it off."""
     if os.environ.get("DOCKITCHEN_TEST_HANG_ON_STOP") == "1":
         time.sleep(3600)
+
+
+def _stop_jobs_s() -> float:
+    try:
+        return float(os.environ.get("DOCKITCHEN_STOP_JOBS_S", "") or STOP_JOBS_S)
+    except ValueError:
+        return STOP_JOBS_S
 
 
 def _stop_limit() -> float:
@@ -480,9 +494,12 @@ def run(cfg: config_mod.ServerConfig) -> int:
     held: list[Prepared] = []
 
     def stopping() -> None:
-        """The first signal: stop the executor now (no pass after this one), and bound the whole stop."""
+        """The first signal: stop the executor now (no pass after this one), and bound the whole stop. A second one:
+        stop the running jobs now, without waiting for them."""
         for p in held:
             p.executor.halt()
+            if state["watchdog"]:
+                p.executor.hurry()
         if not state["watchdog"]:
             state["watchdog"] = True
             _watchdog(_stop_limit(), held)

@@ -17,7 +17,7 @@ destination's `url` anywhere. Two rules hold every bundled destination, and ever
   IPv4-translated `::ffff:0:0:0/96`, IPv4-compatible `::/96`, NAT64 `64:ff9b::/96`) is judged by that IPv4 address;
   the local-use NAT64 prefix `64:ff9b:1::/48`, whose IPv4 address cannot be told, is refused.
 - **Proxies.** On a server, proxies from the environment are never used: the connection goes to the address that was
-  checked. Off a server (no address rule), `request` uses `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (and the system's
+  checked. When that connection fails and a proxy is set, the error names the variable and says so (0.7.1). Off a server (no address rule), `request` uses `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (and the system's
   proxy settings) as urllib does.
 
 Who is held where (`address_problem`):
@@ -291,6 +291,29 @@ def _proxy_for(scheme: str, host: str) -> str | None:
     return proxy if "://" in proxy else f"http://{proxy}"
 
 
+def _proxy_var(scheme: str, host: str) -> str | None:
+    """On a server: the proxy setting this process has for `scheme` and `host` but does not use (the variable's name,
+    or 'a system proxy setting'), or None. Named in the error of a connection that failed, so an admin whose server
+    reaches the internet only through a proxy learns why its publishes fail (0.7.1)."""
+    if not on_server():
+        return None
+    try:
+        if not urllib.request.getproxies().get(scheme) or urllib.request.proxy_bypass(host):
+            return None
+    except Exception:  # noqa: BLE001 - only a hint: never a reason to fail differently
+        return None
+    for name in (f"{scheme.upper()}_PROXY", f"{scheme}_proxy", "ALL_PROXY", "all_proxy"):
+        if os.environ.get(name):
+            return name
+    return "a system proxy setting"
+
+
+def _no_proxy_hint(var: str, host: str) -> str:
+    return (f"{var} is set, but a DocKitchen server never sends a publish through a proxy (since 0.7): it connects "
+            f"straight to {host}. Let the server reach {host} directly, or publish from your own computer "
+            f"(`dockitchen publish` uses the proxy). See docs/server/upgrade.md, \"No proxy for destinations\"")
+
+
 def _proxied(u, port: int, timeout, proxy: str) -> tuple[http.client.HTTPConnection, str, dict[str, str]]:
     """(the connection, the request target, extra headers) for a request through `proxy`: https tunnels through it
     (CONNECT), plain http sends the whole URL to it."""
@@ -344,6 +367,11 @@ def request(method: str, url: str, *, data: bytes | None = None, headers: dict[s
         resp = conn.getresponse()
         answer = Response(resp.status, resp.reason, {k.lower(): v for k, v in resp.getheaders()},
                           resp.read(max_body))
+    except OSError as e:
+        var = None if proxy else _proxy_var(u.scheme, u.hostname)
+        if var is None:
+            raise
+        raise OSError(f"{e.strerror or e}; {_no_proxy_hint(var, u.hostname)}") from e
     finally:
         conn.close()
     if 300 <= answer.status < 400:
