@@ -697,9 +697,12 @@ def _build(docname: str, light: bool = False):
         title = f"Accepted by {who}" if accepted else f"Changes asked for by {who}"
         note = str(ex.get("note") or "")
         summary = (f"{title} on {when}" if when else title) + ("" if accepted else f": {' '.join(note.split())[:120]}")
-        fixed = [str(f) for f in (ex.get("fixes") or [])]
-        fixes = (f" {who} fixed the text while reviewing ({', '.join(step_no(f) for f in fixed)}): the yes covers "
-                 f"the fixed version." if fixed else "")
+        fixers: dict[str, list[str]] = {}       # each fix by its own author (0.7.1): not always the one who accepted
+        every = _all_steps(doc) if ex.get("fixes") else {}
+        for f in (str(f) for f in (ex.get("fixes") or [])):
+            fixers.setdefault(review_fixer(every.get(f) or {}) or "Someone", []).append(step_no(f))
+        fixes = "".join(f" {name} fixed the text while reviewing ({', '.join(nos)})." for name, nos in fixers.items())
+        fixes += " The yes covers the fixed version." if fixers else ""
         text = (f"{title}{' on ' + when if when else ''}, for {ex.get('to')}.\n\nThis is the version {who} read: "
                 f"a publish of exactly this text, its images, title and settings needs no other yes. A change after "
                 f"it needs a new review.{fixes}" if accepted else f"{title}{' on ' + when if when else ''}:\n\n{note}\n\n"

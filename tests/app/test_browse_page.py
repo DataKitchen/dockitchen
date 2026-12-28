@@ -146,3 +146,28 @@ def test_a_search_that_finds_nothing_points_at_sharing(page, f):
         assert page.get_attribute(".pb-results .empty a", "href") == index.SHARE_URL
     finally:
         p.stop()
+
+
+def test_a_search_with_an_empty_public_index_says_nothing_found(page, empty, tmp_path):
+    """0.7.1 review: the empty public index's invitation is for a page that lists nothing at all and was not
+    searched. With a private index that has packs, a search that finds nothing says "Nothing found"."""
+    import yaml
+    house = bare_repo(tmp_path, pack_files(), tag="v1.0.0", name="house")
+    _, team = index_repo(tmp_path, [dict(PACK_ENTRY, name="house", summary="Our house style voice.",
+                                         repo=house.as_uri())], name="team")
+    wf = empty.root / "dockitchen.workspace.yaml"
+    ws = yaml.safe_load(wf.read_text()) or {}
+    ws["indexes"] = [{"name": "team", "url": str(team)}]
+    wf.write_text(yaml.safe_dump(ws))
+    workspace._load.cache_clear()
+    p = app_server(empty.root, empty.env)
+    try:
+        open_app(page, p, "/settings/packs/browse")
+        page.wait_for_selector(".pb-card[data-name='house']")
+        page.fill("#pb-q", "nothing-like-this")
+        page.click("#pb-go")
+        box = page.wait_for_selector(".pb-results .empty")
+        text = box.inner_text()
+        assert "Nothing found" in text and "Try fewer or other words" in text and "has no packs yet" not in text
+    finally:
+        p.stop()

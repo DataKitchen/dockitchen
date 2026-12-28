@@ -106,11 +106,12 @@
   }
 
   // the reviewer's own fix moves the version they hold: a fix of theirs made straight on it (0.7.1). Never while one
-  // is saving (its step exists before it has run), never for anyone else's step.
+  // is saving (its step exists before it has run), never for anyone else's step, never onto a fix whose run stopped
+  // (the server lists only fixes that ran; `ran` false is skipped too).
   function follow(f, hr) {
     if (f.fixing) return;
     for (var n = 0; n < 50; n++) {
-      var next = (hr.fixes || []).find(function (x) { return x.after === f.version && x.by && x.by === hr.me; });
+      var next = (hr.fixes || []).find(function (x) { return x.after === f.version && x.by && x.by === hr.me && x.ran !== false; });
       if (!next) return;
       f.version = next.step; f.fixed = next.step;
     }

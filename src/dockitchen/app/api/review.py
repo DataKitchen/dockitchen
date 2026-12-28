@@ -116,15 +116,42 @@ def get_review(req: Request) -> dict:
 
 
 def _fixes(doc: str, cid: str) -> list[dict]:
-    """The typo fixes made while reviewing request `cid`: its `edit` steps marked `review_fix`, oldest first."""
+    """The typo fixes made while reviewing request `cid`: its `edit` steps marked `review_fix` whose run finished,
+    oldest first. A fix whose run stopped keeps its step but has no run: never listed, so the panel never moves onto
+    it (review.js follow)."""
     from dockitchen.changes import who_made
+    from dockitchen.engine import store
     from dockitchen.engine.steps import list_steps
     out = []
     for s in list_steps(doc):
-        if s.action == "edit" and (s.extra or {}).get("review_fix") == cid:
+        if s.action == "edit" and (s.extra or {}).get("review_fix") == cid and store.latest_run(doc, s.id) is not None:
             m = _STEP_BY.match(s.id)
-            out.append({"step": s.id, "after": s.after, "by": m.group(1) if m else None, "by_name": who_made(s)})
+            out.append({"step": s.id, "after": s.after, "by": m.group(1) if m else None, "by_name": who_made(s), "ran": True})
     return out
+
+
+def _one_paragraph(text: str) -> bool:
+    """Is `text` exactly one paragraph, as the paragraph edit will read it (engine/document.py, runner.py's
+    `Document.parse(body)`)? Not a heading, an image, an element marker or a second block; and no line of it would be
+    a heading or an image on its own line either, so a later edit that splits it adds no structure. Past the parser:
+    no `![` anywhere (an inline image still shows as one when published) and no line that is a markdown heading (the
+    parser knows `#` to `###`; `####` is one in the published markdown too)."""
+    from dockitchen.engine.document import Document
+    els = Document.parse(text).elements
+    if len(els) != 1 or els[0].kind != "paragraph" or els[0].id or "![" in text:
+        return False
+    for line in text.splitlines():
+        one = Document.parse(line).elements
+        if len(one) != 1 or one[0].kind != "paragraph" or one[0].id or _atx(line):
+            return False
+    return True
+
+
+def _atx(line: str) -> bool:
+    """A markdown heading line: 1 to 6 `#`, then a space or nothing."""
+    s = line.lstrip()
+    n = len(s) - len(s.lstrip("#"))
+    return 1 <= n <= 6 and s[n:n + 1] in ("", " ", "\t")
 
 
 def _paragraphs(doc: str, version: str) -> list[dict]:
@@ -228,6 +255,9 @@ def fix(req: Request) -> dict:
     if len(text) > TEXT_MAX:
         raise ApiError(400, f"the paragraph is over {TEXT_MAX} characters")
     text = text.replace("\x00", "").strip() + "\n"
+    if not _one_paragraph(text):
+        raise ApiError(400, "a typo fix is one paragraph of plain text: no blank line, heading or image. To change "
+                            "more, ask for changes")
     from dockitchen import comments
     with bridge.reads():
         try:

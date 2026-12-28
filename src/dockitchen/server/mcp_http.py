@@ -87,8 +87,9 @@ TOOL_NOTES = (
 
 def tool_set() -> str:
     """The fingerprint of the tools every caller is offered (`tools/list` without the admin tools): 12 hex digits of
-    a hash over each tool's name and input schema, descriptions left out. It changes only when a tool is added, removed
-    or takes other arguments, which takes a new release and so a restart."""
+    a hash over each tool's name and input schema. A tool's own description is left out, but its arguments'
+    descriptions are part of its input schema and so count. It changes only when a tool is added, removed, takes other
+    arguments or describes them differently, which takes a new release and so a restart."""
     shapes = sorted([t["name"], t["inputSchema"]] for t in mcp_tools.listing(versioned=True)
                     if not t["name"].startswith(ADMIN_PREFIX))
     return hashlib.sha256(json.dumps(shapes, sort_keys=True).encode()).hexdigest()[:12]
