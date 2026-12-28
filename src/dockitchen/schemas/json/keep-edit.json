@@ -45,6 +45,13 @@
    "minimum": 0,
    "description": "the model-call count the command printed last"
   },
+  "dropped": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "`--drop-missing` on a batch edit: the targets of the entries dropped because they are gone from the document; left out when none were"
+  },
   "stop": {
    "type": "object",
    "properties": {

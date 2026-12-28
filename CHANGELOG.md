@@ -29,6 +29,20 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   reconnect (`/mcp`, Reconnect, or restart Claude Code) when they differ. Tests pin that a restart answers an old MCP
   session id with 404 (the spec's signal to initialize again). The upgrade guide and "Use it from AI tools" say to
   reconnect after an upgrade.
+- Changed: the app's **Rebuild** writes the paragraphs you edited as one batch edit step (`scope: paragraphs`, "Edited
+  p1, p3 by hand"), as MCP `edit_many` does, instead of one edit step per paragraph; one edited paragraph is still a
+  plain single edit, and old histories replay unchanged. An edit you made a comment when someone else changed the
+  paragraph is now filed by the Rebuild's job once the edit step has run (or as its first call when no edit applies),
+  not while the Rebuild is planned: a Rebuild that is refused or fails to start files none, so sending it again cannot
+  file it twice. Its answer lists those comments as `{paragraph, target}`; a Rebuild with nothing to run still files
+  them at once and answers their ids.
+- New: `dockitchen keep-edit <doc> <step> --drop-missing` for a batch edit whose replay stopped with `missing-target`:
+  it drops the entries whose paragraph is gone, re-pins the rest and records the dropped targets on the step
+  (`dropped:`; `dropped` in `--json`). The stop's message names it; with every target gone it refuses.
+- Fixed: a batch edit's text now comes back exactly as given. YAML turned NEL (U+0085) into a space, so a batch and a
+  single edit of the same text gave different documents; such a text is now written double-quoted. Plain text keeps
+  the usual style, so bodies written before look the same. A new batch entry's CRLF or lone CR becomes LF when it is
+  added, as a single edit's body does (a CR kept in it came back on Windows as a paragraph break of its own).
 
 ## 0.7.0 (2026-12-28)
 

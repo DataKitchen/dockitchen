@@ -120,7 +120,8 @@ for what comes next:
 The text panel takes 60% of the window (all of it on a phone). The flow opens with its history collapsed: the
 inputs and the latest steps show, and **Show full history** unfolds the rest. In the text panel you can edit a
 paragraph, comment on it, switch review points on or off, ask for a review (**Review this draft**), and **Pick this
-version** when a document has more than one. Hand edits make no model call.
+version** when a document has more than one. Hand edits make no model call. Rebuild puts the paragraphs you edited
+into one edit step ("Edited p1, p3 by hand"); an edit you turned into a comment is filed once that step has run.
 
 A document saved with a newer dockitchen opens read only. The bar says "Saved with dockitchen X. Upgrade to edit."
 

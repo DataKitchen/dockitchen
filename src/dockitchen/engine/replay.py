@@ -186,28 +186,44 @@ def retarget(doc: str, step_id: str, new_target: str) -> None:
     save_step(st)
 
 
-def keep_edit(doc: str, step_id: str) -> None:
-    """Keep a hand edit: re-pin `base` to the target as its parent produces it now."""
+def keep_edit(doc: str, step_id: str, drop_missing: bool = False) -> list[str]:
+    """Keep a hand edit: re-pin `base` to the target as its parent produces it now. `drop_missing` (a batch edit only,
+    0.7.1): the entries whose target is gone from the parent's document are dropped, named in the step's `dropped:`,
+    and the rest re-pinned. The targets dropped come back (none without `drop_missing`)."""
     st = _load(doc, step_id)
+    if drop_missing and st.scope != "paragraphs":
+        raise ValueError(f"{step_id} is not a batch edit: --drop-missing is for a batch edit (scope paragraphs)")
     parent = latest_document(doc, st.after)
     if parent is None:
         raise RuntimeError(f"parent {st.after} has not run")
+    dropped: list[str] = []
     if st.scope == "paragraphs":        # a batch edit (0.7): every entry re-pinned, then the step's own base
         from dockitchen.engine import edits
         items = edits.entries(st.body)
         known = set(parent.ids())
         gone = [e["target"] for e in items if edits.element_key(e["target"]) not in known]
-        if gone:
+        if gone and len(gone) == len(items):
+            raise ValueError(f"{step_id} is a batch edit and every one of its targets ({', '.join(gone)}) is gone "
+                             f"from the document of {st.after}: turn the step into a revise (edit-to-revise), or drop "
+                             f"the step")
+        if gone and not drop_missing:
             raise ValueError(f"{step_id} is a batch edit and {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} "
                              f"gone from the document of {st.after}, so there is nothing to keep "
-                             f"{'it' if len(gone) == 1 else 'them'} on: turn the step into a revise (edit-to-revise), "
-                             f"or drop the step")
+                             f"{'it' if len(gone) == 1 else 'them'} on: keep the other entries without "
+                             f"{'it' if len(gone) == 1 else 'them'} (keep-edit --drop-missing), turn the step into a "
+                             f"revise (edit-to-revise), or drop the step")
+        if gone:
+            items = [e for e in items if e["target"] not in gone]
+            dropped = gone
+            st.extra["dropped"] = [*(st.extra.get("dropped") or []), *gone]
+            st.target = ",".join(e["target"] for e in items)
         for e in items:
             e["base"] = edit_base(parent, e.get("scope") or edits.scope_of(e["target"]), e["target"])
         st.body, st.base = edits.dump(items), edits.batch_base(items)
     else:
         st.base = edit_base(parent, st.scope, st.target)
     save_step(st)
+    return dropped
 
 
 def drop_step(doc: str, step_id: str) -> None:
