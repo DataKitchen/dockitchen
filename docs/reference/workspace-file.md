@@ -279,7 +279,11 @@ root, or the org pack's root). Default: `{}`.
 ### `plugins`
 
 A map from a plugin name to its `plugin.yaml` manifest, relative to the file that names it (the workspace root, or the
-org pack's root). The manifest declares `api_version` (the integer `1`) and `kind`. A built-in plugin of the same kind
+org pack's root). Only `kind` is required by the manifest's schema, and a manifest may be a `step` or a
+`destination` (the other kinds come only as installed packages). It must also declare the plugin API it supports:
+`api`, a range such as `">=1,<2"`, or the older `api_version`, the exact integer `1`. With both, each must hold. A
+manifest with neither, or whose range leaves out the plugin API this DocKitchen runs, is refused, and `dockitchen
+plugins` names it with the reason. See [the plugin API](plugin-api.md) for the other keys. A built-in plugin of the same kind
 and name always wins: the entry is refused, and `dockitchen plugins` says so. Otherwise a workspace entry beats a pack
 entry of the same name, which beats an installed entry point. `dockitchen plugins` shows which one won. On a server
 this code runs once a person approves it, or without approval under `code_approval: off`. Default: `{}`.

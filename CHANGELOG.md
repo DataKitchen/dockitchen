@@ -19,6 +19,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 - Fixed: **Slack messages from a team server** (0.7). A request or mention made in the web app or over MCP now reaches
   the workspace's `notify:` rules: the `comment` command's child gets those rules' secrets (it had none of the server's
   variables, so nothing was sent).
+- Fixed: **plugin review fixes** (0.7). `dockitchen.testing.recorded` records the real URL behind a proxy
+  (`HTTPS_PROXY` or a system proxy), so destination tests and `CONTRACT_TAPE` checks pass behind one, and its mismatch
+  messages mask key, token, secret and password values in JSON and form bodies. The image maker and notifier contract
+  checks run offline like the others; the docs say a step's subprocess is not sandboxed. New tests keep the
+  docs' `@vX.Y.Z` pins, the Ghost plugin's floor and the plugin kit's floor in step with the version.
 - Docs: the README's first screen is rewritten: a screenshot of the canvas beside the finished post
   (`docs/images/hero-canvas.png`), who it is for, what you get, and an invitation to try it and report what breaks.
   The flow diagram moved down to a "How a document is made" section above the links.

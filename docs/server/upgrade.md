@@ -61,7 +61,7 @@ Note the archive's name it prints: it is your way back. See [Back up and restore
 Note the version you have now (`dockitchen --version`), then install the new one over it:
 
 ```sh
-sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.5.0
+sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.6.5
 sudo -u dockitchen -H /opt/dockitchen/home/.local/bin/dockitchen --version
 ```
 
@@ -71,7 +71,7 @@ had (`"dockitchen[anthropic] @ ..."`).
 
 Keep the plugins too. `uv tool install --force` installs only what it names, so a server with installed plugins
 needs a `--with` for each one, as when you added it:
-`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.5.0" --with <plugin>`.
+`uv tool install --force "dockitchen @ git+https://github.com/DataKitchen/dockitchen@v0.6.5" --with <plugin>`.
 A virtualenv keeps its plugins when you upgrade DocKitchen in it. After the install, `dockitchen plugins --config
 /opt/dockitchen/team/config.yaml` should list each one as allowed. See
 [Install a plugin](../how-to/install-a-plugin.md#on-a-server).
@@ -102,7 +102,7 @@ If the new release does not work:
 
 1. Stop the server: `sudo systemctl stop dockitchen-team.service`.
 2. Reinstall the release you had:
-   `sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v0.4.0`.
+   `sudo -u dockitchen -H uv tool install --force git+https://github.com/DataKitchen/dockitchen@v<the version you noted>`.
 3. If the new release upgraded the database schema, the old release may not read it. If the release you go back to
    is 0.5.0 or later, restore the backup from step 2 with
    `dockitchen serve restore <archive> --config /opt/dockitchen/team/config.yaml`, check what it says, then run it

@@ -4,14 +4,18 @@
     assert contract.check_step("my-step") == []
 
 Each `check_<kind>(name)` finds the registered plugin (workspace, pack, entry point or bundled, as the registry
-orders them) and returns a list of problems, one sentence each; an empty list passes. No check makes a model or
-network call:
+orders them) and returns a list of problems, one sentence each; an empty list passes. No check makes a model call.
+The backend, destination, image_maker and notifier checks run in this process inside an empty recorded-HTTP replay
+(`dockitchen.testing.recorded`, building the plugin included), so a request, a socket connection or a host name lookup
+made through Python's socket module is a problem; see that module for the one way past it. A step runs as its own
+subprocess, which the replay cannot reach: it is not sandboxed, and may use the network or the disk like any program
+you run, so check only a step you trust:
 
 - backend: the plugin loads, builds and `check()` returns `(status, reason)` with status ok, skipped or failed (a
   failed or skipped status is the machine's state, not a defect). A bundled backend, and `fake`, also run `complete()`
   inside `dockitchen.backends.contract_mode()` (an in-process flag only this module sets), which makes them return a
   canned Completion without a network call or a CLI.
-- step: runs through the step host with a one-paragraph document, empty params and a model callback that returns a
+- step: runs (its command, as a subprocess, not sandboxed) through the step host with a one-paragraph document, empty params and a model callback that returns a
   canned string; expects a `result` (or an `error` line the step wrote itself, such as "needs params.x", which
   step_api writes for `step_api.Refused`; a crash, which step_api marks `crash: true` (any other exception, or a
   return value that is not the text), junk on stdout, no result, a non-zero exit without one, or a timeout fail), and that nothing the step sent contains a canary `ANTHROPIC_API_KEY` set in this
@@ -29,11 +33,11 @@ network call:
   no secret in it (the canary key, an auth header value the tape's requests carried, or either in base64, such as
   Basic auth's `user:canary`). Loading the destination and `validate({})` run inside an empty replay too, and so does
   a backend's whole check: no check reaches the network.
-- image_maker: it builds and has `generate(prompt, start_image, out_path)` that takes those three arguments. A bundled
+- image_maker: offline, it builds and has `generate(prompt, start_image, out_path)` that takes those three arguments. A bundled
   maker is also run once, into a temporary folder: it must return an ImageResult whose file exists, or raise
   NoImageBackend. Any other maker may call a paid service, so its `generate` is not run; `notes()` says so.
-- notifier: it builds and `body(event, payload)` returns a JSON object for a sample payload of every event (a pure
-  function: the check sends nothing).
+- notifier: offline, it builds and `body(event, payload)` returns a JSON object for a sample payload of every event
+  (a pure function: the check sends nothing, and a notifier that tries to is a problem).
 """
 from __future__ import annotations
 
@@ -379,6 +383,10 @@ def check_image_maker(name: str) -> list[str]:
     plugin, problems = _find("image_maker", name)
     if plugin is None:
         return problems
+    return _offline("image_maker", name, lambda: _check_image_maker(name, plugin))     # building it too
+
+
+def _check_image_maker(name: str, plugin) -> list[str]:
     maker, problems = _built("image_maker", name, plugin)
     if maker is None:
         return problems
@@ -419,6 +427,10 @@ def check_notifier(name: str) -> list[str]:
     plugin, problems = _find("notifier", name)
     if plugin is None:
         return problems
+    return _offline("notifier", name, lambda: _check_notifier(name, plugin))     # building it and every body()
+
+
+def _check_notifier(name: str, plugin) -> list[str]:
     obj, problems = _built("notifier", name, plugin)
     if obj is None:
         return problems
