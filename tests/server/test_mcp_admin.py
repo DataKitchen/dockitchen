@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import select
 
 from dockitchen import portable
-from dockitchen.server import admin_ops
+from dockitchen.server import admin_ops, mcp_http
 from dockitchen.server.models import Account, AuditRecord
 
 from .harness import OWNER_EMAIL
@@ -128,7 +128,7 @@ def test_delete_requires_confirmation(served_team, monkeypatch):
     t2 = _token_of(call(srv, owner, "admin_delete_account", account=USER))
     res = call(srv, owner, "admin_delete_account", account=a.user_id, confirm_token=t2)
     assert not res.isError, res.content
-    assert res.structuredContent == {"deleted": a.user_id, "instance": "team"}
+    assert res.structuredContent == {"deleted": a.user_id, "instance": "team", "tool_set": mcp_http.tool_set()}
     assert account(srv, USER) is None
     (row,) = actions(srv, "account_deleted")
     assert row.user_id == srv["owner"].user_id and row.fields["target"] == a.user_id

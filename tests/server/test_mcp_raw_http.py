@@ -102,8 +102,8 @@ def tree(root: Path) -> dict[str, bytes]:
 
 
 def sc(result: dict) -> dict:
-    """A result's object without the instance it names (checked separately)."""
-    return {k: v for k, v in result["structuredContent"].items() if k != "instance"}
+    """A result's object without the instance and tool set every result names (checked separately)."""
+    return {k: v for k, v in result["structuredContent"].items() if k not in ("instance", "tool_set")}
 
 
 def pause(server) -> None:
