@@ -386,13 +386,16 @@ def test_a_redraw_under_a_still_pointer_keeps_the_buttons_on_their_block(page, i
     # same place, over another block, and must not take the buttons there
     # (one task, so no redraw of the page's own comes in between)
     moved = f.evaluate("""() => {
-      const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '300px';
+      const s = document.createElement('div'); s.id = 'spacer';
       document.getElementById('ibody').style.overflowAnchor = 'none';                 // as at the top of the text
       document.querySelector('#ibody .read').prepend(s);
-      const b = document.elementFromPoint(...window.__pt).closest('.blk');
-      if (!b || b.tagName === 'FIGURE') return false;                                  // the picture must have left
-      b.replaceWith(b.cloneNode(true)); return true; }""")
-    assert moved
+      for (let h = 250; h <= 600; h += 10) {          // a slide that leaves another block (not a gap) under the pointer
+        s.style.height = h + 'px';
+        const hit = document.elementFromPoint(...window.__pt), b = hit && hit.closest('.blk');
+        if (b && b.tagName !== 'FIGURE') { b.replaceWith(b.cloneNode(true)); return b.dataset.pid; }
+      }
+      return null; }""")
+    assert moved, "no slide put another block under the pointer"
     page.wait_for_timeout(500)
     assert shown(f, 'button.pimg[aria-label="Image at this image"]')
     # (a later redraw may have dropped the spacer already)
