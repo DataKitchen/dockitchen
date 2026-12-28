@@ -27,7 +27,7 @@ import threading
 import uuid
 from collections.abc import Mapping
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import Connection, Engine, delete, select, update
 from sqlalchemy.orm import Session
 
 from dockitchen.server.models import AuditRecord
@@ -109,11 +109,15 @@ def _account_ids(account) -> tuple[uuid.UUID | None, str | None]:
     return account_id, getattr(account, "user_id", None)
 
 
-def _engine(session):
+def _engine(session) -> Engine:
     """The engine under `session`, even when the caller's session is bound to a connection: the row is written in a
-    transaction of its own, not the caller's."""
+    transaction of its own, on a connection of its own, not the caller's. Anything else (a stand-in such as a
+    MagicMock) is refused: a row "written" to it would be lost without a word (0.7.1)."""
     bind = session.get_bind()
-    return getattr(bind, "engine", bind)
+    engine = bind.engine if isinstance(bind, Connection) else bind
+    if not isinstance(engine, Engine):
+        raise TypeError(f"the session's bind is not a database engine ({type(bind).__name__})")
+    return engine
 
 
 def _write(bind, action: str, account, fields: Mapping) -> None:

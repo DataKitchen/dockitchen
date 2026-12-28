@@ -2,6 +2,20 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Fixed: settling a job no longer does its telling under the executor's row lock (the 0.6.2 review: "executor.view
+  settles under the global lock while alerts are sent"). A status poll or the tick that settles a job, and a cancel of
+  a queued job, now only change rows under the lock; the page's event, the `job_failed`, `git_sync_failed` and
+  `unpublished` alerts, a ci job's worktree prune (which waits on the git sync lock a push may hold) and announcement,
+  and the matching job run once it is let go, in the same order and once per job. A slow notify receiver or a long git
+  push no longer holds up submits, cancels, claims and status polls.
+- Fixed: an audit row whose session is bound to something that is not a database engine (a stand-in in tests) is
+  refused and logged, not "committed" to nothing; this was the `SAWarning ... already in a transaction` from
+  `audit.py` in the test suite. Audit rows on a real database were never at risk: each is written on a connection and
+  in a transaction of its own, and a new test checks that one stays when the caller's transaction rolls back. Any
+  SQLAlchemy warning now fails the test suite.
+
 ## 0.7.0 (2026-12-28)
 
 - New: **batch edits over MCP** (0.7). `edit_many` changes several paragraphs (or images) in one call: every entry is
