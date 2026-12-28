@@ -1187,7 +1187,7 @@ def _remove_half_runs(root: Path, doc: str, since: float | None) -> None:
 
 def _drop(root: Path, doc: str, step: str) -> str | None:
     """`dockitchen drop <doc> <step>` as its own command (under auto-sync: its own commit; it inherits the sync lock
-    cancel holds through $DOCKITCHEN_GIT_LOCK); its error, else None."""
+    cancel holds through $DOCKITCHEN_GIT_LOCK, which portable.dockitchen_env sets for it); its error, else None."""
     env = {**os.environ, "DOCKITCHEN_WORKSPACE": str(root)}
     env.pop(PROGRESS_ENV, None)
     p = subprocess.run(portable.dockitchen_cmd("--json", "drop", doc, step), cwd=root,
@@ -1205,38 +1205,15 @@ SYNC_WAIT = 60      # seconds cancel waits for the clone's git sync lock (a comm
 @contextlib.contextmanager
 def _sync_lock(folder: Path, wait: float | None = None):
     """The clone's git sync lock (gitsync.lock's file), waiting at most `wait` seconds: yields whether it is held
-    (True outside git, or when this process already holds it). While held, $DOCKITCHEN_GIT_LOCK names it, so the
-    drops cancel runs go straight in."""
+    (True outside git, or when this thread already holds it). While held, the drops cancel runs are lent it
+    (portable.dockitchen_env), so they go straight in."""
     from dockitchen import gitsync
-    gd = gitsync._run(folder, "rev-parse", "--absolute-git-dir") if folder.is_dir() else None
-    if gd is None or gd.returncode != 0 or not gd.stdout.strip():
+    f = gitsync.lock_file(folder)
+    if f is None:
         yield True
         return
-    f = str(Path(gd.stdout.strip()) / gitsync.LOCK_FILE)
-    if gitsync._held.get(f) or os.environ.get(gitsync.ENV_LOCK) == f:
-        with gitsync.lock(folder):
-            yield True
-        return
-    fh = Path(f).open("a+b")
-    end = time.monotonic() + (SYNC_WAIT if wait is None else wait)
-    got = portable._lock_nb(fh)
-    while not got and time.monotonic() < end:
-        time.sleep(0.05)
-        got = portable._lock_nb(fh)
-    before = os.environ.get(gitsync.ENV_LOCK)
-    if got:
-        gitsync._held[f] = 1
-        os.environ[gitsync.ENV_LOCK] = f
-    try:
+    with gitsync.hold(f, SYNC_WAIT if wait is None else wait) as got:
         yield got
-    finally:
-        if got:
-            gitsync._held[f] = 0
-            if before is None:
-                os.environ.pop(gitsync.ENV_LOCK, None)
-            else:
-                os.environ[gitsync.ENV_LOCK] = before
-        fh.close()              # gives the lock back
 
 
 def _push_ahead(folder: Path, start_head: str | None) -> None:
