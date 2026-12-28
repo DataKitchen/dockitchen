@@ -82,6 +82,54 @@ def test_a_conflict_writes_nothing_and_lists_every_conflict(client):
     assert any(c.get("target") == b and "Mine B." in c["body"] for c in left)
 
 
+def test_a_failed_submit_files_no_comment_so_a_retry_files_it_once(client, monkeypatch):
+    """A comment choice is filed by the job, after the edit lands: a submit that is refused (busy, over budget, no
+    model) files nothing, and sending the batch again files the comment exactly once."""
+    from dockitchen.server.busy import Busy
+    from dockitchen.server.executor import Executor
+    (a, _), (b, _), (c3, _) = paragraphs(client)[:3]
+    base = client.main()
+    client.finish(client.edit(b, "Theirs B.", version=base))
+    real, refused = Executor.submit, []
+
+    def submit_once(self, req):
+        if not refused:
+            refused.append(req.tool)
+            raise Busy({"line": "busy: try again"})
+        return real(self, req)
+    monkeypatch.setattr(Executor, "submit", submit_once)
+    args = dict(version=base, on_conflict={b: "comment"})
+    out = many(client, [(a, "Mine A."), (b, "Mine B."), (c3, "Mine C.")], **args)["structuredContent"]
+    assert refused and "job" not in out, out
+
+    def mine():
+        return [c for c in client.tool("comment_list", doc=DOC)["comments"] if "Mine B." in c["body"]]
+    assert mine() == []
+    r = many(client, [(a, "Mine A."), (b, "Mine B."), (c3, "Mine C.")], **args)
+    out = r["structuredContent"]
+    assert r["isError"] is False and "job" in out and [c["target"] for c in out["comments"]] == [b], out
+    client.finish(out)
+    final = client.text_at(client.main())
+    assert (final[a], final[b], final[c3]) == ("Mine A.", "Theirs B.", "Mine C.")
+    assert len(mine()) == 1 and mine()[0].get("target") == b
+
+
+def test_only_comments_and_takes_file_the_comments_at_once(client):
+    (a, _), (b, _) = paragraphs(client)[:2]
+    base = client.main()
+    client.finish(client.edit(a, "Theirs A.", version=base))
+    client.finish(client.edit(b, "Theirs B.", version=client.main()))
+    head, steps = client.main(), client.steps()
+    out = many(client, [(a, "Mine A."), (b, "Mine B.")], version=base,
+               on_conflict={a: "take", b: "comment"})["structuredContent"]
+    assert "job" not in out and out["taken"] == [a] and out["version"] == head, out
+    [filed] = out["comments"]
+    assert filed["target"] == b and filed["comment"]
+    assert client.steps() == steps
+    left = client.tool("comment_list", doc=DOC)["comments"]
+    assert [c["id"] for c in left if "Mine B." in c["body"]] == [filed["comment"]]
+
+
 def test_take_drops_the_entry_and_all_take_writes_nothing(client):
     (a, _), (b, _) = paragraphs(client)[:2]
     base = client.main()
@@ -117,6 +165,9 @@ def test_a_gone_paragraph_is_a_conflict_with_an_offer(client):
     ([("P", "a"), ("p999", "b")], "p999 is not in the document"),
     ([(f"p{i}", "x") for i in range(1, 52)], "at most 50"),
     ([], "at least one"),
+    ([("h:intro", "x")], "arguments.edits[0].paragraph: only paragraphs (p3) and images (img:name)"),
+    ([("P", "a"), ("t", "x")], "arguments.edits[1].paragraph: only paragraphs (p3) and images (img:name)"),
+    ([("first-paragraph", "x")], "only paragraphs (p3) and images (img:name)"),
 ])
 def test_bad_batches_are_refused(client, entries, says):
     steps, first = client.steps(), paragraphs(client)[0][0]

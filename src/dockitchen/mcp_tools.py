@@ -478,7 +478,9 @@ def _edit_many_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], di
     """One batch edit step (engine/edits.py) for several paragraphs, run as one job. Each entry is checked as `edit`
     checks one; when any conflicts and `on_conflict` has no choice for it, nothing is written and the answer lists
     every such conflict. A choice: `keep` applies the entry anyway, `take` drops it, `comment` files a comment asking
-    for it instead (the next rebuild applies it). Comments are filed only once every conflict has a choice."""
+    for it instead (the next rebuild applies it). Comments are filed only once every conflict has a choice, and by the
+    job after the edit step has run: a submit that is refused, or an edit that fails, files none, so sending the batch
+    again cannot file one twice. A batch with nothing to apply (every entry taken or commented) files them at once."""
     from dockitchen.engine import edits
     doc, base, items = a["doc"], a["version"], a["edits"]
     choices = a.get("on_conflict") or {}
@@ -487,6 +489,9 @@ def _edit_many_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], di
     if len(items) > edits.MAX:
         raise ArgError(f"arguments.edits: at most {edits.MAX} entries, got {len(items)}: split the batch")
     named = [e["paragraph"] for e in items]
+    for i, para in enumerate(named):
+        if not edits.TARGET.fullmatch(para):
+            raise ArgError(f"arguments.edits[{i}].paragraph: only paragraphs (p3) and images (img:name)")
     seen: set[str] = set()
     for i, para in enumerate(named):
         if edits.element_key(para) in seen:
@@ -515,7 +520,7 @@ def _edit_many_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], di
         if c is not None and choices[e["paragraph"]] == "keep" and c["current_text"] is None:
             raise ArgError(f"{e['paragraph']} is gone from the current draft, so there is nothing to keep your text "
                            f"in: use on_conflict comment (or take) for it")
-    apply, taken, filed = [], [], []
+    apply, taken, asks = [], [], []
     for e, c, target in checked:
         choice = choices.get(e["paragraph"]) if c is not None else None
         if choice == "take":
@@ -523,19 +528,27 @@ def _edit_many_plan(a: dict, root: Path, requester) -> tuple[list[list[str]], di
         elif choice == "comment":
             gone = c["current_text"] is None
             where = c["offer"]["comment_on"] if gone else e["paragraph"]
+            asks.append((e["paragraph"], where, conflict_comment(e["paragraph"], e["text"], gone, where)))
+        else:
+            apply.append({"target": target, "text": e["text"]})
+    if not apply:       # nothing else can fail: the comments are filed now, with their ids in the answer
+        filed = []
+        for para, where, body in asks:
             out = run_sync(["comment", "add", doc, "--body-file={file:body.md}", *_opt("target", where)], root,
-                           {"body.md": conflict_comment(e["paragraph"], e["text"], gone, where)}, requester)
+                           {"body.md": body}, requester)
             if "error" in out:
                 raise _Early({**out, **({"comments": filed} if filed else {})})
             cid = (out.get("comment") or {}).get("id") if isinstance(out.get("comment"), dict) else out.get("comment")
-            filed.append({"paragraph": e["paragraph"], "comment": cid, "target": where})
-        else:
-            apply.append({"target": target, "text": e["text"]})
-    told = {**({"taken": taken} if taken else {}), **({"comments": filed} if filed else {})}
-    if not apply:
-        raise _Early({**told, "version": head})
+            filed.append({"paragraph": para, "comment": cid, "target": where})
+        raise _Early({**({"taken": taken} if taken else {}), **({"comments": filed} if filed else {}), "version": head})
+    # the comments are the job's last calls: a job stops at a failed (or stopped) edit, so none is filed without it
+    comment_calls = [["comment", "add", doc, f"--body-file={{file:comment-{n}.md}}", *_opt("target", where)]
+                     for n, (_, where, _) in enumerate(asks, 1)]
+    told = {**({"taken": taken} if taken else {}),
+            **({"comments": [{"paragraph": p, "target": w} for p, w, _ in asks]} if asks else {})}
     return ([["add", doc, "edit", f"--scope={edits.SCOPE}", f"--after={head}", "--body-file={file:edits.yaml}"],
-             _then_run(doc)], {"edits.yaml": edits.dump(apply)}, told)
+             _then_run(doc), *comment_calls],
+            {"edits.yaml": edits.dump(apply), **{f"comment-{n}.md": b for n, (_, _, b) in enumerate(asks, 1)}}, told)
 
 
 def _comments_text(comments: list[dict]) -> str:

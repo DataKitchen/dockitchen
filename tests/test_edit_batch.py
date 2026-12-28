@@ -137,6 +137,20 @@ def test_batch_replay_over_a_changed_draft_stops_naming_each_changed_target(draf
     assert (after["p1"], after["p2"], after["p3"]) == ("Uno.", "Dos.", "Tres.")
 
 
+def test_batch_whose_target_is_gone_stops_and_keep_edit_refuses_clearly(drafted, tmp_path):
+    batch(drafted, tmp_path, [{"target": "p1", "text": "Uno."}, {"target": "p3", "text": "Tres."}])
+    assert drafted("run", DOC, "s002")[0] == 0
+    other = "<text># Title\n\n## Intro\n\n<!-- p:p1 -->\nOne.\n\n<!-- p:p2 -->\nTwo.\n</text>"
+    code, out = drafted("replay", DOC, "s001", "--yes", responses_list=[other])
+    assert code == 1 and "missing-target" in out and "p3" in out, out
+    body = step("s002").body
+    code, out = drafted("keep-edit", DOC, "s002")
+    assert code == 2, out
+    assert "p3" in out and "gone" in out and "edit-to-revise" in out and "drop" in out, out
+    assert "p1" not in out                                           # names the gone entry, not the kept one
+    assert step("s002").body == body                                 # nothing re-pinned
+
+
 def test_batch_cannot_be_retargeted(drafted, tmp_path):
     batch(drafted, tmp_path, [{"target": "p1", "text": "Uno."}, {"target": "p3", "text": "Tres."}])
     code, out = drafted("retarget", DOC, "s002", "p2")
