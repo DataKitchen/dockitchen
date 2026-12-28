@@ -98,9 +98,10 @@ sudo /opt/dockitchen/home/.local/bin/dockitchen serve service install \
 sudo systemctl daemon-reload
 ```
 
-0.7.1's unit has `TimeoutStopSec=150`. A 0.7.1 server's stop waits up to 60 seconds for its running jobs, then stops
-those still running cleanly, and the old unit's 90 seconds may not cover it. With the old unit, systemd can SIGKILL the
-server and its jobs in the middle of that. On macOS the launchd unit gets `ExitTimeOut` 150 in the same way.
+0.7.1's unit has `TimeoutStopSec=150`. Under systemd a 0.7.1 server's stop waits up to 60 seconds for its running jobs,
+then stops those still running cleanly, and the old unit's 90 seconds may not cover it. With the old unit, systemd can
+SIGKILL the server and its jobs in the middle of that. Nothing changes on macOS: under launchd a running job goes on in
+its own process through a restart, as before.
 
 ## From 0.4.0
 
@@ -178,10 +179,11 @@ sudo journalctl -u dockitchen-team.service -n 20
 The start runs the database upgrades the release brings (0.5.0: 0010, the drain mark, and 0011, the Welcome setting
 on each account; 0.6.2: 0012, each person's favorite voice; 0.7.0: 0013, each person's Slack member ID), clears the drain mark left from step 1 (and logs that it did), and ends with
 `ready team 8080`. The queued jobs then start. After a drain no job is running. If one is (you skipped the drain, or
-it ended with jobs still running), the stop waits up to 60 seconds for it, then stops it. A job stopped that way
+it ended with jobs still running), a systemd stop waits up to 60 seconds for it, then stops it. A job stopped that way
 runs again from the start after the restart. One that had already committed a step is marked lost instead, with its
-commit kept. Before 0.7.1, systemd killed a running job mid-write at the stop. After an upgrade to 0.5.0, everyone
-with an account sees the Welcome screen once.
+commit kept. Before 0.7.1, systemd killed a running job mid-write at the stop. On macOS (launchd) a running job goes
+on in its own process and the new server picks it up. After an upgrade to 0.5.0, everyone with an account sees the
+Welcome screen once.
 
 ## 5. Check it
 

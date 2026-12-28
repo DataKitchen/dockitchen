@@ -234,8 +234,9 @@ SSL_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
                "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
                "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384")
 GRACEFUL_SHUTDOWN_S = 10    # open SSE streams (MCP, live updates) would otherwise hold a shutdown forever
-# How long a stop waits for running jobs to end before it stops them (0.7.1, Executor.stop_jobs): a stopped job runs
-# again from the start on the next start, unless it had committed. A second SIGTERM or Ctrl-C stops them at once.
+# How long a stop under systemd waits for running jobs to end before it stops them (0.7.1, stops_jobs, Executor.stop_jobs):
+# a stopped job runs again from the start on the next start, unless it had committed. A second SIGTERM stops them at
+# once.
 # DOCKITCHEN_STOP_JOBS_S changes it (tests).
 STOP_JOBS_S = 60.0
 # The longest a stop may take once SIGTERM (or SIGINT) arrives: the connections' wait (10 s), the executor's last pass,
@@ -284,8 +285,8 @@ def create_app(cfg: config_mod.ServerConfig, *, executor: Executor, keys: Keys,
             _hang_hook()
             web.stop(app)
             executor.stop()
-            if not cfg.laptop:      # under systemd, what is left when serve exits is SIGKILLed; `dockitchen start`
-                executor.stop_jobs(_stop_jobs_s())     # leaves its jobs running (it waits only 15 s for serve)
+            if stops_jobs():        # under systemd, what is left when serve exits is SIGKILLed
+                executor.stop_jobs(_stop_jobs_s())
 
     app = FastAPI(title="DocKitchen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan, dependencies=[Depends(gate.require_csrf)])
@@ -375,6 +376,24 @@ def _hang_hook() -> None:
     can check that STOP_LIMIT_S cuts it off."""
     if os.environ.get("DOCKITCHEN_TEST_HANG_ON_STOP") == "1":
         time.sleep(3600)
+
+
+def stops_jobs(environ=os.environ) -> bool:
+    """Does a stop wait for the running jobs and then stop them (0.7.1)? Under systemd, yes: the unit's KillMode=mixed
+    SIGKILLs whatever is left once serve exits, so a job left running would die mid-write. Anywhere else (a terminal,
+    launchd, `dockitchen start`) the workers, each in a process group of its own, outlive serve and the next start
+    adopts them, as before. Told by $INVOCATION_ID, which systemd sets for a unit's processes, and serve's parent being
+    systemd itself (a unit's ExecStart runs it directly; a shell started from a unit is not that). DOCKITCHEN_STOP_JOBS
+    =1 or 0 says it outright."""
+    said = environ.get("DOCKITCHEN_STOP_JOBS")
+    if said in ("0", "1"):
+        return said == "1"
+    if not environ.get("INVOCATION_ID"):
+        return False
+    try:
+        return Path(f"/proc/{os.getppid()}/comm").read_text().strip() == "systemd"
+    except OSError:
+        return False
 
 
 def _stop_jobs_s() -> float:

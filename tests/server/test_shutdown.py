@@ -100,17 +100,24 @@ def test_the_systemd_unit_sends_sigterm_to_serve_alone(tmp_path):
 
 
 def test_the_systemd_unit_gives_the_stop_time_to_wait_for_jobs(tmp_path):
-    """0.7.1: systemd's SIGKILL (TimeoutStopSec) and launchd's (ExitTimeOut) never come before serve's own bound, which
-    covers the wait for running jobs."""
-    import plistlib
-
+    """0.7.1: systemd's SIGKILL (TimeoutStopSec) never comes before serve's own bound, which covers the wait for
+    running jobs."""
     from dockitchen import server
     cfg = ServerConfig(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     unit = service.render_systemd(cfg, tmp_path / "venv", tmp_path / "c.yaml").splitlines()
     assert f"TimeoutStopSec={service.TIMEOUT_STOP_S}" in unit
     assert service.TIMEOUT_STOP_S > server.STOP_LIMIT_S > server.STOP_JOBS_S + server.GRACEFUL_SHUTDOWN_S + 20
-    plist = plistlib.loads(service.render_launchd(cfg, tmp_path / "venv", tmp_path / "c.yaml"))
-    assert plist["ExitTimeOut"] == service.TIMEOUT_STOP_S
+
+
+def test_only_a_server_systemd_runs_stops_its_jobs():
+    """Under systemd ($INVOCATION_ID, and systemd itself as serve's parent) a stop waits for the jobs, then stops
+    them; in a terminal, under launchd or `dockitchen start` the workers outlive serve and the next start adopts them,
+    as before. DOCKITCHEN_STOP_JOBS says it outright."""
+    from dockitchen import server
+    assert server.stops_jobs({}) is False
+    assert server.stops_jobs({"INVOCATION_ID": "0f1e2d"}) is False        # pytest is not systemd
+    assert server.stops_jobs({"DOCKITCHEN_STOP_JOBS": "1"}) is True
+    assert server.stops_jobs({"DOCKITCHEN_STOP_JOBS": "0", "INVOCATION_ID": "0f1e2d"}) is False
 
 
 # In serve (and so in its workers and their calls, which get PYTHONPATH from it): the workers' allowlisted environment
@@ -181,10 +188,11 @@ def _job_procs(job: str) -> list[psutil.Process]:
 
 
 def test_sigterm_stops_a_running_job_cleanly_before_serve_exits(tmp_path):
-    """0.7.1: with KillMode=mixed, whatever is left when serve exits gets systemd's SIGKILL, mid-write. Serve now waits
-    for its running jobs (DOCKITCHEN_STOP_JOBS_S here, 60 s in production), then stops each with its calls and settles
-    it while its database is up: one that made no commit is queued again, so it runs on the next start."""
-    f, env, blocked = _served_job(tmp_path, {"DOCKITCHEN_STOP_JOBS_S": "2"})
+    """0.7.1: with KillMode=mixed, whatever is left when serve exits gets systemd's SIGKILL, mid-write. Serve under
+    systemd (DOCKITCHEN_STOP_JOBS=1 stands for it here) now waits for its running jobs (DOCKITCHEN_STOP_JOBS_S here,
+    60 s in production), then stops each with its calls and settles it while its database is up: one that made no
+    commit is queued again, so it runs on the next start."""
+    f, env, blocked = _served_job(tmp_path, {"DOCKITCHEN_STOP_JOBS": "1", "DOCKITCHEN_STOP_JOBS_S": "2"})
     with serve_proc.running(tmp_path / "srv", f.root, env=env) as srv:
         job = _start_draft(srv, "alpha")
         _wait_for(blocked)
@@ -207,7 +215,8 @@ def test_sigterm_stops_a_running_job_cleanly_before_serve_exits(tmp_path):
 def test_sigterm_waits_for_a_job_that_ends_in_time(tmp_path):
     import threading
     release = tmp_path / "release"
-    f, env, blocked = _served_job(tmp_path, {"DOCKITCHEN_STOP_JOBS_S": "60", "JOB_TEST_RELEASE": str(release)})
+    f, env, blocked = _served_job(tmp_path, {"DOCKITCHEN_STOP_JOBS": "1", "DOCKITCHEN_STOP_JOBS_S": "60",
+                                             "JOB_TEST_RELEASE": str(release)})
     with serve_proc.running(tmp_path / "srv", f.root, env=env) as srv:
         job = _start_draft(srv, "alpha")
         _wait_for(blocked)

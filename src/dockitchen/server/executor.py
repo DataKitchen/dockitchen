@@ -4,10 +4,9 @@ backend pauses and claims queued rows up to the caps, starting each as an ordina
 A row's states: `queued` -> `running` -> `done` | `failed` | `cancelled` | `lost`. A job that ends on a usage limit
 (exit 75) pauses its backend until the limit lifts and goes back to `queued` with its place (`created`) kept, so it is
 the first the backend's queue claims again. One live (queued or running) row per document; a second request gets
-`Busy`. The workers are detached processes. A stop of the server (`stop_jobs`, 0.7.1) waits a while for the running
-ones to end, then stops those still running and settles them: one that made no commit is queued again, one that did
-is `lost` with its commit kept. A worker that outlives its server anyway (a crash, a kill) is adopted by the next
-start's `reconcile`, or settled there when it died meanwhile."""
+`Busy`. The workers are detached processes: a restart of the server leaves them running, and `reconcile` adopts them,
+or settles the ones that died meanwhile. Under systemd, which kills what serve leaves behind, a stop instead waits a
+while for the running ones to end, then stops those still running and settles them (`stop_jobs`, 0.7.1)."""
 from __future__ import annotations
 
 import logging
@@ -971,7 +970,7 @@ class Executor:
 
     def stop(self, drain: bool = True) -> None:
         """Stop the thread. `drain`: let the pass it is in finish (up to 60 s) and claim nothing more; otherwise wait
-        only a moment. The workers are detached and are left running: `stop_jobs` stops them on a server stop."""
+        only a moment. The workers are detached and are left running (`stop_jobs` stops them, under systemd)."""
         self._stop.set()
         t = self._thread
         if t is not None and t.is_alive() and t is not threading.current_thread():

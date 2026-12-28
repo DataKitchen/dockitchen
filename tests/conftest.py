@@ -8,8 +8,8 @@ import yaml
 # `publish: agents_live: false` it makes drafts only. The suite's publishes stand for a person's (the app's button
 # sets this for its jobs); the tests of the agent's path take it away (tests/test_agent_live_publish.py). Set at import, so session fixtures that publish see it too.
 os.environ.setdefault("DOCKITCHEN_PERSON_ASKED", "1")
-# A server's stop waits up to 60 s for its running jobs (0.7.1); the suite stops servers with jobs still running, so
-# its servers wait 3 s. tests/server/test_shutdown.py sets its own.
+# Under systemd a server's stop waits up to 60 s for its running jobs (0.7.1). Should a CI runner look like systemd,
+# the suite's servers, stopped with jobs still running, wait 3 s. tests/server/test_shutdown.py sets its own.
 os.environ.setdefault("DOCKITCHEN_STOP_JOBS_S", "3")
 
 # The Welcome screen (Task 48d) opens over the first page a new account loads, which would cover every browser test's

@@ -10,10 +10,11 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   60 seconds for the running jobs to end, then stops those still running (SIGTERM to each job's whole process tree,
   SIGKILL after 10 s) and settles them while the database is still up. A job that made no commit has what it left half
   done dropped and is queued again, so it runs from the start after the restart. One that committed is marked lost,
-  with its commit kept. A second SIGTERM or Ctrl-C stops the jobs at once. Serve's own stop limit goes from 80 to 120 s.
-  `serve service install` now writes `TimeoutStopSec=150` (launchd: `ExitTimeOut` 150), so systemd's SIGKILL never comes
-  first. Reinstall the unit to get it (docs/server/upgrade.md, "Upgrading to 0.7.1"). `dockitchen start` (laptop mode)
-  still leaves a running job going in its own process.
+  with its commit kept. A second SIGTERM stops the jobs at once. This happens only under systemd (`$INVOCATION_ID`, and
+  systemd itself as serve's parent; `DOCKITCHEN_STOP_JOBS=1` or `0` says it outright). In a terminal, under launchd, or
+  under `dockitchen start`, a running job still goes on in its own process and the next start adopts it. Serve's own stop
+  limit goes from 80 to 120 s. `serve service install` now writes `TimeoutStopSec=150`, so systemd's SIGKILL never comes
+  first. Reinstall the unit to get it (docs/server/upgrade.md, "Upgrading to 0.7.1").
 - Fixed: on a server whose proxy variable is set (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`), a publish that cannot reach
   its destination directly failed with only "timed out", "Connection refused" or "cannot resolve <host>". Since 0.7 a
   server never sends a publish through a proxy. The error now says the variable is set and not used, and points to

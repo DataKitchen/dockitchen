@@ -25,8 +25,8 @@ UNIT_DIR_ENV = "DOCKITCHEN_UNIT_DIR"
 SYSTEM_UNIT_DIR = Path("/etc/systemd/system")
 ENV_DIR = Path("/etc/dockitchen")
 LABEL_PREFIX = "io.dockitchen.dockitchen-"
-# How long systemd (TimeoutStopSec) and launchd (ExitTimeOut) let a stop take before they SIGKILL what is left: above
-# serve's own bound (server.STOP_LIMIT_S, 120 s), which covers the wait for running jobs (0.7.1).
+# How long systemd (TimeoutStopSec) lets a stop take before it SIGKILLs what is left: above serve's own bound
+# (server.STOP_LIMIT_S, 120 s), which covers the wait for running jobs (0.7.1).
 TIMEOUT_STOP_S = 150
 EXIT_REFUSED = 2                    # run()'s exit for a refusal, which a restart cannot fix (no owner, port taken, ...)
 
@@ -109,7 +109,6 @@ def render_launchd(cfg: config_mod.ServerConfig, venv: Path, config: Path) -> by
              "RunAtLoad": True,
              "KeepAlive": {"SuccessfulExit": False},            # restart after a crash, not after a clean stop
              "ThrottleInterval": 5,
-             "ExitTimeOut": TIMEOUT_STOP_S,        # launchd's default (20 s) would SIGKILL a stop waiting for jobs
              "StandardOutPath": str(cfg.state_dir / "serve.log"), "StandardErrorPath": str(cfg.state_dir / "serve.log")}
     return plistlib.dumps(plist)
 
