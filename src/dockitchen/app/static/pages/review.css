@@ -1,0 +1,14 @@
+/* Human review before publishing (0.7, review.js): the Publish box's section and the Documents page's list. */
+.pubpanel .hr { border: 1px solid var(--amber, #b7791f); border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; }
+.pubpanel .hr h3 { margin: 0 0 6px; font-size: 14px; }
+.pubpanel .hr .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.pubpanel .hr-f { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.pubpanel .hr-f textarea { min-height: 64px; }
+.pubpanel .hr-state { margin: 4px 0; }
+.pubpanel .hr-accepted { color: var(--ok, #2f855a); }
+.pubpanel .hr-changes, .pubpanel .hr-needed, .pubpanel .hr-waiting { color: var(--amber, #b7791f); }
+.pubpanel .hr-note { margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--line, #ccc); white-space: pre-wrap; }
+.hr-waitlist { margin: 0 0 14px; }
+.hr-waitlist h2 { display: flex; align-items: center; gap: 8px; }
+.hr-waitlist .hr-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line, #e2e2e2); }
+.hr-waitlist .hr-row .what { flex: 1; }

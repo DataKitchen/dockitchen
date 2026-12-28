@@ -13,7 +13,7 @@ The table is the server's own `tools/list`, written by `scripts/build_mcp_docs.p
 requires its `version`; see [Document versions](#document-versions).
 
 <!-- BEGIN tools: written by scripts/build_mcp_docs.py from the server's tools/list; do not edit by hand -->
-It has 38 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
+It has 42 tools. An argument with no "(optional)" is required. "Reads only" is the tool's `readOnlyHint`. The last column says how the tool answers: at once, or by starting a [background job](#background-jobs).
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |
@@ -45,6 +45,10 @@ It has 38 tools. An argument with no "(optional)" is required. "Reads only" is t
 | `unpublish` | Take the document off a destination; its file is kept (a website page gets draft: true). | `doc`, `target`, `head` (optional) | no | starts a job |
 | `request_pack` | Ask for a content pack (reviewers, voices, templates as Markdown and YAML) to be added, updated or removed. | `action`, `pack`, `ref` (optional), `name` (optional) | no | at once |
 | `comment_add` | Comment on a document (or a request: someone is asked to act). | `doc`, `body`, `step` (optional), `target` (optional), `quote` (optional), `request` (optional), `assign` (optional), `due` (optional) | no | at once |
+| `request_review` | Ask a person to review the document before it is published live to a destination. | `doc`, `reviewer`, `to`, `due` (optional), `note` (optional), `settings` (optional) | no | at once |
+| `reviews_waiting` | The review requests waiting for the user (for_you) and those the user asked (asked_by_you): document, destination, who asked, who reviews, due date. | none | yes | at once |
+| `review_cancel` | Cancel a review request the user asked: the post is no longer held for it. | `doc`, `id` | no | at once |
+| `review_move` | Ask someone else to do a review the user asked for (the request stays open). | `doc`, `id`, `reviewer` | no | at once |
 | `comment_list` | List comments: open ones by default. | `doc` (optional), `all` (optional), `resolved` (optional), `assigned_to` (optional), `requests` (optional) | yes | at once |
 | `comment_reply` | Reply to a comment. | `doc`, `id`, `body`, `version` (optional) | no | at once |
 | `comment_resolve` | Mark a comment resolved. | `doc`, `id`, `note` (optional), `outcome` (optional), `version` (optional) | no | at once |
@@ -115,7 +119,7 @@ or deleted, nor can your own account) and the same audit row naming you and the 
 user id or its email.
 
 <!-- BEGIN admin tools: written by scripts/build_mcp_docs.py from server/mcp_admin.py; do not edit by hand -->
-An admin's `tools/list` adds these 4, so an admin sees 42 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
+An admin's `tools/list` adds these 4, so an admin sees 46 tools. Everyone else sees none of them, and calling one is refused and audited as `denied`.
 
 | Tool | What it does | Arguments | Reads only | Answers |
 | --- | --- | --- | --- | --- |

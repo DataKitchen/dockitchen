@@ -314,6 +314,10 @@
       group('Publish', [
         ['`request_publish`', 'Publish a step to a destination, live unless its settings say `draft: true`; recorded as the agent\'s, for you, and a live one in the audit log. With `publish: agents_live: false` it makes a draft only, and is refused for `draft: false`, a destination that cannot hold a draft, or a post that is live. On this server it runs at once, as a job.', '`doc`, `version`, then optional `target`, `step`, `settings`'],
         ['`unpublish`', 'Take the document off a destination that can unpublish, a live post too; its file is kept. With `publish: agents_live: false`, only a draft an agent published. A job.', '`doc`, `target`, then optional `head`'],
+        ['`request_review`', 'Ask a person (not you) to review the document before it goes live to a destination. Nobody publishes it live until they accept it in the web app or you cancel. At once.', '`doc`, `reviewer`, `to`, then optional `due`, `note`, `settings`'],
+        ['`reviews_waiting`', 'The review requests waiting for you, and the ones you asked. At once.', 'none'],
+        ['`review_cancel`', 'Cancel a review request you asked. At once.', '`doc`, `id`'],
+        ['`review_move`', 'Ask someone else to do a review you asked for. At once.', '`doc`, `id`, `reviewer`'],
         ['`request_pack`', 'Ask for a pack (reviewers, voices, templates) to be added, updated or removed. Nothing changes until a person approves it on the Packs page (Settings, Packs). At once.', '`action` (add, update or remove), `pack`, then optional `ref`, `name`'],
       ]);
       group('Comments and claims', [

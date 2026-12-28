@@ -141,6 +141,17 @@ for the MCP. `--single-user` is one person on their own computer; without it the
   <!-- claim: server-agents-live-recorded -->
 - `publish: agents_live: false` in the server config or the workspace file limits agents to drafts: a live publish, or taking a live post down, then
   needs a person in the web app, and the refusal is in the audit log. <!-- claim: server-agents-live-switch -->
+- A human review (0.7) narrows who can publish a post live on a team server. While a review request is open, nobody
+  publishes the post live, from the app or the MCP, until the reviewer accepts or the person who asked cancels; a
+  destination with `requires_acceptance: true` always needs a yes. A yes is given only by a signed-in person in the web
+  app who did not ask for it, never over MCP, and covers one version's text, images, title and publish settings for one
+  destination. Each request, answer, cancel and move, and each publish it holds back, is in the audit log
+  (`review_requested`, `review_accepted`, `review_changes_asked`, `review_cancelled`, `review_moved`,
+  `publish_refused`, with `waits_for`; `review_refused` for an answer refused). A laptop or single-user server, the CLI
+  without a server, the GitHub Action's queue (`publish --pending` off a server) and real drafts are not held, and off
+  a team server nobody can answer a review. Someone with push access to the workspace repo can still hand-write a
+  `human-review` step or turn `requires_acceptance` off; git history shows who did.
+  <!-- claim: server-human-review-hold -->
 
 A limit: a queued publish request (a file in a document's `publish_requests/`) names the person its agent acted for
 (`asked_by_agent.for`) itself, and nothing checks it, so it can name anyone. That holds on a laptop and in CI only: a

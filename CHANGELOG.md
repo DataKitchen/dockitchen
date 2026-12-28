@@ -4,6 +4,33 @@ The release commit (`release: <version>`) carries each release's notes; this fil
 
 ## Unreleased
 
+- New: **human review before publishing** (0.7). On a team server, **Ask for a review…** in the Publish box (or MCP
+  `request_review`) asks one person to read a post before it goes live; until they accept or the asker cancels, nobody
+  publishes it live, from the app or MCP (a draft still goes). The reviewer finds it under **Waiting for you** on the
+  Documents page (with a count) and in a Slack message that tags them by the Slack member ID they set in Settings (an
+  admin can set it too), and answers **Accept**, **Accept and publish** or **Ask for changes** (the note becomes a
+  comment on the draft); anyone signed in may answer except the asker, only in the web app. The answer is a
+  `human-review` step on the canvas (a dashed box while it waits); a yes covers the version read, its images, title and
+  publish settings for one destination, and a later change, or a replay, needs a new one. A destination file may set
+  `requires_acceptance: true` to need a yes for every live publish. New `dockitchen human-review`, `comment add
+  --review`, `comment list --reviews`, MCP `reviews_waiting`, `review_cancel`, `review_move` (no accept over MCP), audit
+  rows `review_*` and `publish_refused`, and the `account.slack_id` column. Without a request or the setting, publishing
+  is unchanged.
+- Fixed: **human review review fixes** (0.7). `draft: true` to a destination that never drafts (a `publishers:`
+  function without `DRAFTS = True`) is held like a live publish; only the latest answer for a destination and version
+  counts, so a later Ask for changes takes back an earlier yes; nobody can accept or ask for changes off a team server,
+  and a single-user server is treated like a laptop (no review, the same `requires_acceptance` warning); after a plain
+  Accept a publish with no settings, or only `draft: false`, goes out with the request's settings underneath (app,
+  CLI and MCP); MCP `rebuild` and a revert never touch a review request; a queued request's run checks the review; an
+  answer takes the document's job lock; a request file that does not read holds the publish; the app's held Publish
+  writes `publish_refused` (with `waits_for`) and a refused answer `review_refused`; the comment child gets only the
+  secrets of rules that hear requests, mentions or review events. In the web app, the reviewer's answer covers the
+  version they opened ("The post changed since you opened it. Read it again."), "Human review needed" shows for the
+  first destination that needs a yes (and the ask form starts on it), the reviewer reads "asked you to review", sees one
+  line instead of every destination crossed out, and Slack names the post's title.
+- Fixed: **Slack messages from a team server** (0.7). A request or mention made in the web app or over MCP now reaches
+  the workspace's `notify:` rules: the `comment` command's child gets those rules' secrets (it had none of the server's
+  variables, so nothing was sent).
 - Fixed: **pack voices can be picked** (0.7). `new --voice`, `add draft --voice`, a favorite voice, MCP
   `new_document` and `draft`, the New document page and a branch version's voice in the app take an installed pack's
   voice (`<pack>:writers/<name>`) as well as `writers/<name>`. A picked pack voice is copied into the document's

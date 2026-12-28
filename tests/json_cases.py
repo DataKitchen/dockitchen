@@ -48,10 +48,9 @@ UNSET = ("DOCKITCHEN_REQUESTED_BY", "GIT_DIR", "DOCKITCHEN_SYNC", "DOCKITCHEN_NO
 
 
 def run_json(argv: list[str], env: dict | None = None, cwd: Path | None = None) -> tuple[int, str, str]:
-    """`python -m dockitchen <argv>` in a child process with os.environ (plus `env`): (exit code, stdout, stderr)."""
-    full = {**os.environ, **(env or {})}
-    for k in UNSET:
-        full.pop(k, None)
+    """`python -m dockitchen <argv>` in a child process with os.environ (plus `env`): (exit code, stdout, stderr). The
+    UNSET names are taken out of os.environ's part only: a case that needs one puts it in `env` itself."""
+    full = {**{k: v for k, v in os.environ.items() if k not in UNSET}, **(env or {})}
     p = subprocess.run([sys.executable, "-m", "dockitchen", *[str(a) for a in argv]], cwd=cwd, env=full,
                        capture_output=True, text=True, encoding="utf-8")
     return p.returncode, p.stdout, p.stderr
@@ -585,6 +584,21 @@ def _comment_reopen_case(f: Fixture) -> list[str]:
     cid = add_comment(f)
     _json(["comment", "resolve", DOC, cid], f)
     return ["comment", "reopen", DOC, cid, "--hint", "Keep the first sentence.", "--json"]
+
+def _human_review_case(f: Fixture) -> list[str]:
+    """0.7: sam asks pat for a review of `blog`, and pat (the case's person) accepts the version read, as the web app
+    on a team server runs it (off one nobody answers). It makes a step, so the step line and `path` follow."""
+    out = _must(["comment", "add", DOC, "--body", "Please read it.", "--request", "--assign", "pat", "--review",
+                 "--to", "blog", "--set", "slug=alpha", "--json"], {**f.env, "DOCKITCHEN_USER": "sam"}, f.root)
+    cid = json.loads(out)["comment"]["id"]
+    # a team server's child: neither laptop nor single-user, whatever a server another test started left in os.environ
+    f.env.update({"DOCKITCHEN_SERVER": "1", "DOCKITCHEN_REQUESTED_BY": "Pat <pat@example.org> (app)",
+                  "DOCKITCHEN_LAPTOP": "", "DOCKITCHEN_SINGLE_USER": ""})
+    return ["human-review", DOC, cid, "accept", "--version", "s001", "--json"]
+
+
+CASES["human-review"] = _human_review_case
+
 
 def _claims_case(f: Fixture) -> list[str]:
     _json(["claim", DOC, "--note", "Rewriting the intro."], f)

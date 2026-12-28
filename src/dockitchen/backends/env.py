@@ -31,6 +31,7 @@ TUNING = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DOCKITCHEN_CACHE", "DOCKITCHEN_T
           "DOCKITCHEN_AGENTS_LIVE",                            # the config's publish.agents_live (live_gate.py)
           "DOCKITCHEN_PUBLISH_SECRET_HOSTS", "DOCKITCHEN_PUBLISH_ALLOW_PRIVATE",      # publish.secrets, allow_private_hosts (net.py)
           "DOCKITCHEN_SITE_OUT", "DOCKITCHEN_PUBLIC_URL", "DOCKITCHEN_LAPTOP",  # laptop mode's demo site (local_site.py)
+          "DOCKITCHEN_SINGLE_USER",         # a single-user server: no human review there (human_review.py)
           "DOCKITCHEN_PLUGINS_ALLOW",       # the config's plugins: allow: (plugins/allow.py)
           "DOCKITCHEN_PACKS_ALLOW_URLS",    # the config's packs: allow_urls: (packs/pull.py)
           "DOCKITCHEN_PUBLIC_INDEX",        # the config's packs: public_index: (packs/index.py)

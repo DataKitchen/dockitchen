@@ -7,6 +7,8 @@
     POST /api/me/voice      {voice: "writers/<name>" | null} -> {voice}: set or clear the favorite (0.6.2). A document
                             the person starts without picking a voice is written in it, unless its template locks
                             its voice. A voice that is not in the workspace is a 400.
+    GET  /api/me/slack      {slack_id, account, team}: the person's Slack member ID (0.7), null for none.
+    POST /api/me/slack      {slack_id: "U012AB3CD" | null} -> {slack_id}: a review request then tags them in Slack.
 
 `GET /api/workspace` carries `welcome` (true: show it), read by `static/pages/welcome.js` when a page loads. Nobody is
 welcomed without a signed-in account, nor while an account must change its password (no app page loads then anyway).
@@ -70,3 +72,37 @@ def set_voice(req: Request) -> dict:
     with db.session() as s:
         s.execute(update(Account).where(Account.id == req.account.id).values(voice=voice))
     return {"voice": voice}
+
+
+def _slack_id(body) -> str | None:
+    """A Slack member ID (U012AB3CD) or None to clear it; anything else is a 400."""
+    from dockitchen import notify
+    if not isinstance(body, dict) or "slack_id" not in body:
+        raise ApiError(400, "slack_id is a Slack member ID (like U012AB3CD), or null for none")
+    value = body["slack_id"]
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str) or not notify.SLACK_ID.fullmatch(value.strip().upper()):
+        raise ApiError(400, "A Slack member ID looks like U012AB3CD: in Slack, open your profile, choose the three dots "
+                            "and Copy member ID.")
+    return value.strip().upper()
+
+
+@route("GET", "/api/me/slack")
+def get_slack(req: Request) -> dict:
+    """{slack_id, account}: the signed-in person's Slack member ID (0.7), so a review request tags them in Slack."""
+    cfg = getattr(req.server, "cfg", None)
+    return {"slack_id": (getattr(req.account, "slack_id", None) or None) if req.account is not None else None,
+            "account": req.account is not None,
+            # a team's server shows the field; one person (a laptop, --single-user) has nobody to be tagged by
+            "team": not (getattr(cfg, "laptop", False) or getattr(cfg, "single_user", False))}
+
+
+@route("POST", "/api/me/slack")
+def set_slack(req: Request) -> dict:
+    if req.account is None:
+        raise ApiError(403, "a Slack member ID belongs to a signed-in server account")
+    value = _slack_id(req.body)
+    with db.session() as s:
+        s.execute(update(Account).where(Account.id == req.account.id).values(slack_id=value))
+    return {"slack_id": value}

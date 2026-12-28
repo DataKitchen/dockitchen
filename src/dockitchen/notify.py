@@ -46,7 +46,12 @@ EVENTS = ("request", "mention", "publish", "publish_failed",
           # a server's clone could not push, or could not rebase onto its remote (0.5.2)
           "git_sync_failed",
           # a server's job took a published document off its destination (0.5.2)
-          "unpublished")
+          "unpublished",
+          # a human review before publishing (0.7, human_review.py): asked, accepted, changes asked for
+          "review_requested", "review_accepted", "review_changes")
+REVIEW_EVENTS = ("review_requested", "review_accepted", "review_changes")
+SLACK_ID = re.compile(r"^[UW][A-Z0-9]{2,20}$")      # a Slack member ID (U012AB3CD), the only thing tagged
+TAG = "\ue000"         # where a review event's line tags its person (review_payload)
 KINDS = ("slack", "webhook")       # the bundled notifiers; a rule may also name an installed one (kinds())
 PLUGIN_GROUP = "dockitchen.plugins"     # registry.GROUP
 KIND_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")      # a well-formed notifier (plugin) name
@@ -77,7 +82,8 @@ class SlackNotifier:
     name = "slack"
 
     def body(self, event: str, payload: dict) -> dict:
-        return {"text": _slack_text(payload["text"])}
+        tagged = payload.get("slack_text")      # a review event's text with its person tagged (<@U...>), made safe
+        return {"text": tagged if isinstance(tagged, str) and tagged else _slack_text(payload["text"])}
 
 
 class WebhookNotifier:
@@ -280,7 +286,7 @@ def text_for(event: str, payload: dict) -> str:
         return (f"DocKitchen: publishing {doc} to {p.get('target')} failed: "
                 f"{scrub_error(_one_line(p.get('error'), MAX_ERROR))}")
     if event in ("subscription_expiring", "join_request", "join_requests_closed", "ci", "job_failed",
-                 "job_waiting", "git_sync_failed"):
+                 "job_waiting", "git_sync_failed", *REVIEW_EVENTS):
         return _one_line(payload.get("text"), 400)
     raise ValueError(f"unknown event {event!r}")
 
@@ -298,6 +304,22 @@ def payload(event: str, doc: str, step: Optional[str], by: Optional[str], *, com
             extra["publish"]["error"] = scrub_error(str(extra["publish"]["error"]))
     out["text"] = text_for(event, {**out, **extra})
     return {**out, **extra}
+
+
+def review_payload(event: str, doc: str, c, text: str, *, tagged: Optional[str] = None,
+                   slack_id: Optional[str] = None, url: Optional[str] = None) -> dict:
+    """A review event's payload: `text` names the person. With `tagged` (the same line with TAG where the person is
+    tagged) and `slack_id` (a member ID, SLACK_ID), `slack_text` is that line with them tagged (`<@U...>`) and every
+    other character escaped as Slack wants. Without an ID, Slack gets `text`, naming them in plain words."""
+    body = c.to_dict() if hasattr(c, "to_dict") else dict(c or {})
+    out = {"event": event, "doc": doc, "step": body.get("step"), "by": body.get("author"), "text": text,
+           "comment": {k: body.get(k) for k in ("id", "kind", "body", "assignees", "mentions")},
+           "review": {k: (body.get("review") or {}).get(k) for k in ("to", "answer", "step")}}
+    if url:
+        out["url"] = url
+    if tagged and TAG in tagged and slack_id and SLACK_ID.fullmatch(slack_id):
+        out["slack_text"] = _slack_text(tagged).replace(TAG, f"<@{slack_id}>")
+    return out
 
 
 # -- sending --------------------------------------------------------------------------------------------------------
@@ -367,13 +389,43 @@ def _post(url: str, body: dict) -> None:
         raise _Refused(f"answered {status}")
 
 
+def secrets_env(root) -> dict[str, str]:
+    """{secret name: its value} for the workspace's notify rules whose secret this process has (the environment, then
+    the keychain): what a server hands the child that runs a `comment` command, so a request or a mention it makes is
+    sent (0.7: before, the child had none of the server's variables, so a team server never sent them). Only the
+    secrets of the rules a comment command can set off (they hear `request`, `mention` or a review event), nothing
+    else; {} when the workspace file does not load. Never raises."""
+    from dockitchen import keys, workspace
+    out: dict[str, str] = {}
+    try:
+        rules = workspace.settings(root).notify
+    except Exception:  # noqa: BLE001
+        return out
+    for r in rules:
+        if not any(listens(r, e) for e in ("request", "mention", *REVIEW_EVENTS)):
+            continue
+        try:
+            value = keys.get(r.secret) if SECRET_RE.match(r.secret or "") else None
+        except Exception:  # noqa: BLE001
+            value = None
+        if value:
+            out[r.secret] = value
+    return out
+
+
+def listens(rule: Rule, event: str) -> bool:
+    """Does `rule` hear `event`? A rule that hears `request` hears a review request's events too (0.7): a workspace
+    that tells Slack about requests is told about review requests and their answers without changing its file."""
+    return event in rule.on or (event in REVIEW_EVENTS and "request" in rule.on)
+
+
 def send(event: str, payload: dict) -> list[str]:
     """Send `event` to every rule whose `on` has it; the failures, each also a warning. Never raises."""
     failures: list[str] = []
     try:
         if off():
             return failures
-        rules = [r for r in _rules() if event in r.on]
+        rules = [r for r in _rules() if listens(r, event)]
     except Exception as e:  # noqa: BLE001 - a notification never stops a command
         rules = []
         failures.append(f"notifications not sent: {type(e).__name__}")
@@ -404,7 +456,7 @@ def send_to(rules, event: str, payload: dict) -> list[str]:
     failures: list[str] = []
     from dockitchen import jsonout, keys
     text = payload.get("text") or text_for(event, payload)
-    for r in (r for r in rules if event in r.on):
+    for r in (r for r in rules if listens(r, event)):
         url = None
         try:
             if off():
@@ -425,7 +477,12 @@ def comment_events(doc: str, c) -> list[str]:
     """After a comment is saved: `request` for a request, `mention` when the body names someone with @."""
     out: list[str] = []
     body = c.to_dict()
-    if c.kind == "request":
+    if c.kind == "request" and getattr(c, "review", None):     # a review request: its own event (human_review.py)
+        if os.environ.get("DOCKITCHEN_SERVER") != "1":          # a server sends it itself, with the reviewer tagged
+            from dockitchen import human_review
+            text = human_review.event_text("review_requested", doc, c)
+            out += send("review_requested", review_payload("review_requested", doc, c, text))
+    elif c.kind == "request":
         out += send("request", payload("request", doc, c.step, c.author, comment=body))
     if c.mentions:
         out += send("mention", payload("mention", doc, c.step, c.author, comment=body))

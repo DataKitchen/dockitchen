@@ -12,7 +12,10 @@
    the page's address, when it fails the tab closes. The box then says so, with an "Open your page" link.
 
    A destination refused for an open slot (0.6) shows "Remove the slot (no model call)" per paragraph, with the
-   sentences it would take out: POST /api/docs/<doc>/slot.remove records it as a hand edit and the box checks again. */
+   sentences it would take out: POST /api/docs/<doc>/slot.remove records it as a hand edit and the box checks again.
+
+   On a team server the box starts with the human review (0.7, review.js: DK.humanReview.section): ask for a review,
+   or, for anyone but the one who asked, Accept, Accept and publish, Ask for changes. */
 (function () {
   'use strict';
   var DK = window.DK, el = DK.el;
@@ -157,6 +160,14 @@
     var focused = document.activeElement && p.node.contains(document.activeElement) ? document.activeElement : null;
     var focusName = focused && (focused.dataset.f || (focused.name === 'pub-dest' ? 'dest' : ''));
     p.node.querySelector('.meta').textContent = info.head ? (info.label || info.head) + ' version' : 'Latest draft';
+    var hrs = DK.humanReview ? DK.humanReview.section(p) : null;     // a human review before publishing (0.7)
+    if (hrs) box.append(hrs);
+    if (p.hr && p.hr.request && p.hr.can_answer) {      // the reviewer: one line, not every destination crossed out
+      box.append(el('p', 'swhelp hr-only', 'Nothing is published live until you answer: Accept, or Accept and publish, above.'), history(p));
+      p.body.replaceChildren(box);
+      if (focusName) { var hf = p.node.querySelector('[data-f="' + focusName + '"]'); if (hf && !hf.disabled) hf.focus(); }
+      return;
+    }
     box.append(el('p', 'what', 'Pick where the current version goes.'), el('p', 'swhelp', versionLine(info)));
     if (info.read_only) box.append(el('p', 'swhelp', 'This document was saved with a newer dockitchen. Upgrade to publish.'));
     var fs = el('fieldset', 'pubopts');
@@ -308,9 +319,11 @@
   }
 
   function reload(p) {
-    return DK.api(url(p)).then(function (info) {
+    var hr = DK.humanReview && !p.head ? DK.humanReview.load(p.doc) : Promise.resolve(null);    // 0.7, review.js
+    return Promise.all([DK.api(url(p)), hr]).then(function (both) {
+      var info = both[0];
       if (P !== p) return;
-      p.info = info;
+      p.info = info; p.hr = both[1];
       if (p.sent) {                      // done when the job has run and finished (or the request is no longer pending)
         var live = p.sentJob ? !!info.running : info.history.some(function (h) { return h.pending; });
         if (live) p.saw = true;
@@ -369,6 +382,7 @@
     fit(node);
     var p = { doc: doc, head: payload && payload.head || null, node: node, body: body, info: null, choice: null, notes: '', sent: null, error: null,
       confirming: false, busy: false, opener: document.activeElement };
+    p.redraw = function () { draw(p); }; p.reload = function () { return reload(p); };
     P = p;
     p.onDoc = function (d) { if (P === p && d && d.doc === p.doc) reload(p); };
     p.onJobs = function () { if (P === p) reload(p); };

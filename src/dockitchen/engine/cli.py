@@ -130,9 +130,10 @@ def _step(doc: str, step_id: str) -> Step:
 
 
 def _stale(doc: str, g: Graph) -> set[str]:
-    runnable = [i for i in g.order() if g.steps[i].action != "publish"]
+    from dockitchen.engine.steps import NO_REPLAY
+    runnable = [i for i in g.order() if g.steps[i].action not in NO_REPLAY]
     stale = store.stale_steps(doc, g, {i: step_inputs(doc, i) for i in runnable})
-    return {i for i in stale if g.steps[i].action != "publish"}
+    return {i for i in stale if g.steps[i].action not in NO_REPLAY}
 
 
 def _unreproducible(g: Graph) -> set[str]:
@@ -501,6 +502,9 @@ def cmd_add(args) -> int:
         raise BadInput(f"--after {after}: no such step")
     if args.plugin and args.action != "plugin":
         raise BadInput("--plugin is only for the plugin action")
+    if args.action == "human-review":       # a person's answer to a review request is recorded only by its command
+        raise BadInput("a human review is recorded by answering a review request (dockitchen human-review), never "
+                       "added as a step")
     picked = getattr(args, "voice", None)
     if picked:
         if args.action != "draft" or args.persona:
@@ -848,6 +852,8 @@ def cmd_run(args) -> int:
     st = _step(args.doc, args.step)
     if st.action == "publish":
         raise BadInput(f"{st.id} is a publish step: use `publish {args.doc} {st.id}`")
+    if st.action == "human-review":
+        raise BadInput(f"{st.id} is a person's answer to a review request: it is never run again")
     backend = _LazyBackend()
     steps_on = not getattr(args, "no_steps", False) and os.environ.get("WRITER_TEMPLATE_STEPS", "1") != "0"
     no_review = getattr(args, "no_review", False)
@@ -2065,6 +2071,11 @@ def _publish_step(args) -> int:
             print(dest.preview(parent, settings))
             return OK
         _agents_publish_drafts(doc, st, dest, settings, parent)
+        from dockitchen import human_review, sitepush as _sp   # the backstop: a live publish waits for a yes (0.7)
+        held = human_review.problem(doc, st.after, os.environ.get(_sp.ENV_TARGET) or _publish_target(doc, st, settings),
+                                    st.publisher, settings, dest)
+        if held:
+            raise ValueError(held)
         if st.publisher == "command":
             _refuse_command_key_clash(doc, st, settings)
         from dockitchen import live_gate, sitepush  # on a server with `publish.push` set: commit and push the site clone
@@ -2870,6 +2881,8 @@ def _parser() -> argparse.ArgumentParser:
     from dockitchen import attribution
     attribution.add_parser(sub)
     claims.add_parser(sub)
+    from dockitchen import human_review
+    human_review.add_parser(sub)
     return ap
 
 

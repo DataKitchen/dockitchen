@@ -38,6 +38,8 @@ STEP_MAKING: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "batch": lambda a: list(getattr(a, "created", None) or []),      # batch.cmd_batch sets args.created
     "publish": lambda a: [] if a.pending else [a.doc],
     "unpublish": _DOC,      # writes the document's published.json (0.5.2)
+    # a reviewer's answer writes a human-review step (0.7); cancel and move change only the request's comment file
+    "human-review": lambda a: [a.doc] if a.answer in ("accept", "changes") else [],
     # `template adopt` writes the document's template snapshot (Task 48c: the Notes view's Switch runs it on a server,
     # where only a step-making command is committed and pushed); its --plan writes nothing
     "template adopt": lambda a: [] if a.plan else [a.doc],

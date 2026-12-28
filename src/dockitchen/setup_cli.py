@@ -777,6 +777,10 @@ def doctor_cmd(argv: list[str]) -> int:
         for line in notify.rule_problems(s.notify):     # a workspace loads with any well-formed kind (0.7 review)
             say("notify", False, line)
             ok = False
+        from dockitchen import human_review
+        line = human_review.laptop_note()               # requires_acceptance is a team server's (0.7)
+        if line:
+            say("human review", True, line)
     if spec is None:
         say("org", True, "org none")
     else:

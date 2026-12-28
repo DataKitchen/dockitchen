@@ -111,6 +111,7 @@ error object's. The table lists the keys each command adds to the envelope (a na
 | `gdoc-export` | `gdoc-export.json` | `path`, `sha256` |
 | `github-action` | `github-action.json` | `mode` |
 | `graph` | `graph.json` | `path` |
+| `human-review` | `human-review.json` | `comment`, `answer`, `step` (accept, changes), `change_comment` (changes) |
 | `improve` | `improve.json` | `doc`, `step`, `path`, `calls`, `stop`, `commit`, `pushed` |
 | `init` | `init.json` | `root`, `name` |
 | `job cancel` | `job-cancel.json` | `job`, `status`, `dropped` |

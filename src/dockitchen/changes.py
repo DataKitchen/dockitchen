@@ -96,6 +96,7 @@ def comments_used(doc: str, st, steps: Optional[dict] = None) -> list:
         every = comments.list_comments(doc, status="all")
     except Exception:  # noqa: BLE001 - a broken comments folder hides no change
         return []
+    every = [c for c in every if not c.review]     # a review request is never a change's cause, nor declined (0.7)
     named = (st.extra or {}).get("comments")
     if isinstance(named, list):
         want = {str(c) for c in named}

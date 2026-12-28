@@ -57,5 +57,9 @@ up a job, and a failed send is a warning in the server's log (naming the rule by
 
 The workspace file can have `notify:` rules too, for comments that ask someone to act, mentions and publishes (see
 [`notify`](../reference/workspace-file.md#notify)). Those rules read their URL from the environment of the command that
-sends, and a server's job workers are not given the server's variables. For alerts from a server, use the
+sends. A server's job workers are not given the server's variables, but a comment, request or mention made in the web
+app or over MCP is (0.7): the server passes that command the secrets the workspace's rules name, and nothing else. A
+human review's request and answers are sent by the server itself, to the workspace's rules that hear `request` and to
+the configuration's rules, tagging the person by their Slack member ID (see
+[Ask for a human review](../how-to/ask-for-a-human-review.md)). For other alerts from a server, use the
 configuration's `notify:` above.
