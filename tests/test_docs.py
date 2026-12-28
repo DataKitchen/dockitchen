@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import dockitchen
 from dockitchen import cli, portable
 from dockitchen.workspace import KEYS
 
@@ -350,7 +351,7 @@ def test_ai_tools_page_counts_the_tools_and_says_how_to_add_a_second_instance():
     second = text.split("## Two instances", 1)[1].split("\n## ", 1)[0]
     assert "under its own name" in second and "claude mcp add --transport http dockitchen-mine" in second
     # Task 49: installing the command moved to the advanced page; the release pin is checked there
-    assert "@v0.6.5" in (HOWTO / "run-without-a-server.md").read_text()
+    assert f"@v{dockitchen.__version__}" in (HOWTO / "run-without-a-server.md").read_text()
 
 
 def test_packaged_skill_is_the_plugin_skill_and_drives_the_mcp_tools():
@@ -503,3 +504,15 @@ def test_every_docs_page_is_in_the_site_nav():
     listed = sorted(pages(cfg["nav"]))
     on_disk = sorted(p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md"))
     assert listed == on_disk
+
+
+def test_plugins_section_matches_the_manifest_schema():
+    """0.7 review: the `plugins` section says what a manifest needs now: only `kind` by schema, and `api` (a range) or
+    `api_version` for the plugin API."""
+    import json
+    schema = json.loads((ROOT / "src" / "dockitchen" / "plugins" / "schemas" / "manifest.schema.json").read_text())
+    text = WORKSPACE_FILE.read_text()
+    section = text.split("### `plugins`", 1)[1].split("\n## ", 1)[0]
+    assert schema["required"] == ["kind"]
+    assert "Only `kind` is required" in section
+    assert "`api`, a range" in section and "`api_version`" in section
