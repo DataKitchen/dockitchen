@@ -90,6 +90,16 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   thread (another thread waits, re-entry in the same thread still works, other processes wait as before), and only
   the processes the holding thread starts get `$DOCKITCHEN_GIT_LOCK`, in their own environment
   (`portable.dockitchen_env`); `os.environ` is never changed.
+- Fixed: the Jobs button's count could stay at "none running" while a job ran. The page draws, and fetches the jobs,
+  before its live-update stream is open; a job that started in between was announced to no one, and nothing fetched
+  the jobs again. The page now fetches them again whenever the stream opens, also after it reconnects.
+- Fixed: after a fast job (a review with few reviewers, say), the canvas could keep saying "The review is running.
+  Progress is in Jobs." after the job had ended. When its only news of the job came within 3 s of that note, the
+  canvas waited for more news that never came. It now looks again at the 3 s mark.
+- Fixed: a live update (a comment, a job that ended, a teammate's change) scrolled the open text back to the top, and a
+  redraw could move the Comment and Image buttons off the paragraph or picture you were pointing at. They went to
+  whatever block slid under the pointer, or vanished over a heading, so Image could open the dialog for another
+  paragraph. The text now keeps its place, and the buttons stay on their block until you move the pointer.
 
 ## 0.7.0 (2026-12-28)
 

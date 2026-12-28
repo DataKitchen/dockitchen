@@ -124,7 +124,10 @@ def test_trust_dialog_then_job_runs(f, page):
         assert trust.pending(f.root) == []
         assert jobs.status(started["job"], f.root)["status"] == "failed"
         listed = json.loads(jc.run_json(["job", "list", "--json"], f.env, f.root)[1])["jobs"]
-        assert [j["status"] for j in listed][-1] in ("running", "done")
+        # the restart, found by id: the list is in id order, and two jobs started in the same second (ids name the
+        # second, then a random part) can come in either order
+        [again] = [j for j in listed if j["job"] != started["job"]]
+        assert again["status"] in ("running", "done")
     finally:
         proc.stop()
 

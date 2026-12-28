@@ -456,7 +456,9 @@ def test_each_write_of_a_match_has_its_own_temp_file(applied, on, monkeypatch):
     attribution.mark(applied, "s003")
     attribution.mark(applied, "s003")
     assert len(seen) == 2 and seen[0] != seen[1]
-    assert not any(s.endswith(f"{latest_run(applied, 's003').name}.tmp") for s in seen)
+    # Not the old shared `<run>.tmp`. Compare whole names: the random part of a temp name can end in `001` too.
+    from pathlib import Path
+    assert f"{latest_run(applied, 's003').name}.tmp" not in {Path(s).name for s in seen}
 
 
 def test_on_a_server_the_admins_model_wins(engine_env, monkeypatch, tmp_path):

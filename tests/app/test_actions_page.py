@@ -391,6 +391,24 @@ def test_a_job_banner_clears_when_the_host_says_the_job_is_gone_and_can_be_dismi
     f.evaluate("() => { window.__DK_HOST__.act = window.__realAct; }")
 
 
+def test_a_job_that_ends_before_the_canvas_sees_it_run_still_clears_the_banner(page, bproc):
+    """A fast job (the fake model) can start and end before any data the canvas gets says it runs: overlapping
+    refreshes keep only the newest. The one push it gets then says no job, within 3 s of the banner, when the canvas
+    cannot tell it from data older than the job. No later push comes, yet the banner must not stay 'running'."""
+    f = open_settled(page, bproc, "/docs/banner-me")
+    f.evaluate("""() => { const h = window.__DK_HOST__, real = h.act.bind(h); window.__realAct = real;
+      h.act = (n, p) => (n === 'review' && !(p && p.yes === false) ? Promise.resolve({ job: 'stub-job' }) : real(n, p)); }""")
+    push = "(w) => { const h = window.__DK_HOST__; h.wait = w; return h.data().then((d) => h._data.forEach((cb) => cb(d))); }"
+    f.click(".revbar button.btn.pri")
+    f.click("text=Yes, run reviews")
+    f.wait_for_function("() => !document.getElementById('banner').hidden && "
+                        "document.getElementById('btext').textContent === 'The review is running. Progress is in Jobs.'")
+    f.evaluate(push, "")                                          # the only push: the job is already gone
+    f.wait_for_function("() => { const b = document.getElementById('banner'); return b.hidden || "
+                        "document.getElementById('btext').textContent.startsWith('Done.'); }", timeout=10000)
+    f.evaluate("() => { window.__DK_HOST__.act = window.__realAct; }")
+
+
 # ---------- branch, then pick a version ----------
 
 def test_branch_then_pick_version(page, bproc, bws):

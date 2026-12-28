@@ -74,6 +74,9 @@
     src.__types = {};
     source = src;
     Object.keys(sourceTypes).forEach(function (t) { listen(src, t); });
+    // An event published before the stream opened (the page is drawn first) or while it was down reached no one:
+    // fetch the jobs again once it is open, or a job that started meanwhile never shows.
+    src.onopen = function () { if (sourceTypes.jobs) emit('jobs', null); };
     src.onerror = function () {          // reconnect after 1 s, always
       src.close();
       if (source === src) { source = null; setTimeout(function () { if (!source) open(); }, 1000); }
