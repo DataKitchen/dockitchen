@@ -226,6 +226,36 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_model: calls a real model (needs DOCKITCHEN_E2E_ANTHROPIC_KEY, else skipped)")
     config.addinivalue_line("markers", "docker_services: runs a service in Docker, such as a local WordPress "
                                        "(needs DOCKITCHEN_E2E_DOCKER=1 and Docker, else skipped)")
+    config.addinivalue_line("markers", "perf: times a real `dockitchen serve` against thresholds (tests/perf); not "
+                                       "collected unless asked for: -m perf, a path in tests/perf, or DOCKITCHEN_PERF=1")
+
+
+# ---- 0.7.1: the perf tests (tests/perf) run only when asked for, before a release; never in the default run ----
+
+PERF_DIR = Path(__file__).resolve().parent / "perf"
+
+
+def pytest_addoption(parser):
+    parser.addoption("--perf-report", default=os.environ.get("DOCKITCHEN_PERF_REPORT") or None, metavar="PATH",
+                     help="the perf tests write their numbers to this JSON file (also $DOCKITCHEN_PERF_REPORT)")
+
+
+def _perf_asked(config) -> bool:
+    if os.environ.get("DOCKITCHEN_PERF") == "1" or "perf" in (config.getoption("markexpr", "") or ""):
+        return True
+    for arg in config.args:
+        p = Path(str(arg).split("::", 1)[0])
+        p = (p if p.is_absolute() else Path(config.invocation_params.dir) / p).resolve()
+        if p == PERF_DIR or PERF_DIR in p.parents:
+            return True
+    return False
+
+
+def pytest_ignore_collect(collection_path, config):
+    p = Path(collection_path)
+    if (p == PERF_DIR or PERF_DIR in p.parents) and not _perf_asked(config):
+        return True
+    return None
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,63 @@
+# The perf tests' thresholds (tests/perf, scripts/perf.py). Set on 2026-12-28 from three runs on a MacBook (Apple
+# silicon, arm64, 8 cores, macOS 27, Python 3.12) with the fake model, at about 2.5 times the worst of the three
+# (rounded up). That Mac was busy with other work during the runs (load average 160 falling to 27), so these are
+# generous: a fourth run on the final code with the Mac less busy (load average 26 falling to 15) came in 3 to 5 times
+# under these, e.g. documents.200.cold 1.8 s, documents.200.page.p50 0.21 s, mcp.edit10.wall 23 s.
+#
+# `max`: a time (seconds) or a count, higher is worse. `min`: a rate, lower is worse. Every limit is multiplied (a
+# `min` divided) by $DOCKITCHEN_PERF_FACTOR (default 1; the weekly CI run uses 3), except `scales: false` ones: counts
+# that do not depend on the machine's speed. Change a threshold only with a reason in the commit message.
+#
+# Worst of the three runs, for each: see the comment after it.
+metrics:
+  # GET /api/documents, first answer after start (cold) and 15 repeats: the whole list and the page's ?per=25&page=1
+  documents.50.cold: {max: 6}              # 2.07
+  documents.50.all.p50: {max: 1.2}         # 0.44
+  documents.50.all.p95: {max: 2}           # 0.74
+  documents.50.page.p50: {max: 0.8}        # 0.27
+  documents.50.page.p95: {max: 2}          # 0.72
+  documents.200.cold: {max: 30}            # 11.8
+  documents.200.all.p50: {max: 6}          # 2.28
+  documents.200.all.p95: {max: 8}          # 2.95
+  documents.200.page.p50: {max: 2}         # 0.69
+  documents.200.page.p95: {max: 3}         # 1.10
+
+  # the first page load's calls over HTTP, one after another (200 documents), and /api/workspace alone
+  load.200.calls.p50: {max: 2.5}           # 0.90
+  load.200.calls.p95: {max: 12}            # 4.72 (the first round is cold)
+  load.200.workspace: {max: 0.4}           # 0.13
+
+  # in Chromium (200 documents): until the Documents table has drawn; then API calls in 10 s windows, idle and after
+  # one change (a comment over the MCP). An idle page asks for nothing: any call there is a refetch loop.
+  browser.200.ready: {max: 40}             # 12.5
+  browser.200.documents.idle.workspace_fetches: {max: 0, scales: false}     # 0
+  browser.200.documents.idle.api_calls: {max: 1, scales: false}             # 0
+  browser.200.documents.change.workspace_fetches: {max: 2, scales: false}   # 1
+  browser.200.documents.change.api_calls: {max: 10, scales: false}          # 5
+  browser.200.doc.idle.workspace_fetches: {max: 0, scales: false}           # 0
+  browser.200.doc.idle.api_calls: {max: 1, scales: false}                   # 0
+  browser.200.doc.change.workspace_fetches: {max: 2, scales: false}         # 1
+  browser.200.doc.change.api_calls: {max: 10, scales: false}                # 4
+
+  # ten paragraph fixes over the MCP: ten `edit` calls (status, edit, poll) against one `edit_many`
+  mcp.edit10.wall: {max: 150}              # 59.1
+  mcp.edit10.calls: {max: 500}             # 189
+  mcp.edit_many10.wall: {max: 15}          # 5.8
+  mcp.edit_many10.calls: {max: 50}         # 20
+
+  # a team server, 5 and 10 people: three edits each on their own document, then one edit each on one document;
+  # serve's CPU (a share of one core) over 5 s, 3 s after the last job
+  concurrency.5.own.edits_per_s: {min: 0.18}   # 0.46
+  concurrency.5.own.p95: {max: 40}             # 12.6
+  concurrency.5.same.wall: {max: 100}          # 33.4
+  concurrency.5.same.p95: {max: 80}            # 31.9
+  concurrency.5.cpu_after: {max: 0.1}          # 0.035
+  concurrency.10.own.edits_per_s: {min: 0.13}  # 0.33
+  concurrency.10.own.p95: {max: 100}           # 38.4
+  concurrency.10.same.wall: {max: 200}         # 64.4
+  concurrency.10.same.p95: {max: 200}          # 63.1
+  concurrency.10.cpu_after: {max: 0.1}         # 0.026
+
+  # eight drafts queued at once, then eight reviews: first submit to last job done (caps: server 4)
+  jobs.8.draft.drain: {max: 25}            # 8.9
+  jobs.8.review.drain: {max: 40}           # 12.4
