@@ -434,7 +434,7 @@ def test_backoff_doubles_to_5_minutes():
     assert ratelimit.Backoff().start == 1.0 and ratelimit.Backoff().cap == 300.0
 
 
-def test_backoff_per_account_not_lockout(srv):
+def test_backoff_per_account_not_lockout(srv, monkeypatch):
     now = [0.0]
     b = ratelimit.Backoff(clock=lambda: now[0])
     for _ in range(40):
@@ -447,13 +447,17 @@ def test_backoff_per_account_not_lockout(srv):
     b.fail("acct:victim@example.com")
     assert b.delay("acct:victim@example.com") == 1                  # a success starts it over
 
-    # Through the server: a wrong password delays the next try, and the right one works after the wait.
-    srv["app"].state.backoff.reset()
+    # Through the server: a wrong password delays the next try, and the right one works after the wait. The server's
+    # clock stands still in between: on the real one the 1 s wait (counted from before the slow password check) could
+    # end before the next request arrived on a slow runner, and the server rightly let it in.
+    backoff, at = srv["app"].state.backoff, [1000.0]
+    backoff.reset()
+    monkeypatch.setattr(backoff, "clock", lambda: at[0])
     with client(srv) as c:
         assert sign_in(c, srv, pw="wrong password here").status_code == 401
         r = sign_in(c, srv)
         assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1
-        time.sleep(int(r.headers["retry-after"]) + 0.1)
+        at[0] += int(r.headers["retry-after"])
         assert sign_in(c, srv).status_code == 200
 
 
