@@ -10,6 +10,15 @@ The release commit (`release: <version>`) carries each release's notes; this fil
   (null when the hint doesn't show) instead of more text. The app's Settings, Packs, Browse page says the same for an
   empty index, and an empty search there suggests other words and points at sharing a pack. An index that can't be
   read is never called empty.
+- Fixed: **the git sync lock now holds between threads of one server** (0.7.1). `gitsync.lock` counted its
+  re-entry per process and announced the hold in `os.environ`, so while one server thread held a clone's lock (a
+  comment's commit and push, a claim, a job cancel, a CI settle) another thread walked straight in, and their pulls,
+  commits and pushes could meet in git's index. Worse, after one such overlap the shared count went below zero and
+  the server stopped taking the lock file at all, so a CLI command in the same workspace was no longer kept out
+  either. Every process any thread started meanwhile was also told it held the lock. The lock is now held by a
+  thread (another thread waits, re-entry in the same thread still works, other processes wait as before), and only
+  the processes the holding thread starts get `$DOCKITCHEN_GIT_LOCK`, in their own environment
+  (`portable.dockitchen_env`); `os.environ` is never changed.
 
 ## 0.7.0 (2026-12-28)
 

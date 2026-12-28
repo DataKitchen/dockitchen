@@ -26,8 +26,10 @@ The workspace file's `git: {sync: manual|auto}` decides (default manual). The fi
   push, never `--force`.
 - `lock(root)`: one lock per clone (`<git dir>/dockitchen-sync.lock`), held around each pull and each commit+push
   of a step command, a comment, a claim and a publish request, never across a model run, so two of them in one clone
-  (an MCP comment while a job's step runs) never meet in git's index. It is re-entrant in a process, and a process
-  started while its parent holds it ($DOCKITCHEN_GIT_LOCK names the lock file) does not wait for it.
+  (an MCP comment while a job's step runs) never meet in git's index. A thread holds it, not a process: another
+  thread of the same server waits for it like another process does. It is re-entrant in the thread that holds it,
+  and a process that thread starts with portable.dockitchen_env (child_env: $DOCKITCHEN_GIT_LOCK names the lock
+  file in that child's own environment) does not wait for it. os.environ is never changed.
 - `failures(root)`: on a server, a push that was refused and a pull that could not be rebased are written to
   `<git dir>/dockitchen-sync-failed.json` ({"push"|"pull": the reason}); the next success of the same kind takes its
   entry out. The server reads it to send `git_sync_failed` once per distinct failure.
@@ -38,6 +40,8 @@ import contextlib
 import os
 import re
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 from dockitchen import portable
@@ -45,11 +49,13 @@ from dockitchen import portable
 ENV_REQUESTED_BY = "DOCKITCHEN_REQUESTED_BY"
 ENV_SYNC = "DOCKITCHEN_SYNC"        # `manual` forces manual (nested dockitchen processes)
 NO_UPSTREAM = "no upstream; not pushed"
-ENV_LOCK = "DOCKITCHEN_GIT_LOCK"    # the lock file a parent process holds (lock); its children do not wait for it
+ENV_LOCK = "DOCKITCHEN_GIT_LOCK"    # the lock files a parent's thread holds (lock; os.pathsep between them)
 LOCK_FILE = "dockitchen-sync.lock"
 FAILED_FILE = "dockitchen-sync-failed.json"     # in the git dir: the server's push and pull failures (failures)
 ENV_SERVER = "DOCKITCHEN_SERVER"    # `1` in a server and in the workers it starts
-_held: dict[str, int] = {}          # lock file -> how deep this process holds it
+_local = threading.local()          # .held: lock file -> how deep this thread holds it
+_guard = threading.Lock()
+_in_process: dict[str, threading.Lock] = {}    # lock file -> the lock the threads of this process take first
 
 
 class SyncError(RuntimeError):
@@ -84,35 +90,99 @@ def _first(p: subprocess.CompletedProcess) -> str:
     return jsonout.scrub(pick)[:300]
 
 
-@contextlib.contextmanager
-def lock(root: Path | str | None):
-    """Hold the clone's sync lock (`<git dir>/dockitchen-sync.lock`) for the `with` block; waits for another holder.
-    Outside a git repo (or `root` None) it holds nothing. Re-entrant: a process that holds it, or one started by a
-    process that holds it ($DOCKITCHEN_GIT_LOCK), goes straight in. Never hold it across a model run."""
+def _depths() -> dict[str, int]:
+    held = getattr(_local, "held", None)
+    if held is None:
+        held = _local.held = {}
+    return held
+
+
+def _inherited(f: str) -> bool:
+    """Was this process started by a thread that holds `f` ($DOCKITCHEN_GIT_LOCK in its environment from the start:
+    lock never sets it in os.environ)?"""
+    return f in os.environ.get(ENV_LOCK, "").split(os.pathsep)
+
+
+def held(f: str) -> bool:
+    """Does this thread hold lock file `f` (or did the process that started this one lend it)?"""
+    return bool(_depths().get(f)) or _inherited(f)
+
+
+def child_env(env: dict) -> dict:
+    """`env` for a process this thread starts: $DOCKITCHEN_GIT_LOCK names the lock files this thread holds (plus
+    any this process was lent), so the child goes straight in; with none it is taken out, so a child of a thread
+    that holds nothing waits like any other process. portable.dockitchen_env applies it to every dockitchen child."""
+    files = [f for f, n in _depths().items() if n > 0]
+    files += [f for f in os.environ.get(ENV_LOCK, "").split(os.pathsep) if f and f not in files]
+    out = dict(env)
+    if files:
+        out[ENV_LOCK] = os.pathsep.join(files)
+    else:
+        out.pop(ENV_LOCK, None)
+    return out
+
+
+def lock_file(root: Path | str | None) -> str | None:
+    """The clone's sync lock file (`<git dir>/dockitchen-sync.lock`); None outside a git repo (or `root` None)."""
     gd = _run(root, "rev-parse", "--absolute-git-dir") if root is not None and Path(root).is_dir() else None
     if gd is None or gd.returncode != 0 or not gd.stdout.strip():
+        return None
+    return str(Path(gd.stdout.strip()) / LOCK_FILE)
+
+
+@contextlib.contextmanager
+def hold(f: str, wait: float | None = None):
+    """Hold lock file `f` for the `with` block, waiting for another thread of this process first, then for another
+    process (the file lock); yields True once held. With `wait` (seconds), gives up after it and yields False.
+    Re-entrant in the thread that holds it, and in a process lent it ($DOCKITCHEN_GIT_LOCK)."""
+    depths = _depths()
+    if held(f):
+        depths[f] = depths.get(f, 0) + 1
+        try:
+            yield True
+        finally:
+            depths[f] -= 1
+        return
+    end = None if wait is None else time.monotonic() + wait
+    with _guard:
+        mine = _in_process.setdefault(f, threading.Lock())
+    if not mine.acquire(timeout=-1 if end is None else max(0.0, end - time.monotonic())):
+        yield False
+        return
+    try:
+        with contextlib.ExitStack() as stack:
+            if end is None:
+                stack.enter_context(portable.file_lock(Path(f)))
+            else:
+                fh = stack.enter_context(Path(f).open("a+b"))      # closing it gives the file lock back
+                got = portable._lock_nb(fh)
+                while not got and time.monotonic() < end:
+                    time.sleep(0.05)
+                    got = portable._lock_nb(fh)
+                if not got:
+                    yield False
+                    return
+            depths[f] = 1
+            try:
+                yield True
+            finally:
+                depths[f] = 0
+    finally:
+        mine.release()
+
+
+@contextlib.contextmanager
+def lock(root: Path | str | None):
+    """Hold the clone's sync lock (`<git dir>/dockitchen-sync.lock`) for the `with` block; waits for another holder,
+    another thread of this process included. Outside a git repo (or `root` None) it holds nothing. Re-entrant in the
+    thread that holds it; a process that thread starts with child_env (portable.dockitchen_env) goes straight in.
+    Never hold it across a model run."""
+    f = lock_file(root)
+    if f is None:
         yield
         return
-    f = str(Path(gd.stdout.strip()) / LOCK_FILE)
-    if _held.get(f) or os.environ.get(ENV_LOCK) == f:
-        _held[f] = _held.get(f, 0) + 1
-        try:
-            yield
-        finally:
-            _held[f] -= 1
-        return
-    with portable.file_lock(Path(f)):
-        _held[f] = 1
-        before = os.environ.get(ENV_LOCK)
-        os.environ[ENV_LOCK] = f
-        try:
-            yield
-        finally:
-            _held[f] = 0
-            if before is None:
-                os.environ.pop(ENV_LOCK, None)
-            else:
-                os.environ[ENV_LOCK] = before
+    with hold(f):
+        yield
 
 
 def sync_mode(root: Path | str) -> str:
