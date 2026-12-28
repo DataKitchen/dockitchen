@@ -498,6 +498,12 @@ def run(cfg: config_mod.ServerConfig) -> int:
             # uvicorn's own handler while it serves: the executor stops before uvicorn waits for open connections
             # (up to GRACEFUL_SHUTDOWN_S) and before the lifespan and prepare() stop it and then Postgres
             stopping()
+            # and open live-updates streams end now (each checks twice a second), not at the lifespan's stop, which
+            # uvicorn runs only after its wait for open connections: with the web app open, every stop waited the
+            # whole GRACEFUL_SHUTDOWN_S and then cancelled the stream mid-chunk
+            web = getattr(getattr(self.config.app, "state", None), "web", None)
+            if web is not None:
+                web.stopping.set()
             super().handle_exit(sig, frame)
 
         async def startup(self, sockets=None) -> None:

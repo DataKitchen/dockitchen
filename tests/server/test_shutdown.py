@@ -15,7 +15,7 @@ import psutil
 import pytest
 
 import serve_proc
-from dockitchen.server import service
+from dockitchen.server import GRACEFUL_SHUTDOWN_S, service
 from dockitchen.server.config import ServerConfig
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
@@ -97,3 +97,24 @@ def test_the_systemd_unit_sends_sigterm_to_serve_alone(tmp_path):
     cfg = ServerConfig(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     unit = service.render_systemd(cfg, tmp_path / "venv", tmp_path / "c.yaml")
     assert "KillMode=mixed" in unit.splitlines()
+
+
+def test_sigterm_ends_open_live_update_streams_without_the_graceful_wait(tmp_path):
+    """0.7.1: the live-updates stream ends on the signal itself. Before, it ended only when the lifespan stopped,
+    which uvicorn runs after waiting for open connections: every restart with the web app open waited the whole
+    GRACEFUL_SHUTDOWN_S, then cancelled the stream mid-chunk ("Cancel 1 running task(s)", and two tracebacks of
+    "ValueError: generator already executing" in serve.log)."""
+    ws = _workspace(tmp_path)
+    with serve_proc.running(tmp_path / "srv", ws, env={"WRITER_FAKE_RESPONSES": str(tmp_path / "responses.json")}) as srv:
+        stream = _stream(srv)
+        time.sleep(1)
+        t0 = time.monotonic()
+        srv.proc.send_signal(signal.SIGTERM)
+        srv.proc.wait(timeout=60)
+        took = time.monotonic() - t0
+        stream.close()
+    out = "".join(srv.output)
+    assert srv.proc.returncode == 0, out[-3000:]
+    assert "generator already executing" not in out, out[-3000:]
+    assert "timeout graceful shutdown exceeded" not in out, out[-3000:]
+    assert took < GRACEFUL_SHUTDOWN_S - 2, took

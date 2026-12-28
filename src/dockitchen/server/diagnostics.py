@@ -82,6 +82,21 @@ def recover_failed_close(loop: asyncio.AbstractEventLoop, transport) -> bool:
     return True
 
 
+def describe_key(loop: asyncio.AbstractEventLoop, fd: int) -> str:
+    """What the loop's selector holds for `fd`, read straight from its map, for the log. The one failure seen (0.6.5,
+    personal server) was `key.data` raising IndexError in `_remove_reader`: a `SelectorKey` that is a namedtuple of four
+    fields came back with fewer than four items, which no Python code in the process makes (it takes memory corruption
+    or an interpreter bug). The next occurrence's line shows the entry's type, length and contents."""
+    try:
+        key = getattr(getattr(loop, "_selector", None), "_fd_to_key", {}).get(fd)
+        if key is None:
+            return "none"
+        n = len(key) if isinstance(key, tuple) else "-"
+        return f"{type(key).__module__}.{type(key).__qualname__} len={n} {tuple.__repr__(key) if isinstance(key, tuple) else repr(key)}"[:500]
+    except Exception as e:      # noqa: BLE001 - only for the log
+        return f"unreadable ({type(e).__name__})"
+
+
 def loop_guard(loop: asyncio.AbstractEventLoop, context: dict) -> None:
     """A loop exception handler: recovers a transport whose `close()` raised, then hands the context on to the
     default handler (which logs the traceback)."""
@@ -90,10 +105,11 @@ def loop_guard(loop: asyncio.AbstractEventLoop, context: dict) -> None:
         transport = _transport_of(context)
         if transport is not None:
             fd = transport._sock_fd
+            key = describe_key(loop, fd)
             try:
                 if recover_failed_close(loop, transport):
-                    LOG.warning("a connection's close failed (%s: %s): fd %d unregistered and closed",
-                                type(exc).__name__, exc, fd)
+                    LOG.warning("a connection's close failed (%s: %s): fd %d unregistered and closed; its selector "
+                                "entry was: %s", type(exc).__name__, exc, fd, key)
             except Exception:   # noqa: BLE001 - the handler itself must never raise
                 LOG.exception("recovering a connection whose close failed (fd %d) failed", fd)
     loop.default_exception_handler(context)
