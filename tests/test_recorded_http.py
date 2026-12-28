@@ -147,3 +147,62 @@ def test_messages_hide_the_query_and_credential_headers():
     assert "https://blog.example.com/api/posts?***" in shown
     for secret in ("tape-secret-1", "tape-secret-2", "sent-secret-3", "sent-secret-4"):
         assert secret not in shown
+
+
+GET_HTTPS = {"request": {"method": "GET", "url": "https://blog.example.com/api/site?k=1"},
+             "response": {"json": {"ok": True}}}
+GET_HTTP = {"request": {"method": "GET", "url": "http://blog.example.com/api/site"},
+            "response": {"json": {"ok": True}}}
+
+
+@pytest.fixture
+def behind_a_proxy(monkeypatch):
+    """HTTPS_PROXY and HTTP_PROXY point at a proxy that does not exist: the replay answers before any connect."""
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://proxy.invalid:3128")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("DOCKITCHEN_SERVER", raising=False)
+    monkeypatch.delenv("DOCKITCHEN_SERVER_JOB", raising=False)
+
+
+@pytest.mark.parametrize("entry", [GET_HTTPS, GET_HTTP], ids=["https-tunnel", "http-absolute"])
+def test_urllib_behind_a_proxy_records_the_real_url(behind_a_proxy, entry):
+    url = entry["request"]["url"]
+    with recorded.replay([entry]) as tape:
+        with urllib.request.build_opener().open(url, timeout=5) as resp:     # a new opener reads the proxy settings
+            assert json.loads(resp.read()) == {"ok": True}
+    assert tape.requests[0].url == url
+
+
+@pytest.mark.parametrize("entry", [GET_HTTPS, GET_HTTP], ids=["https-tunnel", "http-absolute"])
+def test_publishers_net_behind_a_proxy_records_the_real_url(behind_a_proxy, entry):
+    net = pytest.importorskip("dockitchen.publishers.net")
+    url = entry["request"]["url"]
+    with recorded.replay([entry]) as tape:
+        answer = net.request("GET", url)
+    assert answer.status == 200 and tape.requests[0].url == url
+
+
+@pytest.mark.parametrize("ctype, body", [
+    ("application/json", json.dumps({"title": "Hi", "api_key": "body-secret-1",
+                                     "auth": {"password": "body-secret-2"}, "items": [{"token": "body-secret-3"}]})),
+    ("application/x-www-form-urlencoded", "title=Hi&api_key=body-secret-1&password=body-secret-2&token=body-secret-3"),
+])
+def test_mismatch_messages_mask_secret_values_in_the_body(ctype, body):
+    tape = [{"request": {"method": "POST", "url": "https://blog.example.com/api/posts",
+                         "json": {"title": "Bye", "api_key": "tape-secret-9"}}},
+            {"request": {"method": "POST", "url": "https://blog.example.com/api/posts", "body": "x=1&token=tape-secret-8"}},
+            {"request": {"method": "POST", "url": "https://blog.example.com/api/posts", "body_contains": "nothing"}}]
+    messages = []
+    for i in range(3):
+        with pytest.raises(recorded.UnexpectedRequest) as e:
+            with recorded.replay(tape[i:i + 1]):
+                req = urllib.request.Request("https://blog.example.com/api/posts", data=body.encode(), method="POST",
+                                             headers={"Content-Type": ctype})
+                urllib.request.urlopen(req, timeout=5)
+        messages.append(str(e.value))
+    text = "\n".join(messages)
+    assert "Hi" in text, text           # the rest of the body is still shown
+    for secret in ("body-secret-1", "body-secret-2", "body-secret-3", "tape-secret-9", "tape-secret-8"):
+        assert secret not in text, text

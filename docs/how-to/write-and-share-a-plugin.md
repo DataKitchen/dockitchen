@@ -54,7 +54,9 @@ checks passing as you change the plugin.
 ## The contract checks
 
 `dockitchen plugin check <name>` runs DocKitchen's contract checks for the plugin's kind, and `tests/test_plugin.py`
-runs the same checks from `dockitchen.testing.contract`. They make no model or network call:
+runs the same checks from `dockitchen.testing.contract`. They make no model call, and every kind but a step runs
+inside an empty recorded-HTTP replay, so a plugin that tries to reach the network fails. A step runs as its own
+subprocess, which is not sandboxed: checking one runs its code like any run does.
 
 - a backend builds, and `check()` returns `(status, reason)`;
 - a step runs once through the step host and returns a result, and does not read a key its manifest leaves out;

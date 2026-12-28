@@ -331,7 +331,9 @@ stops with the message. Keys: `dockitchen.keys.get(name)` (environment, then key
 [write and share a plugin](../how-to/write-and-share-a-plugin.md).
 
 `dockitchen plugin check <name> [--kind backend|step|destination|image_maker|notifier]` and
-`dockitchen.testing.contract` run a plugin against its contract. The checks make no model or network call, and each
+`dockitchen.testing.contract` run a plugin against its contract. The checks make no model call; every kind but a step runs inside an empty
+[recorded-HTTP](#recorded-http) replay, building the plugin included, so a network attempt fails. A step's command runs
+as a subprocess, which is not sandboxed: it can reach the network or the disk like any program you run. Each check
 returns a list of problems (empty: it passes), so a third party can use them in its own tests:
 
 ```python
@@ -347,7 +349,7 @@ assert contract.check_notifier("teams") == []
 - **backend**: it loads and builds; `check()` returns `(status, reason)`; a bundled backend's `complete()` is also run
   with canned answers. A `skipped` or `failed` status is the machine's state, not a defect. The whole check runs
   inside an empty [recorded-HTTP](#recorded-http) replay, so a `check()` that reaches the network fails.
-- **step**: it runs once through the step host with a one-paragraph document, no params and a canned model answer. It
+- **step**: it runs once (a subprocess, not sandboxed) through the step host with a one-paragraph document, no params and a canned model answer. It
   passes with a `result`, or with an `error` line the step wrote itself (for example "needs params.x", which
   `step_api.Refused` writes). A crash (an `error` line with `crash: true`, which `step_api` writes for any other
   exception or a return value that is not the text), junk on stdout, no result, a non-zero exit without a result, or
@@ -366,7 +368,8 @@ assert contract.check_notifier("teams") == []
   run once into a temporary folder: it must return an `ImageResult` whose file exists, or raise `NoImageBackend`. An
   installed maker may call a paid service, so its `generate` is not run, and `contract.notes(name)` says so.
 - **notifier**: it builds and `body(event, payload)` returns a JSON object for a sample payload of every event. The
-  check sends nothing.
+  check sends nothing; building it and every `body()` run inside an empty replay, so a notifier that tries to reach
+  the network fails. The image_maker check runs inside one too.
 
 ## Recorded HTTP
 

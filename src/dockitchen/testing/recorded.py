@@ -33,7 +33,8 @@ directly, below the `socket` module, and connects it by address is not stopped.
 A request that does not match the next entry, a request after the tape ran out, or an entry left unused when the
 block ends raises `UnexpectedRequest` (an AssertionError) naming what was sent and what the tape expected. A message
 shows a URL without its query (`?***`) and never the value of a credential-like header (Authorization, Cookie, a name
-with key, token or secret in it). A request
+with key, token or secret in it), nor such a value in a JSON or form body (a key named so is shown as ***). Behind a
+proxy (HTTPS_PROXY, a system proxy) the recorded URL is still the real one, not the proxy's. A request
 the code made but caught the error for is still reported when the block ends, so a destination that wraps every
 error in its own cannot hide it. `tape.requests` lists what was sent (`method`, `url`, `headers`, `body`, `text`,
 `json`), for asserting on what the code sent.
@@ -53,7 +54,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlsplit, urlunsplit
 
 import yaml
 
@@ -139,10 +140,45 @@ def shown(url: str) -> str:
     return f"{u.scheme}://{host}{f':{port}' if port else ''}{u.path}{'?***' if u.query else ''}"
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def _same_url(sent: str, want: str) -> bool:
     a, b = urlsplit(sent), urlsplit(want)
-    return ((a.scheme, a.hostname, a.port, a.path or "/") == (b.scheme, b.hostname, b.port, b.path or "/")
+    return ((a.scheme, a.hostname, a.port or _DEFAULT_PORTS.get(a.scheme), a.path or "/")
+            == (b.scheme, b.hostname, b.port or _DEFAULT_PORTS.get(b.scheme), b.path or "/")
             and sorted(parse_qsl(a.query, keep_blank_values=True)) == sorted(parse_qsl(b.query, keep_blank_values=True)))
+
+
+_MASK = "***"
+
+
+def _masked_json(value):
+    """A JSON value with every value under a credential-like key (as `secret_header` reads names) replaced by ***."""
+    if isinstance(value, dict):
+        return {k: _MASK if secret_header(str(k)) else _masked_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked_json(v) for v in value]
+    return value
+
+
+def _masked_text(text: str) -> str:
+    """A body as a message shows it: read as JSON or as a form (a=1&b=2), with credential-like values masked; any
+    other text as it is."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    else:
+        if isinstance(data, (dict, list)):
+            return json.dumps(_masked_json(data), sort_keys=True)
+    if "=" not in text:
+        return text
+    parts = []
+    for piece in text.split("&"):
+        name, eq, value = piece.partition("=")
+        parts.append(f"{name}={_MASK}" if eq and secret_header(unquote_plus(name)) else piece)
+    return "&".join(parts)
 
 
 def _mismatch(sent: Sent, want: dict) -> str | None:
@@ -157,18 +193,21 @@ def _mismatch(sent: Sent, want: dict) -> str | None:
             if secret_header(str(name)):        # a credential's value is never shown, sent or expected
                 return f"header {name}: the value sent differs from the tape's (not shown)"
             return f"header {name}: expected {value!r}, sent {got!r}"
+    # bodies are shown with credential-like values (key, token, secret, password ...) masked, sent or expected
     if "json" in want:
         try:
             body = sent.json
         except ValueError:
-            return f"expected a JSON body, sent {sent.text[:200]!r}"
+            return f"expected a JSON body, sent {_masked_text(sent.text)[:200]!r}"
         if body != want["json"]:
-            return f"JSON body differs: expected {json.dumps(want['json'], sort_keys=True)[:300]}, sent " \
-                   f"{json.dumps(body, sort_keys=True)[:300]}"
+            return f"JSON body differs: expected {json.dumps(_masked_json(want['json']), sort_keys=True)[:300]}, " \
+                   f"sent {json.dumps(_masked_json(body), sort_keys=True)[:300]}"
     if "body" in want and sent.text != str(want["body"]):
-        return f"body differs: expected {str(want['body'])[:200]!r}, sent {sent.text[:200]!r}"
+        return f"body differs: expected {_masked_text(str(want['body']))[:200]!r}, " \
+               f"sent {_masked_text(sent.text)[:200]!r}"
     if "body_contains" in want and str(want["body_contains"]) not in sent.text:
-        return f"body does not contain {want['body_contains']!r}: sent {sent.text[:200]!r}"
+        return f"body does not contain {_masked_text(str(want['body_contains']))!r}: " \
+               f"sent {_masked_text(sent.text)[:200]!r}"
     return None
 
 
@@ -258,12 +297,25 @@ class Tape:
 
 
 def _url_of(conn: http.client.HTTPConnection, target: str) -> str:
+    """The URL a request went to. Through a proxy: plain http sends the whole URL as the target (its default port
+    dropped); https tunnels with CONNECT (`set_tunnel`), so the host is the tunnel's, not the proxy's."""
     if "://" in target:
+        u = urlsplit(target)
+        try:
+            port = u.port
+        except ValueError:
+            return target
+        if port is not None and port == _DEFAULT_PORTS.get(u.scheme.lower()) and u.hostname:
+            host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+            return urlunsplit((u.scheme, host, u.path, u.query, u.fragment))
         return target
     scheme = "https" if isinstance(conn, http.client.HTTPSConnection) else "http"
-    host = conn.host if ":" not in conn.host else f"[{conn.host}]"
-    default = 443 if scheme == "https" else 80
-    port = f":{conn.port}" if conn.port and conn.port != default else ""
+    host, port = conn.host, conn.port
+    if getattr(conn, "_tunnel_host", None):          # an https request through a proxy: CONNECT to the real host
+        host, port = conn._get_hostport(conn._tunnel_host, getattr(conn, "_tunnel_port", None))
+    host = host if ":" not in host else f"[{host}]"
+    default = _DEFAULT_PORTS[scheme]
+    port = f":{port}" if port and port != default else ""
     return f"{scheme}://{host}{port}{target or '/'}"
 
 

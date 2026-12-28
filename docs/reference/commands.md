@@ -763,11 +763,14 @@ API range it declared), `allowed` and `why`. See [the plugin API](plugin-api.md)
 ### `dockitchen plugin check`
 
 `dockitchen plugin check <name> [--kind backend|step|destination|image_maker|notifier]` runs a plugin against its
-contract: no model or network call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A
+contract, with no model call. It prints each problem and exits 1, or prints `plugin <name>: ok` and exits 0. A
 `note:` line says what could not be exercised (a destination with no contract settings cannot have its dry run
 checked; an installed image maker's `generate` is not run); a note is not a failure. Without `--kind` it checks every
-kind that has a plugin of that name. A destination's validate and dry run run with no network: one that sends a
-request fails. A destination that gives `CONTRACT_TAPE` also has one real publish run against that recorded-HTTP
+kind that has a plugin of that name. The backend, destination, image maker and notifier checks run in this process
+inside an empty recorded-HTTP replay, building the plugin included: one that sends a request, connects a socket or
+looks up a host name fails. A step is different: checking it runs its command as a subprocess, which is not
+sandboxed and can reach the network or the disk like any program you run, so it asks for approval first like a run.
+A destination that gives `CONTRACT_TAPE` also has one real publish run against that recorded-HTTP
 tape (see [the plugin API](plugin-api.md#recorded-http)).
 
 ### `dockitchen plugin new`
