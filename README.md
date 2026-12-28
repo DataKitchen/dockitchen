@@ -94,7 +94,8 @@ from your computer or server, guided by the document's text. See [SECURITY.md](h
 - **Every prompt and draft in Git, replayable.** Each step is a plain file and a commit. Go back to any step, branch a
   new version, or replay a document to see what changes.
 - **Publishing goes through gates.** A page goes out only through its destination, only in the version someone asked
-  to publish, and the destination refuses a page that breaks its rules, such as a missing required section.
+  to publish, and the destination refuses a page that breaks its rules, such as a missing required section. On a team
+  server, a post can also wait for a person's review before it goes live.
 
 ## One program, three ways to use it
 

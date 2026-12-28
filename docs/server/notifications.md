@@ -48,6 +48,10 @@ NOTIFY_CI_HOOK=https://ops.example.com/hooks/dockitchen
 - `kind: webhook` posts JSON to any receiver: `{"event": "<event>", "text": "<the message>"}`.
 - `secret` is the variable's name. A URL written there (or under `url:`) is refused: a Slack webhook keeps its token in
   the URL.
+- Any other `kind` is a notifier plugin (0.7): an installed package that adds one, such as `kind: teams`. The server
+  runs it only when its `plugins: allow:` names it (see [Which plugins the server runs](install.md#which-plugins-the-server-runs)).
+  Here, a rule whose notifier is not installed or not allowed stops the start. In the workspace file's rules (below)
+  it sends nothing and warns at each send; `dockitchen doctor` and `dockitchen plugins` name it.
 
 Restart the service after a change. A rule the server cannot read stops the start, and the message names the
 config file. Sending happens off the server's main work: a slow or failing receiver never holds

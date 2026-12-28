@@ -71,5 +71,6 @@ can also be edited in the web app's **Settings**; templates cannot.
 - [MCP tools](reference/mcp-tools.md)
 - [Commands](reference/commands.md) and [`--json` output](reference/json-output.md)
 - [Workspace file](reference/workspace-file.md), [org pack file](reference/org-pack-file.md),
+  [pack file](reference/pack-file.md), [pack index](reference/pack-index.md),
   [user config](reference/user-config.md), [document files](reference/document-files.md)
 - [Plugin API](reference/plugin-api.md)

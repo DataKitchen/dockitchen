@@ -69,6 +69,13 @@ the service account with the env file loaded, as [Install](install.md#make-the-f
 
 The MCP tools `admin_list_accounts` and `admin_disable_account` do the same as the page.
 
+## Slack member IDs
+
+When someone asks a person for a [human review](../how-to/ask-for-a-human-review.md), the Slack message tags them by
+their Slack member ID. Each person sets their own in **Settings**. An admin can set or clear it for anyone with
+**Set Slack ID** on the account's row (the button shows the ID once one is set). An admin's change is an
+`account_slack_set` row in the audit log.
+
 ## Reset a password or an authenticator
 
 - **Reset password** (password accounts only) shows a temporary password once. It is never stored or logged: copy it
@@ -108,6 +115,12 @@ The actions:
 | `oauth_code_reuse`, `oauth_refresh_reuse`, `oauth_refresh_replayed` | a replayed OAuth code or token (look into it) |
 | `denied` | a request refused for its role or its account's state |
 | `publish` | a document published |
+| `unpublish` | a document taken off a destination |
+| `publish_live_by_agent`, `unpublish_live_by_agent` | an agent (MCP, a job no person started) published live or took a live post down, with `agent` and `for` (see [Publishing](publishing.md#agents-can-publish-live)) |
+| `publish_refused`, `unpublish_refused` | a publish or takedown refused before any job: `agents_live: false`, a draft over a live post, or a live publish a human review holds (with `waits_for`) |
+| `review_requested`, `review_accepted`, `review_changes_asked`, `review_cancelled`, `review_moved` | a [human review](../how-to/ask-for-a-human-review.md) request and what happened to it |
+| `review_refused` | an answer to a review refused (the asker's own, or not allowed) |
+| `account_slack_set` | an admin set or cleared someone's Slack member ID |
 | `settings_changed` | an admin changed the models on the Settings page |
 | `pack_requested` | an agent asked for a pack to be added, updated or removed (`request_pack`); names the agent |
 | `pack_added`, `pack_updated`, `pack_removed`, `pack_declined` | a person's change on the Packs page, or their answer to an agent's request (with `requested_by`) |

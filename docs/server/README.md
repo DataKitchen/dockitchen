@@ -21,9 +21,25 @@ server.
 ## Limits to know
 
 - A request body is at most 1 MB, except an image upload in the web app (up to 10 MB of image, about 14 MB as sent). Through the MCP, `add_image`
-  with base64 `data` therefore takes an image of about 750 KB at most; for a bigger one, pass an https `url` instead.
+  with base64 `data` therefore takes an image of about 750 KB at most. For a bigger one, an agent that can run a
+  command uses `image_upload` (one file up to 10 MB, sent with curl), and one that can't passes an https `url`.
 - A personal access token lasts at most 90 days.
 - At most 20 requests to join wait at once.
+
+## Logs and a stuck server
+
+Every line of the server's log starts with the date and time, uvicorn's and Python's lines included. On Linux the log
+is the unit's journal (`sudo journalctl -u dockitchen-team.service`); on macOS it is `<state_dir>/serve.log`.
+
+If the server stops answering, or uses a whole CPU with no job running, have it write where each thread is before you
+restart it:
+
+```sh
+kill -USR1 <serve pid>       # the pid: systemctl show -p MainPID dockitchen-team.service
+```
+
+Each thread's stack goes to the log, and the server keeps running. Attach that part of the log when you
+[report the problem](../how-to/get-help.md).
 
 For people using a server, see [Use the web app](../how-to/use-the-app.md) and
 [Use it from Claude Code](../how-to/use-it-from-ai-tools.md).
