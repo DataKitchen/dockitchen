@@ -2,6 +2,12 @@
 
 The release commit (`release: <version>`) carries each release's notes; this file collects them until then.
 
+## Unreleased
+
+- Fixed: the Jobs button's count could stay at "none running" while a job ran. The page draws, and fetches the jobs,
+  before its live-update stream is open; a job that started in between was announced to no one, and nothing fetched
+  the jobs again. The page now fetches them again whenever the stream opens, also after it reconnects.
+
 ## 0.7.0 (2026-12-28)
 
 - New: **batch edits over MCP** (0.7). `edit_many` changes several paragraphs (or images) in one call: every entry is
